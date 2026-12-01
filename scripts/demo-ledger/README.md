@@ -13,24 +13,41 @@ any file to, and checks every account's balance after writing.
 
 ## What's in it
 
-Alex Rivera's books, three months of them:
+Alex Rivera's books, two years of them, February 2025 through January 2027:
 
-- **Accounts:** four, in two currencies. There's everyday checking, savings and
-  a credit card in USD, and a euro checking account.
-- **Categories:** nine, with an *Essentials* group over rent, groceries and
-  utilities.
-- **Transactions:** sixty in all. Each month has a salary, rent, bills,
-  groceries, dining out, transit and a transfer into savings. Beyond that
-  pattern there are three special cases:
-  - a split between groceries and health
-  - a euro-to-dollar conversion
-  - one entry that was deleted after being charged twice
-- **Budgets:** nine monthly budgets across both currencies.
+- **Accounts:** seven, in two currencies. In USD there's everyday checking,
+  savings, a credit card, a brokerage account, cash and a car loan; the
+  brokerage and the loan are left out of the budget. In EUR there's a euro
+  checking account.
+- **Categories:** twenty-eight, five of them income. Three groups: *Essentials*
+  and *Getting around* are budgeted as the sum of their categories, and
+  *Lifestyle* holds a budget of its own. *Coworking* is archived.
+- **Transactions:** about 1,080. Each month has a salary, rent, bills, weekly
+  groceries, dining out, fuel, a car loan payment with its interest, savings
+  and brokerage transfers, a card payment, savings interest and euro-account
+  spending. Beyond that pattern there are:
+  - a raise and a rent increase in March 2026, and a year-end bonus each
+    December
+  - freelance invoices in both currencies, and quarterly estimated taxes
+  - a trip to Italy each June, paid in euros
+  - thirteen splits, including the December paychecks
+  - four conversions between euros and dollars
+  - refunds into spending categories, and one returned overpayment out of
+    an income category
+  - three deleted entries
+  - about three hundred entries made from templates
+- **Budgets:** twenty-nine monthly plans across both currencies, with fourteen
+  single-month amounts for holidays and travel. The plans use every way of
+  working out an amount: fixed, a trailing average, a monthly taper, a share
+  of income and a sinking fund. Some carry what's left over, with and without
+  a cap. Some categories have a funding order, and some plans change partway
+  through.
 - **Other records:**
-  - four templates
-  - five monthly recurring transactions
-  - four rows waiting in Staged, one of which is a refund into a spending
-    category
+  - fifteen templates, one of them a split and one with a reminder
+  - nineteen recurring transactions: monthly, quarterly, twice a year and
+    yearly
+  - eight rows waiting in Staged in the last month, one of which is a refund
+    into a spending category
 
 `tests/demo-ledger.test.ts` fails if a screen the product kit photographs
 would come out empty.
@@ -80,7 +97,7 @@ as past due. `rebase.mjs` has the reasoning.
   database instead.
 
 **On a deployment that sells plans,** the free plan keeps three accounts in
-use and this ledger has four. The move will be refused until the account has a
+use and this ledger has seven. The move will be refused until the account has a
 subscription. The product-kit skill shows how to give it one.
 
 ## Changing it

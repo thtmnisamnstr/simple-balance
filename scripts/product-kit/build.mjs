@@ -123,7 +123,7 @@ async function main() {
   );
   if (!moved.ok) {
     // On a deployment that sells a plan, the usual one is the free plan's
-    // three places against the ledger's four accounts; the skill has the fix.
+    // three places against the ledger's seven accounts; the skill has the fix.
     throw new Error(`The demo ledger was refused (${moved.status}): ${moved.text}`);
   }
   const result = JSON.parse(moved.text);

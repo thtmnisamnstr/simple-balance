@@ -60,7 +60,7 @@ if (signUp.status >= 400) {
 
 const moved = await call("/api/v1/ledger-file:move", demoLedgerMove({ today, monthsBack }));
 if (moved.status >= 400) {
-  // The usual one on a deployment that sells a plan: four accounts and a free
+  // The usual one on a deployment that sells a plan: seven accounts and a free
   // plan that keeps three. The product-kit skill says what to do about it.
   console.error(`The move was refused (${moved.status}):\n${moved.text}`);
   process.exit(1);

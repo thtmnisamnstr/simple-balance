@@ -123,12 +123,13 @@ docker rm -f sb-kit-pg
   keep the dates they were first given and the current month comes out wrong
   with nothing on screen to say so. Step 4 of the block above puts the
   database away; do it.
-- **The demo ledger has four accounts and the free plan keeps three.** This
+- **The demo ledger has seven accounts and the free plan keeps three.** This
   is the trap that costs the most time, because each wrong answer looks like a
   different problem. With `SB_BILLING_ENABLED=true` and no entitlement, the
-  build stops at the move, which is refused because four accounts are coming
-  and there are three places, and writes nothing. The file has four on purpose
-  — two currencies, and the overview renders a block per currency — so this is
+  build stops at the move, which is refused because seven accounts are coming
+  and there are three places, and writes nothing. The file has more than three
+  on purpose — two currencies, since the overview renders a block per
+  currency, and enough account types to fill the accounts page — so this is
   not a ledger that grew carelessly.
 
   Turning billing off clears it and produces something worse: the plan tab
