@@ -13,7 +13,7 @@
     "better-auth": "1.6.34",
     "decimal.js": "^10.6.0",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.16",
+    "hono": "^4.13.28",
     "jose": "^6.2.15",
     "nodemailer": "^10.3.1",
     "papaparse": "^5.7.0",
