@@ -5,7 +5,7 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** Two migrations, which run themselves, no new
+**Nothing to do by hand so far.** Four migrations, which run themselves, no new
 setting, and a deployment that changes nothing starts and serves what it did.
 Every agent connected before the upgrade stays connected after it. This note is
 written as work lands rather than when the release is cut.
@@ -39,6 +39,19 @@ for somebody who has imported a bank file; the browser is not affected.
 agent has asked for and nobody has decided. It takes the same moment on any
 ledger, and a 0.2.2 server never reads it. On a cluster it is distributed with
 the rest of the ledger, which the migration does.
+
+**The fourth, `0031_http_actor_source.sql`, reads no row.** It adds one value,
+`http`, to the ways something is done to a ledger. While a 0.2.2 server is still
+running beside this release, it cannot answer an agent's `list_audit_events` for
+a page with something a program did on it. The browser shows such an entry as
+`http`.
+
+**A token you gave an agent now works on `/api/v1` as well as `/mcp`**, on the
+scopes you allowed it and for nothing more. Deleting an account, passwords and
+billing take none. If a proxy in front of your deployment let `/mcp` through for
+programs and kept everything else for people, that is still where the line is.
+If a proxy adds an `Authorization: Bearer` header of its own to every request,
+the browser app works as it did.
 
 **An `ha` cluster starts sending reminders.** It never had, because of a defect
 this release fixes. The first sweep after upgrading sends one message for each
@@ -94,7 +107,8 @@ keeps two copies of its credentials, on two machines, is the one that meets this
 **Going back to 0.2.2 is putting the old image back.** Its tables are kept up to
 date by this release, so agents connected under either stay connected, and it
 does not read the four new ones. Rows from a bank file stay as they are, with the
-one limit above on `list_import_batches`.
+limits above on `list_import_batches` and `list_audit_events`, which last. A
+program using `/api/v1` stops working, because 0.2.2 takes no token there.
 
 **`docs/citus-runbook.md` has a second step** for moving a database that is
 already on this release onto a cluster. A cluster that upgrades to it has nothing

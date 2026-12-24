@@ -3,7 +3,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { renamedRoutes } from "./support/routes.js";
-import { createMcpServer } from "../src/server/mcp.js";
+import { ROUTE_QUERIES, ROUTE_SCOPES } from "../src/server/http-scopes.js";
+import { createMcpServer, TOOL_SCOPES } from "../src/server/mcp.js";
 import { csvMappingSchema } from "../src/shared/csv.js";
 import { listQuerySchema, stageListQuerySchema } from "../src/shared/domain.js";
 import {
@@ -355,6 +356,53 @@ describe("what an agent can reach compared with the browser", () => {
    * the map cannot see, and the shape it takes is a tool that accepts fewer
    * filters or writes fewer fields than the page beside it.
    */
+  /**
+   * One grant, two doors: what a program may do over HTTP is what the same
+   * token may do over MCP. The three downloads are held to the tools that
+   * return the same file.
+   */
+  const downloads: Record<string, string> = {
+    "GET /api/v1/csv/export": "export_transactions_csv",
+    "GET /api/v1/ledger-file": "export_ledger_file",
+    "GET /api/v1/statement-file": "export_statement_file",
+  };
+
+  it("asks a program for the scope it asks an agent for", async () => {
+    const differing: string[] = [];
+    for (const route of await registeredRoutes()) {
+      const tools = route in downloads ? [downloads[route]!] : toolsOf(route);
+      const scopes = new Set(tools.map((tool) => TOOL_SCOPES.get(tool)));
+      const expected = tools.length ? [...scopes] : [undefined];
+      if (expected.length !== 1 || expected[0] !== ROUTE_SCOPES.get(route)) {
+        differing.push(`${route}: ${ROUTE_SCOPES.get(route)}, and ${tools} ${[...scopes]}`);
+      }
+    }
+    expect(differing).toEqual([]);
+  });
+
+  /** A parameter left off the table is one a program is refused for using. */
+  it("lets a program ask a read for what an agent can ask it for", async () => {
+    const inputs = new Map(
+      (await toolsWithAnnotations(everyScope)).map((tool) => [
+        tool.name,
+        Object.keys(tool.inputSchema.properties ?? {}),
+      ]),
+    );
+    const differing: string[] = [];
+    for (const route of ROUTE_SCOPES.keys()) {
+      const inPath = [...route.matchAll(/:(\w+)/g)].map((match) => match[1]!);
+      const tools = route in downloads ? [downloads[route]!] : toolsOf(route);
+      const taken = route.startsWith("GET ")
+        ? tools.flatMap((tool) => inputs.get(tool)!).filter((name) => !inPath.includes(name))
+        : [];
+      const listed = ROUTE_QUERIES.get(route) ?? [];
+      if ([...taken].sort().join() !== [...listed].sort().join()) {
+        differing.push(`${route} takes ${listed}, and ${tools} takes ${taken}`);
+      }
+    }
+    expect(differing).toEqual([]);
+  });
+
   it("reaches the same service from both transports", async () => {
     const byRoute = await servicesByRoute();
     const byTool = await servicesByTool();

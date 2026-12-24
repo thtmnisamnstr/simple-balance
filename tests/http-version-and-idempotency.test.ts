@@ -95,9 +95,11 @@ describe("every mutating route", () => {
       // body, and a pattern anchored to the name saw no schema at all. Held to
       // one statement, so it cannot reach across a line and attribute a
       // neighbour's schema to this one.
-      [...body.matchAll(/\b(\w+Schema)\b[^;\n]*\.\s*(?:safeParse|parse)\s*\(/g)].map(
-        (hit) => hit[1]!,
-      ),
+      // `parsedBody(c, schema)` is the other way a route reads one.
+      [
+        ...body.matchAll(/\b(\w+Schema)\b[^;\n]*\.\s*(?:safeParse|parse)\s*\(/g),
+        ...body.matchAll(/\bparsedBody\(\s*c,\s*(\w+Schema)\b/g),
+      ].map((hit) => hit[1]!),
     );
 
   const requestSchemas = (handler: string) => {

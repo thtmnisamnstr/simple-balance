@@ -1228,8 +1228,9 @@ signed in.
 ## Audit history
 
 `list_audit_events` reports what was done to this ledger, by whom, and through
-what: `actorSource` is `web`, `mcp`, or `schedule`, and `clientId` names the
-agent when it was one. It pages forward by cursor only: no page number, no
+what: `actorSource` is `web`, `mcp`, `http` or `schedule`, and `clientId` names
+the agent when it was one. `http` is a program calling
+[the HTTP API](http-api.md), which takes the same tokens. It pages forward by cursor only: no page number, no
 total count, and no `sort` or `direction`. Sending `page`, `sort` or
 `direction` is refused as an argument the tool does not take, and the error
 names it.

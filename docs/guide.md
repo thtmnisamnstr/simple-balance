@@ -576,7 +576,8 @@ and `ALLOWED_EMAILS` decides who may join. Two people on one deployment cannot
 see each other's accounts, transactions, categories, payees, or totals.
 
 The MCP server runs over OAuth with separate read, stage, and write scopes. What
-an agent can and cannot do is in [MCP](mcp.md).
+an agent can and cannot do is in [MCP](mcp.md). A program you write signs in the
+same way and is held to the same scopes; [the HTTP API](http-api.md) says how.
 
 Leaving is yours to do. Settings deletes the account and everything in it, after
 counting what that is and asking you to type your address. Nothing is kept, and

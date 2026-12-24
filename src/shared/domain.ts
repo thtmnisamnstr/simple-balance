@@ -235,13 +235,14 @@ export type Theme = (typeof themes)[number];
  */
 export const authModes = ["local", "google", "both"] as const;
 
-/**
- * Who did it. A scheduler write is not a person at a screen, and saying it was
- * would be a false statement in an audit trail.
- */
 export type AuthMode = (typeof authModes)[number];
 
-export const actorSources = ["web", "mcp", "schedule"] as const;
+/**
+ * Who did it. A scheduler write is not a person at a screen, and saying it was
+ * would be a false statement in an audit trail. `mcp` and `http` are the same
+ * token at two doors: an agent calling a tool, and a program calling a route.
+ */
+export const actorSources = ["web", "mcp", "schedule", "http"] as const;
 export type ActorSource = (typeof actorSources)[number];
 
 export const isoDateSchema = z

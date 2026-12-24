@@ -472,6 +472,11 @@ type MutationProtectionOptions = {
   allowedContentTypes: ReadonlySet<string>;
   requireContentType?: boolean;
   exempt?: (context: Context) => boolean;
+  /**
+   * Whether the request proved who it is with something no other site can make a
+   * browser send. The origin is not asked for then; the content type still is.
+   */
+  carriesToken?: (context: Context) => boolean;
 };
 
 function errorResponse(
@@ -533,7 +538,7 @@ export function protectBrowserMutation(options: MutationProtectionOptions): Midd
       return;
     }
 
-    if (requestOrigin(context.req.raw) !== allowedOrigin) {
+    if (!options.carriesToken?.(context) && requestOrigin(context.req.raw) !== allowedOrigin) {
       await rejectRequestBody(context);
       return errorResponse(
         context,

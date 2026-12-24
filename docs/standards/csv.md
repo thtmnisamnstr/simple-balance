@@ -16,7 +16,7 @@ importer all have opinions about.
 
 Everything is grounded in three places: `src/shared/csv.ts`, which both the
 browser preview and the server use, `src/server/services/import-export.ts`,
-which reads and writes files, and `src/server/api.ts:2261-2321`, which is the
+which reads and writes files, and `src/server/api.ts:2477-2539`, which is the
 transport: preview, stage, the batch list and export. That range named the
 progress-frame helpers and the commit route for a release, two screens above
 the routes this file is about. It is the failure
@@ -829,7 +829,7 @@ the same strictness:
    (`stagedDuplicateKey`, `src/server/services/transactions.ts:2966-3014`).
 2. **The advisory badge.** The queue also looks for a committed transaction of
    the same type, account and amount within `LIKELY_DUPLICATE_DAYS`, which is
-   three (`src/shared/domain.ts:1492`, `src/server/services/staging.ts:642-719`).
+   three (`src/shared/domain.ts:1493`, `src/server/services/staging.ts:642-719`).
    The payee is ignored outright and the date gets three days of latitude, on
    purpose: the bank posts when it settles rather than when the card was swiped,
    and it names the merchant its own way. This decides nothing. It opens a
@@ -1018,7 +1018,7 @@ doing damage."
 
 `DEFAULT_CSV_MAX_ROWS` is `MAX_BULK_SELECTION_ENTRIES`, by construction rather
 than by coincidence (`src/server/config-limits.ts:14`,
-`src/shared/domain.ts:1381`). `CSV_MAX_ROWS` may lower it; raising it past the
+`src/shared/domain.ts:1382`). `CSV_MAX_ROWS` may lower it; raising it past the
 bulk cap only moves the refusal further along, so the configuration ceiling is
 the same number.
 
@@ -1028,7 +1028,7 @@ the same number.
   somebody maps its columns (`src/server/services/import-export.ts:96-107`).
 - **The request envelope.** A CSV route and `/mcp` are sized at six times
   `CSV_MAX_BYTES` plus 64 KiB, the six being the worst case for JSON string
-  escaping (`src/server/http-security.ts:388-389`, `:1118`).
+  escaping (`src/server/http-security.ts:388-389`, `:1123`).
 - **Rows.** Counted after blank lines are skipped, so a trailing newline is not
   a row.
 - **Everybody else's time and memory.** A file over 256 KB is parsed in a worker

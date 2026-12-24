@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuditEvent, Page } from "../src/client/api.js";
+import { actorSources } from "../src/shared/domain.js";
 import ActivityPage from "../src/client/pages/ActivityPage.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 
@@ -85,5 +86,23 @@ describe("the activity history", () => {
     renderPage({ first: page([event("a", "Checking")], null) });
     expect(await screen.findByText(/“Checking”/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show older activity" })).toBeNull();
+  });
+
+  /**
+   * A program over HTTP and an agent over MCP can hold one connection between
+   * them, so the word is the only thing telling the two apart in the history.
+   */
+  it("says in a word who did each thing, for every way there is", async () => {
+    renderPage({
+      first: page(
+        actorSources.map((source) => ({ ...event(source, source), actorSource: source })),
+        null,
+      ),
+    });
+    await screen.findByText(/“web”/);
+    const words = [...document.querySelectorAll(".activity-row .badge")].map(
+      (badge) => badge.textContent,
+    );
+    expect(words).toEqual(["Web", "Agent", "Scheduled", "Program"]);
   });
 });

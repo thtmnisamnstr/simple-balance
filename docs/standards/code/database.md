@@ -26,10 +26,10 @@ Twenty-eight migrations, `0000_initial.sql` through
 existing: every one of them went out in a released version and may never change —
 the budget set, `0013` through `0021`, in 0.1.6, the plans, billing and
 distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
-0.2.2. `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql` and
-`0030_change_proposals.sql` are written and unreleased, so they are the three
-files that may still change, under 1.5's condition; the next schema change after
-them starts at `0031`. A change to
+0.2.2. `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
+`0030_change_proposals.sql` and `0031_http_actor_source.sql` are written and
+unreleased, so they are the four files that may still change, under 1.5's
+condition; the next schema change after them starts at `0032`. A change to
 what has shipped is a new forward-only migration, generated with
 `npm run db:generate`.
 

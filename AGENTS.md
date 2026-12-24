@@ -164,7 +164,7 @@
   from the form, so the browser silently filed refunds as income.
 - Three exceptions, all account management rather than bookkeeping: deleting an
   account, setting a sign-in password, and the billing routes are reachable from
-  a session and never from an MCP token. Billing is the one that has to be
+  a session and never from a token, over MCP or HTTP. Billing is the one that has to be
   argued rather than asserted, because a plan does bear on what an agent can do.
   Starting, switching or stopping a paid subscription spends somebody's money,
   and an MCP token is a credential handed to a program — a different class of
@@ -172,6 +172,14 @@
   equivalent. What an agent needs in order to explain a refusal it meets is the
   plan, its ceiling and how much of it is used, and `whoami` carries all three.
   That is parity on the thing the agent is affected by; the purchase is not.
+- `/api/v1` takes the token an agent gets, on the scope of the tool that does the
+  same thing. `ROUTE_SCOPES` in `src/server/http-scopes.ts` says which, and a
+  route missing from it answers a browser and nobody else, so one added without a
+  line there is closed to programs rather than open to them. A handler whose
+  service does more for `ledger:write` than for `ledger:stage` passes what the
+  caller holds, never full power. The same-origin check is waived only for a
+  request whose token was verified: a header that merely looks like one, beside
+  a session cookie, is a browser's request and is held to it.
 - A tool whose result does not satisfy its declared output schema fails the
   call with an `Output validation error` naming the offending path, so a wrong
   schema breaks the tool rather than trimming its reply. Exercise new tools over
@@ -474,9 +482,9 @@
   `0024_active_accounts.sql` and `0025_subscription_cancel_at.sql` in 0.2.0,
   and `0026_ledger_file_origins.sql` and
   `0027_oauth_client_first_authorized.sql` in 0.2.2.
-  `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql` and
-  `0030_change_proposals.sql` are written and unreleased; the next schema change
-  after them starts at `0031`.
+  `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
+  `0030_change_proposals.sql` and `0031_http_actor_source.sql` are written and
+  unreleased; the next schema change after them starts at `0032`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -506,6 +514,7 @@
   to an enum, which reads no row and which Citus carries to every worker.
   `0030` adds one empty table, of proposed changes, and distributes it itself on
   a cluster for the reason `0028` replicates its own: `0023` has already run.
+  `0031` adds one value to an enum, as `0029` does.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on

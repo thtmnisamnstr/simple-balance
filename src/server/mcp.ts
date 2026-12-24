@@ -1311,7 +1311,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List activity history",
         description:
-          "List append-only ledger activity: every write, whether it came from the browser, an agent, or the recurrence scheduler. actorSource says which.",
+          "List append-only ledger activity: every write, whether it came from the browser (web), an agent over MCP (mcp), a program over HTTP (http), or the recurrence scheduler (schedule). actorSource says which.",
         inputSchema: auditListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(auditEventResultSchema)),
         annotations: readAnnotations,
@@ -2495,7 +2495,8 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
  * no `openid` and no `offline_access` — no id token and no refresh token — and
  * the agent would come back worse off than it went in.
  */
-const stepUpScope = (required: LedgerTier) => `openid profile email offline_access ${required}`;
+export const stepUpScope = (required: LedgerTier) =>
+  `openid profile email offline_access ${required}`;
 
 /**
  * An under-scoped call, answered before dispatch.

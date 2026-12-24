@@ -1,23 +1,47 @@
 import { existsSync } from "node:fs";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { getSessionCookie } from "better-auth/cookies";
 import { Hono, type Context, type Handler } from "hono";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { Actor } from "../shared/domain.js";
 import {
+  accountCreateSchema,
+  accountUpdateSchema,
+  activeAccountsSchema,
+  budgetEntrySetSchema,
+  budgetPlanCreateSchema,
+  budgetPlanUpdateSchema,
   bulkDeleteStageSchema,
+  bulkStageEditSchema,
+  bulkStageFilterSelectionRequestSchema,
   bulkTransactionDeleteSchema,
   bulkTransactionEditSchema,
   bulkTransactionFilterSelectionRequestSchema,
+  categoryCreateSchema,
+  categoryGroupCreateSchema,
+  categoryGroupUpdateSchema,
   categoryMergeSchema,
+  categoryUpdateSchema,
   commitStageSchema,
   dateRangeSchema,
   directTransactionCreateSchema,
   localPasswordSchema,
   payeeMergeSchema,
+  proposalCommitSchema,
+  proposalCreateSchema,
   queryBooleanSchema,
+  recurrenceCreateSchema,
+  recurrenceUpdateSchema,
   reportNameSchema,
+  stageCreateSchema,
+  stageUpdateSchema,
   transactionDeletedMutationSchema,
+  transactionTemplateBulkDeleteSchema,
+  transactionTemplateBulkEditSchema,
+  transactionTemplateCreateSchema,
+  transactionTemplateUpdateSchema,
+  transactionUpdateSchema,
   versionedMutationSchema,
 } from "../shared/domain.js";
 import { actorFromMcpSession, getAuth, getWebIdentity } from "./auth.js";
@@ -48,7 +72,8 @@ import {
   withCountableClientAddress,
   withholdSessionTokens,
 } from "./http-security.js";
-import { handleMcpRequest } from "./mcp.js";
+import { handleMcpRequest, satisfiesToolScope, stepUpScope } from "./mcp.js";
+import { ROUTE_QUERIES, ROUTE_SCOPES, routeOf } from "./http-scopes.js";
 import {
   AUTH_ROUTES,
   authRequests,
@@ -168,7 +193,7 @@ import {
   listActiveImportBatches,
   stageCsv,
 } from "./services/import-export.js";
-import { csvStageInputSchema } from "../shared/csv.js";
+import { csvPreviewInputSchema, csvStageInputSchema } from "../shared/csv.js";
 import {
   parseStatementExportQuery,
   statementExportSelectionSchema,
@@ -211,7 +236,7 @@ import {
   moveLedgerFile,
   previewLedgerFile,
 } from "./services/ledger-file.js";
-import { getPreferences, setPreferences } from "./services/preferences.js";
+import { getPreferences, preferencePatchSchema, setPreferences } from "./services/preferences.js";
 import {
   applyCustomerDeletion,
   applySetupIntentSucceeded,
@@ -264,6 +289,10 @@ const uuidPathSchema = z.string().uuid("Use an id returned by a list or a create
 
 type Variables = {
   actor: Actor;
+  /** Whether this caller may change the ledger's own records, or only propose. */
+  mayDecide: boolean;
+  /** Set where a bearer token said who this is, and so nothing below asks a cookie. */
+  program?: Actor;
   authUser: { id: string; name: string; email: string; image?: string | null };
   sessionCreatedAt: Date;
   /**
@@ -663,10 +692,10 @@ const setupCodeAttempts = createAttemptLimiter({
  * job, after the envelope has been in the field, which is the rule the renamed
  * routes already follow.
  */
-const transportError = (code: string, message: string) => ({
+const transportError = (code: string, message: string, details?: Record<string, unknown>) => ({
   code,
   message,
-  error: { code, message },
+  error: details ? { code, message, details } : { code, message },
 });
 
 let localBootstrapBusy = false;
@@ -1317,10 +1346,27 @@ async function refuseMcp(c: Context, status: 401 | 403, error: Record<string, un
   );
 }
 
+const bearerToken = (c: Context) =>
+  /^bearer +(.+)$/i.exec(c.req.raw.headers.get("authorization") ?? "")?.[1];
+
+/**
+ * Where to sign in and what to ask for, for a caller with no token that works.
+ *
+ * `scope` is there because a client that takes its scopes from the challenge,
+ * or sends none, otherwise gets the default grant: the read tools and no
+ * refresh token, because refresh tokens need `offline_access`. Docker's gateway
+ * reads nothing else, and the MCP authorization spec says a server SHOULD name
+ * it here. The value is the same seven both discovery documents advertise, for
+ * the reason given above them: a narrower first ask would leave anybody whose
+ * client follows the challenge reconnecting read-only after an upgrade.
+ */
+const signInChallenge = (error?: "invalid_token") =>
+  `Bearer ${error ? `error="${error}", ` : ""}resource_metadata="${getConfig().baseUrl}/api/auth/.well-known/oauth-protected-resource", scope="${resourceScopes.join(" ")}"`;
+
 async function mcpTransport(c: Context<{ Variables: Variables }>) {
   // Only an audience-bound JWT this deployment signed names a grant, so the
   // opaque token inside one, or a header with no scheme at all, is no way in.
-  const presented = /^bearer +(.+)$/i.exec(c.req.raw.headers.get("authorization") ?? "")?.[1];
+  const presented = bearerToken(c);
   const session = presented ? await sessionForMcpToken(presented) : null;
   if (!session) return unauthorizedMcp(c);
   const identity = await actorFromMcpSession(session);
@@ -1339,21 +1385,11 @@ async function mcpTransport(c: Context<{ Variables: Variables }>) {
 }
 
 /**
- * The 401 `/mcp` answers with, naming where to authorize and what to ask for.
- *
- * `scope` is there because a client that takes its scopes from the challenge,
- * or sends none, otherwise gets the default grant: the read tools and no
- * refresh token, because refresh tokens need `offline_access`. Docker's gateway
- * reads nothing else, and the MCP authorization spec says a server SHOULD name
- * it here. The value is the same seven both discovery documents advertise, for
- * the reason given above them: a narrower first ask would leave anybody whose
- * client follows the challenge reconnecting read-only after an upgrade.
- *
- * The body repeats the challenge for clients that cannot read headers.
+ * The 401 `/mcp` answers with. The body repeats the challenge for clients that
+ * cannot read headers.
  */
 async function unauthorizedMcp(c: Context) {
-  const metadata = `${getConfig().baseUrl}/api/auth/.well-known/oauth-protected-resource`;
-  const challenge = `Bearer resource_metadata="${metadata}", scope="${resourceScopes.join(" ")}"`;
+  const challenge = signInChallenge();
   const response = await refuseMcp(c, 401, {
     message: "Unauthorized: Authentication required",
     "www-authenticate": challenge,
@@ -1633,10 +1669,10 @@ const RENAMED_PATH_CHANGELOG =
 /**
  * The four paths renamed in 0.1.6, still answering on their old spelling.
  *
- * `/api/v1` is cookie-only and same-origin, so the argument for renaming rather
- * than deprecating was that the only client which could be calling the old ones
- * ships in this image. That is true of *this* image and not of the one already
- * running: a browser tab left open across the upgrade would have met a 404 on
+ * `/api/v1` was cookie-only and same-origin then, so the argument for renaming
+ * rather than deprecating was that the only client which could be calling the
+ * old ones shipped in the same image. That was true of *that* image and not of
+ * the one already running: a browser tab left open across the upgrade would have met a 404 on
  * the first archive or bulk delete somebody tried, indistinguishable from a bug.
  *
  * Each old path is registered against the same handler as its replacement. Not
@@ -1690,6 +1726,13 @@ function renamedPathSuccessor(method: string, path: string): string | null {
   return null;
 }
 
+/** A route by the name it has now, for one asked for by the name it used to have. */
+const currentSpelling = (route: string) => {
+  const renamed = RENAMED_PATHS.find(({ method, path }) => `${method} ${path}` === route);
+  return renamed ? `${renamed.method} ${renamed.successor}` : route;
+};
+const scopeFor = (route = "") => ROUTE_SCOPES.get(currentSpelling(route));
+
 /**
  * What every `/api/v1` response says about itself, said before anything can
  * refuse the request.
@@ -1704,10 +1747,10 @@ function renamedPathSuccessor(method: string, path: string): string | null {
  * never a route.
  */
 app.use("/api/v1/*", async (c, next) => {
-  // Everything below this line is somebody's ledger, and it is reached with a
-  // cookie rather than an Authorization header, so nothing stops a shared cache
-  // or a browser's back-forward store holding on to it by default. Said once
-  // here rather than remembered on every route.
+  // Everything below this line is somebody's ledger, and a browser reaches it
+  // with a cookie rather than an Authorization header, so nothing stops a shared
+  // cache or a browser's back-forward store holding on to it by default. Said
+  // once here rather than remembered on every route.
   c.header("Cache-Control", "no-store");
   const successor = renamedPathSuccessor(c.req.method, c.req.path);
   if (successor) {
@@ -1722,15 +1765,84 @@ app.use("/api/v1/*", async (c, next) => {
   }
   await next();
 });
+
+/**
+ * A program holding an agent's token, let in on the scopes that token has.
+ *
+ * Asked before the same-origin check, because that check is about a browser
+ * sending a cookie nobody meant it to, and a token is only ever sent on purpose.
+ *
+ * A token that is no good here leaves a browser's request a browser's, origin
+ * check and all: a proxy in front may put a bearer of its own on everything it
+ * forwards, and the app behind one worked before this was read. Our own session
+ * cookie is what says it is a browser, because a program behind a load balancer
+ * holds cookies too, and has to be told that its token ran out.
+ */
+app.use("/api/v1/*", async (c, next) => {
+  const presented = bearerToken(c);
+  if (!presented) return next();
+  const session = await sessionForMcpToken(presented);
+  const route = routeOf(c);
+  const required = scopeFor(route);
+  if (!session) {
+    if (!required || getSessionCookie(c.req.raw)) return next();
+    return refuseProgram(c, 401, "This token has expired, was revoked, or is not for here.", {
+      challenge: signInChallenge("invalid_token"),
+    });
+  }
+  const grant = await actorFromMcpSession(session);
+  if (!grant) {
+    return refuseProgram(c, 403, "This token's account cannot reach the ledger. Connect again.");
+  }
+  if (route && !required) {
+    return refuseProgram(c, 403, "Only somebody signed in to the browser app can do this.");
+  }
+  if (required && !satisfiesToolScope(grant.scopes, required)) {
+    return refuseProgram(
+      c,
+      403,
+      `This needs the ${required} scope, which this token was not granted.`,
+      {
+        challenge: `Bearer error="insufficient_scope", scope="${stepUpScope(required)}"`,
+        details: { requiredScope: required },
+      },
+    );
+  }
+  c.set("program", { ...grant.actor, source: "http" });
+  c.set("mayDecide", grant.scopes.has("ledger:write"));
+  await next();
+});
+
+async function refuseProgram(
+  c: Context<AppEnv>,
+  status: 401 | 403,
+  message: string,
+  { challenge, details }: { challenge?: string; details?: Record<string, unknown> } = {},
+) {
+  await rejectRequestBody(c);
+  if (challenge) c.header("WWW-Authenticate", challenge);
+  return c.json(
+    transportError(status === 401 ? "UNAUTHORIZED" : "FORBIDDEN", message, details),
+    status,
+  );
+}
+
 app.use(
   "/api/v1/*",
   protectBrowserMutation({
     allowedOrigin: getConfig().baseUrl,
     allowedContentTypes: new Set(["application/json"]),
     requireContentType: true,
+    carriesToken: (context) => context.get("program") !== undefined,
   }),
 );
 app.use("/api/v1/*", async (c, next) => {
+  const program = c.get("program");
+  if (program) {
+    c.set("actor", program);
+    await onBehalfOf(program.userId, next);
+    return;
+  }
   const identity = await getWebIdentity(c.req.raw.headers);
   if (!identity) {
     await rejectRequestBody(c);
@@ -1746,6 +1858,9 @@ app.use("/api/v1/*", async (c, next) => {
     ) {
       return c.json(null);
     }
+    // Only where a token would be let in: naming a way to get one on a route
+    // that takes none sends a program off to sign in for nothing.
+    if (scopeFor(routeOf(c))) c.header("WWW-Authenticate", signInChallenge());
     // Through `transportError`, as this file's two other "Sign in is required"
     // refusals are: one shape for one refusal, and a construct the error-body
     // check counts, where an envelope spelled inline was neither.
@@ -1754,13 +1869,52 @@ app.use("/api/v1/*", async (c, next) => {
   c.set("authUser", identity.user);
   c.set("sessionCreatedAt", new Date(identity.session.createdAt));
   c.set("actor", webActor(identity));
+  c.set("mayDecide", true);
   await onBehalfOf(identity.user.id, next);
 });
 app.use(
   "/api/v1/*",
   boundRequestBody({ maxBytes: (context) => requestBodyLimit(context.req.path) }),
 );
-const body = async (c: Context<{ Variables: Variables }>) => {
+/**
+ * A program is held to the parameters and the fields there are, as an agent is by
+ * its tool's schema: a misspelled `dryRun` is otherwise dropped, and the
+ * rehearsal it asked for is a write. A browser is not, because a tab left open
+ * across an upgrade may send one this release has stopped reading.
+ */
+const refuseUnknown = (sent: object, known: readonly string[], what: string) => {
+  const keys = Object.keys(sent).filter((key) => !known.includes(key));
+  if (keys.length === 0) return;
+  const named = keys.map((key) => `"${key}"`).join(", ");
+  throw new z.ZodRealError([
+    {
+      code: "unrecognized_keys",
+      keys,
+      path: [],
+      message: `This request takes no ${what} called ${named}`,
+    },
+  ]);
+};
+app.use("/api/v1/*", async (c, next) => {
+  const route = c.get("program") && routeOf(c);
+  if (route) {
+    refuseUnknown(query(c), ROUTE_QUERIES.get(currentSpelling(route)) ?? [], "query parameter");
+  }
+  await next();
+});
+/** A request's JSON, for a service that checks it against `schema` itself. */
+const body = async (c: Context<AppEnv>, schema?: z.ZodType) => {
+  const read = await jsonBody(c);
+  const sent = read && typeof read === "object" && !Array.isArray(read) ? read : {};
+  if (c.get("program") && schema instanceof z.ZodObject) {
+    refuseUnknown(sent, Object.keys(schema.shape), "field");
+  }
+  return read;
+};
+const parsedBody = async <Schema extends z.ZodType>(c: Context<AppEnv>, schema: Schema) =>
+  schema.parse(await body(c, schema));
+
+const jsonBody = async (c: Context<AppEnv>) => {
   try {
     return await c.req.json<unknown>();
   } catch {
@@ -1806,6 +1960,11 @@ const created = <T extends { id: string }>(
   c.header("Location", `/api/v1/${collection}/${row.id}`);
   return c.json(row, 201);
 };
+/** An import opens accounts and makes categories only for a caller who may decide to. */
+const importPowers = (c: Context<AppEnv>) => ({
+  mayMutateCategories: c.get("mayDecide"),
+  mayCreateAccounts: c.get("mayDecide"),
+});
 /**
  * `?includeArchived=` read through the shared schema rather than by hand.
  *
@@ -1897,7 +2056,7 @@ app.post("/api/v1/auth/local-password", async (c) => {
   if (!getConfig().localAuthEnabled) {
     throw new AppError("FORBIDDEN", "Local authentication is disabled", 403);
   }
-  const parsed = localPasswordSchema.parse(await body(c));
+  const parsed = await parsedBody(c, localPasswordSchema);
   const userId = c.get("authUser").id;
   if (await hasLocalPassword(userId)) {
     throw conflict("A local password is already configured. Use the password change action.");
@@ -1932,7 +2091,7 @@ app.post("/api/v1/auth/local-password", async (c) => {
   return c.json(await getUserAuthState(userId));
 });
 app.put("/api/v1/preferences", async (c) =>
-  c.json(await setPreferences(c.get("actor"), await body(c))),
+  c.json(await setPreferences(c.get("actor"), await body(c, preferencePatchSchema))),
 );
 
 // What deleting this account would destroy, and then destroying it. Both are
@@ -1972,19 +2131,19 @@ app.get("/api/v1/accounts/:id/balances", async (c) =>
 );
 app.get("/api/v1/accounts/:id", async (c) => c.json(await getAccount(c.get("actor"), pathId(c))));
 app.post("/api/v1/accounts", async (c) =>
-  created(c, "accounts", await createAccount(c.get("actor"), await body(c))),
+  created(c, "accounts", await createAccount(c.get("actor"), await body(c, accountCreateSchema))),
 );
 // A collection, not a sub-resource on one account: which accounts stay usable
 // is one decision about the set, and a switch per account would make somebody
 // pass through a state their plan does not allow to get to one it does.
 app.put("/api/v1/accounts/active", async (c) =>
-  c.json(await setActiveAccounts(c.get("actor"), await body(c))),
+  c.json(await setActiveAccounts(c.get("actor"), await body(c, activeAccountsSchema))),
 );
 app.put("/api/v1/accounts/:id", async (c) =>
-  c.json(await updateAccount(c.get("actor"), pathId(c), await body(c))),
+  c.json(await updateAccount(c.get("actor"), pathId(c), await body(c, accountUpdateSchema))),
 );
 const archiveAccount: Handler<AppEnv> = async (c) => {
-  const parsed = versionedMutationSchema.extend({ archived: z.boolean() }).parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema.extend({ archived: z.boolean() }));
   return c.json(
     await setAccountArchived(c.get("actor"), pathId(c), parsed.expectedVersion, parsed.archived),
   );
@@ -1992,7 +2151,7 @@ const archiveAccount: Handler<AppEnv> = async (c) => {
 app.post("/api/v1/accounts/:id/archived", archiveAccount);
 app.post("/api/v1/accounts/:id/archive", archiveAccount);
 app.delete("/api/v1/accounts/:id", async (c) => {
-  const parsed = versionedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteAccount(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
 
@@ -2013,24 +2172,34 @@ app.get("/api/v1/recurrences/:id", async (c) =>
   c.json(await getRecurrence(c.get("actor"), pathId(c))),
 );
 app.post("/api/v1/recurrences", async (c) =>
-  created(c, "recurrences", await createRecurrence(c.get("actor"), await body(c))),
+  created(
+    c,
+    "recurrences",
+    await createRecurrence(c.get("actor"), await body(c, recurrenceCreateSchema)),
+  ),
 );
 app.put("/api/v1/recurrences/:id", async (c) =>
-  c.json(await updateRecurrence(c.get("actor"), pathId(c), await body(c))),
+  c.json(await updateRecurrence(c.get("actor"), pathId(c), await body(c, recurrenceUpdateSchema))),
 );
 app.delete("/api/v1/recurrences/:id", async (c) => {
-  const parsed = versionedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteRecurrence(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
 app.get("/api/v1/category-groups", async (c) => c.json(await listCategoryGroups(c.get("actor"))));
 app.post("/api/v1/category-groups", async (c) =>
-  created(c, "category-groups", await createCategoryGroup(c.get("actor"), await body(c))),
+  created(
+    c,
+    "category-groups",
+    await createCategoryGroup(c.get("actor"), await body(c, categoryGroupCreateSchema)),
+  ),
 );
 app.put("/api/v1/category-groups/:id", async (c) =>
-  c.json(await updateCategoryGroup(c.get("actor"), pathId(c), await body(c))),
+  c.json(
+    await updateCategoryGroup(c.get("actor"), pathId(c), await body(c, categoryGroupUpdateSchema)),
+  ),
 );
 app.delete("/api/v1/category-groups/:id", async (c) => {
-  const parsed = versionedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteCategoryGroup(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
 app.get("/api/v1/budget-plans", async (c) => c.json(await listBudgetPlans(c.get("actor"))));
@@ -2038,21 +2207,25 @@ app.get("/api/v1/budget-plans/:id", async (c) =>
   c.json(await getBudgetPlan(c.get("actor"), pathId(c))),
 );
 app.post("/api/v1/budget-plans", async (c) =>
-  created(c, "budget-plans", await createBudgetPlan(c.get("actor"), await body(c))),
+  created(
+    c,
+    "budget-plans",
+    await createBudgetPlan(c.get("actor"), await body(c, budgetPlanCreateSchema)),
+  ),
 );
 app.put("/api/v1/budget-plans/:id", async (c) =>
-  c.json(await updateBudgetPlan(c.get("actor"), pathId(c), await body(c))),
+  c.json(await updateBudgetPlan(c.get("actor"), pathId(c), await body(c, budgetPlanUpdateSchema))),
 );
 app.delete("/api/v1/budget-plans/:id", async (c) => {
-  const parsed = versionedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteBudgetPlan(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
 app.get("/api/v1/budget-entries", async (c) => c.json(await listBudgetEntries(c.get("actor"))));
 app.put("/api/v1/budget-entries", async (c) =>
-  c.json(await setBudgetEntry(c.get("actor"), await body(c))),
+  c.json(await setBudgetEntry(c.get("actor"), await body(c, budgetEntrySetSchema))),
 );
 app.delete("/api/v1/budget-entries/:id", async (c) => {
-  const parsed = versionedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteBudgetEntry(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
 app.get("/api/v1/forecast", async (c) => c.json(await getForecast(c.get("actor"), c.req.query())));
@@ -2079,24 +2252,40 @@ app.post("/api/v1/transaction-templates", async (c) =>
   created(
     c,
     "transaction-templates",
-    await createTransactionTemplate(c.get("actor"), await body(c)),
+    await createTransactionTemplate(c.get("actor"), await body(c, transactionTemplateCreateSchema)),
   ),
 );
 app.put("/api/v1/transaction-templates/:id", async (c) =>
-  c.json(await updateTransactionTemplate(c.get("actor"), pathId(c), await body(c))),
+  c.json(
+    await updateTransactionTemplate(
+      c.get("actor"),
+      pathId(c),
+      await body(c, transactionTemplateUpdateSchema),
+    ),
+  ),
 );
 app.post("/api/v1/transaction-templates/bulk-edit", async (c) =>
-  c.json(await bulkEditTransactionTemplates(c.get("actor"), await body(c))),
+  c.json(
+    await bulkEditTransactionTemplates(
+      c.get("actor"),
+      await body(c, transactionTemplateBulkEditSchema),
+    ),
+  ),
 );
 app.post("/api/v1/transaction-templates/bulk-delete", async (c) =>
-  c.json(await bulkDeleteTransactionTemplates(c.get("actor"), await body(c))),
+  c.json(
+    await bulkDeleteTransactionTemplates(
+      c.get("actor"),
+      await body(c, transactionTemplateBulkDeleteSchema),
+    ),
+  ),
 );
 app.delete("/api/v1/transaction-templates/:id", async (c) => {
-  const parsed = versionedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteTransactionTemplate(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
 app.post("/api/v1/categories/merge", async (c) =>
-  c.json(await mergeCategories(c.get("actor"), categoryMergeSchema.parse(await body(c)))),
+  c.json(await mergeCategories(c.get("actor"), await parsedBody(c, categoryMergeSchema))),
 );
 app.get("/api/v1/payees/suggestions", async (c) =>
   c.json(await listPayeeSuggestions(c.get("actor"), c.req.query("search"))),
@@ -2105,19 +2294,23 @@ app.get("/api/v1/payees/duplicates", async (c) =>
   c.json(await listDuplicatePayees(c.get("actor"))),
 );
 app.post("/api/v1/payees/merge", async (c) =>
-  c.json(await mergePayees(c.get("actor"), payeeMergeSchema.parse(await body(c)))),
+  c.json(await mergePayees(c.get("actor"), await parsedBody(c, payeeMergeSchema))),
 );
 app.get("/api/v1/payees", async (c) =>
   c.json(await listPayees(c.get("actor"), { search: c.req.query("search") })),
 );
 app.post("/api/v1/categories", async (c) =>
-  created(c, "categories", await createCategory(c.get("actor"), await body(c))),
+  created(
+    c,
+    "categories",
+    await createCategory(c.get("actor"), await body(c, categoryCreateSchema)),
+  ),
 );
 app.put("/api/v1/categories/:id", async (c) =>
-  c.json(await updateCategory(c.get("actor"), pathId(c), await body(c))),
+  c.json(await updateCategory(c.get("actor"), pathId(c), await body(c, categoryUpdateSchema))),
 );
 const archiveCategory: Handler<AppEnv> = async (c) => {
-  const parsed = versionedMutationSchema.extend({ archived: z.boolean() }).parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema.extend({ archived: z.boolean() }));
   return c.json(
     await setCategoryArchived(c.get("actor"), pathId(c), parsed.expectedVersion, parsed.archived),
   );
@@ -2125,7 +2318,7 @@ const archiveCategory: Handler<AppEnv> = async (c) => {
 app.post("/api/v1/categories/:id/archived", archiveCategory);
 app.post("/api/v1/categories/:id/archive", archiveCategory);
 app.delete("/api/v1/categories/:id", async (c) => {
-  const parsed = versionedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteCategory(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
 
@@ -2136,25 +2329,25 @@ app.post("/api/v1/transactions/bulk-selection", async (c) =>
   c.json(
     await getBulkTransactionSelection(
       c.get("actor"),
-      bulkTransactionFilterSelectionRequestSchema.parse(await body(c)),
+      await parsedBody(c, bulkTransactionFilterSelectionRequestSchema),
     ),
   ),
 );
 app.post("/api/v1/transactions/bulk-edit", async (c) =>
   c.json(
-    await bulkEditTransactions(c.get("actor"), bulkTransactionEditSchema.parse(await body(c))),
+    await bulkEditTransactions(c.get("actor"), await parsedBody(c, bulkTransactionEditSchema)),
   ),
 );
 app.post("/api/v1/transactions/bulk-delete", async (c) =>
   c.json(
-    await bulkDeleteTransactions(c.get("actor"), bulkTransactionDeleteSchema.parse(await body(c))),
+    await bulkDeleteTransactions(c.get("actor"), await parsedBody(c, bulkTransactionDeleteSchema)),
   ),
 );
 app.get("/api/v1/transactions/:id", async (c) =>
   c.json(await getTransaction(c.get("actor"), pathId(c))),
 );
 app.post("/api/v1/transactions", async (c) => {
-  const parsed = directTransactionCreateSchema.parse(await body(c));
+  const parsed = await parsedBody(c, directTransactionCreateSchema);
   return created(
     c,
     "transactions",
@@ -2167,10 +2360,12 @@ app.post("/api/v1/transactions", async (c) => {
   );
 });
 app.put("/api/v1/transactions/:id", async (c) =>
-  c.json(await updateTransaction(c.get("actor"), pathId(c), await body(c))),
+  c.json(
+    await updateTransaction(c.get("actor"), pathId(c), await body(c, transactionUpdateSchema)),
+  ),
 );
 app.post("/api/v1/transactions/:id/deleted", async (c) => {
-  const parsed = transactionDeletedMutationSchema.parse(await body(c));
+  const parsed = await parsedBody(c, transactionDeletedMutationSchema);
   return c.json(
     await setTransactionDeleted(
       c.get("actor"),
@@ -2189,23 +2384,40 @@ app.get("/api/v1/staged-transactions/:id", async (c) =>
   c.json(await getStage(c.get("actor"), pathId(c))),
 );
 app.post("/api/v1/staged-transactions", async (c) =>
-  created(c, "staged-transactions", await createStage(c.get("actor"), await body(c))),
+  created(
+    c,
+    "staged-transactions",
+    await createStage(c.get("actor"), await body(c, stageCreateSchema)),
+  ),
 );
 app.put("/api/v1/staged-transactions/:id", async (c) =>
-  c.json(await updateStage(c.get("actor"), pathId(c), await body(c))),
+  c.json(
+    await updateStage(c.get("actor"), pathId(c), await body(c, stageUpdateSchema), {
+      mayEditLedgerRecords: c.get("mayDecide"),
+    }),
+  ),
 );
 // The same two shapes the committed routes take: resolve a filter selection
 // into a count and a fingerprint first, then send that back with the edit.
 app.post("/api/v1/staged-transactions/bulk-selection", async (c) =>
-  c.json(await previewBulkStageSelection(c.get("actor"), await body(c))),
+  c.json(
+    await previewBulkStageSelection(
+      c.get("actor"),
+      await body(c, bulkStageFilterSelectionRequestSchema),
+    ),
+  ),
 );
 
 app.post("/api/v1/staged-transactions/bulk-edit", async (c) =>
-  c.json(await bulkEditStages(c.get("actor"), await body(c))),
+  c.json(
+    await bulkEditStages(c.get("actor"), await body(c, bulkStageEditSchema), {
+      mayEditLedgerRecords: c.get("mayDecide"),
+    }),
+  ),
 );
 
 const bulkDeleteStaged: Handler<AppEnv> = async (c) =>
-  c.json(await deleteStages(c.get("actor"), bulkDeleteStageSchema.parse(await body(c))));
+  c.json(await deleteStages(c.get("actor"), await parsedBody(c, bulkDeleteStageSchema)));
 app.post("/api/v1/staged-transactions/bulk-delete", bulkDeleteStaged);
 app.post("/api/v1/staged-transactions/delete", bulkDeleteStaged);
 /**
@@ -2229,7 +2441,7 @@ const wantsFrames = (c: Context<AppEnv>) => acceptsFrames(c.req.header("Accept")
 const framedRefusal = (error: unknown) => errorEnvelope(error, "stream").envelope;
 
 app.post("/api/v1/staged-transactions/commit", async (c) => {
-  const input = commitStageSchema.parse(await body(c));
+  const input = await parsedBody(c, commitStageSchema);
   if (!wantsFrames(c)) return c.json(await commitStages(c.get("actor"), input));
   // The same service, by name, with a fourth argument. Not a second function:
   // `tests/mcp-parity.test.ts` compares the services each transport calls, and
@@ -2249,17 +2461,21 @@ app.post("/api/v1/staged-transactions/commit", async (c) => {
 app.get("/api/v1/proposals", async (c) => c.json(await listProposals(c.get("actor"))));
 app.get("/api/v1/proposals/:id", async (c) => c.json(await getProposal(c.get("actor"), pathId(c))));
 app.post("/api/v1/proposals", async (c) =>
-  created(c, "proposals", await createProposal(c.get("actor"), await body(c))),
+  created(
+    c,
+    "proposals",
+    await createProposal(c.get("actor"), await body(c, proposalCreateSchema)),
+  ),
 );
 app.post("/api/v1/proposals:commit", async (c) =>
-  c.json(await commitProposal(c.get("actor"), await body(c))),
+  c.json(await commitProposal(c.get("actor"), await body(c, proposalCommitSchema))),
 );
 app.delete("/api/v1/proposals/:id", async (c) =>
   c.json(await discardProposal(c.get("actor"), pathId(c))),
 );
 
 app.post("/api/v1/csv/preview", async (c) => {
-  return c.json(await previewCsvAccounts(c.get("actor"), await body(c)));
+  return c.json(await previewCsvAccounts(c.get("actor"), await body(c, csvPreviewInputSchema)));
 });
 app.post("/api/v1/csv/stage", async (c) => {
   // The request's own shape and the byte cap before choosing to stream, as the
@@ -2268,12 +2484,12 @@ app.post("/api/v1/csv/stage", async (c) => {
   // rather than the 422 it is. What only reading the file can find — a row
   // over the cap, a broken quote — still arrives as a frame, which is the
   // streaming rule.
-  const input = csvStageInputSchema.parse(await body(c));
+  const input = await parsedBody(c, csvStageInputSchema);
   assertCsvWithinSizeLimit(input.csv);
-  if (!wantsFrames(c)) return c.json(await stageCsv(c.get("actor"), input));
+  if (!wantsFrames(c)) return c.json(await stageCsv(c.get("actor"), input, importPowers(c)));
   const { response, settled } = streamProgress(
     c,
-    (report) => stageCsv(c.get("actor"), input, { onProgress: report }),
+    (report) => stageCsv(c.get("actor"), input, { ...importPowers(c), onProgress: report }),
     framedRefusal,
   );
   c.set("streamSettled", settled);
@@ -2283,16 +2499,18 @@ app.post("/api/v1/csv/stage", async (c) => {
 // three spellings are the Simple Balance file's, below.
 app.post("/api/v1/statement-file:preview", async (c) =>
   c.json(
-    await previewStatementFile(c.get("actor"), statementPreviewInputSchema.parse(await body(c))),
+    await previewStatementFile(c.get("actor"), await parsedBody(c, statementPreviewInputSchema)),
   ),
 );
 app.post("/api/v1/statement-file:stage", async (c) => {
-  const input = statementStageInputSchema.parse(await body(c));
+  const input = await parsedBody(c, statementStageInputSchema);
   assertStatementWithinSizeLimit(input.file);
-  if (!wantsFrames(c)) return c.json(await stageStatementFile(c.get("actor"), input));
+  if (!wantsFrames(c))
+    return c.json(await stageStatementFile(c.get("actor"), input, importPowers(c)));
   const { response, settled } = streamProgress(
     c,
-    (report) => stageStatementFile(c.get("actor"), input, { onProgress: report }),
+    (report) =>
+      stageStatementFile(c.get("actor"), input, { ...importPowers(c), onProgress: report }),
     framedRefusal,
   );
   c.set("streamSettled", settled);
@@ -2341,7 +2559,7 @@ app.get("/api/v1/ledger-file", async (c) => {
 // does not fit in a query string, and writes nothing at all.
 app.post("/api/v1/ledger-file:preview", async (c) =>
   c.json(
-    await previewLedgerFile(c.get("actor"), ledgerFilePreviewInputSchema.parse(await body(c))),
+    await previewLedgerFile(c.get("actor"), await parsedBody(c, ledgerFilePreviewInputSchema)),
   ),
 );
 // Streamed the way `csv/stage` is, and parsed first for the same reason: a
@@ -2349,7 +2567,7 @@ app.post("/api/v1/ledger-file:preview", async (c) =>
 // not a 200 and an error frame. What only reading the file and the ledger
 // can find arrives as the terminal frame.
 app.post("/api/v1/ledger-file:add", async (c) => {
-  const input = ledgerFileAddInputSchema.parse(await body(c));
+  const input = await parsedBody(c, ledgerFileAddInputSchema);
   if (!wantsFrames(c)) return c.json(await addLedgerFile(c.get("actor"), input));
   const { response, settled } = streamProgress(
     c,
@@ -2365,7 +2583,7 @@ app.post("/api/v1/ledger-file:add", async (c) => {
 // a transaction a service refuses, a balance that does not come out — is the
 // terminal frame.
 app.post("/api/v1/ledger-file:move", async (c) => {
-  const input = ledgerFileMoveInputSchema.parse(await body(c));
+  const input = await parsedBody(c, ledgerFileMoveInputSchema);
   if (!wantsFrames(c)) return c.json(await moveLedgerFile(c.get("actor"), input));
   const { response, settled } = streamProgress(
     c,

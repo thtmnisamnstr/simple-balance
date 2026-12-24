@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useRef } from "react";
-import { Bot, CalendarClock, History, Monitor } from "lucide-react";
+import { Bot, CalendarClock, History, Monitor, Terminal } from "lucide-react";
 import type { ActorSource } from "../../shared/domain.js";
 import { api, queryString, type AuditEvent, type Page } from "../api.js";
 import { Alert, Badge, Button, EmptyState, PageHeader, Skeleton } from "../components.js";
@@ -15,6 +15,7 @@ import { formatTimestamp } from "../money.js";
  */
 function actorPresentation(source: ActorSource | string) {
   if (source === "mcp") return { Icon: Bot, tone: "blue" as const, label: "Agent" };
+  if (source === "http") return { Icon: Terminal, tone: "blue" as const, label: "Program" };
   if (source === "schedule") {
     return { Icon: CalendarClock, tone: "amber" as const, label: "Scheduled" };
   }

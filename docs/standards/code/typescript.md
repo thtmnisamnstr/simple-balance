@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1733`, `src/server/http-security.ts:530` and `:1003`),
+(`src/server/api.ts:1839`, `src/server/http-security.ts:535` and `:1008`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -332,7 +332,7 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1521`.)
+(`src/shared/domain.ts:1522`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
@@ -340,7 +340,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:3782-3785`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:3783-3786`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
@@ -368,7 +368,7 @@ a total: another arriving does not falsify a sentence here.
 ### 2.5 Discriminated unions carry the discriminant in the name
 
 **House.** A transaction draft is a union on `type`, and each member declares it
-as a literal (`src/shared/domain.ts:652`). Every
+as a literal (`src/shared/domain.ts:653`). Every
 function that takes one either handles all three or narrows first. This is why
 `noFallthroughCasesInSwitch` was free: there was nothing to find.
 

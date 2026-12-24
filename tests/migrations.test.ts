@@ -437,9 +437,12 @@ describe("migration baseline", () => {
   /**
    * PostgreSQL refuses to use an enum's new value in the transaction that adds
    * it, and every pending file runs in one. So a statement here, or in a later
-   * file, that writes the value would stop an upgrade that starts below 0029.
+   * file, that writes the value would stop an upgrade that starts below it.
    */
-  it("adds the statement kind and writes nothing with it", async () => {
+  it.each([
+    ["statement", "0029_statement_import_kind.sql", "import_batch_kind"],
+    ["http", "0031_http_actor_source.sql", "actor_source"],
+  ])("adds the value %s and writes nothing with it", async (value, file, type) => {
     const files = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql"));
     const using = [];
     for (const name of files) {
@@ -447,14 +450,9 @@ describe("migration baseline", () => {
         .split("\n")
         .filter((line) => !line.trimStart().startsWith("--"))
         .join("\n");
-      if (statements.includes("'statement'")) using.push([name, statements.trim()]);
+      if (statements.includes(`'${value}'`)) using.push([name, statements.trim()]);
     }
-    expect(using).toEqual([
-      [
-        "0029_statement_import_kind.sql",
-        `ALTER TYPE "public"."import_batch_kind" ADD VALUE 'statement';`,
-      ],
-    ]);
+    expect(using).toEqual([[file, `ALTER TYPE "public"."${type}" ADD VALUE '${value}';`]]);
   });
 
   /**

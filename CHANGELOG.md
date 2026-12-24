@@ -25,6 +25,18 @@ proposal too. There are nine tools: two at `ledger:read`, eight at
 `ledger:stage`, all nine at `ledger:write`. They add about 2,000 tokens to an
 agent's tool list at `ledger:read` and 15,000 above it.
 
+**A program of your own can use the HTTP API.** `/api/v1` answered a signed-in
+browser and nothing else. It now also takes the token an agent gets, so a script
+or another application signs in the same way, is approved on the same screen,
+and is held to the scopes you allow it. [The HTTP API](docs/http-api.md) has the
+steps. A request without the scope it needs says which one that is, and one with
+a misspelled field or parameter is refused rather than half understood. Deleting
+your account, setting a password and anything about a plan still take you,
+signed in.
+
+Activity marks what one did as **Program**, and Settings lists it with your
+agents. Disconnecting it there stops it on both.
+
 **One CSV can fill several accounts.** Every CSV import went into one account,
 so a file covering several had to be split up first, and a whole-ledger export
 could only come back one account at a time. If a column says which account each
@@ -176,6 +188,11 @@ each one that came due, wrote a line to the log and went on. The first sweep
 after upgrading sends one message for each reminder that was missed, about the
 most recent day it missed. A recurring transaction's own rows and mail were not
 affected.
+
+**An agent is no longer told to sign in again because the database was down.**
+While it could not be reached, `/mcp` answered that the token was no good, and
+an agent that believes that gives up its sign-in. It is a server error now, and
+the agent tries again.
 
 **A large CSV no longer holds everybody up while it is read.** Ten megabytes of
 very short rows took over a second to parse, and the server answered nobody else

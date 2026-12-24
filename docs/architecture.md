@@ -209,7 +209,7 @@ trial balance; only the two transports may import it, and it writes nothing.
 ## Tenancy
 
 Browser requests carry a same-origin secure session cookie. MCP requests carry a
-scoped OAuth access token. Both resolve to an internal `Actor`, and every service
+scoped OAuth access token, and so does a program calling `/api/v1`. All resolve to an internal `Actor`, and every service
 query is scoped by `actor.userId`. An id belonging to someone else comes back as
 not found, not as forbidden.
 
@@ -229,9 +229,10 @@ deletion fail, which is the safe way for that mistake to surface. The one thing
 no cascade reaches is `auth_verification`, which has no user column; a pending
 password reset holds the user id in its value and is removed explicitly.
 
-Deleting is reachable only with a session cookie. Every `/api/v1` route resolves
-one, so an MCP token cannot reach it and no agent can delete the person whose
-ledger it was lent a corner of.
+Deleting is reachable only with a session cookie. A token reaches the routes
+`src/server/http-scopes.ts` gives a scope to and no others, and deleting is not
+one of them, so no agent and no program can delete the person whose ledger it
+was lent a corner of.
 
 `ALLOWED_EMAILS` is consulted when an account is created and at no other time.
 It is optional, so making it a condition of signing in would shut everyone out

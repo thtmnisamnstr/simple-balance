@@ -3298,7 +3298,8 @@ input[type="radio"] {
   background: var(--fill-subtle);
 }
 
-.activity-icon.mcp {
+.activity-icon.mcp,
+.activity-icon.http {
   color: var(--blue);
   background: var(--blue-soft);
 }

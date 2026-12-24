@@ -312,7 +312,7 @@ why, market prices among it. Tags are planned and not built.
   guarantees
 - [Deployment](docs/deployment.md): every setting, reverse proxies, backups
 - [Upgrades](docs/upgrades.md): moving between versions
-- [MCP](docs/mcp.md): scopes, tools, and what an agent can do
+- [MCP](docs/mcp.md) for agents, [the HTTP API](docs/http-api.md) for programs
 - [Roadmap](docs/roadmap.md): what is planned, in order, and the evidence for it
 - [Changelog](CHANGELOG.md)
 - [Security](SECURITY.md): reporting a vulnerability

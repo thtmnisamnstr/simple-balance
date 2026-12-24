@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { ROUTE_SCOPES } from "../src/server/http-scopes.js";
 import { renamedRoutes } from "./support/routes.js";
 
 /**
@@ -87,14 +88,37 @@ describe("the published route table", () => {
 });
 
 /**
+ * What a token may reach, in the three places that say so: the table the server
+ * enforces, this guide's scope column, and the tools' own scopes, which
+ * `tests/mcp-parity.test.ts` compares the same table with.
+ */
+describe("the scope each route needs", () => {
+  it("is the one the guide publishes, and a route with none takes no token", async () => {
+    const guide = await readFile(guidePath, "utf8");
+    const published = [
+      ...guide.matchAll(/^\| `((?:GET|POST|PUT|DELETE) \/api\/v1[^`]*)` \| (.+?) \|$/gm),
+    ].map((match) => [match[1]!.replace(/\{([^}]+)\}/g, ":$1"), match[2]!.replaceAll("`", "")]);
+    const enforced = (await registeredRoutes()).map((route) => [
+      route,
+      ROUTE_SCOPES.get(route) ?? "session only",
+    ]);
+    expect(published.sort()).toEqual(enforced.sort());
+  });
+
+  it("names no route the server does not register", async () => {
+    const registered = new Set(await registeredRoutes());
+    expect([...ROUTE_SCOPES.keys()].filter((route) => !registered.has(route))).toEqual([]);
+  });
+});
+
+/**
  * The three conventions the four renamed paths had drifted from.
  *
  * Each was found by somebody reading both files rather than by anything that
- * fails, and the cost of fixing them was only small because `/api/v1` is
- * cookie-only and same-origin: no client outside this image could have been
- * calling them. That window closes when bearer tokens land, so the point of
- * these three lines is that the drift cannot come back while it is still free
- * to correct.
+ * fails, and the cost of fixing them was only small because `/api/v1` was
+ * cookie-only and same-origin then: no client outside this image could have been
+ * calling them. A program can now, so a path that drifts is one somebody's
+ * script has to be told about.
  */
 describe("the conventions the paths follow", () => {
   it("keeps the staged queue under one collection name", async () => {
@@ -172,10 +196,10 @@ describe("the conventions the paths follow", () => {
 /**
  * The paths a rename left behind, still answering.
  *
- * `/api/v1` is cookie-only and same-origin, so the argument for renaming rather
- * than deprecating was that the only client which could be calling the old
- * spellings ships in this image. That is true of this image and not of the one
- * already running: a tab left open across the upgrade is serving the previous
+ * `/api/v1` was cookie-only and same-origin then, so the argument for renaming
+ * rather than deprecating was that the only client which could be calling the
+ * old spellings shipped in the same image. That was true of that image and not
+ * of the one already running: a tab left open across the upgrade is serving the previous
  * build, and would have met a 404 on the first archive somebody attempted.
  *
  * So each old path is registered against the same handler as its replacement.

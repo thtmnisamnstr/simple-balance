@@ -187,48 +187,56 @@ const grantById = async (id: string) => {
   return record;
 };
 
+/**
+ * What a token says, where this deployment signed it and it has not run out.
+ *
+ * Only the checks on the token itself are caught. The key is read outside them,
+ * because a database that cannot be reached says nothing about a token, and an
+ * agent told that its own is no good asks somebody to sign it in again.
+ */
+async function claimsOf(jwt: string) {
+  const none = () => null;
+  const header = await Promise.resolve(jwt).then(decodeProtectedHeader).catch(none);
+  if (header?.kid !== ACTIVE_KEY_ID || header.alg !== "RS256") return null;
+  const config = getConfig();
+  const key = await getSigningKey();
+  const verified = await jwtVerify(jwt, await importJWK(key.publicJwk, key.algorithm), {
+    algorithms: ["RS256"],
+    issuer: config.baseUrl,
+    audience: `${config.baseUrl}/mcp`,
+  }).catch(none);
+  return verified?.payload ?? null;
+}
+
 /** Who a bearer token speaks for and what it may do, or null for one that is no good here. */
 export async function sessionForMcpToken(jwt: string) {
-  try {
-    const header = decodeProtectedHeader(jwt);
-    if (header.kid !== ACTIVE_KEY_ID || header.alg !== "RS256") return null;
-    const config = getConfig();
-    const key = await getSigningKey();
-    const publicKey = await importJWK(key.publicJwk, key.algorithm);
-    const result = await jwtVerify(jwt, publicKey, {
-      algorithms: ["RS256"],
-      issuer: config.baseUrl,
-      audience: `${config.baseUrl}/mcp`,
-    });
-    const grantId = result.payload.grant_id;
-    if (typeof grantId !== "string" || !grantId) return null;
-    let record = await grantById(grantId);
-    if (!record) {
-      // Signed by this deployment and not here: revoked, or issued a moment ago
-      // by a replica still running 0.2.2.
-      await adoptGrant(grantId);
-      record = await grantById(grantId);
-    }
-    // A grant that has been revoked is gone from this table, so a JWT naming it
-    // stops working the moment somebody takes the access back rather than when
-    // it would have expired. The three checks below are the claims agreeing
-    // with the row: a signature proves this deployment issued the token, not
-    // that the grant it names is still the one it was issued for.
-    //
-    // `revoked` is not one of them. The library sets it when the browser
-    // session that approved the agent signs out, and signing out of a browser
-    // has never disconnected an agent here. Settings is where that is done, and
-    // it deletes the row.
-    if (
-      !record?.userId ||
-      record.userId !== result.payload.sub ||
-      record.clientId !== result.payload.client_id ||
-      record.expiresAt.getTime() <= Date.now()
-    ) {
-      return null;
-    }
-    return { userId: record.userId, clientId: record.clientId, scopes: record.scopes };
-  } catch {
+  const claims = await claimsOf(jwt);
+  const grantId = claims?.grant_id;
+  if (typeof grantId !== "string" || !grantId) return null;
+  let record = await grantById(grantId);
+  if (!record) {
+    // Signed by this deployment and not here: revoked, or issued a moment ago
+    // by a replica still running 0.2.2.
+    await adoptGrant(grantId);
+    record = await grantById(grantId);
+  }
+  // A grant that has been revoked is gone from this table, so a JWT naming it
+  // stops working the moment somebody takes the access back rather than when
+  // it would have expired. The three checks below are the claims agreeing
+  // with the row: a signature proves this deployment issued the token, not
+  // that the grant it names is still the one it was issued for.
+  //
+  // `revoked` is not one of them. The library sets it when the browser
+  // session that approved the agent signs out, and signing out of a browser
+  // has never disconnected an agent here. Settings is where that is done, and
+  // it deletes the row.
+  if (
+    !record?.userId ||
+    record.userId !== claims?.sub ||
+    record.clientId !== claims.client_id ||
+    record.expiresAt.getTime() <= Date.now()
+  ) {
     return null;
   }
+  return { userId: record.userId, clientId: record.clientId, scopes: record.scopes };
 }

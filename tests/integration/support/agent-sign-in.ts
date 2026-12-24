@@ -163,6 +163,18 @@ export function agentDeployment(label: string) {
       return { status: response.status, ...body };
     },
 
+    /** A request as a program makes one: a token, and neither a cookie nor an Origin. */
+    program(accessToken: string, method: string, path: string, body?: unknown) {
+      return app.request(new URL(path, BASE).toString(), {
+        method,
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          ...(method === "GET" ? {} : { "content-type": "application/json" }),
+        },
+        ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
+      });
+    },
+
     /** The status `/mcp` answers this token with: 200 for a grant that stands. */
     async mcp(accessToken: string) {
       const response = await request("/mcp", {

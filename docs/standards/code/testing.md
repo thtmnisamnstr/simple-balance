@@ -7,7 +7,7 @@ keeping.
 | --- | --- | --- | --- |
 | Unit (node) | 240 | `npm test` | nothing |
 | Unit (jsdom) | 70 | `npm test` | nothing |
-| Integration | 107 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Integration | 108 | `npm test` **or** `npm run test:integration` | PostgreSQL |
 | Browser | 13 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 312 pass, 105 skip | **3,941 pass, 1,173 skip** |
-| `npm test`, database set | 417 pass | **5,114 pass** |
-| `npm run test:integration` | 107 pass | 1,176 pass |
+| `npm test`, no database | 312 pass, 106 skip | **3,947 pass, 1,189 skip** |
+| `npm test`, database set | 418 pass | **5,136 pass** |
+| `npm run test:integration` | 108 pass | 1,192 pass |
 
-The integration tier reports 1,176 tests on its own and 1,173 skips inside a
+The integration tier reports 1,192 tests on its own and 1,189 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 3,941 rather than among the skips, which is why the two rows add up
-to 5,114 both times.
+among the 3,947 rather than among the skips, which is why the two rows add up
+to 5,136 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -42,7 +42,7 @@ question about the router rather than about a ledger. All three run on every
 `npm test`, database or not, and that file therefore counts as passing rather
 than skipped in the first row.
 
-The first row is what CI and `npm run verify` see, and 3,941 is the number that
+The first row is what CI and `npm run verify` see, and 3,947 is the number that
 actually gates a change by default. The second is what a developer with a local
 PostgreSQL sees, and it is strictly better. Reporting the second as though it
 were the first overstates what the gate covers, which is a mistake worth naming
@@ -581,15 +581,15 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 71 of the 107 files
+creates, migrates and registers the drop in one call, and 71 of the 108 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
 helper exists to end, and its docstring says so. `dropScratchDatabase` covers
 the 13 hand-rolled files that only need the guarded teardown.
 
-Seventy-one, thirteen and twenty-three, which is all hundred and seven. The last
-twenty-three take neither helper by name. Four of them get a database from
+Seventy-one, thirteen and twenty-four, which is all hundred and eight. The last
+twenty-four take neither helper by name. Five of them get a database from
 `agentDeployment()` (`tests/integration/support/agent-sign-in.ts`), which takes
 the helper for them. The other nineteen hand-roll all of it — their own admin
 client, their own `create database`, their own `runMigrations`, their own drop.

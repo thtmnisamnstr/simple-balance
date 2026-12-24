@@ -116,63 +116,31 @@ advertising differ between them (`docs/monetization.md`).
 
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
-| 1 | SB-030 | Programmatic HTTP access | S | The contract is documented as public and nothing outside a browser can use it |
-| 2 | SB-036 | Fix what is already known to be wrong | M | Six high findings, most of them small |
-| 3 | SB-037 | Match the two halves of a transfer | M | Two statements between them count a card payment as income and as spending |
-| 4 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
-| 5 | SB-039 | Suggest a category from the payee's last | S | The same |
-| 6 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 7 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
-| 8 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 9 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 10 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 11 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 12 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 13 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 14 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 15 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 16 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 17 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 18 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 19 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 1 | SB-036 | Fix what is already known to be wrong | M | Six high findings, most of them small |
+| 2 | SB-037 | Match the two halves of a transfer | M | Two statements between them count a card payment as income and as spending |
+| 3 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
+| 4 | SB-039 | Suggest a category from the payee's last | S | The same |
+| 5 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
+| 6 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
+| 7 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 8 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
+| 9 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 10 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 11 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 12 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 13 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 14 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 15 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 16 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 17 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 18 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, and three things in it differ from what this page said
-before. Reconciliation was nearly last and is now sixth. Bank sync was second
-and is seventeenth, because items 2 to 6 are what a sync would need anyway. And
+before. Reconciliation was nearly last and is now fifth. Bank sync was second
+and is sixteenth, because items 1 to 5 are what a sync would need anyway. And
 transfers that arrive as two entries, and files that need fixing by hand, each
 have a story of their own near the top, because the same two complaints turned
 up in every field that was read.
-
-## SB-030 — Programmatic HTTP access
-
-**Priority 202. Depends on nothing. Being built.**
-
-`/api/v1` authenticates with a cookie and nothing else, and every state-changing
-request must be same-origin and declare JSON, so nothing outside a browser can
-reach it. That was a reasonable place to stop while MCP was the answer for
-programmatic access, and it stops being one the moment the HTTP contract is
-documented as public.
-
-The cheap correct version reuses what is already here: accept the OAuth bearer
-tokens the MCP server issues, on the same three scopes, with the actor's source
-distinguishing them in the audit log. No second authentication system and no new
-token format. The same-origin requirement then applies to cookie-authenticated
-requests, which is where it belongs, because a bearer request carries no ambient
-credential for another site to forge.
-
-It serves programs that can sign in and refresh. A spreadsheet, a dashboard or a
-phone's shortcut can hold a token and cannot do either, and a token for those is
-a different decision (question 2).
-
-**Acceptance criteria**
-
-- Every `/api/v1` route a scope covers answers a bearer token holding it, and
-  refuses one that does not with the scope it needs
-- Deleting an account, setting a password and billing stay reachable from a
-  session only
-- The audit log tells a browser, an agent over MCP and a program over HTTP apart
-- A cookie request is held to the same origin exactly as it is now
-- A revoked connection stops working on both surfaces at once
 
 ## SB-036 — Fix what is already known to be wrong
 
@@ -914,9 +882,40 @@ Each has a suggested answer, and the story it holds up.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first five are written, tested and waiting for the
+**done** is in a release. The first six are written, tested and waiting for the
 next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-030 — Programmatic HTTP access
+
+**Priority 202. Done, unreleased, carrying migration 0031. Depends on nothing.**
+
+`/api/v1` authenticated with a cookie and nothing else, and every state-changing
+request had to be same-origin, so nothing outside a browser could reach it. That
+was a reasonable place to stop while MCP was the answer for programmatic access,
+and it stopped being one the moment the HTTP contract was documented as public.
+
+**What was built**
+
+- The routes take the token the MCP server issues, on the same three scopes. No
+  second authentication system and no new token format.
+- One table of the scope each route needs, `src/server/http-scopes.ts`, held to
+  the scope of the tool that does the same thing and to the published list. A
+  route missing from it answers a browser only. That is where deleting an
+  account, setting a password and billing stay.
+- A refusal names the scope it needed, and a token that has run out is told so.
+- The same-origin check is waived only for a token that verified, so a cookie is
+  held to it exactly as before.
+- Activity marks a program apart from an agent and a browser. Disconnecting one
+  in Settings stops it over both on its next request.
+- [How to sign a program in](http-api.md), with commands that were run.
+
+**What is left**
+
+It serves programs that can sign in and refresh. A spreadsheet, a dashboard or a
+phone's shortcut can hold a token and cannot do either, and a token for those is
+a different decision (question 2). A page on another site still cannot call the
+API from a browser, and nobody has asked for that.
 
 ## SB-020 — Widen what an agent may propose
 

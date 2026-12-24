@@ -77,6 +77,7 @@ const declared = {
     "Split transactions across several categories",
     "Bulk edit and delete, up to ten thousand rows",
     "An MCP server with the same capabilities as the web app, carrying the money guides smpl.money publishes",
+    "An HTTP API that programs of your own can call, on the same scoped tokens an agent gets",
     "Email reminders, where a mail server is configured",
   ],
   /** What the paid plan changes, and nothing else does. */
