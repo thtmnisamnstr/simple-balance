@@ -208,9 +208,11 @@ kit carried no picture of the only screen that says what the paid plan costs.
 It is photographed now, but only where the deployment being photographed
 answers `billingAvailable` — so to get that picture, run the app with the five
 `STRIPE_*` settings and `SB_BILLING_ENABLED=true` before running this script.
-Without them the run says so and captures the other screens as before, because
-a picture of a tab reading "this deployment is not selling subscriptions at the
-moment" advertises the opposite of what it is for.
+Without them the run says so, captures the other screens, and leaves the plan
+tab's last pictures and their two manifest entries alone, because a picture of a
+tab reading "this deployment is not selling subscriptions at the moment"
+advertises the opposite of what it is for. Look at them: they are still right
+only while that tab has not changed.
 
 ## 5. Finish
 

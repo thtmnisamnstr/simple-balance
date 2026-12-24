@@ -158,12 +158,18 @@ async function main() {
     const res = await fetch("/api/auth/methods");
     return res.ok ? ((await res.json()).billingAvailable ?? false) : false;
   });
+  const kept = sells
+    ? []
+    : JSON.parse(readFileSync("docs/product/screenshots.json", "utf8")).shots.filter(
+        (shot) => shot.route === "/settings/plan",
+      );
   if (sells) routes.push("/settings/plan");
-  else console.log("no Stripe on this deployment, so no plan tab to photograph");
+  else
+    console.log(`no Stripe on this deployment, so ${kept.length} plan pictures stay as they were`);
 
   const slug = (route) =>
     route === "/" ? "dashboard" : route.replace(/^\//, "").replace(/\//g, "-");
-  const shots = [];
+  const shots = [...kept];
 
   for (const theme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: theme });

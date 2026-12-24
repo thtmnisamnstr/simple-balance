@@ -179,7 +179,7 @@ export default function ActivityPage() {
       <PageHeader
         eyebrow="Security"
         title="Activity history"
-        description="Changes made here and by agents, kept in order and never rewritten. Newest first, a hundred at a time."
+        description="Changes made here, by agents and by programs, kept in order and never rewritten. Newest first, a hundred at a time."
       />
       {events.error ? <Alert>{events.error.message}</Alert> : null}
       {items.length ? (

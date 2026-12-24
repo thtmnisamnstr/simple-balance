@@ -184,7 +184,7 @@ integration("the money guides over a real connection", () => {
   });
 
   /**
-   * The net-worth guide's "Things it can't put a price on", followed as its
+   * The net-worth guide's "Investments, a home or a car", followed as its
    * step map says, over the connection an agent has. A new value goes in as a
    * dated entry for the difference, so the months before it keep the value they
    * had and the trend the guide is about stays true; changing the opening
@@ -195,7 +195,7 @@ integration("the money guides over a real connection", () => {
   it("records a new value the way the net-worth step says, leaving the trend's history alone", async () => {
     const { IN_SIMPLE_BALANCE } = await import("../../src/server/learn/in-simple-balance.js");
     const step = IN_SIMPLE_BALANCE["net-worth"]!.find(
-      (one) => one.step === "Things it can't put a price on",
+      (one) => one.step === "Investments, a home or a car",
     )!;
     expect(step.tools).toEqual(["create_account", "get_account", "create_transaction"]);
 

@@ -725,7 +725,7 @@ export function OAuthConsent() {
           <Bot size={29} />
         </div>
         <span className="eyebrow">Agent authorization</span>
-        <h1>Allow this MCP client?</h1>
+        <h1>Allow access to your ledger?</h1>
         {unavailable ? (
           <Alert>{unavailable}</Alert>
         ) : !request.data ? (

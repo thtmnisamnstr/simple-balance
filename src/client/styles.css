@@ -3185,6 +3185,11 @@ input[type="radio"] {
   overflow-wrap: anywhere;
 }
 
+.proposed-review > .proposed-changes:first-child > li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .proposed-changes dl > div {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);

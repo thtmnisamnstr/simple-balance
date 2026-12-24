@@ -208,8 +208,8 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
             <div>
               <h2>Proposed changes</h2>
               <p>
-                What an agent asked to change about entries already in your books. Nothing changes
-                until you commit it.
+                What an agent or a program asked to change about entries already in your books.
+                Nothing changes until you commit it.
               </p>
             </div>
           </div>

@@ -1885,15 +1885,15 @@ app.use(
 const refuseUnknown = (sent: object, known: readonly string[], what: string) => {
   const keys = Object.keys(sent).filter((key) => !known.includes(key));
   if (keys.length === 0) return;
-  const named = keys.map((key) => `"${key}"`).join(", ");
-  throw new z.ZodRealError([
-    {
-      code: "unrecognized_keys",
-      keys,
-      path: [],
-      message: `This request takes no ${what} called ${named}`,
-    },
-  ]);
+  throw new z.ZodRealError(
+    keys.map((key) => ({
+      code: "unrecognized_keys" as const,
+      keys: [key],
+      // On the key rather than on the whole request, so `field` names it.
+      path: [key],
+      message: `This request takes no ${what} called "${key}"`,
+    })),
+  );
 };
 app.use("/api/v1/*", async (c, next) => {
   const route = c.get("program") && routeOf(c);

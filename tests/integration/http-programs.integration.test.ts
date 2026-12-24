@@ -274,7 +274,7 @@ integration("a program calling the HTTP API with a token", () => {
       const [method, pattern] = route.split(" ") as [string, string];
       const path = pattern.replace(":report", "net-worth").replace(/:(?:id|clientId)\b/, id);
       const response = await server.program(tokens.write, method, `${path}?dryRn=true`);
-      if (response.status !== 422 || !(await response.text()).includes("dryRn")) {
+      if (response.status !== 422 || !(await response.text()).includes('"field":"dryRn"')) {
         quiet.push(`${route} answered ${response.status}`);
       }
     }
