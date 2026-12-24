@@ -196,11 +196,24 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
   -c "select create_reference_table('auth_agent_consent')"
 ```
 
+And the table of proposed changes `0030` added, which is distributed with the
+rest of the ledger:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+  -c "set local citus.multi_shard_modify_mode = 'sequential'" \
+  -c "alter table change_proposal drop constraint change_proposal_user_id_auth_user_id_fk" \
+  -c "alter table change_proposal drop constraint change_proposal_pkey" \
+  -c "alter table change_proposal add primary key (user_id, id)" \
+  -c "select create_distributed_table('change_proposal', 'user_id', colocate_with => 'user_preferences')" \
+  -c "alter table change_proposal add constraint change_proposal_user_id_auth_user_id_fk foreign key (user_id) references auth_user (id) on delete cascade"
+```
+
 A cluster that was already distributed when it upgraded has nothing to do here:
-`0028` did it. Without this step the application still works, but those four
-tables stay on the coordinator alone rather than being copied to every node.
+`0028` and `0030` did it. Without these steps the application still works, but
+those five tables stay on the coordinator alone.
 `select citus_table_type, count(*) from citus_tables group by 1` should answer
-17 distributed and 18 reference.
+18 distributed and 18 reference.
 
 **Take a dump first.** It rewrites fourteen primary keys and rebuilds every index
 on them, and while it is atomic, an `ALTER TABLE` that takes a lock on

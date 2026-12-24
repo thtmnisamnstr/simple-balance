@@ -211,6 +211,13 @@
       "when": 1798133157048,
       "tag": "0029_statement_import_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798143048572,
+      "tag": "0030_change_proposals",
+      "breakpoints": true
     }
   ]
 }

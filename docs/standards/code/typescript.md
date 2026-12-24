@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1726`, `src/server/http-security.ts:530` and `:1003`),
+(`src/server/api.ts:1733`, `src/server/http-security.ts:530` and `:1003`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -105,7 +105,7 @@ judge the decision, only keep the evidence for it true.
 
 ### 1.4 `noUncheckedIndexedAccess` is declined, for now
 
-**Contested.** 631 errors, **62 of them in `src`** and the rest in `tests`. It
+**Contested.** 655 errors, **66 of them in `src`** and the rest in `tests`. It
 is the setting on this list most worth having, because indexing into an array or
 a record is exactly where an `undefined` arrives unannounced.
 
@@ -116,11 +116,11 @@ expression group, all of which hand back `undefined` with the flag off. So it is
 the flag that would add to that count rather than the flag that explains it,
 which is what 2.2 says from the other end.
 
-It is declined because 575 sites cannot be reviewed carefully in one change, and
+It is declined because 655 sites cannot be reviewed carefully in one change, and
 mechanically silencing them with `!` would convert a real check into a
 formality — the same defect the flag exists to catch, now written down. If it is
 ever adopted it should be one directory at a time, and the split above says
-which one first: `src` is 62 of the 575 and all of the benefit, since a test
+which one first: `src` is 66 of the 655 and all of the benefit, since a test
 that indexes a fixture it wrote three lines earlier learns nothing from being
 told the row might be missing.
 
@@ -132,14 +132,16 @@ the add files a category it created under the id the create returned, each one
 more read of a `.returning()` row the flag cannot see is there. It moved to 62
 when moving a ledger arrived, for the same reason once more: a move reads the
 transaction `createTransactionWithinTx` returned, to know which archived
-accounts it wrote into. The total went
-from 441 to 575 because the branch added tests, and a number that every new
+accounts it wrote into. It moved to 66 with
+proposed changes, which insert a row, summarize it and hand the summary back,
+and that is four more reads of the same kind. The total went
+from 441 to 655 because the branch added tests, and a number that every new
 test file moves is one a check would teach people to bump without reading. So
-**62 is held by a test and 575 is a reading**, which is the same division `testing.md` makes about its own two
+**66 is held by a test and 655 is a reading**, which is the same division `testing.md` makes about its own two
 tables and for the same reason.
 
 `exactOptionalPropertyTypes` (110) and `noPropertyAccessFromIndexSignature`
-(966) are declined outright. Both readings, both taken the same day as the 575.
+(966) are declined outright. Both readings, both taken when the total above was 575.
 
 Each is the error count from `npx tsc -p tsconfig.json --noEmit --<flag>`, taken
 against the whole of `tsconfig.json`. What that is had been stated wrongly here:
@@ -239,7 +241,7 @@ export type CategoryKind = (typeof categoryKinds)[number];
 (`src/shared/domain.ts:120-121`.)
 
 The array is the single source: Zod validates from it, the database enum is
-generated from it (`src/server/db/schema.ts:384`),
+generated from it (`src/server/db/schema.ts:385`),
 and the UI iterates it (`src/client/pages/CategoriesPage.tsx:138`).
 Adding a member is one edit, and every one of those follows.
 
@@ -330,7 +332,7 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1511`.)
+(`src/shared/domain.ts:1521`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
@@ -338,7 +340,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:3597-3600`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:3782-3785`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
@@ -366,7 +368,7 @@ a total: another arriving does not falsify a sentence here.
 ### 2.5 Discriminated unions carry the discriminant in the name
 
 **House.** A transaction draft is a union on `type`, and each member declares it
-as a literal (`src/shared/domain.ts:642`). Every
+as a literal (`src/shared/domain.ts:652`). Every
 function that takes one either handles all three or narrows first. This is why
 `noFallthroughCasesInSwitch` was free: there was nothing to find.
 
@@ -629,7 +631,7 @@ updateTransaction(actor, id, input, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1206`, `:2601` and `:2717`.)
+(`src/server/services/transactions.ts:1206`, `:2605` and `:2721`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance

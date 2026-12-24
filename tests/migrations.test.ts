@@ -458,6 +458,33 @@ describe("migration baseline", () => {
   });
 
   /**
+   * A 0.2.2 replica runs beside this while a rollout moves, so 0030 may only
+   * add. It has to distribute its own table, for 0028's reason, and before the
+   * foreign key: a plain table holding one cannot be distributed at all.
+   */
+  it("adds proposed changes as one new table, and distributes it itself", async () => {
+    const sql = await readFile(path.join(migrationDirectory, "0030_change_proposals.sql"), "utf8");
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    expect([...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1])).toEqual([
+      "change_proposal",
+    ]);
+    const altered = [...statements.matchAll(/ALTER TABLE "?([a-z_]+)"?/gi)].map(
+      (match) => match[1],
+    );
+    expect(new Set(altered)).toEqual(new Set(["change_proposal"]));
+    expect(statements).not.toMatch(/\bDROP (?!constraint change_proposal_pkey)\b/i);
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+    expect(
+      statements.indexOf("create_distributed_table('change_proposal', 'user_id'"),
+    ).toBeLessThan(statements.indexOf(`ADD CONSTRAINT "change_proposal_user_id_auth_user_id_fk"`));
+    expect(statements).toContain("ON DELETE cascade");
+  });
+
+  /**
    * 0026 is written and unreleased, so it can still be regenerated, and a
    * regeneration is where its two promises break without anybody meaning
    * them to. The columns are metadata-only: two nullable origins and a kind

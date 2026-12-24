@@ -60,8 +60,8 @@ const parameterList = (body: string): string => {
  * A declaration that advertises the parameter and cannot be composed anyway.
  *
  * Two shapes, because they fail differently. A mutation that never hands the
- * parameter to `withTransaction` — or to `oauthTransaction`, which joins it the
- * same way and takes it last — runs outside the caller's transaction; and
+ * parameter to `withTransaction` — or to `oauthTransaction` or `inBatches`, which
+ * join it the same way and take it last — runs outside the caller's transaction; and
  * anything that opens `getDb().transaction` while holding the caller's is
  * ignoring it outright, which is worth refusing whether it writes or not.
  */
@@ -69,7 +69,9 @@ const opensItsOwn = (declaration: Declaration, mutations: ReadonlySet<string>) =
   /\bgetDb\s*\(\s*\)\s*\.transaction\b/.test(declaration.body) ||
   (mutations.has(declaration.name) &&
     !/\bwithTransaction\s*\(\s*transaction\b/.test(declaration.body) &&
-    !/\boauthTransaction\s*\([\s\S]*,\s*transaction\s*,?\s*\)/.test(declaration.body));
+    !/\b(?:oauthTransaction|inBatches)\s*\([\s\S]*,\s*transaction\s*,?\s*\)/.test(
+      declaration.body,
+    ));
 
 const read = (files: readonly SourceFile[]): Declaration[] =>
   files.flatMap((file) =>

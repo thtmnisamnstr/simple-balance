@@ -840,7 +840,7 @@ function auditedTransaction(row: TransactionRow, legs: readonly TransactionLegRo
  * whole filter would otherwise issue a lookup per transaction to find out that
  * almost none of them are splits.
  */
-async function legsByTransaction(
+export async function legsByTransaction(
   db: Database | DbTransaction,
   actor: Actor,
   transactionIds: readonly string[],
@@ -1773,7 +1773,7 @@ export async function getBulkTransactionSelection(
   });
 }
 
-function applyBulkPatch(
+export function applyBulkPatch(
   row: TransactionRow,
   patch: BulkTransactionPatch,
   legs: readonly TransactionLegRow[] = [],
@@ -1911,7 +1911,7 @@ function normalizedBulkSelection(selection: BulkTransactionEditInput["selection"
   };
 }
 
-async function selectBulkSnapshot(
+export async function selectBulkSnapshot(
   tx: DbTransaction,
   actor: Actor,
   selection: BulkTransactionEditInput["selection"],
@@ -2339,6 +2339,7 @@ const shownItems = (mode: BulkTransactionEditInput["selection"]["mode"], items: 
 export async function bulkEditTransactions(
   actor: Actor,
   input: unknown,
+  transaction?: DbTransaction,
 ): Promise<BulkTransactionEditResult> {
   const parsed = bulkTransactionEditSchema.parse(input);
   const { selection, patch, allowDuplicates } = parsed;
@@ -2437,6 +2438,7 @@ export async function bulkEditTransactions(
         items.filter((item) => item.nextVersion !== item.previousVersion).length,
       );
     },
+    transaction,
   );
   return edited;
 }
@@ -2517,6 +2519,7 @@ async function voidTransactions(tx: DbTransaction, actor: Actor, rows: readonly 
 export async function bulkDeleteTransactions(
   actor: Actor,
   input: unknown,
+  transaction?: DbTransaction,
 ): Promise<BulkTransactionEditResult> {
   const parsed = bulkTransactionDeleteSchema.parse(input);
   const { selection } = parsed;
@@ -2594,6 +2597,7 @@ export async function bulkDeleteTransactions(
       );
       return answer(summary, items);
     },
+    transaction,
   );
   return removed;
 }

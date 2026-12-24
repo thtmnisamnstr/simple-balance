@@ -34,6 +34,12 @@ import {
   MAX_BULK_SELECTION_ENTRIES,
   payeeListQuerySchema,
   payeeMergeSchema,
+  proposalCommitSchema,
+  proposeBulkDeleteSchema,
+  proposeBulkEditSchema,
+  proposeCategoryMergeSchema,
+  proposePayeeMergeSchema,
+  proposeTransactionUpdateSchema,
   recurrenceCreateSchema,
   recurrenceUpdateSchema,
   reportQuerySchema,
@@ -53,6 +59,8 @@ import {
   MCP_CSV_EXPORT_MAX_CHARACTERS,
   MCP_CSV_EXPORT_MAX_ROWS,
   MCP_LEDGER_FILE_CONTENT_MAX_BYTES,
+  MCP_PROPOSAL_MAX_CHARACTERS,
+  MCP_PROPOSAL_MAX_TRANSACTIONS,
   MCP_REGISTER_MAX_ENTRIES,
 } from "./config-limits.js";
 import { apiRequestBodyLimit } from "./http-security.js";
@@ -165,6 +173,13 @@ import {
   updateStage,
 } from "./services/staging.js";
 import { listConnectedApps, revokeConnectedApp } from "./services/connected-apps.js";
+import {
+  commitProposal,
+  createProposal,
+  discardProposal,
+  getProposal,
+  listProposals,
+} from "./services/proposals.js";
 import { getAccountRegister, getReport } from "./services/reports.js";
 import { getSummary } from "./services/summary.js";
 import {
@@ -257,6 +272,10 @@ import {
   recurrenceResultSchema,
   recurrenceViewResultSchema,
   transactionTemplateResultSchema,
+  committedProposalResultSchema,
+  discardedProposalResultSchema,
+  proposalResultSchema,
+  proposalSummaryResultSchema,
 } from "./mcp-output-schemas.js";
 
 const toolResult = (result: unknown) => {
@@ -486,6 +505,8 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["preview_bulk_staged_selection", "ledger:read"],
   ["list_staged_transactions", "ledger:read"],
   ["get_staged_transaction", "ledger:read"],
+  ["list_proposals", "ledger:read"],
+  ["get_proposal", "ledger:read"],
   ["get_financial_summary", "ledger:read"],
   ["get_staged_duplicate", "ledger:read"],
   ["get_report", "ledger:read"],
@@ -510,6 +531,12 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["bulk_edit_staged_transactions", "ledger:stage"],
   ["stage_csv", "ledger:stage"],
   ["stage_statement_file", "ledger:stage"],
+  ["propose_transaction_update", "ledger:stage"],
+  ["propose_bulk_edit", "ledger:stage"],
+  ["propose_bulk_delete", "ledger:stage"],
+  ["propose_category_merge", "ledger:stage"],
+  ["propose_payee_merge", "ledger:stage"],
+  ["discard_proposal", "ledger:stage"],
   ["create_category_group", "ledger:write"],
   ["update_category_group", "ledger:write"],
   ["delete_category_group", "ledger:write"],
@@ -545,6 +572,7 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["bulk_edit_transactions", "ledger:write"],
   ["set_transaction_deleted", "ledger:write"],
   ["commit_staged_transactions", "ledger:write"],
+  ["commit_proposal", "ledger:write"],
   ["add_ledger_file", "ledger:write"],
   ["move_ledger_file", "ledger:write"],
 ]);
@@ -630,7 +658,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         "",
         "Reading is free. Writing is not: a tool that creates something takes an idempotencyKey you choose, and a tool that changes or deletes a versioned record takes the expectedVersion you last read; each tool's schema says which of the two it needs. If a write fails with STALE_VERSION, read the record again — do not retry with the old version.",
         "",
-        "Prefer staging to committing when a person has not asked for something specific. `ledger:stage` proposes a row for them to review; `ledger:write` changes the books. Deleting a transaction posts its reversal and can be undone; every other delete is permanent.",
+        "Prefer staging to committing when a person has not asked for something specific. `ledger:stage` proposes rows and changes for them to review; `ledger:write` changes the books. Deleting a transaction posts its reversal and can be undone; every other delete is permanent.",
         "",
         "Amounts are always positive. Which way money moved is the transaction's type, not the sign. A deposit into a spending category is a refund and lowers that category's spending rather than counting as income.",
         "",
@@ -1083,6 +1111,35 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       ({ id }) => runTool(() => getStage(actor, id)),
     );
     server.registerTool(
+      "list_proposals",
+      {
+        title: "List proposed changes",
+        description:
+          "List the changes to what is already in the books that are waiting for the person to decide, oldest first: an edit, a mass edit or delete, a category or payee merge. None of them affects a balance until it is committed. New entries waiting for review are `list_staged_transactions`.",
+        inputSchema: toolInput({}),
+        outputSchema: mcpOutputSchema(cursorPageResultSchema(proposalSummaryResultSchema)),
+        annotations: readAnnotations,
+      },
+      () => runTool(() => listProposals(actor)),
+    );
+    server.registerTool(
+      "get_proposal",
+      {
+        title: "Get a proposed change",
+        description: `Read one proposed change as it would land now: every transaction it names with what would be different, before and after, or what a merge would fold together, and whether something has changed since that would refuse it. At most ${MCP_PROPOSAL_MAX_TRANSACTIONS} transactions are listed.`,
+        inputSchema: toolInput({ id: recordIdSchema }),
+        outputSchema: mcpOutputSchema(proposalResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id }) =>
+        runTool(() =>
+          getProposal(actor, id, {
+            maxTransactions: MCP_PROPOSAL_MAX_TRANSACTIONS,
+            maxCharacters: MCP_PROPOSAL_MAX_CHARACTERS,
+          }),
+        ),
+    );
+    server.registerTool(
       "get_financial_summary",
       {
         title: "Get financial summary",
@@ -1522,6 +1579,84 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             mayMutateCategories: scopes.has("ledger:write"),
             mayCreateAccounts: scopes.has("ledger:write"),
           }),
+        ),
+    );
+    server.registerTool(
+      "propose_transaction_update",
+      {
+        title: "Propose a change to a transaction",
+        description:
+          "Ask for a change to a transaction that is already in the books, for the person to commit or discard. Nothing changes until they do. It is checked now as `update_transaction` would check it, so a change that could not be made is refused here, and one that would leave everything as it is, too. Replaces the draft rather than patching it, so read the transaction first and send it back changed.",
+        inputSchema: proposeTransactionUpdateSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "update_transaction" })),
+    );
+    server.registerTool(
+      "propose_bulk_edit",
+      {
+        title: "Propose a mass edit",
+        description:
+          "Ask for the same change to many committed transactions at once, for the person to commit or discard as one. It follows the rules of `bulk_edit_transactions`: no account or type change over a transfer, no category or type change over a split, and none that would turn entries into refunds.",
+        inputSchema: proposeBulkEditSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "bulk_edit_transactions" })),
+    );
+    server.registerTool(
+      "propose_bulk_delete",
+      {
+        title: "Propose deleting transactions",
+        description:
+          "Ask for one committed transaction or many to be deleted, for the person to commit or discard as one. Say in the note why each should go, such as which entry it repeats. A committed delete posts a reversal, so the person can still restore what it deleted.",
+        inputSchema: proposeBulkDeleteSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) =>
+        runTool(() => createProposal(actor, { ...input, kind: "bulk_delete_transactions" })),
+    );
+    server.registerTool(
+      "propose_category_merge",
+      {
+        title: "Propose a category merge",
+        description:
+          "Ask for categories that mean the same thing to be made one, for the person to commit or discard. `list_duplicate_categories` finds the ones spelled alike. Committed, it does what `merge_categories` does and the sources are gone, so say in the note why they are the same.",
+        inputSchema: proposeCategoryMergeSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "merge_categories" })),
+    );
+    server.registerTool(
+      "propose_payee_merge",
+      {
+        title: "Propose a payee merge",
+        description:
+          "Ask for several spellings of one payee to be made one, for the person to commit or discard. `list_duplicate_payees` finds the ones spelled alike; it takes judgment to see that two others are the same shop, so say in the note why they are.",
+        inputSchema: proposePayeeMergeSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "merge_payees" })),
+    );
+    server.registerTool(
+      "discard_proposal",
+      {
+        title: "Discard a proposed change",
+        description:
+          "Drop a proposed change without making it. The books stay as they are, and the history keeps what was proposed. There is no undo, so confirm it with the person first unless the proposal is your own and you are replacing it.",
+        inputSchema: toolInput({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema }),
+        outputSchema: mcpOutputSchema(discardedProposalResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      ({ id, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "proposal.discard", idempotencyKey, { id }, (tx) =>
+            discardProposal(actor, id, tx),
+          ),
         ),
     );
   }
@@ -2301,6 +2436,18 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         annotations: destructiveAnnotations,
       },
       (input) => runTool(() => commitStages(actor, input)),
+    );
+    server.registerTool(
+      "commit_proposal",
+      {
+        title: "Commit a proposed change",
+        description:
+          "Make a change that was proposed, whole or not at all, under the same checks as making it directly. A proposal whose records have changed since is refused and stays where it is. Read it with `get_proposal` and confirm it with the person first: a merge cannot be undone.",
+        inputSchema: proposalCommitSchema,
+        outputSchema: mcpOutputSchema(committedProposalResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      (input) => runTool(() => commitProposal(actor, input)),
     );
     server.registerTool(
       "add_ledger_file",

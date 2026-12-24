@@ -79,7 +79,7 @@ describe("tools that overwrite say so", () => {
   });
 
   it("annotates every one of them destructive", () => {
-    for (const tool of versioned()) {
+    for (const tool of versioned().filter(({ name }) => !name.startsWith("propose_"))) {
       expect(
         tool.annotations?.["readOnlyHint"],
         `${tool.name} asks for an expectedVersion, so it writes`,
@@ -89,6 +89,26 @@ describe("tools that overwrite say so", () => {
         `${tool.name} asks for an expectedVersion, so it can overwrite a row that is already there`,
       ).toBe(true);
     }
+  });
+
+  /**
+   * A proposal asks for a version and overwrites nothing. The version is what
+   * the change was worked out from, kept so that committing it is refused once
+   * the record has moved on; `commit_proposal` is the call that overwrites.
+   */
+  it("annotates every proposal additive, and committing or dropping one destructive", () => {
+    const hint = (name: string) =>
+      tools.find((tool) => tool.name === name)?.annotations?.["destructiveHint"];
+    const proposing = tools.filter((tool) => tool.name.startsWith("propose_"));
+    expect(proposing.map((tool) => tool.name).sort()).toEqual([
+      "propose_bulk_delete",
+      "propose_bulk_edit",
+      "propose_category_merge",
+      "propose_payee_merge",
+      "propose_transaction_update",
+    ]);
+    expect(proposing.map((tool) => hint(tool.name))).toEqual([false, false, false, false, false]);
+    expect([hint("commit_proposal"), hint("discard_proposal")]).toEqual([true, true]);
   });
 
   /**

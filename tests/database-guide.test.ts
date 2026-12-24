@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { repoRoot, sourceFiles } from "./support/source.js";
 
 /**
- * The two rules in `docs/standards/code/database.md` that a program can hold
- * and nothing was holding: 1.6's second half, and 3.6.
+ * Three rules in `docs/standards/code/database.md` that a program can hold and
+ * nothing else does: 1.6's second half, 3.6 and 3.7.
  *
- * Both are about a cluster, and both fail in the same unhelpful way — on a
+ * All are about a cluster, and all fail in the same unhelpful way — on a
  * profile CI cannot run. `npm run verify` has no PostgreSQL at all and the
  * integration suite runs a single node, so a table that never reached a shard
  * and a `GROUP BY` that is legal only under a narrow primary key both pass
@@ -24,6 +24,7 @@ const SCHEMA = "src/server/db/schema.ts";
 const DISTRIBUTION = [
   "drizzle/0023_citus_distribution.sql",
   "drizzle/0028_oauth_provider_tables.sql",
+  "drizzle/0030_change_proposals.sql",
 ];
 
 /**
@@ -255,5 +256,64 @@ describe("3.6 — a GROUP BY names the whole key it leans on", () => {
     expect(leaning.filter((grouping) => spelling(grouping) === "x.userId").length).toBeGreaterThan(
       0,
     );
+  });
+});
+
+/** Every join onto one of somebody's own tables, with the condition it is made on. */
+const ownedJoins = () => {
+  const sql = DISTRIBUTION.map(read).join("\n");
+  const owned = new Set(
+    [...sql.matchAll(/create_distributed_table\('([a-z_]+)'/g)].map((match) => match[1]!),
+  );
+  const builder = new Set(
+    [...read(SCHEMA).matchAll(/export const (\w+) = pgTable\(\s*"([a-z_]+)"/g)]
+      .filter((match) => owned.has(match[2]!))
+      .map((match) => match[1]!),
+  );
+  return sourceFiles("src/server").flatMap(({ path: file, code }) => {
+    const at = (index: number) => `${file}:${code.slice(0, index).split("\n").length}`;
+    const written = [
+      ...code.matchAll(
+        /\bjoin\s+([a-z_]+)(?:\s+(?:as\s+)?[a-z_]+)?\s+on\b([\s\S]*?)(?=\bjoin\b|\bwhere\b|\bgroup by\b|\border by\b|\bunion\b|`)/gi,
+      ),
+    ]
+      .filter((match) => owned.has(match[1]!))
+      .map((match) => ({
+        site: at(match.index),
+        spelling: "sql",
+        scoped: match[2]!.includes("user_id"),
+      }));
+    const built = [...code.matchAll(/\.(?:inner|left|right|full)Join\(\s*(\w+),\s*/g)]
+      .filter((match) => builder.has(match[1]!))
+      .map((match) => {
+        let depth = 1;
+        let end = match.index + match[0].length;
+        while (depth > 0 && end < code.length) {
+          if (code[end] === "(") depth += 1;
+          if (code[end] === ")") depth -= 1;
+          end += 1;
+        }
+        const condition = code.slice(match.index + match[0].length, end - 1).trim();
+        // A condition named once and used by several queries is read where it is written.
+        const named = /^\w+,?$/.test(condition)
+          ? (new RegExp(`const ${condition.replace(",", "")} = [\\s\\S]*?;`).exec(code)?.[0] ?? "")
+          : condition;
+        return { site: at(match.index), spelling: "builder", scoped: named.includes(".userId") };
+      });
+    return [...written, ...built];
+  });
+};
+
+describe("3.7 — a join between two of somebody's tables names the owner", () => {
+  it("in every join there is", () => {
+    const bare = ownedJoins().filter((join) => !join.scoped);
+    expect(bare.map((join) => join.site)).toEqual([]);
+  });
+
+  /** A pattern that stopped matching would pass above without reading anything. */
+  it("finds the joins it is reading, in both spellings", () => {
+    const joins = ownedJoins();
+    expect(joins.filter((join) => join.spelling === "sql").length).toBeGreaterThan(25);
+    expect(joins.filter((join) => join.spelling === "builder").length).toBeGreaterThan(5);
   });
 });

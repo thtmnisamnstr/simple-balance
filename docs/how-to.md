@@ -156,6 +156,9 @@ category side to divide.
   carried, ready to adjust; saving puts the copy on **Staged** for review
   rather than straight into the books. (For something you repeat often, a
   template is the better tool. See below.)
+- **Check what an agent wants to change**: open **Staged** and look under
+  **Proposed changes**. Press **Review change** to see it before and after, then
+  **Commit change** or **Discard change**. Nothing moves until you commit.
 
 ## Import a bank file
 

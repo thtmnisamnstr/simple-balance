@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-586 top-level declarations across 33 modules, 244 of them exported functions.
+611 top-level declarations across 34 modules, 253 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 586 declarations — everything at the top level of the
+three rows count the same 611 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 128 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 136 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 322 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 136 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 143 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 332 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 110 of the 128 are exported and
-54 of the 136 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 115 of the 136 are exported and
+56 of the 143 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -266,16 +266,20 @@ changed since the plan. Undivided, every one of those runs on a single
 transaction, so there is one body of code whatever the size. `rehearse` is the
 same reads for a dry run, and `undone` makes a write and takes it back for a
 refusal only writing can find. The services that use it — committing, staging, the
-mass edits and deletes, adding and moving a Simple Balance file — take no
-`transaction`, because a caller's would be the one long transaction this exists to
-avoid.
+mass edits and deletes, adding and moving a Simple Balance file — join nobody's
+transaction, because a caller's would be the one long transaction this exists to
+avoid. The mass edit and delete take one all the same, for the caller that is held
+to a single batch before it asks: a proposal is the whole change or none of it, so
+it hands `inBatches` its own transaction, and more than `BATCH_ROWS` rows on one
+throws.
 
 `withTransaction` joins the caller's transaction when it is given one and opens
 its own when it is not
-(`src/server/db/client.ts:136`). 43 declarations here take that parameter. 39 of
-them are mutations, and every one of those 39 goes through the helper, which is
+(`src/server/db/client.ts:136`). 49 declarations here take that parameter. 45 of
+them are mutations, and every one of those 45 goes through the helper, which is
 the claim worth making and not the same one as the count of the parameter.
-Two of the 39 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:103`)
+The mass edit and delete reach it through `inBatches`.
+Two of the 45 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:103`)
 instead, which joins the caller's in the same way and is the only way to write
 the OAuth tables; `database.md` 4.4 says why those have one of their own.
 
@@ -288,9 +292,9 @@ nothing is left alone rather than exempted by name. `transaction ?? getDb()` is
 the whole shape for a read: take the caller's connection when there is one, and
 never open a boundary the caller did not ask for.
 
-Twelve places in this directory open a transaction directly — whether spelled
+Thirteen places in this directory open a transaction directly — whether spelled
 `getDb().transaction` or through a `db` alias, which is the same decision made
-harder to grep — and none of the twelve advertises the parameter, so nothing is
+harder to grep — and none of the thirteen advertises the parameter, so nothing is
 being ignored. Seven are the original argument: five reads that want every query
 on one snapshot (`getTransaction`, `listAllTransactions`, `listTransactions`'
 hydration pass, and the Simple Balance file's `exportLedgerFile` and
@@ -304,7 +308,9 @@ transaction of its own and hands that to `oauthTransaction` for the end, so the
 lock everybody's agents share is held for the end alone (`database.md` 4.5). It
 takes no caller's transaction, because it ends the tenant whose work anything
 composing with it would be doing. `batches.ts` has one, under every batch: it is
-the boundary the whole module is about.
+the boundary the whole module is about. `getProposal` is a read that opens one
+because the only way to say what a proposed change would do is to do it and take
+it back (`undone`), and a caller's transaction is no place for that.
 
 Billing added the other three, and each argues it where it is written rather
 than here — `beginBillingOperation` cites this rule by name
@@ -322,12 +328,12 @@ both be collecting at once; it warms the price check before taking the lock, so
 the only calls it holds the lock across are the two that charge. Both of these
 hold a pooled connection across a network call, which `docs/capacity.md` names
 the first thing to run out — the trade is a slower request against somebody
-charged twice. An eleventh has to argue that nothing will ever want to compose with
+charged twice. The next one has to argue that nothing will ever want to compose with
 it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:344-377`, and every `runIdempotentMcpMutation` call under it)
+(`src/server/mcp.ts:363-396`, and every `runIdempotentMcpMutation` call under it)
 so that
 its idempotency record, the mutation and the audit events land on one connection
 and commit together. Take it away and an agent's write could record its
@@ -760,7 +766,7 @@ at a moment no code observes, and a deployment that stops selling answers
 written on the way down would go on saying what it said then, and that last case
 would lock paying customers out of their own books. `ledger_account.active` is
 the person's choice and nothing else; `frozenAccountIds`
-(`src/shared/domain.ts:3819`) combines it with the entitlement at read time.
+(`src/shared/domain.ts:4004`) combines it with the entitlement at read time.
 
 The obvious alternative is to resolve the entitlement once at the edge — in the
 route, or in a middleware — and pass the answer down. It is wrong for the reason
@@ -842,7 +848,7 @@ which is how you can tell it is one decision made once:
 - `proposeDueOccurrences` (`src/server/services/recurrences.ts:318`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
-  (`src/server/services/categories.ts:1234`, `:1316`,
+  (`src/server/services/categories.ts:1217`, `:1271`,
   `src/server/services/payees.ts:457`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
@@ -890,7 +896,7 @@ service counts through `countAfterCommit`
 (`src/server/services/helpers.ts:213`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:375`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:394`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own
@@ -998,7 +1004,7 @@ the same new category end up on one category rather than two: the second
 lookup sees what the first created.
 ```
 
-(`src/server/services/categories.ts:184-186`, the docstring on
+(`src/server/services/categories.ts:185-187`, the docstring on
 `resolveDraftCategory` rather than the signature under it.)
 
 Run those in parallel and a split naming "Groceries" twice creates two
@@ -1045,7 +1051,7 @@ to be added to the list, and that is the honest limit of a source read.
 **Binding**, because it is the rule most recently got wrong.
 
 Resolving a category by name never widens the category it finds
-(`src/server/services/categories.ts:144`).
+(`src/server/services/categories.ts:145`).
 Widening to `both` was correct while an entry could only name a category of its
 own direction. It stopped being correct when a category running against the
 direction became a refund, and it stopped quietly: `both` agrees with whichever
@@ -1054,7 +1060,7 @@ instead of lowering the spending.
 
 Where the direction genuinely cannot decide — a name with nothing behind it
 yet — the caller says so with `categoryKind`
-(`src/server/services/categories.ts:199`),
+(`src/server/services/categories.ts:200`),
 and that field is ignored when the category already exists, because that one has
 an answer already.
 

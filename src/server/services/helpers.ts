@@ -490,6 +490,11 @@ export async function lockTransactionDuplicates(tx: DbTransaction, actor: Actor)
   await takeTransactionLock(tx, `transaction-duplicates:${actor.userId}`);
 }
 
+/** Held while one is added, so the cap is the cap. Taken before every other lock but a key's. */
+export async function lockProposals(tx: DbTransaction, actor: Actor) {
+  await takeTransactionLock(tx, `proposals:${actor.userId}`);
+}
+
 export async function setIdempotent(
   tx: DbTransaction,
   actor: Actor,

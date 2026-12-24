@@ -94,7 +94,7 @@ describe("the revision this surface speaks", () => {
  * `mcp.md` §Paging and ordering files this as **Not checked. Registration order
  * is the de facto order.** It is met by construction and it is worth holding
  * anyway, because the cost of losing it is invisible: the three tiers' tool
- * lists measure 486,889 characters together, and a client that caches that
+ * lists measure 1,268,683 characters together, and a client that caches that
  * payload — or a model whose prompt holds it — pays a full miss for a reorder
  * that changes nothing about what the server can do. Moving one
  * `server.registerTool` call up a block in `src/server/mcp.ts` does it, and a
@@ -139,6 +139,8 @@ describe("the order tools come back in", () => {
     "preview_bulk_staged_selection",
     "list_staged_transactions",
     "get_staged_transaction",
+    "list_proposals",
+    "get_proposal",
     "get_financial_summary",
     "get_staged_duplicate",
     "get_report",
@@ -163,6 +165,12 @@ describe("the order tools come back in", () => {
     "bulk_edit_staged_transactions",
     "stage_csv",
     "stage_statement_file",
+    "propose_transaction_update",
+    "propose_bulk_edit",
+    "propose_bulk_delete",
+    "propose_category_merge",
+    "propose_payee_merge",
+    "discard_proposal",
     "create_category_group",
     "update_category_group",
     "delete_category_group",
@@ -198,6 +206,7 @@ describe("the order tools come back in", () => {
     "bulk_edit_transactions",
     "set_transaction_deleted",
     "commit_staged_transactions",
+    "commit_proposal",
     "add_ledger_file",
     "move_ledger_file",
   ];

@@ -6,6 +6,25 @@ Notable changes, newest first.
 
 ### Added
 
+**An agent can propose a change to what is already in your books.** One allowed
+only to propose could add entries for you to check and nothing else, so asking
+it to recategorize six months of groceries meant granting it everything,
+deleting included. It can now ask for an edit, a mass edit or delete of up to
+500 transactions, or a merge of categories or payees. Nothing moves until you
+say so.
+
+What it asked for waits under **Proposed changes** on the Staged page, with the
+note it left. Opening one shows what would be different about each transaction,
+before and after, or what a merge would fold in. Commit makes exactly that
+change, all of it or none, through the same checks as making it yourself. If
+something it names has changed since, it says so and cannot be committed, only
+discarded. Both are in Activity.
+
+An agent with `ledger:write` does everything it did, and can commit or discard a
+proposal too. There are nine tools: two at `ledger:read`, eight at
+`ledger:stage`, all nine at `ledger:write`. They add about 2,000 tokens to an
+agent's tool list at `ledger:read` and 15,000 above it.
+
 **One CSV can fill several accounts.** Every CSV import went into one account,
 so a file covering several had to be split up first, and a whole-ledger export
 could only come back one account at a time. If a column says which account each
@@ -147,6 +166,16 @@ recurring transactions cover weekly schedules, weekdays of the month and moves
 off a weekend.
 
 ### Fixed
+
+**Merging two categories works on an `ha` cluster.** It failed there with an
+internal error, every time, in every release that has had the profile. Nothing
+was changed by a merge that failed. Other profiles were not affected.
+
+**Reminders are sent on an `ha` cluster.** None ever was: the sweep failed on
+each one that came due, wrote a line to the log and went on. The first sweep
+after upgrading sends one message for each reminder that was missed, about the
+most recent day it missed. A recurring transaction's own rows and mail were not
+affected.
 
 **A large CSV no longer holds everybody up while it is read.** Ten megabytes of
 very short rows took over a second to parse, and the server answered nobody else

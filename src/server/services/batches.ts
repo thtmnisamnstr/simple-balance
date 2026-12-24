@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { Actor } from "../../shared/domain.js";
-import { getDb, type DbTransaction } from "../db/client.js";
+import { getDb, withTransaction, type DbTransaction } from "../db/client.js";
 import { BATCH_ROWS, expectRows } from "../db/fair-share.js";
 import { idempotencyRecords } from "../db/schema.js";
 import { log } from "../log.js";
@@ -140,6 +140,8 @@ const PLAN = "plan";
 export async function inBatches<Answer>(
   request: BulkRequest,
   work: (batches: Batches) => Promise<Answer>,
+  /** The caller's own, for a write that is part of a larger one. It has to fit in one batch. */
+  transaction?: DbTransaction,
 ): Promise<{ answer: Answer; replayed: boolean }> {
   const { actor, operation, key, payload, records = 0, keepsAnswer = true, unfinished } = request;
   const size = Math.max(request.rows, records);
@@ -151,8 +153,13 @@ export async function inBatches<Answer>(
     return keepsAnswer ? getIdempotent<Answer>(tx, actor, operation, key, payload) : null;
   };
 
+  if (transaction && size > BATCH_ROWS) {
+    throw new Error("A write in batches cannot join a transaction");
+  }
   if (size <= BATCH_ROWS) {
-    return transactionOf(async (tx) => {
+    let opened: DbTransaction | undefined;
+    const done = await withTransaction(transaction, async (tx) => {
+      opened = tx;
       const existing = keepsAnswer ? await claim(tx) : null;
       if (existing) return { answer: existing, replayed: true };
       const answer = await work({
@@ -165,6 +172,9 @@ export async function inBatches<Answer>(
       if (keepsAnswer) await setIdempotent(tx, actor, operation, key, payload, answer);
       return { answer, replayed: false };
     });
+    // A caller's own transaction is counted by the caller, once it commits.
+    if (opened && !transaction) flushDeferredCounts(opened);
+    return done;
   }
 
   const requestHash = idempotencyRequestHash(payload);

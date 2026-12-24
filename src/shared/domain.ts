@@ -189,6 +189,16 @@ export function resolveEntrySide(type: EntryType, namedKinds: Iterable<CategoryK
 }
 
 /**
+ * What an entry's other half is, in the words the reports total it under, by the
+ * direction it was entered in. Said without the direction, a refund reads as
+ * "spending", the opposite of what it did.
+ */
+export const countsAsWords: Record<EntryType, Record<CounterKind, string>> = {
+  deposit: { income: "income", expense: "a refund of spending" },
+  withdrawal: { expense: "spending", income: "income coming back" },
+};
+
+/**
  * Whether one category on one entry reverses it, which is the question a form
  * asks about the field somebody just changed. A transfer files under no
  * category at all, so nothing about it reverses.
@@ -2536,6 +2546,181 @@ export type BulkTransactionSelectionSnapshot = z.infer<
 export type BulkTransactionPatch = z.infer<typeof bulkTransactionPatchSchema>;
 export type BulkTransactionEditInput = z.infer<typeof bulkTransactionEditSchema>;
 export type BulkTransactionEditResult = z.infer<typeof bulkTransactionEditResultSchema>;
+
+/**
+ * A change to what is already in the books, written down for a person to decide.
+ *
+ * A staged row is a new entry waiting; this is everything else `ledger:stage`
+ * may suggest. Each kind is one of the direct writes and holds that write's own
+ * request, so committing one is making the same call. It is never edited, which
+ * is why it has no version: a different change is a different proposal.
+ */
+export const proposalKinds = [
+  "update_transaction",
+  "bulk_edit_transactions",
+  "bulk_delete_transactions",
+  "merge_categories",
+  "merge_payees",
+] as const;
+export type ProposalKind = (typeof proposalKinds)[number];
+
+/** How many may wait at once, as templates and recurring transactions are capped. */
+export const MAX_PROPOSALS = 200;
+/**
+ * As many as one transaction may write, so that a proposal is committed whole or
+ * not at all. A larger change is several proposals.
+ */
+export const MAX_PROPOSAL_ROWS = 500;
+
+const proposalCommon = {
+  note: freeText(z.string().trim().max(1_000, atMost("A note", 1_000)))
+    .optional()
+    .nullable()
+    .transform((value) => value || null)
+    .describe(
+      "Why, for whoever decides: what you noticed and what you are unsure of. They see it beside the change, and it is the only thing they have if they were not part of this conversation.",
+    ),
+  idempotencyKey: idempotencyKeySchema,
+};
+
+export const proposeTransactionUpdateSchema = z
+  .object({
+    transactionId: uuid().describe("The committed transaction to change, by its `id`."),
+    expectedVersion: expectedVersionSchema,
+    draft: transactionDraftSchema.describe(
+      "The entry as it should end up, whole: a field left out is cleared rather than kept, so start from what you read. Amounts are always positive — which way the money went is the draft's `type`.",
+    ),
+    ...proposalCommon,
+  })
+  .strict();
+
+const proposalSelectionSchema = bulkTransactionSelectionSchema.describe(
+  `Which rows the change is about, at most ${MAX_PROPOSAL_ROWS}: either an explicit list with the version you read for each, or a filter plus the count and fingerprint a preview handed back. A filter is resolved now, so a row that comes to match it later is not part of the proposal.`,
+);
+
+export const proposeBulkEditSchema = z
+  .object({
+    selection: proposalSelectionSchema,
+    patch: bulkTransactionPatchSchema.describe(
+      "The fields to set on every row in the selection. A key left out is left alone; a key set to null clears it.",
+    ),
+    ...proposalCommon,
+  })
+  .strict();
+
+export const proposeBulkDeleteSchema = z
+  .object({ selection: proposalSelectionSchema, ...proposalCommon })
+  .strict();
+
+export const proposeCategoryMergeSchema = categoryMergeSchema
+  .omit({ idempotencyKey: true })
+  .extend(proposalCommon)
+  .strict();
+
+export const proposePayeeMergeSchema = z
+  .object({
+    sourcePayees: payeeMergeSchema.shape.sourcePayees,
+    targetPayee: payeeMergeSchema.shape.targetPayee,
+    ...proposalCommon,
+  })
+  .strict();
+
+/** The route's body: one kind, and that kind's own fields beside it. */
+export const proposalCreateSchema = z.discriminatedUnion("kind", [
+  proposeTransactionUpdateSchema.extend({ kind: z.literal("update_transaction") }),
+  proposeBulkEditSchema.extend({ kind: z.literal("bulk_edit_transactions") }),
+  proposeBulkDeleteSchema.extend({ kind: z.literal("bulk_delete_transactions") }),
+  proposeCategoryMergeSchema.extend({ kind: z.literal("merge_categories") }),
+  proposePayeeMergeSchema.extend({ kind: z.literal("merge_payees") }),
+]);
+export type ProposalCreateInput = z.infer<typeof proposalCreateSchema>;
+
+export const proposalCommitSchema = z
+  .object({
+    id: uuid().describe("The proposal to commit, by its `id`."),
+    allowDuplicate: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Commit it even though what it leaves looks like another entry in the ledger. Leave it false and read the refusal first.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict();
+
+/** What a proposal can change about an entry, in the order a form shows them. */
+export const proposalChangeFields = [
+  "type",
+  "date",
+  "payee",
+  "account",
+  "fromAccount",
+  "toAccount",
+  "amount",
+  "sourceAmount",
+  "destinationAmount",
+  "category",
+  "split",
+  "countsAs",
+  "description",
+  "notes",
+  "reference",
+  "template",
+] as const;
+export type ProposalChangeField = (typeof proposalChangeFields)[number];
+
+/** A name, or money, or for one share of a split both. */
+export type ProposalValue = {
+  text?: string;
+  amount?: string;
+  currency?: string;
+  /** Nothing here has this name yet, so committing makes the category. */
+  newCategory?: true;
+};
+/** A blank is an empty list, and only a split has more than one value. */
+export type ProposalFieldChange = {
+  field: ProposalChangeField;
+  before: ProposalValue[];
+  after: ProposalValue[];
+};
+
+export type ProposalSummary = {
+  id: string;
+  kind: ProposalKind;
+  note: string | null;
+  createdAt: string;
+  /** Whose name says which one it is: the transaction's payee, or what a merge merges into. */
+  subject: string | null;
+  /** Null for a merge, which takes whatever names its sources when it is committed. */
+  transactionCount: number | null;
+};
+
+export type ProposedTransaction = {
+  id: string;
+  date: string;
+  type: TransactionType;
+  payee: string;
+  amount: string;
+  currency: string;
+  /** Edited, deleted or restored since the proposal was made, so it cannot be committed. */
+  stale: boolean;
+  /** What would be different about it. Empty for a delete, and where it is stale. */
+  changes: ProposalFieldChange[];
+};
+
+export type ProposalDetail = ProposalSummary & {
+  stale: boolean;
+  transactions: ProposedTransaction[];
+  transactionsTruncated: boolean;
+  merge: { sources: { name: string; transactionCount: number }[]; target: string } | null;
+};
+
+export type ProposalCommitResult = {
+  id: string;
+  kind: ProposalKind;
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
+};
 
 /**
  * `currency` and `includeDeleted` are dropped rather than inherited. A draft

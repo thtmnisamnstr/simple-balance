@@ -79,6 +79,7 @@ integration("PostgreSQL migrations", () => {
       "budget_plan",
       "category",
       "category_group",
+      "change_proposal",
       "idempotency_record",
       "import_batch",
       "ledger_account",

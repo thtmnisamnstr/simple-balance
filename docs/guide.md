@@ -283,8 +283,9 @@ a week of downtime brings one reminder, not seven.
 
 ## Changing many rows at once
 
-You can change or delete up to 10,000 rows in one request that either wholly
-succeeds or wholly does not, from any view, after seeing what it will touch.
+You can change or delete up to 10,000 rows at once, from any view, after seeing
+what it will touch. Everything that could refuse the change is checked before the
+first row is written, and more than 500 rows are written in batches of that many.
 
 That works on the queue as well as on committed rows, which is how you fix a file
 whose account or category column meant nothing to the importer: one edit over the
@@ -301,6 +302,17 @@ and merge by rewriting every reference at once. Recategorizing the last
 transaction off a category removes that category, unless something still names
 it — a recurrence, a template, or a budget — or unless it was made ahead of
 time and is standing empty on purpose.
+
+## Changes an agent asked for
+
+An agent you allowed only to propose cannot change your books, so it asks. What
+it asks for waits under **Proposed changes** at the top of Staged transactions:
+an edit to one transaction, a mass edit or delete of up to 500, or a merge of
+categories or payees, with a note of why. **Review change** shows each
+transaction before and after, or what a merge would fold in. Committing makes
+that change whole or not at all, and discarding it changes nothing. If something
+it names has changed since it was asked for, it says so and can only be
+discarded.
 
 ## Reading it back
 

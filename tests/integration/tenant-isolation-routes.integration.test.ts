@@ -65,6 +65,7 @@ type Seed = {
   stage: Record_;
   recurrence: Record_;
   template: Record_;
+  proposal: { id: string };
   clientId: string;
   draft: Record<string, unknown>;
 };
@@ -146,6 +147,8 @@ const PROBES: Record<string, Probe> = {
       expectedVersion: seed.stage.version,
     },
   }),
+  "GET /api/v1/proposals/:id": (seed) => ({ id: seed.proposal.id }),
+  "DELETE /api/v1/proposals/:id": (seed) => ({ id: seed.proposal.id, body: {} }),
   "GET /api/v1/recurrences/:id": (seed) => ({ id: seed.recurrence.id }),
   "PUT /api/v1/recurrences/:id": (seed) => ({
     id: seed.recurrence.id,
@@ -320,6 +323,14 @@ integration("another person's record, by every route that names one", () => {
       draft: { type: "withdrawal", payee: "Corner Market", fromAccountId: account.id },
     });
 
+    const proposal = await created<{ id: string }>("/api/v1/proposals", {
+      kind: "update_transaction",
+      transactionId: transaction.id,
+      expectedVersion: transaction.version,
+      draft: { ...draft, amount: "42.00" },
+      idempotencyKey: "tenant-routes-proposal",
+    });
+
     // An agent connected to the first person, which only the OAuth flow makes,
     // so its three rows are written directly as that flow would leave them.
     const clientId = "tenant-routes-agent";
@@ -336,6 +347,7 @@ integration("another person's record, by every route that names one", () => {
       stage,
       recurrence,
       template,
+      proposal,
       clientId,
       draft,
     };

@@ -63,6 +63,7 @@ const operationWords: Record<string, string> = {
   create_from_recurrence: "proposed by a recurring transaction",
   create_from_stage: "committed from the staged queue",
   commit: "committed",
+  discard: "discarded",
   moveOnMerge: "moved by a category merge",
   activate: "marked in use",
   // The other half of the one-time choice of accounts in use: the ones left
@@ -79,6 +80,7 @@ const entityWords: Record<string, string> = {
   budget_plan: "budget plan",
   category: "category",
   category_group: "category group",
+  change_proposal: "proposed change",
   connected_app: "agent connection",
   import_batch: "import",
   payee: "payee",

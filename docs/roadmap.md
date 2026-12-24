@@ -104,7 +104,7 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 | Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
 | Works for themselves, or answers for somebody else's money | No report for chosen accounts, and none that prints whole | SB-043, SB-047 |
 | Shares some money and not all of it | One set of books to a login | SB-047, SB-022 |
-| Works through an assistant | Settings never gives the address to connect to, and changing an old entry needs the widest permission | SB-020, SB-042 |
+| Works through an assistant | Settings never gives the address to connect to | SB-042 |
 | Runs it at home | A plain address on a home network is refused | SB-041, SB-048 |
 
 ## The plan at a glance
@@ -116,79 +116,36 @@ advertising differ between them (`docs/monetization.md`).
 
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
-| 1 | SB-020 | Widen what an agent may propose | L | The one thing here we found nowhere else, and others are getting close |
-| 2 | SB-030 | Programmatic HTTP access | S | The contract is documented as public and nothing outside a browser can use it |
-| 3 | SB-036 | Fix what is already known to be wrong | M | Six high findings, most of them small |
-| 4 | SB-037 | Match the two halves of a transfer | M | Two statements between them count a card payment as income and as spending |
-| 5 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
-| 6 | SB-039 | Suggest a category from the payee's last | S | The same |
-| 7 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 8 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
-| 9 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 10 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 11 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 12 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 13 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 14 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 15 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 16 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 17 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 18 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 19 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 20 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 1 | SB-030 | Programmatic HTTP access | S | The contract is documented as public and nothing outside a browser can use it |
+| 2 | SB-036 | Fix what is already known to be wrong | M | Six high findings, most of them small |
+| 3 | SB-037 | Match the two halves of a transfer | M | Two statements between them count a card payment as income and as spending |
+| 4 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
+| 5 | SB-039 | Suggest a category from the payee's last | S | The same |
+| 6 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
+| 7 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
+| 8 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 9 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
+| 10 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 11 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 12 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 13 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 14 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 15 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 16 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 17 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 18 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 19 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, and three things in it differ from what this page said
-before. Reconciliation was nearly last and is now seventh. Bank sync was second
-and is eighteenth, because items 3 to 7 are what a sync would need anyway. And
+before. Reconciliation was nearly last and is now sixth. Bank sync was second
+and is seventeenth, because items 2 to 6 are what a sync would need anyway. And
 transfers that arrive as two entries, and files that need fixing by hand, each
 have a story of their own near the top, because the same two complaints turned
 up in every field that was read.
 
-## SB-020 — Widen what an agent may propose
-
-**Priority 200. Depends on SB-016. Being built.**
-
-Today `ledger:stage` covers new transactions and nothing else: create, update,
-delete and mass-edit a waiting row, and stage a file. So the useful thing people
-will actually want has no home, which is to let the agent suggest recategorizing
-six months of groceries and look at the suggestion before it lands.
-Recategorizing committed rows needs `ledger:write`, and granting that also
-grants deleting every one of them, deleting an account, and everything else.
-
-This is new modeling and not plumbing. A staged row holds a draft of a new
-transaction. There is no representation for "a proposed change to transaction
-X", and giving it one means deciding what a proposal does when the row
-underneath it moves, how it is reviewed against what is already there, and
-whether a rejected one is kept.
-
-The prize is a default posture worth recommending: grant `ledger:read` and
-`ledger:stage`, never `ledger:write`, and the agent can do useful work all day
-without being able to change the books. Monarch, YNAB and PocketSmith offer read
-and write with nothing between, and we found no connector that offers this.
-Demand for it by name is thin. What is wanted is an assistant that can be
-trusted, and this is how: in October 2026, 77% of the adults in [a bank trade
-group's survey][aba] were concerned about letting one act on their money.
-
-**Acceptance criteria**
-
-- An agent holding only `ledger:stage` can propose a change to an existing
-  committed transaction, a category or payee merge, and a mass edit
-- A proposal is not a posting, and nothing it says is true of the ledger until
-  it is committed
-- Committing a proposal goes through the same validation as making the change
-  directly, and is atomic
-- A proposal whose target moved underneath it is refused rather than applied to
-  what is there now
-- A person can see what a proposal would change, against what is there now,
-  before committing it
-- `ledger:write` keeps every capability it has today, including creating
-  committed transactions directly and committing staged rows
-- The parity test still passes: everything reachable in the browser stays
-  reachable to an agent
-
 ## SB-030 — Programmatic HTTP access
 
-**Priority 202. Depends on nothing. Next after SB-020.**
+**Priority 202. Depends on nothing. Being built.**
 
 `/api/v1` authenticates with a cookie and nothing else, and every state-changing
 request must be same-origin and declare JSON, so nothing outside a browser can
@@ -957,9 +914,65 @@ Each has a suggested answer, and the story it holds up.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first four are written, tested and waiting for the
+**done** is in a release. The first five are written, tested and waiting for the
 next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-020 — Widen what an agent may propose
+
+**Priority 200. Done, unreleased, carrying migration 0030. Depends on SB-016.**
+
+`ledger:stage` covered new transactions and nothing else. So the useful thing
+people actually want had no home, which is to let an agent suggest
+recategorizing six months of groceries and look at the suggestion before it
+lands. That needed `ledger:write`, and granting it also grants deleting every
+one of them, deleting an account, and everything else.
+
+The prize is a default posture worth recommending: grant `ledger:read` and
+`ledger:stage`, never `ledger:write`, and the agent can do useful work all day
+without being able to change the books. Monarch, YNAB and PocketSmith offer read
+and write with nothing between, and we found no connector that offers this.
+Demand for it by name is thin. What is wanted is an assistant that can be
+trusted, and this is how: in October 2026, 77% of the adults in [a bank trade
+group's survey][aba] were concerned about letting one act on their money.
+
+**What was built**
+
+- One new record, a proposed change, holding the request the direct write would
+  have been sent: an edit, a mass edit, a mass delete, or a merge of categories
+  or payees. It is never a posting, and it is not in a Simple Balance file.
+- Five tools that propose one, two that read them, one that discards and one
+  that commits, over `src/server/services/proposals.ts`. Committing calls the
+  service the direct change calls, so there is one set of rules. Proposing calls
+  it as well and takes it back, so an agent is told every reason a change would
+  be refused while it can still ask for a different one.
+- **Proposed changes** on the Staged page, with what each would change, before
+  and after, in names rather than ids.
+
+**What was settled on the way**
+
+- *What happens when the target moves.* The proposal is refused whole and still
+  waits, marked as out of date. Applying it to what is there now would commit
+  something nobody looked at.
+- *How large one may be.* Five hundred transactions, because it is committed
+  whole or not at all and that is as many rows as one database transaction here
+  may write (SB-034). An agent with more to suggest sends several.
+- *Whether a discarded one is kept.* The record goes, and the audit log keeps
+  what it was. Two hundred may wait at once.
+- *Who may discard.* An agent with `ledger:stage`, any of them and not only its
+  own, as it may with a staged row today. Saying which agent asked is left to
+  SB-042, which is about telling agents apart.
+- *A mass edit by filter* is stored as the transactions the filter found, so one
+  that matches it later is not swept in.
+
+**What is left.** An edit to an account, a budget, a template or a recurring
+transaction still needs `ledger:write`. The criteria asked for transactions and
+merges, which are what an assistant is asked to tidy.
+
+`tests/integration/proposals.integration.test.ts` takes each kind through
+proposing, committing and discarding and compares the books, and
+`tests/integration/mcp-proposals.integration.test.ts` does it over a connection
+as an agent allowed only to propose.
 
 ## SB-035 — QIF, OFX, QFX and camt import and export, beside CSV
 

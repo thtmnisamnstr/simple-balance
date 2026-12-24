@@ -229,6 +229,17 @@
   are reached from, including a CSV import. An import reads accounts from a file
   only when it is asked to, and opens or picks one for a name that matches
   nothing only when somebody says so.
+- A proposed change is a direct write's own request, kept in `change_proposal`
+  until a person or an agent with `ledger:write` commits it. It is never a
+  posting, and nothing it says reaches a balance, a report, or a Simple Balance
+  file. Committing it makes the same service call the direct change makes
+  (`src/server/services/proposals.ts`), so no rule about what a valid change is
+  may be written there a second time; proposing makes that call too and takes it
+  back, so every refusal arrives while whoever asked can answer it. It names the
+  versions it was read at, and one whose target has moved is refused whole and
+  still waits, never applied to what is there now. It is all of itself or none
+  in one transaction, so it holds at most `BATCH_ROWS` rows. Nobody can edit
+  one: a different change is a different proposal.
 - Outside data reaches the books through the review queue. A Simple Balance
   file's transactions stage like any import — complete where every reference
   resolves, with both sides of a transfer filled in — and its deleted entries
@@ -463,8 +474,9 @@
   `0024_active_accounts.sql` and `0025_subscription_cancel_at.sql` in 0.2.0,
   and `0026_ledger_file_origins.sql` and
   `0027_oauth_client_first_authorized.sql` in 0.2.2.
-  `0028_oauth_provider_tables.sql` and `0029_statement_import_kind.sql` are
-  written and unreleased; the next schema change after them starts at `0030`.
+  `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql` and
+  `0030_change_proposals.sql` are written and unreleased; the next schema change
+  after them starts at `0031`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -492,6 +504,8 @@
   reads them by name while a rollout moves, and it makes the new ones reference
   tables itself where `0023` has distributed the database. `0029` adds one value
   to an enum, which reads no row and which Citus carries to every worker.
+  `0030` adds one empty table, of proposed changes, and distributes it itself on
+  a cluster for the reason `0028` replicates its own: `0023` has already run.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
@@ -499,8 +513,8 @@
   machine runs a plain PostgreSQL 18 — records it as run and keeps the schema it
   had, and so does any deployment pointed at a database of its own. That gate is
   what let the profile grow a database of its own with no migration at all. But
-  for the four tables `0028` adds, it is also the only place the cluster's
-  schema is written down, which is why `deploy/citus/` no longer holds a second
+  for the four tables `0028` adds and the one `0030` does, it is also the only
+  place the cluster's schema is written down, which is why `deploy/citus/` no longer holds a second
   copy — `docs/citus-runbook.md` points an operator at the migration itself for
   the by-hand path. Two references
   break the composite-key habit on a single node, and the schema says why for
@@ -598,7 +612,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 26.7% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 26.4% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

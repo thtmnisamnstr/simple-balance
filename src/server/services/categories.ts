@@ -1,4 +1,5 @@
 import { and, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Actor, CategoryKind, TransactionDraft } from "../../shared/domain.js";
 import {
   categoryCreateSchema,
@@ -949,6 +950,22 @@ function mergedCategoryKind(rows: CategoryRow[]) {
 }
 
 /**
+ * A stored draft or shape with every source category in it renamed to the
+ * target, on the entry itself and on each of its legs.
+ *
+ * It rewrites the text because Citus refuses the other way: taking `legs` apart
+ * and putting it back needs `jsonb_agg`, which is not immutable, and inside a
+ * CASE that is an error. The text of a jsonb value is written one way only, and
+ * a quote inside one of its strings is escaped, so a note that spells this out
+ * is not matched. A `categoryId` of null or none is not either, which keeps a
+ * split from gaining a category of its own.
+ */
+function recategorized(column: AnyPgColumn, sourceIds: string[], targetId: string) {
+  const named = `"categoryId": "(${sourceIds.join("|")})"`;
+  return sql`regexp_replace(${column}::text, ${named}, ${`"categoryId": "${targetId}"`}, 'g')::jsonb`;
+}
+
+/**
  * What a merge returns, named because a replay has to return it too.
  *
  * The counts are of what that merge moved when it ran, so a stored reply is a
@@ -1179,41 +1196,7 @@ export async function mergeCategories(
       ? await tx
           .update(stagedTransactions)
           .set({
-            // The column is rewritten only when it actually names a source.
-            // Keying that off key-presence instead would rewrite a split, whose
-            // categoryId the form posts as an explicit null: jsonb_set's
-            // create_missing only skips a key that is ABSENT, not one that is
-            // null, and a draft carrying both a category and legs can never be
-            // committed.
-            draft: sql`
-              case
-                when ${stagedTransactions.draft} ->> 'categoryId' in (${sourceIdList})
-                  then jsonb_set(
-                    ${stagedTransactions.draft},
-                    '{categoryId}',
-                    to_jsonb(${target.id}::text),
-                    true
-                  )
-                when jsonb_typeof(${stagedTransactions.draft} -> 'legs') = 'array'
-                  then jsonb_set(
-                    ${stagedTransactions.draft},
-                    '{legs}',
-                    (
-                      select coalesce(jsonb_agg(
-                        case
-                          when leg ->> 'categoryId' in (${sourceIdList})
-                            then jsonb_set(leg, '{categoryId}', to_jsonb(${target.id}::text), true)
-                          else leg
-                        end
-                        order by position
-                      ), '[]'::jsonb)
-                      from jsonb_array_elements(${stagedTransactions.draft} -> 'legs')
-                        with ordinality as elements(leg, position)
-                    ),
-                    true
-                  )
-                else ${stagedTransactions.draft}
-              end`,
+            draft: recategorized(stagedTransactions.draft, sourceCategoryIds, target.id),
             version: sql`${stagedTransactions.version} + 1`,
             updatedAt: new Date(),
           })
@@ -1266,35 +1249,7 @@ export async function mergeCategories(
     const updatedRecurrences = await tx
       .update(recurrences)
       .set({
-        shape: sql`
-          case
-            when ${recurrences.shape} ->> 'categoryId' in (${sourceIdList})
-              then jsonb_set(
-                ${recurrences.shape},
-                '{categoryId}',
-                to_jsonb(${target.id}::text),
-                true
-              )
-            when jsonb_typeof(${recurrences.shape} -> 'legs') = 'array'
-              then jsonb_set(
-                ${recurrences.shape},
-                '{legs}',
-                (
-                  select coalesce(jsonb_agg(
-                    case
-                      when leg ->> 'categoryId' in (${sourceIdList})
-                        then jsonb_set(leg, '{categoryId}', to_jsonb(${target.id}::text), true)
-                      else leg
-                    end
-                    order by position
-                  ), '[]'::jsonb)
-                  from jsonb_array_elements(${recurrences.shape} -> 'legs')
-                    with ordinality as elements(leg, position)
-                ),
-                true
-              )
-            else ${recurrences.shape}
-          end`,
+        shape: recategorized(recurrences.shape, sourceCategoryIds, target.id),
         updatedAt: new Date(),
       })
       .where(
@@ -1343,35 +1298,7 @@ export async function mergeCategories(
       ? await tx
           .update(transactionTemplates)
           .set({
-            draft: sql`
-              case
-                when ${transactionTemplates.draft} ->> 'categoryId' in (${sourceIdList})
-                  then jsonb_set(
-                    ${transactionTemplates.draft},
-                    '{categoryId}',
-                    to_jsonb(${target.id}::text),
-                    true
-                  )
-                when jsonb_typeof(${transactionTemplates.draft} -> 'legs') = 'array'
-                  then jsonb_set(
-                    ${transactionTemplates.draft},
-                    '{legs}',
-                    (
-                      select coalesce(jsonb_agg(
-                        case
-                          when leg ->> 'categoryId' in (${sourceIdList})
-                            then jsonb_set(leg, '{categoryId}', to_jsonb(${target.id}::text), true)
-                          else leg
-                        end
-                        order by position
-                      ), '[]'::jsonb)
-                      from jsonb_array_elements(${transactionTemplates.draft} -> 'legs')
-                        with ordinality as elements(leg, position)
-                    ),
-                    true
-                  )
-                else ${transactionTemplates.draft}
-              end`,
+            draft: recategorized(transactionTemplates.draft, sourceCategoryIds, target.id),
             updatedAt: new Date(),
           })
           .where(

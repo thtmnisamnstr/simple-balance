@@ -97,7 +97,7 @@ function stubQueue(count: number, commit: (init?: RequestInit) => Response | Pro
           totalPages: 1,
         } satisfies PaginatedPage<StagedTransaction>);
       }
-      if (url.pathname === "/api/v1/import-batches") {
+      if (url.pathname === "/api/v1/import-batches" || url.pathname === "/api/v1/proposals") {
         return Response.json({ items: [], nextCursor: null });
       }
       if (url.pathname === "/api/v1/accounts") return Response.json([account]);

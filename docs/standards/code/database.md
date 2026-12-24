@@ -26,9 +26,10 @@ Twenty-eight migrations, `0000_initial.sql` through
 existing: every one of them went out in a released version and may never change —
 the budget set, `0013` through `0021`, in 0.1.6, the plans, billing and
 distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
-0.2.2. `0028_oauth_provider_tables.sql` and `0029_statement_import_kind.sql` are
-written and unreleased, so they are the two files that may still change, under
-1.5's condition; the next schema change after them starts at `0030`. A change to
+0.2.2. `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql` and
+`0030_change_proposals.sql` are written and unreleased, so they are the three
+files that may still change, under 1.5's condition; the next schema change after
+them starts at `0031`. A change to
 what has shipped is a new forward-only migration, generated with
 `npm run db:generate`.
 
@@ -75,9 +76,9 @@ in one migration: the deploy that stops writing a column and the deploy that
 drops it should be far enough apart that a rollback is possible in between.
 
 *Checked by:* `tests/migrations.test.ts`, file by file rather than as a rule.
-Thirteen of the thirty are asserted to add and never remove — `0005` through
-`0011`, and six of the additive ones since, `0022`, `0024`, `0025`, `0026`,
-`0028` and `0029` — and
+Fourteen of the thirty-one are asserted to add and never remove — `0005` through
+`0011`, and seven of the additive ones since, `0022`, `0024`, `0025`, `0026`,
+`0028`, `0029` and `0030` — and
 several go further: a column added to an existing table carries a constant
 default, so PostgreSQL fills it without rewriting a row. `0000` is held
 separately, to adding no column to anything and running no `UPDATE`. `0010` is
@@ -87,7 +88,7 @@ all — it takes sixty-seven constraints off and puts them back — and is held 
 its own gates instead; see 1.6.
 
 What has no mechanism is the rule, as opposed to these instances of it.
-§5 carries that: the thirty-first migration is asserted by nothing, and a
+§5 carries that: the thirty-second migration is asserted by nothing, and a
 `drop column` in it would be caught by review or not at all.
 
 ### 1.4 A new table names its cascade
@@ -109,7 +110,7 @@ A table added without its cascade makes deletion fail rather than silently
 orphan rows, which is the right failure and still a bug.
 
 One table must **not** cascade, and naming it is part of the rule rather than an
-aside. `billing_webhook_event` (`src/server/db/schema.ts:1872`) carries no
+aside. `billing_webhook_event` (`src/server/db/schema.ts:1899`) carries no
 `user_id` and hangs from nobody: it records which deliveries Stripe has already
 been answered for, which is the deployment's fact rather than any person's.
 Letting it cascade would drop that record with the account and let a retry
@@ -222,7 +223,7 @@ review is what makes it. §5 carries it.
 ### 2.1 Money is `numeric(44, 18)`
 
 **Binding.** `AGENTS.md`. Every amount column, without exception
-(`src/server/db/schema.ts:478`).
+(`src/server/db/schema.ts:480`).
 Drizzle returns `numeric` as a string, which is exactly what the rest of the
 codebase wants, so nothing casts.
 
@@ -238,7 +239,7 @@ else at some other scale would pass.
 ### 2.2 An enum column is generated from the shared tuple
 
 **Binding.** `pgEnum` takes the same `as const` array the domain and the UI use
-(`src/server/db/schema.ts:384`), so there is no second list of the members —
+(`src/server/db/schema.ts:385`), so there is no second list of the members —
 with one exception the next paragraph owns up to.
 
 *Checked by:* `npm run typecheck`, in both directions. A member the schema drops
@@ -286,7 +287,7 @@ customer; `src/server/services/billing.ts:494` reads `billing_customer` by
 `stripe_customer_id` alone to find out whose it is. There is nothing to scope it
 by, because this read is *how* the user is derived. It is safe for one reason,
 and the reason is what a second unscoped read would have to supply too:
-`src/server/db/schema.ts:1683` makes `stripe_customer_id` unique across the
+`src/server/db/schema.ts:1710` makes `stripe_customer_id` unique across the
 table, and the value is issued by Stripe rather than typed by anybody, so the
 row it returns is the only row it could return. A read keyed on something a
 person can choose has no such argument, and everything downstream of this one is
@@ -420,6 +421,28 @@ both spellings, and it holds its own population, because a scan that stopped
 matching would pass in silence. What it cannot see is a grouping by ordinal —
 `group by 1, 2` names no column at all, and the select list it refers to is
 positional.
+
+### 3.7 A join between two of somebody's tables names the owner
+
+**Binding**, by Citus. A join on the id alone is right on one PostgreSQL, where an
+id is unique across everybody. On a cluster it asks for a join across every
+person's shard, which Citus refuses, and it refuses to lock the rows of one at
+all. `user_id` is on both sides of every join, though the `WHERE` already fixes it.
+
+It has been left out three times. The forecast's was found before a cluster ran
+in production. The reminder sweep's was not: `claimDueNotification`
+(`src/server/services/notifications.ts:324`) joined a reminder to its template on the id, so
+on the `ha` profile no reminder was ever sent, from 0.2.0 until this was
+written, and the log said so once per reminder while nothing else did.
+
+Two more things a cluster refuses are not this rule and cannot be read off the
+text: a subquery correlated on the owner, where a join would do, and a function
+that is not immutable inside a `CASE` or a `coalesce` in a write. `jsonb_agg` and
+`to_jsonb` are both such functions. The way to find those is to run the
+integration tier against a cluster, which `docs/citus.md` says how to do.
+
+*Checked by:* `tests/database-guide.test.ts`, over the raw SQL and the builder
+both.
 
 ## 4. Locks
 

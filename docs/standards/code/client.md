@@ -84,7 +84,7 @@ what the person typed.
 The other thing that is not a derived value: an answer a handler needs before
 the next render can deliver it. The staged list's inline editors keep
 `inlineInFlight`, `inlineCanceled` and `focusAfterInline` in refs
-(`src/client/pages/StagingPage.tsx:637-648`) even though the first shadows
+(`src/client/pages/StagingPage.tsx:642-653`) even though the first shadows
 `isPending`, because the deciding read happens in the same event burst as the
 write: Enter commits, and the blur that follows a click away runs before the
 render that would have set `isPending`, so the state version double-submits —
@@ -94,7 +94,7 @@ does, it is state hiding in a ref, which is the same bug from the other side. Do
 not "fix" these to `isPending` — that is the obvious edit and the wrong one, and
 the comments at the three sites say so.
 
-That citation named `:626-637` for a release, which is the two `useState` calls
+That citation named `:631-642` for a release, which is the two `useState` calls
 immediately above — the opposite of what the sentence says, in the sentence
 that says it. `tests/standards-citations.test.ts` cannot catch that kind, because
 the lines it pointed at exist and have something on them. The habit that avoids
@@ -241,7 +241,7 @@ the client only in comments explaining why they are not called
 (`src/client/api.ts:599-601`, `src/client/TransactionBrowser.tsx:459`). What
 the browser reads instead is the answer: `frozen` on each account
 (`src/client/api.ts:605`), and an ad that exists only because the server sent a
-placement at all (`src/server/api.ts:1834`, `src/client/ads.tsx:7-14`).
+placement at all (`src/server/api.ts:1841`, `src/client/ads.tsx:7-14`).
 
 **The obvious alternative was to compute it in the browser from the session**,
 which is one import and looks like 2.2 being obeyed. It is wrong three times
@@ -354,7 +354,7 @@ field is not reachability — it makes the field settable by code and by nobody
 at a screen. The control is what closes it, and the shape has recurred three
 times: a body field (`src/client/forms.tsx:2986-2993`), a creation field
 (`src/client/pages/CategoriesPage.tsx:315-318`) and a list filter
-(`src/client/pages/StagingPage.tsx:881-885`), each site carrying the same note
+(`src/client/pages/StagingPage.tsx:887-891`), each site carrying the same note
 about the one before it. Three instances is a pattern rather than a scar: when
 a shared schema gains a field, the form gains a control in the same change.
 

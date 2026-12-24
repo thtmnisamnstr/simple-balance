@@ -89,13 +89,13 @@ client holds for that person is revoked, so the person has to sign it in again.
 
 ## Scopes
 
-- `ledger:read`: accounts, categories, payees, transactions, staging,
-  summaries, CSV export, the Simple Balance file export and its preview, audit
-  history, and the money guides.
-- `ledger:stage`: read access plus staged transactions, and staging a CSV or a
-  bank's file.
-- `ledger:write`: every ledger operation, including direct and staged commits
-  and adding or moving a Simple Balance file.
+- `ledger:read`: accounts, categories, payees, transactions, staging, proposed
+  changes, summaries, CSV export, the Simple Balance file export and its
+  preview, audit history, and the money guides.
+- `ledger:stage`: read access plus staged transactions, staging a CSV or a
+  bank's file, and proposing a change to what is already in the books.
+- `ledger:write`: every ledger operation, including direct and staged commits,
+  committing a proposed change, and adding or moving a Simple Balance file.
 
 Both discovery documents advertise all seven scopes — the three above plus
 `openid`, `profile`, `email` and `offline_access` — so a client that reads them
@@ -580,8 +580,8 @@ grant an agent you want proposing work rather than posting it, and the commit
 takes `ledger:write` because it is what puts the row in the books.
 
 A staged row is a draft. Nothing about it affects a balance or a report until it
-is committed, so an agent holding only `ledger:stage` can propose anything and
-change nothing. Each row says three separate things about whether it repeats
+is committed, so an agent holding only `ledger:stage` can propose any entry and
+post none. Each row says three separate things about whether it repeats
 something:
 
 | Field | Means |
@@ -615,6 +615,57 @@ Committing is explicit: name the ids and the version you last saw for each.
 A row that fails validation, or that repeats another row in the same selection,
 refuses the whole batch rather than committing part of it. `dryRun: true` tells
 you what would happen without doing it.
+
+## Proposed changes
+
+A staged row is a new entry. A proposed change is about an entry that is already
+in the books: the agent asks, the person decides, and nothing moves in between.
+It is what `ledger:stage` is for when the answer to "these six months of
+groceries are filed wrong" is not a new transaction.
+
+| Tool | Asks for | What it would do directly |
+| --- | --- | --- |
+| `propose_transaction_update` | A change to one transaction, split or not | `update_transaction` |
+| `propose_bulk_edit` | The same change to many | `bulk_edit_transactions` |
+| `propose_bulk_delete` | One transaction or many deleted | `bulk_delete_transactions` |
+| `propose_category_merge` | Categories made one | `merge_categories` |
+| `propose_payee_merge` | Spellings of a payee made one | `merge_payees` |
+
+Each takes what the direct tool takes, an `idempotencyKey`, and an optional
+`note` of up to 1,000 characters. The person reads the note beside the change, so
+use it for why: the receipt it came from, or which entry one repeats.
+
+A proposal is checked when it is made, as the direct tool would check it. One
+that could not be made is refused to you, with the same error, and one that
+would change nothing is refused too. It is checked again when it is committed.
+
+`list_proposals` returns what is waiting, oldest first, and `get_proposal` reads
+one as it would land now: each transaction with every field that would be
+different, before and after, or what a merge would fold together and how many
+transactions each source holds. It lists at most a hundred transactions and
+says `transactionsTruncated` when there are more; the browser shows them all.
+
+If something a proposal names has been edited, deleted or restored since, it is
+out of date. `get_proposal` says `stale: true`, and committing it answers
+`STALE_VERSION` and leaves it where it is. Read the transaction again and
+propose again if the change still makes sense.
+
+`commit_proposal` needs `ledger:write`. It makes the change whole or not at all,
+and the proposal is gone from the list once it has. Read it to the person and
+get a yes first; a merge has no undo. If the change would make an entry look
+like one already in the books it is refused with `DUPLICATE`, and
+`allowDuplicate: true` commits it anyway once the person has said they are two
+different entries. `discard_proposal` drops one without making it. The person
+does both on the Staged page, where proposed changes are listed above the queue.
+
+A proposal names at most 500 transactions, because it lands in one piece. A
+filtered selection that matches more is refused with the number it matched:
+propose it in parts, such as a few months at a time, and each can be committed
+or discarded on its own. Two hundred can wait at once.
+
+A proposal is not a posting and is in no balance or report. Making one,
+committing one and discarding one are each in the audit history, and a Simple
+Balance file does not carry the ones still waiting.
 
 ## Imports
 

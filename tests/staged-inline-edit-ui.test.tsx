@@ -142,6 +142,7 @@ function stubQueue({
         } satisfies PaginatedPage<StagedTransaction>);
       }
       if (url.pathname === "/api/v1/import-batches") return json({ items: [], nextCursor: null });
+      if (url.pathname === "/api/v1/proposals") return json({ items: [], nextCursor: null });
       if (url.pathname === "/api/v1/accounts") return json([checkingAccount]);
       if (url.pathname === "/api/v1/categories") return json([groceries]);
       if (url.pathname === "/api/v1/payees/suggestions") return json([]);
@@ -391,6 +392,7 @@ describe("a lookup the queue could not read", () => {
     const outage = "This could not be finished because of a problem on the server.";
     stubQueue({
       failing: [
+        "/api/v1/proposals",
         "/api/v1/staged-transactions",
         "/api/v1/import-batches",
         "/api/v1/accounts",
@@ -400,7 +402,7 @@ describe("a lookup the queue could not read", () => {
     });
     renderStaging();
     const said = await screen.findByText(
-      `Your staged rows, import batches, accounts, and categories did not load. ${outage}`,
+      `Your proposed changes, staged rows, import batches, accounts, and categories did not load. ${outage}`,
     );
     expect(screen.getAllByRole("alert")).toEqual([said.closest("[role=alert]")]);
   });

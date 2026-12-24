@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { isoDateSchema, type EntryType } from "../../shared/domain.js";
+import { isoDateSchema, type EntryType, type ProposalSummary } from "../../shared/domain.js";
 import {
   api,
   ApiClientError,
@@ -100,6 +100,7 @@ import {
 import { useDebounced } from "../debounce.js";
 import { emptyScreen, waysOut, noAccountReason } from "../list-filters.js";
 import { transactionTypeLabels } from "./TemplatesPage.js";
+import { ProposedChanges } from "../ProposedChanges.js";
 
 /** The four cells a staged row edits in place. */
 type InlineField = "date" | "payee" | "category" | "amount";
@@ -263,6 +264,10 @@ export default function StagingPage() {
     () => batchPages.data?.pages.flatMap((page) => page.items) ?? [],
     [batchPages.data],
   );
+  const proposals = useQuery({
+    queryKey: ["proposals"],
+    queryFn: () => api<Page<ProposalSummary>>("/api/v1/proposals"),
+  });
   const accounts = useQuery({
     queryKey: ["accounts"],
     queryFn: () => api<Account[]>("/api/v1/accounts"),
@@ -863,6 +868,7 @@ export default function StagingPage() {
           </>
         }
       />
+      <ProposedChanges waiting={proposals.data?.items ?? []} />
       <DateRangeBar />
       <div className="filter-bar">
         <SearchBox
@@ -1081,6 +1087,7 @@ export default function StagingPage() {
           that something is absent when it only failed to load (`web.md` 12.1). */}
       <ReadFailures
         reads={[
+          ["proposed changes", proposals.error],
           ["staged rows", stagePages.error],
           ["import batches", batchPages.error],
           ["accounts", accounts.error],

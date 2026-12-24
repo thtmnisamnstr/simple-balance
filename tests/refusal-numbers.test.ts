@@ -76,6 +76,7 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
     carries: "unwritten",
   },
   "side.message": { because: "`resolveEntrySide` returns fixed sentences with no number in them." },
+  PROPOSAL_NOT_FOUND: { because: "A constant sentence, the same from all three doors." },
   PLAN_ENDING_REFUSAL: { because: "A constant sentence." },
   PLAN_GRANTED_REFUSAL: { because: "A constant sentence." },
   ARCHIVED_ACCOUNT_DELETE_REFUSAL: {

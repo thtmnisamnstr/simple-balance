@@ -217,6 +217,12 @@ describe("every mutating route", () => {
       "Reads a bank's statement file and reports what it found. It writes nothing at all and names no record.",
     "POST /api/v1/statement-file:stage":
       "Stages a statement's lines, which creates records rather than replacing them, and carries an idempotency key as a CSV's stage does.",
+    "POST /api/v1/proposals":
+      "A create. The versions of what it would change are inside it, each beside the record it names, and are what committing it is held to; it carries an idempotency key so a retry does not propose twice.",
+    "POST /api/v1/proposals:commit":
+      "A proposal is never edited, so there is no revision of it to be stale about. What it names carries the versions it was made against, and one that has moved on refuses the commit.",
+    "DELETE /api/v1/proposals/:id":
+      "The same: a proposal is never edited, and one already committed or discarded is not found.",
     "POST /api/v1/ledger-file:preview":
       "Reads a Simple Balance file against the ledger and says what adding it would do. It writes nothing at all and names no record by id.",
     "POST /api/v1/ledger-file:add":

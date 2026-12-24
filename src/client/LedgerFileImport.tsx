@@ -3,9 +3,9 @@ import { FileUp, RotateCcw } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useId, useMemo, useState } from "react";
 import {
   budgetPeriodUnits,
+  countsAsWords,
   PROGRESS_STREAM_MIN_ROWS,
   type BudgetPeriodUnit,
-  type CounterKind,
   type ValidationIssue,
 } from "../shared/domain.js";
 import {
@@ -249,19 +249,6 @@ const MODE_CHOICES: Record<LedgerFileImportMode, { title: string; description: s
 };
 
 /**
- * What a transaction's other half is, in the words the reports total it under,
- * by the direction it was entered in: a deposit on the spending side is a
- * refund of spending, and a withdrawal on the income side is income coming
- * back. Said without the direction, a refund read as "counted as spending",
- * the opposite of what it did. Keyed on the shared pair of counter-sides, so a
- * third would fail to typecheck here rather than render as a blank.
- */
-const COUNTER_SIDE: Record<LedgerFileDrift["type"], Record<CounterKind, string>> = {
-  deposit: { income: "income", expense: "a refund of spending" },
-  withdrawal: { expense: "spending", income: "income coming back" },
-};
-
-/**
  * Money and days as this page writes them everywhere else, for the sentences
  * the shared planner and the move's refusals build (common.md: formatted,
  * never raw). The server writes the same sentences canonically.
@@ -469,7 +456,7 @@ function driftSentence(drift: LedgerFileDrift, done = false): string {
   const one = drift.entries === 1;
   const amount = formatMoney(drift.amount, drift.currency);
   const counts = done ? (one ? "counts" : "count") : "will count";
-  const side = COUNTER_SIDE[drift.type];
+  const side = countsAsWords[drift.type];
   return `${counted(drift.entries, drift.type)} filed under ${quotedList(drift.categories)}, ${one ? amount : `${amount} in all`}, ${counts} as ${side[drift.to]} here, where ${one ? "it was" : "they were"} ${side[drift.from]}.`;
 }
 

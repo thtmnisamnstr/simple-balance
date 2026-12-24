@@ -35,9 +35,27 @@ one value, `statement`, to the kinds of import. While a 0.2.2 server is still
 running beside this release, it cannot answer an agent's `list_import_batches`
 for somebody who has imported a bank file; the browser is not affected.
 
-**Agents are offered three more tools**, for bank files. An MCP client loads
-their descriptions with the rest, about 2,100 tokens at `ledger:read` and 5,000
-above it.
+**The third, `0030_change_proposals.sql`, adds one empty table**, for changes an
+agent has asked for and nobody has decided. It takes the same moment on any
+ledger, and a 0.2.2 server never reads it. On a cluster it is distributed with
+the rest of the ledger, which the migration does.
+
+**An `ha` cluster starts sending reminders.** It never had, because of a defect
+this release fixes. The first sweep after upgrading sends one message for each
+template reminder that was missed, about the most recent day, and a daily one
+missed for months sends one for every fifty days.
+
+**Agents are offered more tools.** Three are for bank files, and an MCP client
+loads their descriptions with the rest, about 2,100 tokens at `ledger:read` and
+5,000 above it. Nine are for proposed changes: two at `ledger:read`, about 2,000
+tokens, eight at `ledger:stage` and all nine at `ledger:write`, about 15,000.
+
+**An agent allowed only to propose can now ask to change what is already in the
+books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody
+commits it, on the Staged page or through an agent with `ledger:write`. If you
+allowed an agent `ledger:stage` so that it could add transactions and nothing
+else, that is still all it can do to your books, and it can now also leave
+requests there.
 
 **A bulk write of more than 500 rows can stop part-way.** It used to be all or
 nothing. Everything that could refuse it is still checked before anything is

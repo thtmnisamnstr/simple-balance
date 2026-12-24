@@ -35,6 +35,7 @@ import {
   recurrenceFrequencies,
   recurrenceMonthPolicies,
   recurrenceWeekendPolicies,
+  proposalKinds,
   stagedStatuses,
   themes,
   transactionTypes,
@@ -384,6 +385,7 @@ export const systemAccountKindEnum = pgEnum("system_account_kind", systemAccount
 export const categoryKindEnum = pgEnum("category_kind", categoryKinds);
 export const transactionTypeEnum = pgEnum("transaction_type", transactionTypes);
 export const stagedStatusEnum = pgEnum("staged_status", stagedStatuses);
+export const proposalKindEnum = pgEnum("proposal_kind", proposalKinds);
 export const actorSourceEnum = pgEnum("actor_source", actorSources);
 export const recurrenceFrequencyEnum = pgEnum("recurrence_frequency", recurrenceFrequencies);
 export const recurrenceMonthPolicyEnum = pgEnum("recurrence_month_policy", recurrenceMonthPolicies);
@@ -1168,6 +1170,30 @@ export const auditEvents = pgTable(
 );
 
 /**
+ * A change to the ledger that somebody has asked for and nobody has decided.
+ *
+ * `request` is the body the direct write would take, already checked once. It
+ * names transactions, accounts and categories with no foreign key, because what
+ * it asked for may stop being possible before anyone looks: committing it then
+ * is refused, which says more than its having quietly gone. Deciding deletes the
+ * row and the audit entry keeps what it said, so every row here is waiting.
+ */
+export const changeProposals = pgTable(
+  "change_proposal",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: proposalKindEnum("kind").notNull(),
+    request: jsonb("request").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("change_proposal_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+/**
  * A saved starting point for the transaction form. It records nothing that has
  * happened, posts nothing, and touches no balance.
  *
@@ -1651,6 +1677,7 @@ export type CategoryRow = typeof categories.$inferSelect;
 export type TransactionRow = typeof transactions.$inferSelect;
 export type TransactionLegRow = typeof transactionLegs.$inferSelect;
 export type StagedTransactionRow = typeof stagedTransactions.$inferSelect;
+export type ChangeProposalRow = typeof changeProposals.$inferSelect;
 export type RecurrenceRow = typeof recurrences.$inferSelect;
 export type CategoryGroupRow = typeof categoryGroups.$inferSelect;
 export type BudgetPlanRow = typeof budgetPlans.$inferSelect;

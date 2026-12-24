@@ -3158,6 +3158,56 @@ input[type="radio"] {
   overflow-wrap: anywhere;
 }
 
+.proposed-review,
+.proposed-changes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.proposed-review p,
+.proposed-changes,
+.proposed-changes dl,
+.proposed-changes dd {
+  margin: 0;
+}
+
+.proposed-changes {
+  padding: 0;
+  list-style: none;
+}
+
+.proposed-changes > li {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--ink-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.proposed-changes dl > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.proposed-changes dt {
+  color: var(--muted);
+}
+
+.proposed-changes dd > svg {
+  display: inline-block;
+  margin: 0 7px;
+  vertical-align: middle;
+}
+
+/* What it was is as much of the answer as what it becomes, so it is quieter
+   and no smaller. */
+.proposed-changes dd > .subtle {
+  font-size: inherit;
+}
+
 .merge-panel {
   display: flex;
   align-items: center;

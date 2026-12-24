@@ -25,7 +25,7 @@ check's sentences. `src/server/services/ledger-file.ts` reads a ledger and
 writes the file, adds a file to a ledger, and moves one into a ledger that
 holds nothing else. `GET /api/v1/ledger-file`,
 `POST /api/v1/ledger-file:preview`, `POST /api/v1/ledger-file:add` and
-`POST /api/v1/ledger-file:move` (`src/server/api.ts:2307-2358`), and the
+`POST /api/v1/ledger-file:move` (`src/server/api.ts:2326-2377`), and the
 `export_ledger_file`, `preview_ledger_file`, `add_ledger_file` and
 `move_ledger_file` tools, are the ways in, and the Import a Simple Balance file
 and Export sections of **Import/Export** are the page that uses them. A
@@ -411,8 +411,8 @@ transport chooses both limits:
 
 | | Rows | Content |
 | --- | --- | --- |
-| The download | 100,000, `CSV_EXPORT_MAX_ROWS`, because the way out should never be narrower than the way in | 16 MiB, `LEDGER_FILE_CONTENT_MAX_BYTES` (`src/server/config-limits.ts:83`) |
-| The MCP tool | 10,000, one import part, because the reply is serialized twice and cannot stream | 4 MiB, `MCP_LEDGER_FILE_CONTENT_MAX_BYTES` (`:91`) |
+| The download | 100,000, `CSV_EXPORT_MAX_ROWS`, because the way out should never be narrower than the way in | 16 MiB, `LEDGER_FILE_CONTENT_MAX_BYTES` (`src/server/config-limits.ts:91`) |
+| The MCP tool | 10,000, one import part, because the reply is serialized twice and cannot stream | 4 MiB, `MCP_LEDGER_FILE_CONTENT_MAX_BYTES` (`:99`) |
 
 The largest file the download's two limits allowed with the history alone
 counted came to 33 MiB and peaked under 400 MiB resident in the heap a
@@ -811,7 +811,7 @@ history is the easy one to miss, because it is sent too — over both transports
 and inside every file that carries it — and the two merges and the mass delete
 snapshot the raw row rather than a view, so the views' omission never reached
 them. Every snapshot of an entry or a staged row goes through `auditedRow`
-(`src/server/services/helpers.ts:527-533`), which leaves the origin out.
+(`src/server/services/helpers.ts:532-538`), which leaves the origin out.
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,

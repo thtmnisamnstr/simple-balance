@@ -320,7 +320,12 @@ async function claimDueNotification(
       .from(templateNotifications)
       .innerJoin(
         transactionTemplates,
-        eq(transactionTemplates.id, templateNotifications.templateId),
+        // The owner as well, though the id alone is unique: a cluster refuses
+        // to lock rows joined on anything but what they are distributed by.
+        and(
+          eq(transactionTemplates.userId, templateNotifications.userId),
+          eq(transactionTemplates.id, templateNotifications.templateId),
+        ),
       )
       .where(and(eq(templateNotifications.id, id), eq(templateNotifications.userId, userId)))
       .for("update", { skipLocked: true });

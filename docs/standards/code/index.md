@@ -216,9 +216,9 @@ thing they ever see:
 
 One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
-sanitize user input (`src/shared/domain.ts:350-351`), one is the CSV-injection
+sanitize user input (`src/shared/domain.ts:360-361`), one is the CSV-injection
 defense (`src/shared/csv.ts:656`), and one scrubs a CSP report before it reaches
-the log (`src/server/api.ts:1491`), where the body is attacker-controlled and a
+the log (`src/server/api.ts:1498`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
 one of these was written on purpose, and the code that strips control characters
@@ -304,7 +304,7 @@ in the same breath, which reads as one toolchain over one tree.
 those files failed a format check — `scripts/capacity/load.mjs`,
 `scripts/capacity/schedule.mjs`, `scripts/ralph/git-guard.mjs`,
 `scripts/ralph/runner.mjs`, and `scripts/set-version.mjs`, the tool the release
-procedure runs first (`docs/upgrades.md:2345`) — while all thirteen Pulumi
+procedure runs first (`docs/upgrades.md:2363`) — while all thirteen Pulumi
 modules happened to be clean, so the gap stayed invisible while
 `npm run verify` went on passing. The five are formatted now, and the test
 below holds every file the command does not reach to the formatter anyway. `typescript.md` §3.5 records
@@ -343,7 +343,7 @@ five sites and is on. Four were measured and declined:
 | `erasableSyntaxOnly` | 5 | On. Two classes lost their constructor parameter properties. |
 | `noImplicitReturns` | 3 | **Declined.** All three are Hono middleware, where returning nothing is the contract. See `typescript.md`. |
 | `exactOptionalPropertyTypes` | 110 | Declined for now. |
-| `noUncheckedIndexedAccess` | 631 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
+| `noUncheckedIndexedAccess` | 655 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
 | `noPropertyAccessFromIndexSignature` | 966 | Declined. |
 
 **The last three are readings, and this table needed saying so.** The lint
@@ -351,8 +351,8 @@ section above has carried that caveat for two releases; this one did not, so it
 read as a current cost while standing at 71, 440 and 666 — about 40% under what
 the work actually is, for the one row that tells somebody to come back to it.
 They are `npx tsc --noEmit -p tsconfig.json --<flag>`, and `typescript.md` §1.4
-is where they are argued, split and kept: the 631 is a reading there too, and
-the 63 of it that are in `src` is the half a test holds, because a number every
+is where they are argued, split and kept: the 655 is a reading there too, and
+the 66 of it that are in `src` is the half a test holds, because a number every
 new test file moves is one a check teaches people to bump without reading. The
 first three rows are properties of the configuration rather than measurements
 and stay put.

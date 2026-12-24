@@ -50,7 +50,7 @@ const BROWSER_ONLY: Record<string, string> = {
 };
 
 /** What each REST route needs a tool to be reachable through. */
-const COVERED_BY: Record<string, string> = {
+const COVERED_BY: Record<string, string | readonly string[]> = {
   "GET /api/v1/accounts": "list_accounts",
   "GET /api/v1/accounts/:id": "get_account",
   "GET /api/v1/accounts/:id/balances": "get_account_balances",
@@ -108,6 +108,19 @@ const COVERED_BY: Record<string, string> = {
   "POST /api/v1/staged-transactions/bulk-delete": "delete_staged_transactions",
   "POST /api/v1/staged-transactions/bulk-selection": "preview_bulk_staged_selection",
   "POST /api/v1/staged-transactions/bulk-edit": "bulk_edit_staged_transactions",
+  "GET /api/v1/proposals": "list_proposals",
+  "GET /api/v1/proposals/:id": "get_proposal",
+  // One route and a tool for each kind: a body whose shape depends on a field
+  // is one thing a program can send and a poor thing to describe to a model.
+  "POST /api/v1/proposals": [
+    "propose_transaction_update",
+    "propose_bulk_edit",
+    "propose_bulk_delete",
+    "propose_category_merge",
+    "propose_payee_merge",
+  ],
+  "POST /api/v1/proposals:commit": "commit_proposal",
+  "DELETE /api/v1/proposals/:id": "discard_proposal",
   "GET /api/v1/transaction-templates": "list_transaction_templates",
   "GET /api/v1/transaction-templates/:id": "get_transaction_template",
   "POST /api/v1/transaction-templates": "create_transaction_template",
@@ -132,6 +145,8 @@ const COVERED_BY: Record<string, string> = {
   "PUT /api/v1/preferences": "set_preferences",
   "GET /api/v1/me/data": "summarize_own_data",
 };
+
+const toolsOf = (route: string): readonly string[] => [COVERED_BY[route] ?? []].flat();
 
 /**
  * Tools that no route in `COVERED_BY` reaches, each with the reason it has none.
@@ -297,10 +312,9 @@ describe("what an agent can reach compared with the browser", () => {
     const unreachable: string[] = [];
     for (const route of routes) {
       if (route in BROWSER_ONLY) continue;
-      const tool = COVERED_BY[route];
-      if (!tool) {
-        unreachable.push(`${route} — no tool claimed`);
-      } else if (!tools.has(tool)) {
+      const claimed = toolsOf(route);
+      if (!claimed.length) unreachable.push(`${route} — no tool claimed`);
+      for (const tool of claimed.filter((name) => !tools.has(name))) {
         unreachable.push(`${route} — claims ${tool}, which is not registered`);
       }
     }
@@ -323,7 +337,7 @@ describe("what an agent can reach compared with the browser", () => {
    */
   it("reaches every tool through a route, or names why it has none", async () => {
     const tools = await toolNames(everyScope);
-    const routed = new Set(Object.values(COVERED_BY));
+    const routed = new Set(Object.values(COVERED_BY).flat());
     expect(
       [...tools].filter((tool) => !routed.has(tool) && !(tool in NO_ROUTE)).sort(),
       "map it in COVERED_BY, or name it in NO_ROUTE with the reason",
@@ -347,7 +361,9 @@ describe("what an agent can reach compared with the browser", () => {
 
     const divergent: string[] = [];
     let compared = 0;
-    for (const [route, tool] of Object.entries(COVERED_BY)) {
+    for (const [route, tool] of Object.keys(COVERED_BY).flatMap((route) =>
+      toolsOf(route).map((tool) => [route, tool] as const),
+    )) {
       if (RICHER_ON_PURPOSE[route] === tool) continue;
       const routeServices = byRoute.get(route);
       const toolServices = byTool.get(tool);
@@ -521,7 +537,8 @@ describe("what an agent can reach compared with the browser", () => {
    * `whoami` named as the one exception because it is the name the thing has.
    * The title is what an approval dialog shows, so it must not claim another
    * tier's verb — `create_transaction` was once titled "Commit a transaction",
-   * which is the sentence `commit_staged_transactions` owns, and a person
+   * which is the sentence `commit_staged_transactions` owns — and
+   * `commit_proposal` with it, for a change rather than a row — and a person
    * approving it could believe they were releasing a row they had already
    * reviewed. The adjective is fine: "List committed transactions" says what
    * the rows already are rather than what the call is about to do.
@@ -546,7 +563,7 @@ describe("what an agent can reach compared with the browser", () => {
     const claimingCommit = withTitles
       .filter((tool) => /\bcommits?\b/i.test(tool.title ?? ""))
       .map((tool) => tool.name);
-    expect(claimingCommit).toEqual(["commit_staged_transactions"]);
+    expect(claimingCommit).toEqual(["commit_staged_transactions", "commit_proposal"]);
   });
 
   /**
@@ -623,6 +640,8 @@ const AGENT_ONLY: Record<string, string> = {
     "The Recurring page fetches the whole list, which is capped, and edits from it. An agent holding the recurrenceId a staged row carries reads the recurrence that proposed it here.",
   "GET /api/v1/budget-plans/:id":
     "The budgets page fetches every plan at once and edits from that list. An agent given one plan's id reads that plan here rather than listing them all to find it.",
+  "POST /api/v1/proposals":
+    "Proposing is what somebody does who may not make the change. The person signed in to the browser may, and the same edit, mass edit, delete or merge has its own button there; what the browser needs is to see what was proposed and to commit or discard it, which Staged does.",
   "POST /api/v1/staged-transactions/bulk-selection":
     "Staged commits and deletes are explicit-ID, so the page walks the pages and keeps the rows rather than handing the server a filter, and says so at StagingPage.tsx. The route exists for preview_bulk_staged_selection, where an agent has no pages to walk.",
 };
@@ -1131,7 +1150,7 @@ describe("what the browser can reach compared with an agent", () => {
       if (tool.annotations?.readOnlyHint !== true) continue;
       const routes = [
         ...Object.keys(COVERED_BY).filter(
-          (route) => COVERED_BY[route] === tool.name && !(route in AGENT_ONLY),
+          (route) => toolsOf(route).includes(tool.name) && !(route in AGENT_ONLY),
         ),
         ...(DOWNLOAD_OF[tool.name] ? [DOWNLOAD_OF[tool.name]!] : []),
       ];
@@ -1366,6 +1385,14 @@ describe("what the browser can reach compared with an agent", () => {
    * missing (`testing.md` 2.6).
    */
   const NOT_COMPARED: Readonly<Record<string, string>> = {
+    discard_proposal:
+      "It takes the proposal's id and a key. The browser puts the id in the path and sends no body, so there is no field on either side to compare.",
+    ...Object.fromEntries(
+      toolsOf("POST /api/v1/proposals").map((tool) => [
+        tool,
+        AGENT_ONLY["POST /api/v1/proposals"]!,
+      ]),
+    ),
     revoke_connected_agent:
       "Its one field, clientId, names which agent, and the browser puts that in the path as it puts every record's id there. Settings sends the route an empty body, so there is no field on either side to compare.",
   };
@@ -1483,7 +1510,7 @@ describe("what the browser can reach compared with an agent", () => {
     expect(writing.length).toBeGreaterThanOrEqual(30);
 
     const routesOf = (tool: string) =>
-      Object.keys(COVERED_BY).filter((route) => COVERED_BY[route] === tool);
+      Object.keys(COVERED_BY).filter((route) => toolsOf(route).includes(tool));
     const forms: WrittenForm[] = [
       ...WRITTEN_FORMS,
       ...writing

@@ -20,6 +20,12 @@ import { sourceFiles } from "./support/source.js";
  */
 const IMPOSSIBLE = [
   {
+    where: "src/server/services/batches.ts",
+    message: "A write in batches cannot join a transaction",
+    because:
+      "The one caller that passes a transaction is a proposal being committed, and a proposal names no more rows than one batch holds (`MAX_PROPOSAL_ROWS`).",
+  },
+  {
     where: "src/server/services/helpers.ts",
     message: "Idempotency payload numbers must be finite",
     because: "The canonicalizer has already refused anything that is not a JSON number.",

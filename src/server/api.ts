@@ -122,6 +122,13 @@ import {
   updateTransactionTemplate,
 } from "./services/transaction-templates.js";
 import {
+  commitProposal,
+  createProposal,
+  discardProposal,
+  getProposal,
+  listProposals,
+} from "./services/proposals.js";
+import {
   createRecurrence,
   deleteRecurrence,
   getRecurrence,
@@ -2238,6 +2245,18 @@ app.post("/api/v1/staged-transactions/commit", async (c) => {
   c.set("streamSettled", settled);
   return response;
 });
+
+app.get("/api/v1/proposals", async (c) => c.json(await listProposals(c.get("actor"))));
+app.get("/api/v1/proposals/:id", async (c) => c.json(await getProposal(c.get("actor"), pathId(c))));
+app.post("/api/v1/proposals", async (c) =>
+  created(c, "proposals", await createProposal(c.get("actor"), await body(c))),
+);
+app.post("/api/v1/proposals:commit", async (c) =>
+  c.json(await commitProposal(c.get("actor"), await body(c))),
+);
+app.delete("/api/v1/proposals/:id", async (c) =>
+  c.json(await discardProposal(c.get("actor"), pathId(c))),
+);
 
 app.post("/api/v1/csv/preview", async (c) => {
   return c.json(await previewCsvAccounts(c.get("actor"), await body(c)));

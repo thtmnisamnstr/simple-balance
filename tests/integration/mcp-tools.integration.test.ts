@@ -592,6 +592,11 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       idempotencyKey: "sweep-budget",
     })) as { id: string };
 
+    const proposal = (await call("propose_bulk_delete", {
+      selection: { mode: "ids", items: [{ id: transaction.id, expectedVersion: 1 }] },
+      idempotencyKey: "sweep-proposal",
+    })) as { id: string };
+
     // The preview reads a file, so it is handed the one the export just wrote.
     const exported = (await call("export_ledger_file", { kinds: ["accounts", "entries"] })) as {
       ledgerFile: string;
@@ -613,6 +618,7 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       get_recurrence: { id: recurrence.id },
       get_transaction_template: { id: template.id },
       get_budget_plan: { id: budget.id },
+      get_proposal: { id: proposal.id },
       preview_csv: { csv: "date,payee,amount\n2026-01-01,Shop,5.00" },
       preview_statement_file: { file: "!Type:Bank\nD03/14/2026\nT-5.00\nPShop\n^\n" },
       export_statement_file: { format: "qif" },

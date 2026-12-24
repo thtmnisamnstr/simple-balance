@@ -26,7 +26,8 @@ change is everything below, and only to *distribute* it.
 `drizzle/0023_citus_distribution.sql` is the procedure, and it applies as one
 atomic transaction. After it: **17 distributed tables, 14 reference tables, all 46
 foreign keys restored.** `0028_oauth_provider_tables.sql` adds four more
-reference tables, and hands them to Citus itself.
+reference tables, and hands them to Citus itself. `0030_change_proposals.sql`
+adds one more distributed table and does the same.
 
 ## The shape
 
@@ -96,6 +97,23 @@ on the category id alone, with no owner, while every equivalent query in
 `budgets.ts` carried `user_id` on both sides. On a cluster the owner *is* the
 distribution column, so a join that omits it is a join across every tenant's
 shard and Citus refused it. Scoping the join fixed both problems at once.
+
+**Two more were found in December 2026**, by running the integration tier
+against a cluster rather than the endpoints alone, and both had been in every
+release that could run on one. Merging two categories failed: the merge rewrote
+the drafts and recurrences that name a category with `jsonb_agg` inside a `CASE`,
+and Citus refuses a function there that is not immutable. It is `regexp_replace`
+now, which is. And no reminder was sent, because the sweep joined a reminder to
+its template without the owner, the forecast's mistake again. That one is held
+by a test now (`docs/standards/code/database.md` §3.7).
+
+To run the tier that way, start one node of the image with
+`shared_preload_libraries=citus`, create the extension in `template1` so that
+every scratch database has it, and point `TEST_DATABASE_URL` at it. It takes
+about ten minutes. Eighteen files fail there on their own account: they put a
+trigger on a table to stop a write part-way, read the books with a query that
+names no owner, or look for a constraint by the name one node gives it. Read
+what is left.
 
 **Twenty-five of twenty-five endpoints** now answer on a distributed schema,
 including every report, the trial balance, the CSV export, the budget report and

@@ -12,7 +12,7 @@ The wire format — RFC 9457, status codes, the envelope — is
 HTTP status, optional details, and an optional second message for an agent
 (see 2.2 and 2.4). Both transports render it: HTTP into a problem document, MCP
 into a tool error — and the MCP one puts `agentMessage` where the message would
-go wherever a throw site set one (`src/server/mcp.ts:327`), so the fifth field
+go wherever a throw site set one (`src/server/mcp.ts:346`), so the fifth field
 is wire-visible rather than a note to ourselves.
 
 The distinction is the question **is there something the caller could do
@@ -21,12 +21,12 @@ throw a bare `Error` or `TypeError` and become a 500 — because a 500 is what
 "this should be impossible" means, and dressing it as a 422 would tell the
 caller to fix something they did not do.
 
-Nineteen throws in `src/server/services` are that second kind, and all
-nineteen are correct. They come in six shapes: three `TypeError`s in the idempotency
+Twenty throws in `src/server/services` are that second kind, and all
+twenty are correct. They come in seven shapes: three `TypeError`s in the idempotency
 canonicalizer for payload shapes that cannot occur
 (`src/server/services/helpers.ts:244`, `:260` and `:266`); two for a reference
 count that came back non-numeric after being cast to one in SQL
-(`src/server/services/payees.ts:59` and `src/server/services/categories.ts:505`);
+(`src/server/services/payees.ts:59` and `src/server/services/categories.ts:506`);
 three for an `insert().returning()` that came back empty, which either throws or
 returns the row (`src/server/services/budgets.ts:581`, `:941` and
 `src/server/services/category-groups.ts:138`); and four in billing, each
@@ -34,25 +34,28 @@ doubting something established moments earlier — the route's own registration,
 the actor's user row, a customer row whose insert had just lost a conflict, and
 a subscription Stripe cannot return without a price
 (`src/server/services/billing.ts:686`, `:1000`, `:1029` and `:1616`). The
-Simple Balance file brought the other two. The exporter checks its own output
+Simple Balance file brought two more. The exporter checks its own output
 against its own reader, and the add and the move read this ledger's records
 through that reader too, so a failure there is the exporter disagreeing with
 itself (`src/server/services/ledger-file.ts:318` and `:1625`); and an argument
 only a move passes — an archive instant, a deferred close — is refused when
 it arrives somewhere it cannot mean anything
 (`src/server/services/accounts.ts:1084`, `:1091` and `:1094`,
-`src/server/services/transactions.ts:2727`), as is a move's plan that left a
+`src/server/services/transactions.ts:2731`), as is a move's plan that left a
 transaction unresolved after the planner said it had resolved every one
 (`src/server/services/ledger-file.ts:2561`). Those are arguments, never fields,
-so no request can supply one. The reason each cannot happen is written beside
+so no request can supply one. The last is a write larger than one batch handed
+a transaction to join, which would hold every row in it until the caller
+finished (`src/server/services/batches.ts:157`); the one caller that passes a
+transaction, a proposal, is held to a batch long before. The reason each cannot happen is written beside
 it in the test rather than copied here.
 
 So the rule is not "never throw a bare `Error` here". It is "never throw one for
 something the caller could have got right".
 
 *Checked by:* `tests/service-errors.test.ts`, which is that list rather than a
-ban, and which now holds it from three sides: each of the nineteen carries the
-reason it cannot happen and a twentieth fails until somebody writes down which
+ban, and which now holds it from three sides: each of the twenty carries the
+reason it cannot happen and a twenty-first fails until somebody writes down which
 kind it is; an entry whose throw has been deleted fails too, so a licence cannot
 outlive the line it was written for; and the population is counted, so a scan
 that has stopped matching cannot pass for a clean sweep. The count this section
@@ -75,17 +78,17 @@ use the constructor that names the situation.
 | `validationError` | 422 | The request is well-formed and asks for something impossible. |
 
 **The transport is the named exception, and it is two lines.**
-`src/server/api.ts` constructs `AppError` directly at `:2006` and `:2020`, and
-both carry a code no service raises at all: `FORBIDDEN` and
-`REAUTHENTICATION_REQUIRED` belong to the two operations that are reachable
-from a session and never from a token, which is exactly the pair `AGENTS.md`
-names as the boundary between the surfaces.
+It constructs `AppError` directly at `src/server/api.ts:1898` and
+`src/server/api.ts:1912`, and both carry a code no service raises at all:
+`FORBIDDEN` and `REAUTHENTICATION_REQUIRED` belong to the two operations that are
+reachable from a session and never from a token, which is exactly the pair
+`AGENTS.md` names as the boundary between the surfaces.
 
 **The type is not what keeps them out, and believing it is would mislead.**
-Both are in `serviceErrorCodes` already (`src/shared/domain.ts:2811-2821`),
+Both are in `serviceErrorCodes` already (`src/shared/domain.ts:2996-3006`),
 which is why `new AppError("FORBIDDEN", …)` type-checks anywhere at all; what
 `ServiceErrorCode` narrows against is the transport list beside it
-(`src/shared/domain.ts:2833-2850`), and neither of these is in that. So the
+(`src/shared/domain.ts:3018-3035`), and neither of these is in that. So the
 reason there is no sixth constructor is an argument rather than a compiler
 error, and it has to be made rather than assumed: a constructor is an
 invitation, and what it would invite is a service raising
@@ -96,10 +99,10 @@ So the rule is scoped rather than absolute: a service uses the constructors, and
 the transport may name a status the service half has no word for. It was four
 lines rather than two, and shrinking it is what the other two paragraphs of this
 section used to be about. The already-configured-password site was byte-for-byte
-what `conflict()` produces and now calls it (`src/server/api.ts:1896`). The malformed-body guard
+what `conflict()` produces and now calls it (`src/server/api.ts:1903`). The malformed-body guard
 was a `VALIDATION_ERROR` **400** where the constructor is 422 by definition,
 which is why it could not use one — it is now a `TransportError`
-(`src/server/api.ts:1764`, the class at `src/server/services/errors.ts:13-23`),
+(`src/server/api.ts:1771`, the class at `src/server/services/errors.ts:13-23`),
 a separate enumeration for the refusals that are about the request rather than
 about the ledger, so `VALIDATION_ERROR` means one status again and the code an
 MCP tool can raise stays the service half alone.
@@ -129,7 +132,7 @@ falls out naturally: the row simply is not in the result.
 
 **One 403 says "not yours", and it is not about a record.** An MCP consent
 started in one account and answered in another is refused with
-`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1049-1056`).
+`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1056-1063`).
 The consent code is a single-use secret the authorization link carries, not an
 id anybody can enumerate, so the bit the 403 confirms is one the person holding
 the link already has. And the sentence is the move that works — sign in as the
@@ -163,7 +166,7 @@ and it carries `currentVersion` in its details so the client can say what
 happened rather than "something went wrong".
 
 Its message is fixed at the constructor
-(`src/server/services/errors.ts:110-123`)
+(`src/server/services/errors.ts:110-127`)
 because there is nothing per-site to add. **Four** sentences are fixed there
 now, two per audience, and the constructor picks the pair from the shape of the
 details rather than from the throw site: `message` is what a browser reads,
@@ -425,7 +428,7 @@ has to be told *when* to blame it: a plan already held and a plan set to end
 are disabled on their own account, so the tab offers the grant's sentence only
 where `planChangeTakesEffect` says the press would have spent money, which is
 the same line the route draws with `sellsSomething`.
-`frozenAccountRefusal` (`src/shared/domain.ts:4118`) is thrown by
+`frozenAccountRefusal` (`src/shared/domain.ts:4303`) is thrown by
 `assertAccountsWritable` (`src/server/services/accounts.ts:864`) and is the
 reason an account card's **Edit**, **Archive** and **Delete** now carry, and a
 transaction row's **Edit**, **Delete** and **Restore** with them.
@@ -501,7 +504,7 @@ unusable (missing keys, wrong types), never what makes a row ugly: ugliness is
 the row's own issue list's job.
 
 *Checked by:* `human`. The instance is pinned where it bit
-(`src/shared/domain.ts:1258-1263`, the comment on `payeeSummarySchema.name`).
+(`src/shared/domain.ts:1268-1273`, the comment on `payeeSummarySchema.name`).
 
 ## 5. What is not enforced
 
@@ -518,7 +521,7 @@ enumeration, which is the smallest useful move a `human` rule can make — the
 part a program can refuse is split off and the part it cannot is left saying so.
 Section 1 is not among them, and how it stopped being one is the pattern the rest of
 this guide copies: a blanket ban on `throw new Error` under
-`src/server/services` would flag the nineteen correct ones, and which kind a throw
+`src/server/services` would flag the twenty correct ones, and which kind a throw
 is cannot be read off its syntax. So `tests/service-errors.test.ts` inverts it —
 it holds the list of throws already argued to be impossible, and fails on a new
 one nobody has argued for. A rule that could not be checked became a rule about

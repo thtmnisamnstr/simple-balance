@@ -112,14 +112,18 @@ export const staleVersion = (details?: unknown) =>
     "STALE_VERSION",
     carries(details, "currentFingerprint")
       ? "The rows this was about have changed. Preview the selection again and retry with the count and fingerprint it returns."
-      : "This changed while you were editing it. Reload to see the current version.",
+      : carries(details, "proposalId")
+        ? "What this proposal would change has changed since it was made, so nothing was written. Discard it, and ask for it again if you still want it."
+        : "This changed while you were editing it. Reload to see the current version.",
     409,
     details,
     carries(details, "currentFingerprint")
       ? "The selected set has changed since it was previewed. Preview the selection again and send the count and fingerprint it returns."
-      : carries(details, "currentVersion")
-        ? "This changed since you read it. Read it again and retry with the version in details.currentVersion."
-        : "This changed since you read it. Read it again and retry with the version it reports.",
+      : carries(details, "proposalId")
+        ? "What this proposal would change has changed since it was made, so nothing was written. Discard it, read the records again, and propose the change from what they say now if it is still wanted."
+        : carries(details, "currentVersion")
+          ? "This changed since you read it. Read it again and retry with the version in details.currentVersion."
+          : "This changed since you read it. Read it again and retry with the version it reports.",
   );
 
 export const duplicate = (message: string, details?: unknown) =>

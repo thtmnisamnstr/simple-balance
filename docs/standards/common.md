@@ -221,7 +221,7 @@ is checked.
 | A path id that is not an id this API issues | Use an id returned by a list or a create |
 
 **Those five rows are one helper's output, not five sites.** `staleVersion`
-(`src/server/services/errors.ts:110-123`) picks by what the details carry:
+(`src/server/services/errors.ts:110-127`) picks by what the details carry:
 a `currentFingerprint` means the refusal is about a *set* rather than a row, so
 "read it again and retry with the version" is advice the caller cannot take;
 a `currentVersion` means the number is in the payload and the sentence may name
@@ -299,7 +299,8 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Category** | What a movement was for. | An account. |
 | **Category group** | A named set of categories. A budget may be about one, directly or as the sum of its members, never both at once. | A category. Nothing posts against a group. |
 | **Payee** | Who the money went to or came from, derived from transaction text. | A stored record with an id. |
-| **Staged transaction** | A proposal in the review queue. Affects no balance. | A draft of a saved thing. Nothing about it is in the books. |
+| **Staged transaction** | A new entry waiting in the review queue. Affects no balance. | A draft of a saved thing. Nothing about it is in the books. Nor a proposed change, which is about an entry that is. |
+| **Proposed change** | An edit, a mass edit or delete, or a merge that an agent asked for and nobody has decided. `proposal` on the wire and in tool names. *Committed* or *discarded*, like a staged row. | A staged transaction, or a draft of an edit: nobody can change one, only make another. |
 | **Budget plan** | A standing amount for one category or one group, never both, per period, over a window of periods. | A posting. Nothing in budgeting writes one. |
 | **Budget entry** | An amount for one period, overriding the budget plan for that period alone. | A budget plan for one period. |
 | **Forecast** | A projection of what the books would hold if the future arrived as scheduled. | A balance. Money dated in the future has not moved. |
@@ -309,7 +310,7 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Statement file** | A QIF, OFX, QFX or camt.053 file, which states its own fields so nothing is mapped. A *bank file* on the page that imports one, and each called by its own name where one is exported; `statement_file` in paths and tool names. [`statement-files.md`](statement-files.md) says what is read from each. | A CSV, whose columns somebody maps, or a Simple Balance file. Nor a *statement* a bank prints: a PDF is refused. |
 | **Origin** | The id an entry was first written under, which it keeps in every Simple Balance file and every copy it moves to, so the same entry arriving twice is recognized and skipped. `import_origin` once it has arrived from a file. | A duplicate check, a primary key, or provenance anybody is shown. Two entries with different origins are never duplicates of each other; an entry without one is compared as it always was. |
 | **Plan** | What a sign-in is entitled to and billed for: free or paid. `plus` on the wire, **Premium** on screen. | A budget plan, which is always written out in full. |
-| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:3683`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
+| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:3868`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
 | **Frozen** | A live account a plan's limit leaves closed to every change to what it holds: fully readable, counted in every balance, summary and report, and still free to be archived, or deleted while nothing is on it. | Archived. An archived account already refuses writes, is outside the limit, and uses up no place. |
 | **Place** | One of the accounts a plan keeps usable; the product's word for the slot. | An account. A place opens up only when an account in use is archived or deleted. |
 
@@ -509,7 +510,7 @@ exception to.
 **House.** §Naming says a name is the same word on every surface, and names no
 exception. Six closed sets already read against that sentence:
 `accountTypeLabels` (`src/shared/domain.ts:53`), `PLAN_LABELS`
-(`src/shared/domain.ts:3597`), `categoryKindLabels`
+(`src/shared/domain.ts:3782`), `categoryKindLabels`
 (`src/client/select-options.ts:113`, which both category pages read),
 `transactionTypeLabels`
 (`src/client/pages/TemplatesPage.tsx:77`), and `ORDINAL_LABELS` and
@@ -547,7 +548,7 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:925-931`) — with the reply
+word with them" (`src/server/mcp-output-schemas.ts:927-933`) — with the reply
 itself unchanged.
 
 *Checked by:* `tests/plan-labels.test.ts`, which refuses the old capitalized
