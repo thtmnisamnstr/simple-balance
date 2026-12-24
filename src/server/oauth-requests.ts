@@ -52,6 +52,9 @@ export function authorizeParameters(url: URL) {
     if (value) kept.set(field, value);
   }
   if (!kept.get("scope")?.trim()) kept.set("scope", DEFAULT_OAUTH_SCOPE);
+  // 0.2.2 took this in either case, and the library takes one.
+  const method = kept.get("code_challenge_method");
+  if (method) kept.set("code_challenge_method", method.toUpperCase());
   return kept;
 }
 

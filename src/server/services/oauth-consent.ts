@@ -93,9 +93,10 @@ export async function readConsentRequest(actor: Actor, code: string): Promise<Lo
  *
  * `answer` is the library's own consent endpoint, given back what it signed. It
  * takes a signed query and a session and never asks whether the two belong
- * together, so that is decided here, and deleting the record is the claim: of
- * two answers to one screen the second finds nothing pending. All of it is one
- * transaction, so an answer that fails is still there to be given again.
+ * together, so that is decided here. These transactions run one at a time, so
+ * of two answers to one screen the second finds the record gone. It goes only
+ * once the library has taken the answer: one it refused, for coming too fast
+ * say, is still there to be given again.
  */
 export async function answerConsentRequest(
   actor: Actor,
@@ -106,17 +107,14 @@ export async function answerConsentRequest(
   return oauthTransaction(async (tx) => {
     const found = await readConsentRequest(actor, code);
     if (found.status !== "pending") return found;
-    const [taken] = await tx
-      .delete(verification)
-      .where(eq(verification.identifier, code))
-      .returning({ id: verification.id });
-    if (!taken) return { status: "not_pending" as const };
     const { clientId, signedQuery } = found.request;
     const response = await answer(signedQuery);
+    if (!response.ok) return { status: "answered" as const, response };
+    await tx.delete(verification).where(eq(verification.identifier, code));
     // Approved, so this client has been authorized by somebody and is never an
     // abandoned registration again, whatever is revoked later. A denial is not
     // consent and marks nothing.
-    if (response.ok && accepted) {
+    if (accepted) {
       await markClientAuthorized(tx, clientId);
       await mirrorConsent(tx, actor.userId, clientId);
     }

@@ -470,10 +470,10 @@ app.use("/api/auth/*", async (c, next) => {
   await next();
   const { status } = c.res;
   authRequests.inc({ route: authRouteLabel(c.req.path), outcome: authOutcome(status) });
-  // Better Auth's limiter is the only thing under this prefix that sets
-  // `X-Retry-After`. The setup code's limiter sets the standard header alone
-  // and is counted where it refuses, so the non-standard header is what tells
-  // the two 429s apart without either having to know about the other.
+  // Better Auth's limiter sets `X-Retry-After`, and so does the token
+  // endpoint's, which stands in for it. The setup code's limiter sets the
+  // standard header alone and is counted where it refuses, so the non-standard
+  // one is what tells the two 429s apart without either knowing of the other.
   if (status === 429 && c.res.headers.has("X-Retry-After")) rateLimited.inc({ limiter: "auth" });
 });
 
@@ -910,12 +910,31 @@ const invalidGrant = (c: Context, description: string) => {
   return c.json({ error: "invalid_grant", error_description: description }, 400);
 };
 
+/**
+ * The bound every other auth route has, a hundred in ten seconds from one
+ * address, counted here because the library would count it inside the exchange.
+ * An exchange holds a lock the whole deployment shares, so a request that is
+ * going to be turned away has to be turned away first.
+ */
+const tokenAttempts = createAttemptLimiter({ max: 100, windowMs: 10_000 });
+
 app.post("/api/auth/mcp/token", async (c) => {
+  const { isProduction, trustProxy } = getConfig();
+  const caller = countableClientAddress(c.req.raw, c, trustProxy);
+  if (isProduction && !(await tokenAttempts.take(`mcp-token:${caller}`))) {
+    // The library's own header, so the middleware above counts this 429 with
+    // the rest and adds the standard one.
+    c.header("X-Retry-After", String(tokenAttempts.retryAfterSeconds));
+    return c.json({ message: "Too many requests. Wait a few seconds and try again." }, 429);
+  }
   const fields = await tokenFields(c.req.raw);
   const exchange = await exchangeTokens(fields, (holdsSecret) =>
     getAuth().handler(authRequest(c, tokenRequest(c.req.raw, fields, holdsSecret))),
   );
   if (exchange.status === "refused") return exchange.response;
+  if (exchange.status === "unknown") {
+    return invalidGrant(c, "That code or refresh token was not recognized. Sign in again.");
+  }
   const issued = exchange.tokens;
   const accessToken = await issueMcpAccessToken(issued.access_token);
   if (!accessToken) {

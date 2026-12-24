@@ -183,7 +183,7 @@ fixture was wrong and all twelve refusals were passing for the wrong reason.
 subject.
 
 One policy about personal data in log lines, in one process.
-`account-deletion.ts:231-238` logs counts and no address, with the comment
+`account-deletion.ts:232-239` logs counts and no address, with the comment
 "Deliberately without the address: they asked to be gone." `sendMail` follows it:
 every `Message` carries `about`, a fixed phrase naming the kind of message
 (`src/server/mail.ts:97-107`), and that phrase is what the log line carries
@@ -615,8 +615,8 @@ the second is the load-bearing one. A Node diagnostic report serializes
 `process.env`, so a value that never enters it cannot appear in the dump this
 section exists to worry about. And a resolver that writes into the environment
 has to run before anything reads it, which is an ordering nobody can see:
-`getPool` and `directConnectionString` (`src/server/db/client.ts:19-52`,
-`:72-81`) read the connection string themselves, and `npm run db:migrate` never
+`getPool` and `directConnectionString` (`src/server/db/client.ts:19-59`,
+`:79-88`) read the connection string themselves, and `npm run db:migrate` never
 calls `getConfig` at all, so the write-back design needed a second call site
 bolted onto that script and would have needed a third for the next entrypoint.
 Resolving on first read removes the ordering entirely. `getConfig` calls the
@@ -1410,7 +1410,7 @@ neither half can report alone.** `billing_webhook_deliveries_total` is the API's
 and only the API's — every exit of the webhook route but the signature refusal
 replies `200 {"received":true}`, so `http_requests_total` cannot tell a
 delivery that granted or revoked an entitlement from one that was acknowledged
-and ignored (`src/server/api.ts:1366`, `:1381`). `billing_sweeps_total` is the
+and ignored (`src/server/api.ts:1385`, `:1400`). `billing_sweeps_total` is the
 scheduler's, and it is the twelve-hourly catch-up for the same subscriptions
 (`src/server/recurrence-scheduler.ts:236-251`). An operator scraping one half
 can be told that the webhook has been failing for hours, or that the sweep keeps

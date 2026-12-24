@@ -1,11 +1,16 @@
-import type { TokenFields } from "../oauth-requests.js";
+import { eq } from "drizzle-orm";
+import { getDb } from "../db/client.js";
 import { oauthTransaction } from "../db/oauth-transaction.js";
+import { oauthAccessToken, oauthClient, oauthRefreshToken, verification } from "../db/schema.js";
 import { getJwtPluginKeys } from "../mcp-token.js";
+import type { TokenFields } from "../oauth-requests.js";
+import { hashOauthToken } from "../oauth-token-hash.js";
 import { clientHoldsSecret, deleteExpiredTokens, markClientAuthorized } from "./connected-apps.js";
 import {
   adoptClient,
   adoptRefreshToken,
   dropRevokedLegacyGrants,
+  isWaitingRefreshToken,
   lockPresented,
   settleTokens,
 } from "./oauth-legacy.js";
@@ -22,7 +27,55 @@ export type IssuedTokens = {
 
 type Exchange =
   | { status: "issued"; tokens: IssuedTokens }
-  | { status: "refused"; response: Response };
+  | { status: "refused"; response: Response }
+  | { status: "unknown" };
+
+/**
+ * What a request is holding, asked before it may take the lock.
+ *
+ * The endpoint answers anybody, and the lock is one for the deployment, so a
+ * request that could change nothing must not wait for it or be waited for.
+ * `nothing` is one the library refuses before it writes: no such client, or no
+ * code and no refresh token. `unknown` is a code or a token that no row here
+ * answers to. A code already used still counts as known while a token it led to
+ * is here, because using it again is what takes that token back.
+ */
+async function holding(fields: TokenFields): Promise<"nothing" | "unknown" | "known"> {
+  const { client_id: clientId, code, refresh_token: refreshToken } = fields;
+  const presented = fields.grant_type === "refresh_token" ? refreshToken : code;
+  if (!clientId || !presented) return "nothing";
+  const db = getDb();
+  const [client] = await db
+    .select({ id: oauthClient.id })
+    .from(oauthClient)
+    .where(eq(oauthClient.clientId, clientId))
+    .limit(1);
+  if (!client) return "nothing";
+  const stored = hashOauthToken(presented);
+  if (fields.grant_type === "refresh_token") {
+    const [token] = await db
+      .select({ id: oauthRefreshToken.id })
+      .from(oauthRefreshToken)
+      .where(eq(oauthRefreshToken.token, stored))
+      .limit(1);
+    return token || (await isWaitingRefreshToken(presented)) ? "known" : "unknown";
+  }
+  const [pending] = await db
+    .select({ id: verification.id })
+    .from(verification)
+    .where(eq(verification.identifier, stored))
+    .limit(1);
+  if (pending) return "known";
+  for (const table of [oauthRefreshToken, oauthAccessToken]) {
+    const [issued] = await db
+      .select({ id: table.id })
+      .from(table)
+      .where(eq(table.authorizationCodeId, stored))
+      .limit(1);
+    if (issued) return "known";
+  }
+  return "unknown";
+}
 
 /**
  * Trade a code or a refresh token for tokens, all of it or none of it.
@@ -36,13 +89,16 @@ export async function exchangeTokens(
   answer: (holdsSecret: boolean) => Promise<Response>,
 ): Promise<Exchange> {
   const { client_id: clientId, refresh_token: presented } = fields;
+  // What a replica still running 0.2.2 registered, taken in before anything
+  // looks for it. Its token is taken in below, once the lock is held.
+  if (clientId) await adoptClient(clientId);
+  const held = await holding(fields);
+  if (held === "unknown") return { status: "unknown" };
+  if (held === "nothing") return { status: "refused", response: await answer(false) };
   // The library signs an id token with it. The first read in a process takes a
   // connection, and in there the transaction may be holding the only one.
   await getJwtPluginKeys();
   return oauthTransaction(async (tx) => {
-    // What a replica still running 0.2.2 issued, taken in before the library
-    // looks for it.
-    if (clientId) await adoptClient(clientId);
     if (presented) await adoptRefreshToken(presented);
     await lockPresented(tx, presented);
     const holdsSecret =

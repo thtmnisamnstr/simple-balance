@@ -49,7 +49,33 @@ function canceledByDeadlock(error: unknown): boolean {
 }
 
 const ATTEMPTS = 3;
+
+/**
+ * How long a holder may say nothing, and how long anybody waits for one.
+ *
+ * One lock for the deployment means one lost connection could stop every
+ * agent on it. A replica whose machine or network goes away mid-exchange never
+ * closes its connection, and PostgreSQL would keep the transaction, and the
+ * lock, until TCP gave up: up to two hours. So the server ends a transaction
+ * that has gone quiet, which nothing here does for more than an instant, and a
+ * wait that has gone on too long is an error its caller can try again.
+ */
+const QUIET_MS = 15_000;
+const LOCK_WAIT_MS = 30_000;
+
 let last: Promise<unknown> = Promise.resolve();
+
+/** Settles with the turn, or once the server would have ended one that hangs. */
+const settled = (turn: Promise<unknown>) =>
+  new Promise<void>((resolve) => {
+    const deadline = setTimeout(resolve, QUIET_MS + 1_000);
+    deadline.unref();
+    const over = () => {
+      clearTimeout(deadline);
+      resolve();
+    };
+    turn.then(over, over);
+  });
 
 /**
  * Write to the OAuth tables, alone and all at once.
@@ -70,11 +96,18 @@ export async function oauthTransaction<T>(
   const open = openTransaction.getStore();
   if (open) return write(open);
   const alone = async (tx: DbTransaction) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(${OAUTH_GRANT_LOCK})`);
+    // In this order in one statement, so the wait for the lock is bounded too.
+    // Local to the transaction, so the connection goes back as it came.
+    await tx.execute(sql`
+      select set_config('idle_in_transaction_session_timeout', ${String(QUIET_MS)}, true),
+             set_config('lock_timeout', ${String(LOCK_WAIT_MS)}, true),
+             pg_advisory_xact_lock(${OAUTH_GRANT_LOCK})
+    `);
     return openTransaction.run(tx, () => write(tx));
   };
   if (transaction) return alone(transaction);
-  const turn = last.then(async () => {
+  const before = last;
+  const turn = before.then(async () => {
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await getDb().transaction(alone);
@@ -83,7 +116,10 @@ export async function oauthTransaction<T>(
       }
     }
   });
-  // The caller is told; whoever is next in line only needs to know it is over.
-  last = turn.catch(() => undefined);
+  // The caller is told how it went; whoever is next only needs it to be over.
+  // On a connection that hangs it never would be, so the next stops waiting
+  // here after a while and asks for the lock, which is what keeps them apart.
+  // Timed from when the turn begins: a long line is not a turn that hangs.
+  last = before.then(() => settled(turn));
   return turn;
 }

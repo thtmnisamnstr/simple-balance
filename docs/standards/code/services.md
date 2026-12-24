@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-493 top-level declarations across 30 modules, 223 of them exported functions.
+496 top-level declarations across 30 modules, 223 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,7 +19,7 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 493 declarations — everything at the top level of the
+three rows count the same 496 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
@@ -27,7 +27,7 @@ a table that counted only entry points would report the helpers as a handful:
 | --- | --- | --- |
 | `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 121 |
 | `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 108 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 264 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 267 |
 
 The three add up because they are one population read one way. Splitting them
 by export tells you something the totals hide: 104 of the 121 are exported and
@@ -259,10 +259,10 @@ export async function createBudgetPlan(actor: Actor, input: unknown, transaction
 
 `withTransaction` joins the caller's transaction when it is given one and opens
 its own when it is not
-(`src/server/db/client.ts:126`). 51 declarations here take that parameter. 47 of
+(`src/server/db/client.ts:133`). 51 declarations here take that parameter. 47 of
 them are mutations, and every one of those 47 goes through the helper, which is
 the claim worth making and not the same one as the count of the parameter.
-Two of the 47 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:66`)
+Two of the 47 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:92`)
 instead, which joins the caller's in the same way and is the only way to write
 the OAuth tables; `database.md` 4.4 says why those have one of their own.
 

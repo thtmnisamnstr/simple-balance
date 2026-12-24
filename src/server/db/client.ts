@@ -41,6 +41,13 @@ export function getPool() {
       databasePoolErrors.inc();
       log.failure("Idle database client error", error);
     });
+    // The pool listens only to the connections it is holding. One that drops
+    // while a transaction has it, between two statements, emits to nobody, and
+    // that is the same uncaught exception. Nothing to say here either: the
+    // transaction's next statement fails, and whoever asked for it reports it.
+    pool.on("connect", (client) => {
+      client.on("error", () => undefined);
+    });
     measureAcquire(pool);
     // Handed to the metrics registry rather than read from it, because a scrape
     // must never be the thing that opens a database connection: reading

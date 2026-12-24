@@ -131,8 +131,9 @@ export async function insertLegacyClient(
 /**
  * Take in a registration, for a client that has just named itself.
  *
- * Read before the transaction opens, because almost every client is here
- * already and this runs on each authorize and token request.
+ * Read before the transaction opens, in both tables. Almost every client is
+ * here already, and one in neither is a name anybody can make up, which must
+ * not be a way to take the lock.
  */
 export async function adoptClient(clientId: string) {
   const [here] = await oauthDb()
@@ -140,7 +141,13 @@ export async function adoptClient(clientId: string) {
     .from(oauthClient)
     .where(eq(oauthClient.clientId, clientId))
     .limit(1);
-  if (!here) await oauthTransaction((tx) => copyClient(tx, clientId));
+  if (here) return;
+  const [old] = await oauthDb()
+    .select({ id: legacyOauthApplication.id })
+    .from(legacyOauthApplication)
+    .where(eq(legacyOauthApplication.clientId, clientId))
+    .limit(1);
+  if (old) await oauthTransaction((tx) => copyClient(tx, clientId));
 }
 
 async function copyToken(tx: DbTransaction, old: LegacyToken) {
@@ -206,13 +213,21 @@ async function adoptTokens(tx: DbTransaction, condition: SQL) {
  * which on a Citus cluster goes to every node.
  */
 async function adoptToken(condition: SQL) {
+  if (await isWaiting(condition)) await oauthTransaction((tx) => adoptTokens(tx, condition));
+}
+
+async function isWaiting(condition: SQL) {
   const [any] = await oauthDb()
     .select({ id: legacyOauthAccessToken.id })
     .from(legacyOauthAccessToken)
     .where(waiting(condition))
     .limit(1);
-  if (any) await oauthTransaction((tx) => adoptTokens(tx, condition));
+  return Boolean(any);
 }
+
+/** Whether 0.2.2 issued this refresh token and nothing here has taken it in yet. */
+export const isWaitingRefreshToken = (refreshToken: string) =>
+  isWaiting(eq(legacyOauthAccessToken.refreshToken, refreshToken));
 
 /** Take in the grant a refresh token belongs to, before the library looks for it. */
 export async function adoptRefreshToken(refreshToken: string) {

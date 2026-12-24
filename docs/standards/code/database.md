@@ -479,7 +479,7 @@ else is §5's.
 
 ### 4.4 Every write to an OAuth table goes through one transaction and one lock
 
-**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:66`) is the
+**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:92`) is the
 only way to write a table an agent's sign-in lives in, old or new, and deleting a
 person goes through it because the cascade reaches those tables.
 
@@ -498,7 +498,23 @@ refreshing at once on a three-node cluster, the first version of this signed out
 twenty-two; behind the lock, none in ten rounds. Finer locks would buy nothing
 there, because Citus is already letting one writer through at a time.
 
-Two things follow for whoever writes the next table here:
+**So who may take it, and for how long, is a rule too.** One lock for the
+deployment lets one caller stop everybody's agents, and the first version did it
+twice over. A flood of junk token requests waited for the lock only to be
+refused, and at two hundred a second somebody else's refresh took fifty-two
+seconds. A replica whose network went away mid-exchange held it until TCP gave
+up. Hence:
+
+- **An anonymous request is counted and looked up before it may wait.** The
+  token endpoint's limiter runs first (`src/server/api.ts`), and
+  `exchangeTokens` takes the lock only for a code or a token some row here
+  answers to. Better Auth's own limiter would run inside it.
+- **The holder is on a clock.** The server ends a transaction that has been
+  quiet for fifteen seconds and a wait that has lasted thirty, and the queue in
+  the process gives up on a turn that hangs. The waiting is what is bounded and
+  never the work, because deleting a large account is one long statement.
+
+Two more follow for whoever writes the next table here:
 
 - **No foreign key from a token to `auth_session`.** Sessions are written on
   every sign-in, outside this lock, so the key would put each one in the same
@@ -508,7 +524,8 @@ Two things follow for whoever writes the next table here:
 
 *Checked by:* `tests/integration/oauth-rollout.integration.test.ts` ("an exchange
 that is interrupted") for the atomic half and for a deadlock being tried again,
-and `tests/service-transactions.test.ts` for the caller's transaction being
+`tests/integration/oauth-lock.integration.test.ts` for who waits and for how
+long, and `tests/service-transactions.test.ts` for the caller's transaction being
 joined. That every writer takes the lock is §5's.
 
 ## 5. What is not enforced

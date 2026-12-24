@@ -126,6 +126,8 @@ function createAuthInstance() {
       enabled: config.isProduction,
       storage: "database",
       modelName: "rateLimit",
+      // `api.ts` counts these, before the exchange rather than during it.
+      customRules: { "/oauth2/token": false },
     },
     advanced: {
       trustedProxyHeaders: config.trustProxy,

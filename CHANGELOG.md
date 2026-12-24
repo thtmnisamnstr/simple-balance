@@ -62,16 +62,24 @@ this product was built on, with different endpoints, tables and rules. Every
 address an agent already uses still answers, every agent connected to 0.2.2
 stays connected, and what each may do is unchanged.
 
-Four things look different to a client. A token request that is refused for its
+Six things look different to a client. A token request that is refused for its
 code or its refresh token answers 400, as the specification has it, where it was
 401; the `error` beside it is the same. The address an agent is sent back to
 carries `iss`, naming this deployment, and discovery says so. An authorization
 link naming an address the agent never registered opens a page that says so,
 where it answered with JSON. And an agent that registered an address on
 `127.0.0.1`, `localhost` or `[::1]` may come back on another port, which a
-program that picks a free one each time needs.
+program that picks a free one each time needs. The code an approval ends in has
+to be traded while the person who gave it is still signed in to that browser;
+once it has been, signing out disconnects nothing. And an address registered
+with a `#` in it, or a username, can no longer be signed in to.
 
 ### Fixed
+
+**A database connection that drops in the middle of a write no longer stops the
+server.** One dropped between two statements of a transaction, as a database
+restart does, raised an error nothing was listening for, and the process exited.
+The write that lost its connection now fails and the server carries on.
 
 **Agents connecting to an `ha` cluster at the same moment no longer fail.** Two
 approvals written together could each hold what the other was waiting for, and

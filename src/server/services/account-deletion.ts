@@ -204,7 +204,8 @@ export async function deleteOwnAccount(
   await closeBillingForDeletion(actor);
 
   // Through this one because the cascade takes their agents' tokens with it,
-  // and an agent may be renewing one at this moment.
+  // and an agent may be renewing one at this moment. Everybody else's agents
+  // wait for it too: about three seconds behind a hundred thousand entries.
   await oauthTransaction(async (tx) => {
     // No user column on this one, so the cascade cannot see it, and three
     // different flows land here holding the id three different ways: a pending
