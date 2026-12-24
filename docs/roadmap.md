@@ -9,8 +9,8 @@ Two questions decide whether something belongs on this list. Does it make the
 product more complete? And does it make it simpler to explain? A feature that
 only answers the first is how a ledger turns into a suite.
 
-The plan comes first, then what is deliberately not planned, then the questions
-only the owner can answer. The stories already built, with how each was met, are
+The plan comes first, then what is deliberately not planned, then what the owner
+has decided about it. The stories already built, with how each was met, are
 at the end.
 
 ## Where the evidence comes from
@@ -124,23 +124,25 @@ advertising differ between them (`docs/monetization.md`).
 | 6 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
 | 7 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
 | 8 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 9 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 10 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 11 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 12 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 13 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 14 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 15 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 16 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 17 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 18 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 9 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 10 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 11 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 12 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 13 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 14 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 15 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 16 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 17 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 18 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 19 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 20 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
-The order is a judgment, and three things in it differ from what this page said
-before. Reconciliation was nearly last and is now fifth. Bank sync was second
-and is sixteenth, because items 1 to 5 are what a sync would need anyway. And
-transfers that arrive as two entries, and files that need fixing by hand, each
-have a story of their own near the top, because the same two complaints turned
-up in every field that was read.
+The order is a judgment, the owner agreed to it on 24 December 2026, and three
+things in it differ from what this page said before. Reconciliation was nearly
+last and is now fifth. Bank sync was second and is eighteenth, because items 1
+to 5 are what a sync would need anyway. And transfers that arrive as two
+entries, and files that need fixing by hand, each have a story of their own near
+the top, because the same two complaints turned up in every field that was read.
 
 ## SB-036 — Fix what is already known to be wrong
 
@@ -371,7 +373,9 @@ they exist.
   the guide for it
 - Nothing here mentions a budget. In the same study [6 to 7% had ever set a
   limit][expense-study], and tracking comes first
-- "No bank login, ever" is said where somebody is deciding whether to go on
+- "No bank login, ever" is said where somebody is deciding whether to go on, and
+  on the hosted service so is that it carries nobody else's advertising. The
+  house ad stays, and the hosted deployment names no AdSense account
 
 ## SB-041 — Single sign-on, a second factor and passkeys
 
@@ -419,17 +423,40 @@ automation that runs monthly.
   had at the time
 - An agent's own page lists what it did and what it is waiting on, and ends its
   access
-- How long an unused sign-in lasts is settled, and said on the consent screen
-  (question 5)
+- A sign-in lasts ninety days unused, where it lasts seven now, and the consent
+  screen says so. One already approved gets the longer time at its next refresh
 - The hosted service is listed in [Claude's][claude-directory] and ChatGPT's
   directories, using the demo ledger for the account they ask for
 - A guide for each of n8n, a photo of a receipt, and an assistant's own bank
   link, written only after each has been tried
 
+## SB-049 — A token for programs that cannot sign in
+
+**Priority 213. Depends on SB-030.**
+
+SB-030 serves a program that can sign in and refresh. Google Sheets, Excel,
+Grafana and a phone's shortcut can send a token and can do neither, so today
+they are left with the CSV export and a person to press the button.
+
+A token that lasts is worth more to whoever steals it than one that lasts an
+hour, so this one does less, for a time somebody chose, under a name they will
+know it by.
+
+**Acceptance criteria**
+
+- Somebody signed in makes one in Settings: a name, what it may do, and the day
+  it ends. It only reads unless they say otherwise, and never lasts for good
+- It is shown once. What is kept is a digest of it
+- It works on `/api/v1` and `/mcp`, on the scope of whatever it calls, and it
+  can never make another token
+- Settings lists each one with when it was last used, and ends it at once.
+  Changing a password ends all of them, as it does every agent's sign-in
+- Activity names the token that did a thing
+- A guide shows one in a spreadsheet, and was followed before it was published
+
 ## SB-032 — Budgets, the next round
 
-**Priority 213. Waiting on the owner's answers. Depends on SB-019, SB-025
-through SB-029, and SB-036.**
+**Priority 214. Depends on SB-019, SB-025 through SB-029, and SB-036.**
 
 The model already covers the budgeting methods, as the table under SB-019 shows.
 What is missing is what people do with a budget every month. Five things, in
@@ -473,12 +500,37 @@ at [517 votes][lunchmoney-goals], and the arithmetic has been here since SB-025.
   carry, as they were
 - What is scheduled comes from the forecast, is marked as not having happened,
   and enters no balance and no report total
+- A repeating bill that cost more or less than planned rolls the difference on
+  without being asked
+- Once somebody has a budget, the month under way comes first on the page, and
+  the form for a new one below it
 - Nothing here writes a posting, and every field is reachable in the browser and
   over MCP
 
+## SB-050 — A month that starts on payday
+
+**Priority 215. Depends on SB-032.**
+
+Somebody paid on the 25th budgets from the 25th. A budget's month starts on the
+1st, so their rent and the pay that covers it fall in different months. It is a
+story of its own because every period in a budget, a report and the forecast is
+worked out from a calendar month, and two ideas of a month on one page is worse
+than either.
+
+**Acceptance criteria**
+
+- A person chooses the day their month starts, once, and it holds for budgets,
+  the forecast and the ranges the pages offer
+- A day some months do not have lands on the last one they do, as a recurring
+  transaction's does
+- Changing it changes no budget, no posting and no carry that has already
+  happened, and the page says from when it counts
+- A report for a tax year or a statement still takes any two dates
+- Nothing changes for somebody who never chooses
+
 ## SB-043 — Reports for chosen accounts, that leave the page whole
 
-**Priority 214. Depends on SB-018 and SB-036.**
+**Priority 216. Depends on SB-018 and SB-036.**
 
 A report covers every account or none. It cannot be downloaded, and printed it
 is cut off at the edge of the page. Somebody who works for themselves needs the
@@ -503,7 +555,7 @@ to a lawyer, and all of them are held up by the same three things.
 
 ## SB-044 — Tags
 
-**Priority 215. Depends on nothing. The README says tags are not planned; this
+**Priority 217. Depends on nothing. The README says tags are not planned; this
 reverses it.**
 
 A category says what the money was for, and an entry has one. A tag says
@@ -532,7 +584,7 @@ no budget, and appears in no total beside a category.
 
 ## SB-045 — Loan payments, and a split part that lands in an account
 
-**Priority 216. Depends on SB-017 and SB-036. Reverses two rules in `AGENTS.md`,
+**Priority 218. Depends on SB-017 and SB-036. Reverses two rules in `AGENTS.md`,
 on the record.**
 
 A bank shows a mortgage payment as one line. In the books it is principal, which
@@ -564,7 +616,7 @@ has a category, and the two sentences that say a transfer is never split.
 
 ## SB-046 — A link on an entry
 
-**Priority 217. Depends on nothing.**
+**Priority 219. Depends on nothing.**
 
 Most of the demand for attachments is old, and the newer requests are for less:
 a link to a receipt, or to a document in Paperless-ngx. The comments under
@@ -582,7 +634,7 @@ all that is needed (SB-023).
 
 ## SB-047 — Several sets of books for one login
 
-**Priority 218. Depends on SB-043. First half of SB-022.**
+**Priority 220. Depends on SB-043. First half of SB-022.**
 
 Somebody who mixes joint money with their own, a freelancer, and an executor
 each need two sets of books that never touch. A login has one, so the second
@@ -604,11 +656,12 @@ Roles come after, over something already proven.
   every MCP reply
 - A token is for the books it was granted, and an older one is for the first
 - Isolation is proven between books as it is between people
-- How a plan counts accounts across books is settled first (question 7)
+- A plan's limit counts the accounts in use across all of a person's books, or a
+  second book would be a way around it
 
 ## SB-022 — Account sharing with roles
 
-**Priority 220. Depends on SB-047.**
+**Priority 221. Depends on SB-047.**
 
 More than one person in one set of books, with a role deciding what each may do.
 
@@ -641,6 +694,8 @@ deletes their account.
   alike
 - Deleting an account removes that person's own books and their access to
   others', and takes nobody else's data with it
+- The owner of a book pays for it. A guest never does, and a book they were let
+  into uses none of their own places
 
 ## SB-021 — Bank sync, with the person's own connection
 
@@ -678,9 +733,11 @@ than as a second way to write to the ledger.
   nothing already staged, and one that has brought nothing for a while says that
   too
 - **No bank password is ever held.** What is held is a read-only key, encrypted,
-  that the person can cancel at the provider. This replaces "no bank credential
-  is stored in a form the deployment can use on its own behalf", which rules out
-  every provider, including the ones that work this way (question 4)
+  that the person can cancel at the provider. The owner agreed to that, in place
+  of "no bank credential is stored in a form the deployment can use on its own
+  behalf", which rules out every provider, including the ones that work this way
+- Before anybody starts, the page says that the connection costs $15 a year, who
+  it is paid to, and that it is not this product
 - The provider's balance is offered to reconciliation and never written
 - Sync is optional, and every part of the product works without it
 
@@ -698,9 +755,8 @@ a home network, so the container would refuse to start there.
 
 - One compose file runs the application and a PostgreSQL that is fit to keep,
   with its backup, for one household
-- Plain HTTP on a private network is either allowed by a setting that says what
-  it costs, or answered with a documented proxy; which is the owner's to decide
-  (question 6)
+- Plain HTTP is allowed on a private address alone, by a setting named for what
+  it gives up. It warns at every start, and refuses to run beside billing
 - It is listed in two of the stores, by the routes they publish
 - The app can be added to a phone's home screen, and says plainly that it needs
   a connection
@@ -842,42 +898,21 @@ choosing to show advertisements on their own deployment is a different thing fro
 this project turning a ledger into an audience, and the design is what keeps the
 two apart rather than the intention.
 
-## Questions only the owner can answer
+## What the owner has decided
 
-Each has a suggested answer, and the story it holds up.
+Eight questions stood here, each holding up a story. They were answered on 24
+December 2026, and each answer is now an acceptance criterion where it applies.
 
-1. **Is the order right?** The plan puts accuracy and upkeep before reach:
-   transfers, files and reconciliation before sharing and bank sync. Suggested:
-   yes, and the first thing to move up would be SB-042 if agents are how this
-   wins people.
-2. **May somebody paste a long-lived token into a spreadsheet?** (SB-030)
-   Sheets, Excel, Grafana and an iPhone shortcut can send a token and cannot
-   sign in and refresh one. Suggested: yes, as a story of its own: named,
-   read-only unless somebody says otherwise, shown once, with an end date and a
-   way to revoke it.
-3. **For budgets** (SB-032): should the running month come above the form once a
-   budget exists, should a repeating bill that cost more or less than planned
-   roll the difference on, and should a month that starts on a payday be its own
-   story afterward? Suggested: yes to all three.
-4. **May a read-only bank key be held, encrypted, and may sync cost a hosted
-   subscriber $15 a year paid to somebody else?** (SB-021) Suggested: yes to
-   both, said plainly before anybody starts. If the first is no, the story
-   should be dropped rather than narrowed.
-5. **How long may an agent go unused before it has to sign in again?** (SB-042)
-   It is seven days. Suggested: ninety, because a monthly job and an occasional
-   question both outlast a week, and every connection is listed in Settings with
-   a button that ends it.
-6. **May a copy at home run without HTTPS?** (SB-048) Suggested: only on a
-   private address, by a setting named for what it gives up, which warns at
-   every start and refuses to run beside billing.
-7. **What does the account limit count when one login has several books, and who
-   pays for sharing?** (SB-047, SB-022) Suggested: the limit counts accounts
-   across all of a person's books, or it can be walked around; the owner of a
-   book pays and a guest never does.
-8. **Will the hosted service promise no outside advertising?** (SB-040) The
-   house ad loads nothing from anywhere, so the promise would cost only the
-   option of AdSense there. Suggested: yes. It is the first thing somebody asks
-   of a place that will hold their books.
+| Asked | Decided | Where |
+| --- | --- | --- |
+| Is the order right? | Yes. SB-042 is the first to move up if agents turn out to be how this wins people | The plan |
+| A token that lasts, for a spreadsheet? | Yes, as a story of its own: named, read-only unless somebody says otherwise, shown once, with an end | SB-049 |
+| Three choices for budgets? | Yes to each: the month under way above the form, a bill's difference rolled on, and a month that starts on payday afterward | SB-032, SB-050 |
+| Hold a read-only bank key, and let sync cost $15 a year paid to somebody else? | Yes to both, said plainly first | SB-021 |
+| How long may an agent go unused? | Ninety days | SB-042 |
+| A copy at home without HTTPS? | On a private address only, by a named setting that warns, never beside billing | SB-048 |
+| Several books, and sharing: what counts, and who pays? | The limit counts accounts across all of a person's books. The owner of a book pays | SB-047, SB-022 |
+| No outside advertising on the hosted service? | Promised | SB-040 |
 
 ## What is built
 
@@ -914,7 +949,7 @@ and it stopped being one the moment the HTTP contract was documented as public.
 
 It serves programs that can sign in and refresh. A spreadsheet, a dashboard or a
 phone's shortcut can hold a token and cannot do either, and a token for those is
-a different decision (question 2). A page on another site still cannot call the
+SB-049. A page on another site still cannot call the
 API from a browser, and nobody has asked for that.
 
 ## SB-020 — Widen what an agent may propose

@@ -474,9 +474,9 @@ out.
   mistaken for one waiting on work.
 - **The heading carries the story id and its title, and adds `**done**` once the
   item is built**; the line under it carries the mechanics, including whether it
-  has shipped. `docs/roadmap.md:1745-1747` reads SB-017, "Split transactions",
+  has shipped. `docs/roadmap.md:1780-1782` reads SB-017, "Split transactions",
   **done**, then "Priority 160. Depends on SB-015. Shipped as migration 0005."
-  Nine of the thirty-three headings carry the state today: SB-016, SB-017 and
+  Nine of the thirty-five headings carry the state today: SB-016, SB-017 and
   SB-018, whose lines name the migration or the release that carried them, and
   SB-019 and SB-025 through SB-029, whose lines say "Built, unreleased". This
   paragraph said "once the item has shipped" for a while, and the practice never
@@ -488,7 +488,7 @@ out.
   unreleased" include items 0.1.6 carried.
 - **Acceptance criteria before it is built, "How it was met" after.** The second
   is where the decision record lives, along with the list introduced at
-  `docs/roadmap.md:1792`: "Two decisions worth writing down rather than leaving
+  `docs/roadmap.md:1827`: "Two decisions worth writing down rather than leaving
   implied". It appears under all nine done items, and the convention held
   only after SB-016 was given one: it had shipped with a paragraph headed
   "Shipped as" sitting above its acceptance criteria, which is a second name for
