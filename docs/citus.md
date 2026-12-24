@@ -134,7 +134,7 @@ Two further reasons to build rather than adopt. The published PG16 image carries
 **PostgreSQL 16.14** and the PG17 one carries **17.10**, while CVE-2026-15741 is
 a PostgreSQL core defect fixed in 16.15, 17.11 and 18.0 — so neither published
 image is patched and the base has to be pinned forward regardless. `postgres:18`
-carries 18.6 today, which is what the other profile runs. And it must be a glibc
+carries 18.7 today, which is what the other profile runs. And it must be a glibc
 base rather than musl: this application compares normalized names with the
 database's collation, and `docs/deployment-sizing.md` has the measurement showing
 Alpine sorts every category and payee list byte-wise whatever collation it

@@ -155,17 +155,17 @@ leaves out:
 | `restriction` | 5,085 | Declined. |
 
 **Those are the numbers the decision was made on, and they are not today's.**
-Re-measured with `npx oxlint -A all -D <category>`, 2026-10-01: correctness 81,
-`suspicious` 3,189, `perf` 950, `pedantic` 4,012, `style` 44,493, `restriction`
-12,429. Five of those six are dated rather than held, which `writing.md` §A
+Re-measured with `npx oxlint -A all -D <category>`, 2026-12-23: correctness 80,
+`suspicious` 4,241, `perf` 1,302, `pedantic` 6,074, `style` 66,110, `restriction`
+18,359. Five of those six are dated rather than held, which `writing.md` §A
 measured number carries a test or a date allows only because holding a figure
 that moves with every file added would teach people to bump it without reading.
 The sixth is held, and it is the only one anybody acts on. The two columns do
 not measure the same rule set, which is most of the movement between them:
 
-- **`correctness` reads 81, and `npm run lint` still reads zero.** That command
-  overrides every exception `.oxlintrc.json` writes down, and the 81 are
-  exactly those exceptions: `prefer-tag-over-role` 35,
+- **`correctness` reads 80, and `npm run lint` still reads zero.** That command
+  overrides every exception `.oxlintrc.json` writes down, and the 80 are
+  exactly those exceptions: `prefer-tag-over-role` 34,
   `no-noninteractive-tabindex` 16, `no-autofocus` 11,
   `control-has-associated-label` 9, `label-has-associated-control` 5,
   `no-control-regex` 4, `anchor-has-content` 1. The category is
@@ -181,16 +181,16 @@ not measure the same rule set, which is most of the movement between them:
   acts on, so it is held by `tests/code-index-guide.test.ts` against both the
   linter and `.oxlintrc.json`: a rule silenced without a row here, or a row here
   for a rule nothing silences, fails.
-- **`suspicious` went 191 → 3,189 on one rule that cannot be right here.**
-  2,645 of them are `react-in-jsx-scope`, which React 19's automatic runtime
+- **`suspicious` went 191 → 4,241 on one rule that cannot be right here.**
+  3,231 of them are `react-in-jsx-scope`, which React 19's automatic runtime
   makes wrong in every file that renders anything. The `react` and `jsx-a11y`
   plugins were adopted after the original pass, so that column was measured
   without them.
-- **`perf` went 172 → 950, and the shape of the argument is unchanged.** 271 are
+- **`perf` went 172 → 1,302, and the shape of the argument is unchanged.** 478 are
   `no-await-in-loop`, which this codebase does on purpose — see `services.md`
-  §3.2. Of the other 679, 636 are `react-perf` rules on inline props
-  (`jsx-no-new-function-as-prop` 448, `jsx-no-new-array-as-prop` 90,
-  `jsx-no-new-object-as-prop` 52, `jsx-no-jsx-as-prop` 46) — a category this
+  §3.2. Of the other 824, 730 are `react-perf` rules on inline props
+  (`jsx-no-new-function-as-prop` 503, `jsx-no-new-array-as-prop` 110,
+  `jsx-no-new-object-as-prop` 64, `jsx-no-jsx-as-prop` 53) — a category this
   repository would have to be rewritten around rather than fixed into.
 
 Every number in the paragraph and the first bullet above moved between two
@@ -233,7 +233,7 @@ codebase rather than about accessibility:
 | --- | --- |
 | `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:634`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2516`, `src/client/pages/ImportPage.tsx:1224`). Every site it flagged was correctly labeled. |
 | `jsx-a11y/control-has-associated-label` | Same: a table cell holding a `RowMenu` alone is named inside the component, which it cannot follow, and that is the commonest of its sites. It also flags `<option>` inside `<datalist>`, which needs no label, a row header whose text is one element deeper, and the empty footer cell under the report table's menu column, which holds nothing to label. |
-| `jsx-a11y/prefer-tag-over-role` | 35 sites in five shapes, and the two this row named are six of them: five `<svg role="img">`, which is the recommended way to expose an SVG, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:984`). Of the rest, eight `role="status"` sit on a line saying what is loading, which part of a file is being read or which file is being sent up and five `role="group"` on an option bar — and **sixteen `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
+| `jsx-a11y/prefer-tag-over-role` | 34 sites in five shapes, and the two this row named are five of them: four `<svg role="img">`, which is the recommended way to expose an SVG and which oxlint 1.99 stopped reporting on the one in `src/client/charts.tsx`, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:984`). Of the rest, eight `role="status"` sit on a line saying what is loading, which part of a file is being read or which file is being sent up and five `role="group"` on an option bar — and **sixteen `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
 | `jsx-a11y/anchor-has-content` | Content arrives through `children`, which it cannot follow. |
 | `jsx-a11y/no-autofocus` | **Contested.** jsx-a11y bans it; WCAG does not. This product autofocuses two things: the first field of a form somebody deliberately opened, and the inline editor a click on a staged-list cell just summoned. Eleven sites, all one of those two shapes — four inline editors on the staging page and seven form fields, two of which are the pass-through props that carry the flag into the payee and category pickers (`src/client/forms.tsx:364`, `:684`) rather than fresh decisions. In both shapes focus lands where the person's own gesture was already headed. The one page that lays forms out rather than opening one — the duplicate review, a transaction form on each side — passes `autoFocus={false}` to both: nobody opened them, and each claiming focus left the cursor in whichever rendered last, halfway down the page. |
 
@@ -304,7 +304,7 @@ in the same breath, which reads as one toolchain over one tree.
 those files failed a format check — `scripts/capacity/load.mjs`,
 `scripts/capacity/schedule.mjs`, `scripts/ralph/git-guard.mjs`,
 `scripts/ralph/runner.mjs`, and `scripts/set-version.mjs`, the tool the release
-procedure runs first (`docs/upgrades.md:2287`) — while all thirteen Pulumi
+procedure runs first (`docs/upgrades.md:2304`) — while all thirteen Pulumi
 modules happened to be clean, so the gap stayed invisible while
 `npm run verify` went on passing. The five are formatted now, and the test
 below holds every file the command does not reach to the formatter anyway. `typescript.md` §3.5 records

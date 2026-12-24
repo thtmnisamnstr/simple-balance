@@ -5,9 +5,22 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-Nothing has landed for 0.2.3 yet. This note is written as work lands rather
-than when the release is cut, and it is here, empty, because a missing heading
-and an unwritten note look the same from the outside.
+**Nothing to do by hand so far.** No migration, no new setting, and a deployment
+that changes nothing starts and serves what it did. This note is written as work
+lands rather than when the release is cut.
+
+**It closes forty dependency advisories**, and one is a reason not to leave the
+upgrade long if people you do not know can sign up: before it, anybody signed in
+could send a CSV that held the server up for minutes. The changelog has the
+rest.
+
+**A path with a backslash in it, or a dot segment written as `%2e%2e`, is
+answered 400.** It was a 404, or whatever the path resolved to. No page, route
+or client of this product sends one.
+
+**The `ha` profile's database image moves from PostgreSQL 18.6 to 18.7**, which
+reads the same data directory. The tag is still `14.2.0-pg18`, so a node that
+already holds the image keeps running 18.6 until it pulls again.
 
 ## Before you upgrade to 0.2.2
 

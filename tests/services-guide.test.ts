@@ -498,9 +498,11 @@ describe("services.md's own counts", () => {
   const declarations = files.flatMap((file) => topLevelDeclarations(file));
   /** The type the first parameter is annotated with, or undefined. */
   const firstType = (body: string) =>
-    (/^(?:export\s+)?(?:async\s+)?function\s+\w+\s*(?:<[^>]*>)?\(\s*\w+\s*:\s*([\w.]+)/.exec(
-      body,
-    ) ?? /^(?:export\s+)?const\s+\w+\s*=\s*(?:async\s*)?\(\s*\w+\s*:\s*([\w.]+)/.exec(body))?.[1];
+    (
+      /^(?:export\s+)?(?:async\s+)?function\s+\w+\s*(?:<[^>]*>)?\(\s*\w+\s*:\s*([\w.]+)/.exec(
+        body,
+      ) ?? /^(?:export\s+)?const\s+\w+\s*=\s*(?:async\s*)?\(\s*\w+\s*:\s*([\w.]+)/.exec(body)
+    )?.[1];
 
   it("states the declarations, the modules and the exported functions", () => {
     const exportedFunctions = declarations.filter((one) =>

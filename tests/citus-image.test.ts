@@ -66,6 +66,18 @@ describe("the Citus image the chart asks for", () => {
     expect(tag).toBe(`${citus}-pg${pg}`);
   });
 
+  it("compiles against the headers of the server it will run on", () => {
+    // The base is pinned by digest and the package repository is not. Unheld,
+    // the headers follow the newest minor while the server stays put, and the
+    // result builds cleanly and cannot start: 18.7's macros on an 18.6 server
+    // failed initdb with `undefined symbol: heap_datum_check`.
+    const installed = [...DOCKERFILE.matchAll(/^\s+"?(postgresql-server-dev-[^"\s]+)"?/gm)].map(
+      (match) => match[1],
+    );
+    const pg = /^ARG POSTGRES_IMAGE=postgres:(\d+)/m.exec(DOCKERFILE)?.[1];
+    expect(installed).toEqual([`postgresql-server-dev-${pg}=\${PG_VERSION}`]);
+  });
+
   it("is published on a release tag, with no paths filter to skip it", () => {
     /*
      * The failure this defends against has no symptom in this repository at

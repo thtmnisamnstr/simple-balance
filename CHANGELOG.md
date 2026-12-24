@@ -2,6 +2,50 @@
 
 Notable changes, newest first.
 
+## Unreleased
+
+### Security
+
+**A crafted CSV can no longer hold the server up.** `papaparse` moves to 5.7.2.
+Before 5.7.1 it searched the rest of the file again after every quoted field, so
+a file of quoted fields with few delimiters or line breaks took time that grew
+with the square of its size: 1.5 MiB took five and a half seconds, and the
+10 MiB an import accepts works out at about four minutes, during which the one
+process answered nobody else. Sending one took an account here or an agent's
+token, on the import and its preview alike. The same 1.5 MiB now takes a tenth
+of a second.
+
+**Forty dependency advisories are closed — two critical, twenty-six high, ten
+moderate and two low.** Seven are in packages the application's image carries,
+and four of those are loaded. `papaparse` is the one above. `@hono/node-server`
+moves to 2.1.13 for two: it read a backslash in a path as a slash, so a proxy
+in front and the server behind could disagree about which page was asked for,
+and it now answers 400 to a backslash or an encoded dot segment. 0.2.2 had
+already closed the one way that mattered here, `/metrics`, from its own side.
+The other is in WebSocket upgrades, which nothing here offers, and `hono`
+4.13.28 closes one in an AWS Lambda adapter nothing here uses. `cross-spawn`
+7.1.2 closes three about starting programs on Windows, one of them critical, and
+arrives under the MCP SDK, whose client half is never loaded.
+
+The rest are in no image. Thirty-one, twenty-three of them in `tar`, were under
+the Pulumi programs, and `npm ci` in `deploy/pulumi` installs the packages
+without them. `vite` 8.4.5 closes a critical one in a development server opened
+to a network, which this repository's configuration never does, and `parse5`
+closes one under the test tools. Five remain, all in `better-auth`
+and all fixed only in its 1.7 line. One of the five reaches this product, rated
+low: a burst of sign-in attempts sent at once can pass the limit by about the
+number of database connections.
+
+### Fixed
+
+**The Citus image starts again when it is built today.** Its PostgreSQL base is
+pinned and the headers it compiled the extension against were not, so once 18.7
+was out the build put 18.7's headers under an 18.6 server, finished cleanly, and
+made a database that stopped at `undefined symbol: heap_datum_check`. The
+published `14.2.0-pg18` image was built before that and is not affected. The
+headers are now held to the version of the server they are built for, and the
+base moves to PostgreSQL 18.7.
+
 ## 0.2.2 - 2026-11-04
 
 ### Added

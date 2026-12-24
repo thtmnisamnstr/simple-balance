@@ -272,6 +272,11 @@ full of tables named `posting_102153` that nothing will ever read.
 PostgreSQL base by digest, the Citus version and its source checksum, and the
 Patroni version. Raise them together and deliberately.
 
+The PostgreSQL headers the extension compiles against are held to the base's own
+`PG_VERSION`, so raising the digest moves both. A build that stops at `apt-get
+install` saying that version of `postgresql-server-dev-18` was not found means
+the package repository has dropped it, and raising the digest is the fix.
+
 The build reads the binary it produces and fails if the extension references
 libcurl without linking it — which is the failure PostgreSQL 18 introduces,
 because its `pg_config.h` defines `HAVE_LIBCURL` for its own OAuth support and
