@@ -139,6 +139,13 @@ twice. A row somebody changed while it ran is left as it is and named. An agent
 or a script sends the same request again with the same `idempotencyKey`;
 `details.written` in the refusal is what says there is something to finish.
 
+**The demo ledger runs from January 2025 into the middle of 2027.** All seven
+accounts are in use every month, and what is written down for later is in it
+too: committed entries and waiting rows in each of the six months after its last
+finished one, which stay ahead of today whenever it is loaded. Thirteen more
+recurring transactions cover weekly schedules, weekdays of the month and moves
+off a weekend.
+
 ### Fixed
 
 **A large CSV no longer holds everybody up while it is read.** Ten megabytes of

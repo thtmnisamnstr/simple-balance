@@ -5,8 +5,14 @@
  *   npx tsx scripts/demo-ledger/save.mjs [--url http://localhost:3000]
  *
  * The other half of `load.mjs --months-back 1`; the README beside this has the
- * whole loop. Two things make the diff show only what changed:
+ * whole loop. Three things make the file what the next load needs and the diff
+ * show only what changed:
  *
+ * - **The balances are read at the end of the last finished month.** An export
+ *   reads them as of the day it is taken, and by then some of what the file
+ *   holds for later has come due in this copy. So they come from a second
+ *   export that stops at that month's end, which is the application's own
+ *   figure for that day.
  * - **The months go back.** The copy being exported was loaded some months
  *   after the committed file's, so every date in it is ahead by that many. The
  *   distance is read from an entry the two files share by origin — the one
@@ -26,9 +32,10 @@ import { parseLedgerFileText, serializeLedgerFile } from "../../src/shared/ledge
 import {
   DEMO_LEDGER_PATH,
   DEMO_PERSON,
-  lastEntryDate,
+  monthEnd,
   monthsBetween,
   readDemoLedger,
+  shiftDay,
   shiftLedgerFile,
 } from "./rebase.mjs";
 
@@ -55,32 +62,45 @@ const cookie = signIn.headers
 // The same kinds the committed file carries, so a kind is never dropped by
 // accident and adding one is a decision made here.
 const kinds = committed.scope.kinds.join(",");
-const exported = await fetch(`${url}/api/v1/ledger-file?kinds=${kinds}`, {
-  headers: { cookie, origin },
-});
-if (!exported.ok) throw new Error(`Exporting failed: ${exported.status} ${await exported.text()}`);
-const parsed = parseLedgerFileText(await exported.text());
-if (!parsed.ok) throw new Error(`The export did not read back: ${JSON.stringify(parsed.issues)}`);
+async function exportFile(range = "") {
+  const exported = await fetch(`${url}/api/v1/ledger-file?kinds=${kinds}${range}`, {
+    headers: { cookie, origin },
+  });
+  if (!exported.ok) {
+    throw new Error(`Exporting failed: ${exported.status} ${await exported.text()}`);
+  }
+  const parsed = parseLedgerFileText(await exported.text());
+  if (!parsed.ok) throw new Error(`The export did not read back: ${JSON.stringify(parsed.issues)}`);
+  return parsed.file;
+}
+const whole = await exportFile();
+
+const before = new Map(committed.entries.map((entry) => [entry.id, entry.date]));
+const shared = whole.entries.find((entry) => before.has(entry.id));
+if (!shared) {
+  throw new Error(
+    "This copy shares no entry with the committed file, so how far its dates have moved cannot be read. Load the committed file with `load.mjs --months-back 1` and make the change there.",
+  );
+}
+const ahead = monthsBetween(before.get(shared.id), shared.date);
 
 // A copy loaded at the current month has had every entry still ahead of
 // today dated today, and saving it would keep those dates for good: half a
 // month of entries collapsed onto one day, which is how the first try at this
-// script came out. So the file's last month has to be wholly past.
-if (monthsBetween(lastEntryDate(parsed.file), parsed.file.throughDate) < 1) {
+// script came out. So the last finished month has to be wholly past.
+const finished = monthEnd(shiftDay(committed.throughDate, ahead));
+if (finished >= whole.throughDate) {
   throw new Error(
-    "This copy's last month is the current one, so some of its entries may have been dated today to keep them out of the future. Load it with `load.mjs --months-back 1` into a fresh database, make the change there, and save from that.",
+    "This copy's last finished month is the current one, so some of its entries may have been dated today to keep them out of the future. Load it with `load.mjs --months-back 1` into a fresh database, make the change there, and save from that.",
   );
 }
-
-const before = new Map(committed.entries.map((entry) => [entry.id, entry.date]));
-const shared = parsed.file.entries.find((entry) => before.has(entry.id));
-// Without a shared entry there is nothing to measure against, so the months
-// of the last entries are compared instead; that only happens when every
-// entry in the file was replaced, and then there is no old diff to keep small.
-const ahead = shared
-  ? monthsBetween(before.get(shared.id), shared.date)
-  : monthsBetween(lastEntryDate(committed), lastEntryDate(parsed.file));
-const file = shiftLedgerFile(parsed.file, -ahead);
+const balances = new Map(
+  (await exportFile(`&end=${finished}`)).accounts.map((account) => [account.key, account.balance]),
+);
+for (const account of whole.accounts) account.balance = balances.get(account.key);
+whole.throughDate = finished;
+const file = shiftLedgerFile(whole, -ahead);
+file.throughDate = monthEnd(file.throughDate);
 
 /** `fresh` in the order its records have in `old`, new ones after, in their own order. */
 function keepOrder(fresh, old, identity) {

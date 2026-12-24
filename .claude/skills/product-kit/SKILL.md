@@ -107,9 +107,11 @@ docker rm -f sb-kit-pg
   leaves a partial set that looks complete. Redirect to a file.
 - **The demo ledger's dates move on the way in.** Every page defaults to a
   this-month range, so the file's dates are moved by whole months until its
-  last month is the current one, and an entry that lands past today is dated
-  today (`scripts/demo-ledger/rebase.mjs`). Early in a month the current one
-  is thin for that reason, as it always was.
+  last finished month is the current one, and an entry of that month that lands
+  past today is dated today (`scripts/demo-ledger/rebase.mjs`). Early in a
+  month the current one is thin for that reason, as it always was. What the
+  file holds for the six months after stays ahead of today, so "This month"
+  never shows it and "All time" opens on it.
 - **Both currencies need budgets.** The overview renders a block per
   currency; a file with budgets in one leaves the other reporting "no budget
   set" beside a populated one, which reads as a broken feature.
