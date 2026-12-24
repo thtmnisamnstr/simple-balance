@@ -238,6 +238,7 @@ describe("what writing.md says there are", () => {
       18: "eighteen",
       19: "nineteen",
       20: "twenty",
+      33: "thirty-three",
     };
     // The roadmap's own convention is that the heading answers "is there
     // anything left to write". This guide quotes the tally, and a tally in

@@ -29,9 +29,9 @@ Underneath it is real double-entry bookkeeping, which is what lets every figure
 on every page trace back to the entries that made it. It also ships a full MCP
 server, so an AI agent can do the filing and the cleanup as far as you allowed
 it to; one allowed only to propose leaves every entry for you to check. That is
-a capability rather than a reason to choose this — the market caught up during
-0.2.0, and [the roadmap](docs/roadmap.md) says so in the same words it used
-before it was true.
+a capability rather than a reason to choose this: most of the market has a
+connector now, and [the roadmap](docs/roadmap.md) says what is still different
+about this one.
 
 Run it yourself and there is no plan, no limit and no advertising, because there
 is nobody to bill you. Where an operator configures billing, a free plan keeps
@@ -300,7 +300,7 @@ Do not cut a version. Releases are the owner's.
 Bank sync, account sharing, attachments, and reconciliation. What is planned, in
 what order, and the evidence behind each is in the
 [roadmap](docs/roadmap.md), which also says what is deliberately not planned and
-why, market prices among it. Tags are neither built nor planned.
+why, market prices among it. Tags are planned and not built.
 
 ## More
 

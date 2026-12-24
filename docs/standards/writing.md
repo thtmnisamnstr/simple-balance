@@ -457,20 +457,25 @@ protecting, because its value is entirely in the parts a normal roadmap leaves
 out.
 
 - **Every item carries its evidence, and the evidence is sourced.** Prices are
-  quoted against vendor pricing pages. Competitor claims are verified at the
-  protocol level rather than from marketing, and the document says which:
-  "verified at the protocol level, not from its marketing".
+  quoted against vendor pricing pages, a vote count against the board it was
+  read on, and the link sits beside the claim. The document says how far each
+  pass was checked too, since they were not checked alike: "a December claim
+  here is one somebody read on a page, and no more than that".
 - **The document says once, up front, what the research failed to establish.**
-  `docs/roadmap.md:24-29` names seven products the passes did not cover, plus
-  one question they could not answer, and then does the harder thing:
-  "Only two data points survived on that, so the manual-entry comparison in this
-  document rests on less than it should." A roadmap that only lists what it
+  `docs/roadmap.md:37-42` names six things nobody could find out, among them
+  which of our own users would pay for what. A roadmap that only lists what it
   knows is a roadmap nobody can weigh.
+- **What is planned comes before what is built, and one table holds the order.**
+  A story says why it stands where it does, and moving one is an edit to the
+  table and to its priority line together.
+- **A question only the owner can answer is written as one,** with a suggested
+  answer and the story it holds up, so that a story waiting on a decision is not
+  mistaken for one waiting on work.
 - **The heading carries the story id and its title, and adds `**done**` once the
   item is built**; the line under it carries the mechanics, including whether it
-  has shipped. `docs/roadmap.md:67-69` reads SB-017, "Split transactions",
+  has shipped. `docs/roadmap.md:1733-1735` reads SB-017, "Split transactions",
   **done**, then "Priority 160. Depends on SB-015. Shipped as migration 0005."
-  Nine of the twenty headings carry the state today: SB-016, SB-017 and
+  Nine of the thirty-three headings carry the state today: SB-016, SB-017 and
   SB-018, whose lines name the migration or the release that carried them, and
   SB-019 and SB-025 through SB-029, whose lines say "Built, unreleased". This
   paragraph said "once the item has shipped" for a while, and the practice never
@@ -482,7 +487,7 @@ out.
   unreleased" include items 0.1.6 carried.
 - **Acceptance criteria before it is built, "How it was met" after.** The second
   is where the decision record lives, along with the list introduced at
-  `docs/roadmap.md:114`: "Two decisions worth writing down rather than leaving
+  `docs/roadmap.md:1780`: "Two decisions worth writing down rather than leaving
   implied". It appears under all nine done items, and the convention held
   only after SB-016 was given one: it had shipped with a paragraph headed
   "Shipped as" sitting above its acceptance criteria, which is a second name for

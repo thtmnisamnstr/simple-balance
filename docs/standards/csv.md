@@ -67,7 +67,7 @@ is an ISO 20022 bank-to-customer statement and arrives from a bank or not at all
 CSV is the format with nobody in the middle, which is why it is still the one to
 reach for first.
 
-Two of the commercial products surveyed in [`../roadmap.md`](../roadmap.md)
+Three of the commercial products surveyed in [`../roadmap.md`](../roadmap.md)
 charge for the exit. This format is the answer to that, so it is a feature and
 it is documented like one.
 
@@ -1159,9 +1159,9 @@ formula-like text without exposing formulas or changing data").
 
 ## 14. What the field does, and what we deliberately lack
 
-**House**, every item. Named as decisions, so their absence does not read as an
-oversight, and none of them is checked mechanically because an absence cannot
-be.
+**House**, every item. Named as decisions, so an absence does not read as an
+oversight, and not checked, because an absence cannot be. SB-038 in the roadmap
+plans to reverse two: remembering a layout, and an indicator column.
 
 - **No saved, reusable import configuration.** hledger has a rules file, Firefly
   III has a saved configuration, Actual remembers a mapping. Here the preview
