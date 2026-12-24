@@ -41,12 +41,13 @@
     }
   },
   "dependencies": {
+    "@better-auth/oauth-provider": "1.7.32",
     "@hono/node-server": "^2.1.13",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@stripe/react-stripe-js": "^7.1.0",
     "@stripe/stripe-js": "^10.5.1",
     "@tanstack/react-query": "^5.108.9",
-    "better-auth": "1.6.35",
+    "better-auth": "1.7.32",
     "decimal.js": "^10.6.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.28",

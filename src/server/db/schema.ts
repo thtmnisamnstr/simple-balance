@@ -108,7 +108,188 @@ export const verification = pgTable(
   (table) => [index("auth_verification_identifier_idx").on(table.identifier)],
 );
 
-export const oauthApplication = pgTable(
+/**
+ * The agents people have connected, on Better Auth 1.7's OAuth server.
+ *
+ * Property names are the library's again: the Drizzle adapter finds a model by
+ * the name it is exported under and a field by its property, and the library
+ * compares the two with its own list before it touches either, so a column it
+ * expects has to be here whether or not this deployment uses it. The models it
+ * has and these do not — resources, client assertions, a key set — are taken
+ * out of its list in `src/server/oauth-provider.ts`, which says why none of
+ * them is reached.
+ *
+ * Tokens are stored as SHA-256 hashes, never as sent. `legacyId` is ours, on
+ * the three tables that have it: it names the row a 0.2.2 replica reads for the
+ * same grant, and `src/server/services/oauth-legacy.ts` says what the pair is
+ * for and when it goes.
+ */
+export const oauthClient = pgTable(
+  "auth_agent_client",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").notNull().unique(),
+    clientSecret: text("client_secret"),
+    clientDiscoveryId: text("client_discovery_id"),
+    disabled: boolean("disabled").default(false),
+    skipConsent: boolean("skip_consent"),
+    enableEndSession: boolean("enable_end_session"),
+    subjectType: text("subject_type"),
+    // Null for every client this deployment registers, which the library reads
+    // as "whatever the server supports". A list here would pin a client to the
+    // scopes that existed on the day it registered.
+    scopes: text("scopes").array(),
+    clientCredentialsScopes: text("client_credentials_scopes").array(),
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    name: text("name"),
+    uri: text("uri"),
+    icon: text("icon"),
+    contacts: text("contacts").array(),
+    tos: text("tos"),
+    policy: text("policy"),
+    softwareId: text("software_id"),
+    softwareVersion: text("software_version"),
+    softwareStatement: text("software_statement"),
+    redirectUris: text("redirect_uris").array().notNull(),
+    postLogoutRedirectUris: text("post_logout_redirect_uris").array(),
+    backchannelLogoutUri: text("backchannel_logout_uri"),
+    backchannelLogoutSessionRequired: boolean("backchannel_logout_session_required"),
+    tokenEndpointAuthMethod: text("token_endpoint_auth_method"),
+    // Null here too, which is neither "web" nor "native": a web client may not
+    // use a loopback redirect, and a native one may not use some that 0.2.2
+    // accepted.
+    applicationType: text("application_type"),
+    jwks: text("jwks"),
+    jwksUri: text("jwks_uri"),
+    grantTypes: text("grant_types").array(),
+    responseTypes: text("response_types").array(),
+    requirePKCE: boolean("require_pkce"),
+    dpopBoundAccessTokens: boolean("dpop_bound_access_tokens").default(false),
+    referenceId: text("reference_id"),
+    metadata: jsonb("metadata"),
+    // When somebody first approved this client or it was first issued a token,
+    // and never cleared. Revoking deletes the consent and token rows, so their
+    // absence cannot tell a client nobody finished registering from one that
+    // was used and then disconnected; this can, and `pruneAbandonedClients`
+    // keeps every client it is set on. Not a Better Auth field: the library
+    // neither reads nor writes it, and the column is nullable so its inserts
+    // need not know it is here.
+    firstAuthorizedAt: timestamp("first_authorized_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index("agent_client_user_idx").on(table.userId)],
+);
+
+export const oauthRefreshToken = pgTable(
+  "auth_agent_refresh",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull().unique(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    // The browser session that approved the grant, which the library writes and
+    // `settleTokens` clears before anything can read it: an agent outlives the
+    // session it was connected from. No foreign key, because on a cluster one
+    // would lock every session in the deployment for each token issued.
+    sessionId: text("session_id"),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+    rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+    rotationReplayResponse: text("rotation_replay_response"),
+    rotationReplayExpiresAt: timestamp("rotation_replay_expires_at", { withTimezone: true }),
+    authTime: timestamp("auth_time", { withTimezone: true }),
+    confirmation: jsonb("confirmation"),
+    scopes: text("scopes").array().notNull(),
+    legacyId: text("legacy_id").references(() => legacyOauthAccessToken.id, {
+      onDelete: "cascade",
+    }),
+  },
+  (table) => [
+    index("agent_refresh_client_idx").on(table.clientId),
+    index("agent_refresh_user_idx").on(table.userId),
+    index("agent_refresh_session_idx").on(table.sessionId),
+    index("agent_refresh_code_idx").on(table.authorizationCodeId),
+    index("agent_refresh_legacy_idx").on(table.legacyId),
+  ],
+);
+
+export const oauthAccessToken = pgTable(
+  "auth_agent_access",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull().unique(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    sessionId: text("session_id"),
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    refreshId: text("refresh_id").references(() => oauthRefreshToken.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+    confirmation: jsonb("confirmation"),
+    scopes: text("scopes").array().notNull(),
+    legacyId: text("legacy_id").references(() => legacyOauthAccessToken.id, {
+      onDelete: "cascade",
+    }),
+  },
+  (table) => [
+    index("agent_access_client_idx").on(table.clientId),
+    index("agent_access_user_idx").on(table.userId),
+    index("agent_access_session_idx").on(table.sessionId),
+    index("agent_access_code_idx").on(table.authorizationCodeId),
+    index("agent_access_refresh_idx").on(table.refreshId),
+    index("agent_access_legacy_idx").on(table.legacyId),
+  ],
+);
+
+export const oauthConsent = pgTable(
+  "auth_agent_consent",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    scopes: text("scopes").array().notNull(),
+    ...timestamps,
+    legacyId: text("legacy_id").references(() => legacyOauthConsent.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    index("agent_consent_client_idx").on(table.clientId),
+    index("agent_consent_user_idx").on(table.userId),
+    index("agent_consent_legacy_idx").on(table.legacyId),
+  ],
+);
+
+/**
+ * The same three things as 0.2.2 and everything before it kept them.
+ *
+ * Nothing here is the record anymore. They stay for one release because a
+ * rolling update runs a 0.2.2 replica beside this one, reading these names, and
+ * `src/server/services/oauth-legacy.ts` is the only file that touches them.
+ * `adoptedAt` is this release's and 0.2.2 never writes it, which is what makes
+ * it say whether the row has a counterpart above: null is a grant an older
+ * replica made that nobody here has seen, and set is one that has been copied
+ * once and is never copied again, however its counterpart went.
+ */
+export const legacyOauthApplication = pgTable(
   "auth_oauth_application",
   {
     id: text("id").primaryKey(),
@@ -121,20 +302,13 @@ export const oauthApplication = pgTable(
     type: text("type").notNull(),
     disabled: boolean("disabled").default(false),
     userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
-    // When somebody first approved this client or it was first issued a token,
-    // and never cleared. Revoking deletes the consent and token rows, so their
-    // absence cannot tell a client nobody finished registering from one that
-    // was used and then disconnected; this can, and `pruneAbandonedClients`
-    // keeps every client it is set on. Not a Better Auth field: the library
-    // neither reads nor writes it, and the column is nullable so its inserts
-    // need not know it is here.
     firstAuthorizedAt: timestamp("first_authorized_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [index("oauth_application_user_idx").on(table.userId)],
 );
 
-export const oauthAccessToken = pgTable(
+export const legacyOauthAccessToken = pgTable(
   "auth_oauth_access_token",
   {
     id: text("id").primaryKey(),
@@ -144,10 +318,11 @@ export const oauthAccessToken = pgTable(
     refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }).notNull(),
     clientId: text("client_id")
       .notNull()
-      .references(() => oauthApplication.clientId, { onDelete: "cascade" }),
+      .references(() => legacyOauthApplication.clientId, { onDelete: "cascade" }),
     userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
     scopes: text("scopes").notNull(),
     ...timestamps,
+    adoptedAt: timestamp("adopted_at", { withTimezone: true }),
   },
   (table) => [
     index("oauth_access_token_client_idx").on(table.clientId),
@@ -155,19 +330,20 @@ export const oauthAccessToken = pgTable(
   ],
 );
 
-export const oauthConsent = pgTable(
+export const legacyOauthConsent = pgTable(
   "auth_oauth_consent",
   {
     id: text("id").primaryKey(),
     clientId: text("client_id")
       .notNull()
-      .references(() => oauthApplication.clientId, { onDelete: "cascade" }),
+      .references(() => legacyOauthApplication.clientId, { onDelete: "cascade" }),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     scopes: text("scopes").notNull(),
     consentGiven: boolean("consent_given").default(false),
     ...timestamps,
+    adoptedAt: timestamp("adopted_at", { withTimezone: true }),
   },
   (table) => [
     index("oauth_consent_client_idx").on(table.clientId),

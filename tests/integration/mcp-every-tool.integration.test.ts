@@ -4,14 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
-import {
-  categories,
-  oauthAccessToken,
-  oauthApplication,
-  oauthConsent,
-  transactions,
-  user,
-} from "../../src/server/db/schema.js";
+import { categories, transactions, user } from "../../src/server/db/schema.js";
 import { createMcpServer } from "../../src/server/mcp.js";
 import { createAccount } from "../../src/server/services/accounts.js";
 import { createBudgetPlan } from "../../src/server/services/budgets.js";
@@ -20,6 +13,7 @@ import { createRecurrence } from "../../src/server/services/recurrences.js";
 import { createStage } from "../../src/server/services/staging.js";
 import { createTransaction } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 /**
  * Every tool no integration test called by name, called by name.
@@ -315,30 +309,8 @@ integration("every tool no other integration test calls, over a real connection"
 
     // Another agent's standing grant, the shape Better Auth's consent flow
     // leaves behind, so revoking it does not cut off the connection doing it.
-    await db.insert(oauthApplication).values({
-      id: `app-${otherAgent}`,
-      name: "Other Agent",
-      clientId: otherAgent,
-      redirectUrls: "http://127.0.0.1:7777/callback",
-      type: "web",
-    });
-    await db.insert(oauthConsent).values({
-      id: `consent-${otherAgent}`,
-      clientId: otherAgent,
-      userId: actor.userId,
-      scopes: "openid ledger:read",
-      consentGiven: true,
-    });
-    await db.insert(oauthAccessToken).values({
-      id: `token-${otherAgent}`,
-      accessToken: `access-${otherAgent}`,
-      refreshToken: `refresh-${otherAgent}`,
-      accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
-      refreshTokenExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      clientId: otherAgent,
-      userId: actor.userId,
-      scopes: "openid ledger:read",
-    });
+    await seedAgent(otherAgent, "Other Agent");
+    await seedGrant(actor.userId, otherAgent, "openid ledger:read");
 
     server = createMcpServer(actor, new Set(["ledger:read", "ledger:stage", "ledger:write"]));
     client = new Client({ name: "every-tool", version: "1.0.0" });

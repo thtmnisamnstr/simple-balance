@@ -1,9 +1,22 @@
-import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, sql } from "drizzle-orm";
+import { generateRandomString } from "better-auth/crypto";
 import type { Actor } from "../../shared/domain.js";
-import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
-import { oauthAccessToken, oauthApplication, oauthConsent } from "../db/schema.js";
+import { getDb, type DbTransaction } from "../db/client.js";
+import { oauthDb, oauthTransaction } from "../db/oauth-transaction.js";
+import { oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema.js";
+import { hashOauthToken } from "../oauth-token-hash.js";
 import { notFound } from "./errors.js";
 import { writeAudit } from "./helpers.js";
+import {
+  adoptPersonGrants,
+  deleteLegacyGrants,
+  insertLegacyClient,
+  lockLegacyGrants,
+  markLegacyClientAuthorized,
+  pruneAbandonedLegacyClients,
+  unusedOnLegacy,
+  waitingGrants,
+} from "./oauth-legacy.js";
 
 /**
  * The agents a person has let into their books, and taking that back.
@@ -33,8 +46,6 @@ export type ConnectedApp = {
   hasLiveAccess: boolean;
 };
 
-const scopeList = (scopes: string | null) => (scopes ?? "").split(/\s+/).filter(Boolean);
-
 const iso = (value: Date | null | undefined) => value?.toISOString() ?? null;
 
 export async function listConnectedApps(
@@ -43,40 +54,60 @@ export async function listConnectedApps(
 ): Promise<ConnectedApp[]> {
   const runner = transaction ?? getDb();
   const now = new Date();
+  const waiting = await waitingGrants(runner, actor.userId);
 
   // A grant shows up here once consent was given, even if no token is live
   // right now, because "this agent may come back without asking again" is
   // exactly the thing a person needs to be able to withdraw.
-  const consents = await runner
+  const approved = await runner
     .select({
       clientId: oauthConsent.clientId,
       scopes: oauthConsent.scopes,
-      authorizedAt: oauthConsent.createdAt,
-      name: oauthApplication.name,
+      // The latest approval. There is one row per client, and approving again
+      // updates it.
+      authorizedAt: oauthConsent.updatedAt,
+      name: oauthClient.name,
     })
     .from(oauthConsent)
-    .leftJoin(oauthApplication, eq(oauthApplication.clientId, oauthConsent.clientId))
-    .where(and(eq(oauthConsent.userId, actor.userId), eq(oauthConsent.consentGiven, true)))
-    .orderBy(desc(oauthConsent.createdAt));
+    .leftJoin(oauthClient, eq(oauthClient.clientId, oauthConsent.clientId))
+    .where(eq(oauthConsent.userId, actor.userId));
+  // Oldest first, so the latest approval of a client is the one that stays.
+  const consents = [...approved, ...waiting.consents].sort(
+    (left, right) => left.authorizedAt.getTime() - right.authorizedAt.getTime(),
+  );
 
-  const tokens = await runner
-    .select({
-      clientId: oauthAccessToken.clientId,
-      scopes: oauthAccessToken.scopes,
-      issuedAt: oauthAccessToken.createdAt,
-      accessTokenExpiresAt: oauthAccessToken.accessTokenExpiresAt,
-      refreshTokenExpiresAt: oauthAccessToken.refreshTokenExpiresAt,
-    })
-    .from(oauthAccessToken)
-    .where(eq(oauthAccessToken.userId, actor.userId));
+  // One entry per live grant: the refresh token where there is one, since it is
+  // what outlasts the hour, and otherwise the access token on its own. A
+  // refresh token that has been used stays in its table until it expires, so
+  // that a second use can be recognized, and grants nothing.
+  const grants = [
+    ...(await runner
+      .select({
+        clientId: oauthRefreshToken.clientId,
+        scopes: oauthRefreshToken.scopes,
+        issuedAt: oauthRefreshToken.createdAt,
+        expiresAt: oauthRefreshToken.expiresAt,
+      })
+      .from(oauthRefreshToken)
+      .where(and(eq(oauthRefreshToken.userId, actor.userId), isNull(oauthRefreshToken.revoked)))),
+    ...(await runner
+      .select({
+        clientId: oauthAccessToken.clientId,
+        scopes: oauthAccessToken.scopes,
+        issuedAt: oauthAccessToken.createdAt,
+        expiresAt: oauthAccessToken.expiresAt,
+      })
+      .from(oauthAccessToken)
+      .where(and(eq(oauthAccessToken.userId, actor.userId), isNull(oauthAccessToken.refreshId)))),
+    ...waiting.grants,
+  ];
 
   const byClient = new Map<string, ConnectedApp>();
   for (const consent of consents) {
-    if (byClient.has(consent.clientId)) continue;
     byClient.set(consent.clientId, {
       clientId: consent.clientId,
       name: consent.name ?? "Unnamed MCP client",
-      scopes: scopeList(consent.scopes),
+      scopes: [...consent.scopes],
       authorizedAt: iso(consent.authorizedAt),
       lastIssuedAt: null,
       expiresAt: null,
@@ -85,36 +116,31 @@ export async function listConnectedApps(
     });
   }
 
-  for (const token of tokens) {
+  for (const grant of grants) {
     // A token whose client has no consent row still represents real access, so
     // it is listed rather than hidden behind the grant it outlived.
-    const app = byClient.get(token.clientId) ?? {
-      clientId: token.clientId,
+    const app = byClient.get(grant.clientId) ?? {
+      clientId: grant.clientId,
       name: "Unnamed MCP client",
-      scopes: scopeList(token.scopes),
+      scopes: [...grant.scopes],
       authorizedAt: null,
       lastIssuedAt: null,
       expiresAt: null,
       activeTokenCount: 0,
       hasLiveAccess: false,
     };
-    byClient.set(token.clientId, app);
+    byClient.set(grant.clientId, app);
 
-    const live = token.accessTokenExpiresAt > now || token.refreshTokenExpiresAt > now;
-    if (!live) continue;
+    if (grant.expiresAt <= now) continue;
     app.activeTokenCount += 1;
     app.hasLiveAccess = true;
-    if (!app.lastIssuedAt || iso(token.issuedAt)! > app.lastIssuedAt) {
-      app.lastIssuedAt = iso(token.issuedAt);
+    if (!app.lastIssuedAt || iso(grant.issuedAt)! > app.lastIssuedAt) {
+      app.lastIssuedAt = iso(grant.issuedAt);
     }
-    const furthest =
-      token.refreshTokenExpiresAt > token.accessTokenExpiresAt
-        ? token.refreshTokenExpiresAt
-        : token.accessTokenExpiresAt;
-    if (!app.expiresAt || iso(furthest)! > app.expiresAt) {
-      app.expiresAt = iso(furthest);
+    if (!app.expiresAt || iso(grant.expiresAt)! > app.expiresAt) {
+      app.expiresAt = iso(grant.expiresAt);
     }
-    for (const scope of scopeList(token.scopes)) {
+    for (const scope of grant.scopes) {
       if (!app.scopes.includes(scope)) app.scopes.push(scope);
     }
   }
@@ -124,6 +150,52 @@ export async function listConnectedApps(
       (right.authorizedAt ?? "").localeCompare(left.authorizedAt ?? "") ||
       left.name.localeCompare(right.name),
   );
+}
+
+/**
+ * Delete every token a person's agents hold, or one agent's, and say which.
+ *
+ * Counted by grant, as the list counts them: an access token issued beside a
+ * refresh token is the same access, not a second one, and a used refresh token
+ * was no access at all.
+ */
+async function deleteGrants(tx: DbTransaction, userId: string, clientId?: string) {
+  await adoptPersonGrants(tx, userId);
+  await lockLegacyGrants(tx, userId, clientId);
+  const access = await tx
+    .delete(oauthAccessToken)
+    .where(
+      and(
+        eq(oauthAccessToken.userId, userId),
+        clientId ? eq(oauthAccessToken.clientId, clientId) : undefined,
+      ),
+    )
+    .returning({ clientId: oauthAccessToken.clientId, refreshId: oauthAccessToken.refreshId });
+  const refresh = await tx
+    .delete(oauthRefreshToken)
+    .where(
+      and(
+        eq(oauthRefreshToken.userId, userId),
+        clientId ? eq(oauthRefreshToken.clientId, clientId) : undefined,
+      ),
+    )
+    .returning({ clientId: oauthRefreshToken.clientId, revoked: oauthRefreshToken.revoked });
+  const consents = await tx
+    .delete(oauthConsent)
+    .where(
+      and(
+        eq(oauthConsent.userId, userId),
+        clientId ? eq(oauthConsent.clientId, clientId) : undefined,
+      ),
+    )
+    .returning({ clientId: oauthConsent.clientId });
+  await deleteLegacyGrants(tx, userId, clientId);
+  return {
+    clientIds: [...new Set([...access, ...refresh, ...consents].map((row) => row.clientId))],
+    revokedTokenCount:
+      refresh.filter((row) => !row.revoked).length + access.filter((row) => !row.refreshId).length,
+    revokedConsentCount: consents.length,
+  };
 }
 
 export type RevokedConnectedApp = {
@@ -138,8 +210,8 @@ export type RevokedConnectedApp = {
  * Deleting the access-token row is what makes it immediate: an MCP request
  * presents a signed JWT, and the JWT is only honored while it still resolves
  * to a live row, so a token already in an agent's hands stops working on the
- * next call. The refresh token lives on that same row, so it goes with it and
- * cannot mint a replacement.
+ * next call. The refresh token goes in the same transaction, so it cannot mint
+ * a replacement.
  *
  * The consent goes too. Leaving it would let the client walk back in without
  * the person being asked, which is not what revoking means to anyone.
@@ -149,46 +221,32 @@ export async function revokeConnectedApp(
   clientId: string,
   transaction?: DbTransaction,
 ): Promise<RevokedConnectedApp> {
-  return withTransaction(transaction, async (tx) => {
-    const [application] = await tx
-      .select({ name: oauthApplication.name })
-      .from(oauthApplication)
-      .where(eq(oauthApplication.clientId, clientId))
+  return oauthTransaction(async (tx) => {
+    const [client] = await tx
+      .select({ name: oauthClient.name })
+      .from(oauthClient)
+      .where(eq(oauthClient.clientId, clientId))
       .limit(1);
-
-    const revokedTokens = await tx
-      .delete(oauthAccessToken)
-      .where(
-        and(eq(oauthAccessToken.userId, actor.userId), eq(oauthAccessToken.clientId, clientId)),
-      )
-      .returning({ id: oauthAccessToken.id });
-
-    const revokedConsents = await tx
-      .delete(oauthConsent)
-      .where(and(eq(oauthConsent.userId, actor.userId), eq(oauthConsent.clientId, clientId)))
-      .returning({ id: oauthConsent.id });
+    const { clientIds, revokedTokenCount, revokedConsentCount } = await deleteGrants(
+      tx,
+      actor.userId,
+      clientId,
+    );
 
     // Nothing of this person's was attached to that client. Saying so is a
     // different answer from silently succeeding, and it keeps a client id
     // belonging to somebody else from looking like it was ever theirs.
-    if (!revokedTokens.length && !revokedConsents.length) {
-      throw notFound("No access for that application was found");
-    }
+    if (!clientIds.length) throw notFound("No access for that application was found");
 
-    const name = application?.name ?? "Unnamed MCP client";
+    const name = client?.name ?? "Unnamed MCP client";
     await writeAudit(tx, actor, {
       entityType: "connected_app",
       entityId: clientId,
       operation: "revoke",
-      before: {
-        clientId,
-        name,
-        revokedTokenCount: revokedTokens.length,
-        revokedConsentCount: revokedConsents.length,
-      },
+      before: { clientId, name, revokedTokenCount, revokedConsentCount },
     });
-    return { clientId, name, revokedTokenCount: revokedTokens.length };
-  });
+    return { clientId, name, revokedTokenCount };
+  }, transaction);
 }
 
 /**
@@ -204,44 +262,88 @@ export async function revokeConnectedApp(
  * emailed link with no session behind it.
  */
 export async function revokeAllConnectedApps(userId: string, transaction?: DbTransaction) {
-  return withTransaction(transaction, async (tx) => {
-    const revokedTokens = await tx
-      .delete(oauthAccessToken)
-      .where(eq(oauthAccessToken.userId, userId))
-      .returning({ clientId: oauthAccessToken.clientId });
-    const revokedConsents = await tx
-      .delete(oauthConsent)
-      .where(eq(oauthConsent.userId, userId))
-      .returning({ clientId: oauthConsent.clientId });
-    if (!revokedTokens.length && !revokedConsents.length) {
-      return { revokedTokenCount: 0, revokedConsentCount: 0 };
-    }
-    const clientIds = [
-      ...new Set([
-        ...revokedTokens.map((row) => row.clientId),
-        ...revokedConsents.map((row) => row.clientId),
-      ]),
-    ];
-    await writeAudit(
-      tx,
-      { userId, source: "web" },
-      {
-        entityType: "connected_app",
-        entityId: userId,
-        operation: "revoke",
-        before: {
-          reason: "password_changed",
-          clientIds,
-          revokedTokenCount: revokedTokens.length,
-          revokedConsentCount: revokedConsents.length,
+  return oauthTransaction(async (tx) => {
+    const { clientIds, revokedTokenCount, revokedConsentCount } = await deleteGrants(tx, userId);
+    if (clientIds.length) {
+      await writeAudit(
+        tx,
+        { userId, source: "web" },
+        {
+          entityType: "connected_app",
+          entityId: userId,
+          operation: "revoke",
+          before: {
+            reason: "password_changed",
+            clientIds,
+            revokedTokenCount,
+            revokedConsentCount,
+          },
         },
-      },
-    );
-    return {
-      revokedTokenCount: revokedTokens.length,
-      revokedConsentCount: revokedConsents.length,
-    };
+      );
+    }
+    return { revokedTokenCount, revokedConsentCount };
+  }, transaction);
+}
+
+/**
+ * Take a dynamic registration, in both the table this release reads and the
+ * one a 0.2.2 replica beside it does.
+ *
+ * Always a public client, whatever it asked for; `boundedRegistration` in
+ * `api.ts` says why. `scopes` stays null, which is every scope the server
+ * supports: what an agent may do is decided by the person at the consent
+ * screen, not by what the agent wrote about itself.
+ */
+export async function registerOauthClient(input: {
+  name: string;
+  icon?: string;
+  redirectUris: string[];
+}) {
+  const clientId = generateRandomString(32, "a-z", "A-Z");
+  const issuedAt = new Date();
+  await oauthTransaction(async (tx) => {
+    const [client] = await tx
+      .insert(oauthClient)
+      .values({
+        id: generateRandomString(32, "a-z", "A-Z", "0-9"),
+        clientId,
+        disabled: false,
+        name: input.name,
+        icon: input.icon,
+        redirectUris: input.redirectUris,
+        tokenEndpointAuthMethod: "none",
+        // Refreshing whether or not it was asked for, because 0.2.2 never
+        // held a client to the list it registered with.
+        grantTypes: ["authorization_code", "refresh_token"],
+        responseTypes: ["code"],
+        requirePKCE: true,
+        createdAt: issuedAt,
+        updatedAt: issuedAt,
+      })
+      .returning();
+    await insertLegacyClient(tx, client!);
   });
+  return { clientId, issuedAt };
+}
+
+/** Whether a client was registered with a secret, which only 0.1.3 and earlier did. */
+export async function clientHoldsSecret(tx: DbTransaction, clientId: string) {
+  const [client] = await tx
+    .select({ clientSecret: oauthClient.clientSecret })
+    .from(oauthClient)
+    .where(eq(oauthClient.clientId, clientId))
+    .limit(1);
+  return Boolean(client?.clientSecret);
+}
+
+/** The name a client gave itself, for the consent screen. */
+export async function clientName(clientId: string) {
+  const [client] = await oauthDb()
+    .select({ name: oauthClient.name })
+    .from(oauthClient)
+    .where(eq(oauthClient.clientId, clientId))
+    .limit(1);
+  return client?.name ?? null;
 }
 
 /**
@@ -255,89 +357,52 @@ export async function revokeAllConnectedApps(userId: string, transaction?: DbTra
  * Writes only where the column is still empty, so the first time stays the
  * first time.
  */
-export async function markClientAuthorized(clientId: string) {
+export async function markClientAuthorized(tx: DbTransaction, clientId: string) {
   // Read first, because this runs on every token issued and the column is
   // set once: on a Citus cluster the OAuth tables are reference tables, so an
   // UPDATE — even one matching nothing — is a write to every node.
-  const [client] = await getDb()
-    .select({ firstAuthorizedAt: oauthApplication.firstAuthorizedAt })
-    .from(oauthApplication)
-    .where(eq(oauthApplication.clientId, clientId))
+  const [client] = await tx
+    .select({ firstAuthorizedAt: oauthClient.firstAuthorizedAt })
+    .from(oauthClient)
+    .where(eq(oauthClient.clientId, clientId))
     .limit(1);
   if (!client || client.firstAuthorizedAt) return;
-  await getDb()
-    .update(oauthApplication)
-    .set({ firstAuthorizedAt: new Date() })
-    .where(
-      and(eq(oauthApplication.clientId, clientId), isNull(oauthApplication.firstAuthorizedAt)),
-    );
+  const now = new Date();
+  await tx
+    .update(oauthClient)
+    .set({ firstAuthorizedAt: now })
+    .where(and(eq(oauthClient.clientId, clientId), isNull(oauthClient.firstAuthorizedAt)));
+  await markLegacyClientAuthorized(tx, clientId, now);
 }
 
 /**
- * The client an access token was issued to, for the token endpoint, which is
- * handed the token rather than a client id it could trust.
+ * Clear out what one client's grants from one person have left behind.
+ *
+ * A used refresh token is kept so its second use can be recognized, and one is
+ * used every hour an agent is connected, so without this a busy agent would
+ * add a row an hour for as long as it lived. Past its own expiry a token is
+ * refused for being expired and there is nothing left to recognize.
+ *
+ * It looks before it deletes, because this runs on every token issued and on a
+ * cluster a delete is a write to every node whether or not it finds a row.
  */
-export async function clientIdForAccessToken(accessToken: string) {
-  const [row] = await getDb()
-    .select({ clientId: oauthAccessToken.clientId })
-    .from(oauthAccessToken)
-    .where(eq(oauthAccessToken.accessToken, accessToken))
+export async function deleteExpiredTokens(tx: DbTransaction, refreshToken: string) {
+  const [grant] = await tx
+    .select({ clientId: oauthRefreshToken.clientId, userId: oauthRefreshToken.userId })
+    .from(oauthRefreshToken)
+    .where(eq(oauthRefreshToken.token, hashOauthToken(refreshToken)))
     .limit(1);
-  return row?.clientId ?? null;
-}
-
-/**
- * Revoke the refresh token a successful refresh was made with.
- *
- * Better Auth 1.6's refresh grant writes a new row and leaves the presented
- * one valid until its own expiry, so every refresh left one more live refresh
- * token behind, each good for seven days from when it was issued. Rotation is
- * only worth anything if the old token stops working in the same response that
- * hands out the new one, which is what Claude's connector guidance asks of a
- * server rotating a public client's tokens. The old row carries the old access
- * token too, and that goes with it: the client has just been given a
- * replacement.
- *
- * Scoped to the person and the client the replacement was issued to, so a
- * presented value can only ever retire a row of the same grant, and never the
- * replacement itself, should a library ever hand the same token back.
- *
- * Returns whether this rotation stands. The library takes no lock on the
- * refresh grant, so two refreshes presenting one token each mint a
- * replacement; the delete is where they meet, and the one that finds the old
- * row already gone lost. Its replacement is deleted here and false returned,
- * so the caller refuses it as it would a replayed token and one chain
- * survives rather than two.
- */
-export async function retireRefreshToken(presented: string, replacement: string) {
-  if (presented === replacement) return true;
-  const [issued] = await getDb()
-    .select({ clientId: oauthAccessToken.clientId, userId: oauthAccessToken.userId })
-    .from(oauthAccessToken)
-    .where(eq(oauthAccessToken.refreshToken, replacement))
-    .limit(1);
-  if (!issued?.userId) return false;
-  const retired = await getDb()
-    .delete(oauthAccessToken)
-    .where(
-      and(
-        eq(oauthAccessToken.refreshToken, presented),
-        eq(oauthAccessToken.clientId, issued.clientId),
-        eq(oauthAccessToken.userId, issued.userId),
-      ),
-    )
-    .returning({ id: oauthAccessToken.id });
-  if (retired.length) return true;
-  await getDb()
-    .delete(oauthAccessToken)
-    .where(
-      and(
-        eq(oauthAccessToken.refreshToken, replacement),
-        eq(oauthAccessToken.clientId, issued.clientId),
-        eq(oauthAccessToken.userId, issued.userId),
-      ),
+  if (!grant) return;
+  const now = new Date();
+  for (const table of [oauthAccessToken, oauthRefreshToken]) {
+    const expired = and(
+      eq(table.userId, grant.userId),
+      eq(table.clientId, grant.clientId),
+      lt(table.expiresAt, now),
     );
-  return false;
+    const [found] = await tx.select({ id: table.id }).from(table).where(expired).limit(1);
+    if (found) await tx.delete(table).where(expired);
+  }
 }
 
 /**
@@ -357,28 +422,36 @@ const ABANDONED_CLIENT_AGE_MS = 24 * 60 * 60 * 1000;
 
 export async function pruneAbandonedClients(now = new Date()) {
   const cutoff = new Date(now.getTime() - ABANDONED_CLIENT_AGE_MS);
-  const removed = await getDb()
-    .delete(oauthApplication)
-    .where(
-      and(
-        // Only the anonymous ones. A registration tied to an account was made
-        // deliberately and is not this sweep's business.
-        isNull(oauthApplication.userId),
-        lt(oauthApplication.createdAt, cutoff),
-        // Never one that was ever authorized: revoking deletes the consent and
-        // token rows the two checks below look for, so only this can tell a
-        // disconnected client from an abandoned registration.
-        isNull(oauthApplication.firstAuthorizedAt),
-        sql`not exists (
+  return oauthTransaction(async (tx) => {
+    const removed = await tx
+      .delete(oauthClient)
+      .where(
+        and(
+          // Only the anonymous ones. A registration tied to an account was made
+          // deliberately and is not this sweep's business.
+          isNull(oauthClient.userId),
+          lt(oauthClient.createdAt, cutoff),
+          // Never one that was ever authorized: revoking deletes the consent and
+          // token rows the checks below look for, so only this can tell a
+          // disconnected client from an abandoned registration.
+          isNull(oauthClient.firstAuthorizedAt),
+          sql`not exists (
           select 1 from ${oauthConsent}
-          where ${oauthConsent.clientId} = ${oauthApplication.clientId}
+          where ${oauthConsent.clientId} = ${oauthClient.clientId}
         )`,
-        sql`not exists (
+          sql`not exists (
           select 1 from ${oauthAccessToken}
-          where ${oauthAccessToken.clientId} = ${oauthApplication.clientId}
+          where ${oauthAccessToken.clientId} = ${oauthClient.clientId}
         )`,
-      ),
-    )
-    .returning({ clientId: oauthApplication.clientId });
-  return removed.length;
+          sql`not exists (
+          select 1 from ${oauthRefreshToken}
+          where ${oauthRefreshToken.clientId} = ${oauthClient.clientId}
+        )`,
+          unusedOnLegacy(tx),
+        ),
+      )
+      .returning({ clientId: oauthClient.clientId });
+    await pruneAbandonedLegacyClients(tx, cutoff);
+    return removed.length;
+  });
 }

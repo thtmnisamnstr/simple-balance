@@ -1,13 +1,6 @@
 import { existsSync } from "node:fs";
 import { serveStatic } from "@hono/node-server/serve-static";
-import {
-  oAuthDiscoveryMetadata,
-  oAuthProtectedResourceMetadata,
-  withMcpAuth,
-} from "better-auth/plugins";
-import { eq } from "drizzle-orm";
 import { Hono, type Context, type Handler } from "hono";
-import { getCookie } from "hono/cookie";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { Actor } from "../shared/domain.js";
@@ -36,8 +29,7 @@ import {
 } from "./auth-policy.js";
 import { adsEnabled, getConfig, isEmailAllowed, isRegistrationClosed } from "./config.js";
 import { LOCAL_BOOTSTRAP_LOCK } from "./db/advisory-locks.js";
-import { getAuthBootstrapLockPool, getDb } from "./db/client.js";
-import { oauthApplication, verification } from "./db/schema.js";
+import { getAuthBootstrapLockPool } from "./db/client.js";
 import {
   boundRequestBody,
   countableClientAddress,
@@ -85,8 +77,17 @@ import {
   getMcpJwks,
   issueMcpAccessToken,
   resignMcpIdToken,
-  unwrapMcpAccessToken,
+  sessionForMcpToken,
 } from "./mcp-token.js";
+import { OAUTH_SCOPES } from "./oauth-limits.js";
+import {
+  authorizeParameters,
+  authorizeRequest,
+  consentRequest,
+  pagePath,
+  tokenFields,
+  tokenRequest,
+} from "./oauth-requests.js";
 import {
   createAccount,
   deleteAccount,
@@ -162,14 +163,19 @@ import {
 import { csvPreviewInputSchema, csvStageInputSchema } from "../shared/csv.js";
 import { deleteOwnAccount, summarizeOwnData } from "./services/account-deletion.js";
 import {
+  clientName,
   listConnectedApps,
   pruneAbandonedClients,
-  markClientAuthorized,
-  clientIdForAccessToken,
-  retireRefreshToken,
   revokeAllConnectedApps,
   revokeConnectedApp,
 } from "./services/connected-apps.js";
+import {
+  answerConsentRequest,
+  openConsentRequest,
+  readConsentRequest,
+} from "./services/oauth-consent.js";
+import { exchangeTokens } from "./services/oauth-exchange.js";
+import { adoptClient } from "./services/oauth-legacy.js";
 import { CSV_MEDIA_TYPE } from "../shared/csv.js";
 import { CSV_EXPORT_MAX_ROWS, LEDGER_FILE_CONTENT_MAX_BYTES } from "./config-limits.js";
 import { LEDGER_FILE_MEDIA_TYPE, parseLedgerFileQuery } from "../shared/ledger-file.js";
@@ -851,12 +857,8 @@ function boundedRegistration(body: Record<string, unknown>) {
   }
   if (!bounded.client_name) bounded.client_name = "Unnamed MCP client";
   // Registration here is unauthenticated, so a secret would be handed to
-  // whoever asked for one and authenticate nothing. Better Auth's own MCP
-  // register treats a missing token_endpoint_auth_method as `client_secret_basic`
-  // and writes the generated secret to the row in cleartext, which the
-  // `storeClientSecret: "hashed"` setting does not reach: that one is read by
-  // the OIDC provider's register endpoint, and discovery advertises this one.
-  // Every client is public instead. PKCE is already required and plain
+  // whoever asked for one and authenticate nothing. Every client is public
+  // instead, whatever it asked for. PKCE is already required and plain
   // challenges are refused, which is what actually binds a code to its caller.
   bounded.token_endpoint_auth_method = "none";
   return bounded;
@@ -901,81 +903,35 @@ app.post("/api/auth/mcp/register", async (c) => {
   );
 });
 
-/**
- * The two fields of a token request this wrapper acts on, read the way Better
- * Auth reads them: a form body or a JSON one. Anything unreadable is the
- * library's to refuse, so it reads as neither.
- */
-async function tokenRequestGrant(request: Request) {
-  const type = request.headers.get("content-type") ?? "";
-  const fields: Record<string, unknown> = await (
-    type.includes("application/json")
-      ? request.clone().json()
-      : request
-          .clone()
-          .text()
-          .then((text) => Object.fromEntries(new URLSearchParams(text)))
-  )
-    // Not a body this route accepts: the handler answers it.
-    .catch(() => ({}));
-  return {
-    grantType: typeof fields.grant_type === "string" ? fields.grant_type : null,
-    refreshToken: typeof fields.refresh_token === "string" ? fields.refresh_token : null,
-  };
-}
+/** The token endpoint's own refusal, in the shape RFC 6749 section 5.2 gives it. */
+const invalidGrant = (c: Context, description: string) => {
+  c.header("Cache-Control", "no-store");
+  c.header("Pragma", "no-cache");
+  return c.json({ error: "invalid_grant", error_description: description }, 400);
+};
 
 app.post("/api/auth/mcp/token", async (c) => {
-  const grant = await tokenRequestGrant(c.req.raw);
-  const response = await getAuth().handler(authRequest(c));
-  if (!response.ok) return response;
-  const payload = (await response.json()) as Record<string, unknown>;
-  if (typeof payload.access_token === "string") {
-    // A client that has been issued a token has been authorized, and stays out
-    // of the abandoned-registration sweep from now on, revoked or not. Best
-    // effort: the stamp only spares a client from a later sweep, and failing
-    // the request over it would spend an authorization code or a refresh
-    // token the client then could not use again.
-    const opaque = payload.access_token;
-    await clientIdForAccessToken(opaque)
-      .then((clientId) => (clientId ? markClientAuthorized(clientId) : undefined))
-      .catch((error: unknown) =>
-        log.failure("Could not record an OAuth client as authorized", error),
-      );
-    payload.access_token = await issueMcpAccessToken(opaque);
+  const fields = await tokenFields(c.req.raw);
+  const exchange = await exchangeTokens(fields, (holdsSecret) =>
+    getAuth().handler(authRequest(c, tokenRequest(c.req.raw, fields, holdsSecret))),
+  );
+  if (exchange.status === "refused") return exchange.response;
+  const issued = exchange.tokens;
+  const accessToken = await issueMcpAccessToken(issued.access_token);
+  if (!accessToken) {
+    return invalidGrant(c, "That refresh token has already been used. Sign in again.");
   }
-  if (typeof payload.id_token === "string") {
-    payload.id_token = await resignMcpIdToken(payload.id_token);
-  }
-  // Rotation, last, so nothing after it can fail: the refresh token this
-  // request presented stops working in the response that replaces it, rather
-  // than living out its seven days beside the new one. Anything that throws
-  // before here is a 500 the client retries with the old token, still valid.
-  // Better Auth takes no lock on the refresh grant, so two refreshes presenting
-  // one token both mint a replacement; the delete is the serialization point,
-  // and the request that finds the old token already gone lost the race, so
-  // its own replacement is deleted and it is refused the way a replayed token
-  // is. One chain survives, never two.
-  if (
-    grant.grantType === "refresh_token" &&
-    grant.refreshToken &&
-    typeof payload.refresh_token === "string" &&
-    !(await retireRefreshToken(grant.refreshToken, payload.refresh_token))
-  ) {
-    return c.json(
-      {
-        error: "invalid_grant",
-        error_description: "That refresh token has already been used. Sign in again.",
-      },
-      401,
-    );
-  }
-  const headers = new Headers(response.headers);
-  headers.delete("content-length");
-  headers.set("content-type", "application/json");
-  return new Response(JSON.stringify(payload), {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
+  c.header("Cache-Control", "no-store");
+  c.header("Pragma", "no-cache");
+  // Named one by one rather than passed through, because the library's reply
+  // carries fields 0.2.2's did not and may gain more.
+  return c.json({
+    access_token: accessToken,
+    token_type: issued.token_type,
+    expires_in: issued.expires_in,
+    refresh_token: issued.refresh_token,
+    scope: issued.scope,
+    id_token: issued.id_token ? await resignMcpIdToken(issued.id_token) : undefined,
   });
 });
 app.get("/api/auth/mcp/jwks", async (c) => {
@@ -983,90 +939,40 @@ app.get("/api/auth/mcp/jwks", async (c) => {
   c.header("Cache-Control", "public, max-age=300");
   return c.json(await getMcpJwks());
 });
-app.get("/api/auth/mcp/authorize", (c) => {
-  // Better Auth 1.6 only marks an MCP authorization code as consent-gated
-  // when the client itself sends `prompt=consent`. Dynamic clients are
-  // untrusted, so make consent a server policy instead of a client choice.
-  const authorizationUrl = new URL(c.req.raw.url);
-  authorizationUrl.searchParams.set("prompt", "consent");
-  return getAuth().handler(authRequest(c, new Request(authorizationUrl, c.req.raw)));
+/** The signed-in person, as the services take one. */
+const webActor = (identity: { user: { id: string } }): Actor => ({
+  userId: identity.user.id,
+  source: "web",
 });
-// Better Auth publishes this, and it answers to the bare opaque token rather
-// than to the audience-bound JWT the /mcp route insists on. What it returns is
-// the whole stored grant, refresh token included. Since the access token
-// carries the opaque token as a readable claim, leaving this reachable would
-// let anything that ever saw one access token — a proxy, a log — trade it for
-// seven days of access. Nothing here calls it.
-app.on(["GET", "POST"], "/api/auth/mcp/get-session", (c) =>
-  c.json(transportError("NOT_FOUND", "No such endpoint"), 404),
-);
 
-function consentCodeFromCookie(c: Context) {
-  const cookie = getCookie(c, "oidc_consent_prompt");
-  // The cookie is signed as `value.signature`; only the value names the record.
-  if (!cookie) return null;
-  const value = cookie.split(".", 1)[0]!;
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    // A broken percent escape threw out of here and became a 500 with a stack
-    // trace, for a cookie the caller controls. The raw value is the right
-    // fallback rather than null: a code that was never encoded still names its
-    // record, and one that names nothing fails the lookup a few lines later,
-    // which is where a bad code is supposed to be turned away.
-    return value;
+app.get("/api/auth/mcp/authorize", async (c) => {
+  const parameters = authorizeParameters(new URL(c.req.raw.url));
+  const clientId = parameters.get("client_id");
+  if (clientId) await adoptClient(clientId);
+  const response = await getAuth().handler(authRequest(c, authorizeRequest(c.req.raw, parameters)));
+  const location = response.headers.get("location");
+  const page = pagePath(location, getConfig().baseUrl);
+  // Two of the library's redirects are to pages of ours, and it writes the
+  // whole request into both with a signature and a clock. The sign-in page
+  // sends its parameters back here once somebody has signed in, so it gets the
+  // ones that mean something and can take as long as it likes.
+  if (page === "/sign-in") {
+    parameters.set("prompt", "consent");
+    return c.redirect(`/sign-in?${parameters}`);
   }
-}
-
-/**
- * The consent code this request is answering, from the body or the cookie
- * Better Auth falls back to, in that order, exactly as the handler does.
- */
-async function pendingConsentCode(c: Context) {
-  const body = await c.req.raw
-    .clone()
-    .json()
-    // Not JSON is the client's input, not a failure: there is no code in it.
-    .catch(() => null);
-  const fromBody =
-    body && typeof body === "object"
-      ? (body as { consent_code?: unknown }).consent_code
-      : undefined;
-  if (typeof fromBody === "string" && fromBody) return fromBody;
-  return consentCodeFromCookie(c);
-}
-
-/** The authorize request a consent code stands for, as Better Auth stored it. */
-async function pendingConsent(consentCode: string) {
-  const [pending] = await getDb()
-    .select({ value: verification.value, expiresAt: verification.expiresAt })
-    .from(verification)
-    .where(eq(verification.identifier, consentCode))
-    .limit(1);
-  if (!pending) return null;
-  let parsed: {
-    userId?: unknown;
-    clientId?: unknown;
-    scope?: unknown;
-    requireConsent?: unknown;
-    redirectURI?: unknown;
-  };
-  try {
-    parsed = JSON.parse(pending.value);
-  } catch {
-    return null;
-  }
-  return {
-    userId: typeof parsed.userId === "string" ? parsed.userId : null,
-    clientId: typeof parsed.clientId === "string" ? parsed.clientId : null,
-    scopes: Array.isArray(parsed.scope)
-      ? parsed.scope.filter((scope): scope is string => typeof scope === "string")
-      : [],
-    requireConsent: parsed.requireConsent === true,
-    redirectURI: typeof parsed.redirectURI === "string" ? parsed.redirectURI : null,
-    expiresAt: pending.expiresAt,
-  };
-}
+  if (page !== "/oauth/consent") return response;
+  const identity = await getWebIdentity(c.req.raw.headers);
+  if (!identity) return c.redirect(`/sign-in?${parameters}`);
+  const scope = parameters.get("scope")!;
+  const consentCode = await openConsentRequest(webActor(identity), {
+    clientId: clientId!,
+    scopes: scope.split(/\s+/).filter(Boolean),
+    redirectURI: parameters.get("redirect_uri")!,
+    signedQuery: new URL(location!, getConfig().baseUrl).search.slice(1),
+  });
+  const consent = new URLSearchParams({ consent_code: consentCode, client_id: clientId!, scope });
+  return c.redirect(`/oauth/consent?${consent}`);
+});
 
 /**
  * Where an approval sends the code, as a person can recognize it.
@@ -1099,6 +1005,23 @@ export function redirectDestination(redirectURI: string | null) {
   };
 }
 
+const consentNotPending = (c: Context) =>
+  c.json(
+    transportError(
+      "CONSENT_NOT_PENDING",
+      "That authorization request has expired or was already answered.",
+    ),
+    404,
+  );
+const consentNotYours = (c: Context) =>
+  c.json(
+    transportError(
+      "CONSENT_NOT_YOURS",
+      "That authorization request was started by a different account.",
+    ),
+    403,
+  );
+
 /**
  * What the consent screen is being asked to approve.
  *
@@ -1113,38 +1036,15 @@ app.get("/api/auth/oauth2/consent-request", async (c) => {
   if (!identity) {
     return c.json(transportError("UNAUTHORIZED", "Sign in is required"), 401);
   }
-  const consentCode = c.req.query("consent_code") || consentCodeFromCookie(c);
-  const pending = consentCode ? await pendingConsent(consentCode) : null;
-  if (!pending || !pending.requireConsent || pending.expiresAt < new Date()) {
-    return c.json(
-      transportError(
-        "CONSENT_NOT_PENDING",
-        "That authorization request has expired or was already answered.",
-      ),
-      404,
-    );
-  }
-  if (pending.userId && pending.userId !== identity.user.id) {
-    return c.json(
-      transportError(
-        "CONSENT_NOT_YOURS",
-        "That authorization request was started by a different account.",
-      ),
-      403,
-    );
-  }
-  const [application] = pending.clientId
-    ? await getDb()
-        .select({ name: oauthApplication.name })
-        .from(oauthApplication)
-        .where(eq(oauthApplication.clientId, pending.clientId))
-        .limit(1)
-    : [];
+  const found = await readConsentRequest(webActor(identity), c.req.query("consent_code") ?? "");
+  if (found.status === "not_pending") return consentNotPending(c);
+  if (found.status === "not_yours") return consentNotYours(c);
+  const { clientId, scopes, redirectURI } = found.request;
   return c.json({
-    clientId: pending.clientId,
-    clientName: application?.name ?? "An unnamed MCP client",
-    scopes: pending.scopes,
-    ...redirectDestination(pending.redirectURI),
+    clientId,
+    clientName: (await clientName(clientId)) ?? "An unnamed MCP client",
+    scopes,
+    ...redirectDestination(redirectURI),
     // Which ledger is being granted. A browser still signed in to one account
     // approves for that account, which is easy to miss when the client was
     // started for another — a reviewer's, say.
@@ -1152,77 +1052,70 @@ app.get("/api/auth/oauth2/consent-request", async (c) => {
   });
 });
 
-// Approving an authorization has to be done by the person it belongs to.
-//
-// Better Auth requires a session on this route but never compares it to the
-// pending record it is approving: the user and client come from the stored
-// authorize request, and the signed-in account is not consulted. Since consent
-// is forced on for every client here, this screen is the only gate, and without
-// this check one account could answer for a request made by another. PKCE keeps
-// the resulting code from being redeemed by anybody but the client that started
-// the flow, so the harm was consent nobody gave and a stalled authorization for
-// the person who did start it, rather than a usable token.
+// Answering an authorization, which has to be done by the person it belongs to.
+// Consent is forced on for every client here, so this screen is the only gate,
+// and `answerConsentRequest` is what holds it.
 app.post("/api/auth/oauth2/consent", async (c) => {
   const identity = await getWebIdentity(c.req.raw.headers);
   if (!identity) {
     return c.json(transportError("UNAUTHORIZED", "Sign in is required"), 401);
   }
-  const consentCode = await pendingConsentCode(c);
-  // Read before the handler runs, because answering consumes the record.
-  const pending = consentCode ? await pendingConsent(consentCode) : null;
-  if (pending?.userId && pending.userId !== identity.user.id) {
-    return c.json(
-      transportError(
-        "CONSENT_NOT_YOURS",
-        "That authorization request was started by a different account.",
-      ),
-      403,
-    );
-  }
-  const accepted = await c.req.raw
+  const body: { accept?: unknown; consent_code?: unknown } | null = await c.req.raw
     .clone()
     .json()
-    .then((body: unknown) => (body as { accept?: unknown } | null)?.accept === true)
-    // Not JSON: the handler refuses it, and nothing was approved.
-    .catch(() => false);
-  const response = await getAuth().handler(authRequest(c));
-  // Approved, so this client has been authorized by somebody and is never an
-  // abandoned registration again, whatever is revoked later. A denial is not
-  // consent and marks nothing. Best effort, as at the token endpoint: failing
-  // here would turn a consent already given into an error page.
-  if (response.ok && accepted && pending?.clientId) {
-    await markClientAuthorized(pending.clientId).catch((error: unknown) =>
-      log.failure("Could not record an OAuth client as authorized", error),
-    );
-  }
-  return response;
+    // Not JSON is the client's input, not a failure: there is no code in it.
+    .catch(() => null);
+  const code = typeof body?.consent_code === "string" ? body.consent_code : "";
+  const accepted = body?.accept === true;
+  const answered = await answerConsentRequest(webActor(identity), code, accepted, (signedQuery) =>
+    getAuth().handler(authRequest(c, consentRequest(c.req.raw, accepted, signedQuery))),
+  );
+  if (answered.status === "not_pending") return consentNotPending(c);
+  if (answered.status === "not_yours") return consentNotYours(c);
+  const { response } = answered;
+  if (!response.ok) return response;
+  const { url } = (await response.json()) as { url: string };
+  return c.json({ redirectURI: url });
 });
 
-// Better Auth publishes a protected-resource document of its own under the auth
-// base path, built from `oidcConfig.metadata.scopes_supported`, and that is the
-// one a client reads first: `withMcpAuth`'s 401 challenge names
-// `<baseUrl>/api/auth/.well-known/oauth-protected-resource` as its
-// `resource_metadata`. Narrowing only the RFC 9728 paths below would have left
-// the advertisement everybody follows at seven scopes and corrected the one
-// nobody reads. Registered above the catch-all because Hono runs matching
+// Both discovery documents under the auth base path as well as at the root,
+// because that is where the 401 from `/mcp` has always sent a client, and where
+// 0.2.2 answered. Registered above the catch-all because Hono runs matching
 // handlers in registration order and the catch-all answers; and through an
-// arrow, because `protectedResourceMetadata` is declared further down and a
-// bare reference here would be read before its initializer has run.
+// arrow, because the two are declared further down and a bare reference here
+// would be read before its initializer has run.
 app.get("/api/auth/.well-known/oauth-protected-resource", (c) => protectedResourceMetadata(c));
-// The authorization-server document's own copy, for the same reason: Better
-// Auth answers it under the auth base path with its defaults — three token
-// endpoint methods where registration makes every client public, no ledger
-// scopes, and a userinfo endpoint nothing registers. Discovery should say one
-// thing wherever a client asks, and the root document is the one that is true.
 app.get("/api/auth/.well-known/oauth-authorization-server", (c) => authorizationServerMetadata(c));
+
+/**
+ * Everything else the OAuth library publishes, answered as though it did not.
+ *
+ * It registers some thirty routes: a second registration endpoint, client and
+ * consent management, introspection, a token for any signed-in session, key and
+ * discovery documents of its own. Nothing here calls one from outside, and each
+ * would be a way to an agent's access that does not pass through the checks
+ * above. They are refused by prefix rather than by name, so one a later version
+ * adds is refused too, and `tests/oauth-surface.test.ts` asks the library for
+ * its list and tries every one.
+ */
+const noSuchEndpoint: Handler = (c) => c.json(transportError("NOT_FOUND", "No such endpoint"), 404);
+for (const path of [
+  "/api/auth/mcp/*",
+  "/api/auth/oauth2/*",
+  "/api/auth/admin/*",
+  "/api/auth/.well-known/*",
+  "/api/auth/jwks",
+  "/api/auth/token",
+]) {
+  app.all(path, noSuchEndpoint);
+}
 app.on(["GET", "POST"], "/api/auth/*", (c) => getAuth().handler(authRequest(c)));
 /**
  * What each discovery document says this deployment supports.
  *
  * They answer two different questions and so give two different answers. RFC
  * 8414's `scopes_supported` is what the authorization server accepts, and
- * Better Auth's accept-list at `/authorize` really is the union of its four
- * defaults with our three, so naming all seven there is true.
+ * `/authorize` accepts all seven, so naming all seven there is true.
  *
  * RFC 9728's is the one a client builds its scope request from — the MCP SDK
  * joins `scopes_supported` verbatim and prefers it to the client's own
@@ -1244,36 +1137,38 @@ app.on(["GET", "POST"], "/api/auth/*", (c) => getAuth().handler(authRequest(c)))
  * *does* ask for less has a way back up. Narrowing the first ask belongs in a
  * release that can carry the change, with the step-up already in the field.
  */
-const authorizationServerScopes = [
-  "openid",
-  "profile",
-  "email",
-  "offline_access",
-  "ledger:read",
-  "ledger:stage",
-  "ledger:write",
-];
-const resourceScopes = authorizationServerScopes;
+const resourceScopes = OAUTH_SCOPES;
 const discoveryHeaders = (c: Context) => {
   // Discovery is read by clients that are not browsers and have no origin to
-  // speak of, which is why the library marks it public. Re-wrapping the body
-  // below would otherwise drop that.
+  // speak of.
   c.header("Access-Control-Allow-Origin", "*");
   c.header("Cache-Control", "public, max-age=300");
 };
 
-const authorizationServerMetadata = async (c: Context) => {
+/**
+ * Written out rather than taken from the library, whose own document names its
+ * own endpoints, a userinfo and an introspection route among them that nobody
+ * here can reach. A document that names a dead endpoint is believed.
+ */
+const authorizationServerMetadata = (c: Context) => {
   discoveryHeaders(c);
-  const response = await oAuthDiscoveryMetadata(getAuth())(c.req.raw);
-  const metadata = (await response.json()) as Record<string, unknown>;
-  // Better Auth's document advertises a userinfo endpoint its MCP plugin
-  // never registers, so the URL answered 404 to any client that believed the
-  // discovery. The field is optional in OpenID discovery; a document that
-  // omits it is honest, and one that names a dead endpoint is not.
-  delete metadata.userinfo_endpoint;
+  const { baseUrl } = getConfig();
   return c.json({
-    ...metadata,
-    scopes_supported: authorizationServerScopes,
+    issuer: baseUrl,
+    authorization_endpoint: `${baseUrl}/api/auth/mcp/authorize`,
+    token_endpoint: `${baseUrl}/api/auth/mcp/token`,
+    jwks_uri: `${baseUrl}/api/auth/mcp/jwks`,
+    registration_endpoint: `${baseUrl}/api/auth/mcp/register`,
+    scopes_supported: OAUTH_SCOPES,
+    response_types_supported: ["code"],
+    response_modes_supported: ["query"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    // An authorization's answer names its issuer, so a client that talks to
+    // several servers can tell which one is replying (RFC 9207).
+    authorization_response_iss_parameter_supported: true,
+    acr_values_supported: ["0"],
+    subject_types_supported: ["public"],
+    id_token_signing_alg_values_supported: ["RS256"],
     // What registration actually does. `boundedRegistration` makes every
     // client public, whatever method it asked for, so advertising the two
     // secret-based methods invited a client to register as confidential and
@@ -1281,14 +1176,33 @@ const authorizationServerMetadata = async (c: Context) => {
     // override is accepted is unconfirmed; saying "none" alone removes the
     // question, and a client that looks for "none" still finds it.
     token_endpoint_auth_methods_supported: ["none"],
+    code_challenge_methods_supported: ["S256"],
+    claims_supported: [
+      "sub",
+      "iss",
+      "aud",
+      "exp",
+      "nbf",
+      "iat",
+      "jti",
+      "email",
+      "email_verified",
+      "name",
+    ],
   });
 };
 
-const protectedResourceMetadata = async (c: Context) => {
+const protectedResourceMetadata = (c: Context) => {
   discoveryHeaders(c);
-  const response = await oAuthProtectedResourceMetadata(getAuth())(c.req.raw);
-  const metadata = (await response.json()) as Record<string, unknown>;
-  return c.json({ ...metadata, scopes_supported: resourceScopes });
+  const { baseUrl } = getConfig();
+  return c.json({
+    resource: `${baseUrl}/mcp`,
+    authorization_servers: [baseUrl],
+    jwks_uri: `${baseUrl}/api/auth/mcp/jwks`,
+    scopes_supported: resourceScopes,
+    bearer_methods_supported: ["header"],
+    resource_signing_alg_values_supported: ["RS256"],
+  });
 };
 
 app.get("/.well-known/oauth-authorization-server", authorizationServerMetadata);
@@ -1305,9 +1219,7 @@ app.get("/.well-known/oauth-protected-resource/mcp/", protectedResourceMetadata)
 app.get("/.well-known/oauth-authorization-server/mcp/", authorizationServerMetadata);
 
 // This deployment issues id tokens, so a client that discovers the OpenID way
-// rather than the OAuth way is asking a fair question and gets the same
-// answer — minus the userinfo endpoint the handler strips, which Better Auth
-// advertises without registering.
+// rather than the OAuth way is asking a fair question and gets the same answer.
 app.get("/.well-known/openid-configuration", authorizationServerMetadata);
 app.get("/.well-known/openid-configuration/mcp", authorizationServerMetadata);
 app.get("/.well-known/openid-configuration/mcp/", authorizationServerMetadata);
@@ -1356,105 +1268,57 @@ const authenticatedMcpBodyLimit = boundRequestBody({
 app.all("/mcp/", (c) => mcpTransport(c));
 app.all("/mcp", (c) => mcpTransport(c));
 
-async function mcpTransport(c: Context<{ Variables: Variables }>) {
-  const protectedMcp = withMcpAuth(getAuth(), async (request, session) => {
-    const identity = await actorFromMcpSession(session);
-    if (!identity) {
-      await rejectRequestBody(c);
-      // JSON-RPC like every other refusal this endpoint sends: the 401 and
-      // the insufficient-scope error are structured, and a bare text/plain
-      // "Forbidden" was the one answer an MCP client could not parse.
-      return new Response(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: null,
-          error: {
-            code: -32000,
-            message: "This token's account cannot reach the ledger. Connect again.",
-          },
-        }),
-        {
-          status: 403,
-          headers: { "Content-Type": "application/json", Connection: "close" },
-        },
-      );
-    }
-
-    c.req.raw = request;
-    let handled: Response | undefined;
-    const limited = await authenticatedMcpBodyLimit(c, async () => {
-      handled = await handleMcpRequest(c.req.raw, identity.actor, identity.scopes);
-    });
-    return limited ?? handled ?? new Response(null, { status: 500 });
-  });
-  // Every credential reaching the handler below is one this rewrote, so the
-  // audience-bound JWT is the only thing that gets in.
-  //
-  // Testing for a "Bearer " prefix and otherwise passing the header through
-  // left a way round it: the library reads the token by stripping that exact
-  // prefix, so a header carrying the bare opaque token and no scheme at all
-  // arrived unchanged and was accepted. That is precisely the token the JWT
-  // wrapper exists to stop being used directly. Anything that is not a JWT
-  // this deployment signed for this resource is now replaced with a value that
-  // cannot match, whatever shape it arrived in.
-  const authorization = c.req.raw.headers.get("authorization");
-  let authenticatedRequest = c.req.raw;
-  if (authorization !== null) {
-    const scheme = /^bearer +/i.exec(authorization);
-    const presented = scheme ? authorization.slice(scheme[0].length) : null;
-    const opaqueToken = presented ? await unwrapMcpAccessToken(presented) : null;
-    const headers = new Headers(c.req.raw.headers);
-    headers.set("authorization", `Bearer ${opaqueToken ?? "invalid-audience-bound-jwt"}`);
-    authenticatedRequest = new Request(c.req.raw, { headers });
-  }
-  const response = await protectedMcp(authenticatedRequest);
-  if (response.status !== 401) return response;
-
+/** The refusals this endpoint makes itself are JSON-RPC, which is all an MCP client can parse. */
+async function refuseMcp(c: Context, status: 401 | 403, error: Record<string, unknown>) {
   await rejectRequestBody(c);
-  const headers = new Headers(response.headers);
-  headers.set("Connection", "close");
-  // The library's challenge names only `resource_metadata`. A client that
-  // takes its scopes from the challenge, or sends none, then gets Better
-  // Auth's default grant, `openid profile email ledger:read`: the read tools
-  // and no refresh token, because refresh tokens need `offline_access`.
-  // Docker's gateway reads nothing else, and the MCP authorization spec says
-  // a server SHOULD name `scope` here. The value is the same seven both
-  // discovery documents advertise, for the reason given above them: a
-  // narrower first ask would leave anybody whose client follows the challenge
-  // reconnecting read-only after an upgrade.
-  const challenge = mcpChallenge(headers.get("www-authenticate"));
-  headers.set("WWW-Authenticate", challenge);
-  headers.delete("content-length");
-  const body = await response
-    .json()
-    .then((parsed: unknown) => {
-      // The body repeats the challenge for clients that cannot read headers.
-      const error = (parsed as { error?: Record<string, unknown> } | null)?.error;
-      if (error && typeof error === "object") error["www-authenticate"] = challenge;
-      return JSON.stringify(parsed);
-    })
-    // Not JSON from the library, which it always sends: the challenge header
-    // above is the answer that matters, so the reply goes out without a body.
-    .catch(() => null);
-  return new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, ...error }, id: null }),
+    { status, headers: { "Content-Type": "application/json", Connection: "close" } },
+  );
+}
+
+async function mcpTransport(c: Context<{ Variables: Variables }>) {
+  // Only an audience-bound JWT this deployment signed names a grant, so the
+  // opaque token inside one, or a header with no scheme at all, is no way in.
+  const presented = /^bearer +(.+)$/i.exec(c.req.raw.headers.get("authorization") ?? "")?.[1];
+  const session = presented ? await sessionForMcpToken(presented) : null;
+  if (!session) return unauthorizedMcp(c);
+  const identity = await actorFromMcpSession(session);
+  if (!identity) {
+    return refuseMcp(c, 403, {
+      message: "This token's account cannot reach the ledger. Connect again.",
+    });
+  }
+  let handled: Response | undefined;
+  const limited = await authenticatedMcpBodyLimit(c, async () => {
+    handled = await handleMcpRequest(c.req.raw, identity.actor, identity.scopes);
   });
+  return limited ?? handled ?? new Response(null, { status: 500 });
 }
 
 /**
- * The 401 challenge `/mcp` answers with, `resource_metadata` and `scope`.
+ * The 401 `/mcp` answers with, naming where to authorize and what to ask for.
  *
- * Better Auth's `resource_metadata` is kept where it set one, since it is the
- * document the tests and every client already follow there; it is rebuilt
- * from the base URL only where the library sent a bare `Bearer`.
+ * `scope` is there because a client that takes its scopes from the challenge,
+ * or sends none, otherwise gets the default grant: the read tools and no
+ * refresh token, because refresh tokens need `offline_access`. Docker's gateway
+ * reads nothing else, and the MCP authorization spec says a server SHOULD name
+ * it here. The value is the same seven both discovery documents advertise, for
+ * the reason given above them: a narrower first ask would leave anybody whose
+ * client follows the challenge reconnecting read-only after an upgrade.
+ *
+ * The body repeats the challenge for clients that cannot read headers.
  */
-function mcpChallenge(libraryChallenge: string | null) {
-  const metadata =
-    /resource_metadata="([^"]*)"/.exec(libraryChallenge ?? "")?.[1] ??
-    `${getConfig().baseUrl}/api/auth/.well-known/oauth-protected-resource`;
-  return `Bearer resource_metadata="${metadata}", scope="${resourceScopes.join(" ")}"`;
+async function unauthorizedMcp(c: Context) {
+  const metadata = `${getConfig().baseUrl}/api/auth/.well-known/oauth-protected-resource`;
+  const challenge = `Bearer resource_metadata="${metadata}", scope="${resourceScopes.join(" ")}"`;
+  const response = await refuseMcp(c, 401, {
+    message: "Unauthorized: Authentication required",
+    "www-authenticate": challenge,
+  });
+  response.headers.set("WWW-Authenticate", challenge);
+  response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
+  return response;
 }
 
 /**
@@ -1847,7 +1711,7 @@ app.use("/api/v1/*", async (c, next) => {
   }
   c.set("authUser", identity.user);
   c.set("sessionCreatedAt", new Date(identity.session.createdAt));
-  c.set("actor", { userId: identity.user.id, source: "web" });
+  c.set("actor", webActor(identity));
   await next();
 });
 app.use(

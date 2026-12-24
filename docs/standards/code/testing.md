@@ -5,9 +5,9 @@ keeping.
 
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
-| Unit (node) | 234 | `npm test` | nothing |
+| Unit (node) | 236 | `npm test` | nothing |
 | Unit (jsdom) | 66 | `npm test` | nothing |
-| Integration | 98 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Integration | 100 | `npm test` **or** `npm run test:integration` | PostgreSQL |
 | Browser | 12 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 302 pass, 96 skip | **3,823 pass, 1,055 skip** |
-| `npm test`, database set | 398 pass | **4,878 pass** |
-| `npm run test:integration` | 98 pass | 1,058 pass |
+| `npm test`, no database | 304 pass, 98 skip | **3,837 pass, 1,076 skip** |
+| `npm test`, database set | 402 pass | **4,913 pass** |
+| `npm run test:integration` | 100 pass | 1,079 pass |
 
-The integration tier reports 1,058 tests on its own and 1,055 skips inside a
+The integration tier reports 1,079 tests on its own and 1,076 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 3,823 rather than among the skips, which is why the two rows add up
-to 4,878 both times.
+among the 3,837 rather than among the skips, which is why the two rows add up
+to 4,913 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -448,7 +448,7 @@ There is no general check of the population half either, and the reason is worth
 stating rather than leaving as an absence. Every sweep that discovers one does
 assert it today, in one of two shapes: a floor with a named member where the
 tree is expected to grow, and an exact list where it is not —
-`tests/transport-database-access.test.ts:127` names the two transports outright,
+`tests/transport-database-access.test.ts:115` names the two transports outright,
 and `tests/forecast-boundary.test.ts:48` names everything allowed to import the
 forecast. A grep that knew only the first shape would call both of those silent,
 and a rule that fires on a correct test is a rule people turn off. Which shape a
@@ -577,18 +577,20 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 66 of the 98 files
+creates, migrates and registers the drop in one call, and 66 of the 100 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
 helper exists to end, and its docstring says so. `dropScratchDatabase` covers
 the 13 hand-rolled files that only need the guarded teardown.
 
-Sixty-four, thirteen and nineteen, which is the whole ninety-six. The last
-nineteen take neither helper and hand-roll all of it — their own admin client,
-their own `create database`, their own `runMigrations`, their own drop. They are
-not doing anything else; they are the group the helper was written for and the
-group nothing has converted yet. Counting them is the point of writing the three
+Sixty-six, thirteen and twenty-one, which is the whole hundred. The last
+twenty-one take neither helper by name. Two of them get a database from
+`agentDeployment()` (`tests/integration/support/agent-sign-in.ts`), which takes
+the helper for them. The other nineteen hand-roll all of it — their own admin
+client, their own `create database`, their own `runMigrations`, their own drop.
+They are not doing anything else; they are the group the helper was written for
+and the group nothing has converted yet. Counting them is the point of writing the three
 numbers down.
 
 ### 5.3 Stubbed globals are unstubbed

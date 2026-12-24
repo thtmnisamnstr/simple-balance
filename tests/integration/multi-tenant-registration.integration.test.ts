@@ -351,18 +351,16 @@ integration("an auth route that fails, reported through the log", () => {
 
   /**
    * An address the list turns away: `mayCreateAuthUser` refuses in the user
-   * hook, the library's `createOAuthUser` reads `.id` off nothing, and its
-   * catch logs the TypeError by handing over the error as the line. Treated as
-   * a string that threw inside the catch, and the refused person got an empty
-   * 500 instead of the 401 the sign-in screen turns into its Google alert.
+   * hook, and the sign-in screen turns the 401 into its Google alert. On 1.6
+   * the library tripped over the refusal and logged a TypeError for it.
    */
   it("answers a Google sign-up the list turns away with a 401", async () => {
     const google = context.socialProviders.find((provider) => provider.id === "google")!;
-    vi.spyOn(google, "verifyIdToken").mockResolvedValue(true);
+    google.options = { ...google.options, verifyIdToken: async () => true };
     vi.spyOn(google, "getUserInfo").mockResolvedValue({
-      user: { id: "google-outsider", email: "outsider@elsewhere.test", emailVerified: true },
-      data: {},
-    } as Awaited<ReturnType<typeof google.getUserInfo>>);
+      user: { name: "Outsider", email: "outsider@elsewhere.test", emailVerified: true },
+      data: { sub: "google-outsider" },
+    });
 
     let response: Response | undefined;
     const lines = await consoleDuring(async () => {
@@ -380,8 +378,7 @@ integration("an auth route that fails, reported through the log", () => {
     expect(response!.status).toBe(401);
     expect(await response!.json()).toMatchObject({ code: "OAUTH_LINK_ERROR" });
     expect(await getDb().select().from(user)).toHaveLength(0);
-    expect(lines.join("\n")).not.toMatch(/outsider@elsewhere\.test/i);
-    expect(lines).toContainEqual(expect.stringContaining("[Better Auth] Error [TypeError]"));
+    expect(lines.join("\n")).not.toMatch(/outsider@elsewhere\.test|TypeError/i);
   });
 
   /**

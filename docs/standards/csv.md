@@ -15,7 +15,7 @@ importer all have opinions about.
 
 Everything is grounded in three places: `src/shared/csv.ts`, which both the
 browser preview and the server use, `src/server/services/import-export.ts`,
-which reads and writes files, and `src/server/api.ts:2343-2375`, which is the
+which reads and writes files, and `src/server/api.ts:2207-2239`, which is the
 transport: preview, stage, the batch list and export. That range named the
 progress-frame helpers and the commit route for a release, two screens above
 the routes this file is about. It is the failure
@@ -837,7 +837,7 @@ Blank lines are skipped before anything is counted, so an interior blank leaves
 the number one low; a trailing blank, which is the common case, comes after
 everything it could shift. Nothing else numbers a row at all: the queue shows no
 position (`src/client/pages/StagingPage.tsx:1101-1156`) and a staged row stores no
-source row number (`src/server/db/schema.ts:822-948`), so a queue entry is
+source row number (`src/server/db/schema.ts:998-1124`), so a queue entry is
 traceable to a line only through its `raw_data`.
 
 *Checked by:* `tests/domain.test.ts` ("reports the file's own line for a row with
@@ -939,7 +939,7 @@ the same number.
   somebody maps its columns (`src/server/services/import-export.ts:80-94`).
 - **The request envelope.** A CSV route and `/mcp` are sized at six times
   `CSV_MAX_BYTES` plus 64 KiB, the six being the worst case for JSON string
-  escaping (`src/server/http-security.ts:388-389`, `:1109`).
+  escaping (`src/server/http-security.ts:388-389`, `:1110`).
 - **Rows.** Counted after blank lines are skipped, so a trailing newline is not
   a row.
 

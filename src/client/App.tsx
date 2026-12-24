@@ -1269,6 +1269,8 @@ function ResetPassword() {
 const authErrorSentences: Record<string, string> = {
   invalid_client:
     "That authorization link names an app this server does not know. Go back to the app you were connecting and start again from there.",
+  invalid_redirect:
+    "That authorization link would send you to an address the app never registered. Go back to the app you were connecting and start again from there.",
   invalid_request:
     "The app asking for access sent a request this server cannot accept. Go back to it and start again.",
   invalid_scope:

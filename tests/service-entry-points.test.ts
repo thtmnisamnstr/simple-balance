@@ -34,16 +34,20 @@ const NO_ACTOR_TO_TAKE = new Map([
   ],
   ["pruneAbandonedClients", "A scheduled sweep of OAuth clients nobody completed"],
   [
-    "markClientAuthorized",
-    "Reached from the OAuth consent and token endpoints, where what is being stamped is a client registration rather than anybody's ledger",
+    "registerOauthClient",
+    "Dynamic registration, which an agent does before anybody has signed in, so there is no person yet",
   ],
   [
-    "clientIdForAccessToken",
-    "The token endpoint has a token in hand and no session: the token is what names the client",
+    "clientName",
+    "A registration's own name, which belongs to nobody: the consent screen shows it to whoever is asked",
   ],
   [
-    "retireRefreshToken",
-    "The token endpoint authenticates a client, not a person; the grant's owner is read off the replacement row and named in the delete",
+    "adoptClient",
+    "A registration is anonymous, and this runs before the client naming itself has been authenticated",
+  ],
+  [
+    "exchangeTokens",
+    "The token endpoint authenticates a client, not a person; the owner is read off the issued row and named in every write",
   ],
   ["pruneIdempotencyRecords", "The retention sweep, on the scheduler's tick"],
   ["runDueNotifications", "The reminder sweep, on the scheduler's tick"],
@@ -165,8 +169,9 @@ function sweepServices() {
       // `balanceStatement` builds a `sql` fragment and takes a `userId`, and a
       // query builder is not an entry point. Both `getDb()` and
       // `withTransaction`, because the second is how a function that may be
-      // handed a transaction opens its own.
-      if (!/\bgetDb\(\)|\bwithTransaction\(/.test(body)) continue;
+      // handed a transaction opens its own, and the pair the OAuth tables are
+      // reached by in their place.
+      if (!/\b(?:getDb|oauthDb)\(\)|\b(?:withTransaction|oauthTransaction)\(/.test(body)) continue;
       checked += 1;
       reached.add(match[1]!);
       if (!NO_ACTOR_TO_TAKE.has(match[1]!)) {

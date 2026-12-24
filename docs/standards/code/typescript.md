@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1827`, `src/server/http-security.ts:530` and `:1002`),
+(`src/server/api.ts:1691`, `src/server/http-security.ts:530` and `:1003`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -239,7 +239,7 @@ export type CategoryKind = (typeof categoryKinds)[number];
 (`src/shared/domain.ts:120-121`.)
 
 The array is the single source: Zod validates from it, the database enum is
-generated from it (`src/server/db/schema.ts:208`),
+generated from it (`src/server/db/schema.ts:384`),
 and the UI iterates it (`src/client/pages/CategoriesPage.tsx:138`).
 Adding a member is one edit, and every one of those follows.
 
@@ -318,8 +318,8 @@ rather than by meaning. It is empty.
 
 ### 2.4 `satisfies` where a value must stay inside a type without losing its own
 
-**House.** Three uses, and all three earn the keyword by the same test. The
-clearest one:
+**House.** Every use earns the keyword by the same test: something reads the
+narrower type. The clearest one:
 
 ```ts
 export const budgetPeriodUnits = [
@@ -337,27 +337,20 @@ a bucket the report engine can group by. Annotating the constant
 `readonly ReportBucket[]` instead would have done the check and thrown the
 literals away, and the budget code needs them.
 
-Calling that the only use in `src`, as this section did, told a reviewer meeting
-either of the other two that the rule working was a deviation from it. Both pass
-the test the `securityHeaderOptions` paragraph below sets, and one of them is
-load-bearing by `AGENTS.md`:
+And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
+(`src/shared/domain.ts:3597-3600`) is, in its words, "the one place a plan's
+name is written". `satisfies Record<Plan, string>` is
+what makes a plan added without a label fail to compile; `as const` is what
+keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
+is what `tests/product-facts.test.ts:61` asserts and what the marketing site
+reads through `docs/product/facts.json`. Annotating `Record<Plan, string>`
+would do the first and lose the second.
 
-- `PLAN_LABELS` (`src/shared/domain.ts:3597-3600`) is, in `AGENTS.md`'s words,
-  "the one place a plan's name is written". `satisfies Record<Plan, string>` is
-  what makes a plan added without a label fail to compile; `as const` is what
-  keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
-  is what `tests/product-facts.test.ts:61` asserts and what the marketing site
-  reads through `docs/product/facts.json`. Annotating `Record<Plan, string>`
-  would do the first and lose the second.
-- `authReporting` (`src/server/auth.ts:76-99`) returns the logger and error
-  handler Better Auth is configured with, checked against
-  `Pick<BetterAuthOptions, "logger" | "onAPIError">` without being flattened
-  into it. `src/server/auth.ts:122` spreads the result and
-  `tests/auth-log.test.ts:379` destructures `.onAPIError` off it — which the
-  library's own type makes optional, so an annotation would stop that
-  compiling.
+Where nothing reads the narrower type, annotate. `authReporting`
+(`src/server/auth.ts:73`) was `satisfies` while a test destructured a property
+the library's type makes optional, and carries a return type since that stopped.
 
-The second use is worth recording as it went. `securityHeaderOptions` used
+One use is worth recording as it went. `securityHeaderOptions` used
 `satisfies` on a literal until it grew a second shape — a report-only policy has
 a different key from an enforcing one — and a `satisfies` on a value that is one
 of two shapes narrows to whichever branch was written, so reading the other one
@@ -367,8 +360,8 @@ being the better tool: it is for checking a literal without widening it, not for
 describing a value that has more than one shape.
 
 *Checked by:* `tsc` for what each `satisfies` asserts. Nothing counts them, and
-a count was exactly what went stale, so the three above are named rather than
-totalled: a fourth arriving does not falsify a sentence here.
+a count was exactly what went stale, so the ones above are examples rather than
+a total: another arriving does not falsify a sentence here.
 
 ### 2.5 Discriminated unions carry the discriminant in the name
 
@@ -568,7 +561,7 @@ for keeping them:
 
 | | Application | Infrastructure |
 | --- | --- | --- |
-| Compiler | `typescript@^7.0.2` (`package.json:81`) | `typescript@5.9.3` (`deploy/pulumi/package.json:25`) |
+| Compiler | `typescript@^7.0.2` (`package.json:82`) | `typescript@5.9.3` (`deploy/pulumi/package.json:25`) |
 | Module resolution | `Bundler` (`tsconfig.json:21`), `NodeNext` for the server build | `node` (`deploy/pulumi/tsconfig.json:5`) |
 | Relative imports | end in `.js` (§3.1) | carry no extension (§3.1) |
 | Declined here, on there | — | `noImplicitReturns` (§1.3) |

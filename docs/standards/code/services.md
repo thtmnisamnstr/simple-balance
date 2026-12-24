@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-462 top-level declarations across 27 modules, 202 of them exported functions.
+493 top-level declarations across 30 modules, 223 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,37 +19,38 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 462 declarations — everything at the top level of the
+three rows count the same 493 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 118 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 87 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 257 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 121 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 108 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 264 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 101 of the 118 are exported and
-34 of the 87 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 104 of the 121 are exported and
+48 of the 108 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
-of it touches no database at all, and 22 declarations do — counted by hand at
-`b42335c`, where the row was read by a classifier nobody wrote down and held
-221, 202 of them with no database. Most of those are the
+of it touches no database at all, and 24 declarations do, counted by hand on
+2026-12-23. Most of those are the
 second row under another name:
 `selectBulkFilterRows(executor: Database | DbTransaction, …)` and
 `legsByTransaction(db, …)` are helpers whose first parameter is spelled to admit
 the pool as well. The rest are entry points with no actor to take, either
-because no request made them run or because of the exception below. Sixteen of
-the 22 are exported and the table below is exactly those; the other six —
-`storeSubscriptionGone`, `deferSubscriptionRead`, `isWebhookEventClaimed`,
-`recipientOf`, `claimDueNotification` and `earliestPostingDate` — are
-module-private and reached only from an entry point in that table, each with a
-`userId` its caller had already derived from an actor.
+because no request made them run or because of the exception below. Seventeen of
+the 24 are exported and the table below is exactly those; the other seven are
+module-private. Six — `storeSubscriptionGone`, `deferSubscriptionRead`,
+`isWebhookEventClaimed`, `recipientOf`, `claimDueNotification` and
+`earliestPostingDate` — are reached only from an entry point in that table, each
+with a `userId` its caller had already derived from an actor. The seventh is
+`adoptToken`, which finds an agent's grant by the token it presented and reads
+whose it is off that row.
 
-Naming the sixteen in a sentence was how this paragraph fell behind twice. It
+Naming the seventeen in a sentence was how this paragraph fell behind twice. It
 once named four, and `pruneIdempotencyRecords` arrived as the fifth after the
 sentence was written while nothing asked it again. The thirteenth fell behind a
 second way and is worth the
@@ -68,9 +69,10 @@ repeat the first mistake.
 | `pruneIdempotencyRecords` | The retention sweep, on the same tick |
 | `runBillingReconciliation` | The subscription re-read sweep, on the same tick: its subject is every stale row in the deployment, so there is no one person it is about |
 | `pruneAbandonedClients` | A scheduled sweep of OAuth clients nobody completed |
-| `markClientAuthorized` | Reached from the OAuth consent and token endpoints, and what it stamps is a client registration, which belongs to nobody |
-| `clientIdForAccessToken` | The token endpoint has a token in hand and no session: the token is what names the client |
-| `retireRefreshToken` | The token endpoint authenticates a client, not a person; the grant's owner is read off the replacement row and named in the delete |
+| `registerOauthClient` | Dynamic registration, which an agent does before anybody has signed in, so there is no person yet |
+| `clientName` | A registration's own name, which belongs to nobody: the consent screen shows it to whoever is asked |
+| `adoptClient` | A registration again, copied from the table 0.2.2 reads; it runs before the client naming itself has been authenticated |
+| `exchangeTokens` | The token endpoint has a code or a token in hand and no session; whose it is comes off the row it finds |
 | `reconcileArchivedAccountClosings` | A repair of somebody's postings, run at startup rather than by a request |
 | `revokeAllConnectedApps` | The exception below: a `userId`, reached from a session or a password reset rather than from a request naming one |
 | `userForStripeCustomer` | A lookup from a Stripe customer id to the person it belongs to, which is how the webhook finds an actor at all |
@@ -80,7 +82,7 @@ repeat the first mistake.
 | `applyCustomerDeletion` | The same delivery, claimed and applied in one transaction |
 | `applySetupIntentSucceeded` | The same again: a card Stripe says was set up, named by customer rather than by person, and claimed after the work because the work is two Stripe calls |
 
-None of the 22 is a fourth shape.
+None of the 24 is a fourth shape.
 
 *Checked by:* `tests/service-entry-points.test.ts`, which walks every exported
 service function, sorts it into "takes an actor", "takes an executor" or
@@ -89,7 +91,7 @@ list — **and requires this table to name it too**, because a reader meets the
 paragraph before the test and the two came apart once already. A name left
 behind after the sweep it excused was renamed fails as well.
 
-There are 222 `userId, actor.userId` comparisons in this directory, which is
+There are 240 `userId, actor.userId` comparisons in this directory, which is
 roughly one per query, and that is the right ratio.
 
 `AGENTS.md` is the authority: "Never accept a public `userId`. Derive it from
@@ -99,7 +101,7 @@ first half alone — which reads as a rule about a parameter rather than a rule
 about every query below it.
 
 **One named exception.** `revokeAllConnectedApps(userId: string, …)`
-(`src/server/services/connected-apps.ts:206`)
+(`src/server/services/connected-apps.ts:264`)
 takes a bare id because both its callers run where no `Actor` exists yet: one
 from a session (`identity.user.id`) and one from a password reset, which happens
 before anybody has signed in. Neither reads the id from the request, which is
@@ -131,17 +133,17 @@ This is why `tests/mcp-parity.test.ts` can compare the two transports service by
 service at all — there is something to compare because neither transport holds
 logic of its own.
 
-Six lines in the two transports do reach the database, and they are four things,
-none of them bookkeeping: the first-account claim's advisory lock — which
+Four lines in the two transports do reach the database, and they are two things,
+neither of them bookkeeping: the first-account claim's advisory lock — which
 `AGENTS.md` requires to be taken outside the application pool, and which takes
-two statements on its own client — two reads of Better Auth's own tables behind
-the consent screen, which is reachable from a session and has no MCP
-counterpart, and the transaction an MCP tool call is made idempotent inside.
+two statements on its own client — and the transaction an MCP tool call is made
+idempotent inside. Two reads behind the consent screen were a third until the
+pending authorization became a service's (`src/server/services/oauth-consent.ts`).
 Each is named in the test below with its reason, so another has to be argued for
-rather than merely added. The readiness probe's `select 1` was a fifth until it
+rather than merely added. The readiness probe's `select 1` was another until it
 moved to `src/server/readiness.ts`, which both entrypoints answer
-`/health/ready` with and which is not a transport; its entry left the test's
-list in the same change, so the list cannot go on excusing a line that is no
+`/health/ready` with and which is not a transport; an entry leaves the test's
+list with the line it excused, so the list cannot go on excusing one that is no
 longer there. The test counted five lines because its patterns could not see a
 query run through a transaction handle or on a client by another name; it reads
 any builder on any receiver now, which is how the lock's two statements were
@@ -257,51 +259,55 @@ export async function createBudgetPlan(actor: Actor, input: unknown, transaction
 
 `withTransaction` joins the caller's transaction when it is given one and opens
 its own when it is not
-(`src/server/db/client.ts:126`). 48 declarations here take that parameter. 45 of
-them are mutations, and every one of those 45 goes through the helper, which is
+(`src/server/db/client.ts:126`). 51 declarations here take that parameter. 47 of
+them are mutations, and every one of those 47 goes through the helper, which is
 the claim worth making and not the same one as the count of the parameter.
+Two of the 47 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:66`)
+instead, which joins the caller's in the same way and is the only way to write
+the OAuth tables; `database.md` 4.4 says why those have one of their own.
 
-The other three are reads — `getEntitlement`, `userForStripeCustomer` and
-`listConnectedApps`
-(`src/server/services/connected-apps.ts:40`) — and all three join the same way,
+The other four are reads — `listAccounts`, `getEntitlement`,
+`userForStripeCustomer` and `listConnectedApps`
+(`src/server/services/connected-apps.ts:51`) — and all four join the same way,
 with `transaction ?? getDb()`. Wrapping a read in a transaction of its own would
 buy nothing, so the helper is asked of mutations and a declaration that writes
 nothing is left alone rather than exempted by name. `transaction ?? getDb()` is
 the whole shape for a read: take the caller's connection when there is one, and
 never open a boundary the caller did not ask for.
 
-Eleven places in this directory open a transaction directly — whether spelled
+Ten places in this directory open a transaction directly — whether spelled
 `getDb().transaction` or through a `db` alias, which is the same decision made
-harder to grep — and none of the eleven advertises the parameter, so nothing is
-being ignored. Eight are the original argument: five reads that want every query
+harder to grep — and none of the ten advertises the parameter, so nothing is
+being ignored. Seven are the original argument: five reads that want every query
 on one snapshot (`getTransaction`, `listAllTransactions`, `listTransactions`'
 hydration pass, and the Simple Balance file's `exportLedgerFile` and
 `previewLedgerFile`, which open theirs `REPEATABLE READ, READ ONLY` because
-joining a caller's would give up the snapshot), two entry points the scheduler
+joining a caller's would give up the snapshot), and two entry points the scheduler
 calls, which own their boundary on purpose — `proposeDueOccurrences` keeps one transaction to
 one recurrence so a tick does not hold a one-connection deployment for its whole
 length, and `claimDueNotification` moves the watermark in the transaction that
-claims the row — and `deleteOwnAccount`, which is reachable only from a browser
-session and ends the tenant whose work anything composing with it would be
-doing.
+claims the row. `deleteOwnAccount` was an eighth until its cascade reached an
+agent's tokens while the agent was renewing one: it goes through
+`oauthTransaction` now, and still takes no caller's transaction, because it ends
+the tenant whose work anything composing with it would be doing.
 
 Billing added the other three, and each argues it where it is written rather
 than here — `beginBillingOperation` cites this rule by name
-(`src/server/services/billing.ts:593-604`). The ninth carries a reason none of
-the first eight has, and it is the one to copy: **the row has to be durable before
+(`src/server/services/billing.ts:593-604`). The eighth carries a reason none of
+the first seven has, and it is the one to copy: **the row has to be durable before
 the network call.** `beginBillingOperation` records the intent to call Stripe
 and commits it, because a process that dies mid-call otherwise leaves no record
-of the key it already spent, and the retry spends a second one. The tenth is
+of the key it already spent, and the retry spends a second one. The ninth is
 `setSubscription`'s inner transaction, which holds `lockBillingState` from the
 read to the store so a second press cannot create a second subscription, and
-lets the lock go before re-reading what Stripe then said. The eleventh is
+lets the lock go before re-reading what Stripe then said. The tenth is
 `confirmPaymentSetup`'s, which holds the same lock from reading the grant to
 paying what is owed, so a subscribe and a card replacement for one person cannot
 both be collecting at once; it warms the price check before taking the lock, so
 the only calls it holds the lock across are the two that charge. Both of these
 hold a pooled connection across a network call, which `docs/capacity.md` names
 the first thing to run out — the trade is a slower request against somebody
-charged twice. A twelfth has to argue that nothing will ever want to compose with
+charged twice. An eleventh has to argue that nothing will ever want to compose with
 it, or — like these three — that composing with it is exactly what must not
 happen.
 
@@ -316,9 +322,9 @@ does not exist.
 Two rules fall out, and they are the ones to follow:
 
 - **A public mutation takes `transaction?: DbTransaction` and uses
-  `withTransaction`.** Never `getDb().transaction` directly in a new one; that
+  `withTransaction`**, or `oauthTransaction` where it writes an OAuth table. Never `getDb().transaction` directly in a new one; that
   is the form that cannot be composed.
-- **A helper takes a required `tx: DbTransaction`** — 69 of them do — and never
+- **A helper takes a required `tx: DbTransaction`** — 108 take it first — and never
   reaches for the pool. A helper that opens its own transaction is the bug this
   shape exists to prevent, because it commits independently of the caller that
   is about to fail. Where the same answer is also wanted without a transaction,

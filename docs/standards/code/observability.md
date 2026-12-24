@@ -64,11 +64,11 @@ which is a field the metrics library does not return.
 ### 1.3 A route label is the pattern, never the path
 
 **Binding.** `/api/v1/accounts/:id` is one series; `/api/v1/accounts/<uuid>` is
-one per account. `routeLabel` (`src/server/api.ts:408-414`) reads Hono's matched
+one per account. `routeLabel` (`src/server/api.ts:414-420`) reads Hono's matched
 pattern, and resolves the three different things that all arrive as `/*`: a
 request answered by middleware mounted above the routes — which is where a 413
 from the body limit lands — is labeled by its prefix from a fixed list
-(`:406`); the browser app's shell, and the files at the bundle's root beside
+(`:412`); the browser app's shell, and the files at the bundle's root beside
 it, are `spa_shell`; and a request nothing answered is one literal,
 `unmatched`, because a mistyped URL is exactly where unbounded labels come
 from.
@@ -78,7 +78,7 @@ deployment serving its own pages every page load came back from the catch-all as
 `/*`, so `unmatched` was mostly the browser app working and a rise in it meant
 nothing. The shell is recognized off the static handlers' own answer — a request
 under `/*` that came back without a refusal was answered by the browser app
-(`src/server/api.ts:2533`) — and after the prefixes, so a stale link to a hashed
+(`src/server/api.ts:2397`) — and after the prefixes, so a stale link to a hashed
 asset is still the `/assets/*` request it was. A page that does not exist is
 `spa_shell` too: the shell answers it, and only the browser app knows its pages.
 On such a deployment `unmatched` is now a method no route takes, or a refusal
@@ -88,7 +88,7 @@ nginx serves the pages there.
 Better Auth's routes are the same rule on a second counter. They are one
 catch-all to Hono, so `http_requests_total` calls every one of them
 `/api/auth/*`. `auth_requests_total` matches the path segment by segment
-against `AUTH_ROUTES` (`authRouteLabel`, `src/server/api.ts:431-441`), a
+against `AUTH_ROUTES` (`authRouteLabel`, `src/server/api.ts:437-447`), a
 parameter standing for exactly one segment, so a reset link's token is
 `:token` and a path nothing lists is the catch-all's own pattern — never the
 path as it was sent.
@@ -106,7 +106,7 @@ the catch-all, never as it was sent".
 
 **House.** Every counter increments whether or not `METRICS_ENABLED` is set.
 What the setting decides is whether `GET /metrics` is registered at all
-(`src/server/api.ts:476`) — registered rather than refusing, so a deployment
+(`src/server/api.ts:482`) — registered rather than refusing, so a deployment
 that never asked has no such route.
 
 The measurement behind that: a labeled increment costs about 130ns and does
@@ -136,7 +136,7 @@ and never on a path that did not do the work:
   rollback, because PostgreSQL ended the transaction either way. A transaction
   that never began — no connection, or `begin` refused — is neither.
 - A sign-in is counted from the status that went out, in the HTTP middleware
-  (`src/server/api.ts:463-472`), and never in a Better Auth database hook. A
+  (`src/server/api.ts:469-478`), and never in a Better Auth database hook. A
   hook sees a sign-up that may still roll back, which is counting the attempt,
   and it runs on the one connection the sign-up transaction holds.
 
@@ -182,7 +182,7 @@ produce refusals, is where the label itself is checked.
 
 **House.** Every tool is timed and counted by wrapping `registerTool`
 once (`src/server/mcp.ts:666`), and every HTTP request by one middleware
-mounted above everything, including the guards (`src/server/api.ts:321`). Both
+mounted above everything, including the guards (`src/server/api.ts:327`). Both
 are chosen so a tool or a route added tomorrow is instrumented by existing
 rather than by somebody remembering.
 
@@ -191,10 +191,10 @@ a request refused by a guard took time and happened, and leaving it out would
 report a system that is fast and idle at exactly the moment it is being hammered
 by something it is refusing. The in-flight gauge and the aborted count ride it.
 The gauge goes up where the timer starts and down first thing in `record()`
-(`src/server/api.ts:323`, `:336`), the one function that runs exactly once per
+(`src/server/api.ts:329`, `:342`), the one function that runs exactly once per
 request and, for a stream, after the last frame, so nothing later in it
 throwing can leave a request in flight for good. An aborted request is read off
-the request's own signal in the same place (`:344`), before the adapter writes
+the request's own signal in the same place (`:350`), before the adapter writes
 a byte of an ordinary answer, so what it counts is a caller who left while the
 handler was still working.
 
@@ -228,17 +228,17 @@ classified in `measured` (`src/server/stripe.ts:87`). A failure nobody meant is
 counted at the one place each surface turns it into an `INTERNAL_ERROR`, and
 never for a refusal the caller can act on: `errorEnvelope` for a 500 and for a
 streamed `error` frame, told apart by the surface its caller names
-(`src/server/api.ts:508`, counted at `:563`), `runTool` for a tool
+(`src/server/api.ts:514`, counted at `:569`), `runTool` for a tool
 (`src/server/mcp.ts:301`), and the catch Better Auth's background tasks land in
-(`src/server/auth.ts:150`). How a stream ended is counted in the stream
+(`src/server/auth.ts:147`). How a stream ended is counted in the stream
 helper's `finally`, before it settles the request timer
 (`src/server/stream.ts:169`).
 
 Three more sit where the thing they count is decided, so nothing has to be
 told about them. A 429 is counted by the limiter that sent it: the setup
-code's where it refuses (`src/server/api.ts:694`), and Better Auth's in the
+code's where it refuses (`src/server/api.ts:700`), and Better Auth's in the
 auth middleware, recognized by the `X-Retry-After` header only its limiter
-sets (`:471`), so neither limiter has to know the other exists. The shared
+sets (`:477`), so neither limiter has to know the other exists. The shared
 limiter falling back to a tally in this process is counted in the catch of
 `take`, beside the line it already wrote, and never in `clear`'s
 (`src/server/http-security.ts:752`). A message is timed around the relay's
@@ -247,7 +247,7 @@ answer, accepted or refused, and not at all when there is no relay, which
 (`src/server/mail.ts:154`, `:192`): a refusal is the half worth timing, since
 a relay that never answers takes the transport's whole bound to fail. A
 violation report is counted per violation, because one delivery can carry
-several (`src/server/api.ts:1646`), and only moves on a deployment rehearsing
+several (`src/server/api.ts:1510`), and only moves on a deployment rehearsing
 its policy, since only there is the route registered.
 
 **One process is outside the HTTP half of this, and the gap is smaller than it
@@ -329,12 +329,12 @@ declaration.
 ### 1.9 A route with more exits than status codes counts through one function
 
 **House, and mechanizable.** The Stripe webhook has one way out, and the
-docstring above it says why (`src/server/api.ts:1486-1501`). Counted
+docstring above it says why (`src/server/api.ts:1350-1365`). Counted
 2026-10-01: seven of its exits answer the same `200 {"received":true}` under
 six outcome names, so `http_requests_total` — method, route, status — cannot
 tell a delivery that granted an entitlement from one that was acknowledged and
 ignored, and five of the seven write nothing to the log either. `answered`
-(`:1502`) takes the branch's name, increments
+(`:1366`) takes the branch's name, increments
 `billing_webhook_deliveries_total` and writes the body, so counting each
 delivery exactly once is structural: there is no other way to return a 2xx.
 
@@ -354,7 +354,7 @@ unauthenticated caller supplies: a single exit is what makes the set
 enumerable, and the outcome is the branch's own name rather than the event
 type, which is Stripe's vocabulary and grows whenever Stripe ships an event.
 One exit sits outside the funnel and says so — the signature refusal
-(`src/server/api.ts:1517`), which is the only answer carrying a status of its
+(`src/server/api.ts:1381`), which is the only answer carrying a status of its
 own.
 
 The shape recurs for any route whose interesting outcomes are finer than its
@@ -670,8 +670,14 @@ it was merely told, until `src/server/auth.ts` handed it a `log` function. Its
 lines go through `log.fromLibrary` now, which 2.4 describes. Its router had a
 second hop of its own: an error that was not the library's own `APIError` fell
 through to `console.error("# SERVER_ERROR: ", error)`, whole, bound parameters
-and all. `authReporting`'s `onAPIError` throws that error on to Hono's handler,
-which narrows it through `log.failure` like any other. What is left outside the
+and all. `authReporting` sets `onAPIError: { throw: true }`, which hands that
+error on to Hono's handler, and it narrows it through `log.failure` like any
+other. A handler of ours that rethrew was the first way this was done, and
+better-auth 1.7 catches what one throws and goes on to `console.error` anyway,
+so the upgrade reopened it without a type or a test on our side changing.
+A 500 the library answers from an `APIError` of its own reaches neither, so
+`serverErrorReporting` (`src/server/auth.ts:98-106`) logs those by their
+response. What is left outside the
 gate is a few notices about the library's own setup, written through a
 module-level logger no option reaches, none of them carrying anything from a
 request.
@@ -810,7 +816,7 @@ The five sites that show what the rule costs, each with the thing it
 deliberately leaves out:
 
 - **A request** logs the method, the path and the status
-  (`src/server/api.ts:367`) and never the query string, because a filter carries
+  (`src/server/api.ts:373`) and never the query string, because a filter carries
   payees and search terms.
 - **An MCP tool call** logs the tool name and the outcome
   (`src/server/mcp.ts:692`) and never the arguments, which are somebody's ledger
@@ -940,7 +946,7 @@ was designed to avoid in the first place.
 
 An empty `catch` is for a case where nothing went wrong, and it says which in a
 comment. There are two in `src/server`, both canceling a request body the peer
-may have closed already (`src/server/http-security.ts:517` and `:1067`), and both
+may have closed already (`src/server/http-security.ts:517` and `:1068`), and both
 carry that sentence.
 
 *Checked by:* `tests/log-level.test.ts`, which finds every `catch` whose body is
@@ -1062,7 +1068,7 @@ the page rather than by anything failing.
   than as surprises.
 
 - **A stale count in the code §1.9 argues from, one of two.** The `answered`
-  function's docstring (`src/server/api.ts:1490`) says five exits answer
+  function's docstring (`src/server/api.ts:1354`) says five exits answer
   `200 {"received":true}` and four of them write nothing to the log. Counted
   2026-10-01 they are seven and five: the `setup_intent.succeeded` branch
   arrived after the sentence was written. The second copy, in the webhook

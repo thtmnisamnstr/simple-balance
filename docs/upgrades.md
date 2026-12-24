@@ -5,11 +5,12 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** No migration, no new setting, and a deployment
-that changes nothing starts and serves what it did. This note is written as work
-lands rather than when the release is cut.
+**Nothing to do by hand so far.** One migration, which runs itself, no new
+setting, and a deployment that changes nothing starts and serves what it did.
+Every agent connected before the upgrade stays connected after it. This note is
+written as work lands rather than when the release is cut.
 
-**It closes forty dependency advisories**, and one is a reason not to leave the
+**It closes forty-five dependency advisories**, and one is a reason not to leave the
 upgrade long if people you do not know can sign up: before it, anybody signed in
 could send a CSV that held the server up for minutes. The changelog has the
 rest.
@@ -21,6 +22,38 @@ or client of this product sends one.
 **The `ha` profile's database image moves from PostgreSQL 18.6 to 18.7**, which
 reads the same data directory. The tag is still `14.2.0-pg18`, so a node that
 already holds the image keeps running 18.6 until it pulls again.
+
+**Agents sign in through a new OAuth server, in tables of its own.** better-auth
+1.7 replaced the one 0.2.2 uses. `0028_oauth_provider_tables.sql` creates four
+tables and copies into them every agent's registration, approval and unexpired
+tokens. It is one row per agent and per grant, so it takes a moment however large
+the ledger is. It holds a lock on the old tables while it copies, and a 0.2.2
+server still running waits for it.
+
+**On a rolling update, an agent that is signing in while it happens may have to
+start again.** That is one whose sign-in begins on one release and finishes on
+the other, which the split deployment and the chart run side by side while they
+roll. An agent that is already connected notices nothing, whichever release answers it,
+because each reads what the other issued.
+
+On an `ha` cluster, while both releases run, the 0.2.2 server may answer a few
+refreshes with a 500, logged as `Request failed`, when several agents refresh at
+once. No agent lost its access that way in testing and the next try succeeded.
+It ends with the last 0.2.2 server.
+
+**An agent that keeps using an old refresh token is signed out.** A refresh token
+has always worked once. Sent again within thirty seconds it now gets the same
+answer, for a client whose reply was lost. Sent again later it revokes everything
+that agent holds for that person, who has to connect it again. An agent that
+keeps two copies of its credentials, on two machines, is the one that meets this.
+
+**Going back to 0.2.2 is putting the old image back.** Its tables are kept up to
+date by this release, so agents connected under either stay connected, and it
+does not read the four new ones.
+
+**`docs/citus-runbook.md` has a second step** for moving a database that is
+already on this release onto a cluster. A cluster that upgrades to it has nothing
+to do.
 
 ## Before you upgrade to 0.2.2
 

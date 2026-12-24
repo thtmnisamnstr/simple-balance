@@ -25,7 +25,8 @@ change is everything below, and only to *distribute* it.
 
 `drizzle/0023_citus_distribution.sql` is the procedure, and it applies as one
 atomic transaction. After it: **17 distributed tables, 14 reference tables, all 46
-foreign keys restored.**
+foreign keys restored.** `0028_oauth_provider_tables.sql` adds four more
+reference tables, and hands them to Citus itself.
 
 ## The shape
 
@@ -64,9 +65,19 @@ across every node. Replicating it makes that lookup local.
 becomes `(user_id, template_id)`, which narrows nothing — a template id was
 already unique — and costs nothing.
 
-**The OAuth trio** — `auth_oauth_application`, `auth_oauth_access_token`,
-`auth_oauth_consent` — are reference tables because their `user_id` is nullable
-and a distribution column cannot be null.
+**The OAuth tables** — `auth_oauth_application`, `auth_oauth_access_token` and
+`auth_oauth_consent`, and since 0.2.3 `auth_agent_client`, `auth_agent_refresh`,
+`auth_agent_access` and `auth_agent_consent` — are reference tables because a
+registration's `user_id` is nullable and a distribution column cannot be null,
+and because a token is looked up by the token, before anybody knows whose it is.
+
+A write to a reference table locks the whole of it on every node, and then every
+reference table it has a foreign key to. Agents refreshing at the same moment
+deadlock on that even when they belong to different people, so everything that
+writes these tables takes one lock first and they go one at a time
+(`src/server/db/oauth-transaction.ts`). On a three-node cluster, twenty-four
+agents refreshing together ten times over all succeeded; before that lock,
+twenty-two of the twenty-four were signed out.
 
 ## What it costs
 

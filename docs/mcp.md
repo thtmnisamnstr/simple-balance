@@ -82,7 +82,10 @@ and whether the user still has an authentication method enabled by the current
 A client that asked for `offline_access` is also given a refresh token, good
 for seven days. Every refresh returns a new one and retires the one presented,
 with the access token issued beside it, in the same response: store the new
-refresh token each time, because the old one answers `invalid_grant`.
+refresh token each time. If a reply is lost, send the old one again within thirty
+seconds and the same reply comes back. After that a second use is taken as a sign
+that somebody else has a copy: it answers `invalid_grant`, and every token that
+client holds for that person is revoked, so the person has to sign it in again.
 
 ## Scopes
 
@@ -1213,7 +1216,7 @@ log whoever did it.
 To cut off one client rather than a person, open **Settings > Connected
 agents**. Every client you have approved is listed with what it may do, and
 revoking one deletes its tokens instead of waiting for them to lapse, so it
-loses access on its very next call. The refresh token lives on the same row, so
+loses access on its very next call. Its refresh token is deleted with them, so
 it cannot mint a replacement, and the approval goes too: the client has to ask
 again, and you have to say yes again.
 

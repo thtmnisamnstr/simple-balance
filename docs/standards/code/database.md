@@ -21,13 +21,14 @@ opens, so "the primary key" below means the narrow one unless it says otherwise.
 ### 1.1 A shipped migration is frozen
 
 **Binding.** `AGENTS.md`: "Every migration that has shipped is frozen:"
-Twenty-six migrations, `0000_initial.sql` through
-`0025_subscription_cancel_at.sql`. Frozen is about shipping, not about existing:
-every one of them went out in a released version and may never change — the
-budget set, `0013` through `0021`, in 0.1.6, and the plans, billing and
-distribution set, `0022` through `0025`, in 0.2.0. `0026_ledger_file_origins.sql`
-is written and unreleased, so it is the one file that may still change, under
-1.5's condition; the next schema change after it starts at `0027`. A change to
+Twenty-eight migrations, `0000_initial.sql` through
+`0027_oauth_client_first_authorized.sql`. Frozen is about shipping, not about
+existing: every one of them went out in a released version and may never change —
+the budget set, `0013` through `0021`, in 0.1.6, the plans, billing and
+distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
+0.2.2. `0028_oauth_provider_tables.sql` is written and unreleased, so it is the
+one file that may still change, under 1.5's condition; the next schema change
+after it starts at `0029`. A change to
 what has shipped is a new forward-only migration, generated with
 `npm run db:generate`.
 
@@ -74,8 +75,9 @@ in one migration: the deploy that stops writing a column and the deploy that
 drops it should be far enough apart that a rollback is possible in between.
 
 *Checked by:* `tests/migrations.test.ts`, file by file rather than as a rule.
-Eleven of the twenty-seven are asserted to add and never remove — `0005` through
-`0011`, and the four additive ones since, `0022`, `0024`, `0025` and `0026` — and
+Twelve of the twenty-nine are asserted to add and never remove — `0005` through
+`0011`, and five of the additive ones since, `0022`, `0024`, `0025`, `0026` and
+`0028` — and
 several go further: a column added to an existing table carries a constant
 default, so PostgreSQL fills it without rewriting a row. `0000` is held
 separately, to adding no column to anything and running no `UPDATE`. `0010` is
@@ -84,8 +86,8 @@ taking away only indexes another index already covers. `0023` is not additive at
 all — it takes sixty-seven constraints off and puts them back — and is held by
 its own gates instead; see 1.6.
 
-What has no mechanism is the rule, as opposed to these ten instances of it.
-§5 carries that: the twenty-eighth migration is asserted by nothing, and a
+What has no mechanism is the rule, as opposed to these instances of it.
+§5 carries that: the thirtieth migration is asserted by nothing, and a
 `drop column` in it would be caught by review or not at all.
 
 ### 1.4 A new table names its cascade
@@ -96,7 +98,7 @@ of that row and nothing enumerates tables."
 
 The reason runs the opposite way from how this section used to state it, and the
 inversion was expensive: account deletion does **not** enumerate the tables it
-clears. `src/server/services/account-deletion.ts:24` is one delete of the
+clears. `src/server/services/account-deletion.ts:25` is one delete of the
 person's row, and its own docstring says why — "A hand-written list of tables to
 empty is a list somebody will forget to add to, and the thing it would forget is
 somebody's data left behind after they asked for it to be gone." Under the old
@@ -107,7 +109,7 @@ A table added without its cascade makes deletion fail rather than silently
 orphan rows, which is the right failure and still a bug.
 
 One table must **not** cascade, and naming it is part of the rule rather than an
-aside. `billing_webhook_event` (`src/server/db/schema.ts:1696`) carries no
+aside. `billing_webhook_event` (`src/server/db/schema.ts:1872`) carries no
 `user_id` and hangs from nobody: it records which deliveries Stripe has already
 been answered for, which is the deployment's fact rather than any person's.
 Letting it cascade would drop that record with the account and let a retry
@@ -189,15 +191,21 @@ feed the file to psql by hand, so it has to be safe twice — and it means the
 migration will never pick up a table created after it ran. Nothing else picks it
 up either: this repository sets no `citus.use_citus_managed_tables`, so the new
 table is uncolocated, cannot carry a composite foreign key into a distributed
-one, and is perfectly happy on every profile CI can run. `0023` is also the only
-place the cluster's schema is written down, which is why a reader takes its list
-for a standing description. It was a complete one exactly once, on the day it
-was written.
+one, and is perfectly happy on every profile CI can run.
+
+**So the migration that adds a table hands it to Citus itself**, behind the same
+two gates: nothing where the extension is absent, and nothing on a database
+`0023` never distributed. `drizzle/0028_oauth_provider_tables.sql:130-146` is the
+first to need it and the one to copy. It does it while the tables are empty and
+before any key names them, because Citus refuses a foreign key from a reference
+table to a local one. `docs/citus-runbook.md` names the same tables for an
+operator distributing a database by hand, who runs `0023` after `0028` has
+already recorded itself.
 
 *Checked by:* `tests/database-guide.test.ts` for the second half, in both
 directions — every `pgTable` in `src/server/db/schema.ts` is named by `0023` as
-either distributed or replicated, and `0023` names no table the schema has
-stopped declaring. Proven by mutation: a table added beside `billing_override`
+either distributed or replicated, or by a later migration on that test's list,
+and none of them names a table the schema has stopped declaring. Proven by mutation: a table added beside `billing_override`
 fails the first, a distributed name spelled differently fails both.
 `tests/integration/category-group-cluster-fk.integration.test.ts` holds the one
 worked case of the first half, and installs the cluster's foreign key on a
@@ -214,7 +222,7 @@ review is what makes it. §5 carries it.
 ### 2.1 Money is `numeric(44, 18)`
 
 **Binding.** `AGENTS.md`. Every amount column, without exception
-(`src/server/db/schema.ts:302`).
+(`src/server/db/schema.ts:478`).
 Drizzle returns `numeric` as a string, which is exactly what the rest of the
 codebase wants, so nothing casts.
 
@@ -230,7 +238,7 @@ else at some other scale would pass.
 ### 2.2 An enum column is generated from the shared tuple
 
 **Binding.** `pgEnum` takes the same `as const` array the domain and the UI use
-(`src/server/db/schema.ts:208`), so there is no second list of the members —
+(`src/server/db/schema.ts:384`), so there is no second list of the members —
 with one exception the next paragraph owns up to.
 
 *Checked by:* `npm run typecheck`, in both directions. A member the schema drops
@@ -278,7 +286,7 @@ customer; `src/server/services/billing.ts:494` reads `billing_customer` by
 `stripe_customer_id` alone to find out whose it is. There is nothing to scope it
 by, because this read is *how* the user is derived. It is safe for one reason,
 and the reason is what a second unscoped read would have to supply too:
-`src/server/db/schema.ts:1507` makes `stripe_customer_id` unique across the
+`src/server/db/schema.ts:1683` makes `stripe_customer_id` unique across the
 table, and the value is issued by Stripe rather than typed by anybody, so the
 row it returns is the only row it could return. A read keyed on something a
 person can choose has no such argument, and everything downstream of this one is
@@ -469,16 +477,51 @@ counts the advisory locks a call of two thousand drafts holds in `pg_locks` —
 one — and fails against the per-fingerprint locks. A new per-row lock anywhere
 else is §5's.
 
+### 4.4 Every write to an OAuth table goes through one transaction and one lock
+
+**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:66`) is the
+only way to write a table an agent's sign-in lives in, old or new, and deleting a
+person goes through it because the cascade reaches those tables.
+
+It does two things. **It makes an exchange atomic.** Better Auth rotates a
+refresh token in several statements, each committed as it goes, so a failure
+between them leaves an agent holding a spent token and nothing else — signed out,
+by an error it could have retried. The library is handed `authDatabase`, which is
+the open transaction while there is one.
+
+**And it takes one advisory lock for all of them**, which is the opposite of what
+4.3 asks and is measured. These are reference tables on a cluster, and Citus
+takes a lock on the whole of a reference table for a write to any row of it, then
+on every reference table it has a foreign key to. Two agents belonging to two
+people take those in different orders and deadlock. With twenty-four agents
+refreshing at once on a three-node cluster, the first version of this signed out
+twenty-two; behind the lock, none in ten rounds. Finer locks would buy nothing
+there, because Citus is already letting one writer through at a time.
+
+Two things follow for whoever writes the next table here:
+
+- **No foreign key from a token to `auth_session`.** Sessions are written on
+  every sign-in, outside this lock, so the key would put each one in the same
+  queue in the other order. The column stays, without the reference.
+- **A read before a delete that usually finds nothing.** On a cluster a `DELETE`
+  matching no row takes the same lock as one that matches a thousand.
+
+*Checked by:* `tests/integration/oauth-rollout.integration.test.ts` ("an exchange
+that is interrupted") for the atomic half and for a deadlock being tried again,
+and `tests/service-transactions.test.ts` for the caller's transaction being
+joined. That every writer takes the lock is §5's.
+
 ## 5. What is not enforced
 
 | Rule | Why it is only a sentence |
 | --- | --- |
 | 1.2 A name rather than a generator's slug | A test holds a name steady once it is written; none can tell a chosen name from a generated one. |
-| 1.3 Additive by default | Eleven of the twenty-seven migrations are asserted additive one file at a time, which is not the same as holding the rule: the twenty-eighth is read by nobody. A migration linter could catch `drop column` in it; none exists. |
+| 1.3 Additive by default | Twelve of the twenty-nine migrations are asserted additive one file at a time, which is not the same as holding the rule: the thirtieth is read by nobody. A migration linter could catch `drop column` in it; none exists. |
 | 1.6 The service standing in for what a profile's schema cannot say | Its second half is checked. Its first is a judgement about where a rule belongs, and the only thing that makes it is somebody knowing both profiles. |
 | 3.1 One grid query | Nothing stops a second one being written. |
 | 4.2 Migrations under a lock | Only a second process starting against the same database at the same moment can tell the lock is there, and nothing starts one. The suite runs `runMigrations()` and would run it unlocked just as happily. |
 | 4.3 Locks per person or per record | The duplicate lock is counted. A lock keyed by row written anywhere else fails only near the 10,000-row cap on a server allowing few connections, and the suite runs against none. |
+| 4.4 One transaction for the OAuth tables | The single-node suite passes without the lock, because the deadlock it prevents is Citus's. A writer that goes around it would show only on a cluster, under load. |
 
 4.1 used to be a row here, and its stated reason was wrong rather than merely
 out of date: "a missing lock produces a rare duplicate, which no test

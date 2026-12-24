@@ -469,65 +469,54 @@ underspent.
 
 ## SB-031 — Sign-in on better-auth 1.7
 
-**Priority 195. Next, alongside SB-032. Depends on nothing; lifts two holds in
-`.github/dependabot.yml`.**
+**Priority 195. Done, unreleased; two removals are left for later releases.
+Depends on nothing.**
 
-Every security fix better-auth publishes now lands on 1.7 only, and this product
-is pinned to 1.6.33, the last of the 1.6 line. Four advisories against it were
-published on 2026-10-27, each fixed in 1.7 and in no 1.6 release:
+Every security fix better-auth publishes lands on 1.7 only, and 0.2.2 is pinned
+to the last of the 1.6 line. Five advisories against it had no 1.6 fix. One
+reached this product: a burst of simultaneous sign-in attempts could pass the
+limit kept in PostgreSQL.
 
-| Advisory | Severity | Needs | Reaches this product |
-| --- | --- | --- | --- |
-| [GHSA-965c-763c-88jm](https://github.com/advisories/GHSA-965c-763c-88jm), an OAuth state accepted as a Magic Link token | Critical | The Magic Link plugin | No: `src/server/auth.ts` enables only `mcp()` |
-| [GHSA-r4xp-prcw-77qf](https://github.com/advisories/GHSA-r4xp-prcw-77qf), the OAuth Proxy trusting any profile it can decrypt | High | The OAuth Proxy plugin | No |
-| [GHSA-q84f-53jg-9ppm](https://github.com/advisories/GHSA-q84f-53jg-9ppm), device login approval not naming the client | High | `deviceAuthorization()` | No |
-| [GHSA-44jh-23m7-hpcf](https://github.com/advisories/GHSA-44jh-23m7-hpcf), database rate limits exceeded by concurrent requests | Low | Rate limits stored in PostgreSQL through the Drizzle adapter | **Yes**: sign-in limits are counted in PostgreSQL so every replica shares them, and a burst of simultaneous attempts can pass the limit by about the number of concurrent connections |
+This page called it a rename, and it was not one. 1.7 drops the MCP plugin for a
+separate OAuth provider with its own endpoints, four tables where there were
+three, tokens stored as hashes, and an authorization code 0.2.2 cannot redeem. So
+the choice was between that server and keeping a copy of the old one, and it is
+the new server, with a bridge for one release.
 
-None of the four is a reason to rush and all of them together are a reason not
-to wait, because the next one may need nothing this product lacks.
+**What was built**
 
-It is a story rather than a version bump because 1.7 is a minor by its number
-and a rewrite by its contents, which is why `.github/dependabot.yml` holds it.
-The MCP plugin moves out into `@better-auth/mcp`, so `mcp`, `withMcpAuth`,
-`oAuthDiscoveryMetadata` and `oAuthProtectedResourceMetadata` no longer exist
-on `better-auth/plugins` and the server does not compile against it. The
-`oauthApplication` model is renamed `oauthClient`, two tables are new, and
-`Account.issuer` wants a backfill, which here is a migration of this product's
-own, `0028` (`0027` is the OAuth client's `first_authorized_at`), because
-every shipped one is frozen.
+- The provider sits behind the addresses 0.2.2 published
+  (`src/server/oauth-provider.ts`, `src/server/oauth-requests.ts`), and every
+  endpoint of its own that nothing here uses answers 404.
+- `0028_oauth_provider_tables.sql` copies every live grant across.
+- `src/server/services/oauth-legacy.ts` keeps the two sets of tables agreeing, so
+  a replica of either release honors, refreshes and revokes what the other
+  issued.
+- Everything that writes them is one transaction behind one lock
+  (`src/server/db/oauth-transaction.ts`). Without it, agents refreshing together
+  on a Citus cluster deadlocked and were signed out.
 
-The design question to settle first is the rename under a rolling update. The
-split deployment and the chart run two releases side by side while a rollout
-moves, and a replica still on 0.2.2 reads `oauth_application` by that name. A
-rename in one step breaks every agent's sign-in on the old replicas for the
-length of the rollout; copying into the new table and keeping the old one until
-the release after is the shape `AGENTS.md`'s upgrade rule asks for, at the cost
-of two tables saying the same thing for one release.
+**What was relaxed.** The acceptance criteria said a rolling update leaves no
+replica unable to sign an agent in at any point. An agent whose sign-in begins on
+one release and finishes on the other has to start again, because neither can
+redeem the other's code. And the OAuth integration tests did not pass unchanged:
+a refused token request is a 400 where it was a 401, a retried refresh inside
+thirty seconds is answered rather than refused, and the ones that read the old
+tables read the new.
 
-**Acceptance criteria**
+**Removing the bridge, over two releases**
 
-- better-auth at the then-current 1.7 in both manifests, and `npm audit` reports
-  none of the four advisories above
-- Every agent authorized before the upgrade keeps working after it: its
-  dynamically registered client, its access token and its refresh token all
-  survive, checked against a database written by 0.2.2 rather than a fresh one
-- The discovery documents answer at every path they answered at, with the same
-  narrowed scopes, and `tests/mcp-parity.test.ts` and the OAuth integration
-  tests pass unchanged
-- A rolling update from 0.2.2 leaves no replica, old or new, unable to sign an
-  agent in at any point during it
-- Concurrent sign-in attempts against the database-stored limit stop at the
-  limit, held by an integration test that fires them at once
-- Local and Google sign-in, the first-account claim, `ALLOWED_EMAILS` and the
-  setup code behave exactly as before; `tests/auth-policy-paths.test.ts` passes
-  unchanged
-- Both holds in `.github/dependabot.yml` are lifted in the same change:
-  better-auth's own, and vitest 5's, which exists only because 1.6's peer range
-  makes the npm that ships with Node 22 crash `npm ci`
+1. The release after 0.2.3 copies across whatever grant is still waiting, in a
+   migration, then stops reading and writing `auth_oauth_application`,
+   `auth_oauth_access_token` and `auth_oauth_consent`, and takes `legacy_id` out
+   of `src/server/db/schema.ts`. `oauth-legacy.ts` goes, with
+   `tests/integration/oauth-rollout.integration.test.ts`'s half about 0.2.2. The
+   tables and columns stay, because a 0.2.3 replica beside it still names them.
+2. The one after that drops the three tables and every `legacy_id`.
 
 ## SB-032 — Budgets, the next round
 
-**Priority 196. Next, alongside SB-031. Depends on SB-019 and SB-025 through
+**Priority 196. Next. Depends on SB-019 and SB-025 through
 SB-029.**
 
 Scope not decided. The owner named budgets as the next area to grow once the
@@ -539,7 +528,7 @@ what the model already covers without a mode of its own.
 
 ## SB-033 — CSV export and import across accounts
 
-**Priority 197. Next, alongside SB-031 and SB-032. Depends on nothing; reverses
+**Priority 197. Next, alongside SB-032. Depends on nothing; reverses
 a rule in `docs/standards/csv.md` §6, on the record.**
 
 A CSV export can already cover every account: the Transactions page exports
@@ -612,7 +601,7 @@ researched.
 
 ## SB-034 — Bulk writes in batches of 500
 
-**Priority 198. Next, alongside SB-031 through SB-033. Depends on nothing;
+**Priority 198. Next, alongside SB-032 and SB-033. Depends on nothing;
 rewrites three invariants in `AGENTS.md`, on the record.**
 
 Committing more than about seven thousand staged rows at once fails on
@@ -699,7 +688,7 @@ shown to have helped.
 
 ## SB-035 — QIF, OFX, QFX and camt import and export, beside CSV
 
-**Priority 199. Next, alongside SB-031 through SB-034. Depends on SB-033;
+**Priority 199. Next, alongside SB-032 through SB-034. Depends on SB-033;
 reverses `docs/standards/csv.md` §1 and §14, on the record.**
 
 CSV is the only file a bank statement can arrive in today, and every bank's CSV

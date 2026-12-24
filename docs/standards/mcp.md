@@ -1363,18 +1363,16 @@ it means choosing which half to defer to anyway.
   necessary for basic functionality", and the security document's Common
   Mistakes list names "Publishing all possible scopes in `scopes_supported`".
   The two documents answer two different questions and give the same answer to
-  both: all seven. The authorization-server one is right to
-  (`src/server/api.ts:1247-1255`, served at `:1274`), because RFC 8414's field
-  is what the server accepts and Better Auth's accept-list at `/authorize` is
-  the union of its four defaults with our three
-  (`node_modules/better-auth/dist/plugins/oidc-provider/authorize.mjs:23-33`).
+  both: all seven, from one list (`OAUTH_SCOPES`,
+  `src/server/oauth-limits.ts:10-18`). The authorization-server one is right to
+  (`src/server/api.ts:1162`), because RFC 8414's field is what the server
+  accepts, and the list is also what Better Auth is given to accept
+  (`src/server/oauth-provider.ts:206`).
   The protected-resource document is the one the Common Mistakes list is about,
   because it is what a client builds its scope request from — the SDK joins
   `scopes_supported` verbatim, ahead of the client's own configured scope, in
   `client/auth.js`'s `resolvedScope` — and it publishes that same array
-  (`src/server/api.ts:1256`, served at `:1291`). Four citations in this paragraph
-  had drifted and two of them landed on the other document's array, which in the
-  one paragraph that exists to keep the two straight is worse than no citation.
+  (`src/server/api.ts:1202`).
   **It was narrowed to `openid profile email offline_access ledger:read`
   earlier in this release and taken back out before the release shipped**, and
   the rule that took it out outranks the SHOULD: `AGENTS.md` has "A capability a
@@ -1391,9 +1389,9 @@ it means choosing which half to defer to anyway.
   ships, both of them worked out by the draft that was taken out and kept here
   so the next attempt does not have to find them again. It has to reach every
   path the document is reachable from, including
-  `/api/auth/.well-known/oauth-protected-resource` (`src/server/api.ts:1211`),
-  which is where `withMcpAuth`'s own 401 sends a
-  client on first contact, since narrowing only the RFC 9728 paths would leave
+  `/api/auth/.well-known/oauth-protected-resource` (`src/server/api.ts:1087`),
+  which is where the 401 from `/mcp` sends a
+  client on first contact (`src/server/api.ts:1313`), since narrowing only the RFC 9728 paths would leave
   the advertisement everybody reads untouched and the one nobody reads correct.
   And it has to keep `offline_access` whatever else goes, because Better Auth
   issues a refresh token only when that scope was requested, and a long-lived
@@ -1776,19 +1774,25 @@ creating state which expires says so, which is prose in a description.
   (`tests/oauth-consent-ui.test.tsx`, and the lifecycle test in
   `tests/integration/auth.integration.test.ts`).
 - **House.** A refresh retires the refresh token it presented, and the access
-  token on its row, in the response that issues the replacement. Better Auth
-  1.6 left the old one live for its seven days, so rotation added a credential
-  on every refresh rather than replacing one. And a client approved once is
+  token issued beside it, in the response that issues the replacement. The old
+  one is remembered rather than deleted, because what a second use means depends
+  on when it comes. Within thirty seconds it is an agent whose reply was lost,
+  and it is given the same reply again. After that it is two holders of one
+  token, and everything that client holds for that person is taken back, which
+  is what OAuth 2.1 asks for a public client (`refreshTokenReuseInterval`,
+  `src/server/oauth-provider.ts:215`). And a client approved once is
   never swept as an abandoned registration, revoked or not
   (`first_authorized_at`, migration `0027`), because a client that reconnects
   with its registration — ChatGPT does — would otherwise meet `invalid_client`.
-  *Checked by:* the same lifecycle test, which refreshes, replays the old token,
-  calls with the old access token, revokes and sweeps.
+  *Checked by:* the same lifecycle test, which refreshes, calls with the old
+  access token, revokes and sweeps, and
+  `tests/integration/oauth-rollout.integration.test.ts`, which replays a token
+  inside the thirty seconds and after them.
 - **Binding.** A protected MCP server "MUST validate that access tokens were
   issued specifically for them as the intended audience" and "MUST NOT accept or
   transit any other tokens". This deployment binds the audience to its own `/mcp`
-  and replaces anything that is not a JWT it signed, in either header shape
-  (`src/server/api.ts:1390-1409`).
+  and refuses anything that is not a JWT it signed
+  (`src/server/api.ts:1280-1285`), the opaque token inside one included.
 - **House.** `x-mcp-header` mirrors a tool argument into an HTTP header for proxy
   routing, and the specification warns against marking sensitive parameters with
   it. Nothing here needs proxy routing and everything here is somebody's
@@ -1826,12 +1830,13 @@ advertises support*. A server advertising nothing moves the client to the
 fallback, which this deployment implements. The only server-side obligation in
 that sentence is that a server supporting CIMD must advertise it.
 
-**Declined on cost, separately.** Better Auth resolves `client_id` by looking it
-up in `oauthApplication`, so a URL-shaped id fails there; CIMD means forking the
-authorize endpoint and adding a server-side fetch of a URL the caller supplies,
-to a self-hosted deployment sitting inside somebody's home network. That is an
+**Declined on cost, separately.** It no longer means forking the authorize
+endpoint: better-auth 1.7 takes it as a plugin, `@better-auth/cimd`. What it
+still means is a server-side fetch of a URL the caller supplies, from a
+self-hosted deployment sitting inside somebody's home network. That is an
 SSRF surface bought for portability across authorization servers that a
-single-tenant personal ledger does not need. Three consequences to plan for: CIMD
+personal ledger does not need, and it is worth asking again before dynamic
+registration can be removed. Three consequences to plan for: CIMD
 needs an SSRF story on the authorization server, CIMD client ids are portable
 across authorization servers where DCR credentials are not, and the day-old sweep
 of unapproved registrations has no CIMD analog because there is no stored

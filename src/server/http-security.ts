@@ -819,13 +819,14 @@ export const postgresAttemptStore: AttemptStore = {
  * Give every cookie leaving the auth routes the flags the session cookie gets.
  *
  * Better Auth marks its own session cookie `HttpOnly`, `Secure`, and with the
- * `__Secure-` prefix, but the OIDC plugin's `oidc_login_prompt` gets none of
- * them. That cookie holds the pending authorization: the client, the redirect,
- * the scope, the state, and the PKCE challenge. It is signed, so nobody can
- * forge one, and it is the reading that matters. Without `Secure` a browser
- * will send it over plaintext to a deployment that is otherwise entirely
- * HTTPS, and without `HttpOnly` any script on the page can read an
- * authorization in flight.
+ * `__Secure-` prefix, and leaves a plugin's cookies to the plugin. Through 1.6
+ * the OIDC one set `oidc_login_prompt` with none of them, and it held a whole
+ * pending authorization: the client, the redirect, the scope, the state, and
+ * the PKCE challenge. Signed, so nobody could forge one, and it was the reading
+ * that mattered. Without `Secure` a browser will send a cookie over plaintext
+ * to a deployment that is otherwise entirely HTTPS, and without `HttpOnly` any
+ * script on the page can read it. 1.7 sets no such cookie, and this is what
+ * the next one meets.
  *
  * Nothing in the browser app reads a cookie, so there is nothing to break by
  * closing both. `Secure` is added only when this deployment is actually served

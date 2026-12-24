@@ -57,6 +57,10 @@ integration("PostgreSQL migrations", () => {
     expect(tables.rows.map(({ tablename }) => tablename)).toEqual([
       "audit_event",
       "auth_account",
+      "auth_agent_access",
+      "auth_agent_client",
+      "auth_agent_consent",
+      "auth_agent_refresh",
       "auth_mcp_signing_key",
       "auth_oauth_access_token",
       "auth_oauth_application",
@@ -381,6 +385,127 @@ integration("PostgreSQL migrations", () => {
         await expect(write("50000000-0000-4000-8000-000000000526")).rejects.toMatchObject({
           code: "23505",
         });
+      },
+    });
+  });
+
+  /**
+   * 0028 copies every agent's grant into the tables Better Auth 1.7 reads, on
+   * a database 0.2.2 wrote. An agent holds a JWT naming a row by id and a
+   * refresh token, so each has to be found again: the id unchanged, and the
+   * token under the hash the server will look it up by.
+   */
+  it("carries every agent's access over from 0.2.2", async () => {
+    const owner = "migration-agents-owner";
+    const { hashOauthToken } = await import("../../src/server/oauth-token-hash.js");
+    await upgradesFrom(28, "upgrade_agents", {
+      seed: async (previous) => {
+        await previous.query(
+          `insert into auth_user (id, name, email) values ($1, 'Upgrading', 'agents@example.com')`,
+          [owner],
+        );
+        await previous.query(
+          `insert into auth_oauth_application
+             (id, name, client_id, client_secret, redirect_urls, type, first_authorized_at)
+           values
+             ('app-1', 'Public', 'public-agent', '', 'http://127.0.0.1:1/cb,my-app:/cb', 'public', '2026-01-02'),
+             ('app-2', 'From 0.1.2', 'secret-agent', 'plain-secret', 'https://a.example/cb', 'web', null)`,
+        );
+        // Live, past its hour but refreshable, never refreshable, and finished.
+        await previous.query(
+          `insert into auth_oauth_access_token
+             (id, access_token, refresh_token, access_token_expires_at, refresh_token_expires_at,
+              client_id, user_id, scopes)
+           values
+             ('live', 'a+/1', 'r-live', now() + interval '1 hour', now() + interval '7 days',
+              'public-agent', $1, 'openid offline_access ledger:read'),
+             ('hour-old', 'a-2', 'r-hour-old', now() - interval '1 hour', now() + interval '6 days',
+              'secret-agent', $1, 'offline_access ledger:write'),
+             ('online', 'a-3', 'r-online', now() + interval '1 hour', now() + interval '7 days',
+              'public-agent', $1, 'ledger:read'),
+             ('finished', 'a-4', 'r-finished', now() - interval '8 days', now() - interval '1 day',
+              'public-agent', $1, 'offline_access ledger:read')`,
+          [owner],
+        );
+        await previous.query(
+          `insert into auth_oauth_consent
+             (id, client_id, user_id, scopes, consent_given, created_at, updated_at)
+           values
+             ('first', 'public-agent', $1, 'ledger:read', true, '2026-01-02', '2026-01-02'),
+             ('second', 'public-agent', $1, 'ledger:read ledger:write', true, '2026-02-02', '2026-02-02'),
+             ('refused', 'secret-agent', $1, 'ledger:write', false, '2026-02-02', '2026-02-02')`,
+          [owner],
+        );
+      },
+      check: async (upgraded) => {
+        const clients = await upgraded.query(
+          `select client_id, client_secret, token_endpoint_auth_method as method, redirect_uris,
+                  first_authorized_at is not null as authorized
+             from auth_agent_client order by id`,
+        );
+        expect(clients.rows).toEqual([
+          {
+            client_id: "public-agent",
+            client_secret: null,
+            method: "none",
+            redirect_uris: ["http://127.0.0.1:1/cb", "my-app:/cb"],
+            authorized: true,
+          },
+          {
+            client_id: "secret-agent",
+            client_secret: hashOauthToken("plain-secret"),
+            method: "client_secret_post",
+            redirect_uris: ["https://a.example/cb"],
+            authorized: false,
+          },
+        ]);
+        const refresh = await upgraded.query(
+          `select id, token, legacy_id, scopes from auth_agent_refresh order by id`,
+        );
+        expect(refresh.rows).toEqual([
+          {
+            id: "hour-old",
+            token: hashOauthToken("r-hour-old"),
+            legacy_id: "hour-old",
+            scopes: ["offline_access", "ledger:write"],
+          },
+          {
+            id: "live",
+            token: hashOauthToken("r-live"),
+            legacy_id: "live",
+            scopes: ["openid", "offline_access", "ledger:read"],
+          },
+        ]);
+        const access = await upgraded.query(
+          `select id, token, refresh_id, user_id from auth_agent_access order by id`,
+        );
+        expect(access.rows).toEqual([
+          { id: "live", token: hashOauthToken("a+/1"), refresh_id: "live", user_id: owner },
+          { id: "online", token: hashOauthToken("a-3"), refresh_id: null, user_id: owner },
+        ]);
+        const consents = await upgraded.query(
+          `select id, client_id, scopes, legacy_id from auth_agent_consent`,
+        );
+        expect(consents.rows).toEqual([
+          {
+            id: "second",
+            client_id: "public-agent",
+            scopes: ["ledger:read", "ledger:write"],
+            legacy_id: "second",
+          },
+        ]);
+        const waiting = await upgraded.query(
+          `select id from auth_oauth_access_token where adopted_at is null
+           union all select id from auth_oauth_consent where adopted_at is null`,
+        );
+        expect(waiting.rows).toEqual([]);
+        // The old row is still what a 0.2.2 replica deletes to revoke.
+        await upgraded.query(`delete from auth_oauth_access_token where id = 'live'`);
+        const gone = await upgraded.query(
+          `select id from auth_agent_access where id = 'live'
+           union all select id from auth_agent_refresh where id = 'live'`,
+        );
+        expect(gone.rows).toEqual([]);
       },
     });
   });

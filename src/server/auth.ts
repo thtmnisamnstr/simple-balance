@@ -1,7 +1,5 @@
-import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { isAPIError } from "better-auth/api";
-import { mcp } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, type Actor } from "../shared/domain.js";
 import { APP_NAME } from "../shared/version.js";
@@ -16,10 +14,12 @@ import { mailEnabled, passwordResetMessage, sendMail, verificationMessage } from
 import { isBootstrapClaim } from "./registration-context.js";
 import { revokeAllConnectedApps } from "./services/connected-apps.js";
 import { getDb } from "./db/client.js";
+import { authDatabase } from "./db/oauth-transaction.js";
 import * as schema from "./db/schema.js";
 import { user } from "./db/schema.js";
 import { log } from "./log.js";
 import { internalErrors } from "./metrics.js";
+import { oauthPlugins } from "./oauth-provider.js";
 
 /**
  * What this deployment asks Google for, said once.
@@ -51,29 +51,26 @@ export function googleProviderOptions(clientId: string, clientSecret: string) {
  * would drop is never redacted first; with a `log` function the library
  * formats nothing, so there are no colors to turn off.
  *
- * `onAPIError.onError` is for the errors nobody meant to log. Anything that is
- * not the library's own `APIError` used to fall through to its router's last
+ * `onAPIError.throw` is for the errors nobody meant to log. Anything that is
+ * not the library's own `APIError` otherwise falls through to its router's last
  * resort, which writes `# SERVER_ERROR:` and the error whole to `console` and
  * answers an empty 500: round the gate, and with everything the error carries.
  * A failed query's message holds its bound parameters, and in an auth route
- * those are addresses and OAuth tokens. Thrown on from here it reaches Hono's
- * `onError` instead, which narrows it through `log.failure` like any other
- * failure and answers in the error envelope.
+ * those are addresses and OAuth tokens. Thrown on, it reaches Hono's `onError`
+ * instead, which narrows it through `log.failure` like any other failure and
+ * answers in the error envelope.
  *
- * The library's own errors it still answers itself, and few of them get here:
- * one a route throws is turned into its response inside the route, a wrong
- * password included, and only one thrown from around the routes arrives. What
- * they log is the only choice left. The library's default wrote a 500's status
- * and error through the instance logger, which is kept; any other one's message
- * it wrote through a module-level logger that `LOG_LEVEL` does not reach, and
- * here that is `debug`, because the response already says it.
+ * `throw` rather than an `onError` that throws, which is how this was done on
+ * 1.6: 1.7 catches what `onError` throws, logs it, and goes on to the last
+ * resort anyway. The library's own errors are still answered by its router
+ * either way, and `serverErrorReporting` below is what logs a 500 among them.
  *
  * Exported for `tests/auth-log.test.ts`, which drives the library's own routes
  * with exactly these options over an in-memory adapter. A refused Google
  * sign-up happens only past a database read, and these are the part of the
  * instance that decides what it logs and what it answers.
  */
-export function authReporting(level: LogLevel) {
+export function authReporting(level: LogLevel): Pick<BetterAuthOptions, "logger" | "onAPIError"> {
   return {
     logger: {
       level,
@@ -87,32 +84,32 @@ export function authReporting(level: LogLevel) {
       // `/?error=…`, which landed on the Overview with nothing on screen saying
       // why. The browser app answers this path with a page that does.
       errorURL: "/auth-error",
-      onError: (error: unknown) => {
-        if (!isAPIError(error)) throw error;
-        if (error.status === "INTERNAL_SERVER_ERROR") {
-          log.fromLibrary("Better Auth", "error", error.status, error);
-        } else {
-          log.fromLibrary("Better Auth", "debug", error.message);
-        }
-      },
+      throw: true,
     },
-  } satisfies Pick<BetterAuthOptions, "logger" | "onAPIError">;
+  };
 }
+
+/**
+ * A line in the log for a request the library answered with a 500 of its own.
+ *
+ * It turns those into responses without an error reaching anything of ours, so
+ * nothing else would say one had happened. What is logged is the body, which
+ * is what the caller was told. A refusal is not logged: the response says it.
+ */
+export const serverErrorReporting: BetterAuthPlugin = {
+  id: "simple-balance-error-reporting",
+  onResponse: async (response) => {
+    if (response.status < 500) return;
+    const body = await response.clone().text();
+    log.fromLibrary("Better Auth", "error", `Answered ${response.status}: ${body}`);
+  },
+};
 
 function createAuthInstance() {
   const config = getConfig();
   // Both features act on password accounts. In google mode there are none, and
   // offering a reset there would mint a credential the account policy refuses.
   const canSendMail = config.localAuthEnabled && mailEnabled();
-  const supportedScopes = [
-    "openid",
-    "profile",
-    "email",
-    "offline_access",
-    "ledger:read",
-    "ledger:stage",
-    "ledger:write",
-  ];
   return betterAuth({
     appName: APP_NAME,
     baseURL: config.baseUrl,
@@ -214,7 +211,7 @@ function createAuthInstance() {
         allowUnlinkingAll: false,
       },
     },
-    database: drizzleAdapter(getDb(), {
+    database: drizzleAdapter(authDatabase, {
       provider: "pg",
       schema,
       usePlural: false,
@@ -270,35 +267,7 @@ function createAuthInstance() {
         },
       },
     },
-    plugins: [
-      mcp({
-        loginPage: "/sign-in",
-        resource: `${config.baseUrl}/mcp`,
-        oidcConfig: {
-          loginPage: "/sign-in",
-          consentPage: "/oauth/consent",
-          allowDynamicClientRegistration: true,
-          requirePKCE: true,
-          allowPlainCodeChallengeMethod: false,
-          scopes: supportedScopes,
-          defaultScope: "openid profile email ledger:read",
-          storeClientSecret: "hashed",
-          metadata: {
-            // Not the list a client ends up asking for, and the wrong place
-            // to narrow one. This feeds Better Auth's own protected-resource
-            // document, which `src/server/api.ts` re-serves narrowed on every
-            // path it is reachable from, this plugin's `/api/auth` one
-            // included. Left wide because the plugin's fallback when this is
-            // absent is its four OpenID defaults, which name no ledger scope at
-            // all: a client following that would authorize with nothing it
-            // could call a tool with. `scopes` above is the separate question
-            // of what `/authorize` accepts, and must keep every tier, because
-            // the step-up challenge sends clients back to ask for one.
-            scopes_supported: supportedScopes,
-          },
-        },
-      }),
-    ],
+    plugins: [serverErrorReporting, ...oauthPlugins(config.baseUrl)],
   });
 }
 
@@ -323,7 +292,7 @@ export async function getWebIdentity(headers: Headers) {
 export async function actorFromMcpSession(session: {
   userId: string;
   clientId: string;
-  scopes: string;
+  scopes: string[];
 }): Promise<{ actor: Actor; scopes: Set<string> } | null> {
   const [authUser] = await getDb()
     .select({ id: user.id })
@@ -339,6 +308,6 @@ export async function actorFromMcpSession(session: {
       source: "mcp",
       clientId: session.clientId,
     },
-    scopes: new Set(session.scopes.split(/\s+/).filter(Boolean)),
+    scopes: new Set(session.scopes),
   };
 }

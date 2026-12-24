@@ -40,6 +40,8 @@ describe("every exported service write", () => {
   const UNAUDITED_MODULES: Record<string, string> = {
     "src/server/services/billing.ts":
       "A billing row is this deployment's bookkeeping with a payment processor rather than somebody's own history of their books, and most of these writes run from a webhook or a sweep with no Actor to attribute a row to. services.md 2.5 argues it in full and keeps the test for a new write: would a person read this row back as something they did?",
+    "src/server/services/oauth-legacy.ts":
+      "One release of writing each OAuth grant into a second set of tables, so a replica still running the last release honors it. Nothing here is a decision: every row copied, mirrored or dropped follows one somebody made elsewhere, and revoking, which is the one a person does, is audited in connected-apps.ts where it is done.",
   };
 
   /**
@@ -68,8 +70,16 @@ describe("every exported service write", () => {
       "Deletes dynamic registrations that nobody consented to and that were never issued a token. The rows are anonymous by construction, so there is no person whose history this belongs in; a registration tied to an account is left alone.",
     markClientAuthorized:
       "Stamps an OAuth client the first time it is approved or issued a token, so the sweep above never deletes one somebody used. The approval and the token are the person's history, and neither is recorded by this; the stamp is a fact about a registration, which may be shared by several accounts and belongs to none of them.",
-    retireRefreshToken:
-      "Deletes the refresh token a successful refresh was made with, in the same response that issues its replacement. It is the token endpoint's own rotation, run on every refresh with nobody present, and the grant it belongs to is unchanged: an audit row per refresh would fill somebody's history with a thing they never did.",
+    registerOauthClient:
+      "Dynamic registration is anonymous: an agent names itself before anybody has signed in, so there is no person whose history this belongs in. What a person does is approve it, on the consent screen.",
+    deleteExpiredTokens:
+      "Clears the used and expired tokens one agent leaves behind, on its own refresh and with nobody present. The grant is unchanged, and none of the rows would have been honored.",
+    exchangeTokens:
+      "Trades a code or a refresh token for tokens on an agent's request, with nobody present. It renews access somebody already approved, and Settings shows when each agent was last issued any.",
+    openConsentRequest:
+      "Holds an authorization for the ten minutes somebody has to answer it. Nothing has been approved, and most of these are answered or forgotten without anything having happened to the ledger.",
+    answerConsentRequest:
+      "Takes that request up when it is answered. The approval is recorded as a consent row, which Settings lists with its date, and a refusal leaves nothing to look back on.",
     setIdempotent:
       "The idempotency record, which is how a retry gets the first answer back rather than a second write. It is infrastructure for the mutation beside it, and that mutation audits what it did.",
     pruneIdempotencyRecords:

@@ -150,7 +150,7 @@ export function withTransaction<T>(
  * fraction of the time connections were held. Routing the twelve through
  * `withTransaction` was the other fix, and it holds until the next direct call,
  * which is untimed again with nothing to say so. `getDb()` is the door all of
- * them already use, Better Auth's adapter included, since it is handed this
+ * them already use, Better Auth's adapter included, since it resolves to this
  * same instance. Wrapping `transaction` on the instance is what instruments a
  * site added tomorrow by existing rather than by somebody remembering. A
  * savepoint is `transaction` on the transaction object rather than on this

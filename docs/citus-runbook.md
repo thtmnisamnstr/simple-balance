@@ -185,6 +185,23 @@ run without it dies on the first statement whose work is already done, with an
 error describing the symptom rather than the situation. And it is one
 transaction: it either distributes everything or changes nothing.
 
+Then the four tables `0028` added, which `0023` was written before:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+  -c "set local citus.multi_shard_modify_mode = 'sequential'" \
+  -c "select create_reference_table('auth_agent_client')" \
+  -c "select create_reference_table('auth_agent_refresh')" \
+  -c "select create_reference_table('auth_agent_access')" \
+  -c "select create_reference_table('auth_agent_consent')"
+```
+
+A cluster that was already distributed when it upgraded has nothing to do here:
+`0028` did it. Without this step the application still works, but those four
+tables stay on the coordinator alone rather than being copied to every node.
+`select citus_table_type, count(*) from citus_tables group by 1` should answer
+17 distributed and 18 reference.
+
 **Take a dump first.** It rewrites fourteen primary keys and rebuilds every index
 on them, and while it is atomic, an `ALTER TABLE` that takes a lock on
 `posting` for the duration is not something to meet unprepared.

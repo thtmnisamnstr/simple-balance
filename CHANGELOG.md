@@ -15,28 +15,68 @@ process answered nobody else. Sending one took an account here or an agent's
 token, on the import and its preview alike. The same 1.5 MiB now takes a tenth
 of a second.
 
-**Forty dependency advisories are closed — two critical, twenty-six high, ten
-moderate and two low.** Seven are in packages the application's image carries,
-and four of those are loaded. `papaparse` is the one above. `@hono/node-server`
-moves to 2.1.13 for two: it read a backslash in a path as a slash, so a proxy
-in front and the server behind could disagree about which page was asked for,
-and it now answers 400 to a backslash or an encoded dot segment. 0.2.2 had
-already closed the one way that mattered here, `/metrics`, from its own side.
-The other is in WebSocket upgrades, which nothing here offers, and `hono`
-4.13.28 closes one in an AWS Lambda adapter nothing here uses. `cross-spawn`
-7.1.2 closes three about starting programs on Windows, one of them critical, and
-arrives under the MCP SDK, whose client half is never loaded.
+**A burst of sign-in attempts stops at the limit.** Attempts are counted in
+PostgreSQL so every replica shares the count, and the count was read before it
+was written, so attempts sent at the same moment could pass it by about the
+number of database connections. Twenty-five sent at once are now stopped at
+three, which is the limit.
+
+**An agent's tokens are stored as hashes, in tables of their own.** The old
+tables still hold them as they were, and are kept up to date for this release so
+that a server running 0.2.2 can go on serving agents during a rolling update. So
+a copy of the database holds nothing an agent could use only once a later
+release has removed those.
+
+**A refresh token used twice signs its agent out.** Within thirty seconds a
+second use is an agent whose reply was lost, and it gets the same reply again.
+After that it means two programs hold one token, so every token that agent holds
+for that person is revoked and it has to be signed in again. 0.2.2 refused the
+second use and left the rest alone.
+
+**Forty-five dependency advisories are closed — three critical, twenty-nine
+high, ten moderate and three low.** Five are in `better-auth`, which moves from
+1.6 to 1.7. One of the five reached this product, the sign-in limit above; the
+others need a feature it does not turn on. Seven more are in packages the
+application's image carries, and four of those are loaded. `papaparse` is the
+one above. `@hono/node-server` moves to 2.1.13 for two: it read a backslash in a
+path as a slash, so a proxy in front and the server behind could disagree about
+which page was asked for, and it now answers 400 to a backslash or an encoded
+dot segment. 0.2.2 had already closed the one way that mattered here,
+`/metrics`, from its own side. The other is in WebSocket upgrades, which nothing
+here offers, and `hono` 4.13.28 closes one in an AWS Lambda adapter nothing here
+uses. `cross-spawn` 7.1.2 closes three about starting programs on Windows, one
+of them critical, and arrives under the MCP SDK, whose client half is never
+loaded.
 
 The rest are in no image. Thirty-one, twenty-three of them in `tar`, were under
 the Pulumi programs, and `npm ci` in `deploy/pulumi` installs the packages
 without them. `vite` 8.4.5 closes a critical one in a development server opened
 to a network, which this repository's configuration never does, and `parse5`
-closes one under the test tools. Five remain, all in `better-auth`
-and all fixed only in its 1.7 line. One of the five reaches this product, rated
-low: a burst of sign-in attempts sent at once can pass the limit by about the
-number of database connections.
+closes one under the test tools. `npm audit` reports nothing in any of the three
+lockfiles.
+
+### Changed
+
+**Agents sign in through better-auth 1.7's OAuth server.** 1.7 replaced the one
+this product was built on, with different endpoints, tables and rules. Every
+address an agent already uses still answers, every agent connected to 0.2.2
+stays connected, and what each may do is unchanged.
+
+Four things look different to a client. A token request that is refused for its
+code or its refresh token answers 400, as the specification has it, where it was
+401; the `error` beside it is the same. The address an agent is sent back to
+carries `iss`, naming this deployment, and discovery says so. An authorization
+link naming an address the agent never registered opens a page that says so,
+where it answered with JSON. And an agent that registered an address on
+`127.0.0.1`, `localhost` or `[::1]` may come back on another port, which a
+program that picks a free one each time needs.
 
 ### Fixed
+
+**Agents connecting to an `ha` cluster at the same moment no longer fail.** Two
+approvals written together could each hold what the other was waiting for, and
+the database canceled one with a 500. With twelve agents connecting at once to a
+three-node cluster, 0.2.2 failed 32 of 48 and this release none.
 
 **The Citus image starts again when it is built today.** Its PostgreSQL base is
 pinned and the headers it compiled the extension against were not, so once 18.7

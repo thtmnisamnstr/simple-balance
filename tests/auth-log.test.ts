@@ -290,10 +290,10 @@ describe("what the auth library answers, reporting through here", () => {
 
   /**
    * What `mayCreateAuthUser` does for an address `ALLOWED_EMAILS` turns away:
-   * the user hook answers false, the library's `createOAuthUser` then reads
-   * `.id` off nothing, and its catch logs the TypeError itself. The sign-in
-   * screen turns that 401 into its "could not sign you in with Google" alert;
-   * an empty 500 it can do nothing with.
+   * the user hook answers false. The sign-in screen turns the 401 into its
+   * "could not sign you in with Google" alert; an empty 500 it can do nothing
+   * with. 1.6 read `.id` off the user it had not made and logged the TypeError;
+   * 1.7 expects the refusal and says nothing.
    */
   it("answers a Google sign-up the rule refuses with the library's 401", async () => {
     const auth = await libraryWith("info", {
@@ -303,13 +303,8 @@ describe("what the auth library answers, reporting through here", () => {
           clientSecret: "auth-log-test-secret",
           verifyIdToken: async () => true,
           getUserInfo: async () => ({
-            user: {
-              id: "g-1",
-              email: "turned.away@example.com",
-              emailVerified: true,
-              name: "T",
-            },
-            data: {},
+            user: { email: "turned.away@example.com", emailVerified: true, name: "T" },
+            data: { sub: "g-1" },
           }),
         },
       },
@@ -324,17 +319,16 @@ describe("what the auth library answers, reporting through here", () => {
 
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({ code: "OAUTH_LINK_ERROR" });
-    expect(lines.join("\n")).not.toContain("turned.away@example.com");
-    expect(lines).toContainEqual(
-      expect.stringMatching(/^error: \[Better Auth\] Error \[TypeError\]: Cannot read/),
-    );
+    expect(lines).toEqual([]);
   });
 
   /**
-   * Anything that is not the library's own error fell through to its router's
-   * last resort, which wrote `# SERVER_ERROR:` and the error whole to
-   * `console`, bound parameters and all. Thrown on, it reaches the Hono
-   * handler that narrows it through `log.failure`.
+   * Anything that is not the library's own error falls through to its router's
+   * last resort, which writes `# SERVER_ERROR:` and the error whole to
+   * `console`, bound parameters and all. Thrown on, it reaches the Hono handler
+   * that narrows it through `log.failure`. An `onError` that throws was enough
+   * on 1.6 and is swallowed on 1.7, so this drives the route rather than
+   * calling the option.
    */
   it("hands an error that is not its own to the application, and writes none of it", async () => {
     let failing = false;
@@ -366,27 +360,38 @@ describe("what the auth library answers, reporting through here", () => {
   });
 
   /**
-   * The library answers its own errors, so what they log is all that is left
-   * to choose, and few arrive: one a route throws, a wrong password included,
-   * becomes its response inside the route. A 500 is written at error, as the
-   * library's default did; anything else it wrote through a logger of its own
-   * that `LOG_LEVEL` does not reach, and it is `debug` here.
+   * The library answers its own errors without any reaching the application, so
+   * a 500 among them is logged on its way out. A refusal says itself in the
+   * response and is not logged.
    */
-  it("writes a failure of its own at error, and a refusal at debug", async () => {
-    await libraryWith("debug", {});
-    const { authReporting } = await import("../src/server/auth.js");
-    const { APIError } = await import("better-auth/api");
-    const { onError } = authReporting("debug").onAPIError;
+  it("writes a failure of its own at error, and nothing for a refusal", async () => {
+    vi.resetModules();
+    const { serverErrorReporting } = await import("../src/server/auth.js");
+    const { APIError, createAuthEndpoint } = await import("better-auth/api");
+    const answer = (path: string, status: "INTERNAL_SERVER_ERROR" | "FORBIDDEN") =>
+      createAuthEndpoint(path, { method: "POST" }, async () => {
+        throw new APIError(status, { message: `${status} for pat.private@example.com` });
+      });
+    const auth = await libraryWith("debug", {
+      plugins: [
+        serverErrorReporting,
+        {
+          id: "failing",
+          endpoints: {
+            breaks: answer("/breaks", "INTERNAL_SERVER_ERROR"),
+            refuses: answer("/refuses", "FORBIDDEN"),
+          },
+        },
+      ],
+    });
     const lines = captureConsole();
 
-    await onError(
-      new APIError("INTERNAL_SERVER_ERROR", { message: "No session for pat.private@example.com" }),
-    );
-    await onError(new APIError("FORBIDDEN", { message: "Not for pat.private@example.com" }));
+    expect((await post(auth, "/breaks", {})).status).toBe(500);
+    expect((await post(auth, "/refuses", {})).status).toBe(403);
 
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^error: \[Better Auth\] INTERNAL_SERVER_ERROR /);
-    expect(lines[0]).toContain("No session for [email address]");
-    expect(lines[1]).toBe("debug: [Better Auth] Not for [email address]");
+    const written = lines.filter((line) => /INTERNAL_SERVER_ERROR|FORBIDDEN/.test(line));
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatch(/^error: \[Better Auth\] Answered 500: /);
+    expect(written[0]).toContain("for [email address]");
   });
 });

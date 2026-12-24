@@ -20,7 +20,11 @@ import { repoRoot, sourceFiles } from "./support/source.js";
 const read = (relative: string) => readFileSync(path.join(repoRoot, relative), "utf8");
 
 const SCHEMA = "src/server/db/schema.ts";
-const DISTRIBUTION = "drizzle/0023_citus_distribution.sql";
+/** The migrations that hand tables to Citus: the first, and each since that added one. */
+const DISTRIBUTION = [
+  "drizzle/0023_citus_distribution.sql",
+  "drizzle/0028_oauth_provider_tables.sql",
+];
 
 /**
  * Every table the schema declares, by the name PostgreSQL knows it as.
@@ -33,9 +37,9 @@ const DISTRIBUTION = "drizzle/0023_citus_distribution.sql";
 const declaredTables = (): string[] =>
   [...read(SCHEMA).matchAll(/\bpgTable\(\s*"([a-z_]+)"/g)].map((match) => match[1]!).sort();
 
-/** The tables `0023` hands to Citus, in either shape. */
+/** The tables those migrations hand to Citus, in either shape. */
 const distributedTables = (): string[] => {
-  const sql = read(DISTRIBUTION);
+  const sql = DISTRIBUTION.map(read).join("\n");
   return [
     ...[...sql.matchAll(/create_distributed_table\('([a-z_]+)'/g)].map((match) => match[1]!),
     ...[...sql.matchAll(/create_reference_table\('([a-z_]+)'/g)].map((match) => match[1]!),
@@ -54,15 +58,18 @@ describe("1.6 — a table added after the distribution migration", () => {
    * coordinator, uncolocated, unable to carry a composite foreign key into a
    * distributed one, and perfectly happy on every profile CI can run.
    *
-   * So the migration's list is checked against the schema rather than trusted.
+   * So the migrations' lists are checked against the schema rather than trusted.
    * A new table fails here, in the change that adds it, where the answer is
-   * still cheap: distribute it in a new migration, or give it a reason to be a
-   * reference table and say so.
+   * still cheap: distribute it in the migration that creates it, or give it a
+   * reason to be a reference table and say so, and add that file to the list
+   * above. `0028` is the first to have done so.
    */
-  it("is named by 0023 as either distributed or replicated", () => {
+  it("is named by a migration as either distributed or replicated", () => {
     const covered = new Set(distributedTables());
     const missing = declaredTables().filter((table) => !covered.has(table));
-    expect(missing, `${DISTRIBUTION} names neither shape for these tables`).toEqual([]);
+    expect(missing, `${DISTRIBUTION.join(" and ")} name neither shape for these tables`).toEqual(
+      [],
+    );
   });
 
   /**

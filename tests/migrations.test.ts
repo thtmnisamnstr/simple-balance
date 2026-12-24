@@ -403,6 +403,38 @@ describe("migration baseline", () => {
   });
 
   /**
+   * A 0.2.2 replica goes on reading and writing the old three OAuth tables
+   * while a rollout moves, so 0028 may add to them and take nothing away: no
+   * column, no row, no rename. And a table it creates has to be handed to Citus
+   * by it, because 0023 will never run again.
+   */
+  it("adds the new OAuth tables beside the ones the last release reads", async () => {
+    const sql = await readFile(
+      path.join(migrationDirectory, "0028_oauth_provider_tables.sql"),
+      "utf8",
+    );
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    const created = [...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1]);
+
+    expect(created.sort()).toEqual([
+      "auth_agent_access",
+      "auth_agent_client",
+      "auth_agent_consent",
+      "auth_agent_refresh",
+    ]);
+    expect(statements).not.toMatch(/\bDROP\b|\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b/i);
+    expect(statements.match(/ADD COLUMN[^;]*/gi)).toEqual([
+      `ADD COLUMN "adopted_at" timestamp with time zone`,
+      `ADD COLUMN "adopted_at" timestamp with time zone`,
+    ]);
+    const replicated = [...statements.matchAll(/create_reference_table\('([a-z_]+)'/g)];
+    expect(replicated.map((match) => match[1]).sort()).toEqual(created);
+  });
+
+  /**
    * 0026 is written and unreleased, so it can still be regenerated, and a
    * regeneration is where its two promises break without anybody meaning
    * them to. The columns are metadata-only: two nullable origins and a kind

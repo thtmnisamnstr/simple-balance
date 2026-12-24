@@ -60,14 +60,16 @@ const parameterList = (body: string): string => {
  * A declaration that advertises the parameter and cannot be composed anyway.
  *
  * Two shapes, because they fail differently. A mutation that never hands the
- * parameter to `withTransaction` runs outside the caller's transaction; and
+ * parameter to `withTransaction` — or to `oauthTransaction`, which joins it the
+ * same way and takes it last — runs outside the caller's transaction; and
  * anything that opens `getDb().transaction` while holding the caller's is
  * ignoring it outright, which is worth refusing whether it writes or not.
  */
 const opensItsOwn = (declaration: Declaration, mutations: ReadonlySet<string>) =>
   /\bgetDb\s*\(\s*\)\s*\.transaction\b/.test(declaration.body) ||
   (mutations.has(declaration.name) &&
-    !/\bwithTransaction\s*\(\s*transaction\b/.test(declaration.body));
+    !/\bwithTransaction\s*\(\s*transaction\b/.test(declaration.body) &&
+    !/\boauthTransaction\s*\([\s\S]*,\s*transaction\s*,?\s*\)/.test(declaration.body));
 
 const read = (files: readonly SourceFile[]): Declaration[] =>
   files.flatMap((file) =>
@@ -142,7 +144,7 @@ describe("reading the service layer", () => {
 
 describe("a service mutation", () => {
   // Every real declaration passes, so the shapes that matter are stated here
-  // instead. All four delegate their writing, which is the case the reader used
+  // instead. Each delegates its writing, which is the case the reader used
   // to miss entirely: the composable one, the one that opens its own
   // transaction while holding the caller's, the one that writes through the
   // pool without opening one at all, and the read that is allowed to join a
@@ -161,6 +163,12 @@ describe("a service mutation", () => {
       "export async function escapes(transaction?: DbTransaction) {",
       "  return saveThing(transaction ?? getDb());",
       "}",
+      "export async function joinsOauth(transaction?: DbTransaction) {",
+      "  return oauthTransaction(async (tx) => saveThing(tx), transaction);",
+      "}",
+      "export async function dropsOauth(transaction?: DbTransaction) {",
+      "  return oauthTransaction(async (tx) => saveThing(tx));",
+      "}",
       "export async function reads(transaction?: DbTransaction) {",
       "  const runner = transaction ?? getDb();",
       "  return runner.select().from(things);",
@@ -172,7 +180,14 @@ describe("a service mutation", () => {
         .filter((it) => /\btransaction\?\s*:\s*DbTransaction\b/.test(it.parameters))
         .map((it) => [it.name, opensItsOwn(it, named)]),
     );
-    expect(verdict).toEqual({ joins: false, owns: true, escapes: true, reads: false });
+    expect(verdict).toEqual({
+      joins: false,
+      owns: true,
+      escapes: true,
+      joinsOauth: false,
+      dropsOauth: true,
+      reads: false,
+    });
   });
 
   it("joins the caller's transaction rather than opening its own", () => {

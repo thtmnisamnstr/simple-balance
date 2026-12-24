@@ -2,11 +2,11 @@ import { and, eq, isNotNull, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { atMost, enter, type Actor } from "../../shared/domain.js";
 import { getDb } from "../db/client.js";
+import { oauthTransaction } from "../db/oauth-transaction.js";
 import {
   categories,
   importBatches,
   ledgerAccounts,
-  oauthConsent,
   recurrences,
   stagedTransactions,
   transactions,
@@ -16,6 +16,7 @@ import {
 import { notFound, validationError } from "./errors.js";
 import { log } from "../log.js";
 import { closeBillingForDeletion, hasLiveSubscription } from "./billing.js";
+import { listConnectedApps } from "./connected-apps.js";
 
 /**
  * Deleting an account, and everything that was in it.
@@ -153,12 +154,7 @@ export async function summarizeOwnData(actor: Actor): Promise<OwnDataSummary> {
       .from(transactions)
       .where(eq(transactions.userId, actor.userId)),
   );
-  const connectedAgents = await countOf(
-    getDb()
-      .select({ count: sql<number>`count(distinct client_id)::int` })
-      .from(oauthConsent)
-      .where(and(eq(oauthConsent.userId, actor.userId), eq(oauthConsent.consentGiven, true))),
-  );
+  const connectedAgents = (await listConnectedApps(actor)).length;
 
   return {
     accounts,
@@ -207,7 +203,9 @@ export async function deleteOwnAccount(
   // because it compares Stripe against rows that no longer exist.
   await closeBillingForDeletion(actor);
 
-  await db.transaction(async (tx) => {
+  // Through this one because the cascade takes their agents' tokens with it,
+  // and an agent may be renewing one at this moment.
+  await oauthTransaction(async (tx) => {
     // No user column on this one, so the cascade cannot see it, and three
     // different flows land here holding the id three different ways: a pending
     // password reset stores it bare, while an abandoned account link and an

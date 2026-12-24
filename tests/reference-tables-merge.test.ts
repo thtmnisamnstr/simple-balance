@@ -81,6 +81,11 @@ const NOT_A_REFERENCE: Readonly<Record<string, string>> = {
     "A stored response, replayed verbatim so a second submit of the same request returns what the first one did. Rewriting it would make a replay answer differently from the call it is a replay of, which is the whole property.",
   importBatches:
     "`mapping` is the column headings of somebody's bank file — which heading held the date, which held the amount. It names columns in a file, never a row in this ledger.",
+  oauthClient:
+    "A registered agent. Its lists are redirect addresses, scopes and contacts, all of them the agent's own words about itself.",
+  oauthRefreshToken:
+    "Scopes, and what was asked for when somebody signed in. Nothing of the ledger's.",
+  oauthAccessToken: "The same as the refresh token it was issued beside.",
   mcpSigningKeys: "Two JWKs. Cryptographic material, with no ledger reference in it.",
   billingOperations:
     "`result` is what Stripe answered. It belongs to the vendor's side of the conversation and carries nothing of this ledger's.",

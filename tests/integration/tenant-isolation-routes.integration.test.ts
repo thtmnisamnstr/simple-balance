@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Client as PgClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 /**
  * Every route that names a record in its path, asked for by somebody the record
@@ -321,39 +322,9 @@ integration("another person's record, by every route that names one", () => {
 
     // An agent connected to the first person, which only the OAuth flow makes,
     // so its three rows are written directly as that flow would leave them.
-    const { getDb } = client;
-    const schema = await import("../../src/server/db/schema.js");
     const clientId = "tenant-routes-agent";
-    await getDb()
-      .insert(schema.oauthApplication)
-      .values({
-        id: `app-${clientId}`,
-        name: "Owner's agent",
-        clientId,
-        redirectUrls: "http://127.0.0.1:7777/callback",
-        type: "web",
-      });
-    await getDb()
-      .insert(schema.oauthConsent)
-      .values({
-        id: `consent-${clientId}`,
-        clientId,
-        userId: owner.userId,
-        scopes: "openid ledger:read",
-        consentGiven: true,
-      });
-    await getDb()
-      .insert(schema.oauthAccessToken)
-      .values({
-        id: `token-${clientId}`,
-        accessToken: `access-${clientId}`,
-        refreshToken: `refresh-${clientId}`,
-        accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
-        refreshTokenExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        clientId,
-        userId: owner.userId,
-        scopes: "openid ledger:read",
-      });
+    await seedAgent(clientId, "Owner's agent");
+    await seedGrant(owner.userId, clientId, "openid ledger:read");
 
     seed = {
       account,

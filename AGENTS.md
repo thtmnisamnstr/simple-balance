@@ -429,8 +429,9 @@
   `0022_plans_and_billing.sql`, `0023_citus_distribution.sql`,
   `0024_active_accounts.sql` and `0025_subscription_cancel_at.sql` in 0.2.0,
   and `0026_ledger_file_origins.sql` and
-  `0027_oauth_client_first_authorized.sql` in 0.2.2. None is written and
-  unreleased; the next schema change starts at `0028`.
+  `0027_oauth_client_first_authorized.sql` in 0.2.2.
+  `0028_oauth_provider_tables.sql` is written and unreleased; the next schema
+  change after it starts at `0029`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -453,14 +454,18 @@
   column with no default to `auth_oauth_application` and backfills it from the
   consent and token rows, which touches one row per OAuth client and nothing of
   anybody's ledger; all three OAuth tables are reference tables on a cluster.
+  `0028` adds better-auth 1.7's four OAuth tables and copies every live grant
+  into them, hashing its tokens; the old three stay, because a 0.2.2 replica
+  reads them by name while a rollout moves, and it makes the new ones reference
+  tables itself where `0023` has distributed the database.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
   the Citus extension being installed, so the `single` profile — whose database
   machine runs a plain PostgreSQL 18 — records it as run and keeps the schema it
   had, and so does any deployment pointed at a database of its own. That gate is
-  what let the profile grow a database of its own with no migration at all. It
-  is also the only place the cluster's
+  what let the profile grow a database of its own with no migration at all. But
+  for the four tables `0028` adds, it is also the only place the cluster's
   schema is written down, which is why `deploy/citus/` no longer holds a second
   copy — `docs/citus-runbook.md` points an operator at the migration itself for
   the by-hand path. Two references
@@ -485,6 +490,17 @@
   `Deprecation` and `Sunset` headers. A capability a client had does not narrow.
   Removing any of those is a later release's job, after the deprecation has been
   in the field. `docs/standards/writing.md` has the reasoning.
+- An agent's sign-in is kept in two sets of tables for one release, and
+  `src/server/services/oauth-legacy.ts` is what keeps them agreeing: what a
+  0.2.2 replica issued is copied across the first time it is needed, and what is
+  issued here is written back for it. The release after 0.2.3 stops using the old
+  three and the one after that drops them, with every `legacy_id`; the steps are
+  under SB-031 in `docs/roadmap.md`. Everything that writes either
+  set goes through `oauthTransaction` (`src/server/db/oauth-transaction.ts`),
+  which makes an exchange one transaction and lets one writer through at a time:
+  on a cluster these are reference tables, and agents refreshing together
+  deadlock there without it. Every endpoint better-auth's OAuth provider
+  publishes that this product does not use answers 404, by prefix.
 - Startup must remain the only production migration path. Keep migrations safe
   under the advisory lock and fail readiness on migration failure.
 - Where a deployment provisions the database, nothing on the internet may reach
@@ -548,7 +564,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 27.8% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 27.7% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

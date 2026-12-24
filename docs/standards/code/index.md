@@ -57,7 +57,7 @@ Four mechanisms, and every rule names exactly one:
 | `test` | A named test fails. |
 | `human` | Nothing catches it. A rule marked `human` is a candidate for deletion, and the count below is a number that should be going down. |
 
-**There are 49 `human` rules across the eight guides** — 44 in the seven that
+**There are 50 `human` rules across the eight guides** — 45 in the seven that
 enforce something, and five in `comments.md`, which argues rather than enforces
 and says so. **It went down in 0.2.0, for the first time, and by being worked on
 rather than by being unstated** — which is the whole point of keeping it.
@@ -125,7 +125,7 @@ of the codebase and not of the tools.
 ### Linter: oxlint
 
 **Forced, then confirmed.** `typescript-eslint` does not load under TypeScript
-7, which the application is on (`package.json:81`), so the realistic choice was
+7, which the application is on (`package.json:82`), so the realistic choice was
 oxlint or nothing.
 
 "This repository" is what that sentence used to say, and it is now the wrong
@@ -218,7 +218,7 @@ One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
 sanitize user input (`src/shared/domain.ts:350-351`), one is the CSV-injection
 defense (`src/shared/csv.ts:570`), and one scrubs a CSP report before it reaches
-the log (`src/server/api.ts:1592`), where the body is attacker-controlled and a
+the log (`src/server/api.ts:1456`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
 one of these was written on purpose, and the code that strips control characters
@@ -304,7 +304,7 @@ in the same breath, which reads as one toolchain over one tree.
 those files failed a format check — `scripts/capacity/load.mjs`,
 `scripts/capacity/schedule.mjs`, `scripts/ralph/git-guard.mjs`,
 `scripts/ralph/runner.mjs`, and `scripts/set-version.mjs`, the tool the release
-procedure runs first (`docs/upgrades.md:2304`) — while all thirteen Pulumi
+procedure runs first (`docs/upgrades.md:2337`) — while all thirteen Pulumi
 modules happened to be clean, so the gap stayed invisible while
 `npm run verify` went on passing. The five are formatted now, and the test
 below holds every file the command does not reach to the formatter anyway. `typescript.md` §3.5 records
