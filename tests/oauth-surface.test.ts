@@ -58,7 +58,7 @@ describe("the OAuth library's own routes", () => {
     const reachable: string[] = [];
     for (const { method, path } of published) {
       if (OURS.has(`${method} ${path}`)) continue;
-      for (const spelling of [path, `${path}/`, `/${path}`, path.replace("o", "%6F")]) {
+      for (const spelling of [path, `${path}/`, `/${path}`, path.replaceAll("o", "%6F")]) {
         const { status } = await ask(method, spelling);
         if (status !== 404) reachable.push(`${method} ${spelling} answered ${status}`);
       }
