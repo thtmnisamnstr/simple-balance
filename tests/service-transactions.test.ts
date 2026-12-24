@@ -273,11 +273,17 @@ describe("committing staged rows", () => {
   it("reads them in the order a delete locks them", () => {
     const source = sourceFiles("src/server/services").find(
       (file) => file.path === "src/server/services/staging.ts",
-    )!.code;
-    const start = source.indexOf("export async function commitStages(");
-    const body = source.slice(start, source.indexOf("\nexport ", start + 1));
-    const ordered = body.indexOf(".orderBy(stagedTransactions.id)");
-    expect(ordered, "ordered by id").toBeGreaterThan(-1);
-    expect(ordered).toBeLessThan(body.indexOf(".update(stagedTransactions)"));
+    )!;
+    const bodyOf = (name: string) =>
+      topLevelDeclarations(source).find((declaration) => declaration.name === name)!.body;
+    // The batches of an action divide it in id order, and each reads its own
+    // rows in that order too.
+    for (const action of ["deleteStages", "commitStages"]) {
+      expect(bodyOf(action), action).toContain("inIdOrder(parsed.stagedIds)");
+    }
+    for (const batch of ["deleteStageBatch", "readyToCommit"]) {
+      expect(bodyOf(batch), batch).toContain("stagedRowsNamed(");
+    }
+    expect(bodyOf("stagedRowsNamed")).toContain(".orderBy(stagedTransactions.id)");
   });
 });

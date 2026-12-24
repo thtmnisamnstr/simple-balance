@@ -74,8 +74,8 @@ queue in front of the books: nothing on it has been posted and nothing on it
 counts. Simple
 Balance reads the CSV, works out the format, maps the columns, parses whatever
 date and number conventions your bank uses, and creates categories and payees as
-it goes. You look at the result before any of it counts, and committing a batch
-is all or nothing.
+it goes. You look at the result before any of it counts, and every row you
+commit is checked before the first one is written.
 
 A bank that offers **OFX, QFX, QIF** or **camt.053** saves you the mapping:
 those say what each field is, and usually which account they are for. A statement
@@ -85,9 +85,11 @@ guess would put every transaction in the wrong month.
 
 A file of a few thousand rows takes a minute or so to stage, and the same again
 to commit. Both say how far along they are while they work, row by row, so a
-long wait looks like a long wait rather than like nothing happening. Because a
-commit is all or nothing, a bar that stops on a refusal means nothing was
-written, and the message beside it says so. If the connection goes instead, the
+long wait looks like a long wait rather than like nothing happening. When a
+commit is refused, nothing was written, and the message says so. More than 500
+rows are written 500 at a time, so if one stops after it has started, the message
+says how many are in, and pressing the button again finishes the rest. If the
+connection goes instead, the
 message says that too and asks you to reload — the work is never canceled
 because a browser went away, so it may well have finished.
 
@@ -161,8 +163,8 @@ look alike, two coffees on the same morning, are never taken for each other.
 Deleted transactions are not added, and an account that was archived arrives
 archived, put away today rather than on the day it was; moving a file, below,
 brings both as they were. A file of more than
-10,000 transactions goes in parts, each all or nothing, and choosing the file
-again after one stopped picks up where it left off. On the free plan, which
+10,000 transactions goes in parts, each checked before any of it is written, and
+choosing the file again after one stopped picks up where it left off. On the free plan, which
 keeps three accounts in use, you choose which of the file's new accounts arrive
 archived; their transactions wait in Staged until there is room to restore them.
 Your regional defaults and theme come from the file only where this copy has
@@ -521,9 +523,9 @@ the deployment's Stripe account has turned on, and the card is always there.
 in use are frozen. Each stays on the Accounts page with a **Frozen** badge, is
 readable in full, and counts toward every balance and report: nothing is hidden
 and nothing is deleted. What it refuses is change. No new entry, no edit to or
-deletion of an entry it holds, no rename, and it cannot be archived or deleted
-either; a payee or category merge that would rewrite one of its entries is
-refused whole rather than done in part. Upgrading makes every account usable
+deletion of an entry it holds, and no rename; a payee or category merge that
+would rewrite one of its entries is refused whole rather than done in part. It
+can still be put away: archived, or deleted while nothing is on it. Upgrading makes every account usable
 again.
 
 **Which accounts stay usable is chosen once.** When a plan starts limiting you,

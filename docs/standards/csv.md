@@ -222,7 +222,7 @@ was responsible for — and the defect is in this guide, not in the code.
 
 **Settled.** The download filename is dated in the person's own timezone,
 through `todayIn(timezone)` like every other "today" in this product
-(`src/server/services/import-export.ts:1398-1405`). It used to read the server
+(`src/server/services/import-export.ts:1530-1537`). It used to read the server
 clock, so somebody at UTC+13 downloading at 09:00 got yesterday's date on the
 file — the one thing a dated filename exists to get right.
 
@@ -541,7 +541,7 @@ and nothing would catch it until an importer did.
 **House, the per-shape column contract.** **A deposit** fills
 `destination_amount` and `destination_currency`; the source columns are empty.
 **A withdrawal** fills the source columns. **A transfer** fills both and
-`effective_rate` (`src/server/services/transactions.ts:495-608`).
+`effective_rate` (`src/server/services/transactions.ts:502-615`).
 
 **House, the split contract.** **A split** travels in `legs_json` as an array of
 at least two objects, each with `categoryName`, `amount` and `note`
@@ -569,7 +569,7 @@ that transfer actually got. On import the two amounts travel on the staged row
 and the rate does not, because the rate is `destination / source` and
 recomputing it from the amounts cannot disagree with them. If the two accounts
 chosen at commit share a currency, the commit refuses: "Same-currency transfer
-amounts must match" (`src/server/services/transactions.ts:581-636`). That is the
+amounts must match" (`src/server/services/transactions.ts:588-643`). That is the
 right refusal. A rate is a fact about a movement, not a preference.
 
 **Binding.** `AGENTS.md`: "Preserve audit history, transaction provenance, and
@@ -595,7 +595,7 @@ install, then commit the queue. **Preserved:**
 - The payee to within `cleanHumanName`: NFKC, trimmed, internal whitespace
   collapsed, and rewritten to the receiving ledger's canonical spelling where it
   already has one (section 9). `canonicalizeImportedPayees`
-  (`src/server/services/import-export.ts:439-494`) does that on every import, so
+  (`src/server/services/import-export.ts:458-501`) does that on every import, so
   `ACME  Co` comes back as `ACME Co` and a payee the receiving ledger already
   spells its own way comes back in that spelling. Byte-exact payee text is not
   preserved and is not meant to be.
@@ -604,7 +604,7 @@ install, then commit the queue. **Preserved:**
 - The category, by name, matched or created in the receiving ledger. Including
   on a transfer, which stages as a partial rather than a draft and had its
   category silently dropped until the resolver learned to look there
-  (`src/server/services/import-export.ts:555-558`).
+  (`src/server/services/import-export.ts:689-692`).
 - The split, leg by leg, by category name, with each leg's note.
 - The account, by name, and a transfer with both of its accounts, when the
   import reads them (section 9).
@@ -620,11 +620,11 @@ different person import an export of someone else's ledger").
 | The transaction id | It is a foreign ledger's primary key |
 | Account ids | A foreign ledger's primary keys |
 | An account's type, opening balance and everything else about it | Not in the format. An account an import opens starts at zero, and the person says its type. A Simple Balance file carries the rest |
-| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1150-1163`) |
+| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1164-1176`) |
 | Leg ids | Same reason as category ids |
 | The currency | It comes from the account (section 5) |
 | `effective_rate` | Recomputed from the two amounts |
-| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1312-1317`) |
+| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1444-1449`) |
 | Version, timestamps, audit history, template and recurrence provenance | Not in the format. An import is new provenance |
 | Committed status | See below |
 | Byte-exact payee capitalization and spacing | `cleanHumanName` and the canonical rewrite above |
@@ -733,7 +733,7 @@ preserved on what gets stored and ignored on what gets matched.
 - **Payees.** An imported payee is rewritten to the spelling the payee screen
   already considers canonical, using the same query and the same comparator that
   screen uses (`canonicalizeImportedPayees`,
-  `src/server/services/import-export.ts:439-494`). Two copies of "which spelling
+  `src/server/services/import-export.ts:458-501`). Two copies of "which spelling
   wins" is two places for the answer to drift.
 - **Accounts**, when the import sends `accountColumn`
   (`src/server/services/csv-accounts.ts`). A name matches the one account here
@@ -826,10 +826,10 @@ the same strictness:
 1. **The stored fingerprint.** Every staged row gets one key: the external
    reference when the row has one, because that is an identity rather than a
    guess, otherwise a heuristic key over type, date, payee, account and amount
-   (`stagedDuplicateKey`, `src/server/services/transactions.ts:2844-2892`).
+   (`stagedDuplicateKey`, `src/server/services/transactions.ts:2962-3010`).
 2. **The advisory badge.** The queue also looks for a committed transaction of
    the same type, account and amount within `LIKELY_DUPLICATE_DAYS`, which is
-   three (`src/shared/domain.ts:1482`, `src/server/services/staging.ts:630-707`).
+   three (`src/shared/domain.ts:1482`, `src/server/services/staging.ts:642-719`).
    The payee is ignored outright and the date gets three days of latitude, on
    purpose: the bank posts when it settles rather than when the card was swiped,
    and it names the merchant its own way. This decides nothing. It opens a
@@ -855,7 +855,7 @@ each other at `:692`, and
 `tests/integration/csv-roundtrip-fidelity.integration.test.ts:75-123` for the
 external reference surviving a round trip.
 
-## 11. Errors, addressing, and what is all-or-nothing
+## 11. Errors, addressing, and what refuses the whole
 
 **House.** **A bad row is not an error, it is a queue entry.** Every reader in
 `src/shared/csv.ts` and `src/server/services/import-export.ts` returns a row of
@@ -870,26 +870,29 @@ case where the alternative is most tempting, because a file really does arrive
 part good and part bad, and the queue is what lets it.
 
 **Binding** for the commit, **House** for the other two. Three levels, and each
-is all-or-nothing at its own level:
+refuses whole at its own level, before writing anything:
 
-- **The file.** `stageCsv` runs in one transaction. It refuses the whole file
-  for a file-level fault: over the byte limit, over the row cap, unterminated
+- **The file.** `stageCsv` refuses the whole file for a file-level fault: over the byte limit, over the row cap, unterminated
   quotes (`MissingQuotes` or `InvalidQuotes`,
-  `src/server/services/import-export.ts:896-908`), an
+  `src/server/services/import-export.ts:921-933`), an
   account the caller does not own, or no mapping for a file we do not recognize.
   It never refuses a file for a bad row.
 - **The batch.** One import is one `import_batch`, and the queue can be
   filtered, mass-edited and committed by batch id.
-- **The commit.** `AGENTS.md`: "Bulk commits are explicit-ID, validate-first,
-  and atomic." A row that fails validation, or repeats another row in the same
-  selection, refuses the whole selection.
+- **The commit.** `AGENTS.md`: "Bulk commits are explicit-ID and
+  validate-first". A row that fails validation, or repeats another row in the
+  same selection, refuses the whole selection.
+
+Past five hundred rows a stage and a commit are written in batches, and one that
+stops after it has started is finished by sending it again
+([`services.md`](code/services.md) 2.1).
 
 *Checked by:* `tests/bulk-row-cap.test.ts` for the caps,
 `tests/integration/import-export.integration.test.ts:105` for the idempotent
 replay that binds a stage to the file and mapping it was run against, and
 `tests/integration/duplicates.integration.test.ts:282` ("detects selected staged
 duplicates in dry runs and commits atomically only with override") for the
-all-or-nothing commit.
+commit that refuses whole.
 
 **House.** **An issue is addressed by field, with the sentence for a person and
 the field for the form**, which is the shape `common.md` sets for errors
@@ -922,7 +925,7 @@ panel are given the same number for the same fault.
 Blank lines are skipped before anything is counted, so an interior blank leaves
 the number one low; a trailing blank, which is the common case, comes after
 everything it could shift. Nothing else numbers a row at all: the queue shows no
-position (`src/client/pages/StagingPage.tsx:1101-1156`) and a staged row stores no
+position (`src/client/pages/StagingPage.tsx:1104-1159`) and a staged row stores no
 source row number (`src/server/db/schema.ts:998-1124`), so a queue entry is
 traceable to a line only through its `raw_data`.
 
@@ -937,7 +940,7 @@ right preview and a wrong import is a bug rather than a surprise.
 Before a dry run the panel shows the file's own cells. A dry run replaces them
 with the first rows as the server read them — date, payee, account, category,
 amount and the issues each row carries — out of the same `sample` an MCP caller
-receives (`src/server/services/import-export.ts:1189-1192`), rendered through
+receives (`src/server/services/import-export.ts:1199`), rendered through
 `summarizeStagedDraft`, which is the queue's own summarizer rather than a second
 copy of it. A row that could not be assembled is shown from its `partial`.
 
@@ -952,7 +955,7 @@ and adds the answer to the counts and the sample in the insert's own
 words: the archived sentence `getOwnedAccounts` throws, which is one constant
 for that reason (`ACCOUNT_UNAVAILABLE`,
 `src/server/services/transactions.ts:200`), and the freeze refusal
-`assertAccountsWritable` throws (`src/server/services/import-export.ts:1115-1142`).
+`assertAccountsWritable` throws (`src/server/services/import-export.ts:1145-1155`).
 It is added to the preview and not at the insert, which already files it, or
 the stored row would carry it twice.
 
@@ -1075,7 +1078,7 @@ export somebody is most likely to want to open — "did it work, or is my filter
 wrong?" — was the one that could not be opened.
 
 It now takes its columns from a declared list when there are no rows to take
-them from (`src/server/services/import-export.ts:1261-1284`).
+them from (`src/server/services/import-export.ts:1393-1416`).
 
 *Checked by:* `tests/integration/import-export.integration.test.ts`, which
 asserts the empty file's header is character-for-character the header a
@@ -1105,7 +1108,7 @@ and never neutralize the channel.**
   close at this function, bracketing a neighbour, while the next bullet spelled
   its own as doc-comment-plus-function — one guide, one list, two rules.
 - It is applied to exactly eight columns, named at the call site
-  (`src/server/services/import-export.ts:1372-1384`): `payee`, `description`,
+  (`src/server/services/import-export.ts:1504-1516`): `payee`, `description`,
   `category_name`, `external_id`, `notes`, `account_name`,
   `source_account_name`, `destination_account_name`. Free text a person reads,
   and nothing else.
@@ -1164,7 +1167,7 @@ be.
   III has a saved configuration, Actual remembers a mapping. Here the preview
   guesses a mapping from the headings each time, one guess for the page and
   `preview_csv` alike (section 4), and `import_batch.mapping` is stored for the
-  record rather than for reuse (`src/server/services/import-export.ts:1110`).
+  record rather than for reuse (`src/server/services/import-export.ts:1311`).
 - **No conditional rules.** No `if` blocks, no auto-categorization by pattern.
   The roadmap records why, and records the counter-argument: the agent is the
   rules engine, and the agent is not present during an import unless somebody
@@ -1237,7 +1240,7 @@ Checked:
 | Splits across a round trip, and the always-present column | `tests/integration/splits-roundtrip.integration.test.ts` |
 | Cross-tenant import, idempotent replay, deleted rows never exported | `tests/integration/import-export.integration.test.ts` |
 | Scope deferral on a `ledger:stage` import | `tests/integration/mcp-scope-boundaries.integration.test.ts:113-147` |
-| Duplicate guard, staged against staged, and the all-or-nothing commit | `tests/integration/duplicates.integration.test.ts` |
+| Duplicate guard, staged against staged, and the commit that refuses whole | `tests/integration/duplicates.integration.test.ts` |
 | The recognized file hides its mapping controls | `tests/import-ui.test.tsx` |
 | Section 4: the export check and the column guess are the server's, and the page and `preview_csv` are handed the same one | `tests/csv-guide.test.ts`, `tests/import-ui.test.tsx`, `tests/integration/ledger-file-export-route.integration.test.ts` |
 | Section 9: an account column files each row under the account it names, and nothing is opened or picked without somebody | `tests/integration/csv-accounts.integration.test.ts`, `tests/csv-accounts-ui.test.tsx` |

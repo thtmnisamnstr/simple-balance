@@ -52,6 +52,8 @@ const NOT_A_NUMBER: Record<string, string> = {
   "either(file.currencies)": "The currency codes the file states for an account, joined.",
   label: "What a statement file's format is called.",
   "statement.dateExample": "A date as the caller's file writes it.",
+  diagnosis: "The browser's sentence, which `COMPOSED` holds to its numbers.",
+  "words.agent": "Which call an agent makes next, in words.",
   "statement.amountExample": "An amount as the caller's file writes it, not one read from it.",
 };
 
@@ -68,6 +70,11 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
   "change.message": { because: "The active-account choice's refusal.", carries: "limit" },
   frozenAccountRefusal: { because: "Shared with the browser so both say it.", carries: "limit" },
   exceedsBulkSelectionCap: { because: "The ten-thousand row cap.", carries: "limit" },
+  diagnosis: {
+    because:
+      "`rowsLeftOut` in `batches.ts` counts the rows a bulk write left out and those it wrote, and passes on the first one's own reason. Both counts are in the details, and so is every reason.",
+    carries: "unwritten",
+  },
   "side.message": { because: "`resolveEntrySide` returns fixed sentences with no number in them." },
   PLAN_ENDING_REFUSAL: { because: "A constant sentence." },
   PLAN_GRANTED_REFUSAL: { because: "A constant sentence." },

@@ -139,7 +139,9 @@
   whole deployment shares is held for the length of one row's work and never for
   the length of somebody's ledger. One person's requests hold at most a third of
   a replica's database connections, and writes of more than five hundred rows at
-  most half between everybody, one per person (`src/server/db/fair-share.ts`);
+  most half between everybody, one per person (`src/server/db/fair-share.ts`),
+  its place given back between batches so the next one waits for a batch and not
+  for the whole of it;
   what is over waits its turn and none is refused. A service that writes as many
   rows as it is asked to says how many with `expectRows` before it opens its
   transaction.
@@ -188,7 +190,8 @@
 - Updates/deletes require an expected version. Commits, and creates that write
   postings, require idempotency; a record somebody names is protected by its own
   name being unique, so a second submit fails rather than duplicating. Bulk
-  commits are explicit-ID, validate-first, and atomic. The active-account choice
+  commits are explicit-ID and validate-first, and written in batches as the next
+  bullet says. The active-account choice
   is the one update to a ledger record that carries neither, and the reason is in its shape: it
   states the whole set that stays active, so sending it a second time leaves
   exactly the state the first call left, and what serializes it is
@@ -203,12 +206,23 @@
   which writes only the fields it names; revoking an agent, where revoking twice
   is revoking; and deleting the account, which leaves nothing for a stale
   version to protect.
+- No transaction a bulk write opens touches more than five hundred rows
+  (`BATCH_ROWS`), because it holds its locks and its row versions on a database
+  every tenant shares. Five hundred or fewer is one transaction, all or nothing.
+  More goes through `inBatches` (`src/server/services/batches.ts`): **everything
+  that can refuse the action refuses it before anything is written**, then each
+  batch is atomic on its own and leaves a record of itself under the caller's
+  key, and the same request sent again finishes what is left and writes nothing
+  twice. A row that changed after the check is left out and named, never
+  overwritten, and the rest go in. A check that can only be made by writing is
+  worked out beforehand or made by writing and rolling back; one left for after
+  the first batch is a half-done action with nothing to undo it.
 - Ten thousand rows is the cap, and it is the same number everywhere: a mass
   edit, a mass delete, a commit, a CSV import, and a ledger-file part. An import
   that stages more than one action can clear is a cap doing damage. A part's
   records are held to the same number apart from its rows, because every part
-  carries all of them and its one transaction creates or matches each. A
-  filtered selection is bounded in SQL, not after the rows have been read.
+  carries all of them and creates or matches each. A filtered selection is
+  bounded in SQL, not after the rows have been read.
 - `ledger:stage` proposes and never decides. Creating an account or a category,
   bringing an archived category back, or widening what kind of entry it may carry
   are changes to the ledger's own records and need `ledger:write`, wherever they
@@ -246,8 +260,9 @@
   on a limited plan, archived now, and one archived here that the file's
   transactions name — archived categories alike — take the file's transactions
   for the length of the call, the one write into an archived record outside a
-  restore, and each such account is closed by `postClosingBalance` once, at the
-  end of the part, before it commits. A frozen account is never let through.
+  restore, and each such account is closed by `postClosingBalance` once in each
+  transaction that wrote to it, before that commits, so no reader ever finds one
+  holding money. A frozen account is never let through.
   Every transaction is written or the part is refused: a choice that would leave
   one without its account or category is not offered, nor one that would write
   it into an account here whose balance could never come out as the file says;
@@ -255,9 +270,11 @@
   come in new while some of its transactions are already here on another, or a
   category whose kind here would make a transaction both income and spending
   refuses the part before anything is written. Each part is at most ten thousand
-  rows, atomic, idempotent by key and by origin; the part carrying the file's
-  balances is refused when an account comes out different from them, closing
-  pairs left out on this side; recurring transactions are created by the last
+  rows, written in batches, idempotent by key and by origin; the part carrying
+  the file's balances is refused when an account would come out different from
+  them, closing pairs left out on this side, which is worked out from the
+  postings its entries would make and settled before the first is written;
+  recurring transactions are created by the last
   part, so nothing proposes a row nobody imported while a move is under way. The
   archive instant, the deferred close and the archived accounts and categories
   allowed for the call are arguments, never fields, and only
@@ -312,7 +329,8 @@
   do the writing. A page decides it against the session it loaded with, which
   another tab may already have made stale. It is not part of the MCP contract:
   an agent has no browser locale and nothing to be tentative about.
-- Transaction and staged mass edits are atomic and share one selection contract.
+- Transaction and staged mass edits share one selection contract, checked whole
+  before the first batch, and each batch checks its own rows' versions again.
   Explicit rows carry expected versions; all-filtered selections carry a
   server-issued count and `id:version` fingerprint. Never silently move a
   transaction into a different currency, collapse a transfer into a
@@ -580,7 +598,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 26.9% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 26.7% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

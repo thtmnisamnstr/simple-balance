@@ -228,6 +228,12 @@ export function flushDeferredCounts(transaction: DbTransaction) {
   deferredCounts.delete(transaction);
 }
 
+/** What was earned inside a savepoint, once it holds: the transaction around it answers for it. */
+export function handUpDeferredCounts(savepoint: DbTransaction, around: DbTransaction) {
+  for (const count of deferredCounts.get(savepoint) ?? []) countAfterCommit(around, count);
+  deferredCounts.delete(savepoint);
+}
+
 function canonicalizeRequestPayload(value: unknown): unknown {
   if (value === undefined) return undefined;
   if (value === null || typeof value === "string" || typeof value === "boolean") {

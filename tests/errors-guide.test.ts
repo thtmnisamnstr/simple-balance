@@ -67,11 +67,11 @@ const SECOND_AUDIENCE = [
   },
   {
     where: "src/server/services/ledger-file.ts",
-    declaration: "addLedgerFile",
+    declaration: "assertPlannedUnderLock",
     raises: "conflict",
     times: 1,
     because:
-      "A part that met a ledger changed after it was read — an account renamed or added " +
+      "An add or a move that met a ledger changed after it was read — an account renamed or added " +
       "under the name the file's is matched by. The browser's way back is the button beside " +
       "the refusal, named in its own words — Check file again — and an agent has no " +
       "button, so it is told the tool that reads the file again.",
@@ -99,12 +99,21 @@ const SECOND_AUDIENCE = [
     where: "src/server/services/ledger-file.ts",
     declaration: "moveLedgerFile",
     raises: "conflict",
-    times: 2,
+    times: 1,
     because:
-      "A move that met a ledger changed after it was read, and a part whose balances did " +
-      "not come out. For the second, a person is told the two causes they can act on from " +
+      "A part whose balances would not come out. A person is told the two causes they can act on from " +
       "the page that shows which parts are in, and an agent, which cannot see that page, is " +
       "told to preview each earlier part, send the one not yet moved, and this one again.",
+  },
+  {
+    where: "src/server/services/batches.ts",
+    declaration: "rowsLeftOut",
+    raises: "conflict",
+    times: 1,
+    because:
+      "Rows that changed while a bulk write was going in, left out of it. The page reads its " +
+      "list again by itself, so a person needs the count and the reason; an agent is told " +
+      "where the ids and reasons are, and which call reads those rows again.",
   },
   {
     where: "src/server/services/staging.ts",
@@ -264,6 +273,9 @@ describe("a refusal that carries a sentence for an agent", () => {
    * Only the MCP transport reads it. HTTP rendering it as well would change
    * browser copy silently, which is the whole reason the field is separate from
    * `message` rather than replacing it.
+   *
+   * `batches.ts` reads it to write it on: a refusal met part-way through a bulk
+   * write is raised again with how far the write got after each sentence.
    */
   it("is rendered by the MCP transport and by nothing else", () => {
     const readers = [
@@ -273,7 +285,11 @@ describe("a refusal that carries a sentence for an agent", () => {
     ]
       .filter((file) => /\bagentMessage\b/.test(file.code))
       .map((file) => file.path);
-    expect(readers).toEqual(["src/server/mcp.ts", "src/server/services/errors.ts"]);
+    expect(readers).toEqual([
+      "src/server/mcp.ts",
+      "src/server/services/batches.ts",
+      "src/server/services/errors.ts",
+    ]);
   });
 });
 

@@ -128,7 +128,10 @@ posting's currency is tied to its account's by foreign key. Cross-currency
 transfers keep the sent and received amounts separately; the implied rate is
 metadata, not a rate applied anywhere else.
 
-Bulk changes validate first and then apply atomically. Explicit selections carry
+Bulk changes check everything first and then write, up to 500 rows to a
+transaction, so nobody's large edit holds the database everybody shares. A
+request that stops part-way says how far it got, and sending it again finishes
+it without writing anything twice. Explicit selections carry
 row versions. All-matching selections carry a server-issued count and a
 fingerprint of the filtered `id:version` set, so a concurrent change makes the
 request stale rather than quietly changing what it covers. One request covers at
@@ -136,8 +139,8 @@ most 10,000 rows, and the HTTP body limit is sized from that cap. Account change
 preserve native currency, and a transfer cannot be collapsed into a deposit or a
 withdrawal in bulk.
 
-Staged rows never touch balances. Committing a batch validates every row first
-and runs in a single PostgreSQL transaction. A staged mass edit uses the same
+Staged rows never touch balances. Committing validates every row first, and
+writes them the same way. A staged mass edit uses the same
 two selection shapes, resolved through the same filter predicates the queue
 listing uses, so a selection can only ever cover rows that were on screen. It
 writes drafts rather than postings, and revalidates each row it writes, so the

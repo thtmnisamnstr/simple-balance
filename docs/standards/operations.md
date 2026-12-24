@@ -836,7 +836,7 @@ it was given, the range it had to be in, and the number in force instead — and
 is printed once per name at startup, in front of whoever just deployed. What was
 kept from the first pass is the part that mattered most: all six are read at
 startup rather than at the call site. `configuredCsvMaxRows()` used to run inside
-an import (`src/server/services/import-export.ts:887`) and the recurrence limits
+an import (`src/server/services/import-export.ts:912`) and the recurrence limits
 inside a tick, so a message about either arrived hours later in a log nobody was
 reading, or on a deployment that never imported a CSV, not at all.
 `assertConfiguredLimits()` (`src/server/config-limits.ts:286-298`) reads all seven
@@ -851,7 +851,7 @@ is a real answer here — the honest spelling of "do not prune" — where on a c
 it would be a broken deployment. The sibling is right. What is missing is the
 line in `assertConfiguredLimits()`: the value is read inside a scheduler tick
 (`src/server/recurrence-scheduler.ts:215`) and inside the sweep itself
-(`src/server/services/helpers.ts:554`), so a typo in it warns on a timer rather
+(`src/server/services/helpers.ts:560`), so a typo in it warns on a timer rather
 than in front of whoever just deployed — and on a deployment that leaves
 retention off, which is the default, the warning says the value is having no
 effect in a log line nobody correlates with the deploy. `assertConfiguredLimits()`
@@ -1157,7 +1157,7 @@ shutdown, is the slow half.** Migrations run at startup under advisory lock
 (`src/server/index.ts:29,80`; `src/server/scheduler.ts:70,100`), so readiness
 cannot open before they finish. The 0.1.5 notes record that the payee index
 "takes a moment to build while the container starts, before it opens readiness"
-(`docs/upgrades.md:2155-2156`). So the generous number is `--start-period`:
+(`docs/upgrades.md:2163-2164`). So the generous number is `--start-period`:
 300s in all three Node images, the same budget the compose recipe's
 `start_period` and the chart's startup probe give the same work, and the three
 are held to each other. It was 20s in the images, which reported a first start

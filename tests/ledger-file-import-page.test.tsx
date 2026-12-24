@@ -971,6 +971,37 @@ describe("an add that stops", () => {
     expect(adds[2]!.raw).toEqual(adds[1]!.raw);
   });
 
+  it("says how much of a part is in where it stopped part-way, in the server's own words", async () => {
+    const facts = factsOf();
+    const message =
+      "Something went wrong here. 500 of 900 rows of this part are in Staged. Try again to finish it.";
+    stubServer({
+      facts,
+      answer: (body) =>
+        body.part.index === 2
+          ? Response.json(
+              {
+                error: {
+                  code: "INTERNAL_ERROR",
+                  message,
+                  details: { written: 500, unwritten: 400 },
+                },
+              },
+              { status: 500 },
+            )
+          : Response.json(resultFor(body, facts)),
+    });
+    renderImport(SMALL);
+    choose(wholeLedger());
+    await checked();
+    fireEvent.click(addButton());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`${message} Part 1 of 3 is in.`);
+    expect(alert).not.toHaveTextContent("was written");
+    expect(alert).not.toHaveTextContent("connection");
+    expect(screen.getByRole("button", { name: "Try part 2 of 3 again" })).toBeEnabled();
+  });
+
   it("claims nothing about a part whose answer never came", async () => {
     const stream = streamedResponse();
     stubServer({ facts: factsOf(), answer: () => stream.response });

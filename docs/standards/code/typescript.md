@@ -105,7 +105,7 @@ judge the decision, only keep the evidence for it true.
 
 ### 1.4 `noUncheckedIndexedAccess` is declined, for now
 
-**Contested.** 631 errors, **63 of them in `src`** and the rest in `tests`. It
+**Contested.** 631 errors, **62 of them in `src`** and the rest in `tests`. It
 is the setting on this list most worth having, because indexing into an array or
 a record is exactly where an `undefined` arrives unannounced.
 
@@ -629,7 +629,7 @@ updateTransaction(actor, id, input, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1192`, `:2483` and `:2599`.)
+(`src/server/services/transactions.ts:1206`, `:2601` and `:2717`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance

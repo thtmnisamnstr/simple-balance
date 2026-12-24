@@ -120,7 +120,7 @@ a refusal is explainable rather than surprising.
 
 | Limit | Value | What hits it |
 | --- | --- | --- |
-| Rows in one mass edit or mass delete | 10,000 | A selection larger than this is refused rather than truncated. Split the work across calls; each one stands or falls on its own. |
+| Rows in one mass edit or mass delete | 10,000 | A selection larger than this is refused rather than truncated. Split the work across calls. Past 500 rows a call is written 500 at a time, and one that stops part-way is finished by sending it again. |
 | Category legs on one transaction | 50 | Far past a receipt anybody itemizes by hand. A split is the whole counter-side of the entry rewritten, so the cost is paid on every read of it. |
 | Recurring transactions per person | 200 | Each one is a standing rule that proposes rows on every tick, so an uncapped list is a way to flood Staged transactions with nothing but `ledger:write`. |
 | Transaction templates per person | 200 | A template is read into the form's dropdown on every visit, so the list is loaded whole rather than paged. |

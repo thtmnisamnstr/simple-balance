@@ -82,6 +82,8 @@ describe("every exported service write", () => {
       "Takes that request up when it is answered. The approval is recorded as a consent row, which Settings lists with its date, and a refusal leaves nothing to look back on.",
     setIdempotent:
       "The idempotency record, which is how a retry gets the first answer back rather than a second write. It is infrastructure for the mutation beside it, and that mutation audits what it did.",
+    inBatches:
+      "Runs somebody else's batches. What it writes itself is the record each one leaves under the caller's key, the same infrastructure as the entry above, and the rows in a batch are audited by the service that writes them.",
     pruneIdempotencyRecords:
       "The retention sweep over those same records, run with no Actor. Auditing the expiry of a retry receipt would put a row in somebody's history for a thing they never saw.",
   };

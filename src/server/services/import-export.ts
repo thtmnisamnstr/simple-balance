@@ -40,7 +40,6 @@ import {
   type PayeeResolution,
 } from "../../shared/csv.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
-import { expectRows } from "../db/fair-share.js";
 import { categories, importBatches, stagedTransactions, type CategoryRow } from "../db/schema.js";
 import {
   configuredCsvMaxBytes,
@@ -56,20 +55,20 @@ import {
   assertCsvAccountCount,
   planCsvAccounts,
   repeatedTransfers,
-  settleCsvAccounts,
+  csvAccountOf,
+  openCsvAccounts,
+  type AccountHere,
   type CsvAccountPlan,
   type NamedCsvAccount,
+  type OpenedAccount,
+  type PlannedCreate,
 } from "./csv-accounts.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
 import {
   countAfterCommit,
-  getIdempotent,
   lockAccountReferences,
   lockCategoryNamespace,
-  lockIdempotencyKey,
-  lockPayeeNamespace,
   serializeRow,
-  setIdempotent,
   writeAudit,
 } from "./helpers.js";
 import { cursorInstant, decodeCursor, encodeCursor, instantMarker } from "./cursor.js";
@@ -78,6 +77,7 @@ import { todayIn } from "../../shared/recurrence-dates.js";
 import { getPreferences } from "./preferences.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import { payeeSummaries, preferredPayee, seedCanonicalPayeeCache } from "./payees.js";
+import { chunksOf, inBatches, rehearse } from "./batches.js";
 import { preferredCategory } from "./categories.js";
 import { insertImportedStages } from "./staging.js";
 import { ACCOUNT_UNAVAILABLE, listAllTransactions } from "./transactions.js";
@@ -436,24 +436,7 @@ export type CsvReferenceResolution = {
   }[];
 };
 
-async function canonicalizeImportedPayees(tx: DbTransaction, actor: Actor, rows: CsvStageRow[]) {
-  // The same query and the same comparator the payee list uses, called rather
-  // than written again. Two copies of "which spelling wins" is two places for
-  // the answer to drift, and an import filing entries under a spelling the
-  // payee screen does not consider canonical is exactly the drift that costs.
-  const groupedExisting = new Map<string, PayeeSummary[]>();
-  for (const summary of await payeeSummaries(tx, actor)) {
-    const group = groupedExisting.get(summary.normalizedName);
-    if (group) group.push(summary);
-    else groupedExisting.set(summary.normalizedName, [summary]);
-  }
-  const canonicalByName = new Map<string, string>();
-  for (const [normalizedName, payees] of groupedExisting) {
-    canonicalByName.set(normalizedName, cleanHumanName(preferredPayee(payees)!.name));
-  }
-  const existingNames = new Set(canonicalByName.keys());
-  const resolutionByName = new Map<string, CsvReferenceResolution["payees"][number]>();
-
+const stagedPayee = (row: CsvStageRow) => {
   // A transfer stages as a `partial` rather than a draft, because an import
   // names one account and a transfer needs two; so does any row whose date or
   // amount would not parse. Reading only `draft` skipped every one of them,
@@ -464,44 +447,195 @@ async function canonicalizeImportedPayees(tx: DbTransaction, actor: Actor, rows:
   // cross-currency transfer for `ACME  Co` showed `ACME  Co` in "As it will be
   // read" and in the MCP sample while the queue held `Acme Co`, and a file of
   // nothing but transfers reported "0 matched and 0 new" while creating payees.
-  for (const row of rows) {
-    const target = row.draft ?? row.partial;
-    // A partial is `Record<string, unknown>`: it holds whatever parsed, and the
-    // payee is one of the fields that may not have.
-    if (!target || typeof target.payee !== "string") continue;
-    const inputPayee = target.payee;
-    const normalized = normalizeHumanName(inputPayee);
-    const resolvedPayee = canonicalByName.get(normalized) ?? cleanHumanName(inputPayee);
-    if (!canonicalByName.has(normalized)) {
-      canonicalByName.set(normalized, resolvedPayee);
-    }
-    // Back to whichever of the two this row has, never to both.
-    if (row.draft) row.draft = { ...row.draft, payee: resolvedPayee };
-    else if (row.partial) row.partial = { ...row.partial, payee: resolvedPayee };
-    if (!resolutionByName.has(normalized)) {
-      resolutionByName.set(normalized, {
-        inputPayee: cleanHumanName(inputPayee),
-        resolvedPayee,
-        resolution: existingNames.has(normalized) ? "existing" : "new",
-      });
-    }
-  }
+  //
+  // A partial holds whatever parsed, and the payee is one of the fields that
+  // may not have.
+  const payee: unknown = (row.draft ?? row.partial)?.payee;
+  return typeof payee === "string" ? payee : null;
+};
 
-  return {
-    resolutions: [...resolutionByName.values()],
-    canonicalByName,
-  };
-}
-
-async function resolveImportedCategories(
+/** The payee each name in the file is, and whether anything here has it yet. */
+async function resolveImportedPayees(
   tx: DbTransaction,
   actor: Actor,
+  rows: readonly CsvStageRow[],
+): Promise<CsvReferenceResolution["payees"]> {
+  // The same query and the same comparator the payee list uses, called rather
+  // than written again. Two copies of "which spelling wins" is two places for
+  // the answer to drift, and an import filing entries under a spelling the
+  // payee screen does not consider canonical is exactly the drift that costs.
+  const groupedExisting = new Map<string, PayeeSummary[]>();
+  for (const summary of await payeeSummaries(tx, actor)) {
+    const group = groupedExisting.get(summary.normalizedName);
+    if (group) group.push(summary);
+    else groupedExisting.set(summary.normalizedName, [summary]);
+  }
+  const resolutionByName = new Map<string, CsvReferenceResolution["payees"][number]>();
+  for (const row of rows) {
+    const payee = stagedPayee(row);
+    if (payee === null) continue;
+    const normalized = normalizeHumanName(payee);
+    if (resolutionByName.has(normalized)) continue;
+    const existing = groupedExisting.get(normalized);
+    resolutionByName.set(normalized, {
+      inputPayee: cleanHumanName(payee),
+      resolvedPayee: cleanHumanName(existing ? preferredPayee(existing)!.name : payee),
+      resolution: existing ? "existing" : "new",
+    });
+  }
+  return [...resolutionByName.values()];
+}
+
+const canonicalNames = (payees: CsvReferenceResolution["payees"]) =>
+  new Map(payees.map((payee) => [normalizeHumanName(payee.inputPayee), payee.resolvedPayee]));
+
+/** Each row under the spelling its payee resolved to, in whichever of its two shapes it has. */
+function canonicalizeImportedPayees(rows: CsvStageRow[], names: ReadonlyMap<string, string>) {
+  for (const row of rows) {
+    const payee = stagedPayee(row);
+    const resolved = payee === null ? undefined : names.get(normalizeHumanName(payee));
+    if (!resolved) continue;
+    if (row.draft) row.draft = { ...row.draft, payee: resolved };
+    else if (row.partial) row.partial = { ...row.partial, payee: resolved };
+  }
+}
+
+/** A category the file names and the kind its rows say it is, if they say. */
+type CategoryAsked = { name: string; inputName: string; kind: CategoryKind | undefined };
+type CategorySettled =
+  | { issue: string }
+  | { resolution: CsvReferenceResolution["categories"][number] };
+
+/**
+ * The category each name is here, made or brought back where `mutate` says to.
+ *
+ * Handed its names rather than the file, so a file naming thousands is settled
+ * a batch at a time, each name once.
+ */
+async function settleImportedCategories(
+  tx: DbTransaction,
+  actor: Actor,
+  asked: readonly CategoryAsked[],
+  kind: ImportSource<object>["kind"],
+  { mutate, mayMutate }: { mutate: boolean; mayMutate: boolean },
+): Promise<CategorySettled[]> {
+  if (mutate) await lockCategoryNamespace(tx, actor);
+  const categoryRows = await tx
+    .select()
+    .from(categories)
+    .where(eq(categories.userId, actor.userId));
+  const categoryByName = new Map<string, CategoryRow>();
+  for (const category of categoryRows.sort(preferredCategory)) {
+    const normalizedName = normalizeHumanName(category.name);
+    if (!categoryByName.has(normalizedName)) categoryByName.set(normalizedName, category);
+  }
+  const settled: CategorySettled[] = [];
+  for (const { name, inputName, kind: askedKind } of asked) {
+    const existing = categoryByName.get(name);
+    if (existing) {
+      // A category that already exists keeps its kind, whatever the file's rows
+      // wanted. The kind they voted for cannot be used here: a file with a
+      // withdrawal row and a deposit row for one name accumulates to `both`,
+      // and a `both` handed to a widening rule widened the stored category,
+      // which is how a refund stopped lowering a budget after any file that
+      // happened to contain both directions. Widening still happens, but only
+      // where there is nothing to preserve: creating a category below.
+      const unarchived = existing.archivedAt !== null;
+      const found = { inputName, resolvedName: existing.name, kind: existing.kind };
+      // Bringing an archived category back is a change to the ledger's own
+      // records rather than to the review queue. A caller that may only stage
+      // leaves the row naming the category and lets the commit, which needs
+      // ledger:write, decide.
+      if (unarchived && !mayMutate) {
+        settled.push({
+          resolution: { ...found, categoryId: null, resolution: "deferred", unarchived: false },
+        });
+        continue;
+      }
+      if (mutate && unarchived) {
+        const [updated] = await tx
+          .update(categories)
+          .set({ archivedAt: null, version: existing.version + 1, updatedAt: new Date() })
+          .where(
+            and(
+              eq(categories.id, existing.id),
+              eq(categories.userId, actor.userId),
+              eq(categories.version, existing.version),
+            ),
+          )
+          .returning();
+        if (!updated) {
+          throw validationError("Category changed while resolving the CSV import");
+        }
+        await writeAudit(tx, actor, {
+          entityType: "category",
+          entityId: existing.id,
+          operation: `update_from_${kind}`,
+          before: serializeRow(existing),
+          after: serializeRow(updated),
+        });
+      }
+      settled.push({
+        resolution: {
+          ...found,
+          categoryId: existing.id,
+          resolution: unarchived ? "updated" : "existing",
+          unarchived,
+        },
+      });
+      continue;
+    }
+
+    const parsedCategory = categoryCreateSchema.safeParse({
+      name: inputName,
+      kind: askedKind ?? "both",
+    });
+    if (!parsedCategory.success) {
+      settled.push({
+        issue: parsedCategory.error.issues[0]?.message ?? "That category name cannot be used.",
+      });
+      continue;
+    }
+
+    // A dry run creates nothing, so there is no id to give and the row states
+    // the name and the kind the stage will use, as a deferred one does. It
+    // would otherwise come back saying nothing about its category at all —
+    // which is how the preview reported "Uncategorized" for exactly the
+    // categories the real stage was about to create.
+    let categoryId: string | null = null;
+    if (mutate && mayMutate) {
+      const [created] = await tx
+        .insert(categories)
+        .values({ userId: actor.userId, ...parsedCategory.data })
+        .returning();
+      categoryId = created.id;
+      await writeAudit(tx, actor, {
+        entityType: "category",
+        entityId: created.id,
+        operation: `create_from_${kind}`,
+        after: serializeRow(created),
+      });
+    }
+    settled.push({
+      resolution: {
+        inputName,
+        resolvedName: parsedCategory.data.name,
+        categoryId,
+        kind: parsedCategory.data.kind,
+        resolution: mayMutate ? "new" : "deferred",
+        unarchived: false,
+      },
+    });
+  }
+  return settled;
+}
+
+/** Points every row at the category it names, as `settle` answers for the names. */
+async function resolveImportedCategories(
   rows: CsvStageRow[],
   rawRows: readonly object[],
-  source: Pick<ImportSource<object>, "kind" | "categoryColumn" | "categoryKinds">,
-  categoryRows: CategoryRow[],
-  mutate: boolean,
-  mayMutateCategories: boolean,
+  source: Pick<ImportSource<object>, "categoryColumn" | "categoryKinds">,
+  settle: (asked: CategoryAsked[]) => Promise<CategorySettled[]>,
 ) {
   const groups = new Map<
     string,
@@ -697,132 +831,23 @@ async function resolveImportedCategories(
   // The file's own list, where it has one, over a count of its rows.
   for (const [name, group] of groups) group.kind = source.categoryKinds?.get(name) ?? group.kind;
 
-  const categoryByName = new Map<string, CategoryRow>();
-  for (const category of [...categoryRows].sort(preferredCategory)) {
-    const normalizedName = normalizeHumanName(category.name);
-    if (!categoryByName.has(normalizedName)) {
-      categoryByName.set(normalizedName, category);
-    }
-  }
+  const asked = [...groups].map(([name, { inputName, kind }]) => ({ name, inputName, kind }));
+  const settled = asked.length ? await settle(asked) : [];
   const resolutions: CsvReferenceResolution["categories"] = [];
-
-  for (const [normalizedName, group] of groups) {
-    const existing = categoryByName.get(normalizedName);
-    if (existing) {
-      // A category that already exists keeps its kind, whatever the file's rows
-      // wanted. The accumulated `group.kind` cannot be used here: a file with a
-      // withdrawal row and a deposit row for one name accumulates to `both`,
-      // and a `both` handed to a widening rule widened the stored category,
-      // which is how a refund stopped lowering a budget after any file that
-      // happened to contain both directions. Widening still happens, but only
-      // where there is nothing to preserve: creating a category below.
-      const resolvedKind = existing.kind;
-      const unarchived = existing.archivedAt !== null;
-      const needsUpdate = unarchived;
-      // Bringing an archived category back is a change to the ledger's own
-      // records rather than to the review queue. A caller that may only stage
-      // leaves the row naming the category and lets the commit, which needs
-      // ledger:write, decide.
-      if (needsUpdate && !mayMutateCategories) {
-        defer(group);
-        resolutions.push({
-          inputName: group.inputName,
-          resolvedName: existing.name,
-          categoryId: null,
-          kind: resolvedKind,
-          resolution: "deferred",
-          unarchived: false,
-        });
-        continue;
-      }
-      let resolved = existing;
-      if (mutate && needsUpdate) {
-        const [updated] = await tx
-          .update(categories)
-          .set({
-            kind: resolvedKind,
-            archivedAt: null,
-            version: existing.version + 1,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(categories.id, existing.id),
-              eq(categories.userId, actor.userId),
-              eq(categories.version, existing.version),
-            ),
-          )
-          .returning();
-        if (!updated) {
-          throw validationError("Category changed while resolving the CSV import");
-        }
-        await writeAudit(tx, actor, {
-          entityType: "category",
-          entityId: existing.id,
-          operation: `update_from_${source.kind}`,
-          before: serializeRow(existing),
-          after: serializeRow(updated),
-        });
-        resolved = updated;
-      }
-      assign(group, existing.id);
-      resolutions.push({
-        inputName: group.inputName,
-        resolvedName: resolved.name,
-        categoryId: resolved.id,
-        kind: resolvedKind,
-        resolution: needsUpdate ? "updated" : "existing",
-        unarchived,
-      });
-      continue;
-    }
-
-    const parsedCategory = categoryCreateSchema.safeParse({
-      name: group.inputName,
-      kind: group.kind ?? "both",
-    });
-    if (!parsedCategory.success) {
-      const message =
-        parsedCategory.error.issues[0]?.message ?? "That category name cannot be used.";
+  for (const [index, group] of [...groups.values()].entries()) {
+    const answer = settled[index]!;
+    if ("issue" in answer) {
       for (const rowIndex of [
         ...group.rowIndexes,
         ...group.legTargets.map((target) => target.rowIndex),
       ]) {
-        rows[rowIndex]!.issues.push({ field: "category", message });
+        rows[rowIndex]!.issues.push({ field: "category", message: answer.issue });
       }
       continue;
     }
-
-    let categoryId: string | null = null;
-    // A dry run creates nothing, so there is no id to assign and the row would
-    // otherwise come back saying nothing about its category at all — which is
-    // how the preview reported "Uncategorized" for exactly the categories the
-    // real stage was about to create. Deferring here states the name and the
-    // kind the stage will use, and writes nothing, because nothing is written
-    // in a dry run.
-    if (!mayMutateCategories || !mutate) defer(group);
-    if (mutate && mayMutateCategories) {
-      const [created] = await tx
-        .insert(categories)
-        .values({ userId: actor.userId, ...parsedCategory.data })
-        .returning();
-      categoryId = created.id;
-      await writeAudit(tx, actor, {
-        entityType: "category",
-        entityId: created.id,
-        operation: `create_from_${source.kind}`,
-        after: serializeRow(created),
-      });
-      assign(group, categoryId);
-    }
-    resolutions.push({
-      inputName: group.inputName,
-      resolvedName: parsedCategory.data.name,
-      categoryId,
-      kind: parsedCategory.data.kind,
-      resolution: mayMutateCategories ? "new" : "deferred",
-      unarchived: false,
-    });
+    if (answer.resolution.categoryId) assign(group, answer.resolution.categoryId);
+    else defer(group);
+    resolutions.push(answer.resolution);
   }
 
   return resolutions;
@@ -1008,6 +1033,178 @@ export type ImportSource<Row extends object> = {
 };
 
 /**
+ * What a file came to against this ledger before anything was written, and all
+ * the writes need of it. Kept whole for a request that has to take up where an
+ * earlier one stopped: by then the accounts it opened are here and its first
+ * rows are in the queue, and the same questions would be answered differently.
+ */
+type ImportPlan<Row extends object> = {
+  here: AccountHere[];
+  accounts: CsvFileAccount[];
+  creates: [string, PlannedCreate][];
+  /** The rows here already, by place, and what is left of each. */
+  alreadyHere: [number, Row | null][];
+  accountIssue: { field: string; message: string } | null;
+  payees: CsvReferenceResolution["payees"];
+};
+
+/** The file's rows as drafts, in the accounts and under the payees settled for them. */
+function draftsOf<Row extends object>(
+  source: ImportSource<Row>,
+  plan: Pick<ImportPlan<Row>, "here" | "accounts" | "alreadyHere">,
+  opened: readonly OpenedAccount[],
+) {
+  const alreadyHere = new Map(plan.alreadyHere);
+  const rawRows = source.rows.flatMap((row, index) => {
+    const left = alreadyHere.has(index) ? alreadyHere.get(index) : row;
+    return left ? [left] : [];
+  });
+  const { namedIn, defaultAccountId } = source;
+  const accountOf = csvAccountOf(plan.accounts, plan.here, opened, defaultAccountId);
+  const accountsOf = namedIn
+    ? (row: Row) => {
+        const named = namedIn(row);
+        return named.map((account) => accountOf(account, named.length > 1 && !source.unnamedSides));
+      }
+    : (_row: Row): CsvRowAccount[] => [{ id: defaultAccountId! }];
+  return { rawRows, rows: source.drafts(rawRows, accountsOf) };
+}
+
+/** What opening the accounts a plan creates needs of the file and the ledger. */
+const openingsFor = <Row extends object>(
+  source: ImportSource<Row>,
+  plan: Pick<ImportPlan<Row>, "accounts" | "creates">,
+) => ({
+  creates: plan.creates,
+  alongside: [
+    ...plan.accounts.flatMap((file) => file.accountId ?? []),
+    ...(source.defaultAccountId ? [source.defaultAccountId] : []),
+  ],
+  earliest: source.namedIn
+    ? earliestByAccount(source.rows, source.namedIn, source.dateOf)
+    : new Map<string, string>(),
+  openings: source.openings,
+  openedBy: `create_from_${source.kind}`,
+});
+
+/** Everything that can refuse an import, with nothing left written. */
+async function planImport<Row extends object>(
+  tx: DbTransaction,
+  actor: Actor,
+  source: ImportSource<Row>,
+) {
+  const { rows: fileRows, namedIn, defaultAccountId, accountDecisions, dryRun } = source;
+  const here = await accountsForCsv(tx, actor);
+  if (defaultAccountId && !here.some((account) => account.id === defaultAccountId)) {
+    throw validationError(
+      "The account chosen for this file was not found. Choose one of your accounts.",
+    );
+  }
+  const alreadyHere = [...(await source.alreadyHere(tx))];
+  let accounts: CsvFileAccount[] = [];
+  let creates: ImportPlan<Row>["creates"] = [];
+  if (namedIn) {
+    // Over the whole file, repeats included, because the preview was: a name
+    // only a skipped transfer has was still asked about, and answered.
+    const plan = planCsvAccounts(
+      fileRows.map(namedIn),
+      here,
+      accountDecisions,
+      await source.known?.(tx),
+    );
+    source.checkAccounts(plan);
+    accounts = plan.accounts;
+    creates = [...plan.creates];
+    const undecided = accounts.filter((account) => account.resolution === "undecided");
+    if (undecided.length && !dryRun) {
+      throw validationError(
+        `Decide what to do about ${undecided.length === 1 ? `"${undecided[0]!.inputName}"` : `${undecided.length} accounts`} in the file before staging it.`,
+        { field: "accountDecisions", count: undecided.length, accounts: undecided },
+      );
+    }
+  }
+  const settled = { here, accounts, creates, alreadyHere };
+  const opened = await openCsvAccounts(tx, actor, {
+    ...openingsFor(source, settled),
+    rehearsal: true,
+  });
+  const { rows, rawRows } = draftsOf(source, settled, opened);
+
+  // The account chosen for the file, asked the question every row's
+  // draft will be asked when it is stored. An archived or frozen account is
+  // not refused here: staging onto one and reassigning the rows in the queue
+  // is a path somebody can take, and refusing would narrow it. But the
+  // insert files the same issue on every row with a draft, so the counts and
+  // the sample have to say so, or a dry run reports a file ready to commit
+  // whose every row will be blocked. The wording is the insert's own — the
+  // archived sentence `getOwnedAccounts` throws and the freeze refusal
+  // `assertAccountsWritable` throws — so the preview shows each row's issues
+  // exactly as they will be stored.
+  // Only this one: a name in the file never resolves to an account that is
+  // closed to new rows.
+  let accountIssue: { field: string; message: string } | null = null;
+  if (here.some((account) => account.id === defaultAccountId && account.closed === "archived")) {
+    accountIssue = { field: "draft", message: ACCOUNT_UNAVAILABLE };
+  } else if (defaultAccountId) {
+    try {
+      assertAccountsWritable(await accountFreeze(tx, actor), [defaultAccountId]);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== "VALIDATION_ERROR") throw error;
+      accountIssue = { field: "draft", message: error.message };
+    }
+  }
+  const payees = await resolveImportedPayees(tx, actor, rows);
+  const plan: ImportPlan<Row> = { ...settled, accountIssue, payees };
+  return { plan, opened, rows, rawRows };
+}
+
+/** An export restored into another ledger carries category ids that do not
+ * exist here. Drop those so the exported category_name can resolve them,
+ * instead of importing every row with no category at all. */
+async function dropForeignCategoryIds(tx: DbTransaction, actor: Actor, rows: CsvStageRow[]) {
+  const owned = await tx
+    .select({ id: categories.id })
+    .from(categories)
+    .where(eq(categories.userId, actor.userId));
+  const ownedCategoryIds = new Set(owned.map((row) => row.id));
+  for (const row of rows) {
+    const categoryId: unknown = row.draft?.categoryId ?? row.partial?.categoryId;
+    if (typeof categoryId !== "string" || ownedCategoryIds.has(categoryId)) continue;
+    if (row.draft) row.draft = { ...row.draft, categoryId: null };
+    if (row.partial) row.partial = { ...row.partial, categoryId: null };
+  }
+}
+
+/** What an import says about its file, dry run or not. */
+function importReport<Row extends object>(
+  source: ImportSource<Row>,
+  plan: ImportPlan<Row>,
+  rows: readonly CsvStageRow[],
+  references: Pick<CsvReferenceResolution, "accounts" | "categories">,
+  shown: (row: CsvStageRow) => CsvStageRow = (row) => row,
+) {
+  const issuesOf = (row: CsvStageRow) =>
+    row.draft && plan.accountIssue && draftAccountIds(row.draft).includes(source.defaultAccountId!)
+      ? [...row.issues, plan.accountIssue]
+      : row.issues;
+  const validCount = rows.filter((row) => row.draft && issuesOf(row).length === 0).length;
+  return {
+    fileName: source.fileName,
+    rowCount: rows.length,
+    validCount,
+    invalidCount: rows.length - validCount,
+    skippedCount: plan.alreadyHere.length,
+    // The stored rows are written from `rows`, not from this, and the insert
+    // adds the account's issue itself; adding it there too would store it twice.
+    sample: rows.slice(0, 25).map((row) => ({ ...shown(row), issues: issuesOf(row) })),
+    referenceResolution: { ...references, payees: plan.payees },
+  };
+}
+
+type ImportReport = ReturnType<typeof importReport>;
+type StagedImport = ImportReport & { importBatchId: string; stagedIds: string[] };
+
+/**
  * Put a file's rows in the queue, or say what doing that would come to.
  *
  * One function for a CSV and a statement, because everything after the read is
@@ -1018,237 +1215,172 @@ export async function stageImport<Row extends object>(
   actor: Actor,
   source: ImportSource<Row>,
   options: { mayMutateCategories: boolean; onProgress?: (event: ProgressEvent) => void },
-  transaction?: DbTransaction,
-) {
-  const { rows: fileRows, namedIn, defaultAccountId, accountDecisions, dryRun } = source;
-  let replayed = false;
-  expectRows(fileRows.length);
-  const outcome = await withTransaction(transaction, async (tx) => {
-    if (!dryRun) {
-      await lockIdempotencyKey(tx, actor, source.claims, source.idempotencyKey);
-      const existing = await getIdempotent<{
-        fileName: string;
-        rowCount: number;
-        validCount: number;
-        invalidCount: number;
-        skippedCount?: number;
-        sample: unknown[];
-        referenceResolution: Omit<CsvReferenceResolution, "accounts"> &
-          Partial<Pick<CsvReferenceResolution, "accounts">>;
-        importBatchId: string;
-        stagedIds: string[];
-      }>(tx, actor, source.claims, source.idempotencyKey, source.idempotencyPayload);
-      if (existing) {
-        replayed = true;
-        // A record from before accounts were read has neither field, and the
-        // tool's output schema asks for both.
-        return {
-          ...existing,
-          skippedCount: existing.skippedCount ?? 0,
-          referenceResolution: { accounts: [], ...existing.referenceResolution },
-        };
-      }
-    }
-    const here = await accountsForCsv(tx, actor);
-    if (defaultAccountId && !here.some((account) => account.id === defaultAccountId)) {
-      throw validationError(
-        "The account chosen for this file was not found. Choose one of your accounts.",
-      );
-    }
+): Promise<ImportReport | StagedImport> {
+  const mayMutate = options.mayMutateCategories;
+  const total = source.rows.length;
 
-    const alreadyHere = await source.alreadyHere(tx);
-    const rawRows = fileRows.flatMap((row, index) => {
-      const left = alreadyHere.has(index) ? alreadyHere.get(index) : row;
-      return left ? [left] : [];
-    });
-    let accounts: CsvFileAccount[] = [];
-    let accountsOf = (_row: Row): CsvRowAccount[] => [{ id: defaultAccountId! }];
-    let opened: ReadonlyMap<string, string> = new Map();
-    if (namedIn) {
-      // Over the whole file, repeats included, because the preview was: a name
-      // only a skipped transfer has was still asked about, and answered.
-      const plan = planCsvAccounts(
-        fileRows.map(namedIn),
-        here,
-        accountDecisions,
-        await source.known?.(tx),
-      );
-      source.checkAccounts(plan);
-      accounts = plan.accounts;
-      const undecided = accounts.filter((account) => account.resolution === "undecided");
-      if (undecided.length && !dryRun) {
-        throw validationError(
-          `Decide what to do about ${undecided.length === 1 ? `"${undecided[0]!.inputName}"` : `${undecided.length} accounts`} in the file before staging it.`,
-          { field: "accountDecisions", count: undecided.length, accounts: undecided },
+  if (source.dryRun) {
+    return rehearse(total, (read) =>
+      read(async (tx) => {
+        const { plan, opened, rows, rawRows } = await planImport(tx, actor, source);
+        canonicalizeImportedPayees(rows, canonicalNames(plan.payees));
+        if (source.foreignCategoryIds) await dropForeignCategoryIds(tx, actor, rows);
+        const categoryResolution = await resolveImportedCategories(rows, rawRows, source, (asked) =>
+          settleImportedCategories(tx, actor, asked, source.kind, { mutate: false, mayMutate }),
         );
-      }
-      const settled = await settleCsvAccounts(tx, actor, {
-        plan,
-        here,
-        defaultAccountId,
-        dryRun,
-        earliest: earliestByAccount(fileRows, namedIn, source.dateOf),
-        openings: source.openings,
-        openedBy: `create_from_${source.kind}`,
-      });
-      opened = settled.opened;
-      accountsOf = (row) => {
-        const named = namedIn(row);
-        return named.map((account) =>
-          settled.accountOf(account, named.length > 1 && !source.unnamedSides),
+        const names = new Map(opened.map(([, account]) => [account.id, account.name]));
+        return importReport(
+          source,
+          plan,
+          rows,
+          { accounts: plan.accounts, categories: categoryResolution },
+          (row) => namingOpened(row, names),
         );
-      };
-    }
-
-    const rows = source.drafts(rawRows, accountsOf);
-
-    if (!dryRun) {
-      // Preserve the global mutation lock order: account references first,
-      // then category and payee namespaces. Stage insertion reacquires only
-      // locks already held by this transaction.
-      const accountIds = rows.flatMap((row) => (row.draft ? draftAccountIds(row.draft) : []));
-      await lockAccountReferences(tx, actor, accountIds);
-      await lockCategoryNamespace(tx, actor);
-      await lockPayeeNamespace(tx, actor);
-    }
-
-    // The account chosen for the file, asked the question every row's
-    // draft will be asked when it is stored. An archived or frozen account is
-    // not refused here: staging onto one and reassigning the rows in the queue
-    // is a path somebody can take, and refusing would narrow it. But the
-    // insert files the same issue on every row with a draft, so the counts and
-    // the sample have to say so, or a dry run reports a file ready to commit
-    // whose every row will be blocked. The wording is the insert's own — the
-    // archived sentence `getOwnedAccounts` throws and the freeze refusal
-    // `assertAccountsWritable` throws — so the preview shows each row's issues
-    // exactly as they will be stored.
-    // Only this one: a name in the file never resolves to an account that is
-    // closed to new rows.
-    let accountIssue: { field: string; message: string } | null = null;
-    if (here.some((account) => account.id === defaultAccountId && account.closed === "archived")) {
-      accountIssue = { field: "draft", message: ACCOUNT_UNAVAILABLE };
-    } else if (defaultAccountId) {
-      try {
-        assertAccountsWritable(await accountFreeze(tx, actor), [defaultAccountId]);
-      } catch (error) {
-        if (!(error instanceof AppError) || error.code !== "VALIDATION_ERROR") throw error;
-        accountIssue = { field: "draft", message: error.message };
-      }
-    }
-    const issuesOf = (row: CsvStageRow) =>
-      row.draft && accountIssue && draftAccountIds(row.draft).includes(defaultAccountId!)
-        ? [...row.issues, accountIssue]
-        : row.issues;
-
-    const categoryRows = await tx
-      .select()
-      .from(categories)
-      .where(eq(categories.userId, actor.userId));
-    const { resolutions: payeeResolution, canonicalByName: canonicalPayees } =
-      await canonicalizeImportedPayees(tx, actor, rows);
-    seedCanonicalPayeeCache(tx, canonicalPayees);
-    if (source.foreignCategoryIds) {
-      // An export restored into another ledger carries category ids that do not
-      // exist here. Drop those so the exported category_name can resolve them,
-      // instead of importing every row with no category at all.
-      const ownedCategoryIds = new Set(categoryRows.map((row) => row.id));
-      for (const row of rows) {
-        const categoryId: unknown = row.draft?.categoryId ?? row.partial?.categoryId;
-        if (typeof categoryId !== "string" || ownedCategoryIds.has(categoryId)) {
-          continue;
-        }
-        if (row.draft) row.draft = { ...row.draft, categoryId: null };
-        if (row.partial) row.partial = { ...row.partial, categoryId: null };
-      }
-    }
-    const categoryResolution = await resolveImportedCategories(
-      tx,
-      actor,
-      rows,
-      rawRows,
-      source,
-      categoryRows,
-      !dryRun,
-      options.mayMutateCategories,
+      }),
     );
-    const referenceResolution: CsvReferenceResolution = {
-      accounts,
-      categories: categoryResolution,
-      payees: payeeResolution,
-    };
-    const validCount = rows.filter((row) => row.draft && issuesOf(row).length === 0).length;
-    const preview = {
-      fileName: source.fileName,
-      rowCount: rows.length,
-      validCount,
-      invalidCount: rows.length - validCount,
-      skippedCount: alreadyHere.size,
-      // The stored rows are written from `rows` below, not from this, and the
-      // insert adds the account's issue itself; adding it there too would store
-      // it twice.
-      sample: rows.slice(0, 25).map((row) => ({
-        ...(dryRun ? namingOpened(row, opened) : row),
-        issues: issuesOf(row),
-      })),
-      referenceResolution,
-    };
-    if (dryRun) return preview;
-
-    const [batch] = await tx
-      .insert(importBatches)
-      .values({
-        userId: actor.userId,
-        fileName: source.fileName,
-        fileHash: source.fileHash,
-        delimiter: source.delimiter,
-        mapping: source.mapping(accounts),
-        kind: source.kind,
-        rowCount: rows.length,
-      })
-      .returning();
-    await writeAudit(tx, actor, {
-      entityType: "import_batch",
-      entityId: batch.id,
-      operation: "create",
-      after: serializeRow(batch),
-    });
-
-    const staged = await insertImportedStages(
-      tx,
-      actor,
-      rows.map((normalizedRow, index) => ({
-        draft: normalizedRow.draft ?? normalizedRow.partial ?? {},
-        rawData: rawRows[index],
-        importBatchId: batch.id,
-        initialIssues: normalizedRow.issues,
-      })),
-      options.onProgress,
-      { auditOperation: `create_from_${source.kind}` },
-    );
-    const stagedIds = staged.map((row) => row.id);
-    const response = { ...preview, importBatchId: batch.id, stagedIds };
-    await setIdempotent(
-      tx,
-      actor,
-      source.claims,
-      source.idempotencyKey,
-      source.idempotencyPayload,
-      response,
-    );
-    return response;
-  });
-  // Rows placed in the queue, which is what an import costs this deployment. A
-  // preview stages nothing and is not counted; a file that staged four thousand
-  // rows counts four thousand, for the same reason a mass edit counts rows.
-  // After the commit that staged them, through the helper every other service
-  // counts with: `stageImport` takes a caller's transaction, and a count taken
-  // inside one that then rolled back would count rows nobody staged.
-  if (!replayed && "stagedIds" in outcome) {
-    const staged = outcome.stagedIds.length;
-    const counter = source.kind === "csv" ? csvRowsStaged : statementRowsStaged;
-    countAfterCommit(transaction, () => counter.inc(staged));
   }
-  return outcome;
+
+  const { answer, replayed } = await inBatches<StagedImport>(
+    {
+      actor,
+      operation: source.claims,
+      key: source.idempotencyKey,
+      payload: source.idempotencyPayload,
+      rows: total,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} rows are in Staged from before that. Stage the same file again to finish: none is staged twice.`,
+        forAgent: `${written} of ${total} rows are in Staged from before that. Send the same call again, with the same idempotencyKey, to finish the rest: none is staged twice.`,
+      }),
+    },
+    async (batches) => {
+      const plan = await batches.plan((read) =>
+        read(async (tx) => (await planImport(tx, actor, source)).plan),
+      );
+      const opened = plan.creates.length
+        ? await batches.write("accounts", (tx) =>
+            openCsvAccounts(tx, actor, { ...openingsFor(source, plan), rehearsal: false }),
+          )
+        : [];
+      const openedIds = new Map(opened.map(([key, account]) => [key, account.id]));
+      const accounts = plan.accounts.map((file) => ({
+        ...file,
+        accountId: openedIds.get(normalizeHumanName(file.inputName)) ?? file.accountId,
+      }));
+
+      const { rows, rawRows } = draftsOf(source, plan, opened);
+      const names = canonicalNames(plan.payees);
+      canonicalizeImportedPayees(rows, names);
+      if (source.foreignCategoryIds) {
+        await batches.read((tx) => dropForeignCategoryIds(tx, actor, rows));
+      }
+      const accountIds = [
+        ...new Set(rows.flatMap((row) => (row.draft ? draftAccountIds(row.draft) : []))),
+      ];
+      const categoryResolution = await resolveImportedCategories(
+        rows,
+        rawRows,
+        source,
+        async (asked) => {
+          const settled: CategorySettled[] = [];
+          for (const [index, chunk] of chunksOf(asked).entries()) {
+            settled.push(
+              ...(await batches.write(`categories-${index}`, async (tx) => {
+                // Preserve the global mutation lock order: account references
+                // first, then the category namespace, then the payees the rows
+                // take below.
+                await lockAccountReferences(tx, actor, accountIds);
+                return settleImportedCategories(tx, actor, chunk, source.kind, {
+                  mutate: true,
+                  mayMutate,
+                });
+              })),
+            );
+          }
+          return settled;
+        },
+      );
+
+      const importBatchId = await batches.write("batch", async (tx) => {
+        const [batch] = await tx
+          .insert(importBatches)
+          .values({
+            userId: actor.userId,
+            fileName: source.fileName,
+            fileHash: source.fileHash,
+            delimiter: source.delimiter,
+            mapping: source.mapping(accounts),
+            kind: source.kind,
+            rowCount: rows.length,
+          })
+          .returning();
+        await writeAudit(tx, actor, {
+          entityType: "import_batch",
+          entityId: batch.id,
+          operation: "create",
+          after: serializeRow(batch),
+        });
+        return batch.id;
+      });
+
+      const stagedIds: string[] = [];
+      const counter = source.kind === "csv" ? csvRowsStaged : statementRowsStaged;
+      const inputs = rows.map((row, index) => ({
+        draft: row.draft ?? row.partial ?? {},
+        rawData: rawRows[index],
+        importBatchId,
+        initialIssues: row.issues,
+      }));
+      for (const [index, chunk] of chunksOf(inputs).entries()) {
+        const before = stagedIds.length;
+        const ids = await batches.write(
+          `rows-${index}`,
+          async (tx) => {
+            seedCanonicalPayeeCache(tx, names);
+            const staged = await insertImportedStages(
+              tx,
+              actor,
+              chunk,
+              (event) =>
+                options.onProgress?.({
+                  ...event,
+                  done: before + event.done,
+                  total: inputs.length,
+                }),
+              { auditOperation: `create_from_${source.kind}` },
+            );
+            // Rows placed in the queue, which is what an import costs this
+            // deployment: a file that staged four thousand rows counts four
+            // thousand, for the same reason a mass edit counts rows.
+            countAfterCommit(tx, () => counter.inc(staged.length));
+            return staged.map((row) => row.id);
+          },
+          { rows: (written) => written.length },
+        );
+        stagedIds.push(...ids);
+      }
+      return {
+        ...importReport(source, plan, rows, { accounts, categories: categoryResolution }),
+        importBatchId,
+        stagedIds,
+      };
+    },
+  );
+  if (!replayed) return answer;
+  // A record from before accounts were read has neither field, and the tool's
+  // output schema asks for both.
+  const { skippedCount, referenceResolution, ...rest } = answer as Omit<
+    typeof answer,
+    "skippedCount" | "referenceResolution"
+  > & {
+    skippedCount?: number;
+    referenceResolution: Omit<CsvReferenceResolution, "accounts"> &
+      Partial<Pick<CsvReferenceResolution, "accounts">>;
+  };
+  return {
+    ...rest,
+    skippedCount: skippedCount ?? 0,
+    referenceResolution: { ...referenceResolution, accounts: referenceResolution.accounts ?? [] },
+  };
 }
 
 /**

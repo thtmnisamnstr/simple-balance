@@ -201,18 +201,34 @@ export const errorIssues = (error: unknown): { path: string | null; message: str
 const STREAM_TRUNCATED = "HTTP_STREAM_TRUNCATED";
 
 /**
+ * Whether a bulk write stopped with some of it written, which it says by
+ * counting what is in. Its own sentence says how to finish.
+ */
+export const wroteInPart = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  typeof (error.details as { written?: unknown } | undefined)?.written === "number";
+
+/**
+ * Whether it wrote all it could and named the rows it left, so that sending the
+ * same selection again would only be told the same.
+ */
+export const leftRowsOut = (error: unknown): boolean =>
+  wroteInPart(error) &&
+  Array.isArray(((error as ApiClientError).details as { refused?: unknown }).refused);
+
+/**
  * Whether a failure means the write did not happen.
  *
- * Only true when the server answered — a refusal has a code and a sentence, and
- * an atomic write that was refused wrote nothing. A connection that died says
- * nothing about the outcome: the transaction is not canceled when a browser
- * goes away, so a commit that vanished on the way back may well be in the
- * books, which is what the retained idempotency key exists for. Telling
- * somebody "nothing was committed" there is a guess, and the wrong one more
- * often than not.
+ * Only true when the server answered and did not count anything written — a
+ * refusal has a code and a sentence, and a write refused before its first batch
+ * wrote nothing. A connection that died says nothing about the outcome: the
+ * transaction is not canceled when a browser goes away, so a commit that
+ * vanished on the way back may well be in the books, which is what the retained
+ * idempotency key exists for. Telling somebody "nothing was committed" there is
+ * a guess, and the wrong one more often than not.
  */
 export const writeDidNotHappen = (error: unknown) =>
-  error instanceof ApiClientError && error.code !== STREAM_TRUNCATED;
+  error instanceof ApiClientError && error.code !== STREAM_TRUNCATED && !wroteInPart(error);
 
 export const json = (value: unknown): RequestInit => ({
   method: "POST",
@@ -222,9 +238,8 @@ export const json = (value: unknown): RequestInit => ({
 /**
  * The same call, watched rather than waited on.
  *
- * Two routes will report their own progress if asked, on the response that is
- * doing the work — there is nowhere else it could come from, because the work
- * is one transaction and nothing inside it is visible until it commits. Asking
+ * Some routes will report their own progress if asked, on the response that is
+ * doing the work (`src/shared/progress.ts` says why nowhere else). Asking
  * costs a request header and nothing else: the request body, the work and the
  * final payload are identical either way.
  *

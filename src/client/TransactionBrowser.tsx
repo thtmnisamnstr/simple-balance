@@ -12,11 +12,12 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState, useRef } from "react";
 import { Link, payeeDetailSearch, useLocation, withoutLedgerText } from "./router.js";
 import {
   api,
   ApiClientError,
+  leftRowsOut,
   download,
   json,
   queryString,
@@ -55,6 +56,7 @@ import {
   type SortState,
   TransferCategory,
   useConfirm,
+  type AlertKind,
 } from "./components.js";
 import { formatDate, formatMoney, movementSign, sumMoney, compareMoney } from "./money.js";
 import {
@@ -94,7 +96,7 @@ import {
 } from "./bulk-edit.js";
 import { useDateRange } from "./date-range.js";
 import { RecurrenceForm, TemplateForm, TransactionForm, draftFromTransaction } from "./forms.js";
-import { newIdempotencyKey } from "./idempotency.js";
+import { retainedIdempotencyKey } from "./idempotency.js";
 
 const typeMeta = {
   deposit: { label: "Deposit", icon: ArrowDownLeft },
@@ -229,9 +231,11 @@ export function TransactionBrowser({
     setBulkEnabled((current) => ({ ...current, [field]: on }));
   const setBulkFieldValues = (patch: Partial<BulkEditValues>) =>
     setBulkValues((current) => ({ ...current, ...patch }));
-  const [bulkIdempotencyKey, setBulkIdempotencyKey] = useState<string | null>(null);
+  // By what was sent, so a bulk write that stopped part-way is finished under
+  // the key it began with, and one whose rows were read again since has its own.
+  const bulkKeys = useRef(new Map<string, string>());
   const [bulkNotice, setBulkNotice] = useState<{
-    kind: "success" | "info";
+    kind: AlertKind;
     message: string;
   } | null>(null);
   const payeeListId = useId();
@@ -678,6 +682,7 @@ export function TransactionBrowser({
       }),
     onMutate: () => setBulkNotice(null),
     onSuccess: async (result) => {
+      bulkKeys.current.clear();
       clearTransactionSelection();
       setBulkNotice({
         kind: "success",
@@ -705,6 +710,8 @@ export function TransactionBrowser({
             "A selected transaction changed. Review the refreshed list and select the transactions again.",
         });
         await queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      } else if (leftRowsOut(error)) {
+        clearTransactionSelection();
       }
     },
   });
@@ -716,8 +723,8 @@ export function TransactionBrowser({
       }),
     onMutate: () => setBulkNotice(null),
     onSuccess: async (result) => {
+      bulkKeys.current.clear();
       setBulkEditing(false);
-      setBulkIdempotencyKey(null);
       setSelection(emptySelection());
       // The count, not the rows: each item's `previousVersion` and
       // `nextVersion` are for a caller holding the rows, and this page reads
@@ -741,7 +748,6 @@ export function TransactionBrowser({
       if (error instanceof ApiClientError && error.code === "STALE_VERSION") {
         if (selection.mode === "ids") {
           setBulkEditing(false);
-          setBulkIdempotencyKey(null);
           setSelection(emptySelection());
           setBulkNotice({
             kind: "info",
@@ -750,6 +756,10 @@ export function TransactionBrowser({
           });
         }
         await queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      } else if (leftRowsOut(error)) {
+        setBulkEditing(false);
+        clearTransactionSelection();
+        setBulkNotice({ kind: "error", message: error.message });
       }
     },
   });
@@ -765,7 +775,6 @@ export function TransactionBrowser({
     // oxlint-disable-next-line react/set-state-in-effect
     setSelection(emptySelection());
     setBulkEditing(false);
-    setBulkIdempotencyKey(null);
     setBulkNotice(null);
     // A narrower filter can leave the current page past the end of the results.
     setPage(1);
@@ -835,13 +844,11 @@ export function TransactionBrowser({
         writableAccounts.find((account) => account.currency === selectedCurrencies[0])?.id,
       ),
     );
-    setBulkIdempotencyKey(newIdempotencyKey());
     setBulkEditing(true);
   };
 
   const closeBulkEditor = () => {
     setBulkEditing(false);
-    setBulkIdempotencyKey(null);
     bulkMutation.reset();
   };
 
@@ -879,27 +886,28 @@ export function TransactionBrowser({
       selection.mode === "filter"
         ? (filterSelectionPreview.data?.count ?? 0)
         : explicitSelectedCount;
-    deletion.ask(count, () =>
+    deletion.ask(count, () => {
+      const chosen = buildBulkSelection();
       bulkDeleteMutation.mutate({
-        selection: buildBulkSelection(),
-        idempotencyKey: newIdempotencyKey(),
+        selection: chosen,
+        idempotencyKey: retainedIdempotencyKey(bulkKeys.current, chosen),
         dryRun: false,
-      }),
-    );
+      });
+    });
   };
 
   const submitBulkEdit = (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
     if (!canSubmitBulkEdit) return;
-    const idempotencyKey = bulkIdempotencyKey ?? newIdempotencyKey();
-    if (!bulkIdempotencyKey) setBulkIdempotencyKey(idempotencyKey);
-    const bulkSelection = buildBulkSelection();
-    bulkMutation.mutate({
-      selection: bulkSelection,
+    const request = {
+      selection: buildBulkSelection(),
       patch: buildBulkPatch(),
-      idempotencyKey,
       allowDuplicates: false,
-      dryRun: false,
+      dryRun: false as const,
+    };
+    bulkMutation.mutate({
+      ...request,
+      idempotencyKey: retainedIdempotencyKey(bulkKeys.current, request),
     });
   };
 
@@ -1648,7 +1656,7 @@ export function TransactionBrowser({
         open={bulkEditing}
         onClose={closeBulkEditor}
         title="Edit selected transactions"
-        description="Choose only the fields you want to change. The entire update is atomic: either every selected transaction is updated or none are."
+        description="Choose only the fields you want to change. Every selected transaction is checked first, and if one cannot take the change none of them is changed."
         footer={
           <>
             <Button

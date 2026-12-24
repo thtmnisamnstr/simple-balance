@@ -14,6 +14,7 @@ import type {
   Actor,
   BulkStageEditResult,
   BulkStagePatch,
+  CategoryKind,
   PaginatedPage,
   TransactionDraft,
   ValidationIssue,
@@ -28,14 +29,14 @@ import {
   bulkStageSelectionSnapshotSchema,
   commitStageSchema,
   MAX_BULK_SELECTION_ENTRIES,
+  resolveEntrySide,
   stageCreateSchema,
   stageListQuerySchema,
   stageUpdateSchema,
   transactionDraftSchema,
 } from "../../shared/domain.js";
 import { getDb, type Database, type DbTransaction, withTransaction } from "../db/client.js";
-import { expectRows } from "../db/fair-share.js";
-import { stagedTransactions, type StagedTransactionRow } from "../db/schema.js";
+import { stagedTransactions, transactions, type StagedTransactionRow } from "../db/schema.js";
 import {
   conflict,
   duplicate,
@@ -50,7 +51,7 @@ import {
   exceedsBulkSelectionCap,
   getIdempotent,
   likePattern,
-  countAfterCommit,
+  idempotencyRequestHash,
   isUniqueViolation,
   lockAccountReferences,
   lockCategoryNamespace,
@@ -68,13 +69,15 @@ import { ledgerWrites, stagedRowsCommitted } from "../metrics.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
 import { normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
-import { type AccountFreeze, accountFreeze } from "./accounts.js";
-import { pruneOrphanedCategories } from "./categories.js";
+import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
+import { categoryKindsNamed, pruneOrphanedCategories } from "./categories.js";
 import { canonicalizeStagedDraftPayee } from "./payees.js";
 import {
   createTransactionWithinTx,
   findDuplicate,
   getTransaction,
+  type LedgerReferences,
+  loadLedgerReferences,
   lockTransactionDuplicateKeys,
   stagedDuplicateKey,
   prepareTransaction,
@@ -164,7 +167,11 @@ async function validateDraft(
   tx: DbTransaction,
   actor: Actor,
   input: unknown,
-  options: { withDuplicate?: boolean; freeze?: AccountFreeze; importOrigin?: string | null } = {},
+  options: {
+    withDuplicate?: boolean;
+    references?: LedgerReferences;
+    importOrigin?: string | null;
+  } = {},
 ): Promise<{
   draft: TransactionDraft | null;
   issues: ValidationIssue[];
@@ -218,7 +225,7 @@ async function validateDraft(
     // balance, and a question about the books should not add to them.
     await prepareTransaction(tx, actor, parsed.data, {
       systemAccounts: "lookup",
-      freeze: options.freeze,
+      references: options.references,
     });
     // Skipped where the caller is about to take the duplicate lock and ask
     // again under it. The unlocked answer is a badge for the queue, not a
@@ -314,7 +321,7 @@ type GeneratedStageInput = {
 };
 
 /**
- * Which accounts are frozen, read once for a batch of generated rows.
+ * What every row of a batch is checked against, read once for all of them.
  *
  * Under every lock the batch's rows will take, taken here at once and in the
  * order `helpers.ts` asks for. Each row takes its own again, which costs
@@ -323,9 +330,9 @@ type GeneratedStageInput = {
  * — so a row's own lock was never what made it true, and reading it per row
  * was an entitlement check and a whole-table read for every line of a file.
  */
-async function freezeForBatch(tx: DbTransaction, actor: Actor, drafts: readonly unknown[]) {
+async function referencesForBatch(tx: DbTransaction, actor: Actor, drafts: readonly unknown[]) {
   await lockStagedDraftReferences(tx, actor, drafts);
-  return accountFreeze(tx, actor);
+  return loadLedgerReferences(tx, actor);
 }
 
 /** Everything a staged row needs decided, with nothing written yet. */
@@ -333,12 +340,15 @@ async function prepareGeneratedStage(
   tx: DbTransaction,
   actor: Actor,
   input: GeneratedStageInput,
-  freeze: AccountFreeze,
+  references: LedgerReferences,
 ) {
   await lockStagedDraftReferences(tx, actor, [input.draft]);
   const canonicalDraft = await canonicalizeStagedDraftPayee(tx, actor, input.draft);
   const importOrigin = input.importOrigin ?? null;
-  const draftValidation = await validateDraft(tx, actor, canonicalDraft, { freeze, importOrigin });
+  const draftValidation = await validateDraft(tx, actor, canonicalDraft, {
+    references,
+    importOrigin,
+  });
   return {
     userId: actor.userId,
     draft: canonicalDraft ?? {},
@@ -372,14 +382,16 @@ export async function insertRecurringStages(
   inputs: readonly Omit<GeneratedStageInput, "importBatchId">[],
 ) {
   if (!inputs.length) return [];
-  const freeze = await freezeForBatch(
+  const references = await referencesForBatch(
     tx,
     actor,
     inputs.map((input) => input.draft),
   );
   const values = [];
   for (const input of inputs) {
-    values.push(await prepareGeneratedStage(tx, actor, { ...input, importBatchId: null }, freeze));
+    values.push(
+      await prepareGeneratedStage(tx, actor, { ...input, importBatchId: null }, references),
+    );
   }
   const created = await tx.insert(stagedTransactions).values(values).returning();
   await writeAuditMany(
@@ -414,7 +426,7 @@ export async function insertImportedStages(
   options: { auditOperation?: string } = {},
 ) {
   if (!inputs.length) return [];
-  const freeze = await freezeForBatch(
+  const references = await referencesForBatch(
     tx,
     actor,
     inputs.map((input) => input.draft),
@@ -430,7 +442,7 @@ export async function insertImportedStages(
           recurrenceId: null,
           occurrenceDate: null,
         },
-        freeze,
+        references,
       ),
     );
     // The whole per-row cost of an import is here: canonicalizing and
@@ -1161,88 +1173,362 @@ function requireExpectedVersionForEach(parsed: {
   }
 }
 
-export async function deleteStages(actor: Actor, input: unknown, transaction?: DbTransaction) {
-  const parsed = bulkDeleteStageSchema.parse(input);
-  requireExpectedVersionForEach(parsed);
-  expectRows(parsed.stagedIds.length);
-  return withTransaction(transaction, async (tx) => {
-    const rows = await tx
-      .select()
+const stagedRowsNamed = (tx: DbTransaction, actor: Actor, ids: readonly string[]) =>
+  tx
+    .select()
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        inArray(stagedTransactions.id, [...ids]),
+        eq(stagedTransactions.status, "staged"),
+      ),
+    )
+    // Each row is written in this order, which is the order its row lock is
+    // taken in. A commit and a delete over the same rows could otherwise each
+    // hold one the other wanted and deadlock, the loser getting a 500 where it
+    // would have found the rows gone.
+    .orderBy(stagedTransactions.id);
+
+/** The named rows, all still waiting and at the versions the caller read. */
+function assertRowsAsRead(
+  ids: readonly string[],
+  expectedVersions: Record<string, number>,
+  rows: readonly { id: string; version: number }[],
+) {
+  if (rows.length !== ids.length) throw stagedRowsMissing(ids, rows);
+  for (const row of rows) {
+    if (expectedVersions[row.id] !== row.version) {
+      throw staleVersion({ id: row.id, currentVersion: row.version });
+    }
+  }
+}
+
+/** The whole selection held to what the caller read, before any batch is. */
+const assertSelectionAsRead = async (
+  tx: DbTransaction,
+  actor: Actor,
+  ids: readonly string[],
+  expectedVersions: Record<string, number>,
+) =>
+  assertRowsAsRead(
+    ids,
+    expectedVersions,
+    await tx
+      .select({ id: stagedTransactions.id, version: stagedTransactions.version })
       .from(stagedTransactions)
       .where(
         and(
           eq(stagedTransactions.userId, actor.userId),
-          inArray(stagedTransactions.id, parsed.stagedIds),
+          inArray(stagedTransactions.id, [...ids]),
           eq(stagedTransactions.status, "staged"),
         ),
       )
-      .orderBy(stagedTransactions.id)
-      .for("update");
-    if (rows.length !== parsed.stagedIds.length) {
-      throw stagedRowsMissing(parsed.stagedIds, rows);
-    }
-    for (const row of rows) {
-      if (parsed.expectedVersions[row.id] !== row.version) {
-        throw staleVersion({ id: row.id, currentVersion: row.version });
-      }
-    }
-    // Everything above this point is validation: the rows exist, they are all
-    // still staged, and every version matches. A dry run has therefore already
-    // proved the delete would succeed, and stops here rather than writing.
-    if (parsed.dryRun) return { deletedIds: rows.map((row) => row.id), dryRun: true };
+      .orderBy(stagedTransactions.id),
+  );
 
-    // A chunk at a time, the way the staged mass edit above does it and for the
-    // same reason: ten thousand rows is the documented ceiling, and a statement
-    // and an audit insert each would be twenty thousand sequential round trips
-    // holding every one of those row locks.
-    const CHUNK = 500;
-    const now = new Date();
-    for (let start = 0; start < rows.length; start += CHUNK) {
-      const batch = rows.slice(start, start + CHUNK);
-      const written = await tx
-        .update(stagedTransactions)
-        .set({
-          status: "deleted",
-          deletedAt: now,
-          version: sql`${stagedTransactions.version} + 1`,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(stagedTransactions.userId, actor.userId),
-            inArray(
-              stagedTransactions.id,
-              batch.map((row) => row.id),
-            ),
-            eq(stagedTransactions.status, "staged"),
-          ),
-        );
-      if (written.rowCount !== batch.length) {
-        throw staleVersion({
-          expectedCount: batch.length,
-          currentCount: written.rowCount,
-        });
-      }
+/** In the order the batches lock and write them. */
+const inIdOrder = (ids: readonly string[]) => [...ids].sort().map((id) => ({ id }));
+
+export async function deleteStages(
+  actor: Actor,
+  input: unknown,
+  // The tool's own key and the payload it is recorded against. The route takes
+  // none, so a request that is divided is told from another by what it asks for.
+  retry?: { key: string; payload: unknown },
+) {
+  const parsed = bulkDeleteStageSchema.parse(input);
+  requireExpectedVersionForEach(parsed);
+  const rows = inIdOrder(parsed.stagedIds);
+  const ids = rows.map((row) => row.id);
+  if (parsed.dryRun) {
+    await rehearse(rows.length, (read) =>
+      read((tx) => assertSelectionAsRead(tx, actor, ids, parsed.expectedVersions)),
+    );
+    return { deletedIds: ids, dryRun: true };
+  }
+  const { answer } = await inBatches(
+    {
+      actor,
+      // The tool's as the transport recorded it before the service took the key,
+      // so a retry across an upgrade still finds its answer.
+      operation: retry ? "mcp.stage.delete" : "stage.delete",
+      key: retry?.key ?? idempotencyRequestHash(parsed),
+      payload: retry?.payload ?? parsed,
+      rows: rows.length,
+      keepsAnswer: retry !== undefined,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${rows.length.toLocaleString("en-US")} staged rows were deleted before that. Delete the rest again to finish.`,
+        forAgent: `${written} of ${rows.length} staged rows were deleted before that. Send the same call again, with the same idempotencyKey, to finish the rest.`,
+      }),
+    },
+    async (batches) => {
+      await batches.plan(async (read) => {
+        if (batches.divided) {
+          await read((tx) => assertSelectionAsRead(tx, actor, ids, parsed.expectedVersions));
+        }
+      });
+      const deletedIds = await writeRows(
+        batches,
+        rows,
+        (tx, batch) => deleteStageBatch(tx, actor, batch, parsed.expectedVersions),
+        {
+          rows: "staged rows",
+          done: "deleted",
+          agent: "Call list_staged_transactions to read them again.",
+        },
+      );
+      return { deletedIds, dryRun: false };
+    },
+  );
+  return answer;
+}
+
+async function deleteStageBatch(
+  tx: DbTransaction,
+  actor: Actor,
+  batch: readonly { id: string }[],
+  expectedVersions: Record<string, number>,
+) {
+  const ids = batch.map((row) => row.id);
+  const rows = await stagedRowsNamed(tx, actor, ids).for("update");
+  assertRowsAsRead(ids, expectedVersions, rows);
+  const now = new Date();
+  const written = await tx
+    .update(stagedTransactions)
+    .set({
+      status: "deleted",
+      deletedAt: now,
+      version: sql`${stagedTransactions.version} + 1`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        inArray(stagedTransactions.id, ids),
+        eq(stagedTransactions.status, "staged"),
+      ),
+    );
+  if (written.rowCount !== ids.length) {
+    throw staleVersion({ expectedCount: ids.length, currentCount: written.rowCount });
+  }
+  await writeAuditMany(
+    tx,
+    actor,
+    rows.map((row) => ({
+      entityType: "staged_transaction",
+      entityId: row.id,
+      operation: "delete",
+      before: stageView(row),
+    })),
+  );
+  return ids;
+}
+
+type StageToCommit = {
+  row: StagedTransactionRow;
+  draft: TransactionDraft;
+  canonicalStagedDraft: unknown;
+};
+
+/**
+ * A batch of rows ready to post, or a refusal, with nothing written.
+ *
+ * Under the locks the posting needs, taken here in the order `helpers.ts` asks
+ * for, and with this ledger's own records read once beneath them: nothing
+ * between here and the last insert of this transaction can change those.
+ */
+async function readyToCommit(
+  tx: DbTransaction,
+  actor: Actor,
+  ids: readonly string[],
+  expectedVersions: Record<string, number>,
+  onChecked: () => void = () => {},
+): Promise<{ ready: StageToCommit[]; references: LedgerReferences }> {
+  const rows = await stagedRowsNamed(tx, actor, ids);
+  if (rows.length !== ids.length) throw stagedRowsMissing(ids, rows);
+  const references = await referencesForBatch(
+    tx,
+    actor,
+    rows.map((row) => row.draft),
+  );
+  const ready: StageToCommit[] = [];
+  for (const row of rows) {
+    if (expectedVersions[row.id] !== row.version) {
+      throw staleVersion({ id: row.id, currentVersion: row.version });
     }
-    await writeAuditMany(
+    const canonicalStagedDraft = await canonicalizeStagedDraftPayee(tx, actor, row.draft);
+    // Validity only. Whether this row duplicates a committed one is asked by
+    // `assertNoneRepeats`, once the duplicate lock is held and the answer can
+    // be acted on.
+    const result = await validateDraft(tx, actor, canonicalStagedDraft, {
+      withDuplicate: false,
+      references,
+    });
+    if (!result.draft || result.issues.length) {
+      throw validationError("Every selected row must be complete before it can commit.", {
+        id: row.id,
+        issues: result.issues,
+      });
+    }
+    ready.push({ row, draft: result.draft, canonicalStagedDraft });
+    onChecked();
+  }
+  return { ready, references };
+}
+
+/**
+ * Each key keeps the origin of the row that claimed it beside the row, so two
+ * rows a Simple Balance file brought from two separate commits — two coffees on
+ * one morning, alike in every field the key reads — are not refused as one
+ * entry twice. A row without an origin is compared as it always was
+ * (`importOriginsDiffer`).
+ */
+type ClaimedKeys = Map<string, { id: string; origin: string | null }>;
+
+async function assertNoneRepeats(
+  tx: DbTransaction,
+  actor: Actor,
+  rows: readonly StageToCommit[],
+  allowDuplicates: boolean,
+  claimed: ClaimedKeys,
+  onCompared: () => void = () => {},
+) {
+  await lockTransactionDuplicateKeys(
+    tx,
+    actor,
+    rows.map(({ draft }) => draft),
+  );
+  for (const { row, draft } of rows) {
+    // Asked only when the answer can refuse, for the reason
+    // `assertDuplicateAllowed` gives.
+    const duplicateOfId = allowDuplicates
+      ? null
+      : await findDuplicate(tx, actor, draft, undefined, row.importOrigin);
+    if (duplicateOfId) {
+      throw duplicate("A selected staged transaction matches a committed transaction", {
+        id: row.id,
+        duplicateOfId,
+      });
+    }
+    const keys = transactionDuplicateKeys(draft);
+    const duplicateOfStagedId = keys
+      .map((key) => claimed.get(key))
+      .find(
+        (seen) => seen !== undefined && !importOriginsDiffer(seen.origin, row.importOrigin),
+      )?.id;
+    if (duplicateOfStagedId && !allowDuplicates) {
+      throw duplicate("Two selected staged transactions appear to be duplicates", {
+        id: row.id,
+        duplicateOfStagedId,
+      });
+    }
+    for (const key of keys) {
+      if (!claimed.has(key)) claimed.set(key, { id: row.id, origin: row.importOrigin });
+    }
+    onCompared();
+  }
+}
+
+/**
+ * The two refusals only the write itself could otherwise raise, found before
+ * the first batch: a split whose new categories, made as it is posted, would
+ * leave it both income and spending, and an entry another path has already put
+ * in the books.
+ */
+async function assertNoneRefusedAsPosted(
+  tx: DbTransaction,
+  actor: Actor,
+  rows: readonly StageToCommit[],
+  kindsNamed: (draft: TransactionDraft) => CategoryKind[],
+) {
+  for (const { draft } of rows) {
+    if (draft.type === "transfer") continue;
+    const side = resolveEntrySide(draft.type, kindsNamed(draft));
+    if (!side.ok) throw validationError(side.message);
+  }
+  const origins = rows.flatMap(({ row }) => (row.importOrigin ? [row.importOrigin] : []));
+  if (!origins.length) return;
+  const [here] = await tx
+    .select({ origin: transactions.importOrigin })
+    .from(transactions)
+    .where(and(eq(transactions.userId, actor.userId), inArray(transactions.importOrigin, origins)))
+    .limit(1);
+  if (here) {
+    throw alreadyInLedger(rows.find(({ row }) => row.importOrigin === here.origin)!.row.id);
+  }
+}
+
+const alreadyInLedger = (id: string) =>
+  conflict("This entry is already in the ledger, so it was not committed again.", { id });
+
+async function commitBatch(
+  tx: DbTransaction,
+  actor: Actor,
+  { ready, references }: { ready: readonly StageToCommit[]; references: LedgerReferences },
+  allowDuplicates: boolean,
+  onPosted: () => void,
+) {
+  const committed: { stagedId: string; transactionId: string }[] = [];
+  for (const { row, draft, canonicalStagedDraft } of ready) {
+    // The row's origin goes onto the entry it becomes, which is what lets
+    // the next import of the same file recognize the entry as already here
+    // once the row that carried it is gone from the queue.
+    const transaction = await createTransactionWithinTx(
       tx,
       actor,
-      rows.map((row) => ({
-        entityType: "staged_transaction",
-        entityId: row.id,
-        operation: "delete",
-        before: stageView(row),
-      })),
-    );
-    return { deletedIds: rows.map((row) => row.id), dryRun: false };
-  });
+      draft,
+      "create_from_stage",
+      allowDuplicates,
+      { references, importOrigin: row.importOrigin },
+    ).catch((error: unknown) => {
+      // The entry's unique origin index refusing it: another path put the
+      // same entry in the books first. Rare under the locks — an import
+      // skips an origin already here before staging it — so the index is the
+      // guarantee rather than the mechanism, and its refusal is said as what
+      // it means rather than as a bare constraint name. Matched by prefix,
+      // because a Citus cluster names each shard's copy with a suffix.
+      if (isUniqueViolation(error, "transaction_user_import_origin_unique")) {
+        throw alreadyInLedger(row.id);
+      }
+      throw error;
+    });
+    const [updated] = await tx
+      .update(stagedTransactions)
+      .set({
+        draft: canonicalStagedDraft,
+        status: "committed",
+        committedTransactionId: transaction.id,
+        version: row.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(stagedTransactions.id, row.id),
+          eq(stagedTransactions.userId, actor.userId),
+          eq(stagedTransactions.version, row.version),
+          eq(stagedTransactions.status, "staged"),
+        ),
+      )
+      .returning();
+    if (!updated) throw staleVersion({ id: row.id });
+    await writeAudit(tx, actor, {
+      entityType: "staged_transaction",
+      entityId: row.id,
+      operation: "commit",
+      before: stageView(row),
+      after: stageView(updated),
+    });
+    committed.push({ stagedId: row.id, transactionId: transaction.id });
+    onPosted();
+  }
+  return committed;
 }
 
 export async function commitStages(
   actor: Actor,
   input: unknown,
   options: { onProgress?: (event: ProgressEvent) => void } = {},
-  transaction?: DbTransaction,
 ) {
   const parsed = commitStageSchema.parse(input);
   // Deliberately not awaited and deliberately unable to fail: it writes three
@@ -1255,224 +1541,114 @@ export async function commitStages(
   // request that contradicts itself, and it should not cost a connection or an
   // advisory lock to say so.
   requireExpectedVersionForEach(parsed);
-  const idempotencyPayload = {
-    stagedIds: parsed.stagedIds,
-    expectedVersions: parsed.expectedVersions,
-    allowDuplicates: parsed.allowDuplicates,
-    dryRun: parsed.dryRun,
+  const { allowDuplicates, expectedVersions } = parsed;
+  const rows = inIdOrder(parsed.stagedIds);
+  const total = rows.length;
+  const counting = (phase: ProgressEvent["phase"]) => {
+    let done = 0;
+    return () => report({ phase, done: (done += 1), total });
   };
-  let replayed = false;
-  expectRows(parsed.stagedIds.length);
-  const outcome = await withTransaction(transaction, async (tx) => {
-    if (!parsed.dryRun) {
-      await lockIdempotencyKey(tx, actor, "stage.commit", parsed.idempotencyKey);
-      const existing = await getIdempotent<{
-        committed: { stagedId: string; transactionId: string }[];
-      }>(tx, actor, "stage.commit", parsed.idempotencyKey, idempotencyPayload);
-      if (existing) {
-        replayed = true;
-        return existing;
-      }
-    }
-    const rows = await tx
-      .select()
-      .from(stagedTransactions)
-      .where(
-        and(
-          eq(stagedTransactions.userId, actor.userId),
-          inArray(stagedTransactions.id, parsed.stagedIds),
-          eq(stagedTransactions.status, "staged"),
-        ),
-      )
-      // Each row is written in this order, which is the order its row lock is
-      // taken in. A delete locks the same rows sorted by id, so in whatever
-      // order the table answered, a commit and a delete over the same rows
-      // could each hold one the other wanted and deadlock, the loser getting a
-      // 500 where it would otherwise have found the rows gone. The reply is put
-      // back in the request's order below, because a client may read it so.
-      .orderBy(stagedTransactions.id);
-    if (rows.length !== parsed.stagedIds.length) {
-      throw stagedRowsMissing(parsed.stagedIds, rows);
-    }
-    await lockStagedDraftReferences(
-      tx,
-      actor,
-      rows.map((row) => row.draft),
-    );
-    // Once for the batch, under the locks just taken. Validating and posting
-    // each ask for it, so reading it per row was two entitlement checks and
-    // two whole-table reads for every row committed; nothing between here and
-    // the last insert can change which accounts are frozen.
-    const freeze = await accountFreeze(tx, actor);
 
-    const validated: {
-      row: StagedTransactionRow;
-      draft: TransactionDraft;
-      canonicalStagedDraft: unknown;
-    }[] = [];
-    for (const row of rows) {
-      if (parsed.expectedVersions[row.id] !== row.version) {
-        throw staleVersion({ id: row.id, currentVersion: row.version });
-      }
-      const canonicalStagedDraft = await canonicalizeStagedDraftPayee(tx, actor, row.draft);
-      // Validity only. Whether this row duplicates a committed one is asked
-      // below, once the duplicate lock is held and the answer can be acted
-      // on.
-      const result = await validateDraft(tx, actor, canonicalStagedDraft, {
-        withDuplicate: false,
-        freeze,
-      });
-      if (!result.draft || result.issues.length) {
-        throw validationError("Every selected row must be complete before it can commit.", {
-          id: row.id,
-          issues: result.issues,
-        });
-      }
-      validated.push({ row, draft: result.draft, canonicalStagedDraft });
-      report({ phase: "validating", done: validated.length, total: rows.length });
-    }
-
-    await lockTransactionDuplicateKeys(
-      tx,
-      actor,
-      validated.map(({ draft }) => draft),
-    );
-    // Each key keeps the origin of the row that claimed it beside the row, so
-    // two rows a Simple Balance file brought from two separate commits — two
-    // coffees on one morning, alike in every field the key reads — are not
-    // refused as one entry twice. A row without an origin is compared as it
-    // always was (`importOriginsDiffer`).
-    const selectedByDuplicateKey = new Map<string, { id: string; origin: string | null }>();
-    let compared = 0;
-    for (const { row, draft } of validated) {
-      // Asked only when the answer can refuse, for the reason
-      // `assertDuplicateAllowed` gives.
-      const duplicateOfId = parsed.allowDuplicates
-        ? null
-        : await findDuplicate(tx, actor, draft, undefined, row.importOrigin);
-      if (duplicateOfId) {
-        throw duplicate("A selected staged transaction matches a committed transaction", {
-          id: row.id,
-          duplicateOfId,
-        });
-      }
-      const duplicateOfStagedId = transactionDuplicateKeys(draft)
-        .map((key) => selectedByDuplicateKey.get(key))
-        .find(
-          (seen): seen is { id: string; origin: string | null } =>
-            seen !== undefined && !importOriginsDiffer(seen.origin, row.importOrigin),
-        )?.id;
-      if (duplicateOfStagedId && !parsed.allowDuplicates) {
-        throw duplicate("Two selected staged transactions appear to be duplicates", {
-          id: row.id,
-          duplicateOfStagedId,
-        });
-      }
-      for (const key of transactionDuplicateKeys(draft)) {
-        if (!selectedByDuplicateKey.has(key)) {
-          selectedByDuplicateKey.set(key, { id: row.id, origin: row.importOrigin });
-        }
-      }
-      compared += 1;
-      report({ phase: "duplicates", done: compared, total: validated.length });
-    }
-
-    const preview = {
-      valid: true,
-      count: validated.length,
-      items: validated.map(({ row, draft }) => ({ stagedId: row.id, draft })),
-    };
-    if (parsed.dryRun) return preview;
-
-    const committed: { stagedId: string; transactionId: string }[] = [];
-    for (const { row, draft, canonicalStagedDraft } of validated) {
-      // The row's origin goes onto the entry it becomes, which is what lets
-      // the next import of the same file recognize the entry as already here
-      // once the row that carried it is gone from the queue.
-      const transaction = await createTransactionWithinTx(
+  /**
+   * Every row checked and none written, each check over the whole selection
+   * before the next begins, so what is refused is what one transaction over all
+   * of it would have refused.
+   */
+  const checkAll = async (read: Reading) => {
+    const onChecked = counting("validating");
+    const onCompared = counting("duplicates");
+    await read((tx) =>
+      assertSelectionAsRead(
         tx,
         actor,
-        draft,
-        "create_from_stage",
-        parsed.allowDuplicates,
-        { freeze, importOrigin: row.importOrigin },
-      ).catch((error: unknown) => {
-        // The entry's unique origin index refusing it: another path put the
-        // same entry in the books first. Rare under the locks — an import
-        // skips an origin already here before staging it — so the index is the
-        // guarantee rather than the mechanism, and its refusal is said as what
-        // it means rather than as a bare constraint name. Matched by prefix,
-        // because a Citus cluster names each shard's copy with a suffix.
-        if (isUniqueViolation(error, "transaction_user_import_origin_unique")) {
-          throw conflict("This entry is already in the ledger, so it was not committed again.", {
-            id: row.id,
-          });
-        }
-        throw error;
-      });
-      const [updated] = await tx
-        .update(stagedTransactions)
-        .set({
-          draft: canonicalStagedDraft,
-          status: "committed",
-          committedTransactionId: transaction.id,
-          version: row.version + 1,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(stagedTransactions.id, row.id),
-            eq(stagedTransactions.userId, actor.userId),
-            eq(stagedTransactions.version, row.version),
-            eq(stagedTransactions.status, "staged"),
-          ),
-        )
-        .returning();
-      if (!updated) throw staleVersion({ id: row.id });
-      await writeAudit(tx, actor, {
-        entityType: "staged_transaction",
-        entityId: row.id,
-        operation: "commit",
-        before: stageView(row),
-        after: stageView(updated),
-      });
-      committed.push({ stagedId: row.id, transactionId: transaction.id });
-      report({ phase: "posting", done: committed.length, total: validated.length });
-    }
-    // Written in id order, for the lock order above, and answered in the order
-    // the request named the rows, which is the order this reply always had.
-    const requested = new Map(parsed.stagedIds.map((stagedId, index) => [stagedId, index]));
-    committed.sort((a, b) => requested.get(a.stagedId)! - requested.get(b.stagedId)!);
-    const response = { committed };
-    await setIdempotent(
-      tx,
-      actor,
-      "stage.commit",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-      response,
+        rows.map((row) => row.id),
+        expectedVersions,
+      ),
     );
-    return response;
-  });
-  // The queue's whole point is that rows wait here until somebody says so, so
-  // the number worth watching is how many made it out, not how many arrived.
-  // A dry run reports what would commit and commits nothing.
-  // Not on a replay: the stored response carries the same list, and counting it
-  // again would say the queue emptied twice on a client that retried once.
-  //
-  // Both counters, because they answer different questions and a commit is the
-  // answer to both: how many rows left the queue, and how many rows the books
-  // gained. `ledger_writes_total` counted only `createTransaction` for a while,
-  // so every transaction that arrived through the queue — which is every CSV
-  // import and every accepted recurrence — was invisible in the figure named
-  // after writes.
-  if (!replayed && "committed" in outcome) {
-    countAfterCommit(transaction, () => {
-      stagedRowsCommitted.inc(outcome.committed.length);
-      ledgerWrites.inc({ operation: "create" }, outcome.committed.length);
-    });
+    const checked: StageToCommit[][] = [];
+    for (const chunk of chunksOf(rows)) {
+      const ids = chunk.map((row) => row.id);
+      const { ready } = await read((tx) =>
+        readyToCommit(tx, actor, ids, expectedVersions, onChecked),
+      );
+      checked.push(ready);
+    }
+    const claimed: ClaimedKeys = new Map();
+    const kindsNamed = await read((tx) => categoryKindsNamed(tx, actor));
+    for (const ready of checked) {
+      await read(async (tx) => {
+        await assertNoneRepeats(tx, actor, ready, allowDuplicates, claimed, onCompared);
+        await assertNoneRefusedAsPosted(tx, actor, ready, kindsNamed);
+      });
+    }
+    return checked.flat();
+  };
+
+  if (parsed.dryRun) {
+    const checked = await rehearse(total, checkAll);
+    return {
+      valid: true,
+      count: checked.length,
+      items: checked.map(({ row, draft }) => ({ stagedId: row.id, draft })),
+    };
   }
-  return outcome;
+
+  const { answer } = await inBatches(
+    {
+      actor,
+      operation: "stage.commit",
+      key: parsed.idempotencyKey,
+      payload: {
+        stagedIds: parsed.stagedIds,
+        expectedVersions,
+        allowDuplicates,
+        dryRun: false,
+      },
+      rows: total,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} rows were committed before that and are in the books. Commit the rest again to finish.`,
+        forAgent: `${written} of ${total} rows were committed before that and are in the books. Send the same call again, with the same idempotencyKey, to finish the rest: none is written twice.`,
+      }),
+    },
+    async (batches) => {
+      await batches.plan(async (read) => {
+        if (batches.divided) await checkAll(read);
+      });
+      const onChecked = batches.divided ? undefined : counting("validating");
+      const onCompared = batches.divided ? undefined : counting("duplicates");
+      const onPosted = counting("posting");
+      const committed = await writeRows(
+        batches,
+        rows,
+        async (tx, batch) => {
+          const ids = batch.map((row) => row.id);
+          const checked = await readyToCommit(tx, actor, ids, expectedVersions, onChecked);
+          await assertNoneRepeats(tx, actor, checked.ready, allowDuplicates, new Map(), onCompared);
+          return commitBatch(tx, actor, checked, allowDuplicates, onPosted);
+        },
+        {
+          rows: "rows",
+          done: "committed",
+          agent: "Call list_staged_transactions to read them again.",
+          // The queue's whole point is that rows wait here until somebody says
+          // so, so the number worth watching is how many made it out. Both
+          // counters, because a commit is the answer to two questions: how many
+          // rows left the queue, and how many the books gained. Every CSV
+          // import and accepted recurrence reaches the ledger this way.
+          counted: (done) => {
+            stagedRowsCommitted.inc(done.length);
+            ledgerWrites.inc({ operation: "create" }, done.length);
+          },
+        },
+      );
+      // Written in id order, for the lock order above, and answered in the order
+      // the request named the rows, which is the order this reply always had.
+      const requested = new Map(parsed.stagedIds.map((stagedId, index) => [stagedId, index]));
+      committed.sort((a, b) => requested.get(a.stagedId)! - requested.get(b.stagedId)!);
+      return { committed };
+    },
+  );
+  return answer;
 }
 
 function stageSelectionSummary(rows: readonly (typeof stagedTransactions.$inferSelect)[]) {
@@ -1581,13 +1757,236 @@ function patchedStageDraft(draft: Record<string, unknown>, patch: BulkStagePatch
   return next;
 }
 
+type StagedEditRow = { id: string; version: number };
+
+/**
+ * The rows a staged mass edit covers, held to what the caller was shown, and
+ * every refusal the whole selection can meet. A staged row is a draft, so once
+ * these pass nothing about one refuses it: what is wrong with it is recorded on
+ * it, which is what the queue is for.
+ */
+async function selectStagesToEdit(
+  tx: DbTransaction,
+  actor: Actor,
+  { selection, patch }: z.infer<typeof bulkStageEditSchema>,
+): Promise<StagedEditRow[]> {
+  let rows: StagedTransactionRow[];
+  if (selection.mode === "ids") {
+    const ids = selection.items.map((item) => item.id);
+    rows = await stagedRowsNamed(tx, actor, ids);
+    assertRowsAsRead(
+      ids,
+      Object.fromEntries(selection.items.map((item) => [item.id, item.expectedVersion])),
+      rows,
+    );
+  } else {
+    rows = await selectStageFilterRows(tx, actor, selection);
+    const fingerprint = selectionFingerprint(rows);
+    if (rows.length !== selection.expectedCount || fingerprint !== selection.expectedFingerprint) {
+      throw staleVersion({
+        expectedCount: selection.expectedCount,
+        currentCount: rows.length,
+        expectedFingerprint: selection.expectedFingerprint,
+        currentFingerprint: fingerprint,
+      });
+    }
+  }
+
+  // Which account field a draft carries is decided by its type, so a row whose
+  // type gives no answer is refused rather than silently skipped: quietly
+  // leaving one out would report a number of rows changed that does not match
+  // what was selected.
+  const draftType = (row: StagedTransactionRow) => (row.draft as { type?: unknown }).type;
+  if (patch.accountId !== undefined || patch.type !== undefined) {
+    // A transfer has two accounts and no single one to move, and no answer for
+    // which of them survives becoming a one-sided type.
+    const transfers = rows.filter((row) => draftType(row) === "transfer");
+    if (transfers.length) {
+      throw validationError(
+        "Account and type cannot be changed on a transfer. Deselect the transfers in this selection, or change only the fields they share.",
+        { transferIds: transfers.map((row) => row.id) },
+      );
+    }
+  }
+  if (patch.accountId !== undefined && patch.type === undefined) {
+    // A row the parser could not read may carry no type at all, and there is
+    // no side to write an account to until it has one.
+    const untyped = rows.filter(
+      (row) => draftType(row) !== "deposit" && draftType(row) !== "withdrawal",
+    );
+    if (untyped.length) {
+      throw validationError(
+        "Some of these rows do not say whether money came in or went out, so an account cannot be set on them. Set the type in the same edit.",
+        { untypedIds: untyped.map((row) => row.id) },
+      );
+    }
+  }
+  // For its refusal of a split, which reads the draft and nothing else.
+  for (const row of rows) patchedStageDraft(row.draft as Record<string, unknown>, patch);
+  return rows.map(({ id, version }) => ({ id, version }));
+}
+
+/** What one batch of the edit would write, or with `write` is about to. */
+async function planStageEdits(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly StagedEditRow[],
+  patch: BulkStagePatch,
+  write: boolean,
+) {
+  const ids = refs.map((ref) => ref.id);
+  const versions = Object.fromEntries(refs.map((ref) => [ref.id, ref.version]));
+  const patched = (rows: readonly StagedTransactionRow[]) =>
+    rows.map((row) => patchedStageDraft(row.draft as Record<string, unknown>, patch));
+
+  // Read WITHOUT row locks first. The advisory namespace locks have to come
+  // before any FOR UPDATE, because every other staged path — createStage,
+  // updateStage, commitStages — takes the namespaces first and rows second,
+  // and this function taking them in the other order was half of an ABBA
+  // deadlock: it held a row and waited on the payee namespace while an
+  // updateStage held the namespace and waited on the row.
+  let rows = await stagedRowsNamed(tx, actor, ids);
+  assertRowsAsRead(ids, versions, rows);
+  let drafts = patched(rows);
+  // The rows' stored drafts too, for the reason `updateStage` gives.
+  await lockStagedDraftReferences(tx, actor, [...drafts, ...rows.map((row) => row.draft)]);
+  if (write) {
+    // Now the rows, under the locks, and held to their versions again: one
+    // edited between the read and here is stale, not a row to silently edit on
+    // top of.
+    rows = await stagedRowsNamed(tx, actor, ids).for("update");
+    assertRowsAsRead(ids, versions, rows);
+    drafts = patched(rows);
+  }
+  const references = await loadLedgerReferences(tx, actor);
+  const planned = [];
+  for (const [index, row] of rows.entries()) {
+    const draft = await canonicalizeStagedDraftPayee(tx, actor, drafts[index]);
+    const { issues, duplicateOfId, duplicateKey } = await validateDraft(tx, actor, draft, {
+      references,
+      importOrigin: row.importOrigin,
+    });
+    planned.push({
+      row,
+      draft,
+      issues,
+      duplicateOfId,
+      duplicateKey,
+      // A row the patch leaves as it was, issues and all, is not written: the
+      // same rule a single unchanged save follows, for the same reason.
+      changes: !patchChangesNothing(row, {
+        draft,
+        validationIssues: issues,
+        duplicateOfId,
+        duplicateKey,
+      }),
+    });
+  }
+  return planned;
+}
+
+type PlannedStageEdit = Awaited<ReturnType<typeof planStageEdits>>[number];
+
+const stageEditItem = (entry: PlannedStageEdit, written: boolean) => ({
+  id: entry.row.id,
+  version: entry.row.version + (written && entry.changes ? 1 : 0),
+  issueCount: entry.issues.length,
+  possiblyDuplicate: entry.duplicateOfId !== null,
+  changed: entry.changes,
+});
+
+function stageEditResult(
+  edited: readonly ReturnType<typeof stageEditItem>[],
+  dryRun: boolean,
+): BulkStageEditResult {
+  const invalidCount = edited.filter((entry) => entry.issueCount > 0).length;
+  return {
+    dryRun,
+    updatedCount: edited.filter((entry) => entry.changed).length,
+    validCount: edited.length - invalidCount,
+    invalidCount,
+    items: edited.map(({ changed: _changed, ...item }) => item),
+  };
+}
+
+async function writeStageEdits(
+  tx: DbTransaction,
+  actor: Actor,
+  planned: readonly PlannedStageEdit[],
+  mayEditLedgerRecords: boolean,
+) {
+  const changing = planned.filter((entry) => entry.changes);
+  if (changing.length) {
+    const patches = sql.join(
+      changing.map(
+        (entry) =>
+          sql`(${entry.row.id}::uuid, ${JSON.stringify(entry.draft)}::jsonb, ${JSON.stringify(entry.issues)}::jsonb, ${entry.duplicateOfId}::uuid, ${entry.duplicateKey}::text, ${entry.row.version}::integer)`,
+      ),
+      sql`, `,
+    );
+    // Returned rather than assumed, so an audit record says what actually landed.
+    const written = await tx
+      .update(stagedTransactions)
+      .set({
+        draft: sql`patched.draft`,
+        validationIssues: sql`patched.validation_issues`,
+        duplicateOfId: sql`patched.duplicate_of_id`,
+        duplicateKey: sql`patched.duplicate_key`,
+        version: sql`${stagedTransactions.version} + 1`,
+        updatedAt: new Date(),
+      })
+      .from(
+        sql`(values ${patches}) as patched (id, draft, validation_issues, duplicate_of_id, duplicate_key, expected_version)`,
+      )
+      .where(
+        and(
+          eq(stagedTransactions.id, sql`patched.id`),
+          eq(stagedTransactions.userId, actor.userId),
+          eq(stagedTransactions.version, sql`patched.expected_version`),
+          eq(stagedTransactions.status, "staged"),
+        ),
+      )
+      .returning(getTableColumns(stagedTransactions));
+    // Every row was locked `for update` above, so a short write means one of
+    // them stopped matching between the read and the write.
+    if (written.length !== changing.length) {
+      throw staleVersion({ expectedCount: changing.length, currentCount: written.length });
+    }
+    const before = new Map(changing.map((entry) => [entry.row.id, entry.row]));
+    await writeAuditMany(
+      tx,
+      actor,
+      written.map((row) => ({
+        entityType: "staged_transaction",
+        entityId: row.id,
+        operation: "bulk_edit",
+        before: stageView(before.get(row.id)!),
+        after: stageView(row),
+      })),
+    );
+  }
+  // The same rule the single-row edit applies, which this path did not:
+  // recategorizing the last row off a category clears the category behind it,
+  // and doing the identical edit to a hundred rows in one request left it
+  // standing. Gated the same way too — a queue token proposes and never
+  // decides, and removing one of the ledger's own records is a decision.
+  if (mayEditLedgerRecords) {
+    await pruneOrphanedCategories(
+      tx,
+      actor,
+      planned.flatMap((entry) => draftCategoriesReleasedBy(entry.row.draft, entry.draft)),
+    );
+  }
+  return planned.map((entry) => stageEditItem(entry, true));
+}
+
 /**
  * Changing many staged rows at once.
  *
  * The safety model is the committed one, because a person selecting rows should
  * not have to learn two of them: a list of ids each carrying the version it was
  * read at, or "everything matching this view" carrying a count and a
- * fingerprint of the exact id:version set. Either way a row that moved
+ * fingerprint of the exact id:version set. Either way a selection that moved
  * underneath makes the whole request stale rather than quietly taking a value
  * somebody never saw.
  *
@@ -1602,7 +2001,6 @@ export async function bulkEditStages(
   actor: Actor,
   input: unknown,
   options: { mayEditLedgerRecords?: boolean } = {},
-  transaction?: DbTransaction,
 ) {
   const parsed = bulkStageEditSchema.parse(input);
   const { selection, patch } = parsed;
@@ -1617,268 +2015,54 @@ export async function bulkEditStages(
           items: [...selection.items].sort((left, right) => left.id.localeCompare(right.id)),
         }
       : { ...selection, excludedIds: [...selection.excludedIds].sort() };
+  const total = selection.mode === "ids" ? selection.items.length : selection.expectedCount;
 
-  expectRows(selection.mode === "ids" ? selection.items.length : selection.expectedCount);
-  return withTransaction(transaction, async (tx) => {
-    if (!parsed.dryRun) {
-      await lockIdempotencyKey(tx, actor, "stage.bulkEdit", parsed.idempotencyKey);
-      const existing = await getIdempotent<BulkStageEditResult>(
-        tx,
-        actor,
-        "stage.bulkEdit",
-        parsed.idempotencyKey,
-        { selection: idempotencySelection, patch },
-      );
-      if (existing) return existing;
-    }
-
-    // Read WITHOUT row locks first. The advisory namespace locks have to come
-    // before any FOR UPDATE, because every other staged path — createStage,
-    // updateStage, commitStages — takes the namespaces first and rows second,
-    // and this function taking them in the other order was half of an ABBA
-    // deadlock: it held a row and waited on the payee namespace while an
-    // updateStage held the namespace and waited on the row. The snapshot is
-    // re-checked under the real locks below, exactly as the committed bulk
-    // edit does it.
-    const readSelection = async (lockRows: boolean) => {
-      if (selection.mode === "ids") {
-        const query = tx
-          .select()
-          .from(stagedTransactions)
-          .where(
-            and(
-              eq(stagedTransactions.userId, actor.userId),
-              inArray(
-                stagedTransactions.id,
-                selection.items.map((item) => item.id),
-              ),
-              eq(stagedTransactions.status, "staged"),
-            ),
-          )
-          .orderBy(stagedTransactions.id);
-        return lockRows ? await query.for("update") : await query;
+  if (parsed.dryRun) {
+    return rehearse(total, async (read) => {
+      const refs = await read((tx) => selectStagesToEdit(tx, actor, parsed));
+      const edited = [];
+      for (const chunk of chunksOf(refs)) {
+        const planned = await read((tx) => planStageEdits(tx, actor, chunk, patch, false));
+        edited.push(...planned.map((entry) => stageEditItem(entry, false)));
       }
-      return await selectStageFilterRows(tx, actor, selection, lockRows);
-    };
-    const verifySelection = (rows: (typeof stagedTransactions.$inferSelect)[]) => {
-      if (selection.mode === "ids") {
-        if (rows.length !== selection.items.length) {
-          throw stagedRowsMissing(
-            selection.items.map((item) => item.id),
-            rows,
-          );
-        }
-        const expected = new Map(selection.items.map((item) => [item.id, item.expectedVersion]));
-        for (const row of rows) {
-          if (expected.get(row.id) !== row.version) {
-            throw staleVersion({ id: row.id, currentVersion: row.version });
-          }
-        }
-      } else {
-        const fingerprint = selectionFingerprint(rows);
-        if (
-          rows.length !== selection.expectedCount ||
-          fingerprint !== selection.expectedFingerprint
-        ) {
-          throw staleVersion({
-            expectedCount: selection.expectedCount,
-            currentCount: rows.length,
-            expectedFingerprint: selection.expectedFingerprint,
-            currentFingerprint: fingerprint,
-          });
-        }
-      }
-    };
-    let rows = await readSelection(false);
-    verifySelection(rows);
+      return stageEditResult(edited, true);
+    });
+  }
 
-    if (rows.length > MAX_BULK_SELECTION_ENTRIES) {
-      throw validationError(exceedsBulkSelectionCap("staged rows"), {
-        limit: MAX_BULK_SELECTION_ENTRIES,
-      });
-    }
-
-    // Which account field a draft carries is decided by its type, so a row whose
-    // type gives no answer is refused rather than silently skipped: quietly
-    // leaving one out would report a number of rows changed that does not match
-    // what was selected.
-    const draftType = (row: (typeof rows)[number]) => (row.draft as { type?: unknown }).type;
-    if (patch.accountId !== undefined || patch.type !== undefined) {
-      // A transfer has two accounts and no single one to move, and no answer for
-      // which of them survives becoming a one-sided type.
-      const transfers = rows.filter((row) => draftType(row) === "transfer");
-      if (transfers.length) {
-        throw validationError(
-          "Account and type cannot be changed on a transfer. Deselect the transfers in this selection, or change only the fields they share.",
-          { transferIds: transfers.map((row) => row.id) },
-        );
-      }
-    }
-    if (patch.accountId !== undefined && patch.type === undefined) {
-      // A row the parser could not read may carry no type at all, and there is
-      // no side to write an account to until it has one.
-      const untyped = rows.filter(
-        (row) => draftType(row) !== "deposit" && draftType(row) !== "withdrawal",
-      );
-      if (untyped.length) {
-        throw validationError(
-          "Some of these rows do not say whether money came in or went out, so an account cannot be set on them. Set the type in the same edit.",
-          { untypedIds: untyped.map((row) => row.id) },
-        );
-      }
-    }
-
-    let drafts = rows.map((row) => patchedStageDraft(row.draft as Record<string, unknown>, patch));
-    // The rows' stored drafts too, for the reason `updateStage` gives.
-    await lockStagedDraftReferences(tx, actor, [...drafts, ...rows.map((row) => row.draft)]);
-    // Now the rows, under the locks, and the selection re-verified: a row
-    // edited between the snapshot and here is a stale selection, not a row to
-    // silently edit on top of.
-    rows = await readSelection(true);
-    verifySelection(rows);
-    drafts = rows.map((row) => patchedStageDraft(row.draft as Record<string, unknown>, patch));
-    const freeze = await accountFreeze(tx, actor);
-
-    const planned: {
-      row: typeof stagedTransactions.$inferSelect;
-      draft: unknown;
-      issues: ValidationIssue[];
-      duplicateOfId: string | null;
-      duplicateKey: string | null;
-    }[] = [];
-    for (const [index, row] of rows.entries()) {
-      const canonical = await canonicalizeStagedDraftPayee(tx, actor, drafts[index]);
-      const validation = await validateDraft(tx, actor, canonical, {
-        freeze,
-        importOrigin: row.importOrigin,
-      });
-      planned.push({
-        row,
-        draft: canonical,
-        issues: validation.issues,
-        duplicateOfId: validation.duplicateOfId,
-        duplicateKey: validation.duplicateKey,
-      });
-    }
-
-    // A row the patch leaves as it was, issues and all, is not written: the same
-    // rule a single unchanged save follows, for the same reason.
-    const changing = planned.filter(
-      (entry) =>
-        !patchChangesNothing(entry.row, {
-          draft: entry.draft,
-          validationIssues: entry.issues,
-          duplicateOfId: entry.duplicateOfId,
-          duplicateKey: entry.duplicateKey,
-        }),
-    );
-    const changed = new Set(changing);
-    const items = planned.map((entry) => ({
-      id: entry.row.id,
-      version: entry.row.version + (parsed.dryRun || !changed.has(entry) ? 0 : 1),
-      issueCount: entry.issues.length,
-      possiblyDuplicate: entry.duplicateOfId !== null,
-    }));
-    const result: BulkStageEditResult = {
-      dryRun: parsed.dryRun,
-      updatedCount: changing.length,
-      validCount: planned.filter((entry) => entry.issues.length === 0).length,
-      invalidCount: planned.filter((entry) => entry.issues.length > 0).length,
-      items,
-    };
-    if (parsed.dryRun) return result;
-
-    // Written a chunk at a time rather than a row at a time. Ten thousand rows
-    // is the documented ceiling, and a statement each would be twenty thousand
-    // sequential round trips holding a row lock and a pool connection.
-    // Bounded so one full-size selection cannot build a statement PostgreSQL
-    // refuses for having too many bind parameters.
-    const CHUNK = 500;
-    const now = new Date();
-    for (let start = 0; start < changing.length; start += CHUNK) {
-      const batch = changing.slice(start, start + CHUNK);
-      const patches = sql.join(
-        batch.map(
-          (entry) =>
-            sql`(${entry.row.id}::uuid, ${JSON.stringify(entry.draft)}::jsonb, ${JSON.stringify(entry.issues)}::jsonb, ${entry.duplicateOfId}::uuid, ${entry.duplicateKey}::text, ${entry.row.version}::integer)`,
-        ),
-        sql`, `,
-      );
-      const written = await tx
-        .update(stagedTransactions)
-        .set({
-          draft: sql`patched.draft`,
-          validationIssues: sql`patched.validation_issues`,
-          duplicateOfId: sql`patched.duplicate_of_id`,
-          duplicateKey: sql`patched.duplicate_key`,
-          version: sql`${stagedTransactions.version} + 1`,
-          updatedAt: now,
-        })
-        .from(
-          sql`(values ${patches}) as patched (id, draft, validation_issues, duplicate_of_id, duplicate_key, expected_version)`,
-        )
-        .where(
-          and(
-            eq(stagedTransactions.id, sql`patched.id`),
-            eq(stagedTransactions.userId, actor.userId),
-            eq(stagedTransactions.version, sql`patched.expected_version`),
-            eq(stagedTransactions.status, "staged"),
-          ),
-        );
-      // Every row was locked `for update` when the selection was resolved, so a
-      // short write means one of them stopped matching between the read and the
-      // write. Refusing the whole transaction is the only safe answer.
-      if (written.rowCount !== batch.length) {
-        throw staleVersion({
-          expectedCount: batch.length,
-          currentCount: written.rowCount,
-        });
-      }
-    }
-
-    // Read back rather than assumed, so an audit record says what actually
-    // landed. One query per chunk against rows this transaction holds locked.
-    const before = new Map(planned.map((entry) => [entry.row.id, entry.row]));
-    const audits: Parameters<typeof writeAuditMany>[2][number][] = [];
-    for (let start = 0; start < changing.length; start += CHUNK) {
-      const ids = changing.slice(start, start + CHUNK).map((entry) => entry.row.id);
-      const rows = await tx
-        .select()
-        .from(stagedTransactions)
-        .where(
-          and(eq(stagedTransactions.userId, actor.userId), inArray(stagedTransactions.id, ids)),
-        );
-      for (const row of rows) {
-        audits.push({
-          entityType: "staged_transaction",
-          entityId: row.id,
-          operation: "bulk_edit",
-          before: stageView(before.get(row.id)!),
-          after: stageView(row),
-        });
-      }
-    }
-    await writeAuditMany(tx, actor, audits);
-    // The same rule the single-row edit applies, which this path did not:
-    // recategorizing the last row off a category clears the category behind it,
-    // and doing the identical edit to a hundred rows in one request left it
-    // standing. Gated the same way too — a queue token proposes and never
-    // decides, and removing one of the ledger's own records is a decision.
-    if (options.mayEditLedgerRecords !== false) {
-      await pruneOrphanedCategories(
-        tx,
-        actor,
-        planned.flatMap((entry) => draftCategoriesReleasedBy(entry.row.draft, entry.draft)),
-      );
-    }
-    await setIdempotent(
-      tx,
+  const { answer } = await inBatches(
+    {
       actor,
-      "stage.bulkEdit",
-      parsed.idempotencyKey,
-      { selection: idempotencySelection, patch },
-      result,
-    );
-    return result;
-  });
+      operation: "stage.bulkEdit",
+      key: parsed.idempotencyKey,
+      payload: { selection: idempotencySelection, patch },
+      rows: total,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} staged rows were changed before that. Apply the same change again to finish.`,
+        forAgent: `${written} of ${total} staged rows were changed before that. Send the same call again, with the same idempotencyKey, to finish the rest.`,
+      }),
+    },
+    async (batches) => {
+      const refs = await batches.plan((read) =>
+        read((tx) => selectStagesToEdit(tx, actor, parsed)),
+      );
+      const edited = await writeRows(
+        batches,
+        refs,
+        async (tx, batch) =>
+          writeStageEdits(
+            tx,
+            actor,
+            await planStageEdits(tx, actor, batch, patch, true),
+            options.mayEditLedgerRecords !== false,
+          ),
+        {
+          rows: "staged rows",
+          done: "changed",
+          agent: "Call list_staged_transactions to read them again.",
+        },
+      );
+      return stageEditResult(edited, false);
+    },
+  );
+  return answer;
 }

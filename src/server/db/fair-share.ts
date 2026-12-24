@@ -28,8 +28,8 @@ const asking = new AsyncLocalStorage<Asking>();
 export const onBehalfOf = <T>(userId: string, answer: () => T): T =>
   asking.run({ userId, large: false }, answer);
 
-/** The size `SB-034` in `docs/roadmap.md` settles on for one transaction. */
-const LARGE_WRITE_ROWS = 500;
+/** The most rows one transaction of a bulk write touches: safe on a database many people share. */
+export const BATCH_ROWS = 500;
 
 /**
  * Says how many rows this request is about to write, before it asks for the
@@ -37,7 +37,7 @@ const LARGE_WRITE_ROWS = 500;
  */
 export function expectRows(rows: number) {
   const request = asking.getStore();
-  if (request && rows > LARGE_WRITE_ROWS) request.large = true;
+  if (request && rows > BATCH_ROWS) request.large = true;
 }
 
 const part = (poolSize: number, of: number) => Math.max(1, Math.floor(poolSize / of));

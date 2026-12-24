@@ -57,7 +57,6 @@ import {
 } from "./config-limits.js";
 import { apiRequestBodyLimit } from "./http-security.js";
 import { getDb, type DbTransaction } from "./db/client.js";
-import { expectRows } from "./db/fair-share.js";
 import {
   createAccount,
   deleteAccount,
@@ -1466,12 +1465,8 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // with the same key a CONFLICT, which is exactly the "show the count,
         // then do it" flow the description asks for.
         if (selection.dryRun) return runTool(() => deleteStages(actor, selection));
-        // Said here too: the connection below is taken before the service can.
-        expectRows(selection.stagedIds.length);
         return runTool(() =>
-          runIdempotentMcpMutation(actor, "stage.delete", idempotencyKey, input, (tx) =>
-            deleteStages(actor, selection, tx),
-          ),
+          deleteStages(actor, selection, { key: idempotencyKey, payload: input }),
         );
       },
     );
@@ -1480,7 +1475,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Bulk edit staged transactions",
         description:
-          "Atomically edit explicit versioned staged transactions or a previewed all-matching selection. Every row is validated again afterward, so filling in a missing account or category clears the issues that were blocking a commit. Account and type are refused on transfers, and dryRun validates without writing. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. The patch names categories by id only. With ledger:write, moving the last row off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget; with ledger:stage alone it is left standing, because removing one of the ledger's own records is a decision rather than a proposal.",
+          "Edit explicit versioned staged transactions or a previewed all-matching selection. Every row is validated again afterward, so filling in a missing account or category clears the issues that were blocking a commit. Account and type are refused on transfers, and dryRun validates without writing. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. The patch names categories by id only. With ledger:write, moving the last row off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget; with ledger:stage alone it is left standing, because removing one of the ledger's own records is a decision rather than a proposal.",
         inputSchema: bulkStageEditSchema.strict(),
         outputSchema: mcpOutputSchema(bulkStageEditMcpResultSchema),
         annotations: destructiveAnnotations,
@@ -2249,7 +2244,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Bulk delete committed transactions",
         description:
-          "Atomically soft-delete explicit versioned transactions or a previewed all-matching selection. Rows already deleted are left alone, deleted rows stop affecting balances and reports, and dryRun validates without writing. Confirm it with the person first, and use dryRun to show them the count. Deleting posts a reversal rather than erasing, so it can be undone with `set_transaction_deleted`.",
+          "Soft-delete explicit versioned transactions or a previewed all-matching selection. Rows already deleted are left alone, deleted rows stop affecting balances and reports, and dryRun validates without writing. Confirm it with the person first, and use dryRun to show them the count. Deleting posts a reversal rather than erasing, so it can be undone with `set_transaction_deleted`.",
         inputSchema: bulkTransactionDeleteSchema.strict(),
         outputSchema: mcpOutputSchema(bulkTransactionEditMcpResultSchema),
         annotations: destructiveAnnotations,
@@ -2261,7 +2256,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Bulk edit committed transactions",
         description:
-          "Atomically edit explicit versioned transactions or a previewed all-matching selection. Transfers only accept common-field edits, account changes must preserve native currency, and dryRun validates without writing. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. Moving the last entry off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget.",
+          "Edit explicit versioned transactions or a previewed all-matching selection. Transfers only accept common-field edits, account changes must preserve native currency, and dryRun validates without writing. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. Moving the last entry off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget.",
         inputSchema: bulkTransactionEditSchema.strict(),
         outputSchema: mcpOutputSchema(bulkTransactionEditMcpResultSchema),
         annotations: destructiveAnnotations,
@@ -2300,7 +2295,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Commit staged transactions",
         description:
-          "Validate and atomically commit explicit staged transaction IDs; supports dry-run. Committing records them as transactions in the person's ledger — bookkeeping entries that move no real money — and they leave the review queue for good, so confirm it with the person first unless they asked for exactly this. Use dryRun to show them what would happen. A row that repeats something already in the ledger, or another row in the same call, refuses the whole call with DUPLICATE; send allowDuplicates only once the person has said the repeat is intended.",
+          "Validate and commit explicit staged transaction IDs; supports dry-run. Committing records them as transactions in the person's ledger — bookkeeping entries that move no real money — and they leave the review queue for good, so confirm it with the person first unless they asked for exactly this. Use dryRun to show them what would happen. A row that repeats something already in the ledger, or another row in the same call, refuses the whole call with DUPLICATE; send allowDuplicates only once the person has said the repeat is intended.",
         inputSchema: commitStageSchema.strict(),
         outputSchema: mcpOutputSchema(committedStagesResultSchema),
         annotations: destructiveAnnotations,
@@ -2312,7 +2307,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Add a Simple Balance file to this ledger",
         description:
-          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; a part is all or nothing, and sending a part again with its key returns what it did. With preferences file it replaces the timezone, default currency and theme this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
+          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. With preferences file it replaces the timezone, default currency and theme this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
         inputSchema: ledgerFileAddInputSchema,
         outputSchema: mcpOutputSchema(ledgerFileAddResultSchema),
         // Destructive, not additive: `preferences: "file"` overwrites settings

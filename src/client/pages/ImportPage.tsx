@@ -995,13 +995,12 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                   {stageMutation.error ? (
                     <Alert>
                       {stageMutation.error.message}
-                      {/* A stage is one transaction, so a refusal partway through
+                      {/* A stage refused before its first row was written
                         leaves the queue exactly as it was, and somebody who
-                        watched a bar climb has no other way to know that. Three
-                        conditions, and each rules out a case it would be wrong
-                        for: a dry run stages nothing to begin with, and a
-                        connection that died says nothing about whether the rows
-                        landed. */}
+                        watched a bar climb has no other way to know that. Two
+                        cases it would be wrong for: a dry run stages nothing to
+                        begin with, and a failure that says nothing about whether
+                        the rows landed, or that counts the ones that did. */}
                       {stageMutation.variables === false && writeDidNotHappen(stageMutation.error)
                         ? " Nothing was staged."
                         : null}

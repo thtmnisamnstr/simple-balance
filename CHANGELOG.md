@@ -123,6 +123,22 @@ to be traded while the person who gave it is still signed in to that browser;
 once it has been, signing out disconnects nothing. And an address registered
 with a `#` in it, or a username, can no longer be signed in to.
 
+**Bulk writes go in 500 rows at a time.** A commit, a CSV or bank file import, a
+mass edit or delete, and adding or moving a Simple Balance file were each one
+database transaction over up to 10,000 rows, which held a database everybody
+shares for as long as they took. Up to 500 rows they still are. Beyond that the
+whole request is checked first, so one that has to be refused still writes
+nothing, and then it is written 500 rows at a time. The limit is still 10,000.
+At that size every one of them finishes sooner than it did, from 47.7 seconds to
+45.6 for a commit and from 40.1 to 19.5 for a mass edit, and no transaction
+lasts longer than 2.6 seconds.
+
+One that stops part-way, because the database restarted, say, now says how many
+rows are in, and the same button finishes the rest without writing any of them
+twice. A row somebody changed while it ran is left as it is and named. An agent
+or a script sends the same request again with the same `idempotencyKey`;
+`details.written` in the refusal is what says there is something to finish.
+
 ### Fixed
 
 **A large CSV no longer holds everybody up while it is read.** Ten megabytes of

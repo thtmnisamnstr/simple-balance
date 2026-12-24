@@ -52,6 +52,7 @@ import {
   apiStreamed,
   json,
   queryString,
+  wroteInPart,
   writeDidNotHappen,
   type LedgerFileAddResult,
   type LedgerFileMoveResult,
@@ -1035,11 +1036,10 @@ export function LedgerFileImport({ partLimits }: { partLimits?: LedgerFilePartLi
   };
 
   const parts = checked?.parts.length ?? 1;
-  // A move's bar is the phase in flight, written and then staged, each from
-  // nothing to all of it. The commit's weights would start a move at a
-  // quarter: they count a validating and a comparing pass a move does not
-  // make, and while it writes, how many staged rows come after is not known,
-  // so there is nothing to weigh the two by that is not a guess.
+  // A move's bar is the phase in flight, checked, written and then staged, each
+  // from nothing to all of it. The commit's weights count a comparing pass a
+  // move does not make, and while it writes, how many staged rows come after is
+  // not known, so there is nothing to weigh them by that is not a guess.
   const moving = (attempt?.mode ?? planned?.mode) === "move";
   const fraction = (event: ProgressEvent) =>
     moving
@@ -1258,12 +1258,13 @@ function RunActions({
 /**
  * Where an import stopped, what is in, and what pressing the button will do.
  *
- * "Nothing was written" only where the server answered: a part is one
- * transaction, so a refusal wrote none of it, but a connection that went away
- * says nothing about whether the part finished (web.md 12.6), and the notice
- * says that in its own words, since retrying with the part's key is how to
- * find out. A move's own refusals already end by saying nothing in the part
- * was written, and are not told it twice.
+ * "Nothing was written" only where the server answered and counted nothing: a
+ * part is refused before any of it is written, and one that stops later says
+ * how much of it is in. A connection that went away says nothing about whether
+ * the part finished (web.md 12.6), and the notice says that in its own words,
+ * since retrying with the part's key is how to find out. A move's own refusals
+ * already end by saying nothing in the part was written, and are not told it
+ * twice.
  *
  * A balance that did not come out names the first account in its sentence and
  * every account in its details; where there are several, each is listed under
@@ -1283,6 +1284,7 @@ function StoppedNotice({
   file: LedgerFile;
 }) {
   const refused = writeDidNotHappen(stopped.failure);
+  const partly = wroteInPart(stopped.failure);
   const balance = refused ? balanceStopOf(stopped) : null;
   const issues = refused && balance === null ? refusalIssues(stopped.failure) : [];
   const before =
@@ -1305,16 +1307,18 @@ function StoppedNotice({
         ).message
       : (entryRefusalShown(stopped, file) ?? stopped.message);
   const said = balance !== null || told.includes("Nothing in this part was written.");
-  // A connection that went away is not a refusal (web.md 12.6): the part is
-  // one transaction the server finishes whether or not anybody is still
-  // listening, so its outcome is unknown, and the browser's own "Failed to
-  // fetch" says none of that. Trying again finds out, because the part's key
-  // replays one that finished.
-  const lead = refused
-    ? said
-      ? told
-      : `${told} ${count > 1 ? `Nothing from part ${formatCount(stopped.index)} was written.` : "Nothing was written."}`
-    : `The connection was lost before ${which} answered, so whether it was ${mode === "move" ? "moved" : "added"} is not known.`;
+  // A part that stopped with some of it in says how much itself. A connection
+  // that went away is not a refusal (web.md 12.6): the server goes on writing
+  // the part whether or not anybody is still listening, so its outcome is
+  // unknown, and the browser's own "Failed to fetch" says none of that. Trying
+  // again finds out, because the part's key replays one that finished.
+  const lead = partly
+    ? stopped.message
+    : refused
+      ? said
+        ? told
+        : `${told} ${count > 1 ? `Nothing from part ${formatCount(stopped.index)} was written.` : "Nothing was written."}`
+      : `The connection was lost before ${which} answered, so whether it was ${mode === "move" ? "moved" : "added"} is not known.`;
   return (
     <>
       <Alert takeFocus={balance !== null}>
@@ -1367,7 +1371,7 @@ function entryRefusalShown(stopped: PartStopped, file: LedgerFile): string | nul
   if (reason === null) return null;
   const side = entry.type === "deposit" ? entry.to : entry.from;
   const currency = file.accounts.find((account) => account.key === side)?.currency;
-  return ledgerMoveEntryRefusal(entry, reason, { figures: FIGURES, currency });
+  return ledgerMoveEntryRefusal(entry, reason, { shown: { figures: FIGURES, currency } });
 }
 
 /**

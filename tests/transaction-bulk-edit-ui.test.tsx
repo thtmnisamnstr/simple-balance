@@ -661,7 +661,9 @@ describe("transaction mass selection", () => {
     expect(bulkBodies[1]).toMatchObject({
       selection: { expectedFingerprint: "e".repeat(64), expectedCount: 3 },
     });
-    expect(bulkBodies[0]?.idempotencyKey).toBe(bulkBodies[1]?.idempotencyKey);
+    // The rows were read again, so it is a different request, and the server
+    // refuses a key that arrives with one.
+    expect(bulkBodies[1]?.idempotencyKey).not.toBe(bulkBodies[0]?.idempotencyKey);
   });
 
   it("clears an explicit stale selection so old versions cannot be retried", async () => {

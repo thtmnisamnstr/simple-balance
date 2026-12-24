@@ -21,6 +21,7 @@ import {
   apiStreamed,
   json,
   queryString,
+  leftRowsOut,
   writeDidNotHappen,
   type Account,
   type Category,
@@ -84,7 +85,7 @@ import {
   summarizeStagedDraft,
   templateDraftFromDraft,
 } from "../staged-draft.js";
-import { newIdempotencyKey } from "../idempotency.js";
+import { newIdempotencyKey, retainedIdempotencyKey } from "../idempotency.js";
 import {
   BulkEditDateField,
   BulkEditDescriptionField,
@@ -124,15 +125,6 @@ const draftType = (stage: StagedTransaction) => stagedString(stage.draft.type).t
 const isOneSided = (stage: StagedTransaction) =>
   draftType(stage) === "deposit" || draftType(stage) === "withdrawal";
 const stageLegs = (stage: StagedTransaction) => stagedLegs(stage.draft.legs);
-
-function retainedIdempotencyKey(keys: Map<string, string>, payload: unknown) {
-  const fingerprint = JSON.stringify(payload);
-  const existing = keys.get(fingerprint);
-  if (existing) return existing;
-  const created = newIdempotencyKey();
-  keys.set(fingerprint, created);
-  return created;
-}
 
 export default function StagingPage() {
   const timezone = useTimezone();
@@ -368,8 +360,8 @@ export default function StagingPage() {
       // Counted from the selection rather than read off the reply, which is
       // why the reply's per-row halves go unread (`web.md` 11.9): a delete's
       // `deletedIds` and a commit's `committed[].stagedId` each name exactly
-      // the rows selected, since both are all-or-nothing, and the queue is
-      // read again below, which is where each row's absence is shown.
+      // the rows selected, since either that left one out is refused, and the
+      // queue is read again below, which is where each row's absence is shown.
       const rows = selectedRows.length;
       setBulkOutcome(
         `${formatCount(rows)} staged ${rows === 1 ? "row" : "rows"} ${
@@ -386,6 +378,11 @@ export default function StagingPage() {
         queryClient.invalidateQueries({ queryKey: ["budgets"] }),
         queryClient.invalidateQueries({ queryKey: ["forecast"] }),
       ]);
+    },
+    // What is left is in the queue as it is now, and choosing it again is what
+    // the next attempt needs.
+    onError: (error) => {
+      if (leftRowsOut(error)) setSelected(new Map());
     },
     onSettled: () => setCommitProgress(null),
   });
@@ -500,6 +497,11 @@ export default function StagingPage() {
           "A selected row changed. Review the refreshed queue and select the rows again.",
         );
         await queryClient.invalidateQueries({ queryKey: ["staged"] });
+      } else if (leftRowsOut(error)) {
+        setBulkEditing(false);
+        setBulkEditKey(null);
+        setSelected(new Map());
+        setBulkEditNotice(error.message);
       }
     },
   });
@@ -1035,8 +1037,8 @@ export default function StagingPage() {
           count behind a bar, and the button's own busy state is the honest
           indicator. Removed the moment the work settles, so the Alert that
           reports the outcome takes the same slot rather than sitting under a
-          bar frozen at some fraction — for an atomic commit, a bar left at 61%
-          is a claim that 61% of it stuck. */}
+          bar frozen at some fraction: a bar left at 61% is a claim that 61% of it
+          stuck, and only the refusal knows how much did. */}
       {commitProgress ? (
         <ProgressBar
           label={progressLabel(commitProgress)}
@@ -1048,11 +1050,12 @@ export default function StagingPage() {
         <Alert>
           {failure.message}
           {/* Somebody who watched a bar climb needs telling that the number it
-              reached meant nothing. A commit is atomic, so a refusal at row two
-              thousand leaves the books exactly as they were — and no other
+              reached meant nothing. A commit refused before its first row was
+              written leaves the books exactly as they were, and no other
               sentence on this page says so. Not said when the connection went
               away instead: that outcome is unknown, and the sentence it would
-              be appended to says so. */}
+              be appended to says so. Nor when some rows are in, which the
+              refusal counts itself. */}
           {commitRefused ? " Nothing was committed." : null}
         </Alert>
       ) : null}

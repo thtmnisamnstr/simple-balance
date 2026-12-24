@@ -221,6 +221,37 @@ export async function resolveDraftCategory<T extends TransactionDraft>(
   return { ...resolved, categoryId: category.id };
 }
 
+/**
+ * The kind of every category a run of drafts names, by id or by a name that
+ * nothing here has yet, as `resolveDraftCategory` would settle them one after
+ * another. Nothing is made: this answers for drafts whose posting comes later.
+ */
+export async function categoryKindsNamed(tx: DbTransaction, actor: Actor) {
+  const owned = await tx.select().from(categories).where(eq(categories.userId, actor.userId));
+  const byId = new Map(owned.map((row) => [row.id, row.kind]));
+  const byName = new Map<string, CategoryKind>();
+  for (const row of [...owned].sort(preferredCategory)) {
+    const name = normalizeHumanName(row.name);
+    if (!byName.has(name)) byName.set(name, row.kind);
+  }
+  return (draft: TransactionDraft): CategoryKind[] => {
+    const fallback = draft.categoryKind ?? categoryKindForDraft(draft);
+    const kinds: CategoryKind[] = [];
+    for (const named of [...(draft.legs ?? []), draft]) {
+      if (named.categoryId) {
+        const kind = byId.get(named.categoryId);
+        if (kind) kinds.push(kind);
+      } else if (named.categoryName) {
+        const name = normalizeHumanName(cleanHumanName(named.categoryName));
+        const kind = byName.get(name) ?? named.categoryKind ?? fallback;
+        byName.set(name, kind);
+        kinds.push(kind);
+      }
+    }
+    return kinds;
+  };
+}
+
 async function activeStagedCategoryReferenceCount(
   tx: DbTransaction,
   actor: Actor,

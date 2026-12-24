@@ -370,7 +370,7 @@ export const ledgerFileAddInputSchema = z
       })
       .default({ index: 1, count: 1 })
       .describe(
-        "Which part of the file this is. Left out, the file is one part. Each part is applied on its own and all at once; the file as a whole is not.",
+        "Which part of the file this is. Left out, the file is one part. Each part is checked and applied on its own.",
       ),
     decisions: z
       .array(ledgerFileDecisionSchema)

@@ -349,12 +349,17 @@ describe("services.md 2.10, a side effect waits for the commit", () => {
         .filter((name) => name && !(name in COUNTED_AT_ONCE));
       for (const declaration of topLevelDeclarations(file)) {
         const spans = callSpans(declaration.body, "countAfterCommit");
+        // What a bulk write counts is handed to `writeRows`, which defers it for
+        // the batch that earned it; the test below holds it to that.
+        const counts = callSpans(declaration.body, "writeRows");
         for (const metric of imported) {
           for (const match of declaration.body.matchAll(
             new RegExp(`\\b${metric}\\s*\\.\\s*inc\\s*\\(`, "g"),
           )) {
             counted += 1;
-            const inside = spans.some(([from, to]) => match.index > from && match.index < to);
+            const inside = [...spans, ...counts].some(
+              ([from, to]) => match.index > from && match.index < to,
+            );
             if (!inside) {
               immediate.push(`${file.path}:${declaration.line} ${declaration.name} ${metric}`);
             }
@@ -368,6 +373,15 @@ describe("services.md 2.10, a side effect waits for the commit", () => {
     ).toEqual([]);
     // The counter exists and is being found, so this is not passing on zero.
     expect(counted).toBeGreaterThanOrEqual(6);
+  });
+
+  it("defers what a bulk write is told to count, batch by batch", () => {
+    const batches = SERVICES.find((file) => file.path.endsWith("/batches.ts"))!;
+    const calls = [...batches.code.matchAll(/words\.counted!?\(/g)];
+    expect(calls).toHaveLength(1);
+    const [span] = callSpans(batches.code, "countAfterCommit");
+    expect(calls[0]!.index).toBeGreaterThan(span![0]);
+    expect(calls[0]!.index).toBeLessThan(span![1]);
   });
 
   /**
@@ -437,6 +451,10 @@ describe("services.md 2.10, a side effect waits for the commit", () => {
     }
     expect(counting, "the counting services are being found").toContain("setTransactionDeleted");
 
+    /** Openers whose counts must be dropped, each with why. */
+    const TAKEN_BACK: Record<string, string> = {
+      undone: "batches.ts: always rolls back, so nothing it counted happened.",
+    };
     const unreleased: string[] = [];
     let openers = 0;
     for (const one of all) {
@@ -452,6 +470,7 @@ describe("services.md 2.10, a side effect waits for the commit", () => {
         const handsOn = [...counting, ...ownParameters].some((name) =>
           callSpans(one.body, name).some(([from, to]) => handed.test(one.body.slice(from, to))),
         );
+        if (one.name in TAKEN_BACK) continue;
         if (handsOn && !/\bflushDeferredCounts\s*\(/.test(one.body)) {
           unreleased.push(one.where);
         }

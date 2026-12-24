@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-526 top-level declarations across 32 modules, 236 of them exported functions.
+586 top-level declarations across 33 modules, 244 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 526 declarations — everything at the top level of the
+three rows count the same 586 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 127 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 113 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 286 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 128 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 136 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 322 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 110 of the 127 are exported and
-51 of the 113 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 110 of the 128 are exported and
+54 of the 136 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -241,7 +241,7 @@ flag, they are one function.
 
 ## 2. Writing
 
-### 2.1 A write is one database transaction
+### 2.1 A write is one database transaction, up to five hundred rows
 
 **Binding.** `AGENTS.md`: postings are append-only and balanced. That guarantee
 is only worth anything if the postings, the row they belong to, the version bump
@@ -257,12 +257,25 @@ export async function createBudgetPlan(actor: Actor, input: unknown, transaction
 }
 ```
 
+**A write of more than five hundred rows is several**, and `AGENTS.md` says what
+has to hold across them. `inBatches` (`src/server/services/batches.ts:140`) is the
+one way to write it: `plan` settles everything that can refuse the action,
+`write` runs one named batch in a transaction of its own and records it under the
+caller's key, and `writeRows` does that for a list of rows and names the ones that
+changed since the plan. Undivided, every one of those runs on a single
+transaction, so there is one body of code whatever the size. `rehearse` is the
+same reads for a dry run, and `undone` makes a write and takes it back for a
+refusal only writing can find. The services that use it — committing, staging, the
+mass edits and deletes, adding and moving a Simple Balance file — take no
+`transaction`, because a caller's would be the one long transaction this exists to
+avoid.
+
 `withTransaction` joins the caller's transaction when it is given one and opens
 its own when it is not
-(`src/server/db/client.ts:136`). 51 declarations here take that parameter. 47 of
-them are mutations, and every one of those 47 goes through the helper, which is
+(`src/server/db/client.ts:136`). 43 declarations here take that parameter. 39 of
+them are mutations, and every one of those 39 goes through the helper, which is
 the claim worth making and not the same one as the count of the parameter.
-Two of the 47 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:103`)
+Two of the 39 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:103`)
 instead, which joins the caller's in the same way and is the only way to write
 the OAuth tables; `database.md` 4.4 says why those have one of their own.
 
@@ -275,9 +288,9 @@ nothing is left alone rather than exempted by name. `transaction ?? getDb()` is
 the whole shape for a read: take the caller's connection when there is one, and
 never open a boundary the caller did not ask for.
 
-Eleven places in this directory open a transaction directly — whether spelled
+Twelve places in this directory open a transaction directly — whether spelled
 `getDb().transaction` or through a `db` alias, which is the same decision made
-harder to grep — and none of the eleven advertises the parameter, so nothing is
+harder to grep — and none of the twelve advertises the parameter, so nothing is
 being ignored. Seven are the original argument: five reads that want every query
 on one snapshot (`getTransaction`, `listAllTransactions`, `listTransactions`'
 hydration pass, and the Simple Balance file's `exportLedgerFile` and
@@ -290,7 +303,8 @@ claims the row. `deleteOwnAccount` is the eighth: it removes the ledger in a
 transaction of its own and hands that to `oauthTransaction` for the end, so the
 lock everybody's agents share is held for the end alone (`database.md` 4.5). It
 takes no caller's transaction, because it ends the tenant whose work anything
-composing with it would be doing.
+composing with it would be doing. `batches.ts` has one, under every batch: it is
+the boundary the whole module is about.
 
 Billing added the other three, and each argues it where it is written rather
 than here — `beginBillingOperation` cites this rule by name
@@ -313,7 +327,7 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:345-378`, and every `runIdempotentMcpMutation` call under it)
+(`src/server/mcp.ts:344-377`, and every `runIdempotentMcpMutation` call under it)
 so that
 its idempotency record, the mutation and the audit events land on one connection
 and commit together. Take it away and an agent's write could record its
@@ -323,9 +337,9 @@ does not exist.
 Two rules fall out, and they are the ones to follow:
 
 - **A public mutation takes `transaction?: DbTransaction` and uses
-  `withTransaction`**, or `oauthTransaction` where it writes an OAuth table. Never `getDb().transaction` directly in a new one; that
+  `withTransaction`**, unless it takes a list long enough to divide, or `oauthTransaction` where it writes an OAuth table. Never `getDb().transaction` directly in a new one; that
   is the form that cannot be composed.
-- **A helper takes a required `tx: DbTransaction`** — 108 take it first — and never
+- **A helper takes a required `tx: DbTransaction`** — 130 take it first — and never
   reaches for the pool. A helper that opens its own transaction is the bug this
   shape exists to prevent, because it commits independently of the caller that
   is about to fail. Where the same answer is also wanted without a transaction,
@@ -439,7 +453,7 @@ something else and silently returning the old answer would be worse than
 refusing.
 
 The hash is over a canonicalized payload
-(`src/server/services/helpers.ts:231`):
+(`src/server/services/helpers.ts:237`):
 keys sorted, `undefined` dropped, dates as ISO strings. Without that, two
 identical requests whose JSON key order differed would hash differently and the
 retry would be refused.
@@ -477,7 +491,7 @@ it.
 **Binding.** Anything that decides "does this name already exist?" takes an
 advisory lock on that namespace first, and there are five namespaces:
 accounts, categories, payees, templates and recurrences
-(`src/server/services/helpers.ts:392-463`). Otherwise two concurrent requests
+(`src/server/services/helpers.ts:398-469`). Otherwise two concurrent requests
 both read "no", and both create.
 
 Accounts were the fifth and were added late, which is the point of listing them.
@@ -518,7 +532,7 @@ name would skip it correctly and still be wrong.
 Two more rules ride on the locks, and both live in comments a new path will not
 stumble on by itself. First, the order is fixed: all account locks in sorted id
 order, then the account namespace, then the category namespace, then the payee
-namespace (`src/server/services/helpers.ts:374-380`), then the template and
+namespace (`src/server/services/helpers.ts:380-386`), then the template and
 the recurrence locks, then the duplicate lock — the order adding or moving a
 Simple Balance file takes all three in, which is the one path that does, so a
 second path taking them the other way round would deadlock against it. Two writers that take the
@@ -550,7 +564,7 @@ same account. A commit now writes its staged rows in id order too, the order a
 delete locks them in.
 
 A sixth lock now sits in that range and is **not** part of the ordering.
-`lockBillingState` (`src/server/services/helpers.ts:438-454`) is the same
+`lockBillingState` (`src/server/services/helpers.ts:444-460`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
 `reconcileSubscription`, because Stripe guarantees no ordering between
 deliveries and two replicas holding snapshots of one subscription would
@@ -567,7 +581,7 @@ recurrence and a template naming an account and a category, and a template mass
 edit setting both, which must take them before the template lock;
 `tests/service-transactions.test.ts` for the two orders no recorder can see,
 read from the source — the duplicate fingerprint in `setTransactionDeleted` and
-the commit's row order. `tests/integration/duplicate-lock.integration.test.ts`
+the order both batches of a commit lock their rows in. `tests/integration/duplicate-lock.integration.test.ts`
 for the mechanism, from a second connection under a 400ms statement timeout: a
 blocked waiter either expires or does not, and it expires. That is the duplicate
 lock rather than a name, and it is one lock for the person rather than one per
@@ -828,7 +842,7 @@ which is how you can tell it is one decision made once:
 - `proposeDueOccurrences` (`src/server/services/recurrences.ts:318`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
-  (`src/server/services/categories.ts:1203`, `:1285`,
+  (`src/server/services/categories.ts:1234`, `:1316`,
   `src/server/services/payees.ts:457`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
@@ -876,7 +890,7 @@ service counts through `countAfterCommit`
 (`src/server/services/helpers.ts:213`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:376`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:375`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own

@@ -1075,7 +1075,7 @@ export const transactionTemplateBulkEditSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -1090,7 +1090,7 @@ export const transactionTemplateBulkDeleteSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -1403,7 +1403,7 @@ export const commitStageSchema = z.object({
     .min(1)
     .max(MAX_BULK_SELECTION_ENTRIES)
     .describe(
-      "The staged rows to act on, named explicitly. There is no filter form here: this is all-or-nothing, so the caller says exactly which rows.",
+      "The staged rows to act on, named explicitly. There is no filter form here, so the caller says exactly which rows.",
     ),
   expectedVersions: z
     .record(z.string(), z.number().int().positive())
@@ -1421,7 +1421,7 @@ export const commitStageSchema = z.object({
     .boolean()
     .default(false)
     .describe(
-      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
     ),
 });
 
@@ -1442,7 +1442,7 @@ export const bulkDeleteStageSchema = z.object({
     .min(1)
     .max(MAX_BULK_SELECTION_ENTRIES)
     .describe(
-      "The staged rows to act on, named explicitly. There is no filter form here: this is all-or-nothing, so the caller says exactly which rows.",
+      "The staged rows to act on, named explicitly. There is no filter form here, so the caller says exactly which rows.",
     ),
   expectedVersions: z
     .record(z.string(), z.number().int().positive())
@@ -1456,7 +1456,7 @@ export const bulkDeleteStageSchema = z.object({
     .boolean()
     .default(false)
     .describe(
-      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
     ),
 });
 
@@ -2477,7 +2477,7 @@ export const bulkTransactionEditSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -2493,7 +2493,7 @@ export const bulkTransactionDeleteSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -2775,7 +2775,7 @@ export const bulkStageEditSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();

@@ -33,3 +33,19 @@ export function newIdempotencyKey(): string {
     hex.slice(10, 16).join("")
   );
 }
+
+/**
+ * The key a payload was first sent with, for as long as it is sent unchanged.
+ *
+ * A bulk write that stopped part-way is finished by sending the same request
+ * under the same key, and one whose rows have since been read again is a
+ * different request and needs a key of its own.
+ */
+export function retainedIdempotencyKey(keys: Map<string, string>, payload: unknown) {
+  const fingerprint = JSON.stringify(payload);
+  const existing = keys.get(fingerprint);
+  if (existing) return existing;
+  const created = newIdempotencyKey();
+  keys.set(fingerprint, created);
+  return created;
+}

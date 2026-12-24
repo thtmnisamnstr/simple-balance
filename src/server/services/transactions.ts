@@ -48,7 +48,6 @@ import {
 } from "../../shared/domain.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
 import { getDb, type Database, type DbTransaction, withTransaction } from "../db/client.js";
-import { expectRows } from "../db/fair-share.js";
 import {
   categories,
   ledgerAccounts,
@@ -92,6 +91,7 @@ import {
   findSystemAccount,
   postClosingBalance,
 } from "./accounts.js";
+import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
 import { pruneOrphanedCategories, resolveDraftCategory } from "./categories.js";
 import { normalizeHumanName } from "../../shared/names.js";
 import { resolveCanonicalPayee } from "./payees.js";
@@ -205,13 +205,13 @@ async function getOwnedAccounts(
   actor: Actor,
   ids: string[],
   allowedArchivedIds: ReadonlySet<string> = new Set(),
-  preloaded?: ReadonlyMap<string, typeof ledgerAccounts.$inferSelect>,
+  preloaded?: ReadonlyMap<string, AccountReference>,
   freeze?: AccountFreeze,
 ) {
-  const rows = preloaded
+  const rows: AccountReference[] = preloaded
     ? [...new Set(ids)]
         .map((id) => preloaded.get(id))
-        .filter((row): row is typeof ledgerAccounts.$inferSelect => Boolean(row))
+        .filter((row): row is AccountReference => Boolean(row))
     : await tx
         .select()
         .from(ledgerAccounts)
@@ -296,9 +296,16 @@ type PrepareTransactionOptions = {
  */
 const UNOPENED_ACCOUNT_ID = "00000000-0000-0000-0000-000000000000";
 
+/** As much of an account or a category as preparing an entry reads. */
+export type AccountReference = Pick<
+  typeof ledgerAccounts.$inferSelect,
+  "id" | "currency" | "archivedAt"
+>;
+export type CategoryReference = Pick<CategoryRow, "id" | "kind" | "archivedAt">;
+
 export type LedgerReferences = {
-  accounts: Map<string, typeof ledgerAccounts.$inferSelect>;
-  categories: Map<string, CategoryRow>;
+  accounts: ReadonlyMap<string, AccountReference>;
+  categories: ReadonlyMap<string, CategoryReference>;
   templateIds: ReadonlySet<string>;
   /**
    * Which accounts a limited plan has put out of reach, read once here.
@@ -1147,8 +1154,13 @@ export async function createTransactionWithinTx(
   // the file's transactions into and closes again before it commits. A frozen
   // account is refused all the same, because a freeze is about a place on a
   // plan and an archive is not, and nothing here lets one through.
+  //
+  // `references` is this ledger's records read once for a batch. A category
+  // made for this draft by name is not among them, so such a draft is looked up
+  // on its own.
   options: {
     freeze?: AccountFreeze;
+    references?: LedgerReferences;
     importOrigin?: string | null;
     allowArchived?: { accounts: ReadonlySet<string>; categories: ReadonlySet<string> };
   } = {},
@@ -1164,8 +1176,10 @@ export async function createTransactionWithinTx(
   // write.
   await lockAccountReferences(tx, actor, draftAccountIds(input));
   const draft = await resolveDraftCategory(tx, actor, input);
+  const named = input.categoryName ?? input.legs?.some((leg) => leg.categoryName);
   const prepared = await prepareTransaction(tx, actor, draft, {
-    freeze: options.freeze,
+    freeze: options.freeze ?? options.references?.freeze,
+    references: named ? undefined : options.references,
     allowedArchivedAccountIds: options.allowArchived?.accounts,
     allowedArchivedCategoryIds: options.allowArchived?.categories,
   });
@@ -1860,6 +1874,7 @@ function draftAccountIds(draft: TransactionDraft) {
 
 type BulkEditPlan = {
   before: TransactionRow;
+  legs: readonly TransactionLegRow[];
   draft: TransactionDraft;
   prepared: PreparedTransaction;
   unchanged: boolean;
@@ -1937,17 +1952,22 @@ async function selectBulkSnapshot(
   return rows;
 }
 
+/** Which rows of a selection a batch is part of, and the keys its rows have taken. */
+type BulkEditClaims = {
+  selected: ReadonlySet<string>;
+  // The origin rides beside the id, so two entries a Simple Balance file
+  // brought from two separate commits — which share a key exactly when they
+  // look alike — are not refused as one entry twice (`findDuplicate`).
+  byKey: Map<string, { id: string; origin: string | null }>;
+};
+
 async function assertBulkDuplicatesAllowed(
   tx: DbTransaction,
   actor: Actor,
   plans: readonly BulkEditPlan[],
   allowDuplicates: boolean,
+  { selected: selectedIds, byKey: selectedByKey }: BulkEditClaims,
 ) {
-  const selectedIds = new Set(plans.map((plan) => plan.before.id));
-  // The origin rides beside the id, so two entries a Simple Balance file
-  // brought from two separate commits — which share a key exactly when they
-  // look alike — are not refused as one entry twice (`findDuplicate`).
-  const selectedByKey = new Map<string, { id: string; origin: string | null }>();
   for (const plan of plans) {
     if (plan.before.deletedAt !== null) continue;
     for (const key of transactionDuplicateKeys(plan.draft)) {
@@ -2003,331 +2023,493 @@ async function assertBulkDuplicatesAllowed(
   }
 }
 
-export async function bulkEditTransactions(
-  actor: Actor,
-  input: unknown,
-  transaction?: DbTransaction,
-): Promise<BulkTransactionEditResult> {
-  const parsed = bulkTransactionEditSchema.parse(input);
-  const idempotencyPayload = {
-    selection: normalizedBulkSelection(parsed.selection),
-    patch: parsed.patch,
-    allowDuplicates: parsed.allowDuplicates,
-  };
+type SelectedTransaction = { id: string; version: number };
 
-  let editReplayed = false;
-  expectRows(bulkSelectionSize(parsed.selection));
-  const edited = await withTransaction(transaction, async (tx) => {
-    if (!parsed.dryRun) {
-      await lockIdempotencyKey(tx, actor, "transaction.bulk_edit", parsed.idempotencyKey);
-      const existing = await getIdempotent<BulkTransactionEditResult>(
+/** What a bulk result says about its selection, settled before any of it is written. */
+async function describeBulkSelection(
+  tx: DbTransaction,
+  actor: Actor,
+  selection: BulkTransactionEditInput["selection"],
+) {
+  const rows = await selectBulkSnapshot(tx, actor, selection);
+  if (!rows.length) throw validationError("Select at least one transaction");
+  return {
+    rows,
+    refs: rows.map(({ id, version }): SelectedTransaction => ({ id, version })),
+    summary: {
+      selectionCount: rows.length,
+      selectionFingerprint: selectionFingerprint(rows),
+      ...(await bulkSelectionSummaryFor(tx, actor, rows)),
+    },
+  };
+}
+
+/** The transactions a batch names, each still at the version it was selected at. */
+async function selectedTransactions(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  lockRows = false,
+) {
+  const query = tx
+    .select()
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, actor.userId),
+        inArray(
+          transactions.id,
+          refs.map((ref) => ref.id),
+        ),
+      ),
+    )
+    .orderBy(transactions.id);
+  const rows = lockRows ? await query.for("update") : await query;
+  const found = new Map(rows.map((row) => [row.id, row]));
+  for (const { id, version } of refs) {
+    const row = found.get(id);
+    if (row?.version !== version) {
+      throw staleVersion({ id, ...(row ? { currentVersion: row.version } : {}) });
+    }
+  }
+  return rows;
+}
+
+const heldAccountIds = (row: TransactionRow) =>
+  [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id));
+
+/**
+ * A category running against an entry's direction makes it a refund, which
+ * moves the other half of it from income to expense or back. That is a
+ * decision about what happened, and made across a filtered selection it
+ * would move money between the two counter-accounts for rows nobody looked
+ * at. Refused for the same reason a bulk edit will not flatten a split: not
+ * because it cannot be done, but because it cannot be done silently.
+ *
+ * The check covers both halves of the pair: a patched category against
+ * each row's direction, and a patched direction against each row's
+ * *retained* category. It used to run only when the patch named a
+ * category, so `patch: { type: "withdrawal" }` over deposits that carry
+ * income categories flipped every one into a refund with no refusal — the
+ * identical reversal the categoryId branch exists to stop, arriving
+ * through the other field.
+ */
+function assertNoneBecomeRefunds(
+  rows: readonly TransactionRow[],
+  patch: BulkTransactionPatch,
+  references: LedgerReferences,
+) {
+  const patchedKind = patch.categoryId
+    ? references.categories.get(patch.categoryId)?.kind
+    : undefined;
+  if (patchedKind === undefined && patch.type === undefined) return;
+  const reversed = rows.filter((row) => {
+    const kind =
+      patchedKind ?? (row.categoryId ? references.categories.get(row.categoryId)?.kind : undefined);
+    return kind !== undefined && reversesEntry(patch.type ?? row.type, kind);
+  });
+  if (!reversed.length) return;
+  throw validationError(
+    patchedKind !== undefined
+      ? `That category runs against the direction of ${reversed.length} of these transactions, which would make each one a refund. Change those individually.`
+      : `That direction runs against the category on ${reversed.length} of these transactions, which would make each one a refund. Change those individually.`,
+    {
+      fields: [patchedKind !== undefined ? "categoryId" : "type"],
+      reversedCount: reversed.length,
+    },
+  );
+}
+
+/** What one batch of the edit would write, or with `write` is about to. */
+async function planBulkEdits(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  { patch, allowDuplicates }: BulkTransactionEditInput,
+  claims: BulkEditClaims,
+  write: boolean,
+) {
+  const snapshotRows = await selectedTransactions(tx, actor, refs);
+  const snapshotLegs = await legsByTransaction(
+    tx,
+    actor,
+    snapshotRows.map((row) => row.id),
+  );
+  const snapshotDrafts = snapshotRows.map((row) => ({
+    row,
+    draft: applyBulkPatch(row, patch, snapshotLegs.get(row.id)),
+  }));
+
+  const editedAccountIds = snapshotDrafts.flatMap(({ row, draft }) => [
+    ...heldAccountIds(row),
+    ...draftAccountIds(draft),
+  ]);
+  await lockAccountReferences(tx, actor, editedAccountIds);
+  // Both ends of the move, and the whole request or none of it.
+  assertAccountsWritable(await accountFreeze(tx, actor), editedAccountIds);
+  // A split row carries its categories on the legs, with `categoryId` null
+  // on both the row and the draft — so the legs are part of the question,
+  // exactly as `lockStagedDraftReferences` already reads them for staged
+  // rows. Missing them here skipped this lock, and `prepareTransaction`
+  // then took it per row *after* the payee lock below: the ABBA inversion
+  // the ordering comment in helpers.ts exists to prevent.
+  if (
+    snapshotDrafts.some(
+      ({ row, draft }) =>
+        Boolean(row.categoryId || draft.categoryId) || draft.legs?.some((leg) => leg.categoryId),
+    )
+  ) {
+    await lockCategoryNamespace(tx, actor);
+  }
+  await lockPayeeNamespace(tx, actor);
+  await lockTransactionDuplicateKeys(
+    tx,
+    actor,
+    snapshotDrafts.filter(({ row }) => row.deletedAt === null).map(({ draft }) => draft),
+  );
+
+  // Under the locks, and the rows themselves held where they are about to be
+  // written.
+  const rows = write ? await selectedTransactions(tx, actor, refs, true) : snapshotRows;
+  const legsOf = write
+    ? await legsByTransaction(
         tx,
         actor,
-        "transaction.bulk_edit",
-        parsed.idempotencyKey,
-        idempotencyPayload,
-      );
-      if (existing) {
-        editReplayed = true;
-        return bulkTransactionEditResultSchema.parse(existing);
-      }
-    }
-
-    const snapshotRows = await selectBulkSnapshot(tx, actor, parsed.selection);
-    if (!snapshotRows.length) {
-      throw validationError("Select at least one transaction");
-    }
-    const snapshotFingerprint = selectionFingerprint(snapshotRows);
-    const snapshotLegs = await legsByTransaction(
-      tx,
-      actor,
-      snapshotRows.map((row) => row.id),
-    );
-    const snapshotDrafts = snapshotRows.map((row) => ({
-      row,
-      draft: applyBulkPatch(row, parsed.patch, snapshotLegs.get(row.id)),
-    }));
-
-    const editedAccountIds = snapshotDrafts.flatMap(({ row, draft }) => [
-      ...[row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-      ...draftAccountIds(draft),
-    ]);
-    await lockAccountReferences(tx, actor, editedAccountIds);
-    // Both ends of the move, and the whole request or none of it.
-    assertAccountsWritable(await accountFreeze(tx, actor), editedAccountIds);
-    // A split row carries its categories on the legs, with `categoryId` null
-    // on both the row and the draft — so the legs are part of the question,
-    // exactly as `lockStagedDraftReferences` already reads them for staged
-    // rows. Missing them here skipped this lock, and `prepareTransaction`
-    // then took it per row *after* the payee lock below: the ABBA inversion
-    // the ordering comment in helpers.ts exists to prevent.
-    if (
-      snapshotDrafts.some(
-        ({ row, draft }) =>
-          Boolean(row.categoryId || draft.categoryId) || draft.legs?.some((leg) => leg.categoryId),
+        rows.map((row) => row.id),
       )
-    ) {
-      await lockCategoryNamespace(tx, actor);
-    }
-    await lockPayeeNamespace(tx, actor);
-    await lockTransactionDuplicateKeys(
-      tx,
-      actor,
-      snapshotDrafts.filter(({ row }) => row.deletedAt === null).map(({ draft }) => draft),
-    );
+    : snapshotLegs;
+  // Read once for the whole batch. A mass edit changes no account, no
+  // category and no template, so what prepareTransaction would look up per
+  // row cannot change underneath the loop, and looking it up per row was
+  // three round trips each for an answer already in hand.
+  const references = await loadLedgerReferences(tx, actor);
+  assertNoneBecomeRefunds(rows, patch, references);
 
-    const snapshotIds = snapshotRows.map((row) => row.id);
-    const lockedRows = await tx
-      .select()
-      .from(transactions)
-      .where(and(eq(transactions.userId, actor.userId), inArray(transactions.id, snapshotIds)))
-      .orderBy(transactions.id)
-      .for("update");
-    const lockedFingerprint = selectionFingerprint(lockedRows);
-    if (lockedRows.length !== snapshotRows.length || lockedFingerprint !== snapshotFingerprint) {
-      throw staleVersion({
-        expectedCount: snapshotRows.length,
-        currentCount: lockedRows.length,
-        expectedFingerprint: snapshotFingerprint,
-        currentFingerprint: lockedFingerprint,
-      });
-    }
-    if (parsed.selection.mode === "filter") {
-      assertExpectedFilterSnapshot(parsed.selection, lockedRows);
-      const currentFilterRows = await selectBulkFilterRows(tx, actor, parsed.selection);
-      assertExpectedFilterSnapshot(parsed.selection, currentFilterRows);
-    }
-
-    const plans: BulkEditPlan[] = [];
-    const lockedLegs = await legsByTransaction(
-      tx,
-      actor,
-      lockedRows.map((row) => row.id),
-    );
-    // Read once for the whole selection. A mass edit changes no account, no
-    // category and no template, so what prepareTransaction would look up per
-    // row cannot change underneath the loop, and looking it up per row was
-    // three round trips each for an answer already in hand.
-    const references = await loadLedgerReferences(tx, actor);
-    // A category running against an entry's direction makes it a refund, which
-    // moves the other half of it from income to expense or back. That is a
-    // decision about what happened, and made across a filtered selection it
-    // would move money between the two counter-accounts for rows nobody looked
-    // at. Refused for the same reason a bulk edit will not flatten a split: not
-    // because it cannot be done, but because it cannot be done silently.
-    // The check covers both halves of the pair: a patched category against
-    // each row's direction, and a patched direction against each row's
-    // *retained* category. It used to run only when the patch named a
-    // category, so `patch: { type: "withdrawal" }` over deposits that carry
-    // income categories flipped every one into a refund with no refusal — the
-    // identical reversal the categoryId branch exists to stop, arriving
-    // through the other field.
-    const patchedKind = parsed.patch.categoryId
-      ? references.categories.get(parsed.patch.categoryId)?.kind
-      : undefined;
-    if (patchedKind !== undefined || parsed.patch.type !== undefined) {
-      const reversed = lockedRows.filter((row) => {
-        const kind =
-          patchedKind ??
-          (row.categoryId ? references.categories.get(row.categoryId)?.kind : undefined);
-        return kind !== undefined && reversesEntry(parsed.patch.type ?? row.type, kind);
-      });
-      if (reversed.length > 0) {
+  const plans: BulkEditPlan[] = [];
+  for (const before of rows) {
+    const legs = legsOf.get(before.id) ?? [];
+    const draft = applyBulkPatch(before, patch, legs);
+    const prepared = await prepareTransaction(tx, actor, draft, {
+      references,
+      storedTemplateId: before.templateId,
+      allowedArchivedAccountIds: new Set(heldAccountIds(before)),
+      // A category archived since the entry was written still has to be
+      // allowed through, or a mass date change fails on a split whose
+      // categories were cleaned up months ago.
+      allowedArchivedCategoryIds: new Set(
+        [before.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
+          (id): id is string => id !== null,
+        ),
+      ),
+      // Only a batch that is about to post opens a counter-account.
+      ...(write ? {} : { systemAccounts: "lookup" as const }),
+    });
+    if (patch.accountId && before.type !== "transfer") {
+      const previousCurrency =
+        before.type === "deposit" ? before.destinationCurrency : before.sourceCurrency;
+      const targetCurrency =
+        draft.type === "deposit"
+          ? prepared.transaction.destinationCurrency
+          : prepared.transaction.sourceCurrency;
+      if (previousCurrency !== targetCurrency) {
         throw validationError(
-          patchedKind !== undefined
-            ? `That category runs against the direction of ${reversed.length} of these transactions, which would make each one a refund. Change those individually.`
-            : `That direction runs against the category on ${reversed.length} of these transactions, which would make each one a refund. Change those individually.`,
+          "Bulk account changes must keep the transaction's existing currency",
           {
-            fields: [patchedKind !== undefined ? "categoryId" : "type"],
-            reversedCount: reversed.length,
+            transactionId: before.id,
+            previousCurrency,
+            targetCurrency,
           },
         );
       }
     }
-    for (const before of lockedRows) {
-      const legs = lockedLegs.get(before.id) ?? [];
-      const draft = applyBulkPatch(before, parsed.patch, legs);
-      const existingAccountIds = new Set(
-        [before.sourceAccountId, before.destinationAccountId].filter((id): id is string =>
-          Boolean(id),
-        ),
-      );
-      const prepared = await prepareTransaction(tx, actor, draft, {
-        references,
-        storedTemplateId: before.templateId,
-        allowedArchivedAccountIds: existingAccountIds,
-        // A category archived since the entry was written still has to be
-        // allowed through, or a mass date change fails on a split whose
-        // categories were cleaned up months ago.
-        allowedArchivedCategoryIds: new Set(
-          [before.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
-            (id): id is string => id !== null,
-          ),
-        ),
-      });
-      const canonicalPayee = prepared.transaction.payee;
-      if (parsed.patch.accountId && before.type !== "transfer") {
-        const previousCurrency =
-          before.type === "deposit" ? before.destinationCurrency : before.sourceCurrency;
-        const targetCurrency =
-          draft.type === "deposit"
-            ? prepared.transaction.destinationCurrency
-            : prepared.transaction.sourceCurrency;
-        if (previousCurrency !== targetCurrency) {
-          throw validationError(
-            "Bulk account changes must keep the transaction's existing currency",
-            {
-              transactionId: before.id,
-              previousCurrency,
-              targetCurrency,
-            },
-          );
-        }
-      }
-      plans.push({
-        before,
-        prepared,
-        draft: { ...draft, payee: canonicalPayee },
-        // A row the patch leaves exactly as it was is not written, the way a
-        // single unchanged save is not: setting a category on a hundred rows
-        // that forty already had bumped all hundred, and every form holding
-        // one of the forty went stale over nothing.
-        unchanged: changesNothing(before, legs, prepared),
-      });
-    }
-    const changing = plans.filter((plan) => !plan.unchanged);
-
-    await assertBulkDuplicatesAllowed(tx, actor, changing, parsed.allowDuplicates);
-
-    const plannedItems = plans.map(({ before, draft, unchanged }) => ({
-      id: before.id,
-      previousVersion: before.version,
-      nextVersion: unchanged ? before.version : before.version + 1,
-      type: draft.type,
-      date: draft.date,
-      payee: draft.payee,
-    }));
-    const visibleItems =
-      parsed.selection.mode === "filter" ? plannedItems.slice(0, 200) : plannedItems;
-    const baseResult = {
-      updatedCount: changing.length,
-      dryRun: parsed.dryRun,
-      selectionCount: plans.length,
-      selectionFingerprint: snapshotFingerprint,
-      ...(await bulkSelectionSummaryFor(tx, actor, lockedRows)),
-      itemsTruncated: visibleItems.length !== plannedItems.length,
-      items: visibleItems,
-    };
-    if (parsed.dryRun) {
-      return bulkTransactionEditResultSchema.parse(baseResult);
-    }
-
-    const now = new Date();
-    const updatedRows: TransactionRow[] = [];
-    for (const { before, prepared } of changing) {
-      const values = prepared.transaction;
-      const [updated] = await tx
-        .update(transactions)
-        .set({
-          ...transactionShapeColumns(values),
-          externalId: before.externalId,
-          version: before.version + 1,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(transactions.id, before.id),
-            eq(transactions.userId, actor.userId),
-            eq(transactions.version, before.version),
-          ),
-        )
-        .returning();
-      if (!updated) throw staleVersion({ id: before.id });
-      updatedRows.push(updated);
-    }
-
-    for (const { before, prepared } of changing) {
-      const legIds = await resyncLegs(tx, actor, before.id, prepared.legs);
-      // A deleted row keeps its labels editable and its ledger void.
-      await repostTransaction(
-        tx,
-        actor,
-        before.id,
-        before.deletedAt ? [] : withLegIds(prepared.postings, legIds, before.id),
-      );
-    }
-    const editedLegs = await legsByTransaction(
-      tx,
-      actor,
-      changing.map((plan) => plan.before.id),
-    );
-    // One insert for the whole edit rather than one per row. They land in this
-    // transaction either way, so a round trip each bought nothing — and a mass
-    // edit covers up to ten thousand rows.
-    await writeAuditMany(
-      tx,
-      actor,
-      changing.map(({ before }, index) => ({
-        entityType: "transaction",
-        entityId: before.id,
-        operation: "bulk_update",
-        before: auditedTransaction(before, lockedLegs.get(before.id) ?? []),
-        after: auditedTransaction(updatedRows[index]!, editedLegs.get(before.id) ?? []),
-      })),
-    );
-
-    // The same rule the single-row edit applies, which this path did not: a
-    // category every one of these rows has just moved off, and that nothing else
-    // uses, goes with the edit. Recategorizing a hundred rows one at a time
-    // cleared the category behind them; doing it in one request left it standing.
-    await pruneOrphanedCategories(
-      tx,
-      actor,
-      changing.flatMap((plan, index) =>
-        categoriesReleasedBy(
-          {
-            categoryId: plan.before.categoryId,
-            legs: lockedLegs.get(plan.before.id) ?? [],
-          },
-          {
-            categoryId: updatedRows[index]!.categoryId,
-            legs: editedLegs.get(plan.before.id) ?? [],
-          },
-        ),
-      ),
-    );
-
-    const result = bulkTransactionEditResultSchema.parse({
-      ...baseResult,
-      dryRun: false,
+    plans.push({
+      before,
+      legs,
+      prepared,
+      draft: { ...draft, payee: prepared.transaction.payee },
+      // A row the patch leaves exactly as it was is not written, the way a
+      // single unchanged save is not: setting a category on a hundred rows
+      // that forty already had bumped all hundred, and every form holding
+      // one of the forty went stale over nothing.
+      unchanged: changesNothing(before, legs, prepared),
     });
-    await setIdempotent(
+  }
+  await assertBulkDuplicatesAllowed(
+    tx,
+    actor,
+    plans.filter((plan) => !plan.unchanged),
+    allowDuplicates,
+    claims,
+  );
+  return plans;
+}
+
+const bulkEditItem = ({ before, draft, unchanged }: BulkEditPlan) => ({
+  id: before.id,
+  previousVersion: before.version,
+  nextVersion: unchanged ? before.version : before.version + 1,
+  type: draft.type,
+  date: draft.date,
+  payee: draft.payee,
+});
+
+async function writeBulkEdits(tx: DbTransaction, actor: Actor, plans: readonly BulkEditPlan[]) {
+  const changing = plans.filter((plan) => !plan.unchanged);
+  const now = new Date();
+  const updatedRows: TransactionRow[] = [];
+  for (const { before, prepared } of changing) {
+    const [updated] = await tx
+      .update(transactions)
+      .set({
+        ...transactionShapeColumns(prepared.transaction),
+        externalId: before.externalId,
+        version: before.version + 1,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(transactions.id, before.id),
+          eq(transactions.userId, actor.userId),
+          eq(transactions.version, before.version),
+        ),
+      )
+      .returning();
+    if (!updated) throw staleVersion({ id: before.id });
+    updatedRows.push(updated);
+  }
+
+  for (const { before, prepared } of changing) {
+    const legIds = await resyncLegs(tx, actor, before.id, prepared.legs);
+    // A deleted row keeps its labels editable and its ledger void.
+    await repostTransaction(
       tx,
       actor,
-      "transaction.bulk_edit",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-      result,
-    );
-    return result;
-  });
-  // Rows, not calls. One mass edit of four thousand rows and four thousand
-  // single edits are the same amount of ledger changing, and a counter that
-  // said "1" for the first would make the busiest thing this product does look
-  // like the quietest. A dry run changed nothing and counts nothing.
-  // A replay writes nothing and must not add its rows a second time: a client
-  // retrying a four-thousand-row edit would otherwise report eight thousand.
-  if (!edited.dryRun && !editReplayed) {
-    countAfterCommit(transaction, () =>
-      ledgerWrites.inc({ operation: "bulk_edit" }, edited.updatedCount),
+      before.id,
+      before.deletedAt ? [] : withLegIds(prepared.postings, legIds, before.id),
     );
   }
+  const editedLegs = await legsByTransaction(
+    tx,
+    actor,
+    changing.map((plan) => plan.before.id),
+  );
+  // One insert for the batch rather than one per row. They land in this
+  // transaction either way, so a round trip each bought nothing.
+  await writeAuditMany(
+    tx,
+    actor,
+    changing.map(({ before, legs }, index) => ({
+      entityType: "transaction",
+      entityId: before.id,
+      operation: "bulk_update",
+      before: auditedTransaction(before, legs),
+      after: auditedTransaction(updatedRows[index]!, editedLegs.get(before.id) ?? []),
+    })),
+  );
+
+  // The same rule the single-row edit applies, which this path did not: a
+  // category every one of these rows has just moved off, and that nothing else
+  // uses, goes with the edit. Recategorizing a hundred rows one at a time
+  // cleared the category behind them; doing it in one request left it standing.
+  // A batch at a time is right too: rows still to come count as uses.
+  await pruneOrphanedCategories(
+    tx,
+    actor,
+    changing.flatMap(({ before, legs }, index) =>
+      categoriesReleasedBy(
+        { categoryId: before.categoryId, legs },
+        {
+          categoryId: updatedRows[index]!.categoryId,
+          legs: editedLegs.get(before.id) ?? [],
+        },
+      ),
+    ),
+  );
+}
+
+type BulkItem = ReturnType<typeof bulkEditItem>;
+
+/**
+ * The first two hundred of a filtered selection, which nobody named row by row,
+ * and every row of one that was named.
+ */
+const shownItems = (mode: BulkTransactionEditInput["selection"]["mode"], items: BulkItem[]) =>
+  mode === "filter" ? items.slice(0, 200) : items;
+
+export async function bulkEditTransactions(
+  actor: Actor,
+  input: unknown,
+): Promise<BulkTransactionEditResult> {
+  const parsed = bulkTransactionEditSchema.parse(input);
+  const { selection, patch, allowDuplicates } = parsed;
+  const total = bulkSelectionSize(selection);
+
+  const settle = async (read: Reading, divided: boolean) => {
+    const { rows, refs, summary } = await read(async (tx) => {
+      const described = await describeBulkSelection(tx, actor, selection);
+      const ids = described.refs.map((ref) => ref.id);
+      const legs = await legsByTransaction(tx, actor, ids);
+      // For its refusals of a transfer and a split, over the whole selection.
+      for (const row of described.rows) applyBulkPatch(row, patch, legs.get(row.id));
+      assertNoneBecomeRefunds(described.rows, patch, await loadLedgerReferences(tx, actor));
+      return described;
+    });
+    const items: BulkItem[] = [];
+    let changing = 0;
+    if (divided || parsed.dryRun) {
+      const claims: BulkEditClaims = {
+        selected: new Set(rows.map((row) => row.id)),
+        byKey: new Map(),
+      };
+      for (const chunk of chunksOf(refs)) {
+        const plans = await read((tx) => planBulkEdits(tx, actor, chunk, parsed, claims, false));
+        items.push(...plans.map(bulkEditItem));
+        changing += plans.filter((plan) => !plan.unchanged).length;
+      }
+    }
+    return { refs, summary, items: shownItems(selection.mode, items), changing };
+  };
+
+  const answer = (
+    { summary }: Pick<Awaited<ReturnType<typeof settle>>, "summary">,
+    items: BulkItem[],
+    updatedCount: number,
+  ) =>
+    bulkTransactionEditResultSchema.parse({
+      updatedCount,
+      dryRun: parsed.dryRun,
+      ...summary,
+      itemsTruncated: items.length !== summary.selectionCount,
+      items,
+    });
+
+  if (parsed.dryRun) {
+    const planned = await rehearse(total, settle);
+    return answer(planned, planned.items, planned.changing);
+  }
+
+  const { answer: edited } = await inBatches(
+    {
+      actor,
+      operation: "transaction.bulk_edit",
+      key: parsed.idempotencyKey,
+      payload: { selection: normalizedBulkSelection(selection), patch, allowDuplicates },
+      rows: total,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} transactions were changed before that. Apply the same change again to finish.`,
+        forAgent: `${written} of ${total} transactions were changed before that. Send the same call again, with the same idempotencyKey, to finish the rest.`,
+      }),
+    },
+    async (batches) => {
+      const { refs, summary } = await batches.plan(async (read) => {
+        const settled = await settle(read, batches.divided);
+        return { refs: settled.refs, summary: settled.summary };
+      });
+      const selected = new Set(refs.map((ref) => ref.id));
+      const items = await writeRows(
+        batches,
+        refs,
+        async (tx, batch) => {
+          const claims = { selected, byKey: new Map() };
+          const plans = await planBulkEdits(tx, actor, batch, parsed, claims, true);
+          await writeBulkEdits(tx, actor, plans);
+          return plans.map(bulkEditItem);
+        },
+        {
+          rows: "transactions",
+          done: "changed",
+          agent: "Call list_transactions to read them again.",
+          // Rows, not calls. One mass edit of four thousand rows and four
+          // thousand single edits are the same amount of ledger changing, and
+          // a counter that said "1" for the first would make the busiest thing
+          // this product does look like the quietest. Rows the patch left as
+          // they were changed nothing and count nothing.
+          counted: (done) =>
+            ledgerWrites.inc(
+              { operation: "bulk_edit" },
+              done.filter((item) => item.nextVersion !== item.previousVersion).length,
+            ),
+        },
+      );
+      return answer(
+        { summary },
+        shownItems(selection.mode, items),
+        items.filter((item) => item.nextVersion !== item.previousVersion).length,
+      );
+    },
+  );
   return edited;
 }
 
+type DeletedItem = BulkItem & { deleted: boolean };
+
+/** What one batch of the delete would void, or with `write` is about to. */
+async function planBulkDelete(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  write: boolean,
+) {
+  const accountIds = (await selectedTransactions(tx, actor, refs)).flatMap(heldAccountIds);
+  await lockAccountReferences(tx, actor, accountIds);
+  // Refused whole, never skipped: a mass delete that quietly left some rows
+  // alone would report a count nobody could account for, and AGENTS.md asks
+  // for a refusal rather than a partial.
+  assertAccountsWritable(await accountFreeze(tx, actor), accountIds);
+  return selectedTransactions(tx, actor, refs, write);
+}
+
+const deletedItem = (row: TransactionRow): DeletedItem => ({
+  id: row.id,
+  previousVersion: row.version,
+  nextVersion: row.version + 1,
+  type: row.type,
+  date: row.date,
+  payee: row.payee,
+  deleted: row.deletedAt === null,
+});
+
+async function voidTransactions(tx: DbTransaction, actor: Actor, rows: readonly TransactionRow[]) {
+  const now = new Date();
+  const deleted: { before: TransactionRow; after: unknown }[] = [];
+  for (const before of rows) {
+    if (before.deletedAt !== null) continue;
+    const [updated] = await tx
+      .update(transactions)
+      .set({
+        deletedAt: now,
+        version: before.version + 1,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(transactions.id, before.id),
+          eq(transactions.userId, actor.userId),
+          eq(transactions.version, before.version),
+        ),
+      )
+      .returning();
+    if (!updated) throw staleVersion({ id: before.id });
+    await repostTransaction(tx, actor, before.id, []);
+    deleted.push({ before, after: auditedRow(updated) });
+  }
+  // Collected rather than sent per row, for the same reason as the edit above.
+  await writeAuditMany(
+    tx,
+    actor,
+    deleted.map(({ before, after }) => ({
+      entityType: "transaction",
+      entityId: before.id,
+      operation: "bulk_delete",
+      before: auditedRow(before),
+      after,
+    })),
+  );
+}
+
 /**
- * Soft-delete every selected transaction in one transaction. Selection safety
- * matches bulkEditTransactions: explicit ids carry their expected version, and a
+ * Soft-delete every selected transaction. Selection safety matches
+ * `bulkEditTransactions`: explicit ids carry their expected version, and a
  * filter selection is re-resolved and fingerprinted before anything is written.
  * Rows already deleted are left untouched so a repeat delete is a no-op rather
  * than a version bump.
@@ -2335,148 +2517,84 @@ export async function bulkEditTransactions(
 export async function bulkDeleteTransactions(
   actor: Actor,
   input: unknown,
-  transaction?: DbTransaction,
 ): Promise<BulkTransactionEditResult> {
   const parsed = bulkTransactionDeleteSchema.parse(input);
-  const idempotencyPayload = {
-    selection: normalizedBulkSelection(parsed.selection),
-    operation: "delete",
-  };
+  const { selection } = parsed;
+  const total = bulkSelectionSize(selection);
 
-  let deleteReplayed = false;
-  expectRows(bulkSelectionSize(parsed.selection));
-  const removed = await withTransaction(transaction, async (tx) => {
-    if (!parsed.dryRun) {
-      await lockIdempotencyKey(tx, actor, "transaction.bulk_delete", parsed.idempotencyKey);
-      const existing = await getIdempotent<BulkTransactionEditResult>(
-        tx,
-        actor,
-        "transaction.bulk_delete",
-        parsed.idempotencyKey,
-        idempotencyPayload,
-      );
-      if (existing) {
-        deleteReplayed = true;
-        return bulkTransactionEditResultSchema.parse(existing);
+  const settle = async (read: Reading, divided: boolean) => {
+    const { refs, summary } = await read((tx) => describeBulkSelection(tx, actor, selection));
+    const items: DeletedItem[] = [];
+    if (divided || parsed.dryRun) {
+      for (const chunk of chunksOf(refs)) {
+        const rows = await read((tx) => planBulkDelete(tx, actor, chunk, false));
+        items.push(...rows.map(deletedItem));
       }
     }
+    return { refs, summary, items };
+  };
 
-    const snapshotRows = await selectBulkSnapshot(tx, actor, parsed.selection);
-    if (!snapshotRows.length) {
-      throw validationError("Select at least one transaction");
-    }
-    const snapshotFingerprint = selectionFingerprint(snapshotRows);
-    const deletedAccountIds = snapshotRows.flatMap((row) =>
-      [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-    );
-    await lockAccountReferences(tx, actor, deletedAccountIds);
-    // Refused whole, never skipped: a mass delete that quietly left some rows
-    // alone would report a count nobody could account for, and AGENTS.md asks
-    // for a refusal rather than a partial.
-    assertAccountsWritable(await accountFreeze(tx, actor), deletedAccountIds);
-
-    const snapshotIds = snapshotRows.map((row) => row.id);
-    const lockedRows = await tx
-      .select()
-      .from(transactions)
-      .where(and(eq(transactions.userId, actor.userId), inArray(transactions.id, snapshotIds)))
-      .orderBy(transactions.id)
-      .for("update");
-    const lockedFingerprint = selectionFingerprint(lockedRows);
-    if (lockedRows.length !== snapshotRows.length || lockedFingerprint !== snapshotFingerprint) {
-      throw staleVersion({
-        expectedCount: snapshotRows.length,
-        currentCount: lockedRows.length,
-        expectedFingerprint: snapshotFingerprint,
-        currentFingerprint: lockedFingerprint,
-      });
-    }
-    if (parsed.selection.mode === "filter") {
-      assertExpectedFilterSnapshot(parsed.selection, lockedRows);
-      assertExpectedFilterSnapshot(
-        parsed.selection,
-        await selectBulkFilterRows(tx, actor, parsed.selection),
-      );
-    }
-
-    const deletable = lockedRows.filter((row) => row.deletedAt === null);
-    const plannedItems = deletable.map((row) => ({
-      id: row.id,
-      previousVersion: row.version,
-      nextVersion: row.version + 1,
-      type: row.type,
-      date: row.date,
-      payee: row.payee,
-    }));
-    const visibleItems =
-      parsed.selection.mode === "filter" ? plannedItems.slice(0, 200) : plannedItems;
-    const baseResult = {
-      updatedCount: deletable.length,
+  const answer = (
+    summary: Awaited<ReturnType<typeof settle>>["summary"],
+    items: readonly DeletedItem[],
+  ) => {
+    const planned = items
+      .filter((item) => item.deleted)
+      .map(({ deleted: _deleted, ...item }) => item);
+    const shown = shownItems(selection.mode, planned);
+    return bulkTransactionEditResultSchema.parse({
+      updatedCount: planned.length,
       dryRun: parsed.dryRun,
-      selectionCount: lockedRows.length,
-      selectionFingerprint: snapshotFingerprint,
-      ...(await bulkSelectionSummaryFor(tx, actor, lockedRows)),
-      itemsTruncated: visibleItems.length !== plannedItems.length,
-      items: visibleItems,
-    };
-    if (parsed.dryRun) {
-      return bulkTransactionEditResultSchema.parse(baseResult);
-    }
-
-    const now = new Date();
-    const deleted: { before: (typeof deletable)[number]; after: unknown }[] = [];
-    for (const before of deletable) {
-      const [updated] = await tx
-        .update(transactions)
-        .set({
-          deletedAt: now,
-          version: before.version + 1,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(transactions.id, before.id),
-            eq(transactions.userId, actor.userId),
-            eq(transactions.version, before.version),
-          ),
-        )
-        .returning();
-      if (!updated) throw staleVersion({ id: before.id });
-      await repostTransaction(tx, actor, before.id, []);
-      deleted.push({ before, after: auditedRow(updated) });
-    }
-    // Collected rather than sent per row, for the same reason as the edit above.
-    await writeAuditMany(
-      tx,
-      actor,
-      deleted.map(({ before, after }) => ({
-        entityType: "transaction",
-        entityId: before.id,
-        operation: "bulk_delete",
-        before: auditedRow(before),
-        after,
-      })),
-    );
-
-    const result = bulkTransactionEditResultSchema.parse({
-      ...baseResult,
-      dryRun: false,
+      ...summary,
+      itemsTruncated: shown.length !== planned.length,
+      items: shown,
     });
-    await setIdempotent(
-      tx,
-      actor,
-      "transaction.bulk_delete",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-      result,
-    );
-    return result;
-  });
-  if (!removed.dryRun && !deleteReplayed) {
-    countAfterCommit(transaction, () =>
-      ledgerWrites.inc({ operation: "bulk_delete" }, removed.updatedCount),
-    );
+  };
+
+  if (parsed.dryRun) {
+    const { summary, items } = await rehearse(total, settle);
+    return answer(summary, items);
   }
+
+  const { answer: removed } = await inBatches(
+    {
+      actor,
+      operation: "transaction.bulk_delete",
+      key: parsed.idempotencyKey,
+      payload: { selection: normalizedBulkSelection(selection), operation: "delete" },
+      rows: total,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} transactions were deleted before that. Delete the same selection again to finish.`,
+        forAgent: `${written} of ${total} transactions were deleted before that. Send the same call again, with the same idempotencyKey, to finish the rest.`,
+      }),
+    },
+    async (batches) => {
+      const { refs, summary } = await batches.plan(async (read) => {
+        const settled = await settle(read, batches.divided);
+        return { refs: settled.refs, summary: settled.summary };
+      });
+      const items = await writeRows(
+        batches,
+        refs,
+        async (tx, batch) => {
+          const rows = await planBulkDelete(tx, actor, batch, true);
+          await voidTransactions(tx, actor, rows);
+          return rows.map(deletedItem);
+        },
+        {
+          rows: "transactions",
+          done: "deleted",
+          agent: "Call list_transactions to read them again.",
+          counted: (done) =>
+            ledgerWrites.inc(
+              { operation: "bulk_delete" },
+              done.filter((item) => item.deleted).length,
+            ),
+        },
+      );
+      return answer(summary, items);
+    },
+  );
   return removed;
 }
 

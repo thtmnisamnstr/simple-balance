@@ -12,7 +12,7 @@ The wire format — RFC 9457, status codes, the envelope — is
 HTTP status, optional details, and an optional second message for an agent
 (see 2.2 and 2.4). Both transports render it: HTTP into a problem document, MCP
 into a tool error — and the MCP one puts `agentMessage` where the message would
-go wherever a throw site set one (`src/server/mcp.ts:328`), so the fifth field
+go wherever a throw site set one (`src/server/mcp.ts:327`), so the fifth field
 is wire-visible rather than a note to ourselves.
 
 The distinction is the question **is there something the caller could do
@@ -24,9 +24,9 @@ caller to fix something they did not do.
 Nineteen throws in `src/server/services` are that second kind, and all
 nineteen are correct. They come in six shapes: three `TypeError`s in the idempotency
 canonicalizer for payload shapes that cannot occur
-(`src/server/services/helpers.ts:238`, `:254` and `:260`); two for a reference
+(`src/server/services/helpers.ts:244`, `:260` and `:266`); two for a reference
 count that came back non-numeric after being cast to one in SQL
-(`src/server/services/payees.ts:59` and `src/server/services/categories.ts:474`);
+(`src/server/services/payees.ts:59` and `src/server/services/categories.ts:505`);
 three for an `insert().returning()` that came back empty, which either throws or
 returns the row (`src/server/services/budgets.ts:581`, `:941` and
 `src/server/services/category-groups.ts:138`); and four in billing, each
@@ -37,13 +37,13 @@ a subscription Stripe cannot return without a price
 Simple Balance file brought the other two. The exporter checks its own output
 against its own reader, and the add and the move read this ledger's records
 through that reader too, so a failure there is the exporter disagreeing with
-itself (`src/server/services/ledger-file.ts:314` and `:1621`); and an argument
+itself (`src/server/services/ledger-file.ts:318` and `:1625`); and an argument
 only a move passes — an archive instant, a deferred close — is refused when
 it arrives somewhere it cannot mean anything
 (`src/server/services/accounts.ts:1084`, `:1091` and `:1094`,
-`src/server/services/transactions.ts:2609`), as is a move's plan that left a
+`src/server/services/transactions.ts:2727`), as is a move's plan that left a
 transaction unresolved after the planner said it had resolved every one
-(`src/server/services/ledger-file.ts:2551`). Those are arguments, never fields,
+(`src/server/services/ledger-file.ts:2561`). Those are arguments, never fields,
 so no request can supply one. The reason each cannot happen is written beside
 it in the test rather than copied here.
 
@@ -257,24 +257,27 @@ helps, for a program. Those last two are reached only from the
 session-only deletion path, so nothing renders them today — written that way
 because the browser's sentence would be the wrong one if it ever widens, which
 is cheaper than noticing later. Adding a Simple Balance file brought three
-more, and moving one brought three more again: `movedEntryRefusal` and
-`moveLedgerFile`'s two. The three bulk not-founds are the last. A file bringing more accounts in use
-than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2052`)
+more, and moving one brought two more again, `movedEntryRefusal` and
+`moveLedgerFile`'s own. The three bulk not-founds came next, and the last is
+`rowsLeftOut` in `src/server/services/batches.ts`: a bulk write that left out
+rows somebody changed while it ran, where the page reads its list again by
+itself and an agent is told which call does. A file bringing more accounts in use
+than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2180`)
 offers the browser choosing which arrive archived, or upgrading, and tells an
 agent the numbers and the field that takes the choice, and nothing about a
 bigger plan — the allowance's argument again. And the conflicts a part
-meets when the ledger moved after it was read (`:2166` for an add and `:2482`
-for a move), or when another import staged or wrote the same rows first
-(`:2031` and `:2300`), are the case running the other way round from billing:
+meets when the ledger moved after it was read (`:2220`, for an add and a
+move alike), or when another import staged or wrote the same rows first
+(`:2150` and `:2452`), are the case running the other way round from billing:
 the person's way back is a button, so their sentence names it in its own
 words, **Check file again**, and an agent has no button, so its sentence
 names `preview_ledger_file`. Both had told everyone to preview the file again,
 which was neither: no button says it, and no tool is called it. A move's own
 refusals hand an agent its own sentence through `planRefusal`'s `forAgent`
-(`moveRefusal`, `:2256`) for the four causes the page answers with something
+(`moveRefusal`, `:2408`) for the four causes the page answers with something
 an agent has not got — add the file instead, discard the rows waiting in
 Staged that did not come from a file, commit or discard the file's own waiting
-rows, upgrade — and a balance that does not come out (`:2640`) tells
+rows, upgrade — and a balance that would not come out (`:2790`) tells
 a person the causes they can act on from the page — a file for the days before
 this one to move first, an account here to rename, or adding the file instead —
 and never blames an earlier part, because the page sends them in order; an

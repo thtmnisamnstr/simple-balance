@@ -6,8 +6,8 @@ keeping.
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
 | Unit (node) | 240 | `npm test` | nothing |
-| Unit (jsdom) | 68 | `npm test` | nothing |
-| Integration | 104 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Unit (jsdom) | 69 | `npm test` | nothing |
+| Integration | 105 | `npm test` **or** `npm run test:integration` | PostgreSQL |
 | Browser | 13 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 310 pass, 102 skip | **3,913 pass, 1,132 skip** |
-| `npm test`, database set | 412 pass | **5,045 pass** |
-| `npm run test:integration` | 104 pass | 1,135 pass |
+| `npm test`, no database | 311 pass, 103 skip | **3,923 pass, 1,144 skip** |
+| `npm test`, database set | 414 pass | **5,067 pass** |
+| `npm run test:integration` | 105 pass | 1,147 pass |
 
-The integration tier reports 1,135 tests on its own and 1,132 skips inside a
+The integration tier reports 1,147 tests on its own and 1,144 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 3,913 rather than among the skips, which is why the two rows add up
-to 5,045 both times.
+among the 3,923 rather than among the skips, which is why the two rows add up
+to 5,067 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -42,7 +42,7 @@ question about the router rather than about a ledger. All three run on every
 `npm test`, database or not, and that file therefore counts as passing rather
 than skipped in the first row.
 
-The first row is what CI and `npm run verify` see, and 3,913 is the number that
+The first row is what CI and `npm run verify` see, and 3,923 is the number that
 actually gates a change by default. The second is what a developer with a local
 PostgreSQL sees, and it is strictly better. Reporting the second as though it
 were the first overstates what the gate covers, which is a mistake worth naming
@@ -581,7 +581,7 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 68 of the 104 files
+creates, migrates and registers the drop in one call, and 69 of the 105 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the

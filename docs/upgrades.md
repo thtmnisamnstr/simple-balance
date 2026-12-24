@@ -39,6 +39,14 @@ for somebody who has imported a bank file; the browser is not affected.
 their descriptions with the rest, about 2,100 tokens at `ledger:read` and 5,000
 above it.
 
+**A bulk write of more than 500 rows can stop part-way.** It used to be all or
+nothing. Everything that could refuse it is still checked before anything is
+written, so this takes a failure in the middle, such as the database restarting,
+or somebody changing one of the rows while it runs. A script that sends these
+needs one change: where a refusal has `written` in its `details`, send the same
+request again with the same `idempotencyKey` to finish it. A refusal without it
+wrote nothing, as before.
+
 **An exported CSV has one more column, `account_name`.** It comes after
 `roundtrip_text_json`. Every other column keeps its name and meaning, but a
 script that reads the file by position rather than by heading needs a look.

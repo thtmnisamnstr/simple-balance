@@ -428,9 +428,9 @@ positional.
 **House, with a reason.** Names are compared after normalization — case folded,
 whitespace collapsed, NFKC — so a unique index on the raw column would not
 express the rule. The lock serializes the read-then-create
-(`src/server/services/helpers.ts:326`), and it is scoped per user so two people
+(`src/server/services/helpers.ts:332`), and it is scoped per user so two people
 naming a category at once do not queue behind each other.
-`src/server/services/helpers.ts:405` is the account namespace's, taken by every
+`src/server/services/helpers.ts:411` is the account namespace's, taken by every
 path that changes the live set.
 
 *Checked by:* `tests/name-locks.test.ts` for the shape, and
@@ -453,9 +453,10 @@ by `max_locks_per_transaction` times the connections the server allows and
 shared by every session on it. On PostgreSQL 18.6 allowing the `single`
 profile's 50 connections, one transaction took 9,000 advisory locks and could
 not take 10,000, failing with "out of shared memory"; allowing 100, it took
-12,000 and could not take 15,000 (measured 2026-10-26). `AGENTS.md` caps a bulk write
-at 10,000 rows, so a lock per row is a write that fails at its own cap and, for
-as long as it holds, takes room every other person's transactions need. That is
+12,000 and could not take 15,000 (measured 2026-10-26). A bulk write is 500 rows
+to a transaction now, which no longer reaches that by itself, and a check over
+all 10,000 still reads in one. A lock per row takes room every other person's
+transactions need for as long as it holds. That is
 not arithmetic only: committing 10,000 staged rows against the 50-connection
 server failed with "out of shared memory" and wrote nothing, and with one lock
 for the person the same commit wrote all 10,000.
@@ -463,7 +464,7 @@ for the person the same commit wrote all 10,000.
 The duplicate check was exactly that until this release: one lock per
 fingerprint, up to two per row, taken by a commit, a mass edit and every entry
 a move writes. It is one lock per person now (`lockTransactionDuplicates`,
-`src/server/services/helpers.ts:483-485`). The finer locks looked like the
+`src/server/services/helpers.ts:489-491`). The finer locks looked like the
 concurrent choice and bought no concurrency at all, because every path that
 took them already held the person's payee namespace lock (2.4 in
 [`services.md`](services.md)), so no two of those writes ever ran at once. That

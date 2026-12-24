@@ -1150,7 +1150,7 @@ integration("moving a Simple Balance file straight into the books", () => {
     });
   });
 
-  it("moves the same file in parts, each all or nothing, and resumes after one fails", async () => {
+  it("moves the same file in parts, each checked before it is written, and resumes after one fails", async () => {
     const owner = person("parts");
     const parts = inThree(parsedWhole);
     expect(parts).toHaveLength(3);

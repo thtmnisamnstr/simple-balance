@@ -737,7 +737,7 @@ does not exist.
 **House.** `src/client/components.tsx` is the component library: thirty-three
 components, seven helpers (`compareForSort`, `useConfirm`, `formatCount`,
 `countInWords`, `progressLabel`, `useFieldDescribedBy`,
-`useFocusHomeOnUnmount`) and two exported types.
+`useFocusHomeOnUnmount`) and three exported types.
 There is no list of what it contains, which is how `.settings-note` became the
 generic muted paragraph and `.section-title` grew two incompatible layouts.
 
@@ -1678,7 +1678,7 @@ next submit — clearing it as somebody types would be judging a field while the
 type in it, which the timing rule above refuses — with one exception a form with
 a mode switch needs: a switch that changes which fields are on the form takes
 the refusal with it. The export's scope, its range, its account detail and the
-two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1424`).
+two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1423`).
 Left up, the refusal named a date field that was no longer there — a summary
 link focusing nothing — or sat beside a form whose own button now said
 something else was wrong.
@@ -2035,7 +2035,7 @@ same query passes in a browser — which is why the browser tier owns that check
 comments that first specified it.** The queue is where imports get repaired,
 and repairing a date or a payee through the full modal is four clicks for a
 one-word change, so a row's date, payee, category and amount cells open an
-editor in place (`src/client/pages/StagingPage.tsx:617-627`). The pattern has
+editor in place (`src/client/pages/StagingPage.tsx:619-629`). The pattern has
 six rules, and each exists because the obvious alternative shipped a bug or an
 inconsistency during review:
 
@@ -2054,12 +2054,12 @@ inconsistency during review:
    category editors are datalist-backed, and picking from a datalist lands on
    Enter too — committing on the keydown raced the picked value and created a
    category named by the half-typed prefix — so there blur is the only commit
-   gesture (`StagingPage.tsx:1306-1326`). This is the second exception 8.2
+   gesture (`StagingPage.tsx:1309-1329`). This is the second exception 8.2
    records: a cell with no submit button makes blur the submit.
 4. **Emptying a date or an amount reads as abandoning the edit, not as a
-   request to erase the field** (`StagingPage.tsx:708-714`). The modal is where
+   request to erase the field** (`StagingPage.tsx:710-716`). The modal is where
    a deliberate clear belongs, beside everything else the emptiness affects.
-5. **A same-value blur writes nothing** (`StagingPage.tsx:735-750`): no version
+5. **A same-value blur writes nothing** (`StagingPage.tsx:737-752`): no version
    bump, no invalidated bulk-selection fingerprint, no audit entry saying an
    edit happened.
 6. **The trigger's accessible name leads with its visible text** — `30 Jul
@@ -2071,7 +2071,7 @@ inconsistency during review:
    column where the sign is the only cue (10.1).
 
 Closing an editor puts focus back on the trigger it replaced
-(`StagingPage.tsx:643-652`); commit, refusal and Escape all remove the focused
+(`StagingPage.tsx:645-654`); commit, refusal and Escape all remove the focused
 element, and without the handoff a keyboard user lands on `<body>`. Event-order
 guards around commit and cancel are refs, not state, for the reason
 `code/client.md` §1.3 records: the blur that follows Enter or Escape runs
@@ -2109,7 +2109,7 @@ future field: identity and provenance never travel, values always do.
 
 The same reasoning holds one level down in the queue's inline category editor,
 which drops a stored `categoryKind` when the category is re-chosen
-(`StagingPage.tsx:725-733`): the stored kind was somebody's answer about the
+(`StagingPage.tsx:727-735`): the stored kind was somebody's answer about the
 old name, and riding along it would file a brand-new category on a side nobody
 chose.
 
@@ -2268,8 +2268,8 @@ sort menus to leaning descending.
 
 ### 9.5 Selection
 
-**Binding, from `AGENTS.md`.** "Transaction and staged mass edits are atomic and
-share one selection contract. Explicit rows carry expected versions; all-filtered
+**Binding, from `AGENTS.md`.** "Transaction and staged mass edits share one
+selection contract", and "Explicit rows carry expected versions; all-filtered
 selections carry a server-issued count and `id:version` fingerprint."
 
 The interface consequence: **the selection bar states the count and the scope,
@@ -2285,8 +2285,8 @@ a list of ids, and a bare "12 selected" otherwise.
 The mixed state is already handled. `SelectionCheckbox`
 (`src/client/components.tsx:199-214`) takes an `indeterminate` prop and writes it
 onto the DOM node in an effect, because React does not expose it, and all three
-select-all checkboxes pass it: `TransactionBrowser.tsx:1153`,
-`TemplatesPage.tsx:571`, `StagingPage.tsx:1103`.
+select-all checkboxes pass it: `TransactionBrowser.tsx:1161`,
+`TemplatesPage.tsx:571`, `StagingPage.tsx:1106`.
 
 **The template mass edit asks with a select, not a checkbox.** Transactions and
 Staged put a "Change <field>" checkbox beside each value; Templates puts a
@@ -2359,8 +2359,8 @@ puts both in the menu and shows no icon at all.
 
 The register is the full shape — Edit and Delete as icons, then a menu holding
 Clone, Save as template and Save as recurring
-(`src/client/TransactionBrowser.tsx:1449-1511`) — and the staged queue is the
-same with Commit in front (`src/client/pages/StagingPage.tsx:1427-1478`).
+(`src/client/TransactionBrowser.tsx:1457-1519`) — and the staged queue is the
+same with Commit in front (`src/client/pages/StagingPage.tsx:1430-1481`).
 Templates, Recurring and Budgets' standing budgets have exactly two and put
 both in the menu (`TemplatesPage.tsx:721-734`, `RecurrencesPage.tsx:351-364`,
 `BudgetsPage.tsx:871-899`);
@@ -3282,7 +3282,7 @@ whether it was pending — Delete selected showed a spinner for the whole of a
 commit, on the button that destroys rows. Where one mutation serves several
 buttons, each asks *which* action is running
 (`loading={pending && variables === "delete"}`,
-`src/client/pages/StagingPage.tsx:1011`) and the others are held, which is the
+`src/client/pages/StagingPage.tsx:1013`) and the others are held, which is the
 pair the census below exempts.
 
 *Checked by:* `tests/browser/selection-bar.spec.ts`, which presses Commit with
@@ -3479,7 +3479,7 @@ confirmations and progress, and reaches for `role="alert"` only for something
 time-sensitive that interrupts.
 
 Announcement is already handled: `Alert` sets `role={kind === "error" ? "alert"
-: "status"}` (`src/client/components.tsx:1728`), so a success alert is a polite
+: "status"}` (`src/client/components.tsx:1730`), so a success alert is a polite
 live region and an error alert interrupts. The two real defects are elsewhere.
 There are two separate `aria-live="polite"` regions in the client
 (`components.tsx:283`, `:1474`), so a page can carry three polite regions at
@@ -3588,11 +3588,18 @@ The rules, in the order they matter:
   bar carries the phase's own true figures. The weighting is a presentation
   choice about smoothness; the numbers a person reads are not weighted.
 - **A bar is removed on failure, not frozen, and the message beside it says what
-  did not happen — when that is known.** These writes are atomic, so a bar left
-  at 61% beside a refusal is a claim that 61% of the work stuck, and that claim
-  is false. A refusal's own sentence is therefore followed by "Nothing was
-  committed." or "Nothing was staged.", because no other copy on either page
-  says so and somebody who watched the bar climb has no other way to know.
+  did not happen — when that is known.** A bar left at 61% beside a refusal is a
+  claim that 61% of the work stuck, and the bar never knows. A refusal's own
+  sentence is therefore followed by "Nothing was committed." or "Nothing was
+  staged.", because no other copy on either page says so and somebody who watched
+  the bar climb has no other way to know.
+  **A write that stopped with some of it in gets no such sentence either.** It
+  counts what is in and says how to finish (`wroteInPart`, `src/client/api.ts`),
+  so the page shows that and adds nothing. The same button resumes it, which is
+  why its key is kept by what was sent (`retainedIdempotencyKey`), and every
+  query is read again, because rows did change (`src/client/query-client.ts`).
+  Where it names rows it left out (`leftRowsOut`), the selection goes: every row
+  still in it would be told the same again.
   **A connection that died is not a refusal and gets no such sentence.** The
   work is never canceled because a browser went away, so the outcome is
   genuinely unknown and the page says exactly that instead. `writeDidNotHappen`

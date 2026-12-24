@@ -13,6 +13,7 @@ import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import type { DbTransaction } from "../db/client.js";
 import { ledgerAccounts, stagedTransactions, transactions } from "../db/schema.js";
 import { accountFreeze, createAccount } from "./accounts.js";
+import { undone } from "./batches.js";
 import { validationError } from "./errors.js";
 import { lockAccountReferences } from "./helpers.js";
 
@@ -66,7 +67,7 @@ export function assertAccountColumn(column: string, headers: string[], appExport
   }
 }
 
-type AccountHere = {
+export type AccountHere = {
   id: string;
   name: string;
   currency: string;
@@ -89,7 +90,7 @@ export async function accountsForCsv(tx: DbTransaction, actor: Actor): Promise<A
   }));
 }
 
-type PlannedCreate = {
+export type PlannedCreate = {
   name: string;
   type: UserAccountType;
   currency: string;
@@ -238,23 +239,24 @@ export function assertCsvAccountCount(plan: CsvAccountPlan, column: string) {
   );
 }
 
-class Rehearsed extends Error {}
+/** An account opened for a name in the file, beside that name normalized. */
+export type OpenedAccount = [key: string, account: { id: string; name: string; currency: string }];
 
 /**
- * Open the accounts a plan creates, and say where each row's money is.
+ * Open the accounts a plan creates.
  *
- * A dry run opens them too, inside a savepoint it then throws away: the plan's
+ * A rehearsal opens them too, inside a savepoint it then throws away: the plan's
  * limit and a name already taken are `createAccount`'s refusals, and a dry run
  * that did not meet them would call a file ready that the stage then refuses.
  */
-export async function settleCsvAccounts(
+export async function openCsvAccounts(
   tx: DbTransaction,
   actor: Actor,
   input: {
-    plan: CsvAccountPlan;
-    here: readonly AccountHere[];
-    defaultAccountId: string | undefined;
-    dryRun: boolean;
+    creates: readonly (readonly [string, PlannedCreate])[];
+    /** The accounts here the file's rows go to as well, locked first. */
+    alongside: readonly string[];
+    rehearsal: boolean;
     /** The earliest day a row naming this account states, by normalized name. */
     earliest: ReadonlyMap<string, string>;
     /** What the file says each account held before its rows, by normalized name. */
@@ -262,59 +264,54 @@ export async function settleCsvAccounts(
     /** What the history says opened an account. */
     openedBy: string;
   },
-) {
-  const { plan, here, defaultAccountId, dryRun, earliest, openings, openedBy } = input;
-  const byId = new Map(here.map((account) => [account.id, account]));
-  const settled = new Map<string, { id: string; name: string; currency: string }>();
-  for (const file of plan.accounts) {
-    if (file.accountId) {
-      settled.set(normalizeHumanName(file.inputName), byId.get(file.accountId)!);
-    }
-  }
-  const opened = new Map<string, string>();
-  const files = new Map(plan.accounts.map((file) => [normalizeHumanName(file.inputName), file]));
-
-  if (plan.creates.size) {
-    const open = async (within: DbTransaction) => {
-      for (const [key, create] of plan.creates) {
-        const held = openings?.get(key);
-        const [first] = [held?.date, earliest.get(key)].filter(Boolean).sort();
-        const openingDate = create.openingDate ?? first;
-        if (!openingDate) {
-          throw validationError(
-            `No row naming "${create.name}" has a date that could be read, so say which day it opens.`,
-            { field: "accountDecisions", key: create.name },
-          );
-        }
-        const made = await createAccount(
-          actor,
-          { ...create, openingDate, openingBalance: held?.amount ?? "0" },
-          { auditOperation: openedBy },
-          within,
+): Promise<OpenedAccount[]> {
+  const { creates, alongside, rehearsal, earliest, openings, openedBy } = input;
+  if (!creates.length) return [];
+  const opened: OpenedAccount[] = [];
+  const open = async (within: DbTransaction) => {
+    for (const [key, create] of creates) {
+      const held = openings?.get(key);
+      const [first] = [held?.date, earliest.get(key)].filter(Boolean).sort();
+      const openingDate = create.openingDate ?? first;
+      if (!openingDate) {
+        throw validationError(
+          `No row naming "${create.name}" has a date that could be read, so say which day it opens.`,
+          { field: "accountDecisions", key: create.name },
         );
-        settled.set(key, made);
-        opened.set(made.id, made.name);
-        if (!dryRun) files.get(key)!.accountId = made.id;
       }
-    };
-    // Account references before the namespace, which `helpers.ts` asks for.
-    await lockAccountReferences(tx, actor, [
-      ...[...settled.values()].map((account) => account.id),
-      ...(defaultAccountId ? [defaultAccountId] : []),
-    ]);
-    if (dryRun) {
-      await tx
-        .transaction(async (within) => {
-          await open(within);
-          throw new Rehearsed();
-        })
-        .catch((error: unknown) => {
-          if (!(error instanceof Rehearsed)) throw error;
-        });
-    } else await open(tx);
+      const { id, name, currency } = await createAccount(
+        actor,
+        { ...create, openingDate, openingBalance: held?.amount ?? "0" },
+        { auditOperation: openedBy },
+        within,
+      );
+      opened.push([key, { id, name, currency }]);
+    }
+  };
+  // Account references before the namespace, which `helpers.ts` asks for.
+  await lockAccountReferences(tx, actor, [...alongside]);
+  if (!rehearsal) {
+    await open(tx);
+    return opened;
   }
+  await undone(tx, open);
+  return opened;
+}
 
-  const accountOf = ({ name, currency }: NamedCsvAccount, transfer: boolean): CsvRowAccount => {
+/** Where each row's money is, once every name in the file has an account or an answer. */
+export function csvAccountOf(
+  files: readonly CsvFileAccount[],
+  here: readonly AccountHere[],
+  opened: readonly OpenedAccount[],
+  defaultAccountId: string | undefined,
+) {
+  const byId = new Map(here.map((account) => [account.id, account]));
+  const settled = new Map<string, { id: string; name: string; currency: string }>(opened);
+  for (const file of files) {
+    const account = file.accountId ? byId.get(file.accountId) : undefined;
+    if (account) settled.set(normalizeHumanName(file.inputName), account);
+  }
+  return ({ name, currency }: NamedCsvAccount, transfer: boolean): CsvRowAccount => {
     const issue = (message: string) => ({ issue: { field: "account", message } });
     if (!name && (transfer || !defaultAccountId)) {
       return issue(
@@ -334,7 +331,6 @@ export async function settleCsvAccounts(
     }
     return { id: account.id, currency: account.currency };
   };
-  return { accountOf, opened };
 }
 
 const cellsOf = (row: unknown) =>

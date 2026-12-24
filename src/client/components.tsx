@@ -1677,11 +1677,13 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
+export type AlertKind = "error" | "success" | "info";
+
 export function Alert({
   kind = "error",
   takeFocus = false,
   children,
-}: PropsWithChildren<{ kind?: "error" | "success" | "info"; takeFocus?: boolean }>) {
+}: PropsWithChildren<{ kind?: AlertKind; takeFocus?: boolean }>) {
   const Icon = kind === "success" ? CheckCircle2 : AlertCircle;
   const box = useRef<HTMLDivElement>(null);
   const text = textOf(children);

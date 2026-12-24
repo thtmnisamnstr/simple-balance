@@ -1105,8 +1105,8 @@ as income here rather than as money back on spending, or the other way round;
 `movePlan.move.drift` says how many and how much, by currency and by the
 direction they were entered in (`type`). Account balances are unaffected.
 
-The part carrying the file's balances — the last one — is held to them once it
-is written: every account the file carries whole must hold, as of
+The part carrying the file's balances — the last one — is held to them before
+it is written: every account the file carries whole must come out holding, as of
 `throughDate`, what the file says it held, its closing postings left out.
 `movePlan.move.checks` lists the balances, and two are not compared: an
 account archived where the file came from whose balance there is zero, and one
@@ -1123,8 +1123,8 @@ reconcile them: a move passes over a transaction already here rather than
 changing it, so it is not a way to keep two copies in step.
 
 Send the parts in order, the same decisions with every part and a fresh
-`idempotencyKey` for each. A part is all or nothing, and a transaction the
-ledger refuses refuses the part, naming the transaction by its type, amount,
+`idempotencyKey` for each. A part is checked before any of it is written, and a
+transaction the ledger refuses refuses the part, naming the transaction by its type, amount,
 day and payee, with its `origin`, `date`, `payee` and `amount` in `details`. A
 part sent again with its key replays; sent again under another key it finds
 everything already here and writes nothing. The result says what the part

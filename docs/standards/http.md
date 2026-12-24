@@ -63,7 +63,7 @@ they cannot fix.
 
 **Binding.** `AGENTS.md`: "Never accept a public `userId`. Derive it from the
 authenticated `Actor`, and scope every finance read/write by that ID."
-`docs/architecture.md:210-211`: "An id belonging to someone else comes back as
+`docs/architecture.md:213-214`: "An id belonging to someone else comes back as
 not found, not as forbidden."
 
 [`common.md`](common.md#errors) settles the rule. What HTTP adds is the
@@ -90,7 +90,7 @@ The count is the table's, and only the table is pinned:
 ways, and this sentence just reports them. The scope column is the scope the
 equivalent MCP tool needs today, and therefore the scope a bearer token will
 need once SB-030 lands; `ledger:read` is implied by both of the others
-(`src/server/mcp.ts:563-574`).
+(`src/server/mcp.ts:562-573`).
 
 The register at `tests/mcp-parity.test.ts:27-50` does two jobs rather than one,
 and reading it as one job is how the second gets lost. Most of its entries are
@@ -365,10 +365,10 @@ The move takes the add's body, field for field, and writes the file's
 transactions straight into the books of a ledger that holds nothing else, so it
 is `ledger:write` and declares `idempotencyKey` for the add's reasons and for
 its own: it writes postings. It has no `dryRun` either, and for a reason of its
-own beside the preview's. A part is atomic, so a move that would fail writes
-nothing, which is everything a rehearsal could say; and the one question only
-writing can answer — whether the balances come out — is asked of the last part,
-which no rehearsal could ask before the parts ahead of it are in
+own beside the preview's. A move checks everything before it writes, balances
+included, so one that would fail writes nothing, which is everything a rehearsal
+could say; and the balances are asked of the last part, which no rehearsal could
+ask before the parts ahead of it are in
 ([`ledger-file.md`](ledger-file.md#17-moving-a-ledger)).
 
 ### Reporting
@@ -626,7 +626,7 @@ left open honestly rather than closed by a test that would pass forever.
   real limit on `/mcp`: `stage_csv` refused a CSV past it with a bare 413 before
   any tool ran, however much `CSV_MAX_BYTES` allowed, and a sixteen-mebibyte
   part would have met the same. The transport is now given the route's own limit
-  (`maxRequestBodySize`, `src/server/mcp.ts:2610`), so the one number above is
+  (`maxRequestBodySize`, `src/server/mcp.ts:2605`), so the one number above is
   the one an agent meets.
 
   *Checked by:* `tests/http-security.test.ts:346-501` for the arithmetic,
@@ -1126,7 +1126,7 @@ derives by reading the `(code, status)` pair off every `AppError` and
 - **House, and settled the same way.** Field errors are `{field, message}` with
   `field` a dotted path. `zodIssues()` produces exactly that
   (`src/server/services/errors.ts:214-219`) and MCP uses it
-  (`src/server/mcp.ts:335`); the global HTTP handler shipped `error.issues`
+  (`src/server/mcp.ts:334`); the global HTTP handler shipped `error.issues`
   straight from Zod, putting the validator's own discriminators on the wire as
   public contract. Each issue now carries `field` beside what it already had
   (`src/server/api.ts:566-569`), because 0.1.5 shipped the raw issue and a client
@@ -1246,7 +1246,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   ordering a keyset cannot resume, such as one that sorts by a name reached from
   another table (`src/server/services/sorting.ts:4-11`).
 - **House.** When both `cursor` and `page` are sent, the cursor wins and `page`
-  is reported as 1 (`src/server/services/transactions.ts:1539-1541`).
+  is reported as 1 (`src/server/services/transactions.ts:1553-1555`).
 - **House, following AIP-158.** `nextCursor: null` is the end signal, and the
   only one. The Azure guidelines forbid exactly that spelling; AIP-158 permits
   it. Keep the null, because the field's presence is contractual: Zod output
@@ -1366,8 +1366,8 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   exists to be cheap.
   **The code disagrees with that bound today**, on both cursor lists.
   `listTransactions` runs its `count()` unconditionally, before it looks at
-  whether a cursor was sent (`src/server/services/transactions.ts:1532-1537`),
-  and `listStages` does the same (`src/server/services/staging.ts:862-867`),
+  whether a cursor was sent (`src/server/services/transactions.ts:1546-1551`),
+  and `listStages` does the same (`src/server/services/staging.ts:874-879`),
   so a cursor page pays for a full count it does not use. The fix is not simply
   to skip it: `totalCount` is a field every client of those two lists reads,
   and a cursor page that stopped carrying it, or carried a null, is a narrowing
@@ -1492,7 +1492,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
   grounds that the other exists.
 - **House, and the objection is open on HTTP today.** Over MCP every mutation is
   wrapped in an idempotency record by the transport itself
-  (`runIdempotentMcpMutation`, `src/server/mcp.ts:345-378`, used on twenty-nine
+  (`runIdempotentMcpMutation`, `src/server/mcp.ts:344-377`, used on twenty-nine
   tools at last count — nothing pins the number, so recount before leaning on
   it), so the Azure objection does not bite there. Over HTTP only the writes
   whose schema declares an `idempotencyKey` are protected, and **no ledger
@@ -1561,9 +1561,9 @@ so a second submit fails rather than duplicating."
   with a different request (`src/server/services/helpers.ts:154-186`). The
   request is canonicalized before hashing, with object keys sorted and `Date`
   instances stringified, so key order cannot change the fingerprint
-  (`src/server/services/helpers.ts:231-284`). Concurrent uses of one key are
+  (`src/server/services/helpers.ts:237-290`). Concurrent uses of one key are
   serialized by a transaction-scoped advisory lock
-  (`src/server/services/helpers.ts:294-303`), which is stronger than Stripe,
+  (`src/server/services/helpers.ts:300-309`), which is stronger than Stripe,
   which errors on a concurrent conflict rather than waiting.
 - **House, a deliberate divergence worth writing down.** Stripe replays
   failures, including 500s. Simple Balance writes the idempotency record inside
@@ -1676,10 +1676,10 @@ anything. It was found by mutating and by nothing else.
 
 ## The bulk selection contract
 
-**Binding.** `AGENTS.md`: "Transaction and staged mass edits are atomic and
-share one selection contract. Explicit rows carry expected versions;
-all-filtered selections carry a server-issued count and `id:version`
-fingerprint." And: "Bulk commits are explicit-ID, validate-first, and atomic."
+**Binding.** `AGENTS.md`: "Transaction and staged mass edits share one selection
+contract, checked whole before the first batch". And: "Explicit rows carry
+expected versions; all-filtered selections carry a server-issued count and
+`id:version` fingerprint." And: "Bulk commits are explicit-ID and validate-first".
 And: "Ten thousand rows is the cap, and it is the same number everywhere: a mass
 edit, a mass delete, a commit, a CSV import, and a ledger-file part."
 
@@ -1706,7 +1706,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   map rather than a list of pairs. That is the older spelling and it stays.
   Moving it changes the wire on the one route that puts money in the books, and
   the request shape is what the recorded idempotency payload is hashed from
-  (`src/server/services/staging.ts:1258-1263`), so a commit retried across the
+  (`src/server/services/staging.ts:1601-1606`), so a commit retried across the
   deploy would come back `CONFLICT` instead of replaying — a self-inflicted
   failure on the write that can least afford one, in exchange for no behavior a
   caller can observe. A missing map entry already refused rather than wrote.
@@ -1717,8 +1717,8 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   fault named: nothing went stale, the request arrived incomplete, and an agent
   told to read the row again and retry sends the same payload back. Both
   services now refuse it by name with the offending id in the details
-  (`src/server/services/staging.ts:1139-1157`), the way `mergeCategories`
-  (`src/server/services/categories.ts:948-954`) already did with the identical
+  (`src/server/services/staging.ts:1151-1169`), the way `mergeCategories`
+  (`src/server/services/categories.ts:979-985`) already did with the identical
   encoding, and a repeated id is refused as a duplicate rather than reported as
   a missing row. A superset map is still accepted: naming a version the caller
   did not select harms nothing, and refusing it would break a working request to
@@ -1748,7 +1748,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   must send back (`src/server/api.ts:2128-2135`, `:2192-2194`). The fingerprint
   is a SHA-256 over the sorted `id:version` pairs, computed by one function so
   the transaction and staged paths cannot drift into accepting different sets
-  (`src/server/services/helpers.ts:358-373`).
+  (`src/server/services/helpers.ts:364-379`).
 - **House.** If the set has moved, the write is refused with the current count
   and fingerprint in the details, and the caller previews again. It is never
   silently applied to whatever matches now. The message is in
@@ -1756,13 +1756,26 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
 - **House, and it declines a published MUST.** **This API never returns 207.**
   Zalando rule 152 says a batch request "*always* responds with HTTP status code
   207", explicitly including the case where every item fails. Bulk operations
-  here validate first and apply atomically in one PostgreSQL transaction, so
-  partial success cannot occur, a 207 would be a lie, and it would tell a client
-  to inspect per-row outcomes that do not exist. Google AIP-233 supports the
-  atomicity: "Synchronous batch create must be atomic." A partial commit into a
-  double-entry ledger leaves the operator holding a set of postings they did not
-  choose, described only by an error list. **If a bulk endpoint ever needs 207,
-  that is a change to the transaction boundary, not a change of status code.**
+  here check the whole request before they write any of it, so a request that can
+  be refused is refused whole, and a 2xx always means every row. Partial success
+  as an ordinary answer would leave somebody holding postings they did not
+  choose, described only by an error list.
+- **House, since bulk writes were divided into batches of 500.** One thing a
+  check beforehand cannot rule out is a failure or a changed row between
+  batches, and that is an error with a count, never a success with exceptions:
+  - A batch that failed keeps its own status and code. The message ends with how
+    far the action got, and `details` adds `written` and `unwritten`.
+  - Rows that changed since the check are left out, the rest are written, and the
+    answer is a 409 `CONFLICT` whose `details` also has `refused`, one
+    `{ id, code, message }` for each.
+  - **The same request under the same `idempotencyKey` finishes it.** Nothing is
+    written twice, and the answer is the one the first call would have given.
+    Rows in `refused` are tried again as they were sent, so one whose version has
+    moved needs a new request.
+  - **No `written` in `details` means nothing was written.** A client tells the
+    two apart by that field alone (`wroteInPart`, `src/client/api.ts`).
+  AIP-233's "Synchronous batch create must be atomic" is declined here past 500
+  rows, for the length of the transaction it asks for.
 - **House, and all seven bulk routes carry it.** `dryRun` is the substitute for
   per-row reporting. A caller that wants to know what will happen asks first,
   rather than being told afterwards which rows failed. Six of the seven had it;
@@ -1782,15 +1795,15 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   the body limit derived from that cap rather than guessed.
   **The two operations that outgrow this are the two exports.** CSV export
   buffers up to 100,000 transactions in memory
-  (`src/server/services/import-export.ts:1319`) against very carefully specified
+  (`src/server/services/import-export.ts:1451`) against very carefully specified
   request limits. The bound it needed is now stated and enforced:
   `CSV_EXPORT_MAX_ROWS` (`src/server/config-limits.ts:31`) refuses a larger
   export with the remedy named — narrow the date range and export one range at
-  a time (`src/server/services/transactions.ts:1490-1496`). The Simple Balance
+  a time (`src/server/services/transactions.ts:1504-1510`). The Simple Balance
   file is held to the same number, counted before anything large is read rather
   than discovered partway through the walk, and refused with both numbers and
   a remedy built from what was asked for, a date range first
-  (`src/server/services/ledger-file.ts:351-363`). What rows do not bound has a
+  (`src/server/services/ledger-file.ts:355-367`). What rows do not bound has a
   bound of its own: an entry's notes, a split's legs, a staged row's source
   data and the history's snapshots are not the same size on every row, so a
   file inside the row cap could still be large enough to take the heap with it.
@@ -1812,7 +1825,10 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
 
 *Checked by:* `tests/bulk-row-cap.test.ts`, `tests/http-security.test.ts:413-494`
 for the derived limits, and
-`tests/integration/bulk-transactions.integration.test.ts` for atomicity, which
+`tests/integration/bulk-batches.integration.test.ts` for every bulk write
+stopped part-way and finished by the same request, rows left out and named, and
+no transaction touching more than 500 rows; and
+`tests/integration/bulk-transactions.integration.test.ts` for a refusal, which
 covers the stale selection writing nothing
 (`tests/integration/bulk-transactions.integration.test.ts:170`), the cross-tenant
 explicit selection refused without partial updates (`:825`), and the exact filter
@@ -1824,14 +1840,12 @@ fingerprint (`:611`).
 answer in frames instead of one body, if the caller asks:
 `POST /api/v1/staged-transactions/commit`, `POST /api/v1/csv/stage`,
 `POST /api/v1/statement-file:stage`,
-`POST /api/v1/ledger-file:add` and `POST /api/v1/ledger-file:move`. Each does
-all its work in one transaction over up to ten thousand rows, which is a minute
-or more with nothing to show for it,
-and there is nowhere else the progress could come from: a row written inside an
-uncommitted transaction is invisible to every other connection, `NOTIFY` is
-queued until commit, and a count held in one process cannot be polled when a
-deployment runs several. The socket already open is the only channel that
-exists.
+`POST /api/v1/ledger-file:add` and `POST /api/v1/ledger-file:move`. Each may
+cover ten thousand rows, which is most of a minute with nothing to show for it,
+and the checking half of that writes nothing anybody else could read. A count
+held in one process cannot be polled when a deployment runs several, and a
+progress table would be a second record of what the batches already record. The
+socket already open is the only channel that needs neither.
 
 - **The opt-in is `Accept: text/event-stream`.** Absent, or anything else, and
   the response is exactly what it was: `application/json`, same status, same
@@ -1849,7 +1863,7 @@ exists.
   payload is identical; only the transcript differs, which is what `Accept` is
   for. A body field would have put the switch in the contract and published it
   on a tool whose transport answers in a single JSON object
-  (`enableJsonResponse: true`, `src/server/mcp.ts:2605`) and could never honor
+  (`enableJsonResponse: true`, `src/server/mcp.ts:2600`) and could never honor
   it — advertising a capability an agent cannot reach, which is the
   `categoryKind` defect pointing the other way.
 - **Three frame types, and exactly one terminal frame, last:** `progress` while
@@ -1864,9 +1878,9 @@ exists.
   That is a third rendering of one error object beside the two
   [Errors](#errors) allows, and it exists only because of the status line.
 - **An intermediate frame carries no committed fact.** It says which row a loop
-  is on. This is the 207 rule one level down: a shape implying per-row outcomes
-  is a lie when the write is atomic, and a client must not read a `progress`
-  frame as rows that are safe.
+  is on, inside a batch that may still roll back. This is the 207 rule one level
+  down: a client must not read a `progress` frame as rows that are safe. A
+  terminal `error` frame says how many are, in `details.written`.
 - **A streamed route keeps `Cache-Control: no-store`** and adds
   `X-Accel-Buffering: no`. The first is the rule below, kept without exception;
   the second is for a reverse proxy that buffers by default. **This repository
@@ -2335,7 +2349,8 @@ than rediscovering the disagreement.
 | 422 for a semantic failure | Zalando (`do-not-use`) | 400 means it was never a request; 422 means the ledger refused a well-formed one, and an agent handles those differently |
 | `totalCount` on the numbered path | Zalando 254, Azure | `AGENTS.md` makes numbered pages structural; bounded to the numbered path only |
 | camelCase field names | Zalando 118 | Azure, adidas and protobuf JSON agree, and one schema serves three surfaces |
-| Never 207 for bulk | Zalando 152 | Bulk writes are atomic, so partial success cannot occur and 207 would be a lie. AIP-233 agrees on atomicity |
+| Never 207 for bulk | Zalando 152 | A bulk write is checked whole first, so a 2xx means every row, and one that stops part-way is an error that counts what is in |
+| Batches of 500 past 500 rows | AIP-233 ("must be atomic") | One transaction over ten thousand rows holds a shared database for most of a minute; the same request again finishes the action |
 | Idempotency required rather than optional | AIP-155 (`should be optional`) | A ledger that records a payment twice is worse than one that refuses a retry |
 | Discrete filter parameters, not a filter string | AIP-160, Azure | The bulk fingerprint needs a canonical filter object, and Zod cannot validate a DSL |
 | `expectedVersion` in the body, no `If-Match` | Zalando's stated con | Half the transports have no headers. AIP-154 sanctions the pattern |
@@ -2353,7 +2368,7 @@ than rediscovering the disagreement.
 | Every path id is parsed at the boundary | `tests/path-id-validation.test.ts` |
 | A cursor round-trips and is refused under a different ordering | `tests/cursor.test.ts` |
 | The browser's idempotency key is a v4 UUID, long enough for the server's minimum | `tests/idempotency-key.test.ts` |
-| A commit replays rather than duplicating, and a bulk write is atomic | `tests/integration/ledger.integration.test.ts`, `tests/integration/bulk-transactions.integration.test.ts` |
+| A commit replays rather than duplicating, and a bulk write that stopped is finished without repeating a row | `tests/integration/ledger.integration.test.ts`, `tests/integration/bulk-batches.integration.test.ts` |
 | A leg write bumps the parent transaction's version | `tests/integration/splits-audit.integration.test.ts:218` |
 | A stranger's id is a 404 and never a 403, on every route that names a record | `tests/integration/tenant-isolation-routes.integration.test.ts`, `tests/integration/tenant-isolation.integration.test.ts` |
 | The Hono security headers and the nginx ones agree, on every surface and in every combination of the three settings | `tests/security-header-parity.test.ts` |

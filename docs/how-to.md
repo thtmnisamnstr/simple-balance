@@ -68,7 +68,8 @@ the plans and why this choice is made once.
 To bring a frozen account back later:
 
 1. Archive or delete an account you are using, from its row menu. That opens
-   up its place. A frozen account cannot be archived or deleted itself.
+   up its place. Archiving the frozen account itself is allowed too, and frees
+   nothing.
 2. In the same panel, now headed **Accounts you are using**, check the frozen
    account and press **Bring these back**.
 
@@ -148,8 +149,8 @@ category side to divide.
   statement, and that is the row to fix.
 - **Change many rows at once**: check the rows you want on Transactions (or use
   the select-all box), then use the bulk bar to recategorize, redate, rename
-  the payee, or delete. Up to 10,000 rows, all-or-nothing, after being told
-  exactly how many rows the change will touch.
+  the payee, or delete. Up to 10,000 rows, after being told exactly how many
+  the change will touch. If one of them can't take it, none are changed.
 - **Repeat something similar**: open the row's ⋯ menu and choose **Clone
   transaction**. The staging form opens prefilled with everything the original
   carried, ready to adjust; saving puts the copy on **Staged** for review
@@ -169,7 +170,8 @@ category side to divide.
    nothing counts toward balances yet.
 4. Press the **Review these N rows** link, look the batch over, fix anything
    the importer flagged (a row missing an account, an unreadable date), and
-   press **Commit selected**. Committing is all-or-nothing.
+   press **Commit selected**. If a row can't be committed, none are, and the
+   message says which.
 
 Staging and committing fifty rows or more at once both show a bar counting
 the rows as they go, so a batch of several thousand tells you where it is

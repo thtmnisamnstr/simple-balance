@@ -287,7 +287,7 @@ by the copy it started in. A staged row is the same.
 **A row committed from the queue keeps the row's identity.** A staged row with
 no origin of its own is exported under its own id, and committing it gives the
 entry a new one. So an entry committed from such a row is exported under the
-row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:773-796`),
+row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:777-800`),
 and a file written while the row still waited is skipped once the row is in
 the books, whether or not the entry was deleted since. The id is worked out
 from the queue at export rather than stored in `import_origin`, because an
@@ -362,7 +362,7 @@ history events by the instant they happened, from the start of `start` to the
 start of the day after `end` where the person lives — worked out by
 `startOfDayIn` rather than by asking the database what day an event fell on,
 which `calendarDayIn` answers and PostgreSQL answers differently for a bare
-offset (`historyConditions`, `src/server/services/ledger-file.ts:542-551`).
+offset (`historyConditions`, `src/server/services/ledger-file.ts:546-555`).
 With entries ranged, **every** whole account carries `carriedForward`, dated
 `start`, whatever its opening date: its `amount` is what the account's postings
 summed to the day before, future-dated ones included, since those entries are
@@ -397,7 +397,7 @@ moves that would work: narrow with a start and end date whatever a range
 narrows, export the staged rows, budgets or history separately when they are
 beside something else, and failing both, commit or discard some staged rows —
 or, for budget amounts alone, say that this export cannot carry that many
-(`src/server/services/ledger-file.ts:351-363`, `:584-616`). This export, and not
+(`src/server/services/ledger-file.ts:355-367`, `:588-620`). This export, and not
 no export, because the download carries ten times an agent's call. There is a
 second limit, on content: the bytes of what the row cap does not bound, because
 it is not the same size on every row — the entries' free text, every leg of a
@@ -429,7 +429,7 @@ and `bytes` and the same moves. The download has no such limit: the import page
 cuts it into parts.
 
 **One snapshot.** Every read happens in one `REPEATABLE READ, READ ONLY`
-transaction (`src/server/services/ledger-file.ts:266-317`), so the sections of a
+transaction (`src/server/services/ledger-file.ts:270-321`), so the sections of a
 file agree with each other. Several reads at the default isolation could name
 an account created between two of them.
 
@@ -614,7 +614,7 @@ problems the preview listed: the first one's sentence as the message and its
 numbers as fields beside it, and every one, with its own numbers, in
 `details.issues`. A record here is compared with the file's in the form a file
 writes it: the destination is read by the exporter's own snapshot and assembly
-(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1608-1693`), so "the
+(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1612-1697`), so "the
 same record" means "would export to the same record". That is what makes a
 record an earlier part created read as the same one when the next part arrives,
 and a file added twice write nothing the second time, without anything keeping a
@@ -811,11 +811,11 @@ history is the easy one to miss, because it is sent too — over both transports
 and inside every file that carries it — and the two merges and the mass delete
 snapshot the raw row rather than a view, so the views' omission never reached
 them. Every snapshot of an entry or a staged row goes through `auditedRow`
-(`src/server/services/helpers.ts:521-527`), which leaves the origin out.
+(`src/server/services/helpers.ts:527-533`), which leaves the origin out.
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,
-`src/server/services/ledger-file.ts:1431-1458`), so a commit landing between
+`src/server/services/ledger-file.ts:1435-1462`), so a commit landing between
 two lookups cannot slip an origin past both: an entry's own id, which is what a
 file re-imported into the ledger it left carries; an entry's `import_origin`,
 deleted entries included, because deleting an entry is a decision about it and
@@ -871,12 +871,12 @@ in a staged row or an entry") for the same over HTTP.
 
 ## 15. Parts, places and settings
 
-**House. A part at a time, each all or nothing.** A part is at most 10,000
-rows, the cap `AGENTS.md` fixes for every bulk write, and at most 10,000
-records apart from its rows, because every part carries all of them and its
-one transaction creates or matches each under every namespace lock; a part
+**House. A part at a time, each checked before any of it is written.** A part is
+at most 10,000 rows, the cap `AGENTS.md` fixes for every bulk write, and at most
+10,000 records apart from its rows, because every part carries all of them and
+creates or matches each; a part
 over either is refused with `limit` and `count` before the ledger is read
-(`readPart`, `src/server/services/ledger-file.ts:1373-1402`). The splitter
+(`readPart`, `src/server/services/ledger-file.ts:1377-1406`). The splitter
 never cuts a part over the row cap, and refuses up front a file whose records
 alone are over the other. So the part that meets the row refusal is one nobody
 cut: a file made by hand, or the browser's download — up to 100,000 rows —
@@ -887,10 +887,9 @@ across the parts in date order with budget amounts and then staged rows after
 them, history goes in no part, and only the last keeps the balances — and that
 every part goes with the same decisions, its own key and its number. Each part
 takes every lock up front, in the order
-`helpers.ts` sets, reads the facts under them, plans, and writes, so what it
-planned against cannot move before it writes; an account the plan would use
-that was not locked can only have appeared or been renamed in between, and is
-refused with *This ledger changed while the file was being read. Check the
+`helpers.ts` sets, reads the facts under them and plans; an account the plan
+would use that was not locked can only have appeared or been renamed in between,
+and is refused with *This ledger changed while the file was being read. Check the
 file again.*, the page's own button, and an agent is told to call
 `preview_ledger_file` again.
 
@@ -906,6 +905,13 @@ file again.*, the page's own button, and an agent is told to call
   decision about them is passed over in a part that does not hold them, and
   "leave all of them out" is honored in every part, including one that did not
   ask.
+- **Past 500 rows or records a part is written in batches**
+  ([`services.md`](code/services.md) 2.1). What it was planned on is kept under
+  its key, so a part that stopped is finished by sending it again and is not
+  planned afresh against its own first half. Records go in before the rows that
+  name them. Because a refusal must come before any of that, the plan also makes
+  the first five hundred records and takes them back (`rehearseRecords`), and a
+  move prepares every entry it will write (`rehearseMove`).
 - **Resuming is checking again.** The file as a whole is not atomic. A
   fresh preview after a part failed finds what earlier parts created as
   `exists` and their entries as already here, and offers the rest; a record an
@@ -955,7 +961,7 @@ the page's hint says where the settings came from instead.
 *Checked by:* `tests/ledger-file-import.test.ts` ("a free plan's places",
 "settings", "decisions", "a file in parts, every part planned with the whole
 file's decisions"); `tests/integration/ledger-file-add.integration.test.ts`
-("applies a file in parts, each all or nothing, and resumes after a part
+("applies a file in parts, each checked before it is written, and resumes after a part
 fails", "replays a part sent again with its key, and refuses the key with
 another request", "refuses a part with more records than one part may carry,
 before reading the ledger", "applies the file's settings over a choice made
@@ -1228,13 +1234,14 @@ matched neither. Account balances are unaffected, and income and spending each
 move by the group's amount. A move cannot reproduce the old side without a
 second rule beside `resolveEntrySide`.
 
-**House. Parts, keys and resuming.** A part is atomic and idempotent by its key
-and by its origins, as an add's is: sent again with its key it replays, and
+**House. Parts, keys and resuming.** A part is written in batches and idempotent
+by its key and by its origins, as an add's is: sent again with its key it replays, and
 under a new key it finds everything already here and writes nothing. A
 transaction the ledger refuses, which the plan could not foresee, refuses the
 whole part with the service's own reason said about it — *The transfer of 10.00
 dated 2026-02-03 with Sweep could not be written: Same-currency transfer amounts
-must match. Nothing in this part was written.* — with its origin, day, payee and
+must match. Nothing in this part was written.* — which it learns by preparing
+every entry before writing the first, with its origin, day, payee and
 amount in the details. The server writes the money and the day as the file has
 them; the page writes them again in its own figures, reading the reason back out
 with the exact inverse of the function that wrote the sentence
@@ -1248,9 +1255,11 @@ created by the part numbered last: one created earlier could propose its next
 occurrence before the next part lands, and a row nobody imported waiting in
 Staged is exactly what ends a ledger's taking the rest of a file. A spent
 reminder stays spent and a recurrence starts after the last occurrence it
-decided, as in an add. There is no `dryRun`: a part is atomic, so a move that
-would fail writes nothing, and the one question only writing answers is asked of
-the last part, which no rehearsal could ask before the parts ahead of it are in.
+decided, as in an add. There is no `dryRun`: a move that would fail writes
+nothing, and the balances are asked of the last part, which no rehearsal could
+ask before the parts ahead of it are in. They are worked out rather than read
+back: what each account holds here now, and every posting the part's entries
+prepare (`rehearseMove`).
 
 **House. A ledger too large for one call moves a date range at a time.** An
 agent's export carries 10,000 rows a call, so an agent moves a larger ledger as
@@ -1322,7 +1331,7 @@ ledger in one part, and the books are the ones it came from", "budgets report
 the same, and the period totals move only by the drift", "sends no spent
 reminder again, and proposes no occurrence twice", "exports as the file it was
 made from, apart from when it was made", "moves the same file in parts, each
-all or nothing, and resumes after one fails", "is refused once a transaction is
+checked before it is written, and resumes after one fails", "is refused once a transaction is
 typed here, and the rest can still be added", "is refused while an earlier
 add's rows wait, and committing them clears it", "rolls a part back whole when
 the ledger refuses one of its transactions", "answers another import landing
