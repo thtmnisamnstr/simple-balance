@@ -48,6 +48,7 @@ import {
 } from "../../shared/domain.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
 import { getDb, type Database, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import {
   categories,
   ledgerAccounts,
@@ -1879,6 +1880,9 @@ function assertExpectedFilterSnapshot(
   }
 }
 
+const bulkSelectionSize = (selection: BulkTransactionEditInput["selection"]) =>
+  selection.mode === "ids" ? selection.items.length : selection.expectedCount;
+
 function normalizedBulkSelection(selection: BulkTransactionEditInput["selection"]) {
   if (selection.mode === "ids") {
     return {
@@ -2012,6 +2016,7 @@ export async function bulkEditTransactions(
   };
 
   let editReplayed = false;
+  expectRows(bulkSelectionSize(parsed.selection));
   const edited = await withTransaction(transaction, async (tx) => {
     if (!parsed.dryRun) {
       await lockIdempotencyKey(tx, actor, "transaction.bulk_edit", parsed.idempotencyKey);
@@ -2339,6 +2344,7 @@ export async function bulkDeleteTransactions(
   };
 
   let deleteReplayed = false;
+  expectRows(bulkSelectionSize(parsed.selection));
   const removed = await withTransaction(transaction, async (tx) => {
     if (!parsed.dryRun) {
       await lockIdempotencyKey(tx, actor, "transaction.bulk_delete", parsed.idempotencyKey);

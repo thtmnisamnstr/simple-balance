@@ -127,12 +127,25 @@
   `on delete cascade`, because deleting an account is one delete of that row and
   nothing enumerates tables. Add the cascade with the table; without it the
   deletion fails rather than silently leaving data, which is the right failure
-  but still a bug. `billing_webhook_event` is the one table that carries no
+  but still a bug. The tables that grow with use are emptied first, in the same
+  transaction, so that nobody else waits for the size of the ledger; one left
+  off that list is slow and still deleted. `billing_webhook_event` is the one table that carries no
   `user_id` and cascades from nobody, and it is not an exception to this rule
   but a case outside it: it records which deliveries Stripe has already been
   answered for, which is the deployment's fact rather than any person's. Letting
   it cascade would drop that record with the account and let Stripe's next retry
   — it retries for up to 72 hours — be handled a second time as new.
+- One person's work never makes another person wait. A lock or a table the
+  whole deployment shares is held for the length of one row's work and never for
+  the length of somebody's ledger. One person's requests hold at most a third of
+  a replica's database connections, and writes of more than five hundred rows at
+  most half between everybody, one per person (`src/server/db/fair-share.ts`);
+  what is over waits its turn and none is refused. A service that writes as many
+  rows as it is asked to says how many with `expectRows` before it opens its
+  transaction.
+  `tests/integration/nobody-waits.integration.test.ts` stops one person's
+  request part-way and asks for something as somebody else; a new kind of large
+  write belongs in it.
 - The MCP surface has feature parity with the web app, and `tests/mcp-parity.test.ts`
   compares them route by route. A new `/api/v1` route needs a tool in the same
   change, or a named exception carrying its reason. It runs the other way too:

@@ -9,6 +9,7 @@ import {
   databaseTransactions,
   trackDatabasePool,
 } from "../metrics.js";
+import { shareFairly } from "./fair-share.js";
 import * as schema from "./schema.js";
 import { log } from "../log.js";
 
@@ -49,6 +50,8 @@ export function getPool() {
       client.on("error", () => undefined);
     });
     measureAcquire(pool);
+    // After it, so what is timed is a wait for the pool and never for a turn.
+    shareFairly(pool, configuredDatabasePoolSize());
     // Handed to the metrics registry rather than read from it, because a scrape
     // must never be the thing that opens a database connection: reading
     // `getPool()` from a collector would create one on a process that has not

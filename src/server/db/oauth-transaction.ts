@@ -50,6 +50,17 @@ function canceledByDeadlock(error: unknown): boolean {
 
 const ATTEMPTS = 3;
 
+/** Runs a transaction again when PostgreSQL ended it to break a deadlock. */
+export async function retryingDeadlocks<T>(transaction: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await transaction();
+    } catch (error) {
+      if (attempt === ATTEMPTS || !canceledByDeadlock(error)) throw error;
+    }
+  }
+}
+
 /**
  * How long a holder may say nothing, and how long anybody waits for one.
  *
@@ -107,15 +118,7 @@ export async function oauthTransaction<T>(
   };
   if (transaction) return alone(transaction);
   const before = last;
-  const turn = before.then(async () => {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await getDb().transaction(alone);
-      } catch (error) {
-        if (attempt === ATTEMPTS || !canceledByDeadlock(error)) throw error;
-      }
-    }
-  });
+  const turn = before.then(() => retryingDeadlocks(() => getDb().transaction(alone)));
   // The caller is told how it went; whoever is next only needs it to be over.
   // On a connection that hangs it never would be, so the next stops waiting
   // here after a while and asks for the lock, which is what keeps them apart.

@@ -64,11 +64,11 @@ which is a field the metrics library does not return.
 ### 1.3 A route label is the pattern, never the path
 
 **Binding.** `/api/v1/accounts/:id` is one series; `/api/v1/accounts/<uuid>` is
-one per account. `routeLabel` (`src/server/api.ts:414-420`) reads Hono's matched
+one per account. `routeLabel` (`src/server/api.ts:415-421`) reads Hono's matched
 pattern, and resolves the three different things that all arrive as `/*`: a
 request answered by middleware mounted above the routes — which is where a 413
 from the body limit lands — is labeled by its prefix from a fixed list
-(`:412`); the browser app's shell, and the files at the bundle's root beside
+(`:413`); the browser app's shell, and the files at the bundle's root beside
 it, are `spa_shell`; and a request nothing answered is one literal,
 `unmatched`, because a mistyped URL is exactly where unbounded labels come
 from.
@@ -78,7 +78,7 @@ deployment serving its own pages every page load came back from the catch-all as
 `/*`, so `unmatched` was mostly the browser app working and a rise in it meant
 nothing. The shell is recognized off the static handlers' own answer — a request
 under `/*` that came back without a refusal was answered by the browser app
-(`src/server/api.ts:2416`) — and after the prefixes, so a stale link to a hashed
+(`src/server/api.ts:2419`) — and after the prefixes, so a stale link to a hashed
 asset is still the `/assets/*` request it was. A page that does not exist is
 `spa_shell` too: the shell answers it, and only the browser app knows its pages.
 On such a deployment `unmatched` is now a method no route takes, or a refusal
@@ -88,7 +88,7 @@ nginx serves the pages there.
 Better Auth's routes are the same rule on a second counter. They are one
 catch-all to Hono, so `http_requests_total` calls every one of them
 `/api/auth/*`. `auth_requests_total` matches the path segment by segment
-against `AUTH_ROUTES` (`authRouteLabel`, `src/server/api.ts:437-447`), a
+against `AUTH_ROUTES` (`authRouteLabel`, `src/server/api.ts:438-448`), a
 parameter standing for exactly one segment, so a reset link's token is
 `:token` and a path nothing lists is the catch-all's own pattern — never the
 path as it was sent.
@@ -106,7 +106,7 @@ the catch-all, never as it was sent".
 
 **House.** Every counter increments whether or not `METRICS_ENABLED` is set.
 What the setting decides is whether `GET /metrics` is registered at all
-(`src/server/api.ts:482`) — registered rather than refusing, so a deployment
+(`src/server/api.ts:483`) — registered rather than refusing, so a deployment
 that never asked has no such route.
 
 The measurement behind that: a labeled increment costs about 130ns and does
@@ -126,17 +126,17 @@ and never on a path that did not do the work:
   the counter did not move.
 - An idempotent replay is not a second write. Five counters double-counted one
   until each mutation started signaling replay out of its transaction callback
-  (`src/server/services/transactions.ts:1203`, `:1214`, `:1240`), and the
+  (`src/server/services/transactions.ts:1204`, `:1215`, `:1241`), and the
   visible cost was a client retrying a four-thousand-row edit reporting eight
   thousand rows changed. The retry is a fact about the client, and it has its
   own counter.
 - A transaction is counted once it has settled. `db_transactions_total` moves
   when drizzle's promise does, after the `commit` or the `rollback` came back
-  (`src/server/db/client.ts:191-204`), and a `commit` PostgreSQL refused is a
+  (`src/server/db/client.ts:194-207`), and a `commit` PostgreSQL refused is a
   rollback, because PostgreSQL ended the transaction either way. A transaction
   that never began — no connection, or `begin` refused — is neither.
 - A sign-in is counted from the status that went out, in the HTTP middleware
-  (`src/server/api.ts:469-478`), and never in a Better Auth database hook. A
+  (`src/server/api.ts:470-479`), and never in a Better Auth database hook. A
   hook sees a sign-up that may still roll back, which is counting the attempt,
   and it runs on the one connection the sign-up transaction holds.
 
@@ -181,8 +181,8 @@ produce refusals, is where the label itself is checked.
 ### 1.7 Instrument the seam, not the call sites
 
 **House.** Every tool is timed and counted by wrapping `registerTool`
-once (`src/server/mcp.ts:666`), and every HTTP request by one middleware
-mounted above everything, including the guards (`src/server/api.ts:327`). Both
+once (`src/server/mcp.ts:667`), and every HTTP request by one middleware
+mounted above everything, including the guards (`src/server/api.ts:328`). Both
 are chosen so a tool or a route added tomorrow is instrumented by existing
 rather than by somebody remembering.
 
@@ -191,21 +191,23 @@ a request refused by a guard took time and happened, and leaving it out would
 report a system that is fast and idle at exactly the moment it is being hammered
 by something it is refusing. The in-flight gauge and the aborted count ride it.
 The gauge goes up where the timer starts and down first thing in `record()`
-(`src/server/api.ts:329`, `:342`), the one function that runs exactly once per
+(`src/server/api.ts:330`, `:343`), the one function that runs exactly once per
 request and, for a stream, after the last frame, so nothing later in it
 throwing can leave a request in flight for good. An aborted request is read off
-the request's own signal in the same place (`:350`), before the adapter writes
+the request's own signal in the same place (`:351`), before the adapter writes
 a byte of an ordinary answer, so what it counts is a caller who left while the
 handler was still working.
 
 **The database has two doors, and each is wrapped once.** Every transaction goes
 through `getDb()`, which wraps `transaction` on the drizzle instance
-(`measureTransactions`, `src/server/db/client.ts:184-207`, applied at `:63`),
+(`measureTransactions`, `src/server/db/client.ts:187-210`, applied at `:66`),
 and every wait for a connection goes through `connect` on the application pool,
 wrapped on the instance in both the promise form a transaction uses and the
-callback form `pool.query` uses (`measureAcquire`, `:242-266`, applied at
-`:51`). `withTransaction` was timed, and it was one way in among thirteen:
-twelve sites opened `getDb().transaction` directly — every MCP write, the
+callback form `pool.query` uses (`measureAcquire`, `:245-269`, applied at
+`:52`). A request waiting for its own person's turn (`database.md` 4.5) has not
+asked the pool yet, so it is in neither the histogram nor the gauge.
+`withTransaction` was timed, and it was one way in among thirteen: twelve sites
+opened `getDb().transaction` directly — every MCP write, the
 scheduler's proposals, the billing writes that hold the subscription lock — so
 the histogram timed an unknown fraction of the time connections were held.
 Routing the twelve through the helper was the obvious fix, and it holds until
@@ -221,24 +223,24 @@ connection, so a full pool read as slow transactions — the opposite diagnosis 
 and the wait is now `db_pool_acquire_duration_seconds` alone.
 
 **The same shape at the other edges.** `mcp_requests_total` is counted where an
-HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:2474`),
+HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:2477`),
 the one place a call the protocol refused and a call a tool answered both pass;
 the tool wrapper sees only the second. A Stripe call is counted, timed and
 classified in `measured` (`src/server/stripe.ts:87`). A failure nobody meant is
 counted at the one place each surface turns it into an `INTERNAL_ERROR`, and
 never for a refusal the caller can act on: `errorEnvelope` for a 500 and for a
 streamed `error` frame, told apart by the surface its caller names
-(`src/server/api.ts:514`, counted at `:569`), `runTool` for a tool
-(`src/server/mcp.ts:301`), and the catch Better Auth's background tasks land in
+(`src/server/api.ts:515`, counted at `:570`), `runTool` for a tool
+(`src/server/mcp.ts:302`), and the catch Better Auth's background tasks land in
 (`src/server/auth.ts:149`). How a stream ended is counted in the stream
 helper's `finally`, before it settles the request timer
 (`src/server/stream.ts:169`).
 
 Three more sit where the thing they count is decided, so nothing has to be
 told about them. A 429 is counted by the limiter that sent it: the setup
-code's where it refuses (`src/server/api.ts:700`), and Better Auth's in the
+code's where it refuses (`src/server/api.ts:701`), and Better Auth's in the
 auth middleware, recognized by the `X-Retry-After` header that only it and the
-token endpoint's limiter standing in for it set (`:477`), so neither has to know
+token endpoint's limiter standing in for it set (`:478`), so neither has to know
 the setup code's exists. The shared
 limiter falling back to a tally in this process is counted in the catch of
 `take`, beside the line it already wrote, and never in `clear`'s
@@ -248,7 +250,7 @@ answer, accepted or refused, and not at all when there is no relay, which
 (`src/server/mail.ts:154`, `:192`): a refusal is the half worth timing, since
 a relay that never answers takes the transport's whole bound to fail. A
 violation report is counted per violation, because one delivery can carry
-several (`src/server/api.ts:1529`), and only moves on a deployment rehearsing
+several (`src/server/api.ts:1532`), and only moves on a deployment rehearsing
 its policy, since only there is the route registered.
 
 **One process is outside the HTTP half of this, and the gap is smaller than it
@@ -330,12 +332,12 @@ declaration.
 ### 1.9 A route with more exits than status codes counts through one function
 
 **House, and mechanizable.** The Stripe webhook has one way out, and the
-docstring above it says why (`src/server/api.ts:1369-1384`). Counted
+docstring above it says why (`src/server/api.ts:1372-1387`). Counted
 2026-10-01: seven of its exits answer the same `200 {"received":true}` under
 six outcome names, so `http_requests_total` — method, route, status — cannot
 tell a delivery that granted an entitlement from one that was acknowledged and
 ignored, and five of the seven write nothing to the log either. `answered`
-(`:1385`) takes the branch's name, increments
+(`:1388`) takes the branch's name, increments
 `billing_webhook_deliveries_total` and writes the body, so counting each
 delivery exactly once is structural: there is no other way to return a 2xx.
 
@@ -355,7 +357,7 @@ unauthenticated caller supplies: a single exit is what makes the set
 enumerable, and the outcome is the branch's own name rather than the event
 type, which is Stripe's vocabulary and grows whenever Stripe ships an event.
 One exit sits outside the funnel and says so — the signature refusal
-(`src/server/api.ts:1400`), which is the only answer carrying a status of its
+(`src/server/api.ts:1403`), which is the only answer carrying a status of its
 own.
 
 The shape recurs for any route whose interesting outcomes are finer than its
@@ -398,7 +400,7 @@ list and a copy in each is three lists. The allow-list in §1.2 builds its
 reason from the export, so the reason and the list a caller maps onto cannot
 come apart; the mapping derives its own lookup from it, so a method added to
 the tuple is recognized by existing (`NAMED_RPC_METHODS`,
-`src/server/mcp.ts:2413`); and a test can hold its cases to the whole tuple.
+`src/server/mcp.ts:2416`); and a test can hold its cases to the whole tuple.
 The obvious alternative — copy the caller's value and strip the characters a
 label cannot carry — bounds the characters and not the count, which is the
 property 1.2 is about.
@@ -462,7 +464,7 @@ up. Every boundary is a series per label combination besides, so the set is
 otherwise as short as the question allows.
 
 - A pool wait ends at ten seconds, the pool's own `connectionTimeoutMillis`
-  (`src/server/db/client.ts:30`; buckets at `src/server/metrics.ts:536`).
+  (`src/server/db/client.ts:31`; buckets at `src/server/metrics.ts:536`).
 - A Stripe request ends at sixty. One attempt is ten seconds and
   `maxNetworkRetries: 2` makes three, with the SDK's backoff between them, so a
   request that timed out every time reads about 31.5 seconds; the old top of
@@ -817,10 +819,10 @@ The five sites that show what the rule costs, each with the thing it
 deliberately leaves out:
 
 - **A request** logs the method, the path and the status
-  (`src/server/api.ts:373`) and never the query string, because a filter carries
+  (`src/server/api.ts:374`) and never the query string, because a filter carries
   payees and search terms.
 - **An MCP tool call** logs the tool name and the outcome
-  (`src/server/mcp.ts:692`) and never the arguments, which are somebody's ledger
+  (`src/server/mcp.ts:693`) and never the arguments, which are somebody's ledger
   by definition.
 - **A message** logs `message.about` — "the password reset", "the reminder" —
   and never the recipient or the subject (`src/server/mail.ts:177`, `:182`), and
@@ -988,8 +990,8 @@ what the pool was built with, and a scrape that parsed the environment would be
 reporting a size the pool may not have.
 
 **It covers one pool of two, and the `total` it reports means one of them.**
-`src/server/db/client.ts` opens the application pool at `:27` and hands it over
-at `:49`; it opens a second, single-connection pool at `:92` for the two things
+`src/server/db/client.ts` opens the application pool at `:28` and hands it over
+at `:59`; it opens a second, single-connection pool at `:102` for the two things
 a transaction pooler cannot carry — the migration lock and the first-account
 claim. Nothing hands that one over, so a process holding the bootstrap lock
 reports one connection fewer than it holds. This is older than this release and
@@ -999,7 +1001,7 @@ reading as though it covered the process.
 
 The acquire histogram and the pool-error counter leave the same pool out, and
 that one is a decision rather than an inheritance
-(`src/server/db/client.ts:237-240`). It serves the first-account claim and
+(`src/server/db/client.ts:240-243`). It serves the first-account claim and
 nothing else, and a second claim in the same process is refused before it asks,
 so it never queues: what it would add to a histogram about queueing is a
 connection being opened, read as a wait.
@@ -1069,7 +1071,7 @@ the page rather than by anything failing.
   than as surprises.
 
 - **A stale count in the code §1.9 argues from, one of two.** The `answered`
-  function's docstring (`src/server/api.ts:1373`) says five exits answer
+  function's docstring (`src/server/api.ts:1376`) says five exits answer
   `200 {"received":true}` and four of them write nothing to the log. Counted
   2026-10-01 they are seven and five: the `setup_intent.succeeded` branch
   arrived after the sentence was written. The second copy, in the webhook

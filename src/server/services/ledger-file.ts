@@ -109,6 +109,7 @@ import type { ProgressEvent } from "../../shared/progress.js";
 import { addDays, startOfDayIn, todayIn } from "../../shared/recurrence-dates.js";
 import { APP_VERSION } from "../../shared/version.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import {
   auditEvents,
   budgetEntries,
@@ -2091,6 +2092,7 @@ export async function addLedgerFile(
 ): Promise<LedgerFileAddResult> {
   const parsed = ledgerFileAddInputSchema.parse(input);
   const file = readPart(parsed.ledgerFile);
+  expectRows(ledgerFileRowCount(file));
   const fileHash = createHash("sha256").update(parsed.ledgerFile).digest("hex");
   // The file by its hash rather than its text, which is up to sixteen
   // mebibytes and would be stored again in the key's record otherwise.
@@ -2400,6 +2402,7 @@ export async function moveLedgerFile(
 ): Promise<LedgerFileMoveResult> {
   const parsed = ledgerFileMoveInputSchema.parse(input);
   const file = readPart(parsed.ledgerFile);
+  expectRows(ledgerFileRowCount(file));
   const fileHash = createHash("sha256").update(parsed.ledgerFile).digest("hex");
   const idempotencyPayload = {
     fileHash,

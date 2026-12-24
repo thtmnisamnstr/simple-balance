@@ -81,6 +81,17 @@ server.** One dropped between two statements of a transaction, as a database
 restart does, raised an error nothing was listening for, and the process exited.
 The write that lost its connection now fails and the server carries on.
 
+**One person's work no longer holds everybody else up.** Large requests sent
+together took every database connection a server has, and everybody else waited
+for one to come back: 9.6 seconds behind one person's ten exports, and ten
+behind ten people importing at once, by which time some requests had failed. One
+person's requests now hold at most a third of the connections, and writes of
+more than five hundred rows at most half between everybody, so the longest of
+those waits is under a third of a second. What is over waits its turn and none
+is refused. On a `ha` cluster, deleting a large
+account also made everybody's sign-in wait until it was done; the ledger is now
+removed before anything other people need is touched.
+
 **Agents connecting to an `ha` cluster at the same moment no longer fail.** Two
 approvals written together could each hold what the other was waiting for, and
 the database canceled one with a 500. With twelve agents connecting at once to a

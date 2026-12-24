@@ -57,6 +57,7 @@ import {
 } from "./config-limits.js";
 import { apiRequestBodyLimit } from "./http-security.js";
 import { getDb, type DbTransaction } from "./db/client.js";
+import { expectRows } from "./db/fair-share.js";
 import {
   createAccount,
   deleteAccount,
@@ -1419,6 +1420,8 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // with the same key a CONFLICT, which is exactly the "show the count,
         // then do it" flow the description asks for.
         if (selection.dryRun) return runTool(() => deleteStages(actor, selection));
+        // Said here too: the connection below is taken before the service can.
+        expectRows(selection.stagedIds.length);
         return runTool(() =>
           runIdempotentMcpMutation(actor, "stage.delete", idempotencyKey, input, (tx) =>
             deleteStages(actor, selection, tx),

@@ -30,6 +30,7 @@ import {
   type PayeeResolution,
 } from "../../shared/csv.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import {
   categories,
   importBatches,
@@ -804,6 +805,7 @@ export async function stageCsv(
   };
 
   let replayed = false;
+  expectRows(parsedCsv.data.length);
   const outcome = await withTransaction(transaction, async (tx) => {
     if (!parsed.dryRun) {
       await lockIdempotencyKey(tx, actor, "csv.stage", parsed.idempotencyKey);

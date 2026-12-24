@@ -30,6 +30,7 @@ import {
 import { adsEnabled, getConfig, isEmailAllowed, isRegistrationClosed } from "./config.js";
 import { LOCAL_BOOTSTRAP_LOCK } from "./db/advisory-locks.js";
 import { getAuthBootstrapLockPool } from "./db/client.js";
+import { onBehalfOf } from "./db/fair-share.js";
 import {
   boundRequestBody,
   countableClientAddress,
@@ -1310,7 +1311,9 @@ async function mcpTransport(c: Context<{ Variables: Variables }>) {
   }
   let handled: Response | undefined;
   const limited = await authenticatedMcpBodyLimit(c, async () => {
-    handled = await handleMcpRequest(c.req.raw, identity.actor, identity.scopes);
+    handled = await onBehalfOf(identity.actor.userId, () =>
+      handleMcpRequest(c.req.raw, identity.actor, identity.scopes),
+    );
   });
   return limited ?? handled ?? new Response(null, { status: 500 });
 }
@@ -1731,7 +1734,7 @@ app.use("/api/v1/*", async (c, next) => {
   c.set("authUser", identity.user);
   c.set("sessionCreatedAt", new Date(identity.session.createdAt));
   c.set("actor", webActor(identity));
-  await next();
+  await onBehalfOf(identity.user.id, next);
 });
 app.use(
   "/api/v1/*",

@@ -57,7 +57,7 @@ Four mechanisms, and every rule names exactly one:
 | `test` | A named test fails. |
 | `human` | Nothing catches it. A rule marked `human` is a candidate for deletion, and the count below is a number that should be going down. |
 
-**There are 50 `human` rules across the eight guides** — 45 in the seven that
+**There are 51 `human` rules across the eight guides** — 46 in the seven that
 enforce something, and five in `comments.md`, which argues rather than enforces
 and says so. **It went down in 0.2.0, for the first time, and by being worked on
 rather than by being unstated** — which is the whole point of keeping it.
@@ -218,7 +218,7 @@ One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
 sanitize user input (`src/shared/domain.ts:350-351`), one is the CSV-injection
 defense (`src/shared/csv.ts:570`), and one scrubs a CSP report before it reaches
-the log (`src/server/api.ts:1475`), where the body is attacker-controlled and a
+the log (`src/server/api.ts:1478`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
 one of these was written on purpose, and the code that strips control characters

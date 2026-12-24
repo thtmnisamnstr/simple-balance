@@ -34,6 +34,7 @@ import {
   transactionDraftSchema,
 } from "../../shared/domain.js";
 import { getDb, type Database, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import { stagedTransactions, type StagedTransactionRow } from "../db/schema.js";
 import {
   conflict,
@@ -1163,6 +1164,7 @@ function requireExpectedVersionForEach(parsed: {
 export async function deleteStages(actor: Actor, input: unknown, transaction?: DbTransaction) {
   const parsed = bulkDeleteStageSchema.parse(input);
   requireExpectedVersionForEach(parsed);
+  expectRows(parsed.stagedIds.length);
   return withTransaction(transaction, async (tx) => {
     const rows = await tx
       .select()
@@ -1260,6 +1262,7 @@ export async function commitStages(
     dryRun: parsed.dryRun,
   };
   let replayed = false;
+  expectRows(parsed.stagedIds.length);
   const outcome = await withTransaction(transaction, async (tx) => {
     if (!parsed.dryRun) {
       await lockIdempotencyKey(tx, actor, "stage.commit", parsed.idempotencyKey);
@@ -1615,6 +1618,7 @@ export async function bulkEditStages(
         }
       : { ...selection, excludedIds: [...selection.excludedIds].sort() };
 
+  expectRows(selection.mode === "ids" ? selection.items.length : selection.expectedCount);
   return withTransaction(transaction, async (tx) => {
     if (!parsed.dryRun) {
       await lockIdempotencyKey(tx, actor, "stage.bulkEdit", parsed.idempotencyKey);

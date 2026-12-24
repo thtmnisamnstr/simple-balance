@@ -98,7 +98,7 @@ of that row and nothing enumerates tables."
 
 The reason runs the opposite way from how this section used to state it, and the
 inversion was expensive: account deletion does **not** enumerate the tables it
-clears. `src/server/services/account-deletion.ts:25` is one delete of the
+clears. `src/server/services/account-deletion.ts:28` is one delete of the
 person's row, and its own docstring says why — "A hand-written list of tables to
 empty is a list somebody will forget to add to, and the thing it would forget is
 somebody's data left behind after they asked for it to be gone." Under the old
@@ -398,7 +398,7 @@ Five sites were found this way and all five name both columns:
 `src/server/services/accounts.ts:542` and `:647`,
 `src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:153`.
+`src/server/services/import-export.ts:154`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the
@@ -479,9 +479,9 @@ else is §5's.
 
 ### 4.4 Every write to an OAuth table goes through one transaction and one lock
 
-**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:92`) is the
+**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:103`) is the
 only way to write a table an agent's sign-in lives in, old or new, and deleting a
-person goes through it because the cascade reaches those tables.
+person ends in it because the cascade reaches those tables (4.5 has the rest).
 
 It does two things. **It makes an exchange atomic.** Better Auth rotates a
 refresh token in several statements, each committed as it goes, so a failure
@@ -511,8 +511,8 @@ up. Hence:
   answers to. Better Auth's own limiter would run inside it.
 - **The holder is on a clock.** The server ends a transaction that has been
   quiet for fifteen seconds and a wait that has lasted thirty, and the queue in
-  the process gives up on a turn that hangs. The waiting is what is bounded and
-  never the work, because deleting a large account is one long statement.
+  the process gives up on a turn that hangs. What is bounded is the waiting;
+  the work is kept short by 4.5.
 
 Two more follow for whoever writes the next table here:
 
@@ -528,6 +528,47 @@ that is interrupted") for the atomic half and for a deadlock being tried again,
 long, and `tests/service-transactions.test.ts` for the caller's transaction being
 joined. That every writer takes the lock is §5's.
 
+### 4.5 One person's work is not something another person waits for
+
+**Binding.** `AGENTS.md`. What makes one person wait for another is either
+something the whole deployment shares, held for too long, or the connections
+themselves. Measured on a ledger of 112,000 entries with a second person reading,
+writing, refreshing an agent and signing in throughout (2026-12-23):
+
+- **What everybody shares is taken last.** Deleting an account removes the rows
+  that grow with use first (`GROWS_WITH_USE`,
+  `src/server/services/account-deletion.ts`), and only then takes the OAuth lock
+  and deletes the person, all in one transaction. The other way round somebody
+  else's agent waited 5.7 seconds, and now waits 0.1. On a cluster that end is
+  also where the reference tables are locked, `auth_session` among them, so
+  signing in waited too: a second behind 51,000 entries, and now nothing that
+  shows. The order costs one thing, which is that an entry of theirs being
+  written at that moment can deadlock with it, so it is tried again.
+- **The connections are shared out.** `shareFairly`
+  (`src/server/db/fair-share.ts`), on the pool's one door, for every request
+  `onBehalfOf` has put a name to: all of `/api/v1` and the MCP endpoint. One
+  person's requests hold a third of the pool. Ten exports at once had everybody
+  else waiting 9.6 seconds for a connection, and now 0.3.
+- **Large writes hold half of it between everybody, one per person.** A third
+  each is no help when ten people import at the same moment: somebody only
+  reading waited ten seconds and two of their requests failed, and now none do
+  and the longest wait is 0.2, with the ten imports finished as soon as before.
+  A service says how many rows it is about to write with `expectRows`, before it
+  opens its transaction, and one of five hundred or fewer never waits behind
+  this. An MCP tool that opens the transaction itself says so first.
+
+Whatever is over waits, with no time limit, and is not refused, because a client
+that sends ten at once has always been answered. A pool of one or two cannot be
+shared and is not.
+
+One large action by itself was never the trouble: importing, committing, editing
+or deleting ten thousand rows keeps everybody else under half a second.
+
+*Checked by:* `tests/integration/nobody-waits.integration.test.ts`, which stops
+one person's request on a row of theirs, table by table, and asks for things as
+somebody else; and `tests/fair-share.test.ts` for the counting. What is spent on
+the one thread that answers everybody is §5's.
+
 ## 5. What is not enforced
 
 | Rule | Why it is only a sentence |
@@ -538,6 +579,7 @@ joined. That every writer takes the lock is §5's.
 | 3.1 One grid query | Nothing stops a second one being written. |
 | 4.2 Migrations under a lock | Only a second process starting against the same database at the same moment can tell the lock is there, and nothing starts one. The suite runs `runMigrations()` and would run it unlocked just as happily. |
 | 4.3 Locks per person or per record | The duplicate lock is counted. A lock keyed by row written anywhere else fails only near the 10,000-row cap on a server allowing few connections, and the suite runs against none. |
+| 4.5 Work on the one thread | The test stops a request in the database, so it cannot see one that keeps the process busy. Reading a CSV is the longest: 0.1 seconds for 10 MB of ordinary rows, and close to one for 10 MB of rows a few characters long, whether or not the file is then refused. |
 | 4.4 One transaction for the OAuth tables | The single-node suite passes without the lock, because the deadlock it prevents is Citus's. A writer that goes around it would show only on a cluster, under load. |
 
 4.1 used to be a row here, and its stated reason was wrong rather than merely
