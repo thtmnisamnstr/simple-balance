@@ -4581,7 +4581,8 @@ export const preferencesSchema = z.object({
 });
 
 /**
- * What an import batch was read from: a CSV, or a Simple Balance file.
+ * What an import batch was read from: a CSV, a Simple Balance file, or a bank's
+ * own statement file (`src/shared/statement-file.ts`).
  *
  * A batch records the file it came from, and three of its columns — the
  * delimiter, the column mapping and the hash — say what a CSV was. A batch of
@@ -4593,5 +4594,5 @@ export const preferencesSchema = z.object({
  * Down here, like the two blocks above, so that adding it moved none of the
  * lines the guides cite in this file.
  */
-export const importBatchKinds = ["csv", "ledger_file"] as const;
+export const importBatchKinds = ["csv", "ledger_file", "statement"] as const;
 export type ImportBatchKind = (typeof importBatchKinds)[number];

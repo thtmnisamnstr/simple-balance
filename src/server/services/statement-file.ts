@@ -1,0 +1,530 @@
+import { createHash } from "node:crypto";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  MAX_CSV_ACCOUNT_NAMES,
+  type CsvFileAccount,
+  type CsvRowAccount,
+  type CsvSampleRow,
+} from "../../shared/csv.js";
+import { transactionDraftSchema, type Actor } from "../../shared/domain.js";
+import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
+import type { ProgressEvent } from "../../shared/progress.js";
+import {
+  detectStatementFormat,
+  statementExportSelectionSchema,
+  statementFileName,
+  statementFormatInfo,
+  statementPreviewInputSchema,
+  statementStageInputSchema,
+  unreadableFileAdvice,
+  type StatementFormat,
+  type StatementPreview,
+  type StatementRow,
+} from "../../shared/statement-file.js";
+import { configuredCsvMaxBytes, configuredCsvMaxRows } from "../config-limits.js";
+import { withTransaction, type DbTransaction } from "../db/client.js";
+import { importBatches, stagedTransactions, transactions } from "../db/schema.js";
+import { parseStatementFile } from "../statement-parse.js";
+import {
+  accountsNamed,
+  interpretStatement,
+  isTransferRow,
+  lineKeys,
+  lineKeysOf,
+  type InterpretedRow,
+  type RowSource,
+  type SplitPart,
+} from "../statement-rows.js";
+import type { ReadStatement } from "../statement-worker.js";
+import { cannotHold, statementsOf, writeCamt, writeOfx, writeQif } from "../statement-write.js";
+import { accountsForCsv, planCsvAccounts, type CsvAccountPlan } from "./csv-accounts.js";
+import { validationError } from "./errors.js";
+import { stageImport } from "./import-export.js";
+import { readLedgerFile, type LedgerFileExportLimits } from "./ledger-file.js";
+
+export function assertStatementWithinSizeLimit(file: string) {
+  const limit = configuredCsvMaxBytes();
+  if (Buffer.byteLength(file, "utf8") > limit) {
+    throw validationError(
+      `This file is over the ${limit.toLocaleString("en-US")}-byte limit. Download a shorter range of dates from your bank and import one range at a time.`,
+      { field: "file", limit },
+    );
+  }
+}
+
+/** A file this product cannot read, said by the name of what it is. */
+function formatOf(file: string): StatementFormat {
+  const format = detectStatementFormat(file);
+  if (!format) {
+    throw validationError(
+      unreadableFileAdvice(file) ?? "This is not a QIF, OFX, QFX or camt.053 file.",
+      { field: "file" },
+    );
+  }
+  if (format === "camt053" && /BkToCstmrDbtCdtNtfctn|camt\.054\./.test(file.slice(0, 4096))) {
+    throw validationError(
+      "This is a camt.054 notification, which repeats lines your statement has. Download the statement itself, camt.053, and import that.",
+      { field: "file" },
+    );
+  }
+  return format;
+}
+
+async function readFile(file: string): Promise<{ format: StatementFormat; read: ReadStatement }> {
+  assertStatementWithinSizeLimit(file);
+  const format = formatOf(file);
+  const limit = configuredCsvMaxRows();
+  const read = await parseStatementFile(file, format, limit);
+  if (read.lineCount && !read.lines.length) {
+    throw validationError(
+      `This file has more than ${limit.toLocaleString("en-US")} transactions, the most one import takes. Download a shorter range of dates and import one range at a time.`,
+      { field: "file", limit },
+    );
+  }
+  if (!read.lineCount) {
+    const { label } = statementFormatInfo[format];
+    const kinds = new Set(read.leftOut.map((left) => left.kind));
+    throw validationError(
+      kinds.has("investment")
+        ? `This ${label} file is an investment statement: trades and holdings, which this ledger does not keep. Import the statement of a bank or card account.`
+        : kinds.has("pending")
+          ? `Every transaction in this ${label} file is still pending at the bank. Import it once they have been booked.`
+          : `This ${label} file holds no transactions.`,
+      { field: "file" },
+    );
+  }
+  return { format, read };
+}
+
+function assertAccountCount(plan: CsvAccountPlan) {
+  if (plan.accounts.length <= MAX_CSV_ACCOUNT_NAMES) return;
+  throw validationError(
+    `This file names ${plan.accounts.length.toLocaleString("en-US")} accounts, and one import takes at most ${MAX_CSV_ACCOUNT_NAMES}.`,
+    { field: "file", limit: MAX_CSV_ACCOUNT_NAMES, count: plan.accounts.length },
+  );
+}
+
+/** How many statement imports back an account's own answer is looked for. */
+const REMEMBERED_IMPORTS = 50;
+
+type StatementMapping = { format: StatementFormat; accounts: { name: string; id: string }[] };
+
+/**
+ * Where each account a file names had its rows put last time.
+ *
+ * A bank's file calls an account by its number, which nobody names one here, so
+ * without this the same question would be asked every month.
+ */
+async function rememberedAccounts(tx: DbTransaction, actor: Actor) {
+  const batches = await tx
+    .select({ mapping: importBatches.mapping })
+    .from(importBatches)
+    .where(and(eq(importBatches.userId, actor.userId), eq(importBatches.kind, "statement")))
+    .orderBy(desc(importBatches.createdAt), desc(importBatches.id))
+    .limit(REMEMBERED_IMPORTS);
+  const known = new Map<string, string>();
+  for (const { mapping } of batches.reverse()) {
+    for (const { name, id } of (mapping as StatementMapping).accounts) known.set(name, id);
+  }
+  return known;
+}
+
+/** What the file is and what each account it names would land in. Writes nothing. */
+export async function previewStatementFile(
+  actor: Actor,
+  input: unknown,
+): Promise<StatementPreview> {
+  const { file } = statementPreviewInputSchema.parse(input);
+  const { format, read } = await readFile(file);
+  const { rows, openings, ...questions } = interpretStatement(read, format);
+  const named = rows.map(({ row }) => accountsNamed(row));
+  const plan = await withTransaction(undefined, async (tx) =>
+    planCsvAccounts(
+      named,
+      await accountsForCsv(tx, actor),
+      [],
+      await rememberedAccounts(tx, actor),
+    ),
+  );
+  assertAccountCount(plan);
+  return {
+    format,
+    rowCount: rows.length,
+    rows: rows.slice(0, 25).map(({ row }) => row),
+    accounts: plan.accounts.map((account) => ({
+      ...account,
+      openingBalance: openings.get(normalizeHumanName(account.inputName)) ?? null,
+    })),
+    rowsWithoutAccount: named.filter((names) => names.some(({ name }) => !name)).length,
+    leftOut: read.leftOut,
+    ...questions,
+  };
+}
+
+/**
+ * The lines an earlier import already brought, what is left of each, and the
+ * references the bank had already used for some other line.
+ *
+ * Two statements that overlap both hold the days they share. A line is here
+ * when a row still waiting, or one whose entry still stands, was read from the
+ * same line; two lines alike are two lines, so each is matched once. A transfer
+ * whose one half is here leaves the other.
+ */
+async function linesHere(
+  tx: DbTransaction,
+  actor: Actor,
+  rows: readonly InterpretedRow[],
+  source: RowSource,
+) {
+  const left = new Map<number, StatementRow | null>();
+  const present = (values: (string | undefined)[]) => [
+    ...new Set(values.filter((value) => value !== undefined)),
+  ];
+  const references = present(rows.flatMap(({ row }) => [row.bank_reference, row.other_reference]));
+  const dates = present(rows.map(({ row }) => row.date));
+  const raw = stagedTransactions.rawData;
+  const stored = await tx
+    .select({ raw, mapping: importBatches.mapping })
+    .from(stagedTransactions)
+    .innerJoin(
+      importBatches,
+      and(
+        eq(importBatches.userId, stagedTransactions.userId),
+        eq(importBatches.id, stagedTransactions.importBatchId),
+      ),
+    )
+    .leftJoin(
+      transactions,
+      and(
+        eq(transactions.userId, stagedTransactions.userId),
+        eq(transactions.id, stagedTransactions.committedTransactionId),
+      ),
+    )
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(importBatches.kind, "statement"),
+        inArray(stagedTransactions.status, ["staged", "committed"]),
+        isNull(stagedTransactions.deletedAt),
+        isNotNull(stagedTransactions.importBatchId),
+        or(isNull(stagedTransactions.committedTransactionId), isNull(transactions.deletedAt)),
+        or(
+          sql`${raw} ->> 'bank_reference' = any(${sql.param(references)}::text[])`,
+          sql`${raw} ->> 'other_reference' = any(${sql.param(references)}::text[])`,
+          sql`${raw} ->> 'date' = any(${sql.param(dates)}::text[])`,
+        ),
+      ),
+    );
+  const here = new Map<string, number>();
+  const usedOn = new Map<string, Set<string>>();
+  for (const { raw, mapping } of stored) {
+    const row = raw as StatementRow;
+    const { format } = mapping as StatementMapping;
+    for (const key of lineKeys(row, { format, own: source.own })) {
+      here.set(key, (here.get(key) ?? 0) + 1);
+    }
+    for (const [reference, use] of referencesOf(row)) {
+      usedOn.set(reference, (usedOn.get(reference) ?? new Set()).add(use));
+    }
+  }
+  const take = (key: string) => {
+    const count = here.get(key) ?? 0;
+    if (count) here.set(key, count - 1);
+    return count > 0;
+  };
+  const takeLine = (row: StatementRow) => lineKeysOf(row, source).some(take);
+  rows.forEach(({ row, halves }, index) => {
+    if (!halves || source.format === "qif") {
+      const keys = isTransferRow(row) ? lineKeys(row, source).filter(take).length : takeLine(row);
+      if (keys) left.set(index, null);
+      return;
+    }
+    const missing = halves.filter((half) => !takeLine(half.row));
+    if (missing.length < 2) left.set(index, missing[0]?.row ?? null);
+  });
+  const reused = new Set(
+    source.own
+      ? []
+      : rows.flatMap(({ row }) =>
+          referencesOf(row).flatMap(([reference, use]) =>
+            [...(usedOn.get(reference) ?? [])].some((earlier) => earlier !== use)
+              ? [reference]
+              : [],
+          ),
+        ),
+  );
+  return { left, reused };
+}
+
+/** Each reference a row carries, with the account and the day it was used for. */
+const referencesOf = (row: StatementRow) =>
+  (
+    [
+      [row.bank_reference, row.account],
+      [row.other_reference, row.other_account],
+    ] as const
+  ).flatMap(([reference, account]) =>
+    reference
+      ? [[reference, JSON.stringify([normalizeHumanName(account ?? ""), row.date])] as const]
+      : [],
+  );
+
+/** A bare count, which some banks start again from one in every file. */
+const countsLines = /^\d{1,5}$/;
+
+/**
+ * The references that name one line of a file each. One the bank gives several
+ * lines names none of them, and as an external id would call each a duplicate
+ * of the last.
+ */
+function referencesOnce(rows: readonly InterpretedRow[]) {
+  const seen = new Map<string, number>();
+  for (const { row } of rows) {
+    const own = new Set([row.bank_reference, row.other_reference]);
+    for (const reference of own) {
+      if (reference) seen.set(reference, (seen.get(reference) ?? 0) + 1);
+    }
+  }
+  return new Set(
+    [...seen].flatMap(([reference, count]) =>
+      count === 1 && !countsLines.test(reference) && reference.length <= 200 ? [reference] : [],
+    ),
+  );
+}
+
+function statementDraft(
+  { row, problems }: InterpretedRow,
+  accounts: readonly CsvRowAccount[],
+  identifying: ReadonlySet<string>,
+): CsvSampleRow {
+  const issues = [
+    ...problems,
+    ...accounts.flatMap((account) => ("issue" in account ? [account.issue] : [])),
+  ];
+  const [own, other] = accounts.map((account) => ("id" in account ? account : undefined));
+  const unsigned = row.amount?.replace(/^-/, "");
+  const reference = [row.bank_reference, row.other_reference].find(
+    (each) => each && identifying.has(each),
+  );
+  const common = {
+    date: row.date,
+    payee: row.payee ?? "",
+    description: row.description ?? null,
+    notes: row.notes?.slice(0, 4000) ?? null,
+    externalId: reference ?? null,
+  };
+  let candidate: Record<string, unknown>;
+  if (isTransferRow(row)) {
+    const oneCurrency = own?.currency !== undefined && own.currency === other?.currency;
+    candidate = {
+      type: "transfer",
+      fromAccountId: own?.id,
+      toAccountId: other?.id,
+      sourceAmount: unsigned ?? (oneCurrency ? row.other_amount : undefined),
+      destinationAmount: row.other_amount ?? (oneCurrency ? unsigned : undefined),
+      ...common,
+    };
+    if (own && other && own.id === other.id) {
+      issues.push({ field: "account", message: "Transfer accounts must be different" });
+    } else if (own && other && !oneCurrency && !(row.amount && row.other_amount)) {
+      issues.push({
+        field: "amount",
+        message: `This moved between ${own.currency} and ${other.currency}, and the file says only what ${row.amount ? "left" : "arrived"}. Enter the other amount.`,
+      });
+    }
+  } else {
+    const out = row.amount?.startsWith("-");
+    candidate = {
+      ...(out
+        ? { type: "withdrawal", fromAccountId: own?.id }
+        : { type: "deposit", toAccountId: own?.id }),
+      amount: unsigned,
+      ...common,
+    };
+    if (row.split) {
+      candidate.legs = (JSON.parse(row.split) as SplitPart[]).map((part) => ({
+        amount: part.amount.replace(/^-/, ""),
+        ...(part.category ? { categoryName: cleanHumanName(part.category) } : {}),
+        ...(part.note ? { note: part.note.slice(0, 240) } : {}),
+      }));
+    }
+  }
+  const parsed = transactionDraftSchema.safeParse(candidate);
+  if (parsed.success && !issues.length) return { draft: parsed.data, issues };
+  const said = new Set(issues.map((issue) => issue.field));
+  for (const issue of parsed.error?.issues ?? []) {
+    const field = issue.path.join(".");
+    const about = field.endsWith("AccountId")
+      ? "account"
+      : field.endsWith("Amount")
+        ? "amount"
+        : field;
+    if (!said.has(about)) issues.push({ field, message: issue.message });
+  }
+  return { draft: null, partial: candidate, issues };
+}
+
+/**
+ * Put a statement's lines in the review queue, or say what doing that would
+ * come to. Everything after the read is a CSV import's own (`stageImport`).
+ */
+export async function stageStatementFile(
+  actor: Actor,
+  input: unknown,
+  options: {
+    mayMutateCategories?: boolean;
+    mayCreateAccounts?: boolean;
+    onProgress?: (event: ProgressEvent) => void;
+  } = {},
+) {
+  const { file, ...asked } = statementStageInputSchema.parse(input);
+  const { accountDecisions = [], dateFormat, decimalSeparator } = asked;
+  if (
+    options.mayCreateAccounts === false &&
+    accountDecisions.some((decision) => decision.action === "create")
+  ) {
+    throw validationError(
+      "Opening an account needs ledger:write. Match the name to an account here, or leave its rows for review.",
+      { field: "accountDecisions" },
+    );
+  }
+  const { format, read } = await readFile(file);
+  const label = statementFormatInfo[format].label;
+  for (const [field, choice] of Object.entries({ dateFormat, decimalSeparator })) {
+    if (choice !== undefined && format !== "qif") {
+      throw validationError(
+        `${label} files write their dates and amounts one way. Leave ${field} out.`,
+        { field },
+      );
+    }
+  }
+  const statement = interpretStatement(read, format, { dateFormat, decimalSeparator });
+  if (!dateFormat && statement.dateFormats.length > 1) {
+    throw validationError(
+      `The dates in this file can be read more than one way, such as "${statement.dateExample}". Say which with dateFormat.`,
+      { field: "dateFormat", dateFormats: statement.dateFormats },
+    );
+  }
+  if (!decimalSeparator && statement.decimalSeparators.length > 1) {
+    throw validationError(
+      `The amounts in this file can be read more than one way, such as "${statement.amountExample}". Say which mark is the decimal with decimalSeparator.`,
+      { field: "decimalSeparator", decimalSeparators: statement.decimalSeparators },
+    );
+  }
+  const fileHash = createHash("sha256").update(file).digest("hex");
+  const identifying = referencesOnce(statement.rows);
+  const problemsOf = new Map(statement.rows.map((row) => [row.row, row.problems]));
+
+  return stageImport<StatementRow>(
+    actor,
+    {
+      ...asked,
+      kind: "statement",
+      claims: "statement.stage",
+      fileHash,
+      idempotencyPayload: {
+        fileHash,
+        fileName: asked.fileName,
+        defaultAccountId: asked.defaultAccountId,
+        accountDecisions,
+        dateFormat,
+        decimalSeparator,
+      },
+      rows: statement.rows.map(({ row }) => row),
+      namedIn: accountsNamed,
+      unnamedSides: true,
+      dateOf: (row) => row.date ?? null,
+      alreadyHere: async (tx) => {
+        const { left, reused } = await linesHere(tx, actor, statement.rows, {
+          format,
+          own: read.own,
+        });
+        // Some banks give a charge the same reference every month. As an
+        // external id it would call each one a duplicate of the last.
+        for (const reference of reused) identifying.delete(reference);
+        return left;
+      },
+      known: (tx) => rememberedAccounts(tx, actor),
+      openings: statement.openings,
+      checkAccounts: assertAccountCount,
+      drafts: (rows, accountsOf) =>
+        rows.map((row) =>
+          statementDraft(
+            { row, problems: problemsOf.get(row) ?? [] },
+            accountsOf(row),
+            identifying,
+          ),
+        ),
+      categoryColumn: "category",
+      categoryKinds: new Map(
+        read.categories.map(({ name, kind }) => [normalizeHumanName(name), kind]),
+      ),
+      foreignCategoryIds: false,
+      delimiter: "",
+      mapping: (accounts: readonly CsvFileAccount[]): StatementMapping => ({
+        format,
+        accounts: accounts.flatMap(({ inputName, accountId }) =>
+          accountId ? [{ name: normalizeHumanName(inputName), id: accountId }] : [],
+        ),
+      }),
+    },
+    { mayMutateCategories: options.mayMutateCategories ?? true, onProgress: options.onProgress },
+  );
+}
+
+/**
+ * The ledger, or some of its accounts, as the statement file another finance
+ * program reads.
+ *
+ * Read as a Simple Balance file is, in one snapshot, so what an account is said
+ * to have held is what its lines come to. It holds what has moved: a deleted
+ * entry and one dated after today are in none of them.
+ */
+export async function exportStatementFile(
+  actor: Actor,
+  input: unknown,
+  { maxCharacters, ...limits }: LedgerFileExportLimits & { maxCharacters?: number },
+): Promise<{ statementFile: string; rowCount: number; fileName: string }> {
+  const selection = statementExportSelectionSchema.parse(input);
+  const { format, accountIds, start, end } = selection;
+  const { file, today } = await readLedgerFile(
+    actor,
+    { kinds: ["accounts", "categories", "entries"], accountIds, start, end },
+    limits,
+  );
+  if (start && start > today) {
+    throw validationError("A statement holds what has moved, so it cannot start after today.", {
+      field: "start",
+    });
+  }
+  const { statements, categories } = statementsOf(file);
+  if (!statements.length) {
+    throw validationError(
+      "None of these accounts had opened by the last day of the range, so there is nothing to export.",
+      { field: accountIds ? "accountIds" : "end" },
+    );
+  }
+  for (const statement of statements) {
+    const refusal = cannotHold(format, statement);
+    if (refusal) throw validationError(refusal, { field: "format", account: statement.name });
+  }
+  const writers: Record<StatementFormat, () => string> = {
+    qif: () => writeQif(statements, categories, selection.dateFormat ?? "MDY"),
+    ofx: () => writeOfx(statements, new Date().toISOString()),
+    qfx: () => writeOfx(statements, new Date().toISOString(), selection.quickenBankId),
+    camt053: () => writeCamt(statements, new Date().toISOString()),
+  };
+  const statementFile = writers[format]();
+  const characters = statementFile.length;
+  if (maxCharacters !== undefined && characters > maxCharacters) {
+    throw validationError(
+      `That file is ${characters.toLocaleString("en-US")} characters, and ${maxCharacters.toLocaleString("en-US")} is the most one call carries. Choose fewer accounts, or export a shorter range of dates at a time.`,
+      { limit: maxCharacters, characters },
+    );
+  }
+  return {
+    statementFile,
+    rowCount: statements.reduce((count, { lines }) => count + lines.length, 0),
+    fileName: statementFileName(today, selection),
+  };
+}

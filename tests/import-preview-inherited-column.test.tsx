@@ -80,7 +80,7 @@ async function chooseFile() {
       </BrowserRouter>
     </QueryClientProvider>,
   );
-  await screen.findByRole("heading", { name: "Choose a CSV file" });
+  await screen.findByRole("heading", { name: "Choose a file" });
   const csv = "date,__proto__,constructor,amount\n2026-07-31,memo,memo,-12.34\n";
   const file = new File([csv], "bank.csv", { type: "text/csv" });
   Object.defineProperty(file, "text", { value: async () => csv });

@@ -885,6 +885,12 @@ export const csvRowsStaged = new Counter({
   registers: [registry],
 });
 
+export const statementRowsStaged = new Counter({
+  name: `${prefix}statement_rows_staged_total`,
+  help: "Rows a QIF, OFX, QFX or camt.053 file placed in the review queue.",
+  registers: [registry],
+});
+
 /**
  * The same question for a Simple Balance file, kept apart from the CSV's
  * because the two answer different things about a deployment: a bank

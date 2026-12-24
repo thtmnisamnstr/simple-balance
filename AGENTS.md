@@ -445,8 +445,8 @@
   `0024_active_accounts.sql` and `0025_subscription_cancel_at.sql` in 0.2.0,
   and `0026_ledger_file_origins.sql` and
   `0027_oauth_client_first_authorized.sql` in 0.2.2.
-  `0028_oauth_provider_tables.sql` is written and unreleased; the next schema
-  change after it starts at `0029`.
+  `0028_oauth_provider_tables.sql` and `0029_statement_import_kind.sql` are
+  written and unreleased; the next schema change after them starts at `0030`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -472,7 +472,8 @@
   `0028` adds better-auth 1.7's four OAuth tables and copies every live grant
   into them, hashing its tokens; the old three stay, because a 0.2.2 replica
   reads them by name while a rollout moves, and it makes the new ones reference
-  tables itself where `0023` has distributed the database.
+  tables itself where `0023` has distributed the database. `0029` adds one value
+  to an enum, which reads no row and which Citus carries to every worker.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
@@ -579,7 +580,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 27.5% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 26.9% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

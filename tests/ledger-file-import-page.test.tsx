@@ -184,7 +184,7 @@ describe("the section", () => {
         </BrowserRouter>
       </QueryClientProvider>,
     );
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     const file = screen.getByRole("region", { name: "Import a Simple Balance file" });
     const exported = screen.getByRole("region", { name: "Export a Simple Balance file" });
     expect(csv.compareDocumentPosition(file)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

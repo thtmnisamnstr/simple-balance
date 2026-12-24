@@ -164,13 +164,14 @@ describe("what writing.md says there are", () => {
       15: "fifteenth",
       16: "sixteenth",
       17: "seventeenth",
+      18: "eighteenth",
     };
-    const words: Record<number, string> = { 2: "two", 15: "fifteen", 16: "sixteen" };
+    const words: Record<number, string> = { 2: "two", 16: "sixteen", 17: "seventeen" };
     // The argument for the skills not being a guide rests on how many guides
     // there are, so it has to move when one is added. It said "a tenth guide"
     // while the set stood at fifteen.
     expect(guide, `${guides} guides, so a new one would be the ${guides + 1}th`).toContain(
-      `not a ${ordinals[guides + 1] ?? `${guides + 1}th`} guide`,
+      `not an ${ordinals[guides + 1] ?? `${guides + 1}th`} guide`,
     );
     expect(flat, `${guides} guides and ${indexes.length} indexes`).toContain(
       `${words[guides] ?? String(guides)} guides and ${words[indexes.length] ?? String(indexes.length)} indexes`,

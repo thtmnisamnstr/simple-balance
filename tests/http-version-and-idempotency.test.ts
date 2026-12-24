@@ -4,6 +4,7 @@ import * as csv from "../src/shared/csv.js";
 import * as domain from "../src/shared/domain.js";
 import * as ledgerFileImport from "../src/shared/ledger-file-import.js";
 import * as ledgerFileMove from "../src/shared/ledger-file-move.js";
+import * as statementFile from "../src/shared/statement-file.js";
 import { idempotencyKeySchema } from "../src/shared/domain.js";
 import { sourceFiles, topLevelDeclarations, type SourceFile } from "./support/source.js";
 
@@ -153,7 +154,8 @@ describe("every mutating route", () => {
           (domain as Record<string, unknown>)[name] ??
           (csv as Record<string, unknown>)[name] ??
           (ledgerFileImport as Record<string, unknown>)[name] ??
-          (ledgerFileMove as Record<string, unknown>)[name];
+          (ledgerFileMove as Record<string, unknown>)[name] ??
+          (statementFile as Record<string, unknown>)[name];
         if (!schema) continue;
         read += 1;
         const json = z.toJSONSchema(schema as z.ZodType, { io: "input", unrepresentable: "any" });
@@ -211,6 +213,10 @@ describe("every mutating route", () => {
       "Reports a SetupIntent that Stripe's browser SDK has already confirmed, so the state it records was decided elsewhere and there is no local revision to hold.",
     "POST /api/v1/csv/stage":
       "Stages a file's rows, which creates records rather than replacing them, and carries an idempotency key so a resubmitted upload does not stage the file twice.",
+    "POST /api/v1/statement-file:preview":
+      "Reads a bank's statement file and reports what it found. It writes nothing at all and names no record.",
+    "POST /api/v1/statement-file:stage":
+      "Stages a statement's lines, which creates records rather than replacing them, and carries an idempotency key as a CSV's stage does.",
     "POST /api/v1/ledger-file:preview":
       "Reads a Simple Balance file against the ledger and says what adding it would do. It writes nothing at all and names no record by id.",
     "POST /api/v1/ledger-file:add":

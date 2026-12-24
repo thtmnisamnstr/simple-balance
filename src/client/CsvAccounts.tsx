@@ -6,8 +6,10 @@ import {
   type UserAccountType,
 } from "../shared/domain.js";
 import { cleanHumanName } from "../shared/names.js";
+import type { StatementFileAccount } from "../shared/statement-file.js";
 import type { Account } from "./api.js";
 import { Field, formatCount, Input, Select } from "./components.js";
+import { formatMoney } from "./money.js";
 import { currencyOptionLabel, currencyOptions } from "./select-options.js";
 
 export type CsvAccountAnswer = {
@@ -105,7 +107,7 @@ export function CsvAccounts({
   answers,
   onAnswer,
 }: {
-  accounts: readonly CsvFileAccount[];
+  accounts: readonly (CsvFileAccount & Partial<Pick<StatementFileAccount, "openingBalance">>)[];
   /** The accounts here that take new rows. */
   open: readonly Account[];
   defaultCurrency: string;
@@ -116,11 +118,11 @@ export function CsvAccounts({
     <Field
       as="group"
       label="Accounts in the file"
-      hint="A name is matched to the account here of the same name. Check each one, since two banks can use the same name."
+      hint="A name is matched to the account here of the same name, or to the one its rows went to last time. Check each one, since two banks can use the same name."
     >
       <div className="ledger-import-decisions">
         {accounts.map((file) => {
-          const { inputName, currencies } = file;
+          const { inputName, currencies, openingBalance } = file;
           const answer = answers.get(inputName) ?? {
             goes: file.accountId ?? "",
             name: inputName,
@@ -133,6 +135,9 @@ export function CsvAccounts({
           const hint = [
             currencies.length ? `${rows} in ${currencies.join(" and ")}.` : `${rows}.`,
             file.message,
+            openingBalance && answer.goes === CREATE
+              ? `The new account opens with ${formatMoney(openingBalance.amount, answer.currency)}, as the file says.`
+              : null,
           ]
             .filter(Boolean)
             .join(" ");

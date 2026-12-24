@@ -9,6 +9,7 @@ import { RecurrenceForm, TemplateForm, TransactionForm } from "../src/client/for
 import { LedgerFileExport } from "../src/client/pages/ImportPage.js";
 import SettingsPage from "../src/client/pages/SettingsPage.js";
 import { BrowserRouter } from "../src/client/router.js";
+import { StatementFileExport } from "../src/client/StatementFileExport.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import "./support/dialog.js";
 import { sourceFiles, type SourceFile } from "./support/source.js";
@@ -409,6 +410,11 @@ describe("radio groups", () => {
     // accounts; the source sweep above holds it, and
     // `tests/import-export-page.test.tsx` names it by its question.
     ["LedgerFileExport", "the export form", <LedgerFileExport key="LedgerFileExport" />],
+    [
+      "StatementFileExport",
+      "the form that exports for another program",
+      <StatementFileExport key="StatementFileExport" />,
+    ],
   ] as const;
 
   /**

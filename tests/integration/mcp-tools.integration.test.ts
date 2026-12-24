@@ -614,6 +614,8 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       get_transaction_template: { id: template.id },
       get_budget_plan: { id: budget.id },
       preview_csv: { csv: "date,payee,amount\n2026-01-01,Shop,5.00" },
+      preview_statement_file: { file: "!Type:Bank\nD03/14/2026\nT-5.00\nPShop\n^\n" },
+      export_statement_file: { format: "qif" },
       preview_bulk_transaction_selection: { filter: { includeDeleted: false } },
       preview_bulk_staged_selection: { filter: {} },
       export_ledger_file: { kinds: ["accounts", "entries", "staged", "budgets", "recurrences"] },

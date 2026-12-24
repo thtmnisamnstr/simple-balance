@@ -1,29 +1,13 @@
-import { Worker } from "node:worker_threads";
 import { describeCsv, type CsvPreview } from "../shared/csv.js";
 import { CSV_WORKER, readCsv, type CsvReading, type ParsedCsv } from "./csv-worker.js";
-import { inTurn } from "./db/fair-share.js";
+import { readFileOffThread } from "./read-in-worker.js";
 
-/** Read in a few milliseconds at worst, which is less than a thread costs. */
-const INLINE_CHARACTERS = 256 * 1024;
-
-async function readInWorker(reading: CsvReading): Promise<ParsedCsv> {
-  const worker = new Worker(CSV_WORKER, { workerData: { readCsv: reading } });
-  try {
-    return await new Promise<ParsedCsv>((resolve, reject) => {
-      worker.once("message", resolve);
-      worker.once("error", reject);
-      worker.once("exit", () => reject(new Error("The CSV reader stopped without an answer")));
-    });
-  } finally {
-    // Awaited, so the next file in line starts once this one's memory is free.
-    await worker.terminate();
-  }
-}
-
-const read = async (reading: CsvReading) =>
-  reading.csv.length <= INLINE_CHARACTERS
-    ? readCsv(reading)
-    : inTurn("csv", () => readInWorker(reading));
+const read = (reading: CsvReading): Promise<ParsedCsv> =>
+  readFileOffThread(
+    { characters: reading.csv.length, module: CSV_WORKER, name: "readCsv" },
+    reading,
+    readCsv,
+  );
 
 /**
  * A whole CSV file, parsed off the one thread that answers everybody.

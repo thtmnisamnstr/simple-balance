@@ -26,9 +26,9 @@ Twenty-eight migrations, `0000_initial.sql` through
 existing: every one of them went out in a released version and may never change —
 the budget set, `0013` through `0021`, in 0.1.6, the plans, billing and
 distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
-0.2.2. `0028_oauth_provider_tables.sql` is written and unreleased, so it is the
-one file that may still change, under 1.5's condition; the next schema change
-after it starts at `0029`. A change to
+0.2.2. `0028_oauth_provider_tables.sql` and `0029_statement_import_kind.sql` are
+written and unreleased, so they are the two files that may still change, under
+1.5's condition; the next schema change after them starts at `0030`. A change to
 what has shipped is a new forward-only migration, generated with
 `npm run db:generate`.
 
@@ -75,9 +75,9 @@ in one migration: the deploy that stops writing a column and the deploy that
 drops it should be far enough apart that a rollback is possible in between.
 
 *Checked by:* `tests/migrations.test.ts`, file by file rather than as a rule.
-Twelve of the twenty-nine are asserted to add and never remove — `0005` through
-`0011`, and five of the additive ones since, `0022`, `0024`, `0025`, `0026` and
-`0028` — and
+Thirteen of the thirty are asserted to add and never remove — `0005` through
+`0011`, and six of the additive ones since, `0022`, `0024`, `0025`, `0026`,
+`0028` and `0029` — and
 several go further: a column added to an existing table carries a constant
 default, so PostgreSQL fills it without rewriting a row. `0000` is held
 separately, to adding no column to anything and running no `UPDATE`. `0010` is
@@ -87,7 +87,7 @@ all — it takes sixty-seven constraints off and puts them back — and is held 
 its own gates instead; see 1.6.
 
 What has no mechanism is the rule, as opposed to these instances of it.
-§5 carries that: the thirtieth migration is asserted by nothing, and a
+§5 carries that: the thirty-first migration is asserted by nothing, and a
 `drop column` in it would be caught by review or not at all.
 
 ### 1.4 A new table names its cascade
@@ -398,7 +398,7 @@ Five sites were found this way and all five name both columns:
 `src/server/services/accounts.ts:542` and `:647`,
 `src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:196`.
+`src/server/services/import-export.ts:199`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the
@@ -578,7 +578,7 @@ the one thread that answers everybody is §5's.
 | Rule | Why it is only a sentence |
 | --- | --- |
 | 1.2 A name rather than a generator's slug | A test holds a name steady once it is written; none can tell a chosen name from a generated one. |
-| 1.3 Additive by default | Twelve of the twenty-nine migrations are asserted additive one file at a time, which is not the same as holding the rule: the thirtieth is read by nobody. A migration linter could catch `drop column` in it; none exists. |
+| 1.3 Additive by default | Thirteen of the thirty migrations are asserted additive one file at a time, which is not the same as holding the rule: the thirty-first is read by nobody. A migration linter could catch `drop column` in it; none exists. |
 | 1.6 The service standing in for what a profile's schema cannot say | Its second half is checked. Its first is a judgement about where a rule belongs, and the only thing that makes it is somebody knowing both profiles. |
 | 3.1 One grid query | Nothing stops a second one being written. |
 | 4.2 Migrations under a lock | Only a second process starting against the same database at the same moment can tell the lock is there, and nothing starts one. The suite runs `runMigrations()` and would run it unlocked just as happily. |

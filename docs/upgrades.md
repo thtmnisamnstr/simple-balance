@@ -5,7 +5,7 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** One migration, which runs itself, no new
+**Nothing to do by hand so far.** Two migrations, which run themselves, no new
 setting, and a deployment that changes nothing starts and serves what it did.
 Every agent connected before the upgrade stays connected after it. This note is
 written as work lands rather than when the release is cut.
@@ -29,6 +29,15 @@ tables and copies into them every agent's registration, approval and unexpired
 tokens. It is one row per agent and per grant, so it takes a moment however large
 the ledger is. It holds a lock on the old tables while it copies, and a 0.2.2
 server still running waits for it.
+
+**The second migration, `0029_statement_import_kind.sql`, reads no row.** It adds
+one value, `statement`, to the kinds of import. While a 0.2.2 server is still
+running beside this release, it cannot answer an agent's `list_import_batches`
+for somebody who has imported a bank file; the browser is not affected.
+
+**Agents are offered three more tools**, for bank files. An MCP client loads
+their descriptions with the rest, about 2,100 tokens at `ledger:read` and 5,000
+above it.
 
 **An exported CSV has one more column, `account_name`.** It comes after
 `roundtrip_text_json`. Every other column keeps its name and meaning, but a
@@ -58,7 +67,8 @@ keeps two copies of its credentials, on two machines, is the one that meets this
 
 **Going back to 0.2.2 is putting the old image back.** Its tables are kept up to
 date by this release, so agents connected under either stay connected, and it
-does not read the four new ones.
+does not read the four new ones. Rows from a bank file stay as they are, with the
+one limit above on `list_import_batches`.
 
 **`docs/citus-runbook.md` has a second step** for moving a database that is
 already on this release onto a cluster. A cluster that upgrades to it has nothing

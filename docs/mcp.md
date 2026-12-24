@@ -92,7 +92,8 @@ client holds for that person is revoked, so the person has to sign it in again.
 - `ledger:read`: accounts, categories, payees, transactions, staging,
   summaries, CSV export, the Simple Balance file export and its preview, audit
   history, and the money guides.
-- `ledger:stage`: read access plus staged transaction and CSV-stage mutations.
+- `ledger:stage`: read access plus staged transactions, and staging a CSV or a
+  bank's file.
 - `ledger:write`: every ledger operation, including direct and staged commits
   and adding or moving a Simple Balance file.
 
@@ -277,7 +278,7 @@ calls; each stands or falls on its own.
 Pass `dryRun: true` to `bulk_edit_transactions`, `bulk_delete_transactions`,
 `bulk_edit_staged_transactions`, `bulk_edit_transaction_templates`,
 `bulk_delete_transaction_templates`, `delete_staged_transactions`, `stage_csv`,
-or `commit_staged_transactions` to find out what a change would do without doing
+`stage_statement_file`, or `commit_staged_transactions` to find out what a change would do without doing
 it. A dry run stores nothing under its `idempotencyKey`, so the real call can
 reuse the key you previewed with.
 
@@ -862,6 +863,45 @@ makes the category.
 With `ledger:write` each one is written to the audit log as `create_from_csv` or
 `update_from_csv`, so they are visible in Activity and can be merged or deleted
 afterward.
+
+## Files from a bank or another program
+
+QIF, OFX, QFX and camt.053 XML, each of which states its own fields, so there is
+no mapping to choose. Pass the file's text; which of the four it is, is read from
+it.
+
+`preview_statement_file` writes nothing. It answers with the `format`, the first
+rows, and:
+
+- `accounts`: every account the file names, usually by its number, with what it
+  lands in. One you have been asked about before is matched to where its rows
+  went last time. Ask the person about each `undecided` one, as for a CSV.
+- `rowsWithoutAccount`: the rows that name none, which is every row of most QIF
+  files a bank writes. `defaultAccountId` takes them.
+- `dateFormats` and `decimalSeparators`: how a QIF may be read. **More than one
+  means the file cannot say**, and `dateExample` or `amountExample` is a value
+  that reads two ways. Ask the person. Staging is refused until you send the
+  answer.
+- `leftOut`: investment lines, which this ledger does not keep, and pending
+  ones, which the bank sends again once they are booked.
+
+`stage_statement_file` puts the rows in Staged. `accountDecisions`,
+`defaultAccountId`, `dryRun` and `idempotencyKey` mean what they mean on
+`stage_csv`, and so do the limits and what `ledger:stage` may do. An account it
+opens starts with the balance the file says it had before its first line. A line
+an earlier statement already brought is left out and counted in `skippedCount`,
+so overlapping downloads are safe to stage. A transfer that both accounts in the
+file show becomes one row.
+
+`export_statement_file` needs only `ledger:read` and writes the ledger, or the
+accounts and dates you name, in one of the four, for a program that opens
+nothing else. It leaves things out, and which depends on the format, so tell the
+person before they rely on it: only `qif` carries categories and splits, only the
+other three carry currencies and a reference for each line, and none carries
+notes. A currency without a three-letter code goes only into a QIF. Quicken opens
+a `qfx` only with the id of a bank it knows, in `quickenBankId`. The limits are
+those of `export_transactions_csv`. To move or keep a ledger, use
+`export_ledger_file` instead.
 
 ## The Simple Balance file
 

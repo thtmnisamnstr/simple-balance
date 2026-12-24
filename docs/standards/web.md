@@ -1534,7 +1534,7 @@ takes an `error` prop, and composes `aria-describedby` from the hint id and the
 error id. Three things about how, each of which was a way to get it wrong:
 
 - **The wiring travels by context, not by cloning the child.** `Field` is used
-  at 107 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`, a
+  at 113 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`, a
   `CategoryPicker` that renders one three levels down — so `cloneElement` would
   have reached the first case and silently missed the rest. `Input`, `Select` and
   `Textarea` read the context, which reaches all of them, changes nothing at the
@@ -1678,7 +1678,7 @@ next submit — clearing it as somebody types would be judging a field while the
 type in it, which the timing rule above refuses — with one exception a form with
 a mode switch needs: a switch that changes which fields are on the form takes
 the refusal with it. The export's scope, its range, its account detail and the
-two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1274`).
+two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1424`).
 Left up, the refusal named a date field that was no longer there — a summary
 link focusing nothing — or sat beside a form whose own button now said
 something else was wrong.
@@ -1795,7 +1795,7 @@ control, and that a sentence no field claims stays plain text in the summary.
 
 ### 8.4 Required and optional
 
-**House, and the code disagrees with itself.** `required` is set on controls 63
+**House, and the code disagrees with itself.** `required` is set on controls 67
 times and surfaced neither visually nor to assistive technology. The only signal
 is that sixteen fields say so the other way round.
 
@@ -2223,7 +2223,7 @@ every table costs a column of words nothing and takes the decision off the call
 site.
 
 One loose end remains. `.amount` is declared as a money hook in the same rule
-and is used by nothing; delete it or adopt it at the 77 `formatMoney` call
+and is used by nothing; delete it or adopt it at the 78 `formatMoney` call
 sites, some of which render currency outside a table in proportional digits.
 `.money`'s weight and `white-space: nowrap` are still applied by hand, and the
 case for making the money CELL a component rather than a class is the staged
@@ -2606,7 +2606,7 @@ including the two "As of" lines that printed raw ISO directly above formatted
 tables (`DashboardPage.tsx:256` and `ReportsPage.tsx:392` were the offenders).
 Instants go through `formatTimestamp(instant, timezone)`
 (`src/client/money.ts:425-450`), whose zone comes from `useTimezone()`: the
-activity log (`src/client/pages/ActivityPage.tsx:204`) and the connected-apps
+activity log (`src/client/pages/ActivityPage.tsx:206`) and the connected-apps
 panel (`src/client/pages/SettingsPage.tsx:659`) each rolled their own in the
 *browser's* zone, so an audit trail read while traveling disagreed with the
 dates on the entries it audits. A date column is right-aligned or left-aligned
@@ -3040,6 +3040,14 @@ name accounts and open them. *Checked by:* `tests/import-export-page.test.tsx`
 ("offers a CSV import with no account here, since a file can name its own",
 "keeps the empty state for every account frozen inside the CSV section too").
 
+**A question a file leaves open starts with no answer chosen.** A QIF does not
+say whether its dates are month first, and the page knows when the file gives
+no sign either way. A control already set to one of them reads as an answer the
+page found, so the select opens on its placeholder, shows a date from the file
+that reads both ways, and staging waits with that as its reason. Where the file
+does settle it, the control is not drawn at all. *Checked by:*
+`tests/statement-file-ui.test.tsx`.
+
 **Which of the two empty screens to show is one function, not a boolean each
 page writes.** `src/client/list-filters.ts` takes the narrowing controls the
 reader can actually reach and returns the screen plus the ways out of it, and
@@ -3296,7 +3304,7 @@ their own press and are held for the rest
 flight"). Mutation-proved against the CSV import's old pair and the old
 Categories buttons.
 
-**A disabled submit always says why, next to itself.** Forty controls
+**A disabled submit always says why, next to itself.** Forty-one controls
 are disabled on a computed predicate and one had a sentence beside it — the
 split remainder line, which is the model the rest now follow. It is the one control
 that can go completely silent: nothing has been typed wrongly, so there is no
@@ -3335,7 +3343,7 @@ without having it. It read a hand-written list of five files and matched
 the five. Eight buttons carried the prop and the check saw exactly those eight,
 which is what a passing check looks like when it is measuring itself. Walking
 the client properly found fourteen more, every one a control that went gray and
-said nothing — twenty-two then, **40 today**, which is the number this section
+said nothing — twenty-two then, **41 today**, which is the number this section
 keeps and the one the census reports. The exempt ones live in the five files
 `WORKING_NOT_BLOCKED` names: the unpressed half of a pair, grayed while its
 sibling works, where the answer is the sibling's spinner. The newest are
@@ -4389,6 +4397,7 @@ is which.
 | `tests/browser/selection-bar.spec.ts` | The selection bar with a reason showing, with none, and with a commit in flight, at nine widths: nothing past its edge, the count on one line where one fits and on the buttons' midline, its icon whole, no label wrapping inside a button, the working button its own width and the idle one not drawn as working (12.3, 15) |
 | `tests/browser/plan-buttons.spec.ts` | Two priced buttons keep the same top while one of them shows a reason, measured against a real layout engine at desktop width and at 390px where the reason wraps — the half 12.3 could not check (12.3, 13.5) |
 | `tests/import-export-page.test.tsx`, `tests/browser/ledger-file-export.spec.ts` | Import and export puts the CSV import first and the export after it, and the import's two empty states stay inside its own section (12.1); the export sends exactly the selection its controls show, checked with the route's own schema before anything is asked, and a switch that takes a field away takes its refusal with it (8.2); the range question says why only the latest range of a move should carry recurring transactions, once a range is chosen and only while they are in the file; every control and group is named and the form is one form, so Enter in a date field exports (8.8); and, in a browser, a keyboard alone builds the request, the arrow keys move inside a radio group, and a real download takes the name the response gave (13.5) |
+| `tests/statement-file-ui.test.tsx` | A bank's own file goes to its own preview and shows no mapping; a date order the file leaves open starts unanswered and holds Stage until it is; accounts are asked about as a CSV's are (12.1); and the export for another finance program sends the fields its controls show for the format chosen and no others |
 | `tests/ledger-file-import-page.test.tsx`, `tests/browser/ledger-file-import.spec.ts` | Import a Simple Balance file sits between the CSV import and the export; a file the browser refuses is refused in the reader's own sentences, each beside the place in the file it points at, before anything is sent; every part is previewed in order and the whole file planned once, its counts in a real table; every record that needs a choice is one named radio group offering exactly its choices with nothing chosen, a copy's name is offered only once a copy is picked, and an answer's sentence is bound to its field (8.1, 8.8); the arrive-archived checklist checks nothing and states the numbers; the settings question appears only where both sides chose and differ; adding goes part by part with one key each, draws a bar only from a real count, ends on a summary that takes focus, and a stopped part is tried again with its own key from the same button (12.3, 12.6, 13.3); and, in a browser, a keyboard alone chooses, decides and adds, a real file of 10,005 transactions goes in two parts, and the file input keeps focus while it is checked (13.3, 13.5) |
 | `tests/ledger-file-import-page.test.tsx` ("moving a file"), `tests/browser/ledger-file-move.spec.ts` | The way in is one named radio group with neither chosen where the ledger may take a move, and the action button says why it waits; where it may not, moving is refused with the server's own sentence as its description and adding is chosen (8.8, 12.3); a switch lets go of answers the new way does not take; a move says what it writes, what it writes and deletes again, what counts on the other side here and which balances it is held to before anything is pressed; it goes part by part to its own route, one key each, with a bar from real counts in its own word for posting, and a resumed move sends only the parts not in yet and always the last (12.6); a refusal already saying nothing was written is not told so twice, each account whose balance did not come out is listed in this page's figures, and a stop no retry can cure disables its retry with the reason and takes focus (13.3); and, in a browser, a keyboard alone chooses the way in, the arrows pass over a refused radio, a frame read as it arrives draws the bar, two real parts end on a summary that takes focus, and Enter in a name field that sends a part ends on the button it submitted through (13.3, 13.5) |
 | `tests/web-guide.test.ts` | The numbers and lists this guide argues from, derived rather than recounted: the component inventory, its three counts and every unit `ads.tsx` exports (6.1), the ten inline `style` props (1.3), every `z-index` having a rung (3.5), the stylesheet's tail order and its one print block (7.3, 15), the `Field`, optional, `formatMoney`, `EmptyState`, `Skeleton`, computed-disabled and scrolling-container censuses (8.1, 8.4, 9.3, 9.6, 12.1, 12.2, 12.3), no field under `RequiredNote` that is neither required nor marked (8.4), where an ad slot sits in the shell (7.7), and the shape of every link that leaves the app (13.6) |

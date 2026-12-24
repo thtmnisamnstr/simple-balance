@@ -1806,15 +1806,16 @@ export default function StagingPage() {
 }
 
 /**
- * A batch as the filter names it: its file, and what kind of file where that
- * is not the CSV every batch used to be.
+ * A batch as the filter names it: its file, and whether that was a Simple
+ * Balance file.
  *
  * A Simple Balance file's rows stage under one batch per part, named after the
  * file somebody chose, and a name says nothing certain about what the file
  * was. Only that batch arrived with both sides of every transfer and its
  * categories already worked out, which is worth knowing when choosing which
- * rows to review first. A batch from a server too old to send a kind is a CSV,
- * because nothing else was ever staged in one there.
+ * rows to review first. A bank's file reads as a CSV does and is not marked, and
+ * a batch from a server too old to send a kind is a CSV, because nothing else
+ * was ever staged in one there.
  */
 function batchName(batch: ImportBatchSummary) {
   return batch.kind === "ledger_file" ? `${batch.fileName} (Simple Balance file)` : batch.fileName;

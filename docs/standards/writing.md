@@ -66,8 +66,8 @@ demonstrated: an unlisted document has no reader and no mode written down
 anywhere, which is exactly the state this rule exists to stop a document being
 created in.
 
-**House, and the reason the skills are not a seventeenth guide.** This set is
-sixteen guides and two indexes; the sentence here said "a tenth guide" while the
+**House, and the reason the skills are not an eighteenth guide.** This set is
+seventeen guides and two indexes; the sentence here said "a tenth guide" while the
 set stood at fifteen, which is the same failure as the table above and the
 reason both now answer to a test. Six procedures repeat — bringing the documents
 back to true after work lands, sweeping the product against the guides,
@@ -880,7 +880,7 @@ What is checked:
 
 | Correspondence | Checked by |
 | --- | --- |
-| Every MCP tool name appears in `docs/mcp.md` | `tests/mcp-parity.test.ts:369-379`, by name rather than by count, "so the failure says which" |
+| Every MCP tool name appears in `docs/mcp.md` | `tests/mcp-parity.test.ts:375-385`, by name rather than by count, "so the failure says which" |
 | Every pinned image tag in the tree matches the release, *and* is a file `set-version` rewrites | `tests/version.test.ts:232-262`, which finds them by sweeping the repository rather than by holding a list — the list had gone stale once, leaving a third file deploying the release it was written during |
 | The product backlog's version matches the manifest | `tests/version.test.ts:321-323` |
 | `docs/deployment.md`'s settings tables against `.env.example` and `deploy/compose/.env.example`, both directions | `tests/env-example.test.ts`, which documents every variable an example names and shows an example of every variable the tables document, and holds its own two exception lists to being genuinely exceptional. Two of the four example files are outside this row: `deploy/compose/single/.env.example` and `deploy/compose/single/.env.postgres.example` arrived with the `single` profile, and no table on the deployment page describes either |

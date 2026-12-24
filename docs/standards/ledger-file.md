@@ -9,9 +9,10 @@ its accounts can go on their own. It is called the ledger file in code and a
 Simple Balance file on screen, and never an archive, a backup or a restore.
 
 Read [`common.md`](common.md) first. Money, dates, the error sentence and the
-voice are settled there and not repeated here. [`csv.md`](csv.md) is the other
-file format, and the two answer different questions: a CSV is for a spreadsheet,
-a bank or another tool, and this is for another copy of this product.
+voice are settled there and not repeated here. [`csv.md`](csv.md) and
+[`statement-files.md`](statement-files.md) are the formats shared with programs
+that are not this one: a spreadsheet, a bank or another tool. This is for another
+copy of this product.
 
 Everything here is grounded in five places. `src/shared/ledger-file.ts` is the
 format — schema, reader, whole-file rules, writer, splitter and the export
@@ -24,7 +25,7 @@ check's sentences. `src/server/services/ledger-file.ts` reads a ledger and
 writes the file, adds a file to a ledger, and moves one into a ledger that
 holds nothing else. `GET /api/v1/ledger-file`,
 `POST /api/v1/ledger-file:preview`, `POST /api/v1/ledger-file:add` and
-`POST /api/v1/ledger-file:move` (`src/server/api.ts:2265-2316`), and the
+`POST /api/v1/ledger-file:move` (`src/server/api.ts:2307-2358`), and the
 `export_ledger_file`, `preview_ledger_file`, `add_ledger_file` and
 `move_ledger_file` tools, are the ways in, and the Import a Simple Balance file
 and Export sections of **Import/Export** are the page that uses them. A
@@ -41,11 +42,11 @@ it badly: CSVs per kind in a ZIP needed a dependency on both sides and JSON
 inside cells anyway, and the transaction CSV has nowhere to put an account, a
 budget or a template at all.
 
-It is not a second interchange format, which
-[`csv.md`](csv.md#1-why-csv-and-why-no-apology) rules out, because nothing
-outside this product reads it or writes it. It is this product's own record of
-a ledger, for moving that ledger between two copies of it. The CSV import and
-export go on existing, unchanged, for everything else.
+It is not an interchange format, because nothing outside this product reads it
+or writes it. It is this product's own record of a ledger, for moving that
+ledger between two copies of it. A CSV
+([`csv.md`](csv.md#1-why-csv-and-why-no-apology)) and the files banks write are
+for everything else.
 
 **House, and the three words it is never called.** Never "archive", on screen or
 in a path: archiving is what this product does to an account it retires, and
@@ -286,7 +287,7 @@ by the copy it started in. A staged row is the same.
 **A row committed from the queue keeps the row's identity.** A staged row with
 no origin of its own is exported under its own id, and committing it gives the
 entry a new one. So an entry committed from such a row is exported under the
-row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:760-783`),
+row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:773-796`),
 and a file written while the row still waited is skipped once the row is in
 the books, whether or not the entry was deleted since. The id is worked out
 from the queue at export rather than stored in `import_origin`, because an
@@ -361,7 +362,7 @@ history events by the instant they happened, from the start of `start` to the
 start of the day after `end` where the person lives — worked out by
 `startOfDayIn` rather than by asking the database what day an event fell on,
 which `calendarDayIn` answers and PostgreSQL answers differently for a bare
-offset (`historyConditions`, `src/server/services/ledger-file.ts:529-538`).
+offset (`historyConditions`, `src/server/services/ledger-file.ts:542-551`).
 With entries ranged, **every** whole account carries `carriedForward`, dated
 `start`, whatever its opening date: its `amount` is what the account's postings
 summed to the day before, future-dated ones included, since those entries are
@@ -396,7 +397,7 @@ moves that would work: narrow with a start and end date whatever a range
 narrows, export the staged rows, budgets or history separately when they are
 beside something else, and failing both, commit or discard some staged rows —
 or, for budget amounts alone, say that this export cannot carry that many
-(`src/server/services/ledger-file.ts:338-350`, `:571-603`). This export, and not
+(`src/server/services/ledger-file.ts:351-363`, `:584-616`). This export, and not
 no export, because the download carries ten times an agent's call. There is a
 second limit, on content: the bytes of what the row cap does not bound, because
 it is not the same size on every row — the entries' free text, every leg of a
@@ -428,7 +429,7 @@ and `bytes` and the same moves. The download has no such limit: the import page
 cuts it into parts.
 
 **One snapshot.** Every read happens in one `REPEATABLE READ, READ ONLY`
-transaction (`src/server/services/ledger-file.ts:266-304`), so the sections of a
+transaction (`src/server/services/ledger-file.ts:266-317`), so the sections of a
 file agree with each other. Several reads at the default isolation could name
 an account created between two of them.
 
@@ -613,7 +614,7 @@ problems the preview listed: the first one's sentence as the message and its
 numbers as fields beside it, and every one, with its own numbers, in
 `details.issues`. A record here is compared with the file's in the form a file
 writes it: the destination is read by the exporter's own snapshot and assembly
-(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1595-1680`), so "the
+(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1608-1693`), so "the
 same record" means "would export to the same record". That is what makes a
 record an earlier part created read as the same one when the next part arrives,
 and a file added twice write nothing the second time, without anything keeping a
@@ -814,7 +815,7 @@ them. Every snapshot of an entry or a staged row goes through `auditedRow`
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,
-`src/server/services/ledger-file.ts:1418-1445`), so a commit landing between
+`src/server/services/ledger-file.ts:1431-1458`), so a commit landing between
 two lookups cannot slip an origin past both: an entry's own id, which is what a
 file re-imported into the ledger it left carries; an entry's `import_origin`,
 deleted entries included, because deleting an entry is a decision about it and
@@ -875,7 +876,7 @@ rows, the cap `AGENTS.md` fixes for every bulk write, and at most 10,000
 records apart from its rows, because every part carries all of them and its
 one transaction creates or matches each under every namespace lock; a part
 over either is refused with `limit` and `count` before the ledger is read
-(`readPart`, `src/server/services/ledger-file.ts:1360-1389`). The splitter
+(`readPart`, `src/server/services/ledger-file.ts:1373-1402`). The splitter
 never cuts a part over the row cap, and refuses up front a file whose records
 alone are over the other. So the part that meets the row refusal is one nobody
 cut: a file made by hand, or the browser's download — up to 100,000 rows —

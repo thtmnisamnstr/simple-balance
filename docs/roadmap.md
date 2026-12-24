@@ -284,7 +284,7 @@ both were nearly free once the engine existed.
 
 ## SB-019 — Budgeting — **done**
 
-**Priority 190. Depends on SB-018. Built, unreleased, and carrying migration
+**Priority 190. Depends on SB-018. Released in 0.1.6, carrying migration
 0013.** The first of six. SB-025 to SB-029 are the other five and are all built,
 carrying migrations 0014 to 0019 between them, with 0020 adding the indexes the
 audit priced. 0021 is not part of this arc: it indexes the idempotency keys a
@@ -516,7 +516,7 @@ tables read the new.
 
 ## SB-032 — Budgets, the next round
 
-**Priority 196. Next. Depends on SB-019 and SB-025 through
+**Priority 196. Waiting on its scope. Depends on SB-019 and SB-025 through
 SB-029.**
 
 Scope not decided. The owner named budgets as the next area to grow once the
@@ -568,7 +568,7 @@ of its own.
 
 ## SB-034 — Bulk writes in batches of 500
 
-**Priority 198. Next, alongside SB-032 and SB-033. Depends on nothing;
+**Priority 198. Next. Depends on nothing;
 rewrites three invariants in `AGENTS.md`, on the record.**
 
 Committing more than about seven thousand staged rows at once fails on
@@ -655,84 +655,42 @@ shown to have helped.
 
 ## SB-035 — QIF, OFX, QFX and camt import and export, beside CSV
 
-**Priority 199. Next, alongside SB-032 through SB-034. Depends on SB-033;
+**Priority 199. Done, unreleased, carrying migration 0029. Depends on SB-033;
 reverses `docs/standards/csv.md` §1 and §14, on the record.**
 
-CSV is the only file a bank statement can arrive in today, and every bank's CSV
-needs its columns mapped by hand the first time. Most banks also offer their
-statements as OFX, QFX (Quicken's branded OFX) or QIF, and European banks as
-camt.053, the ISO 20022 end-of-day statement; all four carry the same fields in
-fixed places and need no mapping at all. And somebody leaving Quicken, Money,
-GnuCash or most desktop ledgers holds their history in QIF or OFX rather than
-in a CSV. CSV stays exactly as it is; the goal is that a statement in any of the
-five imports, and a ledger exports to any of them.
+A CSV was the only file a statement could arrive in, and every bank's needs its
+columns mapped by hand the first time. Most banks also offer OFX, QFX or QIF,
+and European ones camt.053, all with the same fields in fixed places. And
+somebody leaving Quicken, Money or GnuCash holds their history in QIF or OFX.
 
-`docs/standards/csv.md` §1 decided against this: "CSV is the interchange format
-… There is no second one and no plan for one", on the grounds that OFX needs a
-bank relationship, QFX is proprietary and camt.053 "arrives from a bank or not
-at all". That reasoning was about which format
-a self-hosted ledger can count on *receiving*, and it holds: nobody is promised
-an OFX file. It does not argue against reading one when a bank hands it over,
-and the section's own evidence points the other way — OFX carries an id per
-transaction (`FITID`), and Actual Budget recommends it over CSV for exactly
-that reason, which §10 quotes. This entry reverses §1 and the "No second
-interchange format" line of §14, and the rewrite belongs in the same change.
+The CSV guide had decided against a second format, because nobody is promised an
+OFX file. That argues against relying on one, not against reading one a bank
+hands over.
 
-What the formats have in common with a CSV import is everything after the read:
-rows stage for review, duplicates are flagged, nothing reaches the books
-without a commit. What is new is the reader, and whether a file can describe
-more than one account, which is SB-033's question and the reason this depends
-on it.
+**What was built**
 
-**What the design has to settle**
+- One import on the page for all five, told apart by what the file holds.
+  `preview_statement_file`, `stage_statement_file` and `export_statement_file`
+  over MCP, with their routes. [`statement-files.md`](standards/statement-files.md)
+  has the rules.
+- The same staging as a CSV's (`stageImport`), and SB-033's account matching.
+  An account is remembered, so the second statement from a bank asks nothing.
+- A line already here is left out and counted, so statements may overlap. It is
+  told by the account, the reference, the day and the amount together, because
+  some banks number each day's lines from one again.
+- A QIF whose dates or decimals read two ways is asked about.
+- An export to each of the four, made from the same read as a Simple Balance
+  file. The demo ledger written as each reads back to the same rows.
 
-- **Export.** Import is the case people have most; export is for leaving, and
-  the owner asked for both. QIF is what most desktop ledgers still import, OFX
-  keeps an id per transaction, and camt.053 is what a European tool expects.
-  Writing camt.053 means producing a bank's statement document from a ledger
-  that is not a bank, so its required account and servicer fields need a
-  decided answer rather than a filler.
-- **The id.** OFX and QFX carry `FITID` per transaction and camt.053 an
-  `AcctSvcrRef` (and often an `EndToEndId`), each of which maps to the existing
-  `externalId` and makes re-importing an overlapping statement skip what is
-  already here. QIF carries none, so it falls back to the duplicate heuristic a
-  CSV gets.
-- **Accounts.** An OFX statement names its account, a camt.053 document
-  carries one `Stmt` per account identified by IBAN, and a QIF file can hold
-  several (`!Account` blocks), so all of them need SB-033's matching and preview rather
-  than the single account a CSV import takes today.
-- **Dates and amounts.** QIF writes dates in the exporting program's locale
-  with no marker for which, and uses `'` for two-digit years in some producers;
-  the reader has to ask, as the CSV import already asks for a date format,
-  rather than guess. camt.053 states direction in `CdtDbtInd` beside an
-  unsigned amount, the shape `csv.md` §14 lists as the CSV reader's cheapest
-  missing feature. Amounts are decimal in all four, and go
-  through the same decimal-string path as a CSV's, never a float.
-- **Investment records.** OFX's investment statements and QIF's `!Type:Invst`
-  describe holdings, prices and lots, which this ledger does not model
-  ("Market prices and investment valuation" is deliberately not planned). They
-  are refused by name rather than half read.
+**What was settled on the way.** Investment lines are refused where a file holds
+nothing else, and left out and counted where it does. camt.053 is written as a
+statement with this product named as neither bank nor servicer, and validates
+against the published schema. QFX needs a bank's Quicken ID, which only the
+person can supply. A transfer both of whose accounts are in a file is one row.
 
-Not established for this entry: which banks in practice still serve OFX or
-QFX downloads without a paid aggregator, which QIF dialects (Quicken,
-Microsoft Money, GnuCash, banks) differ in what ways, and which camt.053
-versions (`.001.02` through `.001.13`) banks actually send. Both decide how much of
-the reader is quirks rather than format, and neither was researched.
-
-**Acceptance criteria**
-
-- A QIF, OFX, QFX or camt.053 bank or card statement stages for review the way
-  a CSV does, with no column mapping, through the page and through the MCP tools
-- A transaction's `FITID` or `AcctSvcrRef` becomes its external id, and importing an
-  overlapping statement twice stages nothing twice
-- A file naming an account, or several, goes through SB-033's account matching
-  and preview
-- A QIF date the reader cannot place unambiguously is asked about, not guessed
-- An investment statement is refused with a sentence saying why
-- A ledger, or chosen accounts, exports to each of the four, and a file this
-  product writes reads back to the same rows
-- The ten-thousand-row cap, the duplicate rules and every CSV behavior are
-  unchanged, and `csv.md` §1 and §14 are rewritten in the same change
+**What is not established.** No file this writes has been opened in Quicken,
+Money or GnuCash, and the reader was tried on published samples rather than on
+downloads from a range of banks.
 
 ## SB-020 — Widen what an agent may propose
 
@@ -898,7 +856,7 @@ for the once-a-year case where the books and the statement have quietly drifted.
 
 ## SB-025 — Rollover and sinking funds — **done**
 
-**Priority 250. Depends on SB-019. Built, unreleased, and carrying migrations
+**Priority 250. Depends on SB-019. Released in 0.1.6, carrying migrations
 0014 and 0019.**
 
 Two columns on the plan and a fold at read time. Unspent money carries forward,
@@ -953,7 +911,7 @@ is missing.
 
 ## SB-026 — Derived amounts — **done**
 
-**Priority 260. Depends on SB-019. Built, unreleased, and carrying migrations
+**Priority 260. Depends on SB-019. Released in 0.1.6, carrying migrations
 0015 and 0018.**
 
 A trailing average of what was actually spent, last period plus a percentage, a
@@ -1000,7 +958,7 @@ alarming.
 
 ## SB-027 — Category groups — **done**
 
-**Priority 270. Depends on SB-019. Built, unreleased, and carrying migration
+**Priority 270. Depends on SB-019. Released in 0.1.6, carrying migration
 0016.**
 
 One level. A category belongs to at most one group, and a group may hold a
@@ -1059,7 +1017,7 @@ arrives from anywhere.
 
 ## SB-028 — Envelopes — **done**
 
-**Priority 280. Depends on SB-025 and SB-027. Built, unreleased, and carrying
+**Priority 280. Depends on SB-025 and SB-027. Released in 0.1.6, carrying
 migration 0017.**
 
 Income assigned to categories before it is spent, and what is unspent rolls
@@ -1095,7 +1053,7 @@ prices out of its reports.
 
 ## SB-029 — Forecast — **done**
 
-**Priority 290. Depends on SB-016 and SB-025. Built and unreleased. It carries
+**Priority 290. Depends on SB-016 and SB-025. Released in 0.1.6. It carries
 no migration: a projection stores nothing.**
 
 Balances projected forward from the recurrences already generating dated

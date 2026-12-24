@@ -34,7 +34,14 @@ import {
   payeeResolutions,
   type CsvFileAccount,
   type CsvMapping,
+  csvDateFormats,
+  csvDecimalSeparators,
 } from "../shared/csv.js";
+import {
+  statementFormats,
+  statementLeftOutKinds,
+  type StatementPreview,
+} from "../shared/statement-file.js";
 import { ledgerFileHereSchema, ledgerFilePreviewSchema } from "../shared/ledger-file-import.js";
 
 const uuidSchema = uuid();
@@ -553,6 +560,20 @@ export const csvExportResultSchema = z.object({
     .describe("The name the browser saves this file under, dated by today where the person lives."),
 });
 
+export const statementExportResultSchema = z.object({
+  statementFile: z
+    .string()
+    .describe("The file itself, exactly the text the browser downloads. Save it unchanged."),
+  rowCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("Lines in the file. A transfer between two of its accounts is a line in each."),
+  fileName: z
+    .string()
+    .describe("The name the browser saves this file under, dated by today where the person lives."),
+});
+
 /**
  * A Simple Balance file as a tool returns it: the text, not the document.
  *
@@ -647,7 +668,7 @@ const csvFileAccountSchema = z.object({
   resolution: z
     .enum(csvAccountResolutions)
     .describe(
-      "existing: its rows go to accountId. new: an account is opened for it. deferred: its rows stage without an account. undecided: `stage_csv` needs a decision about it, and message says why.",
+      "existing: its rows go to accountId. new: an account is opened for it. deferred: its rows stage without an account. undecided: staging needs a decision about it, and message says why.",
     ),
   accountId: uuidSchema.nullable(),
   resolvedName: nullableStringSchema,
@@ -687,7 +708,7 @@ const csvPreviewSchema = z.object({
     .int()
     .nonnegative()
     .describe(
-      "Transfers left out, and not in rowCount, because another file already brought the same one: it is in the export of both of its accounts.",
+      "Rows left out, and not in rowCount, because an earlier import brought the same one: a transfer that is in the export of both of its accounts, or a line two statements share.",
     ),
   sample: z.array(csvPreviewRowSchema),
   referenceResolution: csvReferenceResolutionSchema,
@@ -755,7 +776,9 @@ export const importBatchResultSchema = z.object({
   fileName: z.string(),
   kind: z
     .enum(importBatchKinds)
-    .describe("What the rows were read from: a CSV, or a Simple Balance file (ledger_file)."),
+    .describe(
+      "What the rows were read from: a CSV, a Simple Balance file (ledger_file), or a bank's QIF, OFX, QFX or camt.053 (statement).",
+    ),
   rowCount: z.number().int().nonnegative(),
   stagedCount: z.number().int().nonnegative(),
   createdAt: timestampSchema,
@@ -811,6 +834,60 @@ export const csvFilePreviewResultSchema = z.object({
     .nonnegative()
     .describe("How many rows name none, which go to defaultAccountId."),
 });
+
+const localDate = nullableStringSchema.describe(
+  "The day, or null where the file states none that could be read.",
+);
+
+export const statementPreviewResultSchema = z.object({
+  format: z.enum(statementFormats),
+  rowCount: z.number().int().nonnegative(),
+  rows: z
+    .array(z.record(z.string(), z.string()))
+    .describe(
+      "The first rows as the file has them: amount is signed, and negative is money out. A row naming a second account is a transfer; split holds its parts as JSON.",
+    ),
+  accounts: z
+    .array(
+      csvFileAccountSchema.extend({
+        openingBalance: z
+          .object({ date: localDate, amount: z.string() })
+          .nullable()
+          .describe(
+            "What the file says the account held before its first row. An account opened for it starts there; one already here ignores it.",
+          ),
+      }),
+    )
+    .describe(
+      "Every account the file names and the account here it lands in: one of the same name, or the one its rows went to last time.",
+    ),
+  rowsWithoutAccount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("How many rows name none, which go to defaultAccountId."),
+  leftOut: z
+    .array(
+      z.object({
+        kind: z
+          .enum(statementLeftOutKinds)
+          .describe(
+            "investment: trades and holdings, which this ledger does not keep. pending: not booked at the bank yet, so it arrives in a later statement.",
+          ),
+        account: nullableStringSchema,
+        count: z.number().int().nonnegative(),
+      }),
+    )
+    .describe("What the file holds that an import leaves out. Tell the person."),
+  dateFormats: z
+    .array(z.enum(csvDateFormats))
+    .describe(
+      "More than one means the dates can be read either way, dateExample among them: ask the person and send dateFormat.",
+    ),
+  decimalSeparators: z.array(z.enum(csvDecimalSeparators)),
+  dateExample: nullableStringSchema,
+  amountExample: nullableStringSchema,
+} satisfies Record<keyof StatementPreview, z.ZodType>);
 
 // Name and email are what the consent screen asked to share — `profile` is
 // "See your name" and `email` "See your email address" — so each is null for a

@@ -162,6 +162,19 @@ import {
   stageCsv,
 } from "./services/import-export.js";
 import { csvStageInputSchema } from "../shared/csv.js";
+import {
+  parseStatementExportQuery,
+  statementExportSelectionSchema,
+  statementFormatInfo,
+  statementPreviewInputSchema,
+  statementStageInputSchema,
+} from "../shared/statement-file.js";
+import {
+  assertStatementWithinSizeLimit,
+  exportStatementFile,
+  previewStatementFile,
+  stageStatementFile,
+} from "./services/statement-file.js";
 import { deleteOwnAccount, summarizeOwnData } from "./services/account-deletion.js";
 import {
   clientName,
@@ -2246,6 +2259,35 @@ app.post("/api/v1/csv/stage", async (c) => {
   );
   c.set("streamSettled", settled);
   return response;
+});
+// A bank's own file, read and staged as a CSV is, less the column mapping: the
+// three spellings are the Simple Balance file's, below.
+app.post("/api/v1/statement-file:preview", async (c) =>
+  c.json(
+    await previewStatementFile(c.get("actor"), statementPreviewInputSchema.parse(await body(c))),
+  ),
+);
+app.post("/api/v1/statement-file:stage", async (c) => {
+  const input = statementStageInputSchema.parse(await body(c));
+  assertStatementWithinSizeLimit(input.file);
+  if (!wantsFrames(c)) return c.json(await stageStatementFile(c.get("actor"), input));
+  const { response, settled } = streamProgress(
+    c,
+    (report) => stageStatementFile(c.get("actor"), input, { onProgress: report }),
+    framedRefusal,
+  );
+  c.set("streamSettled", settled);
+  return response;
+});
+app.get("/api/v1/statement-file", async (c) => {
+  const selection = statementExportSelectionSchema.parse(parseStatementExportQuery(query(c)));
+  const result = await exportStatementFile(c.get("actor"), selection, {
+    maxRows: CSV_EXPORT_MAX_ROWS,
+    maxContentBytes: LEDGER_FILE_CONTENT_MAX_BYTES,
+  });
+  c.header("Content-Type", statementFormatInfo[selection.format].mediaType);
+  c.header("Content-Disposition", `attachment; filename="${result.fileName}"`);
+  return c.body(result.statementFile);
 });
 app.get("/api/v1/import-batches", async (c) =>
   c.json(await listActiveImportBatches(c.get("actor"), query(c))),

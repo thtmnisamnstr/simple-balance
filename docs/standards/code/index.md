@@ -155,19 +155,19 @@ leaves out:
 | `restriction` | 5,085 | Declined. |
 
 **Those are the numbers the decision was made on, and they are not today's.**
-Re-measured with `npx oxlint -A all -D <category>`, 2026-12-23: correctness 81,
-`suspicious` 4,241, `perf` 1,302, `pedantic` 6,074, `style` 66,110, `restriction`
-18,359. Five of those six are dated rather than held, which `writing.md` §A
+Re-measured with `npx oxlint -A all -D <category>`, 2026-12-24: correctness 82,
+`suspicious` 4,396, `perf` 1,349, `pedantic` 6,346, `style` 69,964, `restriction`
+19,646. Five of those six are dated rather than held, which `writing.md` §A
 measured number carries a test or a date allows only because holding a figure
 that moves with every file added would teach people to bump it without reading.
 The sixth is held, and it is the only one anybody acts on. The two columns do
 not measure the same rule set, which is most of the movement between them:
 
-- **`correctness` reads 81, and `npm run lint` still reads zero.** That command
-  overrides every exception `.oxlintrc.json` writes down, and the 81 are
+- **`correctness` reads 82, and `npm run lint` still reads zero.** That command
+  overrides every exception `.oxlintrc.json` writes down, and the 82 are
   exactly those exceptions: `prefer-tag-over-role` 35,
   `no-noninteractive-tabindex` 16, `no-autofocus` 11,
-  `control-has-associated-label` 9, `label-has-associated-control` 5,
+  `control-has-associated-label` 9, `label-has-associated-control` 6,
   `no-control-regex` 4, `anchor-has-content` 1. The category is
   denied and clean; this is what denying it with exceptions looks like from
   outside.
@@ -181,16 +181,16 @@ not measure the same rule set, which is most of the movement between them:
   acts on, so it is held by `tests/code-index-guide.test.ts` against both the
   linter and `.oxlintrc.json`: a rule silenced without a row here, or a row here
   for a rule nothing silences, fails.
-- **`suspicious` went 191 → 4,241 on one rule that cannot be right here.**
-  3,231 of them are `react-in-jsx-scope`, which React 19's automatic runtime
+- **`suspicious` went 191 → 4,396 on one rule that cannot be right here.**
+  3,323 of them are `react-in-jsx-scope`, which React 19's automatic runtime
   makes wrong in every file that renders anything. The `react` and `jsx-a11y`
   plugins were adopted after the original pass, so that column was measured
   without them.
-- **`perf` went 172 → 1,302, and the shape of the argument is unchanged.** 478 are
+- **`perf` went 172 → 1,349, and the shape of the argument is unchanged.** 506 are
   `no-await-in-loop`, which this codebase does on purpose — see `services.md`
-  §3.2. Of the other 824, 730 are `react-perf` rules on inline props
-  (`jsx-no-new-function-as-prop` 503, `jsx-no-new-array-as-prop` 110,
-  `jsx-no-new-object-as-prop` 64, `jsx-no-jsx-as-prop` 53) — a category this
+  §3.2. Of the other 843, 745 are `react-perf` rules on inline props
+  (`jsx-no-new-function-as-prop` 516, `jsx-no-new-array-as-prop` 113,
+  `jsx-no-new-object-as-prop` 64, `jsx-no-jsx-as-prop` 52) — a category this
   repository would have to be rewritten around rather than fixed into.
 
 Every number in the paragraph and the first bullet above moved between two
@@ -217,8 +217,8 @@ thing they ever see:
 One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
 sanitize user input (`src/shared/domain.ts:350-351`), one is the CSV-injection
-defense (`src/shared/csv.ts:654`), and one scrubs a CSP report before it reaches
-the log (`src/server/api.ts:1478`), where the body is attacker-controlled and a
+defense (`src/shared/csv.ts:656`), and one scrubs a CSP report before it reaches
+the log (`src/server/api.ts:1491`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
 one of these was written on purpose, and the code that strips control characters
@@ -231,7 +231,7 @@ codebase rather than about accessibility:
 
 | Rule | Why off |
 | --- | --- |
-| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:634`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2516`, `src/client/pages/ImportPage.tsx:1364`). Every site it flagged was correctly labeled. |
+| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:634`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2516`, `src/client/pages/ImportPage.tsx:1514`, `src/client/StatementFileExport.tsx:99`). Every site it flagged was correctly labeled. |
 | `jsx-a11y/control-has-associated-label` | Same: a table cell holding a `RowMenu` alone is named inside the component, which it cannot follow, and that is the commonest of its sites. It also flags `<option>` inside `<datalist>`, which needs no label, a row header whose text is one element deeper, and the empty footer cell under the report table's menu column, which holds nothing to label. |
 | `jsx-a11y/prefer-tag-over-role` | 35 sites in five shapes, and the two this row named are five of them: four `<svg role="img">`, which is the recommended way to expose an SVG and which oxlint 1.99 stopped reporting on the one in `src/client/charts.tsx`, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:984`). Of the rest, eight `role="status"` sit on a line saying what is loading, which part of a file is being read or which file is being sent up and six `role="group"`, five on an option bar and one around the fields of an account a CSV import will open — and **sixteen `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
 | `jsx-a11y/anchor-has-content` | Content arrives through `children`, which it cannot follow. |

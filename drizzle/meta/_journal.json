@@ -204,6 +204,13 @@
       "when": 1798077799156,
       "tag": "0028_oauth_provider_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798133157048,
+      "tag": "0029_statement_import_kind",
+      "breakpoints": true
     }
   ]
 }

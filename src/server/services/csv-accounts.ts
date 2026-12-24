@@ -115,6 +115,8 @@ export function planCsvAccounts(
   rows: readonly NamedCsvAccount[][],
   here: readonly AccountHere[],
   decisions: readonly CsvAccountDecision[] = [],
+  /** Where a name's rows went last time, for a bank that names a number. */
+  known: ReadonlyMap<string, string> = new Map(),
 ): CsvAccountPlan {
   const files = new Map<string, CsvFileAccount>();
   let rowsWithoutAccount = 0;
@@ -211,8 +213,12 @@ export function planCsvAccounts(
       const same = here.filter((account) => normalizeHumanName(account.name) === key);
       const open = same.filter((account) => !account.closed && inFileCurrency(account));
       const [closed] = same.filter((account) => account.closed);
+      const before = here.find((account) => account.id === known.get(key));
       if (open.length === 1) use(open[0]!);
-      else if (open.length) {
+      else if (!same.length && before && !before.closed && inFileCurrency(before)) {
+        use(before);
+        file.message = "Its rows went here last time.";
+      } else if (open.length) {
         file.message = `More than one account here is called "${file.inputName}".`;
       } else if (closed) {
         file.message = `"${closed.name}" here is ${closed.closed}, so it takes no new rows.`;
@@ -251,9 +257,13 @@ export async function settleCsvAccounts(
     dryRun: boolean;
     /** The earliest day a row naming this account states, by normalized name. */
     earliest: ReadonlyMap<string, string>;
+    /** What the file says each account held before its rows, by normalized name. */
+    openings?: ReadonlyMap<string, { date: string | null; amount: string }>;
+    /** What the history says opened an account. */
+    openedBy: string;
   },
 ) {
-  const { plan, here, defaultAccountId, dryRun, earliest } = input;
+  const { plan, here, defaultAccountId, dryRun, earliest, openings, openedBy } = input;
   const byId = new Map(here.map((account) => [account.id, account]));
   const settled = new Map<string, { id: string; name: string; currency: string }>();
   for (const file of plan.accounts) {
@@ -267,7 +277,9 @@ export async function settleCsvAccounts(
   if (plan.creates.size) {
     const open = async (within: DbTransaction) => {
       for (const [key, create] of plan.creates) {
-        const openingDate = create.openingDate ?? earliest.get(key);
+        const held = openings?.get(key);
+        const [first] = [held?.date, earliest.get(key)].filter(Boolean).sort();
+        const openingDate = create.openingDate ?? first;
         if (!openingDate) {
           throw validationError(
             `No row naming "${create.name}" has a date that could be read, so say which day it opens.`,
@@ -276,8 +288,8 @@ export async function settleCsvAccounts(
         }
         const made = await createAccount(
           actor,
-          { ...create, openingDate, openingBalance: "0" },
-          { auditOperation: "create_from_csv" },
+          { ...create, openingDate, openingBalance: held?.amount ?? "0" },
+          { auditOperation: openedBy },
           within,
         );
         settled.set(key, made);
@@ -320,7 +332,7 @@ export async function settleCsvAccounts(
         `The file has this row in ${currency} and "${account.name}" is in ${account.currency}. Choose an account in ${currency}.`,
       );
     }
-    return { id: account.id };
+    return { id: account.id, currency: account.currency };
   };
   return { accountOf, opened };
 }

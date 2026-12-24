@@ -158,11 +158,13 @@ category side to divide.
 
 ## Import a bank file
 
-1. Download a CSV statement from your bank.
-2. Open **Import/Export** and, under **Import a CSV**, choose the file and
-   match the columns: which one is the date, the amount (or debit/credit
-   pair), the payee. Press **Dry run** to see how each row will be read before
-   anything is saved.
+1. Download a statement from your bank. OFX, QFX (often called Quicken or
+   Web Connect), QIF and camt.053 files need no setting up, so take one of
+   those if your bank offers it. A CSV works too.
+2. Open **Import/Export** and, under **Import a CSV or bank file**, choose the
+   file. For a CSV, match the columns: which one is the date, the amount (or
+   debit/credit pair), the payee. Press **Dry run** to see how each row will be
+   read before anything is saved.
 3. Press **Stage all rows**. They land in **Staged**, a review queue where
    nothing counts toward balances yet.
 4. Press the **Review these N rows** link, look the batch over, fix anything
@@ -195,6 +197,25 @@ needs no column mapping at all. Splits, both amounts of a conversion, and
 descriptions a spreadsheet would mangle all come back as they left, and each row
 goes to the account it names. To move a whole ledger, with its opening balances,
 budgets and templates, use a Simple Balance file instead.
+
+### OFX, QFX, QIF and camt files
+
+These say which part of each line is the date, the amount and the payee, so
+there is nothing to match. You are asked for two things at most:
+
+- **Which account.** Most name the account, usually by its number. Choose where
+  it goes the first time and the next file from that bank remembers. A new
+  account opens with the balance the file says it had before its first line.
+- **How to read a QIF.** A QIF does not say whether 03/04/2026 is March or
+  April. If nothing in the file settles it, choose the date format before you
+  stage. The same goes for a decimal comma.
+
+Statements that overlap are fine: a line you already imported is left out, and
+the page says how many were. A CSV works differently: its repeated lines are
+flagged in **Staged**, for you to drop.
+
+Investment accounts are not kept here. A file of nothing but trades is refused,
+and trades in a file with other lines are left out and counted.
 
 ### A file with more than one account in it
 
@@ -249,9 +270,30 @@ row: notes and the rest of a transaction's text, the lines of a split, staged
 rows and the history. A larger ledger is refused with a sentence saying what to
 narrow — usually a date range at a time.
 
-To bring the file into another copy, see the next two sections; that copy
+To bring the file into another copy, see the two sections after it; that copy
 needs this release or a later one. For a spreadsheet of your transactions,
-Transactions → **Export CSV** is still the one to use.
+Transactions → **Export CSV** is still the one to use, and the next section is
+for another finance program.
+
+## Open your transactions in another finance program
+
+1. Open **Import/Export** and go to **Export for another finance program**.
+2. Choose the **File format** the other program opens. **QIF** is the one most
+   desktop programs read, and the only one of the four that carries categories
+   and splits. It has no currencies. **OFX**, **QFX** and **camt.053** carry
+   currencies and no categories.
+3. Choose **All accounts** or **Some accounts**, and **All time** or a **Date
+   range**. Each account opens with what it held the day before the range.
+4. Press **Export file**.
+
+For QIF, pick the date order the other program expects. Some programs read one
+account from a file, so export those one at a time. Quicken opens a QFX only if
+it carries the ID of a bank Quicken knows: open a QFX from your own bank in a
+text editor, find the number after `INTU.BID`, and put it in **Quicken bank
+ID**. Without one, use QIF.
+
+These files leave things out, and notes are in none of them. To keep a copy or
+move to another Simple Balance, export a Simple Balance file instead.
 
 ## Bring a Simple Balance file in
 

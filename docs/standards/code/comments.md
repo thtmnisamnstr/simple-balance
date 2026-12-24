@@ -3,7 +3,7 @@
 The one convention in this repository that is genuinely unusual, and the reason
 it pays.
 
-**27.5% of the non-blank lines in `src` are comments** — 22,402 of 81,459. That
+**26.9% of the non-blank lines in `src` are comments** — 22,786 of 84,827. That
 is far above what most codebases carry and far above what most style guides
 recommend. It is deliberate, and this guide exists so that nobody "tidies" it
 away and so that the density is spent on the right things.

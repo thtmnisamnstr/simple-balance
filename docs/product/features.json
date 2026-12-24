@@ -32,7 +32,7 @@
       "tier": "A",
       "rank": 3,
       "name": "Bring in a statement without retyping it",
-      "plain": "Download the file your bank gives you and upload it. It works out the layout, sorts the payees and categories, puts each row in the account it names if the file covers several, and flags anything that looks like a duplicate before it counts. Nothing arrives from your bank by itself.",
+      "plain": "Download the file your bank gives you, a CSV, OFX, QFX, QIF or camt.053, and upload it. It works out the layout, sorts the payees and categories, puts each row in the account it names if the file covers several, and flags anything that looks like a duplicate before it counts. Nothing arrives from your bank by itself.",
       "why": "Anybody arriving from a hosted competitor assumes the transactions turn up on their own, so the honest answer has to be somewhere they will read it rather than somewhere they will discover it.",
       "screen": "/import",
       "screenshot": "import"
@@ -42,7 +42,7 @@
       "tier": "A",
       "rank": 4,
       "name": "Your records stay yours",
-      "plain": "Run it on your own machine and nobody else has a copy. Export every transaction to a spreadsheet whenever you want, or the whole ledger, budgets and templates included, as one Simple Balance file another copy can take in whole.",
+      "plain": "Run it on your own machine and nobody else has a copy. Export every transaction to a spreadsheet whenever you want, or to the files other finance programs open, or the whole ledger, budgets and templates included, as one Simple Balance file another copy can take in whole.",
       "why": "It is a record of everything somebody spends money on.",
       "screen": "/import",
       "screenshot": "import"

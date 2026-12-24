@@ -45,6 +45,8 @@ const BROWSER_ONLY: Record<string, string> = {
     "Reachable as export_transactions_csv, which returns the same file as text with the dated name it is saved under. The route differs only in serving it as a download.",
   "GET /api/v1/ledger-file":
     "Reachable as export_ledger_file, which returns the same file as text. The route differs in serving it as a download, and the tool caps a call at 10,000 rows where the route allows 100,000. Entries and the history get round that by date range; staged rows and budget amounts have no date, so between 10,001 and 100,000 of either the download is the only way out that writes nothing, which the tool's description tells the agent.",
+  "GET /api/v1/statement-file":
+    "Reachable as export_statement_file, which returns the same file as text with the dated name it is saved under. The route differs in serving it as a download and in how much one call carries.",
 };
 
 /** What each REST route needs a tool to be reachable through. */
@@ -115,6 +117,8 @@ const COVERED_BY: Record<string, string> = {
   "POST /api/v1/transaction-templates/bulk-delete": "bulk_delete_transaction_templates",
   "POST /api/v1/csv/preview": "preview_csv",
   "POST /api/v1/csv/stage": "stage_csv",
+  "POST /api/v1/statement-file:preview": "preview_statement_file",
+  "POST /api/v1/statement-file:stage": "stage_statement_file",
   "POST /api/v1/ledger-file:preview": "preview_ledger_file",
   "POST /api/v1/ledger-file:add": "add_ledger_file",
   "POST /api/v1/ledger-file:move": "move_ledger_file",
@@ -148,6 +152,8 @@ const NO_ROUTE: Record<string, string> = {
     "The file the browser downloads from GET /api/v1/csv/export, which stays browser-only because it is a download. Both call exportTransactionsCsv and return the same text for the same filters, the tool with the name the download is saved under; the one filter only the tool is sent is argued in READ_UNOFFERED.",
   export_ledger_file:
     "The file the browser downloads from GET /api/v1/ledger-file, browser-only because it is a download. Both call exportLedgerFile, and the tool returns the same text and name, capped at 10,000 rows and one import part's bytes a call where the download allows 100,000 rows; staged rows and budget amounts over that leave only by the download, having no date to narrow them by.",
+  export_statement_file:
+    "The file the browser downloads from GET /api/v1/statement-file, browser-only because it is a download. Both call exportStatementFile, and the tool returns the same text and name, capped at 100 transactions and 60,000 characters a call where the download allows 100,000.",
   // The one pair here that is not bookkeeping, and the one that runs the
   // other way: no page calls a route for it because a person reads the same
   // words on the site. The reason the backward rule exists — a capability no
@@ -549,7 +555,7 @@ describe("what an agent can reach compared with the browser", () => {
    * one that does not. Written on all 42 gated tools it would be about 4,200
    * characters of one convention repeated per tool, for a reader who cannot
    * benefit. What a description owes is the behavior that differs by scope,
-   * which is these four and nothing else — so this is set equality rather than
+   * which is these five and nothing else — so this is set equality rather than
    * a floor, and it fails both when one of them loses its sentence and when
    * somebody starts pasting the scope onto the rest.
    */
@@ -563,6 +569,7 @@ describe("what an agent can reach compared with the browser", () => {
       "bulk_edit_staged_transactions",
       "create_budget_plan",
       "stage_csv",
+      "stage_statement_file",
       "update_staged_transaction",
     ]);
   });
@@ -1056,6 +1063,7 @@ describe("what the browser can reach compared with an agent", () => {
   const DOWNLOAD_OF: Readonly<Record<string, string>> = {
     export_transactions_csv: "GET /api/v1/csv/export",
     export_ledger_file: "GET /api/v1/ledger-file",
+    export_statement_file: "GET /api/v1/statement-file",
   };
 
   /**
@@ -1167,9 +1175,9 @@ describe("what the browser can reach compared with an agent", () => {
     // The population before anything is claimed about it: a reader that
     // stopped finding fields would compare nothing and pass, which is the way
     // this whole family of checks fails. The first six are the reads the field
-    // gap was found among, the two exports are the routeless reads
+    // gap was found among, the three exports are the routeless reads
     // `DOWNLOAD_OF` brings in, and the last three read through a POST route;
-    // today's comparison is forty-two fields.
+    // today's comparison is fifty fields.
     expect(population).toEqual(
       expect.arrayContaining([
         "get_financial_summary",
@@ -1180,6 +1188,7 @@ describe("what the browser can reach compared with an agent", () => {
         "list_payees",
         "export_transactions_csv",
         "export_ledger_file",
+        "export_statement_file",
         "preview_csv",
         "preview_ledger_file",
         "preview_bulk_transaction_selection",
@@ -1536,7 +1545,7 @@ describe("what the browser can reach compared with an agent", () => {
     }
 
     expect(unreachable).toEqual([]);
-    // Under today's 172, so a field retired on purpose fails nowhere but in
+    // Under today's 187, so a field retired on purpose fails nowhere but in
     // the form that stopped sending it.
     expect(compared).toBeGreaterThanOrEqual(150);
   });

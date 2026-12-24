@@ -5,6 +5,8 @@ import { type ChangeEvent, Fragment, useId, useMemo, useRef, useState } from "re
 import {
   APP_CSV_ACCOUNT_COLUMN,
   csvCell,
+  csvDateFormats,
+  csvDecimalSeparators,
   isAppExportCsv,
   suggestCsvMapping,
   type CsvDateFormat,
@@ -31,8 +33,17 @@ import {
 } from "../../shared/ledger-file.js";
 import { progressFraction, type ProgressEvent } from "../../shared/progress.js";
 import {
+  decodeStatementBytes,
+  detectStatementFormat,
+  STATEMENT_FILE_ACCEPT,
+  statementFormatInfo,
+  type StatementPreview,
+  type StatementRow,
+  unreadableFileAdvice,
+} from "../../shared/statement-file.js";
+import { AccountChoices, refusedSelection, useAccountChoices } from "../AccountChoices.js";
+import {
   api,
-  ApiClientError,
   apiStreamed,
   download,
   json,
@@ -71,7 +82,7 @@ import {
 } from "../CsvAccounts.js";
 import { newIdempotencyKey } from "../idempotency.js";
 import { LedgerFileImport } from "../LedgerFileImport.js";
-import { noAccountReason } from "../list-filters.js";
+import { StatementFileExport } from "../StatementFileExport.js";
 import { formatDate, formatMoney, movementSign } from "../money.js";
 import {
   largestStagedLeg,
@@ -135,6 +146,43 @@ const delimiterNames: Readonly<Record<string, string>> = {
   "\u001f": "unit separator",
 };
 
+const dateFormatLabels: Readonly<Record<CsvDateFormat, string>> = {
+  YMD: "YYYY-MM-DD",
+  MDY: "MM/DD/YYYY",
+  DMY: "DD/MM/YYYY",
+};
+
+const separatorLabels: Readonly<Record<CsvDecimalSeparator, string>> = {
+  ".": "1,234.56",
+  ",": "1.234,56",
+};
+
+/** A statement's lines as the file has them, under headings of our own. */
+const statementColumns: readonly { field: keyof StatementRow; heading: string }[] = [
+  { field: "date", heading: "Date" },
+  { field: "payee", heading: "Payee" },
+  { field: "amount", heading: "Amount" },
+  { field: "account", heading: "Account" },
+  { field: "other_account", heading: "Other account" },
+  { field: "category", heading: "Category" },
+  { field: "description", heading: "Description" },
+];
+
+/** What the file holds that stays out, and why, a sentence for each kind. */
+function leftOutSentences(leftOut: StatementPreview["leftOut"]) {
+  const count = (kind: StatementPreview["leftOut"][number]["kind"]) =>
+    leftOut.filter((left) => left.kind === kind).reduce((sum, left) => sum + left.count, 0);
+  const pending = count("pending");
+  return [
+    leftOut.some((left) => left.kind === "investment")
+      ? "The investment accounts in this file are left out: trades and holdings are not kept here."
+      : null,
+    pending
+      ? `${countOf(pending, "pending transaction is", "pending transactions are")} left out, and will be in a later statement once your bank has booked ${pending === 1 ? "it" : "them"}.`
+      : null,
+  ].filter((sentence) => sentence !== null);
+}
+
 function MappingField({
   label,
   hint,
@@ -172,7 +220,10 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   const queryClient = useQueryClient();
   const [csv, setCsv] = useState("");
   const [fileName, setFileName] = useState("");
+  // One of these two once a file is chosen: a CSV, or a file whose format says
+  // what its own fields are.
   const [preview, setPreview] = useState<CsvPreview | null>(null);
+  const [statement, setStatement] = useState<StatementPreview | null>(null);
   const [mapping, setMapping] = useState<Partial<CsvMapping>>({});
   const [defaultAccountId, setDefaultAccountId] = useState("");
   const [accountColumn, setAccountColumn] = useState<string | null>(null);
@@ -180,8 +231,10 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // Which file this is, so the accounts one names are never shown for another.
   // Unique rather than counted: the query cache outlives the page.
   const [fileKey, setFileKey] = useState("");
-  const [dateFormat, setDateFormat] = useState<CsvDateFormat>("YMD");
-  const [decimalSeparator, setDecimalSeparator] = useState<CsvDecimalSeparator>(".");
+  // Blank only for a statement whose dates or amounts read more than one way,
+  // until the person says which.
+  const [dateFormat, setDateFormat] = useState<CsvDateFormat | "">("YMD");
+  const [decimalSeparator, setDecimalSeparator] = useState<CsvDecimalSeparator | "">(".");
   const [result, setResult] = useState<StageResult | null>(null);
   const [resultReading, setResultReading] = useState("");
   const stageIdempotencyKey = useRef(newIdempotencyKey());
@@ -233,10 +286,13 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     // Each reading sends the whole file, and only a stage changes the answer.
     staleTime: Infinity,
   });
-  const fileAccounts = (accountColumn !== null && named.data?.accounts) || [];
+  const fileAccounts =
+    statement?.accounts ?? ((accountColumn !== null && named.data?.accounts) || []);
+  const namesAccounts = statement ? statement.accounts.length > 0 : accountColumn !== null;
+  const rowsWithoutAccount = (statement ?? named.data)?.rowsWithoutAccount ?? 0;
   const { decisions: accountDecisions, waiting } = csvAccountDecisions(fileAccounts, answers);
   // Asked for only where a row will land on it.
-  const asksForAccount = accountColumn === null || Boolean(named.data?.rowsWithoutAccount);
+  const asksForAccount = !namesAccounts || rowsWithoutAccount > 0;
   const accountForRows = asksForAccount ? defaultAccountId : "";
 
   // Everything that decides how the file is read. An interpretation made under
@@ -258,18 +314,41 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
 
   const previewMutation = useMutation({
     mutationFn: async (file: File) => {
+      // By what the file says, which is how the server tells, and in the
+      // encoding it was written in: older bank files are seldom UTF-8.
+      const text = decodeStatementBytes(new Uint8Array(await file.arrayBuffer()));
+      const advice = unreadableFileAdvice(text);
+      if (advice) throw new Error(advice);
+      if (detectStatementFormat(text)) {
+        const read = await api<StatementPreview>(
+          "/api/v1/statement-file:preview",
+          json({ file: text }),
+        );
+        return { contents: text, statement: read, name: file.name };
+      }
       const contents = await file.text();
       const parsed = await api<CsvPreview>("/api/v1/csv/preview", json({ csv: contents }));
       return { contents, parsed, name: file.name };
     },
-    onSuccess: ({ contents, parsed, name }) => {
+    onSuccess: ({ contents, parsed, statement: read, name }) => {
       setCsv(contents);
       setFileName(name);
-      setPreview(parsed);
+      setPreview(parsed ?? null);
+      setStatement(read ?? null);
       // The guess `preview_csv` hands an agent, so a person and an agent
       // importing one file start from one mapping. Worked out here only
       // against a server from before it sent one, by the function it calls.
-      setMapping(parsed.suggestedMapping ?? suggestCsvMapping(parsed.headers));
+      setMapping(parsed ? (parsed.suggestedMapping ?? suggestCsvMapping(parsed.headers)) : {});
+      const settled = <Way extends string>(ways: readonly Way[] | undefined, otherwise: Way) =>
+        ways && ways.length > 1 ? "" : (ways?.[0] ?? otherwise);
+      if (read) {
+        setDateFormat(settled(read.dateFormats, "YMD"));
+        setDecimalSeparator(settled(read.decimalSeparators, "."));
+      } else {
+        // As they were left for the last CSV, unless a statement blanked them.
+        setDateFormat((current) => current || "YMD");
+        setDecimalSeparator((current) => current || ".");
+      }
       // Chosen for them only when there is nothing to choose between. Picking
       // the alphabetically first of several put a file one press away from
       // landing in an account nobody had named — and the queue would then
@@ -278,7 +357,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
         (current) => current || (writableAccounts.length === 1 ? writableAccounts[0]!.id : ""),
       );
       const key = newIdempotencyKey();
-      const column = parsed.accountColumn ?? null;
+      const column = parsed?.accountColumn ?? null;
       if (column !== null) queryClient.setQueryData(["csv-accounts", key, column], parsed);
       setFileKey(key);
       setAccountColumn(column);
@@ -296,29 +375,54 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
 
   const stageMutation = useMutation({
     mutationFn: async (dryRun: boolean) => {
-      const request = json({
-        csv,
+      // Read here rather than in onSuccess: React Query re-reads its options on
+      // every render, so a control touched while the request was in flight would
+      // stamp a stale interpretation as the current one, which is the single
+      // thing the stamp exists to prevent.
+      const stamped = reading;
+      const about = {
         fileName,
         idempotencyKey: stageIdempotencyKey.current,
         defaultAccountId: accountForRows || undefined,
+        dryRun,
+      };
+      // A dry run stages nothing and does no per-row work, so there is
+      // nothing to report and it never asks. A real stage always asks: how
+      // many rows this file holds is not known until the server has parsed
+      // it, and the alternative — parsing it a second time in the browser to
+      // decide — is two readings of one file, which is the thing this app
+      // does not do.
+      if (statement) {
+        // Sent only where the file asked, since only a QIF may be told.
+        const asked = (ways: readonly string[], way: string) => (ways.length > 1 ? way : undefined);
+        const request = json({
+          ...about,
+          file: csv,
+          accountDecisions,
+          dateFormat: asked(statement.dateFormats, dateFormat),
+          decimalSeparator: asked(statement.decimalSeparators, decimalSeparator),
+        });
+        return {
+          reading: stamped,
+          value: dryRun
+            ? await api<StageResult>("/api/v1/statement-file:stage", request)
+            : await apiStreamed<StageResult>(
+                "/api/v1/statement-file:stage",
+                request,
+                setStageProgress,
+              ),
+        };
+      }
+      const request = json({
+        ...about,
+        csv,
         ...(accountColumn === null ? {} : { accountColumn, accountDecisions }),
         mapping: appExport ? undefined : mapping,
         dateFormat,
         decimalSeparator,
-        dryRun,
       });
       return {
-        // Read here rather than in onSuccess: React Query re-reads its options on
-        // every render, so a control touched while the request was in flight would
-        // stamp a stale interpretation as the current one, which is the single
-        // thing the stamp exists to prevent.
-        reading,
-        // A dry run stages nothing and does no per-row work, so there is
-        // nothing to report and it never asks. A real stage always asks: how
-        // many rows this file holds is not known until the server has parsed
-        // it, and the alternative — parsing it a second time in the browser to
-        // decide — is two readings of one file, which is the thing this app
-        // does not do.
+        reading: stamped,
         value: dryRun
           ? await api<StageResult>("/api/v1/csv/stage", request)
           : await apiStreamed<StageResult>("/api/v1/csv/stage", request, setStageProgress),
@@ -374,13 +478,14 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // buttons exist only once a file has been previewed, and the preview refuses
   // an empty one. And our own export has nothing to map, so naming columns
   // there sent somebody looking for controls this screen hides.
-  const accountsBlockedBecause =
-    accountColumn === null
-      ? defaultAccountId
-        ? undefined
-        : writableAccounts.length
-          ? "Choose the account to post the rows to."
-          : "Create an account to post the rows to first."
+  const accountsBlockedBecause = !namesAccounts
+    ? defaultAccountId
+      ? undefined
+      : writableAccounts.length
+        ? "Choose the account to post the rows to."
+        : "Create an account to post the rows to first."
+    : statement
+      ? (waiting ?? undefined)
       : named.error
         ? "Choose another account column."
         : !named.data || named.isFetching
@@ -388,21 +493,32 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
           : (waiting ?? undefined);
   const stageBlockedBecause = accountsBlockedBecause
     ? accountsBlockedBecause
-    : appExport
-      ? undefined
-      : !mapping.date
-        ? "Map the date column."
-        : !mapping.payee
-          ? "Map the payee column."
-          : !hasAmounts
-            ? "Map a signed amount column or one or both debit/credit columns."
-            : undefined;
+    : !dateFormat
+      ? "Choose how the file writes its dates."
+      : !decimalSeparator
+        ? "Choose how the file writes its amounts."
+        : appExport || statement
+          ? undefined
+          : !mapping.date
+            ? "Map the date column."
+            : !mapping.payee
+              ? "Map the payee column."
+              : !hasAmounts
+                ? "Map a signed amount column or one or both debit/credit columns."
+                : undefined;
   // One per distinct name, so a large statement's payees run to four digits
   // and group like every other count on the page (`common.md` §Prose).
   const resolved = (items: readonly { resolution: string }[], resolution: string) =>
     formatCount(items.filter((item) => item.resolution === resolution).length);
   const previewAccounts = [...(accounts.data ?? []), ...openedAccounts(accountDecisions)];
-  const sampleHeaders = useMemo(() => preview?.headers.slice(0, 8) ?? [], [preview]);
+  const fileRows: readonly Record<string, string>[] = statement?.rows ?? preview?.rows ?? [];
+  const sampleColumns = useMemo(
+    () =>
+      statement
+        ? statementColumns.filter(({ field }) => statement.rows.some((row) => row[field]))
+        : (preview?.headers.slice(0, 8) ?? []).map((field) => ({ field, heading: field })),
+    [preview, statement],
+  );
 
   /**
    * What to call the category a row names, whichever way it names it.
@@ -426,25 +542,25 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // The one account for every row, or for the rows a named column leaves blank,
   // which may also wait in the queue for theirs.
   const accountForAll =
-    asksForAccount && (writableAccounts.length || accountColumn !== null) ? (
+    asksForAccount && (writableAccounts.length || namesAccounts) ? (
       <Field
         label={
-          accountColumn === null
-            ? "Account"
-            : `Account for ${countOf(named.data?.rowsWithoutAccount ?? 0, "row", "rows")} naming none`
+          namesAccounts
+            ? `Account for ${countOf(rowsWithoutAccount, "row", "rows")} naming none`
+            : "Account"
         }
       >
         <Select
-          required={accountColumn === null}
+          required={!namesAccounts}
           value={defaultAccountId}
           onChange={(event) => setDefaultAccountId(event.target.value)}
         >
-          {accountColumn === null ? (
+          {namesAccounts ? (
+            <option value="">{DECIDE_IN_STAGED}</option>
+          ) : (
             <option value="" disabled>
               Choose an account
             </option>
-          ) : (
-            <option value="">{DECIDE_IN_STAGED}</option>
           )}
           {writableAccounts.map((account) => (
             <option key={account.id} value={account.id}>
@@ -455,8 +571,22 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       </Field>
     ) : null;
 
+  const accountsInFile = fileAccounts.length ? (
+    <CsvAccounts
+      accounts={fileAccounts}
+      open={writableAccounts}
+      defaultCurrency={defaultCurrency}
+      answers={answers}
+      onAnswer={(inputName, answer) =>
+        setAnswers((current) => new Map(current).set(inputName, answer))
+      }
+    />
+  ) : null;
+  const leftOut = leftOutSentences(statement?.leftOut ?? []);
+
   const csvHeading = useId();
   const fileHeading = useId();
+  const statementHeading = useId();
 
   // The file being read, named from the moment it is chosen: `fileName` is set
   // only once the preview answers, and a large file spends seconds on the way
@@ -495,11 +625,11 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       <section className="import-section" aria-labelledby={csvHeading}>
         <div className="section-title">
           <div>
-            <h2 id={csvHeading}>Import a CSV</h2>
+            <h2 id={csvHeading}>Import a CSV or bank file</h2>
             <p>
-              {appExport
+              {appExport || statement
                 ? "Check the accounts and the preview, then stage the rows."
-                : "Match your columns, check the preview, then stage the rows."}
+                : "Choose a file from your bank or another program, check the preview, then stage the rows."}
             </p>
           </div>
         </div>
@@ -521,7 +651,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
           <EmptyState
             icon={FileSpreadsheet}
             title="Every account is frozen"
-            body="A CSV needs an account its rows can be posted against, and a frozen account accepts no rows. One comes back into use when an account in use is archived or deleted, or if you upgrade."
+            body="An import needs an account its rows can be posted against, and a frozen account accepts no rows. One comes back into use when an account in use is archived or deleted, or if you upgrade."
             action={
               <Link className="button button-primary" to="/accounts">
                 Go to Accounts
@@ -534,14 +664,14 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
               <div className="step-heading">
                 <span>1</span>
                 <div>
-                  <h3>Choose a CSV file</h3>
+                  <h3>Choose a file</h3>
                   <p>Files are parsed in memory and the original is not stored on disk.</p>
                 </div>
               </div>
               <label className="file-drop">
                 <Upload size={26} />
                 <strong>{choosing ?? (fileName || "Drop in a file or browse")}</strong>
-                <span>Comma, semicolon, and tab delimiters are detected automatically.</span>
+                <span>CSV, QIF, OFX, QFX, or camt.053 XML.</span>
                 <span>A very large export may need importing one date range at a time.</span>
                 {/* Refused while busy the way `Button` refuses, never
                     `disabled`, for the reason the Simple Balance file's drop
@@ -549,7 +679,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     13.3). */}
                 <input
                   type="file"
-                  accept=".csv,text/csv"
+                  accept={`.csv,text/csv,${STATEMENT_FILE_ACCEPT}`}
                   aria-disabled={fileBusy || undefined}
                   onClick={(event) => {
                     if (fileBusy) event.preventDefault();
@@ -571,6 +701,76 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     ))}
                   </ul>
                 </Alert>
+              ) : null}
+              {statement ? (
+                <>
+                  <div className="step-heading">
+                    <span>2</span>
+                    <div>
+                      <h3>{namesAccounts ? "Check the accounts" : "Choose the account"}</h3>
+                      <p>
+                        Read as <strong>{statementFormatInfo[statement.format].label}</strong>, with{" "}
+                        {countOf(statement.rowCount, "row", "rows")}. The file names its own fields,
+                        so there is nothing to map.
+                      </p>
+                    </div>
+                  </div>
+                  {leftOut.length ? <Alert kind="info">{leftOut.join(" ")}</Alert> : null}
+                  <div className="form-grid">
+                    {accountForAll ? <div className="two-columns">{accountForAll}</div> : null}
+                    {accountsInFile}
+                    {statement.dateFormats.length > 1 || statement.decimalSeparators.length > 1 ? (
+                      <div className="two-columns">
+                        {statement.dateFormats.length > 1 ? (
+                          <Field
+                            label="Date format"
+                            hint={`"${statement.dateExample}" can be read more than one way, and the file does not say which.`}
+                          >
+                            <Select
+                              required
+                              value={dateFormat}
+                              onChange={(event) =>
+                                setDateFormat(event.target.value as CsvDateFormat)
+                              }
+                            >
+                              <option value="" disabled>
+                                Choose a format
+                              </option>
+                              {statement.dateFormats.map((format) => (
+                                <option key={format} value={format}>
+                                  {dateFormatLabels[format]}
+                                </option>
+                              ))}
+                            </Select>
+                          </Field>
+                        ) : null}
+                        {statement.decimalSeparators.length > 1 ? (
+                          <Field
+                            label="Decimal separator"
+                            hint={`"${statement.amountExample}" can be read more than one way, and the file does not say which.`}
+                          >
+                            <Select
+                              required
+                              value={decimalSeparator}
+                              onChange={(event) =>
+                                setDecimalSeparator(event.target.value as CsvDecimalSeparator)
+                              }
+                            >
+                              <option value="" disabled>
+                                Choose a separator
+                              </option>
+                              {statement.decimalSeparators.map((separator) => (
+                                <option key={separator} value={separator}>
+                                  {separatorLabels[separator]}
+                                </option>
+                              ))}
+                            </Select>
+                          </Field>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </>
               ) : null}
               {preview ? (
                 <>
@@ -622,9 +822,11 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                               setDateFormat(event.target.value as typeof dateFormat)
                             }
                           >
-                            <option value="YMD">YYYY-MM-DD</option>
-                            <option value="MDY">MM/DD/YYYY</option>
-                            <option value="DMY">DD/MM/YYYY</option>
+                            {csvDateFormats.map((format) => (
+                              <option key={format} value={format}>
+                                {dateFormatLabels[format]}
+                              </option>
+                            ))}
                           </Select>
                         </Field>
                       )}
@@ -636,17 +838,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     {accountColumn !== null && named.isPending ? (
                       <Skeleton height={64} label="Reading the accounts in the file…" />
                     ) : null}
-                    {fileAccounts.length ? (
-                      <CsvAccounts
-                        accounts={fileAccounts}
-                        open={writableAccounts}
-                        defaultCurrency={defaultCurrency}
-                        answers={answers}
-                        onAnswer={(inputName, answer) =>
-                          setAnswers((current) => new Map(current).set(inputName, answer))
-                        }
-                      />
-                    ) : null}
+                    {accountsInFile}
                     {appExport ? null : (
                       <>
                         <div className="two-columns">
@@ -715,8 +907,11 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                                 setDecimalSeparator(event.target.value as CsvDecimalSeparator)
                               }
                             >
-                              <option value=".">1,234.56</option>
-                              <option value=",">1.234,56</option>
+                              {csvDecimalSeparators.map((separator) => (
+                                <option key={separator} value={separator}>
+                                  {separatorLabels[separator]}
+                                </option>
+                              ))}
                             </Select>
                           </Field>
                         </div>
@@ -748,6 +943,10 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                       </>
                     )}
                   </div>
+                </>
+              ) : null}
+              {preview || statement ? (
+                <>
                   <div className="step-heading">
                     <span>3</span>
                     <div>
@@ -818,7 +1017,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                         <strong>{formatCount(result.invalidCount)}</strong> needing attention out of{" "}
                         {formatCount(result.rowCount)} rows.
                         {result.skippedCount
-                          ? ` ${countOf(result.skippedCount, "transfer", "transfers")} left out, because another file already brought ${result.skippedCount === 1 ? "it" : "them"}.`
+                          ? ` ${statement ? countOf(result.skippedCount, "row", "rows") : countOf(result.skippedCount, "transfer", "transfers")} left out, because another file already brought ${result.skippedCount === 1 ? "it" : "them"}.`
                           : null}
                         {!result.importBatchId ? (
                           " Nothing was changed during this dry run."
@@ -882,8 +1081,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     {Math.min(interpreted.sample.length, PREVIEW_ROWS)} of{" "}
                     {formatCount(interpreted.rowCount)} rows
                   </Badge>
-                ) : preview ? (
-                  <Badge tone="blue">{formatCount(preview.rows.length)} sampled</Badge>
+                ) : fileRows.length ? (
+                  <Badge tone="blue">{formatCount(fileRows.length)} sampled</Badge>
                 ) : null}
               </header>
               {/* The categories are read only to name each row's category here,
@@ -993,7 +1192,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     </tbody>
                   </table>
                 </div>
-              ) : preview?.rows.length ? (
+              ) : fileRows.length ? (
                 <>
                   <div
                     className="preview-table-wrap"
@@ -1005,15 +1204,15 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                       <caption className="sr-only">Preview of the file being imported</caption>
                       <thead>
                         <tr>
-                          {sampleHeaders.map((header) => (
-                            <th scope="col" key={header}>
-                              {header}
+                          {sampleColumns.map(({ field, heading }) => (
+                            <th scope="col" key={field}>
+                              {heading}
                             </th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {preview.rows.slice(0, PREVIEW_ROWS).map((row, index) => (
+                        {fileRows.slice(0, PREVIEW_ROWS).map((row, index) => (
                           <tr key={index}>
                             {/* `csvCell`, not `row[header]`, and this is the one
                               place in the client that indexes a parsed row by a
@@ -1027,8 +1226,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                               the file is picked, before any mapping or
                               staging. The file is RFC 4180-conformant; the
                               server reader has used `csvCell` all along. */}
-                            {sampleHeaders.map((header) => (
-                              <td key={header}>{csvCell(row, header)}</td>
+                            {sampleColumns.map(({ field }) => (
+                              <td key={field}>{csvCell(row, field)}</td>
                             ))}
                           </tr>
                         ))}
@@ -1074,6 +1273,20 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       </section>
 
       <LedgerFileExport />
+
+      <section className="import-section" aria-labelledby={statementHeading}>
+        <div className="section-title">
+          <div>
+            <h2 id={statementHeading}>Export for another finance program</h2>
+            <p>
+              Your accounts as the statement files banks and other programs use, each with its
+              opening balance. Notes, budgets and templates stay behind, so to keep a copy or to
+              move to another Simple Balance, export a Simple Balance file instead.
+            </p>
+          </div>
+        </div>
+        <StatementFileExport />
+      </section>
     </>
   );
 }
@@ -1108,40 +1321,6 @@ const KIND_CHOICES: readonly { kind: LedgerFileKind; label: string }[] = [
 type AccountDetail = "accounts" | "entries" | "range";
 
 /**
- * A selection the shared schema refused, in the shape a server refusal arrives
- * in.
- *
- * Checked before anything is fetched, with the schema the route parses, so the
- * sentence beside a field is the one the server would have answered with and a
- * range that ends before it starts never costs a request. An `ApiClientError`
- * because that is what `ErrorSummary` and `Field` read: each sentence with the
- * request path it is about, so the end date says its own.
- */
-function refusedSelection(
-  issues: readonly { path: readonly PropertyKey[]; message: string; code?: string }[],
-) {
-  const kept = issues.map((issue) => {
-    const path = issue.path.map(String).join(".");
-    // The shared sentence is right for the route and the tool, where leaving
-    // the ids out exports every account. Here the same move is unticking every
-    // box, which disables the button, so the page names the move that works on
-    // it instead (`common.md` §Errors: the advice is the part that differs).
-    const message =
-      path === "accountIds" && issue.code === "too_big"
-        ? `Choose at most ${MAX_LEDGER_FILE_ACCOUNT_CHOICES} accounts, or choose Everything to export every account`
-        : issue.message;
-    return { path, message };
-  });
-  return new ApiClientError(
-    "VALIDATION_ERROR",
-    kept[0]!.message,
-    kept,
-    kept.map((issue) => issue.message),
-    kept,
-  );
-}
-
-/**
  * The export half of the page: a Simple Balance file of the whole ledger, or of
  * the accounts somebody picks.
  *
@@ -1166,28 +1345,10 @@ export function LedgerFileExport() {
   );
   const [ranged, setRanged] = useState(false);
   const [detail, setDetail] = useState<AccountDetail>("accounts");
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
 
-  // Archived accounts too, because a file is how an account somebody has put
-  // away takes its history to another copy. Not fetched until Some accounts is
-  // chosen: Everything names no account and needs no list.
-  const accounts = useQuery({
-    queryKey: ["accounts", "including-archived"],
-    queryFn: () => api<Account[]>("/api/v1/accounts?includeArchived=true"),
-    enabled: scope === "chosen",
-  });
-  // The accounts in use first and the archived ones after them, each in the
-  // server's name order, so the ones somebody is most likely picking from are
-  // the ones at the top.
-  const listed = useMemo(() => {
-    const all = accounts.data ?? [];
-    return [
-      ...all.filter((account) => !account.archivedAt),
-      ...all.filter((account) => account.archivedAt),
-    ];
-  }, [accounts.data]);
+  const choices = useAccountChoices(scope === "chosen");
 
   const entries = kinds.has("entries");
   const history = kinds.has("history");
@@ -1197,12 +1358,7 @@ export function LedgerFileExport() {
   const rangeable = entries || history;
   const withDeleted = kinds.has("deletedEntries");
   const range = { ...(start ? { start } : {}), ...(end ? { end } : {}) };
-  // Narrowed to the accounts still listed, as the active-account chooser does:
-  // the list can change under a held choice, and an id that has gone would turn
-  // the whole export into "Account not found".
-  const accountIds = listed
-    .filter((account) => chosen.has(account.id))
-    .map((account) => account.id);
+  const { accountIds } = choices;
   const sent: ReadonlySet<LedgerFileKind> =
     scope === "all"
       ? kinds
@@ -1234,20 +1390,14 @@ export function LedgerFileExport() {
     ...((scope === "all" ? rangeable && ranged : detail === "range") ? range : {}),
   };
 
-  const listReady = Boolean(accounts.data?.length);
-  const disabled =
-    scope === "all" ? selection.kinds.length === 0 : !listReady || accountIds.length === 0;
+  const disabled = scope === "all" ? selection.kinds.length === 0 : accountIds.length === 0;
   const disabledReason =
-    scope === "all"
-      ? "Choose at least one kind of record to export."
-      : listReady
-        ? "Choose at least one account to export."
-        : noAccountReason(accounts);
+    scope === "all" ? "Choose at least one kind of record to export." : choices.disabledReason;
 
   const exportFile = useMutation({
     mutationFn: async (asked: LedgerFileSelection) => {
       const checked = ledgerFileSelectionSchema.safeParse(asked);
-      if (!checked.success) throw refusedSelection(checked.error.issues);
+      if (!checked.success) throw refusedSelection(checked.error.issues, "Everything");
       // `export_ledger_file` answers with `ledgerFile`, `rowCount` and
       // `fileName`, and the page reads none of the three by name (`web.md`
       // 11.9): the route serves the same text as the response body, which goes
@@ -1480,51 +1630,10 @@ export function LedgerFileExport() {
           </>
         ) : (
           <>
-            <Field
-              as="group"
-              label="Accounts"
+            <AccountChoices
+              choices={choices}
               hint={`Up to ${MAX_LEDGER_FILE_ACCOUNT_CHOICES} accounts in one file. Archived accounts are listed too. Where a transfer runs to an account you did not choose, that account travels by its name only.`}
-              name="accountIds"
-            >
-              {accounts.error ? (
-                <Alert>{accounts.error.message}</Alert>
-              ) : accounts.isPending ? (
-                <Skeleton height={64} label="Loading accounts…" />
-              ) : listed.length ? (
-                <ul className="ledger-export-choices ledger-export-accounts">
-                  {listed.map((account) => (
-                    <li key={account.id}>
-                      <label className="check-label">
-                        <input
-                          type="checkbox"
-                          checked={chosen.has(account.id)}
-                          onChange={(event) => {
-                            const next = new Set(chosen);
-                            if (event.target.checked) next.add(account.id);
-                            else next.delete(account.id);
-                            setChosen(next);
-                          }}
-                        />
-                        {/* The spaces are for the name a screen reader reads,
-                            which runs the parts together without them; on
-                            screen the label's gap does the spacing. Frozen
-                            accounts carry no mark: a frozen account is fully
-                            readable, and reading is all an export does. */}
-                        {account.name} <span className="subtle">{account.currency}</span>
-                        {account.archivedAt ? (
-                          <>
-                            {" "}
-                            <Badge>Archived</Badge>
-                          </>
-                        ) : null}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <Note>There are no accounts to choose from yet.</Note>
-              )}
-            </Field>
+            />
             <div className="field">
               <span className="field-label" id={`${detailGroup}-question`}>
                 With their transactions

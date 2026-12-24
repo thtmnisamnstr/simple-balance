@@ -828,7 +828,7 @@ describe("the CSV import, with frozen accounts in the ledger", () => {
     // accounts nothing is chosen for the person at all — the first of several
     // was, until the 0.2.0 sandbox smoke test — so the choice is made here.
     const { container, staged } = mountImport([FROZEN, LIVE, OTHER]);
-    await screen.findByRole("heading", { name: "Choose a CSV file" });
+    await screen.findByRole("heading", { name: "Choose a file" });
     const csv = "date,payee,amount\n2026-07-31,Market,-12.34";
     const file = new File([csv], "bank.csv", { type: "text/csv" });
     Object.defineProperty(file, "text", { value: async () => csv });
@@ -853,7 +853,7 @@ describe("the CSV import, with frozen accounts in the ledger", () => {
   it("says so when every account is frozen, rather than offering an empty picker", async () => {
     mountImport([FROZEN, { ...OTHER, active: false, frozen: true }]);
     expect(await screen.findByRole("heading", { name: "Every account is frozen" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Choose a CSV file" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Choose a file" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to Accounts" })).toHaveAttribute(
       "href",
       "/accounts",

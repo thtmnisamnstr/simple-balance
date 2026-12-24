@@ -85,7 +85,7 @@ async function chooseFile(csv: string, name: string) {
       </BrowserRouter>
     </QueryClientProvider>,
   );
-  await screen.findByRole("heading", { name: "Choose a CSV file" });
+  await screen.findByRole("heading", { name: "Choose a file" });
   const file = new File([csv], name, { type: "text/csv" });
   Object.defineProperty(file, "text", { value: async () => csv });
   fireEvent.change(container.querySelector('input[type="file"]')!, {
@@ -164,7 +164,7 @@ describe("CSV reference resolution UI", () => {
         <ImportPage defaultCurrency="USD" />
       </QueryClientProvider>,
     );
-    await screen.findByRole("heading", { name: "Choose a CSV file" });
+    await screen.findByRole("heading", { name: "Choose a file" });
 
     const file = new File([csv], "bank.csv", { type: "text/csv" });
     Object.defineProperty(file, "text", { value: async () => csv });

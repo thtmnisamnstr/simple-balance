@@ -50,6 +50,9 @@ const NOT_A_NUMBER: Record<string, string> = {
   "account.closed": "Why an account takes no rows: archived or frozen.",
   "account.currency": "An ISO currency code.",
   "either(file.currencies)": "The currency codes the file states for an account, joined.",
+  label: "What a statement file's format is called.",
+  "statement.dateExample": "A date as the caller's file writes it.",
+  "statement.amountExample": "An amount as the caller's file writes it, not one read from it.",
 };
 
 /**
@@ -83,6 +86,10 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
     because:
       "`ledgerBalanceRefusal` in `src/shared/ledger-file-move.ts`, the balance check a move's last part is held to. It builds the details itself, every figure its sentences state among them — `expected`, `actual` and `difference` for the account named, and each mismatch's in `issues` — and `tests/ledger-file-move.test.ts` holds both the sentence and those fields.",
     carries: "details",
+  },
+  refusal: {
+    because:
+      "`cannotHold` in `src/server/statement-write.ts` names an account, its currency and a format, and no number.",
   },
   "refusal.message": {
     because:

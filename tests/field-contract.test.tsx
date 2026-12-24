@@ -255,7 +255,7 @@ describe("a field around a composite", () => {
  * entry here is a tag's whole text with its whitespace run together.
  */
 const NOT_A_FIELD = new Set([
-  'src/client/pages/ImportPage.tsx:<input type="file" accept=".csv,text/csv" aria-disabled={fileBusy || undefined} onClick={(event) => { if (fileBusy) event.preventDefault(); }} onChange={chooseFile} />',
+  'src/client/pages/ImportPage.tsx:<input type="file" accept={`.csv,text/csv,${STATEMENT_FILE_ACCEPT}`} aria-disabled={fileBusy || undefined} onClick={(event) => { if (fileBusy) event.preventDefault(); }} onChange={chooseFile} />',
   'src/client/LedgerFileImport.tsx:<input type="file" accept=".json,application/json" aria-disabled={busy || undefined} onClick={(event) => { if (busy) event.preventDefault(); }} onChange={chooseFile} />',
 ]);
 

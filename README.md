@@ -4,7 +4,7 @@ Simple Balance is a free budget app and spending tracker. Every account is on
 one page, and any figure you doubt opens into the entries that produced it. Use
 it in your browser at [app.smpl.money](https://app.smpl.money), or run your own
 copy. Its website and docs are at [smpl.money](https://smpl.money). There is no
-bank connection today: you download a CSV from your bank and import it.
+bank connection today: you download a file from your bank and import it.
 
 - **Numbers you can follow back.** Every account has a register: each posting
   with the balance before and after it, so a total that looks wrong has a row
@@ -13,11 +13,11 @@ bank connection today: you download a CSV from your bank and import it.
 - **Every account, one page.** Checking, savings, credit cards, cash, loans,
   investments and crypto wallets, each in its own currency, with balances as of
   any date you ask for.
-- **Statements, without retyping them.** Point it at a bank CSV and it works out
-  the format, maps the columns, and sorts the categories and payees. It flags
-  anything that looks like a transaction you already have, and nothing counts
-  until you say so. Nothing arrives from your bank on its own — there is no
-  connection to one, and the import is a file you downloaded.
+- **Statements, without retyping them.** Point it at a CSV, OFX, QFX, QIF or
+  camt.053 file from your bank and it works out the format and sorts the
+  categories and payees. It flags anything that looks like a transaction you
+  already have, and nothing counts until you say so. Nothing arrives from your
+  bank on its own: the import is a file you downloaded.
 - **Nothing to remember.** Rent, a salary, a subscription: set it up once and it
   proposes itself when it is due, with an email if you want one.
 - **Reports that add up.** Net worth, income against expense, spending by

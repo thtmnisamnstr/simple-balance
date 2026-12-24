@@ -30,6 +30,7 @@ import {
   rowsToCsv,
   suggestCsvAccountColumn,
   MAX_CSV_ACCOUNT_NAMES,
+  type CsvAccountDecision,
   type CsvAccountsPreview,
   type CsvFileAccount,
   type CsvPreview,
@@ -56,6 +57,8 @@ import {
   planCsvAccounts,
   repeatedTransfers,
   settleCsvAccounts,
+  type CsvAccountPlan,
+  type NamedCsvAccount,
 } from "./csv-accounts.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
 import {
@@ -78,7 +81,7 @@ import { payeeSummaries, preferredPayee, seedCanonicalPayeeCache } from "./payee
 import { preferredCategory } from "./categories.js";
 import { insertImportedStages } from "./staging.js";
 import { ACCOUNT_UNAVAILABLE, listAllTransactions } from "./transactions.js";
-import { csvRowsStaged } from "../metrics.js";
+import { csvRowsStaged, statementRowsStaged } from "../metrics.js";
 
 /**
  * The size limit, applied wherever a CSV arrives rather than only where one is
@@ -494,8 +497,8 @@ async function resolveImportedCategories(
   tx: DbTransaction,
   actor: Actor,
   rows: CsvStageRow[],
-  rawRows: Record<string, string>[],
-  categoryColumn: string | undefined,
+  rawRows: readonly object[],
+  source: Pick<ImportSource<object>, "kind" | "categoryColumn" | "categoryKinds">,
   categoryRows: CategoryRow[],
   mutate: boolean,
   mayMutateCategories: boolean,
@@ -588,8 +591,8 @@ async function resolveImportedCategories(
       // whoever set up the mapping named.
       typeof target.categoryName === "string" && target.categoryName
         ? target.categoryName
-        : categoryColumn && rawRows[index]
-          ? csvCell(rawRows[index]!, categoryColumn)
+        : source.categoryColumn && rawRows[index]
+          ? csvCell(rawRows[index] as Record<string, string>, source.categoryColumn)
           : "",
     );
     if (!inputName) continue;
@@ -691,6 +694,9 @@ async function resolveImportedCategories(
     }
   };
 
+  // The file's own list, where it has one, over a count of its rows.
+  for (const [name, group] of groups) group.kind = source.categoryKinds?.get(name) ?? group.kind;
+
   const categoryByName = new Map<string, CategoryRow>();
   for (const category of [...categoryRows].sort(preferredCategory)) {
     const normalizedName = normalizeHumanName(category.name);
@@ -753,7 +759,7 @@ async function resolveImportedCategories(
         await writeAudit(tx, actor, {
           entityType: "category",
           entityId: existing.id,
-          operation: "update_from_csv",
+          operation: `update_from_${source.kind}`,
           before: serializeRow(existing),
           after: serializeRow(updated),
         });
@@ -804,7 +810,7 @@ async function resolveImportedCategories(
       await writeAudit(tx, actor, {
         entityType: "category",
         entityId: created.id,
-        operation: "create_from_csv",
+        operation: `create_from_${source.kind}`,
         after: serializeRow(created),
       });
       assign(group, categoryId);
@@ -829,10 +835,10 @@ const draftAccountIds = (draft: TransactionDraft) =>
       ? [draft.fromAccountId]
       : [draft.fromAccountId, draft.toAccountId];
 
-function earliestByAccount(
-  rows: readonly Record<string, string>[],
-  namedIn: (row: Record<string, string>) => { name: string }[],
-  dateOf: (row: Record<string, string>) => string | null,
+function earliestByAccount<Row>(
+  rows: readonly Row[],
+  namedIn: (row: Row) => { name: string }[],
+  dateOf: (row: Row) => string | null,
 ) {
   const earliest = new Map<string, string>();
   for (const row of rows) {
@@ -875,7 +881,6 @@ export async function stageCsv(
     mayCreateAccounts?: boolean;
     onProgress?: (event: ProgressEvent) => void;
   } = {},
-  transaction?: DbTransaction,
 ) {
   const mayMutateCategories = options.mayMutateCategories ?? true;
   const parsed = csvStageInputSchema.parse(input);
@@ -901,7 +906,7 @@ export async function stageCsv(
       parsedCsv.errors.map((error) => ({ ...error, row: csvFileLine(error) })),
     );
   }
-  const { accountColumn, accountDecisions = [], defaultAccountId, mapping } = parsed;
+  const { accountColumn, accountDecisions = [], mapping } = parsed;
   const appExport = isAppExportCsv(parsedCsv.headers);
   if (accountColumn) assertAccountColumn(accountColumn, parsedCsv.headers, appExport);
   if (
@@ -927,11 +932,100 @@ export async function stageCsv(
     ...(accountColumn ? { accountColumn, accountDecisions } : {}),
   };
 
+  const { rows } = parsedCsv;
+  const namedIn = accountColumn
+    ? (row: Record<string, string>) => accountsNamedIn(row, accountColumn, appExport)
+    : null;
+  return stageImport(
+    actor,
+    {
+      ...parsed,
+      kind: "csv",
+      claims: "csv.stage",
+      fileHash,
+      idempotencyPayload,
+      rows,
+      namedIn,
+      dateOf: (row) =>
+        appExport ? row.date : mapping ? csvRowDate(row, { ...parsed, mapping }) : null,
+      alreadyHere: async (tx) => {
+        const repeated = accountColumn ? await repeatedTransfers(tx, actor, rows) : [];
+        return new Map([...repeated].map((index) => [index, null]));
+      },
+      checkAccounts: (plan) => assertCsvAccountCount(plan, accountColumn!),
+      drafts: (kept, accountsOf) =>
+        appExport
+          ? kept.map((row) => appExportDraft(row, accountsOf(row), Boolean(accountColumn)))
+          : normalizeCsvRows(kept, {
+              ...parsed,
+              mapping: mapping!,
+              accountOf: (row) => accountsOf(row)[0]!,
+            }),
+      categoryColumn: appExport ? "category_name" : mapping?.category,
+      foreignCategoryIds: appExport,
+      delimiter: parsedCsv.delimiter,
+      mapping: () => ({ ...mapping, ...(accountColumn ? { account: accountColumn } : {}) }),
+    },
+    { mayMutateCategories, onProgress: options.onProgress },
+  );
+}
+
+/** What an import has read from its file, for `stageImport` to put in the queue. */
+export type ImportSource<Row extends object> = {
+  kind: Exclude<ImportBatchKind, "ledger_file">;
+  /** The name its idempotency key is claimed under. */
+  claims: "csv.stage" | "statement.stage";
+  fileName: string;
+  fileHash: string;
+  idempotencyKey: string;
+  idempotencyPayload: object;
+  dryRun: boolean;
+  /** Every row of the file, each kept on the staged row it becomes. */
+  rows: Row[];
+  /** The accounts a row names, or null where every row goes to one account. */
+  namedIn: ((row: Row) => NamedCsvAccount[]) | null;
+  /** Whether a transfer's side the file leaves unnamed is the account chosen for it. */
+  unnamedSides?: boolean;
+  dateOf: (row: Row) => string | null;
+  defaultAccountId?: string;
+  accountDecisions?: CsvAccountDecision[];
+  /** The rows here already, by place, and what is left of each: nothing, or a row. */
+  alreadyHere: (tx: DbTransaction) => Promise<ReadonlyMap<number, Row | null>>;
+  /** Where a name's rows went last time, by normalized name. */
+  known?: (tx: DbTransaction) => Promise<ReadonlyMap<string, string>>;
+  /** What the file says each account held before its rows, by normalized name. */
+  openings?: ReadonlyMap<string, { date: string | null; amount: string }>;
+  checkAccounts: (plan: CsvAccountPlan) => void;
+  drafts: (rows: Row[], accountsOf: (row: Row) => CsvRowAccount[]) => CsvStageRow[];
+  categoryColumn?: string;
+  /** Which way the file itself says a category runs, by normalized name. */
+  categoryKinds?: ReadonlyMap<string, CategoryKind>;
+  /** Whether the file's category ids may be another ledger's. */
+  foreignCategoryIds: boolean;
+  delimiter: string;
+  /** What the batch keeps of how the file was read, given where its names went. */
+  mapping: (accounts: readonly CsvFileAccount[]) => Record<string, unknown>;
+};
+
+/**
+ * Put a file's rows in the queue, or say what doing that would come to.
+ *
+ * One function for a CSV and a statement, because everything after the read is
+ * the same: the accounts the file names, the categories and payees, the batch
+ * and the retry.
+ */
+export async function stageImport<Row extends object>(
+  actor: Actor,
+  source: ImportSource<Row>,
+  options: { mayMutateCategories: boolean; onProgress?: (event: ProgressEvent) => void },
+  transaction?: DbTransaction,
+) {
+  const { rows: fileRows, namedIn, defaultAccountId, accountDecisions, dryRun } = source;
   let replayed = false;
-  expectRows(parsedCsv.rowCount);
+  expectRows(fileRows.length);
   const outcome = await withTransaction(transaction, async (tx) => {
-    if (!parsed.dryRun) {
-      await lockIdempotencyKey(tx, actor, "csv.stage", parsed.idempotencyKey);
+    if (!dryRun) {
+      await lockIdempotencyKey(tx, actor, source.claims, source.idempotencyKey);
       const existing = await getIdempotent<{
         fileName: string;
         rowCount: number;
@@ -943,7 +1037,7 @@ export async function stageCsv(
           Partial<Pick<CsvReferenceResolution, "accounts">>;
         importBatchId: string;
         stagedIds: string[];
-      }>(tx, actor, "csv.stage", parsed.idempotencyKey, idempotencyPayload);
+      }>(tx, actor, source.claims, source.idempotencyKey, source.idempotencyPayload);
       if (existing) {
         replayed = true;
         // A record from before accounts were read has neither field, and the
@@ -962,23 +1056,27 @@ export async function stageCsv(
       );
     }
 
-    const repeated = accountColumn
-      ? await repeatedTransfers(tx, actor, parsedCsv.rows)
-      : new Set<number>();
-    const rawRows = parsedCsv.rows.filter((_, index) => !repeated.has(index));
+    const alreadyHere = await source.alreadyHere(tx);
+    const rawRows = fileRows.flatMap((row, index) => {
+      const left = alreadyHere.has(index) ? alreadyHere.get(index) : row;
+      return left ? [left] : [];
+    });
     let accounts: CsvFileAccount[] = [];
-    let accountsOf = (_row: Record<string, string>): CsvRowAccount[] => [{ id: defaultAccountId! }];
+    let accountsOf = (_row: Row): CsvRowAccount[] => [{ id: defaultAccountId! }];
     let opened: ReadonlyMap<string, string> = new Map();
-    if (accountColumn) {
-      const namedIn = (row: Record<string, string>) =>
-        accountsNamedIn(row, accountColumn, appExport);
+    if (namedIn) {
       // Over the whole file, repeats included, because the preview was: a name
       // only a skipped transfer has was still asked about, and answered.
-      const plan = planCsvAccounts(parsedCsv.rows.map(namedIn), here, accountDecisions);
-      assertCsvAccountCount(plan, accountColumn);
+      const plan = planCsvAccounts(
+        fileRows.map(namedIn),
+        here,
+        accountDecisions,
+        await source.known?.(tx),
+      );
+      source.checkAccounts(plan);
       accounts = plan.accounts;
       const undecided = accounts.filter((account) => account.resolution === "undecided");
-      if (undecided.length && !parsed.dryRun) {
+      if (undecided.length && !dryRun) {
         throw validationError(
           `Decide what to do about ${undecided.length === 1 ? `"${undecided[0]!.inputName}"` : `${undecided.length} accounts`} in the file before staging it.`,
           { field: "accountDecisions", count: undecided.length, accounts: undecided },
@@ -988,27 +1086,23 @@ export async function stageCsv(
         plan,
         here,
         defaultAccountId,
-        dryRun: parsed.dryRun,
-        earliest: earliestByAccount(parsedCsv.rows, namedIn, (row) =>
-          appExport ? row.date : mapping ? csvRowDate(row, { ...parsed, mapping }) : null,
-        ),
+        dryRun,
+        earliest: earliestByAccount(fileRows, namedIn, source.dateOf),
+        openings: source.openings,
+        openedBy: `create_from_${source.kind}`,
       });
       opened = settled.opened;
       accountsOf = (row) => {
         const named = namedIn(row);
-        return named.map((account) => settled.accountOf(account, named.length > 1));
+        return named.map((account) =>
+          settled.accountOf(account, named.length > 1 && !source.unnamedSides),
+        );
       };
     }
 
-    const rows: CsvStageRow[] = appExport
-      ? rawRows.map((row) => appExportDraft(row, accountsOf(row), Boolean(accountColumn)))
-      : normalizeCsvRows(rawRows, {
-          ...parsed,
-          mapping: mapping!,
-          accountOf: (row) => accountsOf(row)[0]!,
-        });
+    const rows = source.drafts(rawRows, accountsOf);
 
-    if (!parsed.dryRun) {
+    if (!dryRun) {
       // Preserve the global mutation lock order: account references first,
       // then category and payee namespaces. Stage insertion reacquires only
       // locks already held by this transaction.
@@ -1053,7 +1147,7 @@ export async function stageCsv(
     const { resolutions: payeeResolution, canonicalByName: canonicalPayees } =
       await canonicalizeImportedPayees(tx, actor, rows);
     seedCanonicalPayeeCache(tx, canonicalPayees);
-    if (appExport) {
+    if (source.foreignCategoryIds) {
       // An export restored into another ledger carries category ids that do not
       // exist here. Drop those so the exported category_name can resolve them,
       // instead of importing every row with no category at all.
@@ -1072,10 +1166,10 @@ export async function stageCsv(
       actor,
       rows,
       rawRows,
-      appExport ? "category_name" : mapping?.category,
+      source,
       categoryRows,
-      !parsed.dryRun,
-      mayMutateCategories,
+      !dryRun,
+      options.mayMutateCategories,
     );
     const referenceResolution: CsvReferenceResolution = {
       accounts,
@@ -1084,30 +1178,31 @@ export async function stageCsv(
     };
     const validCount = rows.filter((row) => row.draft && issuesOf(row).length === 0).length;
     const preview = {
-      fileName: parsed.fileName,
+      fileName: source.fileName,
       rowCount: rows.length,
       validCount,
       invalidCount: rows.length - validCount,
-      skippedCount: repeated.size,
+      skippedCount: alreadyHere.size,
       // The stored rows are written from `rows` below, not from this, and the
       // insert adds the account's issue itself; adding it there too would store
       // it twice.
       sample: rows.slice(0, 25).map((row) => ({
-        ...(parsed.dryRun ? namingOpened(row, opened) : row),
+        ...(dryRun ? namingOpened(row, opened) : row),
         issues: issuesOf(row),
       })),
       referenceResolution,
     };
-    if (parsed.dryRun) return preview;
+    if (dryRun) return preview;
 
     const [batch] = await tx
       .insert(importBatches)
       .values({
         userId: actor.userId,
-        fileName: parsed.fileName,
-        fileHash,
-        delimiter: parsedCsv.delimiter,
-        mapping: { ...mapping, ...(accountColumn ? { account: accountColumn } : {}) },
+        fileName: source.fileName,
+        fileHash: source.fileHash,
+        delimiter: source.delimiter,
+        mapping: source.mapping(accounts),
+        kind: source.kind,
         rowCount: rows.length,
       })
       .returning();
@@ -1128,15 +1223,16 @@ export async function stageCsv(
         initialIssues: normalizedRow.issues,
       })),
       options.onProgress,
+      { auditOperation: `create_from_${source.kind}` },
     );
     const stagedIds = staged.map((row) => row.id);
     const response = { ...preview, importBatchId: batch.id, stagedIds };
     await setIdempotent(
       tx,
       actor,
-      "csv.stage",
-      parsed.idempotencyKey,
-      idempotencyPayload,
+      source.claims,
+      source.idempotencyKey,
+      source.idempotencyPayload,
       response,
     );
     return response;
@@ -1145,11 +1241,12 @@ export async function stageCsv(
   // preview stages nothing and is not counted; a file that staged four thousand
   // rows counts four thousand, for the same reason a mass edit counts rows.
   // After the commit that staged them, through the helper every other service
-  // counts with: `stageCsv` takes a caller's transaction, and a count taken
+  // counts with: `stageImport` takes a caller's transaction, and a count taken
   // inside one that then rolled back would count rows nobody staged.
   if (!replayed && "stagedIds" in outcome) {
     const staged = outcome.stagedIds.length;
-    countAfterCommit(transaction, () => csvRowsStaged.inc(staged));
+    const counter = source.kind === "csv" ? csvRowsStaged : statementRowsStaged;
+    countAfterCommit(transaction, () => counter.inc(staged));
   }
   return outcome;
 }

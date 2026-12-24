@@ -126,9 +126,9 @@ export function parseExportedLegs(value: string | undefined) {
  * the import page cannot disagree about the set; each was spelled four or five
  * times before, one of them a literal `z.enum` in a service.
  */
-const csvDateFormats = ["YMD", "MDY", "DMY"] as const;
+export const csvDateFormats = ["YMD", "MDY", "DMY"] as const;
 export type CsvDateFormat = (typeof csvDateFormats)[number];
-const csvDecimalSeparators = [".", ","] as const;
+export const csvDecimalSeparators = [".", ","] as const;
 export type CsvDecimalSeparator = (typeof csvDecimalSeparators)[number];
 
 /**
@@ -426,7 +426,9 @@ function parseCsvDate(value: string, dateFormat: CsvDateFormat): string | null {
   return isoDateSchema.safeParse(result).success ? result : null;
 }
 
-export type CsvRowAccount = { id: string } | { issue: { field: string; message: string } };
+export type CsvRowAccount =
+  | { id: string; currency?: string }
+  | { issue: { field: string; message: string } };
 
 export const csvRowDate = (
   row: Record<string, string>,
@@ -777,6 +779,10 @@ const csvAccountDecisionSchema = z
   ])
   .describe("What to do about one account the file names.");
 export type CsvAccountDecision = z.infer<typeof csvAccountDecisionSchema>;
+export const csvAccountDecisionsSchema = z
+  .array(csvAccountDecisionSchema)
+  .max(MAX_CSV_ACCOUNT_NAMES)
+  .optional();
 
 export const csvStageInputSchema = z
   .object({
@@ -805,13 +811,9 @@ export const csvStageInputSchema = z
       .describe(
         "The heading of the column naming each row's account, to file each row under the account here of that name. `preview_csv` guesses it and lists what it names. Left out, no account is read from the file and every row goes to defaultAccountId. For a Simple Balance export it is the one `preview_csv` answers with, and a transfer then arrives with both of its accounts.",
       ),
-    accountDecisions: z
-      .array(csvAccountDecisionSchema)
-      .max(MAX_CSV_ACCOUNT_NAMES)
-      .optional()
-      .describe(
-        "What to do about names the preview reports as undecided, or to send a matched one elsewhere. Every name needs an answer before anything is staged; a dry run reports which still do. Ask the person rather than choosing for them.",
-      ),
+    accountDecisions: csvAccountDecisionsSchema.describe(
+      "What to do about names the preview reports as undecided, or to send a matched one elsewhere. Every name needs an answer before anything is staged; a dry run reports which still do. Ask the person rather than choosing for them.",
+    ),
     mapping: csvMappingSchema
       .optional()
       .describe(

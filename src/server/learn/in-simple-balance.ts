@@ -41,14 +41,14 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Bring in a statement",
-      tools: ["preview_csv", "stage_csv"],
+      tools: ["preview_csv", "stage_csv", "preview_statement_file", "stage_statement_file"],
       // The last sentence stands in for the site until it renames the page: the
       // pack is never edited, and an agent passing the guide on would send the
       // person looking for a page the navigation no longer has. It goes when a
       // sync brings the site's own correction, and `tests/learn-pack.test.ts`
       // holds both ends: a label the navigation lacks needs the sentence, and a
       // sentence the guide no longer needs fails too.
-      how: "`preview_csv` reads the columns and returns a `suggestedMapping`. Send a `mapping` and `defaultAccountId` to `stage_csv`, first with `dryRun` (the browser's Dry run) and then without, which puts the rows in Staged where nothing counts yet; `dateFormat` MDY is a US bank that writes the month first. The page the guide calls Import CSV is Import/Export now.",
+      how: "`preview_csv` reads the columns and returns a `suggestedMapping`. Send a `mapping` and `defaultAccountId` to `stage_csv`, first with `dryRun` (the browser's Dry run) and then without, which puts the rows in Staged where nothing counts yet; `dateFormat` MDY is a US bank that writes the month first. A bank that offers OFX, QFX, QIF or camt.053 needs no mapping: `preview_statement_file`, then `stage_statement_file`. The page the guide calls Import CSV is Import/Export now.",
     },
     {
       step: "Sort the rows as you check them",

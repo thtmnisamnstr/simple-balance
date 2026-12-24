@@ -435,6 +435,29 @@ describe("migration baseline", () => {
   });
 
   /**
+   * PostgreSQL refuses to use an enum's new value in the transaction that adds
+   * it, and every pending file runs in one. So a statement here, or in a later
+   * file, that writes the value would stop an upgrade that starts below 0029.
+   */
+  it("adds the statement kind and writes nothing with it", async () => {
+    const files = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql"));
+    const using = [];
+    for (const name of files) {
+      const statements = (await readFile(path.join(migrationDirectory, name), "utf8"))
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n");
+      if (statements.includes("'statement'")) using.push([name, statements.trim()]);
+    }
+    expect(using).toEqual([
+      [
+        "0029_statement_import_kind.sql",
+        `ALTER TYPE "public"."import_batch_kind" ADD VALUE 'statement';`,
+      ],
+    ]);
+  });
+
+  /**
    * 0026 is written and unreleased, so it can still be regenerated, and a
    * regeneration is where its two promises break without anybody meaning
    * them to. The columns are metadata-only: two nullable origins and a kind

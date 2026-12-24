@@ -140,6 +140,16 @@ import {
   csvStageInputSchema,
   importBatchListQuerySchema,
 } from "../shared/csv.js";
+import {
+  statementExportSelectionSchema,
+  statementPreviewInputSchema,
+  statementStageInputSchema,
+} from "../shared/statement-file.js";
+import {
+  exportStatementFile,
+  previewStatementFile,
+  stageStatementFile,
+} from "./services/statement-file.js";
 import { getPlanSummary } from "./services/billing.js";
 import { getPreferences, preferencePatchSchema, setPreferences } from "./services/preferences.js";
 import { summarizeOwnData } from "./services/account-deletion.js";
@@ -226,6 +236,8 @@ import {
   connectedAppListSchema,
   revokedConnectedAppSchema,
   csvFilePreviewResultSchema,
+  statementExportResultSchema,
+  statementPreviewResultSchema,
   identityResultSchema,
   importBatchResultSchema,
   ownDataSummaryResultSchema,
@@ -466,6 +478,7 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["list_payee_suggestions", "ledger:read"],
   ["list_import_batches", "ledger:read"],
   ["preview_csv", "ledger:read"],
+  ["preview_statement_file", "ledger:read"],
   ["summarize_own_data", "ledger:read"],
   ["list_recurrences", "ledger:read"],
   ["get_recurrence", "ledger:read"],
@@ -479,6 +492,7 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["get_report", "ledger:read"],
   ["get_account_register", "ledger:read"],
   ["export_transactions_csv", "ledger:read"],
+  ["export_statement_file", "ledger:read"],
   ["export_ledger_file", "ledger:read"],
   ["preview_ledger_file", "ledger:read"],
   ["list_audit_events", "ledger:read"],
@@ -496,6 +510,7 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["delete_staged_transactions", "ledger:stage"],
   ["bulk_edit_staged_transactions", "ledger:stage"],
   ["stage_csv", "ledger:stage"],
+  ["stage_statement_file", "ledger:stage"],
   ["create_category_group", "ledger:write"],
   ["update_category_group", "ledger:write"],
   ["delete_category_group", "ledger:write"],
@@ -942,7 +957,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List import batches",
         description:
-          "Imports — a CSV, or a Simple Balance file, as kind says — that still have rows waiting on Staged transactions. The id is what scopes a staged listing or a bulk edit to one file, which is how a whole import is corrected at once.",
+          "Imports — a CSV, a bank's statement file or a Simple Balance file, as kind says — that still have rows waiting on Staged transactions. The id is what scopes a staged listing or a bulk edit to one file, which is how a whole import is corrected at once.",
         inputSchema: importBatchListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(importBatchResultSchema)),
         annotations: readAnnotations,
@@ -960,6 +975,18 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         annotations: readAnnotations,
       },
       (input) => runTool(() => previewCsvAccounts(actor, input)),
+    );
+    server.registerTool(
+      "preview_statement_file",
+      {
+        title: "Preview a bank statement file",
+        description:
+          "Read a QIF, OFX, QFX or camt.053 file without staging anything: its first rows, every account it names with the account here each lands in, and what it holds that an import leaves out. These formats state their own fields, so nothing is mapped. Use it before `stage_statement_file`, and ask the person about each undecided account, and about the dates when dateFormats lists more than one. For a CSV use `preview_csv`.",
+        inputSchema: statementPreviewInputSchema.strict(),
+        outputSchema: mcpOutputSchema(statementPreviewResultSchema),
+        annotations: readAnnotations,
+      },
+      (input) => runTool(() => previewStatementFile(actor, input)),
     );
     server.registerTool(
       "summarize_own_data",
@@ -1159,6 +1186,25 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         runTool(() =>
           exportTransactionsCsv(actor, input, {
             maxRows: MCP_CSV_EXPORT_MAX_ROWS,
+            maxCharacters: MCP_CSV_EXPORT_MAX_CHARACTERS,
+          }),
+        ),
+    );
+    server.registerTool(
+      "export_statement_file",
+      {
+        title: "Export accounts as a statement file",
+        description:
+          "Export the ledger, or some of its accounts, as QIF, OFX, QFX or camt.053, the files other finance programs import. Each account becomes a statement: what it held at the start, its transactions, and what it came to. Only a QIF carries categories and splits; the others leave them out, and no format carries notes or template links, so to move to another copy of Simple Balance use `export_ledger_file`. One call exports at most 100 transactions and 60,000 characters; more is refused with the limit rather than cut short, so export a range of dates at a time. The person's download from Import/Export in the browser carries up to 100,000. Deleted transactions and any dated after today are left out.",
+        inputSchema: statementExportSelectionSchema,
+        outputSchema: mcpOutputSchema(statementExportResultSchema),
+        annotations: readAnnotations,
+      },
+      (input) =>
+        runTool(() =>
+          exportStatementFile(actor, input, {
+            maxRows: MCP_CSV_EXPORT_MAX_ROWS,
+            maxContentBytes: MCP_LEDGER_FILE_CONTENT_MAX_BYTES,
             maxCharacters: MCP_CSV_EXPORT_MAX_CHARACTERS,
           }),
         ),
@@ -1464,6 +1510,24 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // Both branches now, because stageCsv honors the key itself.
         return runTool(() => stageCsv(actor, input, options));
       },
+    );
+    server.registerTool(
+      "stage_statement_file",
+      {
+        title: "Stage a bank statement file",
+        description:
+          "Place every line of a QIF, OFX, QFX or camt.053 file in the staging queue, or preview that with dryRun. Each row goes to the account the file names, or to defaultAccountId where it names none. A line an earlier statement already brought is left out and counted in skippedCount, so overlapping statements are safe to stage. Opening an account needs ledger:write, and so does making a category a QIF names: with only ledger:stage the row carries the category's name, and committing it makes the category.",
+        inputSchema: statementStageInputSchema.strict(),
+        outputSchema: mcpOutputSchema(csvStageResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) =>
+        runTool(() =>
+          stageStatementFile(actor, input, {
+            mayMutateCategories: scopes.has("ledger:write"),
+            mayCreateAccounts: scopes.has("ledger:write"),
+          }),
+        ),
     );
   }
 

@@ -269,21 +269,8 @@ export async function exportLedgerFile(
   options: LedgerFileExportLimits,
 ): Promise<{ ledgerFile: string; rowCount: number; fileName: string }> {
   const selection = ledgerFileSelectionSchema.parse(input);
-  const snapshot = await getDb().transaction(
-    (tx) => readLedgerSnapshot(tx, actor, selection, options),
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
-  const parsed = parseLedgerFile(assembleLedgerFile(selection, snapshot, new Date()));
-  if (!parsed.ok) {
-    // The exporter's own defect, or a stored row nobody foresaw, and either way
-    // a 500 rather than a refusal: nothing the caller sent can fix it. The paths
-    // and nothing else go into the message, because both transports log it
-    // through `log.failure` and an issue's sentence quotes keys, which are
-    // people's account and category names.
-    const fields = parsed.issues.map((issue) => issue.field || "(file)").join(", ");
-    throw new Error(`A Simple Balance file failed its own reader at ${fields}`);
-  }
-  const ledgerFile = serializeLedgerFile(parsed.file);
+  const { file, today } = await readLedgerFile(actor, selection, options);
+  const ledgerFile = serializeLedgerFile(file);
   if (options.maxBytes !== undefined) {
     // Measured the way the import's own schema measures a part, so a file
     // let through here is never one the import refuses for its size.
@@ -298,9 +285,35 @@ export async function exportLedgerFile(
   }
   return {
     ledgerFile,
-    rowCount: ledgerFileRowCount(parsed.file),
-    fileName: ledgerFileName(snapshot.today, parsed.file.scope.accounts),
+    rowCount: ledgerFileRowCount(file),
+    fileName: ledgerFileName(today, file.scope.accounts),
   };
+}
+
+/**
+ * The ledger as a file holds it, before it is written as any one kind: a
+ * statement in another program's format is made from the same one.
+ */
+export async function readLedgerFile(
+  actor: Actor,
+  selection: LedgerFileSelection,
+  options: Omit<LedgerFileExportLimits, "maxBytes">,
+): Promise<{ file: LedgerFile; today: string }> {
+  const snapshot = await getDb().transaction(
+    (tx) => readLedgerSnapshot(tx, actor, selection, options),
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+  const parsed = parseLedgerFile(assembleLedgerFile(selection, snapshot, new Date()));
+  if (!parsed.ok) {
+    // The exporter's own defect, or a stored row nobody foresaw, and either way
+    // a 500 rather than a refusal: nothing the caller sent can fix it. The paths
+    // and nothing else go into the message, because both transports log it
+    // through `log.failure` and an issue's sentence quotes keys, which are
+    // people's account and category names.
+    const fields = parsed.issues.map((issue) => issue.field || "(file)").join(", ");
+    throw new Error(`A Simple Balance file failed its own reader at ${fields}`);
+  }
+  return { file: parsed.file, today: snapshot.today };
 }
 
 /**

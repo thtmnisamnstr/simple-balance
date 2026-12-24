@@ -1095,6 +1095,14 @@ export function boundRequestBody(options: BodyLimitOptions): MiddlewareHandler {
   };
 }
 
+/** The routes a whole CSV or statement file is sent to, as one JSON string. */
+const CSV_SIZED_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/csv/preview",
+  "/api/v1/csv/stage",
+  "/api/v1/statement-file:preview",
+  "/api/v1/statement-file:stage",
+]);
+
 export function apiRequestBodyLimit(path: string) {
   // `/mcp/` is the same endpoint as `/mcp` and is routed as such, so it has to
   // be sized as such too. Missing it left a client configured with the trailing
@@ -1112,7 +1120,7 @@ export function apiRequestBodyLimit(path: string) {
   // deployment lowering `CSV_MAX_BYTES` to keep CSV uploads small cannot
   // shrink an agent's import below one part of a Simple Balance file.
   if (mcp) return Math.max(csv, LEDGER_FILE_REQUEST_BODY_LIMIT_BYTES);
-  if (path === "/api/v1/csv/preview" || path === "/api/v1/csv/stage") return csv;
+  if (CSV_SIZED_PATHS.has(path)) return csv;
   if (LEDGER_FILE_PATHS.has(path)) return LEDGER_FILE_REQUEST_BODY_LIMIT_BYTES;
   if (isBulkRequestPath(path)) return BULK_REQUEST_BODY_LIMIT_BYTES;
   return API_REQUEST_BODY_LIMIT_BYTES;

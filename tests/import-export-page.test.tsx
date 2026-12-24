@@ -157,12 +157,12 @@ describe("the page", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 1, name: "Import and export" })).toBeVisible();
     expect(document.title).toMatch(/^Import and export/);
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     expect(csv.compareDocumentPosition(exportSection())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     // One level down from each section's heading, so the outline reads as two
     // sections rather than as eight peers.
     expect(
-      await within(csv).findByRole("heading", { level: 3, name: "Choose a CSV file" }),
+      await within(csv).findByRole("heading", { level: 3, name: "Choose a file" }),
     ).toBeVisible();
     expect(within(csv).getByRole("heading", { level: 3, name: "File preview" })).toBeVisible();
     // And the preview's empty state one level under its panel, not beside it.
@@ -177,8 +177,8 @@ describe("the page", () => {
    */
   it("offers a CSV import with no account here, since a file can name its own", async () => {
     renderPage({ accounts: [] });
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
-    expect(await within(csv).findByRole("heading", { name: "Choose a CSV file" })).toBeVisible();
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
+    expect(await within(csv).findByRole("heading", { name: "Choose a file" })).toBeVisible();
     expect(within(csv).getByRole("link", { name: "create an account" })).toHaveAttribute(
       "href",
       "/accounts",
@@ -188,7 +188,7 @@ describe("the page", () => {
 
   it("keeps the empty state for every account frozen inside the CSV section too", async () => {
     renderPage({ accounts: [{ ...CHECKING, frozen: true }] });
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     expect(
       await within(csv).findByRole("heading", { name: "Every account is frozen" }),
     ).toBeVisible();

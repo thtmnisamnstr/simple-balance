@@ -77,6 +77,12 @@ date and number conventions your bank uses, and creates categories and payees as
 it goes. You look at the result before any of it counts, and committing a batch
 is all or nothing.
 
+A bank that offers **OFX, QFX, QIF** or **camt.053** saves you the mapping:
+those say what each field is, and usually which account they are for. A statement
+that overlaps the last one brings in only the lines that are new. Where a QIF
+leaves it open whether 03/04 is March or April, you are asked, because a wrong
+guess would put every transaction in the wrong month.
+
 A file of a few thousand rows takes a minute or so to stage, and the same again
 to commit. Both say how far along they are while they work, row by row, so a
 long wait looks like a long wait rather than like nothing happening. Because a
@@ -106,6 +112,9 @@ and one that matches nothing is yours to match, create or leave for review. So a
 file exported from one ledger imports into another, or into somebody else's, or
 into a fresh install, and a transfer arrives with both of its accounts. A file
 that names no account goes into the one you pick.
+
+The same four formats can be written, for a finance program that opens nothing
+else. Each leaves something out, and the form says what.
 
 A CSV carries transactions and nothing else — no opening balances, budgets,
 templates or recurring transactions — so it was never a way to move a ledger,

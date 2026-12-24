@@ -1,10 +1,11 @@
 # CSV
 
 The import and export format for entries, and the one this product shares with
-everything outside it: a spreadsheet, a bank's statement, another finance tool.
-It is half of what makes the product non-captive — the other half is the
-Simple Balance file, which moves a whole ledger between copies of this product
-and has [a guide of its own](ledger-file.md) — and it is the one interface whose
+anything outside it: a spreadsheet, a bank's statement, another finance tool.
+The files banks and finance programs have formats of their own for are in
+[`statement-files.md`](statement-files.md), and the Simple Balance file, which
+moves a whole ledger between copies of this product, has
+[a guide of its own](ledger-file.md). This is the one interface whose
 reader is usually somebody debugging rather than somebody building. That is why
 it has its own file.
 
@@ -15,7 +16,7 @@ importer all have opinions about.
 
 Everything is grounded in three places: `src/shared/csv.ts`, which both the
 browser preview and the server use, `src/server/services/import-export.ts`,
-which reads and writes files, and `src/server/api.ts:2229-2260`, which is the
+which reads and writes files, and `src/server/api.ts:2242-2302`, which is the
 transport: preview, stage, the batch list and export. That range named the
 progress-frame helpers and the commit route for a release, two screens above
 the routes this file is about. It is the failure
@@ -26,16 +27,26 @@ a document disagreeing with itself has already said which half to check.
 
 ## 1. Why CSV, and why no apology
 
-**House.** CSV is the interchange format: the one a file shares with tools that
-are not this product. There is no second one and no plan for one.
+**House.** CSV is the interchange format this product recommends and holds to a
+lossless round trip: the one a file shares with a spreadsheet, a script or a
+tool nobody here has heard of.
 
-The Simple Balance file is not a second interchange format, and the difference
+Until 0.2.3 it was the only one, and this section said there was no plan for a
+second. What changed is what the others are for. A bank that offers OFX or
+camt.053 puts its own reference on each line, which its CSV rarely has, and with
+one a second download over the same days adds only what is new. And there are
+programs that open QIF or OFX and nothing else, so an export they can read is
+part of being free to leave. Those four are read and written as
+[`statement-files.md`](statement-files.md) sets out. They are not this format's
+equal: none of them keeps notes, only one keeps categories, and each leaves out
+something this ledger holds, so only a CSV or a Simple Balance file is promised
+to come back as it went.
+
+The Simple Balance file is not an interchange format at all, and the difference
 is the reader. Nothing outside this product reads it or writes it; it is this
 product's own record of a ledger — accounts, budgets, templates and all — for
 moving that ledger between two copies of it, and its rules are in
-[`ledger-file.md`](ledger-file.md). What this section rules out is a second way
-of trading files with somebody else's software, which is what every format
-below would be.
+[`ledger-file.md`](ledger-file.md).
 
 Nor was this format stretched to carry a whole ledger, and the reason is in two
 of its own rules. One transaction is one row (section 7), so an account, a
@@ -48,13 +59,13 @@ format anyway. So the ledger got a file of its own, and this one is unchanged
 by it: what it reads and writes, and every file it ever wrote, are exactly as
 they were.
 
-Every alternative needs a gatekeeper. OFX is at Banking version 2.3 under the
-FDX OFX Work Group and needs a bank relationship. QFX is proprietary; Quicken's
+Every alternative has a gatekeeper somewhere. OFX is at Banking version 2.3 under
+the FDX OFX Work Group and arrives from a bank. QFX is proprietary; Quicken's
 2006 release dropped QIF import for checking, savings and credit card accounts
-and pointed at QFX instead. camt.053 is an ISO 20022 bank-to-customer statement
-and arrives from a bank or not at all. For a self-hosted ledger with no bank
-connection, CSV is not the fallback. It is the only format with nobody in the
-middle.
+and pointed at QFX instead, and it opens one only from a bank it knows. camt.053
+is an ISO 20022 bank-to-customer statement and arrives from a bank or not at all.
+CSV is the format with nobody in the middle, which is why it is still the one to
+reach for first.
 
 Two of the commercial products surveyed in [`../roadmap.md`](../roadmap.md)
 charge for the exit. This format is the answer to that, so it is a feature and
@@ -84,7 +95,7 @@ quote "should be enclosed in double-quotes". A guide that writes MUST there is
 asserting a strictness the document does not carry, which matters because three
 of our four departures sit on exactly those two rules.
 
-**The write side conforms.** `rowsToCsv` at `src/shared/csv.ts:686-710` emits
+**The write side conforms.** `rowsToCsv` at `src/shared/csv.ts:688-712` emits
 one header record, CRLF between records, no trailing CRLF, and quotes a field
 only when it contains `"`, `,`, CR or LF, doubling an internal quote. Nothing
 else is quoted, so the file stays readable to a human eye.
@@ -138,7 +149,7 @@ The departures, all on the read side, all deliberate:
 - **UTF-8, always.** The export is a JavaScript string, served with a
   `charset=utf-8` media type (`CSV_MEDIA_TYPE`, `src/shared/csv.ts:31`). The
   import is a string by the time it reaches us: the browser decodes the file
-  with `file.text()` (`src/client/pages/ImportPage.tsx:261`) and an API or MCP
+  with `file.text()` (`src/client/pages/ImportPage.tsx:329`) and an API or MCP
   caller sends a JSON string, which is UTF-8 by definition. Nothing in this product reads a byte
   stream, so there is no encoding to guess and no `encoding` directive of the
   kind hledger has. **House.**
@@ -211,7 +222,7 @@ was responsible for — and the defect is in this guide, not in the code.
 
 **Settled.** The download filename is dated in the person's own timezone,
 through `todayIn(timezone)` like every other "today" in this product
-(`src/server/services/import-export.ts:1301-1308`). It used to read the server
+(`src/server/services/import-export.ts:1398-1405`). It used to read the server
 clock, so somebody at UTC+13 downloading at 09:00 got yesterday's date on the
 file — the one thing a dated filename exists to get right.
 
@@ -221,7 +232,7 @@ file — the one thing a dated filename exists to get right.
 
 Papa Parse guesses the delimiter and the preview reports what it guessed, both
 in the API response (`CsvPreview.delimiter`, `src/shared/csv.ts:300-370`) and on
-screen (`src/client/pages/ImportPage.tsx:587-593`). The import screen says so
+screen (`src/client/pages/ImportPage.tsx:787-793`). The import screen says so
 before a file is chosen: "Comma, semicolon, and tab delimiters are detected
 automatically."
 
@@ -239,7 +250,7 @@ in this guide.**
 
 **House.** **The decimal separator is asked, never sniffed.** `decimalSeparator`
 is an explicit `"."` or `","` on the stage call, defaulting to `"."`
-(`src/shared/csv.ts:826-831`), and the import screen offers it as
+(`src/shared/csv.ts:828-833`), and the import screen offers it as
 `1,234.56` or `1.234,56`. Sniffing it would mean deciding whether `12,34` is
 twelve or one thousand two hundred and thirty-four from one cell, and
 `parseLocalizedAmount` refuses that pair outright rather than picking.
@@ -274,7 +285,7 @@ function — and leaving it in the page was the obvious alternative only because
 the page was where it had first been needed. The page still works both out
 itself in one case, a rolling update serving this bundle against a server from
 before the preview carried them, and does it with the same two shared
-functions (`src/client/pages/ImportPage.tsx:206`, `:272`), so even then there
+functions (`src/client/pages/ImportPage.tsx:259`, `:341`), so even then there
 is one rule.
 
 It is a guess, and both callers are told so. It never reads a cell, so a
@@ -363,7 +374,7 @@ credit column", eleven cases including a signed zero, which is left alone.
 **Binding**, deferring to `common.md`. A cell holding a calendar date is
 `YYYY-MM-DD` on export, straight from the transaction. On import the order is
 chosen by the person as `YMD`, `MDY` or `DMY`
-(`src/shared/csv.ts:820-825`) and parsed by `parseCsvDate`
+(`src/shared/csv.ts:822-827`) and parsed by `parseCsvDate`
 (`src/shared/csv.ts:415-427`).
 
 **House.** **No two-digit years, and no inferred order.** `parseCsvDate`
@@ -414,7 +425,7 @@ report's label re-imports as a category by that name.
 **House.** An export writes these, in this order. Order is not part of the
 contract: recognition and reading are both by header name (`isAppExportCsv`
 compares a `Set`, `src/shared/csv.ts:86-89`; `appExportDraft` reads every column
-by name, `src/server/services/import-export.ts:230-410`).
+by name, `src/server/services/import-export.ts:233-413`).
 
 *Checked by:* `tests/csv-guide.test.ts`, "are recognized in any order, and read
 by name" — the nineteen recognition columns written in reverse are still
@@ -466,7 +477,7 @@ the file came from, and nothing anywhere else.
 account ids are, and so is `source_account_name`, since `account_name` says the
 same thing. `transaction_id` identifies nothing here either: it is compared only
 with the raw rows of other files (section 10), and the comment at
-`src/server/services/import-export.ts:319-320` records what happened when it was
+`src/server/services/import-export.ts:322-323` records what happened when it was
 not treated that way, which is that the duplicate check keyed on a foreign
 ledger's primary key.
 
@@ -501,7 +512,7 @@ defines format evolution, so this is our own invention. The rules for it:
   does.
 - When it changes, the old reader stays reachable.
 - The token is checked per row, not per file
-  (`src/server/services/import-export.ts:239-249`). A row whose token is missing
+  (`src/server/services/import-export.ts:242-252`). A row whose token is missing
   or unrecognized is staged with one issue and nothing else read from it.
 
 Today the token is `simple-balance-csv-1` (`src/shared/csv.ts:17`).
@@ -584,7 +595,7 @@ install, then commit the queue. **Preserved:**
 - The payee to within `cleanHumanName`: NFKC, trimmed, internal whitespace
   collapsed, and rewritten to the receiving ledger's canonical spelling where it
   already has one (section 9). `canonicalizeImportedPayees`
-  (`src/server/services/import-export.ts:436-491`) does that on every import, so
+  (`src/server/services/import-export.ts:439-494`) does that on every import, so
   `ACME  Co` comes back as `ACME Co` and a payee the receiving ledger already
   spells its own way comes back in that spelling. Byte-exact payee text is not
   preserved and is not meant to be.
@@ -593,7 +604,7 @@ install, then commit the queue. **Preserved:**
 - The category, by name, matched or created in the receiving ledger. Including
   on a transfer, which stages as a partial rather than a draft and had its
   category silently dropped until the resolver learned to look there
-  (`src/server/services/import-export.ts:552-555`).
+  (`src/server/services/import-export.ts:555-558`).
 - The split, leg by leg, by category name, with each leg's note.
 - The account, by name, and a transfer with both of its accounts, when the
   import reads them (section 9).
@@ -609,11 +620,11 @@ different person import an export of someone else's ledger").
 | The transaction id | It is a foreign ledger's primary key |
 | Account ids | A foreign ledger's primary keys |
 | An account's type, opening balance and everything else about it | Not in the format. An account an import opens starts at zero, and the person says its type. A Simple Balance file carries the rest |
-| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1056-1069`) |
+| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1150-1163`) |
 | Leg ids | Same reason as category ids |
 | The currency | It comes from the account (section 5) |
 | `effective_rate` | Recomputed from the two amounts |
-| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1215-1220`) |
+| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1312-1317`) |
 | Version, timestamps, audit history, template and recurrence provenance | Not in the format. An import is new provenance |
 | Committed status | See below |
 | Byte-exact payee capitalization and spacing | `cleanHumanName` and the canonical rewrite above |
@@ -722,7 +733,7 @@ preserved on what gets stored and ignored on what gets matched.
 - **Payees.** An imported payee is rewritten to the spelling the payee screen
   already considers canonical, using the same query and the same comparator that
   screen uses (`canonicalizeImportedPayees`,
-  `src/server/services/import-export.ts:436-491`). Two copies of "which spelling
+  `src/server/services/import-export.ts:439-494`). Two copies of "which spelling
   wins" is two places for the answer to drift.
 - **Accounts**, when the import sends `accountColumn`
   (`src/server/services/csv-accounts.ts`). A name matches the one account here
@@ -834,7 +845,9 @@ they get two different answers.**
 
 Actual Budget recommends OFX over CSV precisely because "They provide an id that
 we can use to avoid importing duplicates". We read that id when the file has
-one: map it to `externalId`, or let one of our own exports carry it.
+one: map it to `externalId`, let one of our own exports carry it, or import the
+OFX itself, where a line already here is left out before it is staged
+([`statement-files.md`](statement-files.md#6-the-same-line-twice)).
 
 *Checked by:* `tests/integration/duplicates.integration.test.ts:62` (the
 heuristic guard), the staged-against-staged case at `:282` and rows that repeat
@@ -862,7 +875,7 @@ is all-or-nothing at its own level:
 - **The file.** `stageCsv` runs in one transaction. It refuses the whole file
   for a file-level fault: over the byte limit, over the row cap, unterminated
   quotes (`MissingQuotes` or `InvalidQuotes`,
-  `src/server/services/import-export.ts:891-903`), an
+  `src/server/services/import-export.ts:896-908`), an
   account the caller does not own, or no mapping for a file we do not recognize.
   It never refuses a file for a bad row.
 - **The batch.** One import is one `import_batch`, and the queue can be
@@ -924,7 +937,7 @@ right preview and a wrong import is a bug rather than a surprise.
 Before a dry run the panel shows the file's own cells. A dry run replaces them
 with the first rows as the server read them — date, payee, account, category,
 amount and the issues each row carries — out of the same `sample` an MCP caller
-receives (`src/server/services/import-export.ts:1095-1098`), rendered through
+receives (`src/server/services/import-export.ts:1189-1192`), rendered through
 `summarizeStagedDraft`, which is the queue's own summarizer rather than a second
 copy of it. A row that could not be assembled is shown from its `partial`.
 
@@ -939,7 +952,7 @@ and adds the answer to the counts and the sample in the insert's own
 words: the archived sentence `getOwnedAccounts` throws, which is one constant
 for that reason (`ACCOUNT_UNAVAILABLE`,
 `src/server/services/transactions.ts:200`), and the freeze refusal
-`assertAccountsWritable` throws (`src/server/services/import-export.ts:1021-1048`).
+`assertAccountsWritable` throws (`src/server/services/import-export.ts:1115-1142`).
 It is added to the preview and not at the insert, which already files it, or
 the stored row would carry it twice.
 
@@ -1009,14 +1022,14 @@ the same number.
 - **Bytes.** `CSV_MAX_BYTES`, default 10 MiB, configuration ceiling 100 MiB,
   measured as UTF-8 bytes of the decoded string and enforced at the preview as
   well as at the stage, because a file too large to import should say so before
-  somebody maps its columns (`src/server/services/import-export.ts:93-104`).
+  somebody maps its columns (`src/server/services/import-export.ts:96-107`).
 - **The request envelope.** A CSV route and `/mcp` are sized at six times
   `CSV_MAX_BYTES` plus 64 KiB, the six being the worst case for JSON string
-  escaping (`src/server/http-security.ts:388-389`, `:1110`).
+  escaping (`src/server/http-security.ts:388-389`, `:1118`).
 - **Rows.** Counted after blank lines are skipped, so a trailing newline is not
   a row.
 - **Everybody else's time and memory.** A file over 256 KB is parsed in a worker
-  thread (`src/server/csv-parse.ts`). Ten megabytes of rows a few characters long
+  thread (`src/server/csv-parse.ts`, `src/server/read-in-worker.ts`). Ten megabytes of rows a few characters long
   takes over a second and 740 MB to parse, and on the main thread nobody else is
   answered meanwhile. The preview's twenty-five rows go the same way, because
   Papa Parse splits the whole file once for each delimiter it tries and took
@@ -1062,7 +1075,7 @@ export somebody is most likely to want to open — "did it work, or is my filter
 wrong?" — was the one that could not be opened.
 
 It now takes its columns from a declared list when there are no rows to take
-them from (`src/server/services/import-export.ts:1164-1187`).
+them from (`src/server/services/import-export.ts:1261-1284`).
 
 *Checked by:* `tests/integration/import-export.integration.test.ts`, which
 asserts the empty file's header is character-for-character the header a
@@ -1085,14 +1098,14 @@ not optional for that reason.
 **Neutralize the human-readable column, carry the exact value in a JSON channel,
 and never neutralize the channel.**
 
-- `neutralizeSpreadsheetFormula` (`src/shared/csv.ts:656-659`) prefixes an
+- `neutralizeSpreadsheetFormula` (`src/shared/csv.ts:658-661`) prefixes an
   apostrophe to a triggering value. Its argument is not in a docblock of its
   own: it is on `spreadsheetFormulaPattern` below, which is what the function
   is a two-line wrapper around. The citation used to open at that docblock and
   close at this function, bracketing a neighbour, while the next bullet spelled
   its own as doc-comment-plus-function — one guide, one list, two rules.
 - It is applied to exactly eight columns, named at the call site
-  (`src/server/services/import-export.ts:1275-1287`): `payee`, `description`,
+  (`src/server/services/import-export.ts:1372-1384`): `payee`, `description`,
   `category_name`, `external_id`, `notes`, `account_name`,
   `source_account_name`, `destination_account_name`. Free text a person reads,
   and nothing else.
@@ -1102,7 +1115,7 @@ and never neutralize the channel.**
 - `roundtrip_text_json` is never neutralized, and it is what the importer reads
   first. A category named `-Reimbursements` grew an apostrophe on every trip and
   became a second category each time, until the exact value got its own channel.
-- `restoreNeutralizedCell` (`src/shared/csv.ts:661-675`) strips the apostrophe
+- `restoreNeutralizedCell` (`src/shared/csv.ts:663-677`) strips the apostrophe
   back off for a file written before that channel existed. It is not injective
   and cannot be: a category genuinely named `'-Reimbursements` and one named
   `-Reimbursements` export identically. It is the best answer available for an
@@ -1123,7 +1136,7 @@ applications and all downstream consumers". The guarantee here is therefore
 stated narrowly: **the exact value survives our own reader, and the visible cell
 is neutralized on a best-effort basis for whatever opens it.**
 
-**Closed.** `spreadsheetFormulaPattern` (`src/shared/csv.ts:636-654`) covers
+**Closed.** `spreadsheetFormulaPattern` (`src/shared/csv.ts:638-656`) covers
 the full-width variants OWASP names, and the leading-whitespace class it allows
 in front of them now reaches past U+0020 to the no-break space, the Unicode
 spaces and the zero-width space — the same defect one level down, since a wide
@@ -1163,9 +1176,11 @@ be.
 - **No concatenating several columns into one field.** Firefly III allows it.
   One column feeds one field here.
 - **No multiplier or amount flip.** Actual has both.
-- **No second interchange format.** No QIF, no OFX, no camt.053. See section 1,
-  which also says why the Simple Balance file is not one: it moves a ledger
-  between copies of this product and nothing else reads it.
+- **No other format is held to a round trip.** QIF, OFX, QFX and camt.053 are
+  read and written ([`statement-files.md`](statement-files.md)), and a file of
+  ours read back gives the same rows, but only of what each has room for. This
+  item said "no second interchange format" until 0.2.3, and section 1 has what
+  changed.
 
 *Not checked mechanically.* This section records what other tools do and what
 this format deliberately lacks. There is no rule here to enforce; it exists so a

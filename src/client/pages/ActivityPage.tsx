@@ -51,6 +51,8 @@ const operationWords: Record<string, string> = {
   bulk_delete: "deleted with others at once",
   create_from_csv: "imported from a CSV file",
   update_from_csv: "changed by a CSV import",
+  create_from_statement: "imported from a bank file",
+  update_from_statement: "changed by a bank file import",
   create_from_ledger_file: "brought in from a Simple Balance file",
   // A transaction that was deleted where the file came from, written and then
   // deleted again by the move. Said as such, so the history does not claim the

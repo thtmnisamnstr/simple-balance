@@ -26,6 +26,33 @@ A ledger with no account yet can import a CSV that names some. Agents have all
 of it, through `accountColumn` and `accountDecisions` on `stage_csv`, and
 `preview_csv` lists the accounts. A request that sends neither does what it did.
 
+**Import OFX, QFX, QIF and camt.053 files.** These are the other files banks
+offer, and what most finance programs export. Each says which of its fields is
+the date, the amount and the payee, so there are no columns to match. Choose one
+where you choose a CSV: which it is comes from what it holds, not from its name.
+Rows wait in Staged as a CSV's do.
+
+Most name their account, usually by its number. You are asked where that goes
+once, and the next file from that bank remembers. A new account opens with the
+balance the file says it had. A line you already imported from an earlier
+statement is left out and counted, so statements may overlap. A transfer that
+both accounts in a file show comes in as one.
+
+A QIF does not say which way round its dates are. Where nothing in the file
+settles it, you are asked. Investment lines are left out, because this ledger
+does not keep them, and a file of nothing else is refused.
+
+**Export to another finance program.** Import/Export writes the ledger, or the
+accounts and dates you choose, in any of the same four formats. Each leaves
+something out, and the form says what: only QIF carries categories and splits,
+only the other three carry currencies, and none carries notes. A Simple Balance
+file is still the one to keep or to move with. No file written here has been
+tried yet in Quicken, GnuCash or Money.
+
+Agents have both, through `preview_statement_file`, `stage_statement_file` and
+`export_statement_file`. They add about 2,100 tokens to an agent's tool list at
+`ledger:read` and 5,000 above it.
+
 ### Security
 
 **A crafted CSV can no longer hold the server up.** `papaparse` moves to 5.7.2.
