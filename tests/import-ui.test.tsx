@@ -81,7 +81,7 @@ async function chooseFile(csv: string, name: string) {
   const { container } = render(
     <QueryClientProvider client={client}>
       <BrowserRouter>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );
@@ -161,7 +161,7 @@ describe("CSV reference resolution UI", () => {
     });
     const { container } = render(
       <QueryClientProvider client={client}>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </QueryClientProvider>,
     );
     await screen.findByRole("heading", { name: "Choose a CSV file" });

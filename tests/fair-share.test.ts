@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Pool, PoolClient } from "pg";
 import { describe, expect, it } from "vitest";
-import { expectRows, onBehalfOf, shareFairly } from "../src/server/db/fair-share.js";
+import { expectRows, inTurn, onBehalfOf, shareFairly } from "../src/server/db/fair-share.js";
 
 type Callback = (error: Error | undefined, client?: PoolClient, release?: () => void) => void;
 
@@ -129,5 +129,31 @@ describe("a person's share of the connections", () => {
 
   it("is not asked of a write no request is behind", () => {
     expect(() => expectRows(10_000)).not.toThrow();
+  });
+});
+
+describe("work done one piece at a time", () => {
+  it("puts somebody else's behind one of a person's, not all of them", async () => {
+    const order: string[] = [];
+    let running = 0;
+    const work = (userId: string, name: string) =>
+      onBehalfOf(userId, () =>
+        inTurn("test", async () => {
+          running += 1;
+          expect(running, "one at a time").toBe(1);
+          await settled();
+          order.push(name);
+          running -= 1;
+        }),
+      );
+    await Promise.all([work("a", "a1"), work("a", "a2"), work("a", "a3"), work("b", "b1")]);
+    expect(order).toEqual(["a1", "b1", "a2", "a3"]);
+  });
+
+  it("passes the turn on when one fails", async () => {
+    const failed = inTurn("test", () => Promise.reject(new Error("no")));
+    const next = inTurn("test", () => Promise.resolve("next"));
+    await expect(failed).rejects.toThrow("no");
+    await expect(next).resolves.toBe("next");
   });
 });

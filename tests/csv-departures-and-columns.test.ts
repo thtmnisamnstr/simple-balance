@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { APP_CSV_EXTERNAL_ID_COLUMN, previewCsv, rowsToCsv } from "../src/shared/csv.js";
+import {
+  APP_CSV_ACCOUNT_COLUMN,
+  APP_CSV_EXTERNAL_ID_COLUMN,
+  previewCsv,
+  rowsToCsv,
+} from "../src/shared/csv.js";
 
 /**
  * Four rules `csv.md` states, marks unchecked, and depends on.
@@ -120,11 +125,12 @@ describe("the formula-neutralized columns", () => {
       .filter(Boolean)
       .map((token) => {
         if (token.startsWith('"')) return token.slice(1, -1);
-        // One entry is a constant rather than a literal, because the importer
-        // reads the same column by the same name. Resolved rather than
+        // Two entries are constants rather than literals, because the importer
+        // reads the same columns by the same names. Resolved rather than
         // skipped, and an unknown identifier fails loudly: a silent skip would
         // quietly shrink the list this whole check compares.
         if (token === "APP_CSV_EXTERNAL_ID_COLUMN") return APP_CSV_EXTERNAL_ID_COLUMN;
+        if (token === "APP_CSV_ACCOUNT_COLUMN") return APP_CSV_ACCOUNT_COLUMN;
         throw new Error(`Unresolved column in the neutralized list: ${token}`);
       });
   };
@@ -142,15 +148,22 @@ describe("the formula-neutralized columns", () => {
 
   /** Every column the reader strips a leading apostrophe back off. */
   const restoredByReader = (): Set<string> => {
-    const source = readFileSync("src/server/services/import-export.ts", "utf8");
+    // The account columns are read beside the matching they are read for.
+    const source = ["import-export.ts", "csv-accounts.ts"]
+      .map((file) => readFileSync(`src/server/services/${file}`, "utf8"))
+      .join("\n");
+    const constants: Record<string, string> = {
+      APP_CSV_ACCOUNT_COLUMN,
+      APP_CSV_EXTERNAL_ID_COLUMN,
+    };
     return new Set(
-      [...source.matchAll(/restoreNeutralizedCell\(\s*row(?:\.|\[)([A-Za-z_]+)/g)].map((match) =>
-        match[1] === "APP_CSV_EXTERNAL_ID_COLUMN" ? APP_CSV_EXTERNAL_ID_COLUMN : match[1]!,
+      [...source.matchAll(/restoreNeutralizedCell\(\s*row(?:\.|\[)([A-Za-z_]+)/g)].map(
+        (match) => constants[match[1]!] ?? match[1]!,
       ),
     );
   };
 
-  it("are the same seven at the call site and in the column table", () => {
+  it("are the same eight at the call site and in the column table", () => {
     const rows = columnTable();
     expect(rows.length, "the column table parsed").toBeGreaterThan(15);
 
@@ -162,13 +175,13 @@ describe("the formula-neutralized columns", () => {
     );
   });
 
-  it("are the same seven in the prose that names them", () => {
+  it("are the same eight in the prose that names them", () => {
     const guide = readFileSync("docs/standards/csv.md", "utf8");
-    const bullet = guide.slice(guide.indexOf("It is applied to exactly seven columns"));
+    const bullet = guide.slice(guide.indexOf("It is applied to exactly eight columns"));
     const named = [...bullet.slice(0, 400).matchAll(/`([a-z_]+)`/g)].map((match) => match[1]!);
     // The prose is the sentence a reader meets first and the only one of the
     // three that states a number, so a column added to the code and the table
-    // and not here leaves the guide saying seven of eight.
+    // and not here leaves the guide saying eight of nine.
     expect([...new Set(named)].sort(), "one list, three places").toEqual(
       [...neutralizedAtCallSite()].sort(),
     );

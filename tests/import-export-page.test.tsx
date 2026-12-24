@@ -124,7 +124,7 @@ function renderPage({
   render(
     <QueryClientProvider client={client}>
       <BrowserRouter>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );
@@ -175,14 +175,11 @@ describe("the page", () => {
    * account to post a CSV against still has categories, templates and settings
    * to export.
    */
-  it("keeps a CSV import with nothing to post against inside its own section", async () => {
+  it("offers a CSV import with no account here, since a file can name its own", async () => {
     renderPage({ accounts: [] });
     const csv = screen.getByRole("region", { name: "Import a CSV" });
-    expect(
-      await within(csv).findByRole("heading", { name: "No account to import into" }),
-    ).toBeVisible();
-    // The way there, as the frozen branch beside it has always offered.
-    expect(within(csv).getByRole("link", { name: "Go to Accounts" })).toHaveAttribute(
+    expect(await within(csv).findByRole("heading", { name: "Choose a CSV file" })).toBeVisible();
+    expect(within(csv).getByRole("link", { name: "create an account" })).toHaveAttribute(
       "href",
       "/accounts",
     );

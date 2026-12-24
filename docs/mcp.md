@@ -816,13 +816,35 @@ person lives.
 for JSON string escaping, while the decoded CSV is still measured against the
 real limits.
 
-`defaultAccountId` is the account every row is posted against, and it is the
-only thing that decides where they land. No account is ever read out of the
-file, including out of one of our own exports, whose account columns name the
-ledger it came from. A transfer needs two accounts and an import names one, so
-those rows stage with everything else they carry and an issue asking for both.
+`defaultAccountId` is the account every row is posted against. With nothing else
+sent, no account is read out of the file: a transfer in one of our own exports
+needs two accounts and an import names one, so it stages with everything else it
+carries and an issue asking for both.
 
-Choose an account that is neither archived nor frozen; `list_accounts` reports
+`accountColumn` reads each row's own account from a column of the file, by name.
+Call `preview_csv` first. It answers with the column it would use, and in
+`accounts` every name in the whole file with what it lands in: `existing` with
+the account's id, or `undecided` with a sentence saying why nothing matched.
+Ask the person about each undecided one, and check the matches with them, since
+two banks can use one name. Then send `accountDecisions`, one for each name to
+settle or to send elsewhere:
+
+```json
+[
+  { "key": "Chase Visa", "action": "match", "id": "…" },
+  { "key": "Brokerage", "action": "create", "type": "investment", "currency": "USD" },
+  { "key": "Old card", "action": "leave_staged" }
+]
+```
+
+Creating one needs `ledger:write`. It opens at zero on the earliest row naming
+it, or on `openingDate`, and is in the audit log as `create_from_csv`. A stage
+with a name still undecided is refused and writes nothing; a dry run lists them.
+`defaultAccountId` is then optional and takes only the rows that name no
+account. A transfer in our own export arrives with both sides, and one that
+another file already brought is left out and counted in `skippedCount`.
+
+Choose one that is neither archived nor frozen; `list_accounts` reports
 both. Staging onto either is not refused, because the rows can still be given
 another account in the queue, but every row is stored with an issue saying why
 it cannot be committed, and `validCount`, `invalidCount` and `sample` — a dry

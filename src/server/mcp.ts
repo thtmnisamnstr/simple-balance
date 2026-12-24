@@ -114,7 +114,7 @@ import {
 } from "./services/helpers.js";
 import {
   exportTransactionsCsv,
-  getCsvPreview,
+  previewCsvAccounts,
   listActiveImportBatches,
   stageCsv,
 } from "./services/import-export.js";
@@ -954,12 +954,12 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Preview CSV columns",
         description:
-          "Read the delimiter, headers, and first rows of a CSV without staging anything or touching the ledger. Use it before calling `stage_csv`: simpleBalanceExport says whether the file needs a column mapping at all, and suggestedMapping is the import page's own guess at one, to check against the rows.",
+          "Read the delimiter, headers, and first rows of a CSV without staging anything or changing the ledger. Use it before calling `stage_csv`: simpleBalanceExport says whether the file needs a column mapping at all, and suggestedMapping is the import page's own guess at one, to check against the rows. Where a column names each row's account, accounts lists every name in the whole file and the account here it matches; ask the person about each undecided one.",
         inputSchema: csvPreviewInputSchema.strict(),
         outputSchema: mcpOutputSchema(csvFilePreviewResultSchema),
         annotations: readAnnotations,
       },
-      ({ csv }) => runTool(async () => getCsvPreview(csv)),
+      (input) => runTool(() => previewCsvAccounts(actor, input)),
     );
     server.registerTool(
       "summarize_own_data",
@@ -1451,7 +1451,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Stage CSV transactions",
         description:
-          "Parse CSV text, preview it with dryRun, or place all rows in the staging queue. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
+          "Parse CSV text, preview it with dryRun, or place all rows in the staging queue. Every row goes to defaultAccountId, or with accountColumn to the account here of the name in that column; a name that matches none needs a decision first, and opening an account for one needs ledger:write. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
         inputSchema: csvStageInputSchema.strict(),
         outputSchema: mcpOutputSchema(csvStageResultSchema),
         annotations: additiveAnnotations,
@@ -1459,6 +1459,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       (input) => {
         const options = {
           mayMutateCategories: scopes.has("ledger:write"),
+          mayCreateAccounts: scopes.has("ledger:write"),
         };
         // Both branches now, because stageCsv honors the key itself.
         return runTool(() => stageCsv(actor, input, options));

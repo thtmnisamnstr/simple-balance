@@ -1,49 +1,62 @@
 import { createHash } from "node:crypto";
-import Papa from "papaparse";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   categoryCreateSchema,
+  isoDateSchema,
   transactionDraftSchema,
   type Actor,
   type CategoryKind,
   type ImportBatchKind,
   type Page,
   type PayeeSummary,
+  type TransactionDraft,
 } from "../../shared/domain.js";
 import {
+  APP_CSV_ACCOUNT_COLUMN,
   APP_CSV_EXTERNAL_ID_COLUMN,
   APP_CSV_FORMAT,
   APP_CSV_LEGS_COLUMN,
   csvCell,
   csvFileLine,
+  csvPreviewInputSchema,
+  csvRowDate,
   csvStageInputSchema,
   importBatchListQuerySchema,
   isAppExportCsv,
   normalizeCsvRows,
   parseExportedLegs,
-  previewCsv,
   restoreNeutralizedCell,
   rowsToCsv,
+  suggestCsvAccountColumn,
+  MAX_CSV_ACCOUNT_NAMES,
+  type CsvAccountsPreview,
+  type CsvFileAccount,
+  type CsvPreview,
+  type CsvRowAccount,
   type CsvSampleRow,
   type CategoryResolution,
   type PayeeResolution,
 } from "../../shared/csv.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import { expectRows } from "../db/fair-share.js";
-import {
-  categories,
-  importBatches,
-  ledgerAccounts,
-  stagedTransactions,
-  type CategoryRow,
-} from "../db/schema.js";
+import { categories, importBatches, stagedTransactions, type CategoryRow } from "../db/schema.js";
 import {
   configuredCsvMaxBytes,
   configuredCsvMaxRows,
   CSV_EXPORT_MAX_ROWS,
 } from "../config-limits.js";
+import { parseCsvFile, previewCsvFile } from "../csv-parse.js";
 import { AppError, validationError } from "./errors.js";
+import {
+  accountsForCsv,
+  accountsNamedIn,
+  assertAccountColumn,
+  assertCsvAccountCount,
+  planCsvAccounts,
+  repeatedTransfers,
+  settleCsvAccounts,
+} from "./csv-accounts.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
 import {
   countAfterCommit,
@@ -90,9 +103,38 @@ export function assertCsvWithinSizeLimit(csv: string) {
   }
 }
 
-export function getCsvPreview(csv: string) {
+/**
+ * The preview with every account the file names and what each would land in.
+ *
+ * The rest reads the first twenty-five rows; this reads the whole file, because
+ * a name first met on row four thousand is a question for the person like any
+ * other. A file over the row cap lists none: the stage refuses it whatever is
+ * decided.
+ */
+export async function previewCsvAccounts(
+  actor: Actor,
+  input: unknown,
+): Promise<CsvPreview & CsvAccountsPreview> {
+  const { csv, accountColumn: asked } = csvPreviewInputSchema.parse(input);
   assertCsvWithinSizeLimit(csv);
-  return previewCsv(csv);
+  const preview = await previewCsvFile(csv);
+  const { headers, simpleBalanceExport: appExport } = preview;
+  const column = asked === undefined ? suggestCsvAccountColumn(headers) : asked;
+  const none = { ...preview, accountColumn: null, accounts: [], rowsWithoutAccount: 0 };
+  if (column === null) return none;
+  assertAccountColumn(column, headers, appExport);
+  const { rows } = await parseCsvFile(csv, configuredCsvMaxRows());
+  const here = await withTransaction(undefined, (tx) => accountsForCsv(tx, actor));
+  const plan = planCsvAccounts(
+    rows.map((row) => accountsNamedIn(row, column, appExport)),
+    here,
+  );
+  // A guess that lands on some other kind of column is no answer at all. A
+  // column somebody chose is refused, so they know to choose another.
+  if (asked === undefined && plan.accounts.length > MAX_CSV_ACCOUNT_NAMES) return none;
+  assertCsvAccountCount(plan, column);
+  const { accounts, rowsWithoutAccount } = plan;
+  return { ...preview, accountColumn: column, accounts, rowsWithoutAccount };
 }
 
 export type ImportBatchSummary = {
@@ -174,19 +216,26 @@ export async function listActiveImportBatches(
 }
 
 /**
- * A row of one of our own exports, read against the account chosen for this
- * import.
+ * A row of one of our own exports, filed under the accounts it is handed.
  *
- * The account is that choice and nothing else. Not one of the file's four
- * account columns is read: they belong to the ledger it came from, so a
- * different account, a different person, or a fresh install resolves none of
- * them. Which side the amount sits on comes from the row's type instead.
+ * Those are the one chosen for the import, unless the import was asked to read
+ * each row's own (`named`), and then a transfer has both of its sides. Which
+ * side an amount sits on comes from the row's type either way, never from which
+ * account columns are filled.
  *
  * A row that cannot be made into a draft is still handed back with everything
  * that could be read, because a queue of rows missing one field can be repaired
  * and a queue of blank rows cannot.
  */
-function appExportDraft(row: Record<string, string>, accountId: string): CsvStageRow {
+function appExportDraft(
+  row: Record<string, string>,
+  accounts: readonly CsvRowAccount[],
+  named: boolean,
+): CsvStageRow {
+  const accountIssues = accounts.flatMap((account) => ("issue" in account ? [account.issue] : []));
+  const [accountId, otherAccountId] = accounts.map((account) =>
+    "id" in account ? account.id : undefined,
+  );
   if (row.simple_balance_format !== APP_CSV_FORMAT) {
     return {
       draft: null,
@@ -275,7 +324,7 @@ function appExportDraft(row: Record<string, string>, accountId: string): CsvStag
       null,
   };
 
-  if (row.transaction_type === "transfer") {
+  if (row.transaction_type === "transfer" && !named) {
     return {
       draft: null,
       partial: {
@@ -296,7 +345,19 @@ function appExportDraft(row: Record<string, string>, accountId: string): CsvStag
   }
 
   let candidate: Record<string, unknown>;
-  if (row.transaction_type === "deposit") {
+  if (row.transaction_type === "transfer") {
+    candidate = {
+      type: "transfer",
+      fromAccountId: accountId,
+      toAccountId: otherAccountId,
+      sourceAmount: row.source_amount,
+      destinationAmount: row.destination_amount,
+      ...common,
+    };
+    if (accountId && accountId === otherAccountId) {
+      accountIssues.push({ field: "account", message: "Transfer accounts must be different" });
+    }
+  } else if (row.transaction_type === "deposit") {
     candidate = {
       type: "deposit",
       toAccountId: accountId,
@@ -333,16 +394,20 @@ function appExportDraft(row: Record<string, string>, accountId: string): CsvStag
     };
   }
   const parsed = transactionDraftSchema.safeParse(candidate);
-  if (!parsed.success) {
+  if (!parsed.success || accountIssues.length) {
+    // A side left out has its reason in `accountIssues`, and the schema's own
+    // sentence about the same blank says less.
+    const unread = (parsed.error?.issues ?? []).filter(
+      (issue) =>
+        !accountIssues.length || !["fromAccountId", "toAccountId"].includes(String(issue.path[0])),
+    );
     return {
       draft: null,
       partial: candidate,
       issues: [
         ...legIssues,
-        ...parsed.error.issues.map((issue) => ({
-          field: issue.path.join("."),
-          message: issue.message,
-        })),
+        ...accountIssues,
+        ...unread.map((issue) => ({ field: issue.path.join("."), message: issue.message })),
       ],
     };
   }
@@ -352,6 +417,7 @@ function appExportDraft(row: Record<string, string>, accountId: string): CsvStag
 type CsvStageRow = CsvSampleRow;
 
 export type CsvReferenceResolution = {
+  accounts: CsvFileAccount[];
   categories: {
     inputName: string;
     resolvedName: string;
@@ -756,11 +822,57 @@ async function resolveImportedCategories(
   return resolutions;
 }
 
+const draftAccountIds = (draft: TransactionDraft) =>
+  draft.type === "deposit"
+    ? [draft.toAccountId]
+    : draft.type === "withdrawal"
+      ? [draft.fromAccountId]
+      : [draft.fromAccountId, draft.toAccountId];
+
+function earliestByAccount(
+  rows: readonly Record<string, string>[],
+  namedIn: (row: Record<string, string>) => { name: string }[],
+  dateOf: (row: Record<string, string>) => string | null,
+) {
+  const earliest = new Map<string, string>();
+  for (const row of rows) {
+    const date = dateOf(row);
+    if (!isoDateSchema.safeParse(date).success) continue;
+    for (const { name } of namedIn(row)) {
+      const key = normalizeHumanName(name);
+      if (date! < (earliest.get(key) ?? "9999-12-31")) earliest.set(key, date!);
+    }
+  }
+  return earliest;
+}
+
+/**
+ * A dry run's row with the name of an account it would open, and not the id.
+ * That id belonged to the rehearsal, and an agent that kept it would be holding
+ * one nothing answers to.
+ */
+function namingOpened(row: CsvStageRow, opened: ReadonlyMap<string, string>): CsvStageRow {
+  const named = <T extends object>(fields: T) =>
+    Object.fromEntries(
+      Object.entries(fields).map(([field, value]) =>
+        field.endsWith("AccountId") && opened.has(value as string)
+          ? [field.replace(/Id$/, "Name"), opened.get(value as string)]
+          : [field, value],
+      ),
+    );
+  return {
+    ...row,
+    ...(row.draft ? { draft: named(row.draft) as TransactionDraft } : {}),
+    ...(row.partial ? { partial: named(row.partial) } : {}),
+  };
+}
+
 export async function stageCsv(
   actor: Actor,
   input: unknown,
   options: {
     mayMutateCategories?: boolean;
+    mayCreateAccounts?: boolean;
     onProgress?: (event: ProgressEvent) => void;
   } = {},
   transaction?: DbTransaction,
@@ -769,13 +881,8 @@ export async function stageCsv(
   const parsed = csvStageInputSchema.parse(input);
   const maxRows = configuredCsvMaxRows();
   assertCsvWithinSizeLimit(parsed.csv);
-  const parsedCsv = Papa.parse<Record<string, string>>(parsed.csv, {
-    header: true,
-    skipEmptyLines: "greedy",
-    transformHeader: (value) => value.trim(),
-    transform: (value) => value.trim(),
-  });
-  if (parsedCsv.data.length > maxRows) {
+  const parsedCsv = await parseCsvFile(parsed.csv, maxRows);
+  if (parsedCsv.rowCount > maxRows) {
     throw validationError(
       `CSV exceeds the ${maxRows}-row limit. A larger export can be filtered by date and imported one range at a time.`,
       { field: "csv", limit: maxRows },
@@ -794,6 +901,19 @@ export async function stageCsv(
       parsedCsv.errors.map((error) => ({ ...error, row: csvFileLine(error) })),
     );
   }
+  const { accountColumn, accountDecisions = [], defaultAccountId, mapping } = parsed;
+  const appExport = isAppExportCsv(parsedCsv.headers);
+  if (accountColumn) assertAccountColumn(accountColumn, parsedCsv.headers, appExport);
+  if (
+    options.mayCreateAccounts === false &&
+    accountDecisions.some((decision) => decision.action === "create")
+  ) {
+    throw validationError(
+      "Opening an account needs ledger:write. Match the name to an account here, or leave its rows for review.",
+      { field: "accountDecisions" },
+    );
+  }
+  if (!appExport && !mapping) throw validationError("Map the columns this file uses");
   const fileHash = createHash("sha256").update(parsed.csv).digest("hex");
   const idempotencyPayload = {
     fileHash,
@@ -802,10 +922,13 @@ export async function stageCsv(
     mapping: parsed.mapping,
     dateFormat: parsed.dateFormat,
     decimalSeparator: parsed.decimalSeparator,
+    // Only when sent, so a retry of a request made before these existed still
+    // hashes to the record it left.
+    ...(accountColumn ? { accountColumn, accountDecisions } : {}),
   };
 
   let replayed = false;
-  expectRows(parsedCsv.data.length);
+  expectRows(parsedCsv.rowCount);
   const outcome = await withTransaction(transaction, async (tx) => {
     if (!parsed.dryRun) {
       await lockIdempotencyKey(tx, actor, "csv.stage", parsed.idempotencyKey);
@@ -814,57 +937,88 @@ export async function stageCsv(
         rowCount: number;
         validCount: number;
         invalidCount: number;
+        skippedCount?: number;
         sample: unknown[];
-        referenceResolution: CsvReferenceResolution;
+        referenceResolution: Omit<CsvReferenceResolution, "accounts"> &
+          Partial<Pick<CsvReferenceResolution, "accounts">>;
         importBatchId: string;
         stagedIds: string[];
       }>(tx, actor, "csv.stage", parsed.idempotencyKey, idempotencyPayload);
       if (existing) {
         replayed = true;
-        return existing;
+        // A record from before accounts were read has neither field, and the
+        // tool's output schema asks for both.
+        return {
+          ...existing,
+          skippedCount: existing.skippedCount ?? 0,
+          referenceResolution: { accounts: [], ...existing.referenceResolution },
+        };
       }
     }
-    const accountRows = await tx
-      .select({ id: ledgerAccounts.id, archivedAt: ledgerAccounts.archivedAt })
-      .from(ledgerAccounts)
-      // A CSV can never post directly into a counter-account.
-      .where(and(eq(ledgerAccounts.userId, actor.userId), isNull(ledgerAccounts.systemKind)));
-    const allowedAccountIds = new Set(accountRows.map((account) => account.id));
-    if (!allowedAccountIds.has(parsed.defaultAccountId)) {
+    const here = await accountsForCsv(tx, actor);
+    if (defaultAccountId && !here.some((account) => account.id === defaultAccountId)) {
       throw validationError(
         "The account chosen for this file was not found. Choose one of your accounts.",
       );
     }
 
-    const appExport = isAppExportCsv(parsedCsv.meta.fields ?? []);
-    let rows: CsvStageRow[];
-    if (appExport) {
-      rows = parsedCsv.data.map((row) => appExportDraft(row, parsed.defaultAccountId));
-    } else if (parsed.mapping) {
-      rows = normalizeCsvRows(parsedCsv.data, {
-        ...parsed,
-        mapping: parsed.mapping,
+    const repeated = accountColumn
+      ? await repeatedTransfers(tx, actor, parsedCsv.rows)
+      : new Set<number>();
+    const rawRows = parsedCsv.rows.filter((_, index) => !repeated.has(index));
+    let accounts: CsvFileAccount[] = [];
+    let accountsOf = (_row: Record<string, string>): CsvRowAccount[] => [{ id: defaultAccountId! }];
+    let opened: ReadonlyMap<string, string> = new Map();
+    if (accountColumn) {
+      const namedIn = (row: Record<string, string>) =>
+        accountsNamedIn(row, accountColumn, appExport);
+      // Over the whole file, repeats included, because the preview was: a name
+      // only a skipped transfer has was still asked about, and answered.
+      const plan = planCsvAccounts(parsedCsv.rows.map(namedIn), here, accountDecisions);
+      assertCsvAccountCount(plan, accountColumn);
+      accounts = plan.accounts;
+      const undecided = accounts.filter((account) => account.resolution === "undecided");
+      if (undecided.length && !parsed.dryRun) {
+        throw validationError(
+          `Decide what to do about ${undecided.length === 1 ? `"${undecided[0]!.inputName}"` : `${undecided.length} accounts`} in the file before staging it.`,
+          { field: "accountDecisions", count: undecided.length, accounts: undecided },
+        );
+      }
+      const settled = await settleCsvAccounts(tx, actor, {
+        plan,
+        here,
+        defaultAccountId,
+        dryRun: parsed.dryRun,
+        earliest: earliestByAccount(parsedCsv.rows, namedIn, (row) =>
+          appExport ? row.date : mapping ? csvRowDate(row, { ...parsed, mapping }) : null,
+        ),
       });
-    } else {
-      throw validationError("Map the columns this file uses");
+      opened = settled.opened;
+      accountsOf = (row) => {
+        const named = namedIn(row);
+        return named.map((account) => settled.accountOf(account, named.length > 1));
+      };
     }
+
+    const rows: CsvStageRow[] = appExport
+      ? rawRows.map((row) => appExportDraft(row, accountsOf(row), Boolean(accountColumn)))
+      : normalizeCsvRows(rawRows, {
+          ...parsed,
+          mapping: mapping!,
+          accountOf: (row) => accountsOf(row)[0]!,
+        });
 
     if (!parsed.dryRun) {
       // Preserve the global mutation lock order: account references first,
       // then category and payee namespaces. Stage insertion reacquires only
       // locks already held by this transaction.
-      const accountIds = rows.flatMap((row) => {
-        if (!row.draft) return [];
-        if (row.draft.type === "deposit") return [row.draft.toAccountId];
-        if (row.draft.type === "withdrawal") return [row.draft.fromAccountId];
-        return [row.draft.fromAccountId, row.draft.toAccountId];
-      });
+      const accountIds = rows.flatMap((row) => (row.draft ? draftAccountIds(row.draft) : []));
       await lockAccountReferences(tx, actor, accountIds);
       await lockCategoryNamespace(tx, actor);
       await lockPayeeNamespace(tx, actor);
     }
 
-    // The one account a file is staged onto, asked the question every row's
+    // The account chosen for the file, asked the question every row's
     // draft will be asked when it is stored. An archived or frozen account is
     // not refused here: staging onto one and reassigning the rows in the queue
     // is a path somebody can take, and refusing would narrow it. But the
@@ -874,19 +1028,23 @@ export async function stageCsv(
     // archived sentence `getOwnedAccounts` throws and the freeze refusal
     // `assertAccountsWritable` throws — so the preview shows each row's issues
     // exactly as they will be stored.
+    // Only this one: a name in the file never resolves to an account that is
+    // closed to new rows.
     let accountIssue: { field: string; message: string } | null = null;
-    if (accountRows.some((row) => row.id === parsed.defaultAccountId && row.archivedAt)) {
+    if (here.some((account) => account.id === defaultAccountId && account.closed === "archived")) {
       accountIssue = { field: "draft", message: ACCOUNT_UNAVAILABLE };
-    } else {
+    } else if (defaultAccountId) {
       try {
-        assertAccountsWritable(await accountFreeze(tx, actor), [parsed.defaultAccountId]);
+        assertAccountsWritable(await accountFreeze(tx, actor), [defaultAccountId]);
       } catch (error) {
         if (!(error instanceof AppError) || error.code !== "VALIDATION_ERROR") throw error;
         accountIssue = { field: "draft", message: error.message };
       }
     }
     const issuesOf = (row: CsvStageRow) =>
-      row.draft && accountIssue ? [...row.issues, accountIssue] : row.issues;
+      row.draft && accountIssue && draftAccountIds(row.draft).includes(defaultAccountId!)
+        ? [...row.issues, accountIssue]
+        : row.issues;
 
     const categoryRows = await tx
       .select()
@@ -913,13 +1071,14 @@ export async function stageCsv(
       tx,
       actor,
       rows,
-      parsedCsv.data,
-      appExport ? "category_name" : parsed.mapping?.category,
+      rawRows,
+      appExport ? "category_name" : mapping?.category,
       categoryRows,
       !parsed.dryRun,
       mayMutateCategories,
     );
     const referenceResolution: CsvReferenceResolution = {
+      accounts,
       categories: categoryResolution,
       payees: payeeResolution,
     };
@@ -929,10 +1088,14 @@ export async function stageCsv(
       rowCount: rows.length,
       validCount,
       invalidCount: rows.length - validCount,
+      skippedCount: repeated.size,
       // The stored rows are written from `rows` below, not from this, and the
       // insert adds the account's issue itself; adding it there too would store
       // it twice.
-      sample: rows.slice(0, 25).map((row) => ({ ...row, issues: issuesOf(row) })),
+      sample: rows.slice(0, 25).map((row) => ({
+        ...(parsed.dryRun ? namingOpened(row, opened) : row),
+        issues: issuesOf(row),
+      })),
       referenceResolution,
     };
     if (parsed.dryRun) return preview;
@@ -943,8 +1106,8 @@ export async function stageCsv(
         userId: actor.userId,
         fileName: parsed.fileName,
         fileHash,
-        delimiter: parsedCsv.meta.delimiter,
-        mapping: parsed.mapping ?? {},
+        delimiter: parsedCsv.delimiter,
+        mapping: { ...mapping, ...(accountColumn ? { account: accountColumn } : {}) },
         rowCount: rows.length,
       })
       .returning();
@@ -960,7 +1123,7 @@ export async function stageCsv(
       actor,
       rows.map((normalizedRow, index) => ({
         draft: normalizedRow.draft ?? normalizedRow.partial ?? {},
-        rawData: parsedCsv.data[index],
+        rawData: rawRows[index],
         importBatchId: batch.id,
         initialIssues: normalizedRow.issues,
       })),
@@ -1011,6 +1174,7 @@ const APP_CSV_EXPORT_COLUMNS = [
   "legs_json",
   "notes",
   "roundtrip_text_json",
+  APP_CSV_ACCOUNT_COLUMN,
   "source_account_id",
   "source_account_name",
   "source_amount",
@@ -1097,6 +1261,7 @@ export async function exportTransactionsCsv(
       categoryName: transaction.category?.name ?? null,
       externalId: transaction.externalId ?? null,
     }),
+    [APP_CSV_ACCOUNT_COLUMN]: (transaction.sourceAccount ?? transaction.destinationAccount)?.name,
     source_account_id: transaction.sourceAccountId,
     source_account_name: transaction.sourceAccount?.name,
     source_amount: transaction.sourceAmount,
@@ -1115,6 +1280,7 @@ export async function exportTransactionsCsv(
       "category_name",
       APP_CSV_EXTERNAL_ID_COLUMN,
       "notes",
+      APP_CSV_ACCOUNT_COLUMN,
       "source_account_name",
       "destination_account_name",
     ],

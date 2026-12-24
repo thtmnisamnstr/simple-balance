@@ -23,9 +23,9 @@ contract. Anything in this guide that contradicts it loses.
   stateless protocol: all the information needed to process a request is
   contained in the request itself." This surface holds by construction rather
   than by discipline: `handleMcpRequest` builds a server and a transport per
-  request (`src/server/mcp.ts:2525-2560`), so there is no connection to carry
+  request (`src/server/mcp.ts:2526-2561`), so there is no connection to carry
   state in — and so anything but a POST is a `405` (`methodNotAllowed`,
-  `:2399`), because a stream nothing can write to and a session that does not
+  `:2400`), because a stream nothing can write to and a session that does not
   exist are not things to hand out.
 - **Where the target is not met, say so rather than claiming it.** The installed
   SDK, `@modelcontextprotocol/sdk` 1.32.3, declares
@@ -214,7 +214,7 @@ to be argued again rather than quietly standing.
   the sentence `commit_staged_transactions` owns: a person approving that dialog
   could believe they were releasing a row they had already reviewed rather than
   writing one they had never seen. It is titled "Write a new transaction
-  straight into the books" (`src/server/mcp.ts:2145`), and "Commit" now
+  straight into the books" (`src/server/mcp.ts:2146`), and "Commit" now
   appears in exactly one title on this surface, on the tool that commits.
 - **Contested, decided 2026-08-23: no namespace prefix.** The specification puts
   disambiguation on the client: aggregating clients "SHOULD implement a
@@ -267,7 +267,7 @@ parts, in order:
 Further rules:
 
 - **House.** A floor of three to four sentences. Measured today: 83
-  descriptions, 39,806 characters, median 393, range 33 to 1,984, and **7 under
+  descriptions, 40,171 characters, median 395, range 33 to 1,984, and **7 under
   100 characters**. The distribution is bimodal, but the terse half does not
   cover the dangerous tools: `commit_staged_transactions` is 431 characters and
   tells the agent to confirm with the person first and what `DUPLICATE` means,
@@ -444,12 +444,13 @@ the instruction was stale.
 None of that reasoning stops at the tool description, and the surface no longer
 does either. **Thirty-four field-description sites name a tool**, forty-four
 claims between them: `frozen` sends an agent to `set_active_accounts` on six result
-schemas (`src/server/mcp-output-schemas.ts:167`), `accountLimit` and
+schemas (`src/server/mcp-output-schemas.ts:173`), `accountLimit` and
 `activeChoicePending` on `whoami` to `create_account` and `set_active_accounts`,
 `rollover` and `amountRule` to `get_budget_report` on four budget tools,
-`importBatchId` to `list_import_batches` on five staged-row shapes, `notes` and
-`defaultAccountId` on `stage_csv` to `preview_csv` and `list_accounts`,
-`simpleBalanceExport` and `suggestedMapping` on `preview_csv` to `stage_csv`,
+`importBatchId` to `list_import_batches` on five staged-row shapes, `notes`,
+`accountColumn` and `defaultAccountId` on `stage_csv` to `preview_csv` and
+`list_accounts`, `simpleBalanceExport`, `suggestedMapping` and `accountColumn`
+on `preview_csv` to `stage_csv`,
 `ledgerFile` on the three tools that read one to `export_ledger_file`,
 `movePlan` on `preview_ledger_file` to `move_ledger_file`, `decisions` on
 `move_ledger_file` to `preview_ledger_file`, `legs` on
@@ -490,8 +491,8 @@ it already learned to guard against.
 unrepresentable, so the model's own sampling cannot produce it.
 
 - **Flat over nested, and enums over free text.** A nested object is a shape a
-  model has to hold; an enum is a choice it cannot get wrong. Measured: 85
-  enums across the input schemas, and 224 more on the output side, where they
+  model has to hold; an enum is a choice it cannot get wrong. Measured: 86
+  enums across the input schemas, and 227 more on the output side, where they
   constrain nothing a model sends but are what
   `tests/mcp-output.test.ts:252-275` exists to guard. Half of that output figure
   is the error code, published once per tool for the reason the errors section
@@ -541,7 +542,7 @@ unrepresentable, so the model's own sampling cannot produce it.
   closing the schemas they share with `/api/v1`, because what a browser may send
   and what an agent may invent are different questions.
 - **Binding, and now true of every field rather than of every parameter.**
-  Measured: **0 of 791 carry none**, having been 146 of 225 at the top level and
+  Measured: **0 of 805 carry none**, having been 146 of 225 at the top level and
   263 of 673 once anybody counted the fields inside `draft`, `shape`, `patch`,
   `selection`, `schedule` and `mapping` — which is to say the fields an agent
   has to fill in to write anything. The measurement said zero for a year because
@@ -599,10 +600,11 @@ unrepresentable, so the model's own sampling cannot produce it.
   "MUST NOT automatically dereference `$ref` values that resolve to a network
   URI" and SHOULD bound schema depth and subschema count as a denial-of-service
   defense, so heavy `oneOf`/`anyOf` composition is both a strict-sampling risk
-  and a thing clients are told to refuse. Measured: 466 `anyOf` and 9 `oneOf`
-  across the surface. 374 of the 466 are two-member nullable pairs, 143 of them
-  on inputs; 149 of all the `anyOf` are on inputs and 317 on outputs. The 9
-  `oneOf` are all on inputs and are the boolean-or-string-literal coercion. So the composition is
+  and a thing clients are told to refuse. Measured: 470 `anyOf` and 10 `oneOf`
+  across the surface. 378 of the 470 are two-member nullable pairs, 144 of them
+  on inputs; 150 of all the `anyOf` are on inputs and 320 on outputs. The 10
+  `oneOf` are all on inputs: nine are the boolean-or-string-literal coercion and
+  one is what `stage_csv` does with an account a file names. So the composition is
   shallow rather than deep, which is the property the bound is about, and it is
   overwhelmingly nullability rather than genuine union.
 
@@ -623,7 +625,7 @@ values under it are headings in somebody's CSV rather than figures.
 
 ## Outputs, and what the surface costs
 
-Measure before arguing. Re-counted over a real `tools/list` on 2026-10-01, at
+Measure before arguing. Re-counted over a real `tools/list` on 2026-12-23, at
 roughly four characters to the token. Each earlier count had gone stale by
 about a quarter within a release, which is what a measurement nothing pins
 does, so the table and the composition line are now held by
@@ -635,14 +637,14 @@ them more often.
 | Token holds | Tools | `tools/list` characters | Approx tokens |
 | --- | --- | --- | --- |
 | no ledger scope | 0 | `tools/list` is not offered at all | 0 |
-| `ledger:read` | 41 | 220,484 | ~55,000 |
-| `ledger:stage` | 46 | 261,499 | ~65,000 |
-| `ledger:write` | 83 | 595,020 | ~149,000 |
+| `ledger:read` | 41 | 222,345 | ~56,000 |
+| `ledger:stage` | 46 | 268,884 | ~67,000 |
+| `ledger:write` | 83 | 602,405 | ~151,000 |
 
-Composition at the write tier: names 1,571, titles 2,080, descriptions 39,806,
-input schemas 238,366, output schemas 292,343. **Descriptions are 6.7% of what
+Composition at the write tier: names 1,571, titles 2,080, descriptions 40,171,
+input schemas 241,351, output schemas 296,378. **Descriptions are 6.7% of what
 an agent loads; names, titles and descriptions together are 7.3%.** Output
-schemas are 49.1%. Each title is counted once here and is sent twice since
+schemas are 49.2%. Each title is counted once here and is sent twice since
 0.2.2, as `Tool.title` and as `annotations.title`, which is about 2,300
 characters of the write tier's total.
 
@@ -746,7 +748,7 @@ The rules:
 - **Binding.** One envelope, from `common.md`:
   `{ result: <success> | { error: { code, message, details? } } }`, published as
   a two-member `anyOf` by `mcpOutputSchema`
-  (`src/server/mcp-output-schemas.ts:109-113`) and returned as both
+  (`src/server/mcp-output-schemas.ts:115-119`) and returned as both
   `structuredContent` and a JSON text mirror built from one serialization
   (`src/server/mcp.ts:254-261`), which is what the specification
   recommends: a tool returning structured content "SHOULD also return the
@@ -802,14 +804,14 @@ The rules:
   property except by named exception, and the walk leaves a `userId` inside
   each of the three maps alone. Nothing finds a fourth map before it ships.
 - **House.** Describe an output field whose meaning its name does not give — and
-  only those. Measured: **2,246 output properties, 704 with a description**,
+  only those. Measured: **2,274 output properties, 720 with a description**,
   having been 52, and having gone up by forty-eight when the input fields were
   described — a schema shared between a draft and the row it becomes carries its
   sentences both ways. `decimalSchema` and `timestampSchema` were bare `z.string()`,
   so an agent reading `list_accounts` learned that `balance` is "a string": one
   undescribed primitive repeated across more than a thousand properties. Both
   now say what they are, and most of the described count comes from those two
-  plus `versionSchema` (`src/server/mcp-output-schemas.ts:51-66`). The rest of
+  plus `versionSchema` (`src/server/mcp-output-schemas.ts:57-72`). The rest of
   the surface is deliberately bare: nearly every undescribed name is `id`,
   `name`, `currency`, `date`, `payee` or `notes`, which already give their
   meaning, and where a sentence would buy nothing and cost the payload budget
@@ -852,7 +854,7 @@ The rules:
 - **House. A file an agent is handed is one string, not structure.**
   `export_transactions_csv` returns `{csv, rowCount, fileName}` and
   `export_ledger_file` returns `{ledgerFile, rowCount, fileName}`
-  (`src/server/mcp-output-schemas.ts:542-548`, `:559-575`), and in both the name
+  (`src/server/mcp-output-schemas.ts:548-554`, `:565-581`), and in both the name
   is the one the browser's download is saved under, worked out by the service
   rather than by each surface — the CSV's was the route's alone until 0.2.2, so
   an agent had to invent one. The bytes an import later
@@ -883,7 +885,7 @@ The rules:
   does not reach it.** `get_learn_article` returns the copy smpl.money publishes
   of a guide as `markdown`, byte for byte, inside the envelope, beside
   `inSimpleBalance`, the structured half
-  (`src/server/mcp-output-schemas.ts:1322`).
+  (`src/server/mcp-output-schemas.ts:1363`).
   The JSON-only rule exists because a ledger figure rendered into prose is one a
   model may reformat, round or add across currencies. A guide's dollar figures
   were never ledger amounts: they are invented examples, the copy says so under
@@ -1011,7 +1013,7 @@ envelope and the worked sentences.
 - **House.** The code list is closed and published. `serviceErrorCodes`
   (`src/shared/domain.ts:2811-2821`) is a `const` array rather than a bare
   TypeScript union precisely so `toolErrorSchema` can publish it as an enum
-  (`src/server/mcp-output-schemas.ts:101-107`): a closed list exists so a caller
+  (`src/server/mcp-output-schemas.ts:107-113`): a closed list exists so a caller
   can branch — `STALE_VERSION` means read it again, `DUPLICATE` may mean it
   already saved, `VALIDATION_ERROR` means fix the arguments — and it cannot
   branch on a type it cannot see. It is the service half of `apiErrorCodes` and
@@ -1239,7 +1241,7 @@ above — `destructiveHint` describes what the tool does to the ledger — is ri
 and incomplete, and reading it alone sends you to the additive annotations,
 which is where this started.
 
-`set_active_accounts` (`src/server/mcp.ts:1834-1852`) posts nothing and deletes
+`set_active_accounts` (`src/server/mcp.ts:1835-1853`) posts nothing and deletes
 nothing. It writes one boolean per account. It was registered as additive beside
 a comment saying the previous list put everything back, and the choose-once rule
 had made that false: the first call freezes every account it leaves out, a
@@ -1286,7 +1288,7 @@ requiring it, so this is a decision and not an obligation; it is argued at
 length because it is the one that decides the tool count.
 
 A tool is gated by which of three registration blocks it sits in
-(`src/server/mcp.ts:711`, `:1361` and `:1469`), and scope is enforced by
+(`src/server/mcp.ts:711`, `:1361` and `:1470`), and scope is enforced by
 non-registration, so a tool the caller cannot use is **absent from discovery**
 rather than present and refusing. Measured: 41 tools at `ledger:read`, 46 at
 `ledger:stage`, 83 at `ledger:write`, and a token with no ledger scope gets a
@@ -1315,9 +1317,9 @@ it means choosing which half to defer to anyway.
   result differs by scope is still one tool with one scope: the wider scope
   changes what it may create, not whether it may be called.
 - **Binding.** `AGENTS.md`: "`ledger:stage` proposes and never decides. Creating
-  a category, bringing an archived one back, or widening what kind of entry it
-  may carry are changes to the ledger's own records and need `ledger:write`,
-  wherever they are reached from, including a CSV import." `stage_csv` is the
+  an account or a category, bringing an archived category back, or widening what
+  kind of entry it may carry are changes to the ledger's own records and need
+  `ledger:write`, wherever they are reached from, including a CSV import." `stage_csv` is the
   worked case and its description is the model for saying so
   (`src/server/mcp.ts:1449-1454`). `add_ledger_file` is the same line drawn
   the other way. A Simple Balance file brings accounts, categories, templates,
@@ -1813,7 +1815,7 @@ One line each, with the condition that would reopen it.
 | Elicitation | The staging queue solves the same problem asynchronously and durably, and form mode may not be used for anything sensitive anyway. |
 | Completion | Covers prompt and resource template arguments only. It cannot cover tool arguments, which is what this surface would want it for. |
 | Tasks | A second protocol surface with per-client opt-in, against a ten-thousand-row cap that already keeps work inside one request. |
-| Progress notifications | The transport answers in a single JSON object (`enableJsonResponse: true`, `src/server/mcp.ts:2540`), so there is no open channel a `notifications/progress` could travel on — which is why the two routes that report progress to the browser do it with `Accept` rather than a request field an agent would see and could not use. Reopen with `Tasks`, above: both need the same change to how every tool call answers. |
+| Progress notifications | The transport answers in a single JSON object (`enableJsonResponse: true`, `src/server/mcp.ts:2541`), so there is no open channel a `notifications/progress` could travel on — which is why the two routes that report progress to the browser do it with `Accept` rather than a request field an agent would see and could not use. Reopen with `Tasks`, above: both need the same change to how every tool call answers. |
 | Icons | Nothing renders them here. |
 | `x-mcp-header` | Nothing needs proxy routing, and the sensitive-parameter warning points the wrong way for a ledger. |
 | `server/discover`, caching hints, `_meta` version negotiation | Wanted, and blocked on the SDK. See the first section. |

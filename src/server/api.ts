@@ -157,11 +157,11 @@ import {
 import {
   assertCsvWithinSizeLimit,
   exportTransactionsCsv,
-  getCsvPreview,
+  previewCsvAccounts,
   listActiveImportBatches,
   stageCsv,
 } from "./services/import-export.js";
-import { csvPreviewInputSchema, csvStageInputSchema } from "../shared/csv.js";
+import { csvStageInputSchema } from "../shared/csv.js";
 import { deleteOwnAccount, summarizeOwnData } from "./services/account-deletion.js";
 import {
   clientName,
@@ -2227,8 +2227,7 @@ app.post("/api/v1/staged-transactions/commit", async (c) => {
 });
 
 app.post("/api/v1/csv/preview", async (c) => {
-  const parsed = csvPreviewInputSchema.parse(await body(c));
-  return c.json(getCsvPreview(parsed.csv));
+  return c.json(await previewCsvAccounts(c.get("actor"), await body(c)));
 });
 app.post("/api/v1/csv/stage", async (c) => {
   // The request's own shape and the byte cap before choosing to stream, as the

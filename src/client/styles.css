@@ -4923,7 +4923,8 @@ polyline.chart-line {
 
 /* One record that needs a choice. Framed, because each holds a question, the
    sentence saying why, its radios and sometimes a field, and without an edge
-   the radios of one read as the next one's. */
+   the radios of one read as the next one's. The CSV import's accounts are the
+   same list, and wear it too. */
 .ledger-import-decision {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

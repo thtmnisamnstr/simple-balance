@@ -28,7 +28,13 @@ import {
   PLAN_LABELS,
   plans,
 } from "../shared/domain.js";
-import { categoryResolutions, payeeResolutions, type CsvMapping } from "../shared/csv.js";
+import {
+  categoryResolutions,
+  csvAccountResolutions,
+  payeeResolutions,
+  type CsvFileAccount,
+  type CsvMapping,
+} from "../shared/csv.js";
 import { ledgerFileHereSchema, ledgerFilePreviewSchema } from "../shared/ledger-file-import.js";
 
 const uuidSchema = uuid();
@@ -632,7 +638,26 @@ const csvPreviewRowSchema = z
   })
   .passthrough();
 
+const csvFileAccountSchema = z.object({
+  inputName: z.string().describe("The account as the file spells it: the key a decision names."),
+  rowCount: z.number().int().nonnegative(),
+  currencies: z
+    .array(z.string())
+    .describe("The currencies the file states for it. Empty where the file states none."),
+  resolution: z
+    .enum(csvAccountResolutions)
+    .describe(
+      "existing: its rows go to accountId. new: an account is opened for it. deferred: its rows stage without an account. undecided: `stage_csv` needs a decision about it, and message says why.",
+    ),
+  accountId: uuidSchema.nullable(),
+  resolvedName: nullableStringSchema,
+  message: nullableStringSchema,
+} satisfies Record<keyof CsvFileAccount, z.ZodType>);
+
 const csvReferenceResolutionSchema = z.object({
+  accounts: z
+    .array(csvFileAccountSchema)
+    .describe("Every account the file names. Empty when accountColumn was not sent."),
   categories: z.array(
     z.object({
       inputName: z.string(),
@@ -657,6 +682,13 @@ const csvPreviewSchema = z.object({
   rowCount: z.number().int().nonnegative(),
   validCount: z.number().int().nonnegative(),
   invalidCount: z.number().int().nonnegative(),
+  skippedCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe(
+      "Transfers left out, and not in rowCount, because another file already brought the same one: it is in the export of both of its accounts.",
+    ),
   sample: z.array(csvPreviewRowSchema),
   referenceResolution: csvReferenceResolutionSchema,
 });
@@ -769,6 +801,15 @@ export const csvFilePreviewResultSchema = z.object({
     .describe(
       "The import page's own guess at `stage_csv`'s mapping, from the headings alone: a guess, so confirm it against rows before staging. A field it could not place is absent. Empty for a Simple Balance export.",
     ),
+  accountColumn: nullableStringSchema.describe(
+    "The column accounts was read from: the one asked for, or else a guess from the headings. Send it to `stage_csv` as accountColumn to file rows by account. Null when no column was read.",
+  ),
+  accounts: z.array(csvFileAccountSchema).describe("Every account the whole file names in it."),
+  rowsWithoutAccount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("How many rows name none, which go to defaultAccountId."),
 });
 
 // Name and email are what the consent screen asked to share — `profile` is

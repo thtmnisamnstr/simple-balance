@@ -546,7 +546,7 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:807-813`) — with the reply
+word with them" (`src/server/mcp-output-schemas.ts:848-854`) — with the reply
 itself unchanged.
 
 *Checked by:* `tests/plan-labels.test.ts`, which refuses the old capitalized

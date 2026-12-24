@@ -5,10 +5,10 @@ keeping.
 
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
-| Unit (node) | 237 | `npm test` | nothing |
-| Unit (jsdom) | 66 | `npm test` | nothing |
-| Integration | 102 | `npm test` **or** `npm run test:integration` | PostgreSQL |
-| Browser | 12 | `npm run test:browser` | PostgreSQL, Chromium |
+| Unit (node) | 238 | `npm test` | nothing |
+| Unit (jsdom) | 67 | `npm test` | nothing |
+| Integration | 103 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Browser | 13 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
 worth stating plainly. `vitest.config.ts:21` excludes four things and only two
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 305 pass, 100 skip | **3,842 pass, 1,095 skip** |
-| `npm test`, database set | 405 pass | **4,937 pass** |
-| `npm run test:integration` | 102 pass | 1,098 pass |
+| `npm test`, no database | 307 pass, 101 skip | **3,861 pass, 1,113 skip** |
+| `npm test`, database set | 408 pass | **4,974 pass** |
+| `npm run test:integration` | 103 pass | 1,116 pass |
 
-The integration tier reports 1,098 tests on its own and 1,095 skips inside a
+The integration tier reports 1,116 tests on its own and 1,113 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 3,842 rather than among the skips, which is why the two rows add up
-to 4,937 both times.
+among the 3,861 rather than among the skips, which is why the two rows add up
+to 4,974 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -99,9 +99,9 @@ two assumptions with nothing watching.
 
 ### 1.2 The browser tier is small on purpose
 
-**House.** Ten files, one worker, against a real API and a real PostgreSQL.
+**House.** Thirteen files, one worker, against a real API and a real PostgreSQL.
 `budgets.spec.ts` is the one that drives flows — twenty-three tests of a person
-getting through the budgets page — and the other nine are each here rather than
+getting through the budgets page — and the other twelve are each here rather than
 in jsdom for the reason 1.1 gives: what they assert is something only a layout,
 paint or focus engine computes. `plan-buttons.spec.ts` measures an offset
 between two buttons, `progress-paint.spec.ts` reads a progress bar's pixels,
@@ -138,6 +138,10 @@ frame at a time, because a reply the route fulfils arrives whole and its bar is
 gone before anything can see it — before two real parts end on the summary;
 and Enter in a copy's name sending a part that stops, which leaves focus on
 the button it submitted through rather than on a control the stop disabled.
+`csv-import-accounts.spec.ts` imports a CSV naming two accounts into a ledger
+with none: a file chosen from the keyboard, each native select answered by
+typing, Tab going on into the fields an answer opened, and the account and rows
+there afterward.
 The tier is slow and it is
 the only one that proves the whole stack works, so it covers a path per
 capability rather than a case per branch. `tests/testing-guide-counts.test.ts` holds the
@@ -577,7 +581,7 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 66 of the 102 files
+creates, migrates and registers the drop in one call, and 67 of the 103 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the

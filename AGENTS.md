@@ -209,10 +209,12 @@
   records are held to the same number apart from its rows, because every part
   carries all of them and its one transaction creates or matches each. A
   filtered selection is bounded in SQL, not after the rows have been read.
-- `ledger:stage` proposes and never decides. Creating a category, bringing an
-  archived one back, or widening what kind of entry it may carry are changes to
-  the ledger's own records and need `ledger:write`, wherever they are reached
-  from, including a CSV import.
+- `ledger:stage` proposes and never decides. Creating an account or a category,
+  bringing an archived category back, or widening what kind of entry it may carry
+  are changes to the ledger's own records and need `ledger:write`, wherever they
+  are reached from, including a CSV import. An import reads accounts from a file
+  only when it is asked to, and opens or picks one for a name that matches
+  nothing only when somebody says so.
 - Outside data reaches the books through the review queue. A Simple Balance
   file's transactions stage like any import — complete where every reference
   resolves, with both sides of a transfer filled in — and its deleted entries
@@ -577,7 +579,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 27.7% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 27.5% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

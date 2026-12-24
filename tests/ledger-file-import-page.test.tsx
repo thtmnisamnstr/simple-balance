@@ -180,7 +180,7 @@ describe("the section", () => {
     render(
       <QueryClientProvider client={client}>
         <BrowserRouter>
-          <ImportPage />
+          <ImportPage defaultCurrency="USD" />
         </BrowserRouter>
       </QueryClientProvider>,
     );

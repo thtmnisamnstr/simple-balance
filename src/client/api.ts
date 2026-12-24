@@ -4,7 +4,7 @@ import {
   type ProgressEvent,
   type ProgressFrame,
 } from "../shared/progress.js";
-import type { CsvPreview as SharedCsvPreview } from "../shared/csv.js";
+import type { CsvAccountsPreview, CsvPreview as SharedCsvPreview } from "../shared/csv.js";
 import type {
   ActorSource,
   BillingInterval,
@@ -1061,10 +1061,13 @@ export type { CsvSampleRow } from "../shared/csv.js";
  * serves this bundle against a server from before the preview carried them,
  * and the import page then works them out from `headers` with the same shared
  * functions the server calls. Derived rather than restated, so a field the
- * parser adds is a field this type has.
+ * parser adds is a field this type has. The accounts it names are optional for
+ * the same reason, and there is no working those out here: without them the page
+ * offers no way to read accounts from the file, since that server cannot.
  */
 export type CsvPreview = Omit<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping"> &
-  Partial<Pick<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping">>;
+  Partial<Pick<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping">> &
+  Partial<CsvAccountsPreview>;
 
 /**
  * `cursorAvailable` is never read in the browser. Both lists that carry it draw

@@ -4,6 +4,28 @@ Notable changes, newest first.
 
 ## Unreleased
 
+### Added
+
+**One CSV can fill several accounts.** Every CSV import went into one account,
+so a file covering several had to be split up first, and a whole-ledger export
+could only come back one account at a time. If a column says which account each
+row belongs to, the import now files each row there. Every account the file
+names is listed with what it matched here, by name, and nothing is staged until
+each has an answer: an account you have, a new one, or decide later in Staged.
+Actual Budget, Quicken, Monarch and YNAB write such a column, and it is found by
+its heading.
+
+The CSV that **Export CSV** writes has a new column, `account_name`, with each
+row's account in one place whichever way the money moved, so a spreadsheet can
+be filtered by account. Importing one brings transfers in with both of their
+accounts, where they used to wait in Staged asking for the other. A transfer
+that is in two accounts' exports comes in once. Files exported before this
+import as they did.
+
+A ledger with no account yet can import a CSV that names some. Agents have all
+of it, through `accountColumn` and `accountDecisions` on `stage_csv`, and
+`preview_csv` lists the accounts. A request that sends neither does what it did.
+
 ### Security
 
 **A crafted CSV can no longer hold the server up.** `papaparse` moves to 5.7.2.
@@ -75,6 +97,11 @@ once it has been, signing out disconnects nothing. And an address registered
 with a `#` in it, or a username, can no longer be signed in to.
 
 ### Fixed
+
+**A large CSV no longer holds everybody up while it is read.** Ten megabytes of
+very short rows took over a second to parse, and the server answered nobody else
+until it was done. Anything over 256 KB is now read on a thread of its own, one
+file at a time.
 
 **A database connection that drops in the middle of a write no longer stops the
 server.** One dropped between two statements of a transaction, as a database

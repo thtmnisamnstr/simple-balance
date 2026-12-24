@@ -1185,7 +1185,6 @@ describe("a filtered list with nothing in it", () => {
     // Three preconditions rather than a list: no account, every account
     // frozen, and no file chosen yet. None of the three can be reached by
     // narrowing anything, because there is nothing to narrow until a file is.
-    "src/client/pages/ImportPage.tsx#No account to import into": "a precondition, not a list",
     "src/client/pages/ImportPage.tsx#Every account is frozen": "a precondition, not a list",
     "src/client/pages/ImportPage.tsx#No file yet": "a precondition, not a list",
     // The agents a person has approved. Nothing on the page narrows that set:

@@ -1,7 +1,7 @@
 # Web
 
 The browser app. A React 19 single-page app with a hand-rolled router, TanStack
-Query for server state, and 5,481 lines of hand-written CSS in
+Query for server state, and 5,482 lines of hand-written CSS in
 `src/client/styles.css`. No component library, no CSS framework, no token build
 step, and none is coming, so every rule here has to be reachable with plain CSS
 custom properties and components written by hand.
@@ -517,9 +517,9 @@ alone is chosen against:
 | 2 | A header sticking inside its own scroller — the modal header (`:2662`), the sign-in card (`:3288`) |
 | 5 | A bar pinned to the window's foot — the house ad's slot (`styles.css:3880`), over a card's decorations and under every popover, so the row menu opens over it from the last row in view |
 | 10 | A popover over the page — the row menu (`:1903`) |
-| 15 | The mobile header, below 780px (`:5188`) |
+| 15 | The mobile header, below 780px (`:5189`) |
 | 20 | A bar sticking over a list — the merge panel (`:3169`) |
-| 25 | The mobile nav scrim, which covers everything above except the drawer (`:5178`) |
+| 25 | The mobile nav scrim, which covers everything above except the drawer (`:5179`) |
 | 30 | The sidebar itself (`:362`) |
 | 40 | The skip link (`:3662`), above everything because it is the first thing a keyboard user meets |
 
@@ -565,8 +565,8 @@ this section came apart.
 ### 3.6 Breakpoints
 
 Four hardcoded max-widths, all four now contiguous at the foot of the
-stylesheet in descending order: 1050px (`styles.css:5061`), 980px
-(`styles.css:5140`), 780px (`styles.css:5147`) and 560px (`styles.css:5275`).
+stylesheet in descending order: 1050px (`styles.css:5062`), 980px
+(`styles.css:5141`), 780px (`styles.css:5148`) and 560px (`styles.css:5276`).
 Putting them in one place was section 7.3's doing; how many of them there should
 be is still this section's question. One height condition is nested inside the
 780px block, for the house ad (15), and qualifies that step rather than adding
@@ -592,11 +592,11 @@ prevent.
 
 Today there are no motion tokens. Transitions are written inline at 120ms (six
 declarations), 140ms (one) and 180ms (the mobile drawer's `transform`, with
-`visibility` held until it ends on the way out, `styles.css:5153-5155`), and
+`visibility` held until it ends on the way out, `styles.css:5154-5156`), and
 there are two reduced-motion
 blocks: `styles.css:858-861`, which turns off the skeleton shimmer specifically
 and stays beside `.skeleton` on purpose rather than joining the responsive body
-(section 7.3), and `styles.css:5447-5465`, a blanket rule setting
+(section 7.3), and `styles.css:5448-5466`, a blanket rule setting
 `animation-duration`, `transition-duration` and `scroll-behavior` on
 everything, followed since the house ad by a second rule that removes its
 entrance outright (4.1).
@@ -660,7 +660,7 @@ that sentence is a defect it would otherwise have had.
   drawing and then take two accounts away.
 - **Never armed under reduced motion, and removed rather than shortened if the
   preference arrives afterwards.** The second rule in the foot block
-  (`styles.css:5457-5464`) sets `animation: none` on the moving parts, so a
+  (`styles.css:5458-5465`) sets `animation: none` on the moving parts, so a
   preference turned on mid-story ends it in the finished picture.
 - **Retired when the last beat ends or is cancelled** (`ads.tsx:265-270`).
   Hiding an element discards its animations and showing it again starts them
@@ -1085,7 +1085,7 @@ prevent is a *component rule after the responsive body*.
 
 The four breakpoints run in descending order at the foot of the file, each under
 the comment naming its constant, then the blanket reduced-motion block
-(`styles.css:5447-5465`), then the print block (`:5477-5481`) and nothing after
+(`styles.css:5448-5466`), then the print block (`:5478-5482`) and nothing after
 it. **Print is last and that is the rule, not an accident of when it arrived**:
 it is the one query that describes a different medium rather than a different
 width or preference, so anything it needs to undo has already been written.
@@ -1108,7 +1108,7 @@ both onto the 1050, 780 and 560 blocks, at the cost of a wrap that depends on
 the font rather than on a measured column. The one condition it needed that no
 width could express — a window both narrow and short, where the bar stops
 being pinned (15) — is a `max-height` query nested inside the 780 block
-(`styles.css:5267-5271`), so it adds no step and qualifies the one it sits in.
+(`styles.css:5268-5272`), so it adds no step and qualifies the one it sits in.
 
 *Checked by:* `tests/styles-order.test.ts` asserts that every top-level
 construct from the first `@media (max-width` block onward is an at-rule, that
@@ -1266,7 +1266,7 @@ waiting has the longest set in the product, and it was 59px wider than an 820px
 window with its title squeezed onto two lines — which `reflow.spec.ts` never
 saw, because it visits Staged with nothing waiting. Below 780px each action
 takes an equal share of a full-width row with a floor at its own label
-(`styles.css:5224`): a zero basis always fits, so without the floor the row could not
+(`styles.css:5225`): a zero basis always fits, so without the floor the row could not
 wrap and "Review 2 possible duplicates" broke inside its own button.
 
 *Checked by:* `tests/browser/smoke-test-fixes.spec.ts` ("a page's header
@@ -1387,7 +1387,7 @@ behind it.
 
 **All three units sit outside `<main>` and below it, each as its own labeled
 `<aside>`, and none is hidden from assistive technology**
-(`App.tsx:1123-1151`, the markup at `ads.tsx:132-149` and `:314-346`). Two are
+(`App.tsx:1126-1154`, the markup at `ads.tsx:132-149` and `:314-346`). Two are
 AdSense's, the banner and the footer, and the third is the house ad, which the
 server never sends beside them, so a page carries AdSense or the house ad and
 never both.
@@ -1534,7 +1534,7 @@ takes an `error` prop, and composes `aria-describedby` from the hint id and the
 error id. Three things about how, each of which was a way to get it wrong:
 
 - **The wiring travels by context, not by cloning the child.** `Field` is used
-  at 102 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`, a
+  at 107 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`, a
   `CategoryPicker` that renders one three levels down — so `cloneElement` would
   have reached the first case and silently missed the rest. `Input`, `Select` and
   `Textarea` read the context, which reaches all of them, changes nothing at the
@@ -1678,7 +1678,7 @@ next submit — clearing it as somebody types would be judging a field while the
 type in it, which the timing rule above refuses — with one exception a form with
 a mode switch needs: a switch that changes which fields are on the form takes
 the refusal with it. The export's scope, its range, its account detail and the
-two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1134`).
+two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1274`).
 Left up, the refusal named a date field that was no longer there — a summary
 link focusing nothing — or sat beside a form whose own button now said
 something else was wrong.
@@ -1795,7 +1795,7 @@ control, and that a sentence no field claims stays plain text in the summary.
 
 ### 8.4 Required and optional
 
-**House, and the code disagrees with itself.** `required` is set on controls 59
+**House, and the code disagrees with itself.** `required` is set on controls 63
 times and surfaced neither visually nor to assistive technology. The only signal
 is that sixteen fields say so the other way round.
 
@@ -2449,8 +2449,8 @@ never on it:
 | `.merge-panel` | `styles.css:3161` | sticky |
 | `.skip-link` | `styles.css:3660` | fixed |
 | `.ad-slot:has(> .house-ad)` | `styles.css:3878` | sticky, to the foot |
-| `.nav-scrim` | `styles.css:5176` | fixed |
-| `.mobile-header` | `styles.css:5186` | sticky |
+| `.nav-scrim` | `styles.css:5177` | fixed |
+| `.mobile-header` | `styles.css:5187` | sticky |
 
 `.merge-panel` was the live case. It exists because the list is long enough to
 scroll, which is the same condition that puts a focused row underneath it. Every
@@ -3028,17 +3028,17 @@ strip and its back link **before** any of the four, and the eyebrow waits for
 the name rather than repeating the generic word beneath it.
 
 **On a page with more than one job, they are states of a section.** The CSV
-import's two empty states — no account to post against, and every account
-frozen — returned in place of the whole page, which was harmless while the page
-was only the import and stopped being so when it became Import and export:
-somebody with no account yet, or with every account frozen, still has a ledger
-to export, and is exactly who the page would have hidden it from. Both now sit
-inside the import's own section, under its heading, and the export below
+import's empty state for a ledger whose every account is frozen returned in
+place of the whole page, which was harmless while the page was only the import
+and stopped being so when it became Import and export: that person still has a
+ledger to export, and is exactly who the page would have hidden it from. It now
+sits inside the import's own section, under its heading, and the export below
 renders whatever the import can do. It is the rule above one level down: a
-state replaces what it is about and nothing beside it. *Checked by:*
-`tests/import-export-page.test.tsx` ("keeps a CSV import with nothing to post
-against inside its own section", "keeps the empty state for every account
-frozen inside the CSV section too").
+state replaces what it is about and nothing beside it. Having no account at all
+was a second one, and is a note beside the import instead, because a file can
+name accounts and open them. *Checked by:* `tests/import-export-page.test.tsx`
+("offers a CSV import with no account here, since a file can name its own",
+"keeps the empty state for every account frozen inside the CSV section too").
 
 **Which of the two empty screens to show is one function, not a boolean each
 page writes.** `src/client/list-filters.ts` takes the narrowing controls the
@@ -3085,7 +3085,7 @@ whole time, and Payees was telling somebody who had mistyped a search to go and
 commit a transaction they had already committed.
 
 The title states the situation in the plural, the body carries the explanation,
-and the button carries the imperative. **`EmptyState` is used at 23 sites**, and
+and the button carries the imperative. **`EmptyState` is used at 22 sites**, and
 that is the one count this section keeps: it said sixteen in one paragraph and
 eighteen thirteen lines later, which is the two-numbers-for-one-measurement
 failure section 3's census test was built to stop, inside a single section.
@@ -3208,7 +3208,7 @@ into it could only ever go stale.
 | Nothing at all | 1 | `StagingPage` |
 | A full-screen block | 1 | `App`, session boot |
 
-Today it is twenty-seven `Skeleton` sites and four paragraphs. The newest is
+Today it is twenty-eight `Skeleton` sites and four paragraphs. The newest is
 the CSV import's preview while a chosen file is read and sent up, drawn under a
 sentence naming the file: until it answered, the drop zone kept its old text,
 the panel said "No file yet", and nothing stopped a second pick whose answer
@@ -3544,7 +3544,7 @@ The rules, in the order they matter:
 
 - **A bar is determinate or it is not shown.** `<progress>` with no `value` is
   indeterminate and animates in every engine, and the blanket reduced-motion
-  block at `styles.css:5447-5455` freezes it into a bar that reads as stuck.
+  block at `styles.css:5448-5456` freezes it into a bar that reads as stuck.
   That is section 4's spinner defect a second time, and a determinate bar is the
   fix for that class of failure rather than a new instance of it.
 - **A bar never appears before its total is a real count.** A commit does fixed
@@ -4121,7 +4121,7 @@ The rules that follow from them:
   selection bar (12.3); every other bar is review.
 - **A window's height is a step only where its width already is one.** The
   house ad stops being pinned on a window 480px tall or less, and only at 780px
-  wide or less (`styles.css:5267-5271`), which is a phone on its side or a
+  wide or less (`styles.css:5268-5272`), which is a phone on its side or a
   screen zoomed to 400%. There it stacked with the sticky mobile header above
   and left the ledger a strip between the two — 45px of a 1280 by 720 screen at
   400%. A short window wider than that has no sticky header to stack with, and
@@ -4140,7 +4140,7 @@ The rules that follow from them:
   that each keep together, so above 560px the title stays two lines at any text
   spacing. The obvious alternative, letting the drawing shrink to fit, took
   every tile below the 30px that is as small as one is drawn
-  (`styles.css:5085-5093`); and a fade at the strip's edge narrower than a tile
+  (`styles.css:5086-5094`); and a fade at the strip's edge narrower than a tile
   left a cut tile's rounded edge standing beside the ad, while one wide enough
   to hide it dimmed the next tile too.
 - **`dvh`, not `vh`, for anything full-height.** There were seven `100vh` uses
@@ -4152,7 +4152,7 @@ The rules that follow from them:
   the same arithmetic stay, because nothing retracts horizontally.
 
 **There is a print stylesheet, and it holds one rule.**
-`@media print` at `styles.css:5477-5481` hides `.ad-slot`, because a statement
+`@media print` at `styles.css:5478-5482` hides `.ad-slot`, because a statement
 of accounts somebody prints or saves as a PDF is a record they may keep and hand
 on, and an advertisement in one is not a thing this product does. The block is
 last in the file for 7.3's reason, and that is where a second print rule goes —
@@ -4258,7 +4258,7 @@ sentence, word for word.
 Import CSV became Import/Export when the page gained an export, and its path
 stayed `/import`. A path is what a bookmark, a link in somebody's notes and the
 product kit's screenshot list hold, and the router sends a path it does not know
-to the overview without a word (`src/client/App.tsx:1119`), so a renamed path
+to the overview without a word (`src/client/App.tsx:1122`), so a renamed path
 turns every old link into the wrong page silently. A redirect would answer that
 and is one more route to carry for a word nobody reads in the address bar.
 

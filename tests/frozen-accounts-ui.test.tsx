@@ -815,7 +815,7 @@ describe("the CSV import, with frozen accounts in the ledger", () => {
     const view = render(
       <QueryClientProvider client={queryClient()}>
         <BrowserRouter>
-          <ImportPage />
+          <ImportPage defaultCurrency="USD" />
         </BrowserRouter>
       </QueryClientProvider>,
     );

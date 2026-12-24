@@ -41,6 +41,15 @@ const NOT_A_NUMBER: Record<string, string> = {
     "The move that gets under that cap, in words, built from the kinds that were asked for.",
   "contentNouns(kinds)":
     "What a Simple Balance file's content limit counts, in words: entries, staged rows and the activity history.",
+  column: "A heading of the caller's own CSV file.",
+  APP_CSV_ACCOUNT_COLUMN: "A constant heading, the one our own export writes.",
+  "decision.key": "An account's name, as the caller's decision spells it.",
+  "file.inputName": "An account's name, as the caller's CSV spells it.",
+  "undecided[0]!.inputName": "The same.",
+  "account.name": "An account's name.",
+  "account.closed": "Why an account takes no rows: archived or frozen.",
+  "account.currency": "An ISO currency code.",
+  "either(file.currencies)": "The currency codes the file states for an account, joined.",
 };
 
 /**

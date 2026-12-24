@@ -1,0 +1,75 @@
+import Papa from "papaparse";
+import { describe, expect, it } from "vitest";
+import { parseCsvFile, previewCsvFile } from "../src/server/csv-parse.js";
+import { previewCsv } from "../src/shared/csv.js";
+
+/** Past the size a file is read in place, so these go through the worker. */
+const pad = "x".repeat(400);
+const rows = (count: number, row: (index: number) => string) =>
+  Array.from({ length: count }, (_, index) => row(index)).join("\n");
+
+const inPlace = (csv: string) => {
+  const { data, meta, errors } = Papa.parse<Record<string, string>>(csv, {
+    header: true,
+    skipEmptyLines: "greedy",
+    transformHeader: (value) => value.trim(),
+    transform: (value) => value.trim(),
+  });
+  return {
+    headers: meta.fields,
+    delimiter: meta.delimiter,
+    rowCount: data.length,
+    rows: data,
+    errors,
+  };
+};
+
+describe("a CSV file parsed off the main thread", () => {
+  it.each([
+    ["ordinary rows", `date;payee\n${rows(1000, (n) => `2026-01-01; Shop ${n} ${pad}`)}`],
+    ["blank rows between", `a,b\n${rows(2000, (n) => (n % 2 ? `${n},${pad}` : " , "))}`],
+    ["rows of the wrong length", `a,b\n${rows(1000, (n) => (n % 9 ? `${n},${pad}` : `${n}`))}`],
+    ["an unclosed quote", `a,b\n${rows(1000, (n) => `${n},${pad}`)}\n"x,y`],
+    ["a heading objects inherit", `constructor,b\n${rows(1000, (n) => `${n},${pad}`)}`],
+  ])("reads %s as it was read in place", async (_, csv) => {
+    expect(csv.length).toBeGreaterThan(256 * 1024);
+    expect(await parseCsvFile(csv, 10_000)).toEqual(inPlace(csv));
+    expect(await previewCsvFile(csv)).toEqual(previewCsv(csv));
+  });
+
+  it("counts a file over the cap without handing its rows back", async () => {
+    const csv = `a,b\n${rows(1001, (n) => `${n},${pad}`)}`;
+    expect(await parseCsvFile(csv, 1000)).toMatchObject({ rowCount: 1001, rows: [], errors: [] });
+    expect(await parseCsvFile("a\n1\n2\n3", 2)).toMatchObject({ rowCount: 3, rows: [] });
+  });
+
+  /**
+   * The reason it is there. Ten megabytes of rows a character long took a
+   * second, during which nobody else was answered. Its first twenty-five rows
+   * took nearly as long, since Papa splits all of it to find them.
+   */
+  it.each([
+    ["a large file", (csv: string) => parseCsvFile(csv, 10_000)],
+    ["a large file's first rows", (csv: string) => previewCsvFile(csv)],
+  ])(
+    "goes on answering while it reads %s",
+    async (_, read) => {
+      const csv = `a,b\n${"1,2\n".repeat(2_000_000)}`;
+      let worst = 0;
+      let last = performance.now();
+      const beat = setInterval(() => {
+        const now = performance.now();
+        worst = Math.max(worst, now - last);
+        last = now;
+      }, 5);
+      const started = performance.now();
+      await read(csv);
+      const took = performance.now() - started;
+      clearInterval(beat);
+      expect(worst, `the longest pause in ${Math.round(took)} ms of reading`).toBeLessThan(
+        took / 2,
+      );
+    },
+    30_000,
+  );
+});

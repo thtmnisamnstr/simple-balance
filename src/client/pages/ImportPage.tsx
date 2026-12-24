@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Download, FileSpreadsheet, FlaskConical, Upload } from "lucide-react";
 import { type ChangeEvent, Fragment, useId, useMemo, useRef, useState } from "react";
 import {
+  APP_CSV_ACCOUNT_COLUMN,
   csvCell,
   isAppExportCsv,
   suggestCsvMapping,
   type CsvDateFormat,
   type CsvDecimalSeparator,
+  type CsvFileAccount,
   type CsvMapping,
   type CategoryResolution,
   type PayeeResolution,
@@ -58,6 +60,15 @@ import {
   Select,
   Skeleton,
 } from "../components.js";
+import {
+  countOf,
+  CsvAccounts,
+  csvAccountDecisions,
+  DECIDE_IN_STAGED,
+  openedAccounts,
+  withOpenedAccounts,
+  type CsvAccountAnswers,
+} from "../CsvAccounts.js";
 import { newIdempotencyKey } from "../idempotency.js";
 import { LedgerFileImport } from "../LedgerFileImport.js";
 import { noAccountReason } from "../list-filters.js";
@@ -73,10 +84,13 @@ type StageResult = {
   rowCount: number;
   validCount: number;
   invalidCount: number;
+  /** Absent from a server that cannot read accounts, which skips nothing. */
+  skippedCount?: number;
   importBatchId?: string;
   /** The first rows as the server read them. Its shape is the server's own. */
   sample: CsvSampleRow[];
   referenceResolution: {
+    accounts?: CsvFileAccount[];
     categories: {
       inputName: string;
       resolvedName: string;
@@ -154,13 +168,18 @@ function MappingField({
   );
 }
 
-export default function ImportPage() {
+export default function ImportPage({ defaultCurrency }: { defaultCurrency: string }) {
   const queryClient = useQueryClient();
   const [csv, setCsv] = useState("");
   const [fileName, setFileName] = useState("");
   const [preview, setPreview] = useState<CsvPreview | null>(null);
   const [mapping, setMapping] = useState<Partial<CsvMapping>>({});
   const [defaultAccountId, setDefaultAccountId] = useState("");
+  const [accountColumn, setAccountColumn] = useState<string | null>(null);
+  const [answers, setAnswers] = useState<CsvAccountAnswers>(new Map());
+  // Which file this is, so the accounts one names are never shown for another.
+  // Unique rather than counted: the query cache outlives the page.
+  const [fileKey, setFileKey] = useState("");
   const [dateFormat, setDateFormat] = useState<CsvDateFormat>("YMD");
   const [decimalSeparator, setDecimalSeparator] = useState<CsvDecimalSeparator>(".");
   const [result, setResult] = useState<StageResult | null>(null);
@@ -171,8 +190,7 @@ export default function ImportPage() {
     queryKey: ["accounts"],
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
-  // The accounts an import may post against. Every row lands on the one chosen
-  // here, so a frozen one stages the whole file with the same issue on every
+  // The accounts an import may post against. A row on any other cannot commit, so a frozen one stages the whole file with the same issue on every
   // row — and the list arrives in name order, so a default read off its front
   // chose a frozen account for anybody whose first one was.
   const writableAccounts = (accounts.data ?? []).filter(
@@ -200,6 +218,27 @@ export default function ImportPage() {
     [categories.data],
   );
 
+  // Undefined from a server that cannot read accounts, which a rolling update
+  // briefly serves this bundle against. It is offered no control it would drop.
+  const accountHeadings =
+    preview?.accountColumn === undefined
+      ? []
+      : appExport
+        ? preview.headers.filter((header) => header === APP_CSV_ACCOUNT_COLUMN)
+        : preview.headers;
+  const named = useQuery({
+    queryKey: ["csv-accounts", fileKey, accountColumn],
+    queryFn: () => api<CsvPreview>("/api/v1/csv/preview", json({ csv, accountColumn })),
+    enabled: accountColumn !== null,
+    // Each reading sends the whole file, and only a stage changes the answer.
+    staleTime: Infinity,
+  });
+  const fileAccounts = (accountColumn !== null && named.data?.accounts) || [];
+  const { decisions: accountDecisions, waiting } = csvAccountDecisions(fileAccounts, answers);
+  // Asked for only where a row will land on it.
+  const asksForAccount = accountColumn === null || Boolean(named.data?.rowsWithoutAccount);
+  const accountForRows = asksForAccount ? defaultAccountId : "";
+
   // Everything that decides how the file is read. An interpretation made under
   // one of these and shown beside another is worse than no interpretation at
   // all, because it looks like an answer.
@@ -207,7 +246,9 @@ export default function ImportPage() {
     mapping,
     dateFormat,
     decimalSeparator,
-    defaultAccountId,
+    accountForRows,
+    accountColumn,
+    accountDecisions,
     appExport,
   });
   const stale = Boolean(result) && resultReading !== reading;
@@ -236,6 +277,12 @@ export default function ImportPage() {
       setDefaultAccountId(
         (current) => current || (writableAccounts.length === 1 ? writableAccounts[0]!.id : ""),
       );
+      const key = newIdempotencyKey();
+      const column = parsed.accountColumn ?? null;
+      if (column !== null) queryClient.setQueryData(["csv-accounts", key, column], parsed);
+      setFileKey(key);
+      setAccountColumn(column);
+      setAnswers(new Map());
       setResult(null);
       setResultReading("");
       stageIdempotencyKey.current = newIdempotencyKey();
@@ -253,7 +300,8 @@ export default function ImportPage() {
         csv,
         fileName,
         idempotencyKey: stageIdempotencyKey.current,
-        defaultAccountId,
+        defaultAccountId: accountForRows || undefined,
+        ...(accountColumn === null ? {} : { accountColumn, accountDecisions }),
         mapping: appExport ? undefined : mapping,
         dateFormat,
         decimalSeparator,
@@ -291,23 +339,55 @@ export default function ImportPage() {
           queryClient.invalidateQueries({ queryKey: ["staged"] }),
           queryClient.invalidateQueries({ queryKey: ["import-batches"] }),
         ]);
+        const opened = (value.referenceResolution.accounts ?? []).filter(
+          (account) => account.resolution === "new" && account.accountId,
+        );
+        if (opened.length) {
+          // What opening one on the Accounts page refetches. It opens at zero,
+          // so no figure moved, but the plan's places did.
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+            queryClient.invalidateQueries({ queryKey: ["summary"] }),
+            queryClient.invalidateQueries({ queryKey: ["budgets"] }),
+            queryClient.invalidateQueries({ queryKey: ["forecast"] }),
+            queryClient.invalidateQueries({ queryKey: ["session"] }),
+            queryClient.invalidateQueries({ queryKey: ["csv-accounts"] }),
+          ]);
+          // "Open a new account" is spent: pressed again, it would ask for a
+          // second one under a name now taken.
+          setAnswers((current) => {
+            const next = new Map(current);
+            for (const { inputName, accountId } of opened) {
+              next.set(inputName, { ...next.get(inputName)!, goes: accountId! });
+            }
+            return next;
+          });
+        }
       }
     },
     onSettled: () => setStageProgress(null),
   });
 
   const hasAmounts = Boolean(mapping.amount || mapping.debit || mapping.credit);
-  const ready = Boolean(
-    csv && defaultAccountId && (appExport || (mapping.date && mapping.payee && hasAmounts)),
-  );
   // The first unmet condition, in the order the steps ask for them (`web.md`
   // 12.3), rather than every condition at once. Never "choose a file": these
   // buttons exist only once a file has been previewed, and the preview refuses
   // an empty one. And our own export has nothing to map, so naming columns
-  // there sent somebody looking for controls this screen hides. Undefined
-  // exactly when `ready` is true, since `csv` is always set by then.
-  const stageBlockedBecause = !defaultAccountId
-    ? "Choose the account to post the rows to."
+  // there sent somebody looking for controls this screen hides.
+  const accountsBlockedBecause =
+    accountColumn === null
+      ? defaultAccountId
+        ? undefined
+        : writableAccounts.length
+          ? "Choose the account to post the rows to."
+          : "Create an account to post the rows to first."
+      : named.error
+        ? "Choose another account column."
+        : !named.data || named.isFetching
+          ? "The accounts in the file are still being read."
+          : (waiting ?? undefined);
+  const stageBlockedBecause = accountsBlockedBecause
+    ? accountsBlockedBecause
     : appExport
       ? undefined
       : !mapping.date
@@ -321,6 +401,7 @@ export default function ImportPage() {
   // and group like every other count on the page (`common.md` §Prose).
   const resolved = (items: readonly { resolution: string }[], resolution: string) =>
     formatCount(items.filter((item) => item.resolution === resolution).length);
+  const previewAccounts = [...(accounts.data ?? []), ...openedAccounts(accountDecisions)];
   const sampleHeaders = useMemo(() => preview?.headers.slice(0, 8) ?? [], [preview]);
 
   /**
@@ -341,6 +422,38 @@ export default function ImportPage() {
     );
     return created?.resolvedName ?? "Uncategorized";
   };
+
+  // The one account for every row, or for the rows a named column leaves blank,
+  // which may also wait in the queue for theirs.
+  const accountForAll =
+    asksForAccount && (writableAccounts.length || accountColumn !== null) ? (
+      <Field
+        label={
+          accountColumn === null
+            ? "Account"
+            : `Account for ${countOf(named.data?.rowsWithoutAccount ?? 0, "row", "rows")} naming none`
+        }
+      >
+        <Select
+          required={accountColumn === null}
+          value={defaultAccountId}
+          onChange={(event) => setDefaultAccountId(event.target.value)}
+        >
+          {accountColumn === null ? (
+            <option value="" disabled>
+              Choose an account
+            </option>
+          ) : (
+            <option value="">{DECIDE_IN_STAGED}</option>
+          )}
+          {writableAccounts.map((account) => (
+            <option key={account.id} value={account.id}>
+              {account.name} ({account.currency})
+            </option>
+          ))}
+        </Select>
+      </Field>
+    ) : null;
 
   const csvHeading = useId();
   const fileHeading = useId();
@@ -385,32 +498,26 @@ export default function ImportPage() {
             <h2 id={csvHeading}>Import a CSV</h2>
             <p>
               {appExport
-                ? "Choose the account, check the preview, then stage the rows."
+                ? "Check the accounts and the preview, then stage the rows."
                 : "Match your columns, check the preview, then stage the rows."}
             </p>
           </div>
         </div>
         {accounts.error ? <Alert>{accounts.error.message}</Alert> : null}
-        {/* With no account, the title states the situation and the button
-            carries the imperative (12.1): "Create an account first" was an
-            order with no way to obey it, eight lines above the frozen branch
-            that has one. "No account", not "no accounts yet": this list leaves
-            archived accounts out, so somebody whose accounts are all archived
-            lands there too, and "yet" would be false for them. */}
+        {/* No account is a note beside the import rather than an empty state in
+            place of it: a file that names its accounts opens them itself.
+            "No account", not "no accounts yet": this list leaves archived
+            accounts out, so somebody whose accounts are all archived reads it
+            too, and "yet" would be false for them. */}
+        {accounts.data?.length === 0 ? (
+          <Alert kind="info">
+            There is no account here to import into. A file that names its accounts can open them as
+            it is imported. For any other, <Link to="/accounts">create an account</Link> first.
+          </Alert>
+        ) : null}
         {accounts.isPending ? (
           <Skeleton height={64} label="Loading accounts…" />
-        ) : accounts.error ? null : !accounts.data?.length ? (
-          <EmptyState
-            icon={FileSpreadsheet}
-            title="No account to import into"
-            body="A CSV needs an account for its rows to be posted against. Moving from another copy of Simple Balance? Add its file below."
-            action={
-              <Link className="button button-primary" to="/accounts">
-                Go to Accounts
-              </Link>
-            }
-          />
-        ) : !writableAccounts.length ? (
+        ) : accounts.error ? null : accounts.data?.length && !writableAccounts.length ? (
           <EmptyState
             icon={FileSpreadsheet}
             title="Every account is frozen"
@@ -470,7 +577,13 @@ export default function ImportPage() {
                   <div className="step-heading">
                     <span>2</span>
                     <div>
-                      <h3>{appExport ? "Choose the account" : "Map the columns"}</h3>
+                      <h3>
+                        {!appExport
+                          ? "Map the columns"
+                          : accountColumn === null
+                            ? "Choose the account"
+                            : "Check the accounts"}
+                      </h3>
                       <p>
                         Detected a{" "}
                         <strong>
@@ -483,30 +596,24 @@ export default function ImportPage() {
                   {appExport ? (
                     <Alert kind="info">
                       This is a Simple Balance export, so its dates, amounts, categories, and text
-                      are read from the columns it already names and there is nothing to map. Every
-                      row is posted against the account you choose here, whichever account the file
-                      was exported from. Transfers name a second account, which is a choice this
-                      screen cannot make, so they arrive in the queue asking for it.
+                      are read from the columns it already names and there is nothing to map.{" "}
+                      {accountColumn === null
+                        ? "Every row is posted against the account you choose here, whichever account the file was exported from. Transfers name a second account, which is a choice this screen cannot make, so they arrive in the queue asking for it."
+                        : "Each row goes to the account it names, and a transfer to both of its accounts. A transfer another file already brought is left out."}
                     </Alert>
                   ) : null}
                   <div className="form-grid">
                     <div className={appExport ? undefined : "two-columns"}>
-                      <Field label="Account">
-                        <Select
-                          required
-                          value={defaultAccountId}
-                          onChange={(event) => setDefaultAccountId(event.target.value)}
-                        >
-                          <option value="" disabled>
-                            Choose an account
-                          </option>
-                          {writableAccounts.map((account) => (
-                            <option key={account.id} value={account.id}>
-                              {account.name} ({account.currency})
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
+                      {accountHeadings.length ? (
+                        <MappingField
+                          label="Account column"
+                          headers={accountHeadings}
+                          value={accountColumn ?? ""}
+                          onChange={(column) => setAccountColumn(column || null)}
+                        />
+                      ) : (
+                        accountForAll
+                      )}
                       {appExport ? null : (
                         <Field label="Date format">
                           <Select
@@ -522,6 +629,24 @@ export default function ImportPage() {
                         </Field>
                       )}
                     </div>
+                    {accountHeadings.length && accountForAll ? (
+                      <div className="two-columns">{accountForAll}</div>
+                    ) : null}
+                    {named.error ? <Alert>{named.error.message}</Alert> : null}
+                    {accountColumn !== null && named.isPending ? (
+                      <Skeleton height={64} label="Reading the accounts in the file…" />
+                    ) : null}
+                    {fileAccounts.length ? (
+                      <CsvAccounts
+                        accounts={fileAccounts}
+                        open={writableAccounts}
+                        defaultCurrency={defaultCurrency}
+                        answers={answers}
+                        onAnswer={(inputName, answer) =>
+                          setAnswers((current) => new Map(current).set(inputName, answer))
+                        }
+                      />
+                    ) : null}
                     {appExport ? null : (
                       <>
                         <div className="two-columns">
@@ -641,7 +766,7 @@ export default function ImportPage() {
                       pressed one's spinner is the answer. */}
                     <Button
                       variant="secondary"
-                      disabled={!ready || stageMutation.isPending}
+                      disabled={Boolean(stageBlockedBecause) || stageMutation.isPending}
                       disabledReason={stageMutation.isPending ? undefined : stageBlockedBecause}
                       loading={stageMutation.isPending && stageMutation.variables === true}
                       onClick={() => stageMutation.mutate(true)}
@@ -649,7 +774,7 @@ export default function ImportPage() {
                       <FlaskConical size={16} /> Dry run
                     </Button>
                     <Button
-                      disabled={!ready || stageMutation.isPending}
+                      disabled={Boolean(stageBlockedBecause) || stageMutation.isPending}
                       disabledReason={stageMutation.isPending ? undefined : stageBlockedBecause}
                       loading={stageMutation.isPending && stageMutation.variables === false}
                       onClick={() => stageMutation.mutate(false)}
@@ -692,7 +817,12 @@ export default function ImportPage() {
                         <strong>{formatCount(result.validCount)}</strong> ready and{" "}
                         <strong>{formatCount(result.invalidCount)}</strong> needing attention out of{" "}
                         {formatCount(result.rowCount)} rows.
-                        {result.importBatchId ? (
+                        {result.skippedCount
+                          ? ` ${countOf(result.skippedCount, "transfer", "transfers")} left out, because another file already brought ${result.skippedCount === 1 ? "it" : "them"}.`
+                          : null}
+                        {!result.importBatchId ? (
+                          " Nothing was changed during this dry run."
+                        ) : result.rowCount ? (
                           <>
                             {" "}
                             {/* Carries the batch through so the queue opens on
@@ -715,13 +845,20 @@ export default function ImportPage() {
                             </Link>
                             .
                           </>
-                        ) : (
-                          " Nothing was changed during this dry run."
-                        )}
+                        ) : null}
                       </Alert>
-                      {result.referenceResolution.categories.length ||
+                      {result.referenceResolution.accounts?.length ||
+                      result.referenceResolution.categories.length ||
                       result.referenceResolution.payees.length ? (
                         <Alert kind="info">
+                          {result.referenceResolution.accounts?.length ? (
+                            <>
+                              Accounts: {resolved(result.referenceResolution.accounts, "existing")}{" "}
+                              matched, {resolved(result.referenceResolution.accounts, "new")} new,
+                              and {resolved(result.referenceResolution.accounts, "deferred")} to
+                              choose in Staged.{" "}
+                            </>
+                          ) : null}
                           Categories: {resolved(result.referenceResolution.categories, "existing")}{" "}
                           matched, {resolved(result.referenceResolution.categories, "new")} new, and{" "}
                           {resolved(result.referenceResolution.categories, "updated")} updated.
@@ -793,7 +930,10 @@ export default function ImportPage() {
                         // A row that could not be assembled is shown from its
                         // `partial`, which is exactly what the stage will store.
                         const draft: StagedDraft = row.draft ?? row.partial ?? {};
-                        const summary = summarizeStagedDraft(draft, accounts.data ?? []);
+                        const summary = summarizeStagedDraft(
+                          withOpenedAccounts(draft),
+                          previewAccounts,
+                        );
                         // The queue's own reading of an unreadable type: a string,
                         // never null, so `movementSign` takes it.
                         const { sign, className } = movementSign(stagedString(draft.type).trim());

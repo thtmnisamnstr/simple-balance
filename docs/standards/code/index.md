@@ -155,7 +155,7 @@ leaves out:
 | `restriction` | 5,085 | Declined. |
 
 **Those are the numbers the decision was made on, and they are not today's.**
-Re-measured with `npx oxlint -A all -D <category>`, 2026-12-23: correctness 80,
+Re-measured with `npx oxlint -A all -D <category>`, 2026-12-23: correctness 81,
 `suspicious` 4,241, `perf` 1,302, `pedantic` 6,074, `style` 66,110, `restriction`
 18,359. Five of those six are dated rather than held, which `writing.md` §A
 measured number carries a test or a date allows only because holding a figure
@@ -163,9 +163,9 @@ that moves with every file added would teach people to bump it without reading.
 The sixth is held, and it is the only one anybody acts on. The two columns do
 not measure the same rule set, which is most of the movement between them:
 
-- **`correctness` reads 80, and `npm run lint` still reads zero.** That command
-  overrides every exception `.oxlintrc.json` writes down, and the 80 are
-  exactly those exceptions: `prefer-tag-over-role` 34,
+- **`correctness` reads 81, and `npm run lint` still reads zero.** That command
+  overrides every exception `.oxlintrc.json` writes down, and the 81 are
+  exactly those exceptions: `prefer-tag-over-role` 35,
   `no-noninteractive-tabindex` 16, `no-autofocus` 11,
   `control-has-associated-label` 9, `label-has-associated-control` 5,
   `no-control-regex` 4, `anchor-has-content` 1. The category is
@@ -217,7 +217,7 @@ thing they ever see:
 One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
 sanitize user input (`src/shared/domain.ts:350-351`), one is the CSV-injection
-defense (`src/shared/csv.ts:570`), and one scrubs a CSP report before it reaches
+defense (`src/shared/csv.ts:654`), and one scrubs a CSP report before it reaches
 the log (`src/server/api.ts:1478`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
@@ -231,9 +231,9 @@ codebase rather than about accessibility:
 
 | Rule | Why off |
 | --- | --- |
-| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:634`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2516`, `src/client/pages/ImportPage.tsx:1224`). Every site it flagged was correctly labeled. |
+| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:634`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2516`, `src/client/pages/ImportPage.tsx:1364`). Every site it flagged was correctly labeled. |
 | `jsx-a11y/control-has-associated-label` | Same: a table cell holding a `RowMenu` alone is named inside the component, which it cannot follow, and that is the commonest of its sites. It also flags `<option>` inside `<datalist>`, which needs no label, a row header whose text is one element deeper, and the empty footer cell under the report table's menu column, which holds nothing to label. |
-| `jsx-a11y/prefer-tag-over-role` | 34 sites in five shapes, and the two this row named are five of them: four `<svg role="img">`, which is the recommended way to expose an SVG and which oxlint 1.99 stopped reporting on the one in `src/client/charts.tsx`, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:984`). Of the rest, eight `role="status"` sit on a line saying what is loading, which part of a file is being read or which file is being sent up and five `role="group"` on an option bar — and **sixteen `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
+| `jsx-a11y/prefer-tag-over-role` | 35 sites in five shapes, and the two this row named are five of them: four `<svg role="img">`, which is the recommended way to expose an SVG and which oxlint 1.99 stopped reporting on the one in `src/client/charts.tsx`, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:984`). Of the rest, eight `role="status"` sit on a line saying what is loading, which part of a file is being read or which file is being sent up and six `role="group"`, five on an option bar and one around the fields of an account a CSV import will open — and **sixteen `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
 | `jsx-a11y/anchor-has-content` | Content arrives through `children`, which it cannot follow. |
 | `jsx-a11y/no-autofocus` | **Contested.** jsx-a11y bans it; WCAG does not. This product autofocuses two things: the first field of a form somebody deliberately opened, and the inline editor a click on a staged-list cell just summoned. Eleven sites, all one of those two shapes — four inline editors on the staging page and seven form fields, two of which are the pass-through props that carry the flag into the payee and category pickers (`src/client/forms.tsx:364`, `:684`) rather than fresh decisions. In both shapes focus lands where the person's own gesture was already headed. The one page that lays forms out rather than opening one — the duplicate review, a transaction form on each side — passes `autoFocus={false}` to both: nobody opened them, and each claiming focus left the cursor in whichever rendered last, halfway down the page. |
 
@@ -343,7 +343,7 @@ five sites and is on. Four were measured and declined:
 | `erasableSyntaxOnly` | 5 | On. Two classes lost their constructor parameter properties. |
 | `noImplicitReturns` | 3 | **Declined.** All three are Hono middleware, where returning nothing is the contract. See `typescript.md`. |
 | `exactOptionalPropertyTypes` | 110 | Declined for now. |
-| `noUncheckedIndexedAccess` | 575 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
+| `noUncheckedIndexedAccess` | 631 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
 | `noPropertyAccessFromIndexSignature` | 966 | Declined. |
 
 **The last three are readings, and this table needed saying so.** The lint
@@ -351,8 +351,8 @@ section above has carried that caveat for two releases; this one did not, so it
 read as a current cost while standing at 71, 440 and 666 — about 40% under what
 the work actually is, for the one row that tells somebody to come back to it.
 They are `npx tsc --noEmit -p tsconfig.json --<flag>`, and `typescript.md` §1.4
-is where they are argued, split and kept: the 575 is a reading there too, and
-the 59 of it that are in `src` is the half a test holds, because a number every
+is where they are argued, split and kept: the 631 is a reading there too, and
+the 63 of it that are in `src` is the half a test holds, because a number every
 new test file moves is one a check teaches people to bump without reading. The
 first three rows are properties of the configuration rather than measurements
 and stay put.

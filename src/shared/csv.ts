@@ -2,10 +2,13 @@ import Papa from "papaparse";
 import { z } from "zod";
 import {
   atMost,
+  currencyCodeSchema,
   enter,
   idempotencyKeySchema,
   isoDateSchema,
+  oneLine,
   positiveDecimalStringSchema,
+  userAccountTypes,
   uuid,
   type EntryType,
   type TransactionDraft,
@@ -30,9 +33,9 @@ export const CSV_MEDIA_TYPE = "text/csv; charset=utf-8; header=present";
 /**
  * The columns an export writes. A file carrying all of them is one of ours.
  *
- * The four account columns are written for a person to read and are never read
- * back, because they name accounts in the ledger the file came from rather than
- * the one it is going into.
+ * The four account columns name accounts in the ledger the file came from, so
+ * they are read only by an import asked to file rows by account, and by name:
+ * the ids mean nothing anywhere else.
  */
 export const APP_CSV_COLUMNS = [
   "simple_balance_format",
@@ -72,6 +75,13 @@ export const APP_CSV_LEGS_COLUMN = "legs_json";
  * cannot reach it.
  */
 export const APP_CSV_EXTERNAL_ID_COLUMN = "external_id";
+
+/**
+ * The account a row belongs to, in one column whichever way the money moved:
+ * the one it left, or for a deposit the one it reached. Outside the recognition
+ * list for the reason `legs_json` is.
+ */
+export const APP_CSV_ACCOUNT_COLUMN = "account_name";
 
 export function isAppExportCsv(headers: readonly string[]) {
   const available = new Set(headers);
@@ -235,6 +245,58 @@ export function suggestCsvMapping(headers: readonly string[]): Partial<CsvMappin
   );
 }
 
+/**
+ * The column naming each row's account, guessed from the headings.
+ *
+ * Beside the mapping rather than in it: a client written before accounts were
+ * read sends `suggestedMapping` back as it came, and would have had its rows
+ * filed by a column it never knew about.
+ */
+export function suggestCsvAccountColumn(headers: readonly string[]): string | null {
+  if (isAppExportCsv(headers)) {
+    return headers.includes(APP_CSV_ACCOUNT_COLUMN) ? APP_CSV_ACCOUNT_COLUMN : null;
+  }
+  // What Actual Budget, Quicken, Monarch and YNAB write, then Mint.
+  for (const candidate of ["account", "account name"]) {
+    const match = headers.find((header) => header.toLowerCase() === candidate);
+    if (match) return match;
+  }
+  return null;
+}
+
+/**
+ * The most accounts one file may name. A column with more is some other column,
+ * and somebody would be asked about each of its values in turn.
+ */
+export const MAX_CSV_ACCOUNT_NAMES = 500;
+
+/**
+ * What a name in the file's account column lands in. `undecided` is a question
+ * for the person, and a file with one is previewed and never staged.
+ */
+export const csvAccountResolutions = ["existing", "new", "deferred", "undecided"] as const;
+export type CsvAccountResolution = (typeof csvAccountResolutions)[number];
+
+export type CsvFileAccount = {
+  inputName: string;
+  /** How many rows name it, a transfer counting once for each side. */
+  rowCount: number;
+  /** The currencies the file states for it. Only our own export states any. */
+  currencies: string[];
+  resolution: CsvAccountResolution;
+  accountId: string | null;
+  resolvedName: string | null;
+  /** Why nothing here was used, when nothing was. */
+  message: string | null;
+};
+
+export type CsvAccountsPreview = {
+  accountColumn: string | null;
+  accounts: CsvFileAccount[];
+  /** Rows naming no account, which go to the one chosen for the import. */
+  rowsWithoutAccount: number;
+};
+
 export type CsvPreview = {
   delimiter: string;
   headers: string[];
@@ -282,17 +344,26 @@ export function previewCsv(csv: string, limit = 25): CsvPreview {
     transform: (value) => value.trim(),
     preview: limit,
   });
+  const { data: rows, meta, errors } = parsed;
+  return describeCsv({ headers: meta.fields ?? [], delimiter: meta.delimiter, rows, errors });
+}
 
-  const headers = parsed.meta.fields ?? [];
+export function describeCsv(read: {
+  headers: string[];
+  delimiter: string;
+  rows: Record<string, string>[];
+  errors: { type?: string; row?: number; message: string }[];
+}): CsvPreview {
+  const { headers, delimiter, rows, errors } = read;
   // Worked out here, beside the headings they are read from, so the page and
   // `preview_csv` are handed one answer by one function rather than each
   // reaching its own from `headers`.
   const simpleBalanceExport = isAppExportCsv(headers);
   return {
-    delimiter: parsed.meta.delimiter,
+    delimiter,
     headers,
-    rows: parsed.data,
-    errors: parsed.errors.map((error) => `Row ${csvFileLine(error) ?? "?"}: ${error.message}`),
+    rows,
+    errors: errors.map((error) => `Row ${csvFileLine(error) ?? "?"}: ${error.message}`),
     simpleBalanceExport,
     suggestedMapping: simpleBalanceExport ? {} : suggestCsvMapping(headers),
   };
@@ -355,9 +426,17 @@ function parseCsvDate(value: string, dateFormat: CsvDateFormat): string | null {
   return isoDateSchema.safeParse(result).success ? result : null;
 }
 
+export type CsvRowAccount = { id: string } | { issue: { field: string; message: string } };
+
+export const csvRowDate = (
+  row: Record<string, string>,
+  options: Pick<CsvNormalizeOptions, "mapping" | "dateFormat">,
+) => parseCsvDate(csvCell(row, options.mapping.date), options.dateFormat);
+
 export type CsvNormalizeOptions = {
   mapping: CsvMapping;
-  defaultAccountId: string;
+  defaultAccountId?: string;
+  accountOf?: (row: Record<string, string>) => CsvRowAccount;
   dateFormat: CsvDateFormat;
   decimalSeparator: CsvDecimalSeparator;
 };
@@ -413,7 +492,10 @@ export function normalizeCsvRows(
   const { mapping } = options;
   return rows.map((row) => {
     const issues: { field: string; message: string }[] = [];
-    const date = parseCsvDate(csvCell(row, mapping.date), options.dateFormat);
+    const account = options.accountOf?.(row) ?? { id: options.defaultAccountId! };
+    if ("issue" in account) issues.push(account.issue);
+    const accountId = "id" in account ? account.id : undefined;
+    const date = csvRowDate(row, options);
     if (!date) issues.push({ field: "date", message: "Date could not be parsed" });
 
     const payee = csvCell(row, mapping.payee).trim();
@@ -506,7 +588,7 @@ export function normalizeCsvRows(
       issues.push({ field: "amount", message: "A non-zero amount is required" });
     }
 
-    if (issues.length || !date || !amount || !payee) {
+    if (issues.length || !date || !amount || !payee || !accountId) {
       // Everything that did parse travels with the row. Returning nothing threw
       // away five good fields because a sixth was unreadable, leaving somebody to
       // retype a date and a payee the importer had already understood — and the
@@ -525,9 +607,11 @@ export function normalizeCsvRows(
           ...(csvCell(row, mapping.externalId)
             ? { externalId: csvCell(row, mapping.externalId) }
             : {}),
-          ...(type === "deposit"
-            ? { toAccountId: options.defaultAccountId }
-            : { fromAccountId: options.defaultAccountId }),
+          ...(accountId
+            ? type === "deposit"
+              ? { toAccountId: accountId }
+              : { fromAccountId: accountId }
+            : {}),
         },
       };
     }
@@ -542,8 +626,8 @@ export function normalizeCsvRows(
 
     const draft: TransactionDraft =
       type === "deposit"
-        ? { type, toAccountId: options.defaultAccountId, amount, ...common }
-        : { type, fromAccountId: options.defaultAccountId, amount, ...common };
+        ? { type, toAccountId: accountId, amount, ...common }
+        : { type, fromAccountId: accountId, amount, ...common };
 
     return { draft, issues, rawData: row };
   });
@@ -625,52 +709,141 @@ export function rowsToCsv(
   ].join("\r\n");
 }
 
-/** What the preview reads: the file's text and nothing else. */
 export const csvPreviewInputSchema = z.object({
   csv: z.string().min(1).describe("The file's text."),
-});
-
-export const csvStageInputSchema = z.object({
-  csv: z
+  accountColumn: z
     .string()
-    .min(1)
-    .describe("The file's text, decoded. Send the whole file; rows are not streamed."),
-  fileName: z
-    .string()
-    .trim()
-    .min(1, enter("a file name"))
-    .max(240, atMost("A file name", 240))
-    .describe(
-      "What the file was called. Recorded on the import batch so somebody can tell one import from another later.",
-    ),
-  idempotencyKey: idempotencyKeySchema,
-  defaultAccountId: uuid().describe(
-    "The account every row is posted against. Accounts are never read out of the file, so this is the only thing that decides where the rows land. Choose one that is neither archived nor frozen (`list_accounts` reports both): against either, every row stages with an issue and cannot commit.",
-  ),
-  mapping: csvMappingSchema
+    .min(1, enter("a column heading"))
+    .nullable()
     .optional()
     .describe(
-      "Which column holds which field. Not needed for a Simple Balance export, whose columns are already known.",
-    ),
-  dateFormat: z
-    .enum(csvDateFormats)
-    .default("YMD")
-    .describe(
-      "How to read an ambiguous date. 03/04/2026 is April 3 under DMY and March 4 under MDY, and nothing in the file says which, so getting this wrong misfiles rows silently rather than failing.",
-    ),
-  decimalSeparator: z
-    .enum(csvDecimalSeparators)
-    .default(".")
-    .describe(
-      "Whether the file writes 1.234,56 or 1,234.56. Wrong, an amount is misread by a factor of a thousand rather than refused.",
-    ),
-  dryRun: z
-    .boolean()
-    .default(false)
-    .describe(
-      "Parse and validate the whole file, reporting what would be staged, without staging anything.",
+      "The heading of the column naming each row's account, to have `accounts` list what it names. Leave it out and the heading is guessed; null reads no accounts.",
     ),
 });
+
+const accountKeySchema = z
+  .string()
+  .trim()
+  .min(1, enter("an account name"))
+  .max(400, atMost("An account name", 400))
+  .describe("The name in the file, as `inputName` in the preview gives it.");
+
+/**
+ * What to do about one name in the file. The three answers a Simple Balance
+ * file's import offers for an account it only names, under the same words
+ * (`ledgerFileDecisionSchema`).
+ */
+const csvAccountDecisionSchema = z
+  .discriminatedUnion("action", [
+    z
+      .object({
+        key: accountKeySchema,
+        action: z
+          .literal("match")
+          .describe("File its rows under this account here, whatever the file calls it."),
+        id: uuid().describe(
+          "The account here, from `list_accounts`: one neither archived nor frozen, in the currency the file states where it states one.",
+        ),
+      })
+      .strict(),
+    z
+      .object({
+        key: accountKeySchema,
+        action: z
+          .literal("create")
+          .describe(
+            "Open an account for it, which needs ledger:write. It opens at zero, so its balance is only what the file's rows move.",
+          ),
+        name: oneLine(z.string().trim().min(1, enter("a name")).max(120, atMost("A name", 120)))
+          .optional()
+          .describe("Another name to open it under, needed only when its own is taken here."),
+        type: z.enum(userAccountTypes).describe("What kind of account it is. No file says."),
+        currency: currencyCodeSchema
+          .optional()
+          .describe("Its currency, needed unless the preview lists exactly one for it."),
+        openingDate: isoDateSchema
+          .optional()
+          .describe("The day it opens, which is otherwise the earliest row naming it."),
+      })
+      .strict(),
+    z
+      .object({
+        key: accountKeySchema,
+        action: z
+          .literal("leave_staged")
+          .describe("Stage its rows without the account, for somebody to choose in the queue."),
+      })
+      .strict(),
+  ])
+  .describe("What to do about one account the file names.");
+export type CsvAccountDecision = z.infer<typeof csvAccountDecisionSchema>;
+
+export const csvStageInputSchema = z
+  .object({
+    csv: z
+      .string()
+      .min(1)
+      .describe("The file's text, decoded. Send the whole file; rows are not streamed."),
+    fileName: z
+      .string()
+      .trim()
+      .min(1, enter("a file name"))
+      .max(240, atMost("A file name", 240))
+      .describe(
+        "What the file was called. Recorded on the import batch so somebody can tell one import from another later.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+    defaultAccountId: uuid()
+      .optional()
+      .describe(
+        "The account every row is posted against, unless accountColumn says to read each row's own; then it takes only the rows that name none, and may be left out. Choose one that is neither archived nor frozen (`list_accounts` reports both): against either, its rows stage with an issue and cannot commit.",
+      ),
+    accountColumn: z
+      .string()
+      .min(1, enter("a column heading"))
+      .optional()
+      .describe(
+        "The heading of the column naming each row's account, to file each row under the account here of that name. `preview_csv` guesses it and lists what it names. Left out, no account is read from the file and every row goes to defaultAccountId. For a Simple Balance export it is the one `preview_csv` answers with, and a transfer then arrives with both of its accounts.",
+      ),
+    accountDecisions: z
+      .array(csvAccountDecisionSchema)
+      .max(MAX_CSV_ACCOUNT_NAMES)
+      .optional()
+      .describe(
+        "What to do about names the preview reports as undecided, or to send a matched one elsewhere. Every name needs an answer before anything is staged; a dry run reports which still do. Ask the person rather than choosing for them.",
+      ),
+    mapping: csvMappingSchema
+      .optional()
+      .describe(
+        "Which column holds which field. Not needed for a Simple Balance export, whose columns are already known.",
+      ),
+    dateFormat: z
+      .enum(csvDateFormats)
+      .default("YMD")
+      .describe(
+        "How to read an ambiguous date. 03/04/2026 is April 3 under DMY and March 4 under MDY, and nothing in the file says which, so getting this wrong misfiles rows silently rather than failing.",
+      ),
+    decimalSeparator: z
+      .enum(csvDecimalSeparators)
+      .default(".")
+      .describe(
+        "Whether the file writes 1.234,56 or 1,234.56. Wrong, an amount is misread by a factor of a thousand rather than refused.",
+      ),
+    dryRun: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Parse and validate the whole file, reporting what would be staged, without staging anything.",
+      ),
+  })
+  .refine((input) => input.defaultAccountId || input.accountColumn, {
+    path: ["defaultAccountId"],
+    message: "Choose the account the rows go to, or the column that names each row's own",
+  })
+  .refine((input) => input.accountColumn || !input.accountDecisions?.length, {
+    path: ["accountDecisions"],
+    message: "Say which column names the accounts these are about",
+  });
 
 export const importBatchListQuerySchema = z.object({
   cursor: z

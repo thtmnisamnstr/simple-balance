@@ -33,7 +33,7 @@
       "Double-entry ledger, where every transaction settles to zero",
       "Net worth, income and expenses, spending by category, cash flow, balance sheet and trial balance",
       "Unlimited transactions and unlimited currencies",
-      "CSV import with format detection and duplicate review",
+      "CSV import with format detection, several accounts from one file, and duplicate review",
       "CSV export, including multi-currency round trips",
       "Simple Balance file export of the whole ledger or chosen accounts, budgets, templates and recurring transactions included",
       "Simple Balance file import, added to a ledger in use with its transactions reviewed first, or moved straight into a new one with every balance checked",

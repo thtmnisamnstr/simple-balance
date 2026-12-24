@@ -455,7 +455,7 @@ somebody remembering to add it.
   than simply make them.
 - **House, and the three inconsistencies that were here are gone.** The paths
   read the way the rules above say now:
-  `GET /api/v1/staged-transactions/{id}/duplicate` (`src/server/api.ts:2324`)
+  `GET /api/v1/staged-transactions/{id}/duplicate` (`src/server/api.ts:2323`)
   rather than a `staged` collection that existed nowhere else;
   `POST /api/v1/staged-transactions/bulk-delete` (`src/server/api.ts:2189`)
   rather than a `delete` that spelled the same operation as
@@ -620,7 +620,7 @@ left open honestly rather than closed by a test that would pass forever.
   real limit on `/mcp`: `stage_csv` refused a CSV past it with a bare 413 before
   any tool ran, however much `CSV_MAX_BYTES` allowed, and a sixteen-mebibyte
   part would have met the same. The transport is now given the route's own limit
-  (`maxRequestBodySize`, `src/server/mcp.ts:2545`), so the one number above is
+  (`maxRequestBodySize`, `src/server/mcp.ts:2546`), so the one number above is
   the one an agent meets.
 
   *Checked by:* `tests/http-security.test.ts:346-501` for the arithmetic,
@@ -875,12 +875,12 @@ deprecation rather than a fix.
   output schema fails the call …".
 - **House.** `GET /api/v1/csv/export` is the only route whose *default*
   representation is not JSON: `text/csv; charset=utf-8; header=present` with a
-  `Content-Disposition` filename (`src/server/api.ts:2254-2261`). Its format is
+  `Content-Disposition` filename (`src/server/api.ts:2253-2260`). Its format is
   governed by [`csv.md`](csv.md). `GET /api/v1/ledger-file` is JSON and still not
   a resource: `application/json; charset=utf-8`, served as an attachment named
   `simple-balance-<today>.json`, or `simple-balance-accounts-<today>.json` for
   chosen accounts, dated where the person lives
-  (`src/server/api.ts:2266-2301`). The body is a Simple Balance file rather than
+  (`src/server/api.ts:2265-2300`). The body is a Simple Balance file rather than
   a response object, so it carries no envelope and is governed by
   [`ledger-file.md`](ledger-file.md). Its query string is the one place a
   parameter takes several values, and it does so the way
@@ -977,7 +977,7 @@ code.
   way; a mistyped *id* should match it.
 - **House, and a gap.** A wrong method on an existing path should be 405 with
   `Allow`. Today it falls to the catch-all and is a 404
-  (`src/server/api.ts:2353-2355`). OWASP's REST guidance is to allowlist methods
+  (`src/server/api.ts:2352-2354`). OWASP's REST guidance is to allowlist methods
   and reject the rest with 405.
 - **House.** A 429 carries `Retry-After`. Neither of the first two the process
   emitted did. The setup-code limiter now sends the window it counts by, taken from the
@@ -1403,7 +1403,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
 - **House.** `limit` is optional, defaults to 50 and is capped at 200
   (`src/shared/domain.ts:2246`). A server may return fewer rows than asked for.
   **One list differs and keeps it:** `GET /api/v1/import-batches` defaults to
-  25 and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:675-693`),
+  25 and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:848-866`),
   because each row on it is a count over that batch's staged rows, worked out
   when the page is read, so a page costs a grouped join where another list's
   costs an index read. Raising its cap would be additive;
@@ -1772,7 +1772,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   the body limit derived from that cap rather than guessed.
   **The two operations that outgrow this are the two exports.** CSV export
   buffers up to 100,000 transactions in memory
-  (`src/server/services/import-export.ts:1058`) against very carefully specified
+  (`src/server/services/import-export.ts:1222`) against very carefully specified
   request limits. The bound it needed is now stated and enforced:
   `CSV_EXPORT_MAX_ROWS` (`src/server/config-limits.ts:31`) refuses a larger
   export with the remedy named — narrow the date range and export one range at
@@ -1838,7 +1838,7 @@ exists.
   payload is identical; only the transcript differs, which is what `Accept` is
   for. A body field would have put the switch in the contract and published it
   on a tool whose transport answers in a single JSON object
-  (`enableJsonResponse: true`, `src/server/mcp.ts:2540`) and could never honor
+  (`enableJsonResponse: true`, `src/server/mcp.ts:2541`) and could never honor
   it — advertising a capability an agent cannot reach, which is the
   `categoryKind` defect pointing the other way.
 - **Three frame types, and exactly one terminal frame, last:** `progress` while
@@ -2030,17 +2030,17 @@ test, and a streamed commit has not been watched through the chart's ingress.
     `Access-Control-Allow-Origin`, not the status.
 - **House.** The single-page app never answers an API path. JSON 404
   catch-alls sit below every route their prefix owns and above the shell:
-  `/api/v1/*` (`src/server/api.ts:2353-2355`), `/.well-known/*` (`:1267-1269`)
-  and `/api/billing/*` (`:2362-2364`), and then every other prefix this process
+  `/api/v1/*` (`src/server/api.ts:2352-2354`), `/.well-known/*` (`:1267-1269`)
+  and `/api/billing/*` (`:2361-2363`), and then every other prefix this process
   owns — `/api/*`, `/mcp/*` and `/health/*`, which is the set the split
   deployment's nginx proxies here — and the two routes a deployment turns on,
   `/metrics` and `/ads.txt`, so a route nobody asked for reads as absent
-  (`:2381-2385`). Without them a mistyped path came back as 200 `text/html`,
+  (`:2380-2384`). Without them a mistyped path came back as 200 `text/html`,
   which an API client parses as a syntax error and a person debugging reads as
   a working page, and a probe at `/health/readyz` reported ready with the
   database down. The single container was the only one answering that way: the
   split deployment's API image has no shell, so those paths were already 404
-  there. Bare `/health` and `/health/` answer liveness (`:2379-2380`) rather
+  there. Bare `/health` and `/health/` answer liveness (`:2378-2379`) rather
   than falling under `/health/*`, because they answered 200 through the shell
   on 0.2.1 and a load balancer pointed at either must not take a backend out on
   an upgrade.

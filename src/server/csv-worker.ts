@@ -1,0 +1,47 @@
+import { parentPort, workerData } from "node:worker_threads";
+import Papa, { type ParseError } from "papaparse";
+
+/**
+ * What `csv-parse.ts` runs, in place for a small file and as a worker for a
+ * large one. It imports nothing of this project's: in development and under
+ * test the worker is handed this TypeScript as it stands, and Node reads that
+ * only while every import is one it can resolve itself.
+ */
+export const CSV_WORKER = new URL(import.meta.url);
+
+export type ParsedCsv = {
+  headers: string[];
+  delimiter: string;
+  /** Every data row in the file, counted even where `rows` was left empty. */
+  rowCount: number;
+  /** Empty when the file holds more than was asked for. */
+  rows: Record<string, string>[];
+  errors: ParseError[];
+};
+
+export type CsvReading = {
+  csv: string;
+  maxRows: number;
+  firstRows?: number;
+};
+
+export function readCsv({ csv, maxRows, firstRows = 0 }: CsvReading): ParsedCsv {
+  const { data, meta, errors } = Papa.parse<Record<string, string>>(csv, {
+    header: true,
+    skipEmptyLines: "greedy",
+    transformHeader: (value) => value.trim(),
+    transform: (value) => value.trim(),
+    preview: firstRows,
+  });
+  const fits = data.length <= maxRows;
+  return {
+    headers: meta.fields ?? [],
+    delimiter: meta.delimiter,
+    rowCount: data.length,
+    rows: fits ? data : [],
+    errors: fits ? errors : [],
+  };
+}
+
+const reading = (workerData as { readCsv?: CsvReading } | null)?.readCsv;
+if (parentPort && reading) parentPort.postMessage(readCsv(reading));

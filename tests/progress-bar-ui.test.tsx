@@ -299,7 +299,7 @@ async function openImport(csv: string) {
       }
     >
       <BrowserRouter>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );

@@ -191,12 +191,29 @@ Transactions. Categories and payees named by the file are matched
 case-insensitively and created if new.
 
 A file exported from Simple Balance itself (Transactions → **Export CSV**)
-needs no column mapping at all: choose the account it goes into and stage it.
-Splits, both amounts of a conversion, and descriptions a spreadsheet would
-mangle all come back as they left. The accounts do not travel in a CSV, so a
-transfer arrives in **Staged** asking which account its other side is. To move
-a whole ledger, with its accounts, budgets and templates, use a Simple Balance
-file instead.
+needs no column mapping at all. Splits, both amounts of a conversion, and
+descriptions a spreadsheet would mangle all come back as they left, and each row
+goes to the account it names. To move a whole ledger, with its opening balances,
+budgets and templates, use a Simple Balance file instead.
+
+### A file with more than one account in it
+
+If a column says which account each row belongs to, pick it as **Account
+column**. One called Account or Account Name is found for you, and a file from
+Simple Balance has one already. Every account the file names is then listed with
+where its rows will go:
+
+- a name you already have here is matched. Check it, because two banks can both
+  call an account Checking.
+- for any other, choose an account you have, create a new one, or decide later
+  in **Staged**. A new account starts at zero on its first row in the file. If it
+  held money before that, edit its opening balance afterward.
+
+Nothing is staged until every name has an answer. Set **Account column** to Not
+mapped to put every row in one account instead.
+
+If you export two accounts separately and import both files, a transfer between
+them is in both. It comes in once.
 
 ## Take your ledger with you
 

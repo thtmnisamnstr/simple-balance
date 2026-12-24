@@ -1100,7 +1100,10 @@ function Shell({ session }: { session: Session }) {
               <Route path="/templates" element={<TemplatesPage />} />
               <Route path="/templates/:templateId" element={<TemplateDetailPage />} />
               <Route path="/recurrences" element={<RecurrencesPage />} />
-              <Route path="/import" element={<ImportPage />} />
+              <Route
+                path="/import"
+                element={<ImportPage defaultCurrency={session.preferences.defaultCurrency} />}
+              />
               <Route path="/activity" element={<ActivityPage />} />
               <Route path="/settings" element={<SettingsPage session={session} />} />
               {/* A separate document, not a tab rendered in place, and the

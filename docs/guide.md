@@ -99,17 +99,19 @@ Previous and Next, and dropping a copy lands you on the next pair rather than ba
 at the list. The badge on any single row still opens that pair directly, for when
 you only care about one.
 
-One of Simple Balance's own exports needs no mapping at all: pick the account and
-stage it. The account is that choice and nothing else, so a file exported from one
-ledger imports into another, or into somebody else's, or into a fresh install. A
-transfer names a second account, which is a choice the import screen cannot make,
-so those rows arrive in the queue asking for it.
+One of Simple Balance's own exports needs no mapping at all. It says which
+account each row belongs to, and so can a file from a bank or another app: every
+account it names is listed before anything is staged, matched to yours by name,
+and one that matches nothing is yours to match, create or leave for review. So a
+file exported from one ledger imports into another, or into somebody else's, or
+into a fresh install, and a transfer arrives with both of its accounts. A file
+that names no account goes into the one you pick.
 
-A CSV carries transactions and nothing else — no accounts, budgets, templates or
-recurring transactions — so it was never a way to move a ledger, only its
-entries. **Import/Export** also makes a **Simple Balance file**: one file
-holding everything you wrote, accounts and their opening balances, categories
-and groups, every transaction with its splits and both sides of every
+A CSV carries transactions and nothing else — no opening balances, budgets,
+templates or recurring transactions — so it was never a way to move a ledger,
+only its entries. **Import/Export** also makes a **Simple Balance file**: one
+file holding everything you wrote, accounts and their opening balances,
+categories and groups, every transaction with its splits and both sides of every
 transfer, templates with their reminders, recurring transactions, budgets, rows
 still waiting in Staged transactions, and your regional defaults and theme once
 you have chosen them. Records name each other by name rather than by an id that

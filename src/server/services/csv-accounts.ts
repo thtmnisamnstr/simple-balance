@@ -1,0 +1,380 @@
+import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  APP_CSV_ACCOUNT_COLUMN,
+  csvCell,
+  MAX_CSV_ACCOUNT_NAMES,
+  restoreNeutralizedCell,
+  type CsvAccountDecision,
+  type CsvFileAccount,
+  type CsvRowAccount,
+} from "../../shared/csv.js";
+import type { Actor, UserAccountType } from "../../shared/domain.js";
+import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
+import type { DbTransaction } from "../db/client.js";
+import { ledgerAccounts, stagedTransactions, transactions } from "../db/schema.js";
+import { accountFreeze, createAccount } from "./accounts.js";
+import { validationError } from "./errors.js";
+import { lockAccountReferences } from "./helpers.js";
+
+type CsvRow = Record<string, string>;
+
+/** An account as a row names it. A bank's file states no currency for one. */
+export type NamedCsvAccount = { name: string; currency: string | null };
+
+/**
+ * The accounts a row moves money between: one, or for a transfer in our own
+ * export the one it left and then the one it reached.
+ */
+export function accountsNamedIn(
+  row: CsvRow,
+  column: string,
+  appExport: boolean,
+): NamedCsvAccount[] {
+  if (!appExport) return [{ name: cleanHumanName(csvCell(row, column)), currency: null }];
+  const own = cleanHumanName(restoreNeutralizedCell(row[APP_CSV_ACCOUNT_COLUMN] ?? ""));
+  const source = row.source_currency || null;
+  const destination = row.destination_currency || null;
+  if (row.transaction_type === "transfer") {
+    const other = cleanHumanName(restoreNeutralizedCell(row.destination_account_name ?? ""));
+    return [
+      { name: own, currency: source },
+      { name: other, currency: destination },
+    ];
+  }
+  return [{ name: own, currency: row.transaction_type === "deposit" ? destination : source }];
+}
+
+/**
+ * The column to read, held to the file. A mapping that names a heading the file
+ * lacks reads blank, and here blank would send every row to one account without
+ * a word.
+ */
+export function assertAccountColumn(column: string, headers: string[], appExport: boolean) {
+  if (!headers.includes(column)) {
+    throw validationError(
+      appExport && column === APP_CSV_ACCOUNT_COLUMN
+        ? "This export was written before exports named each row's account in one column, so its rows can only go to one account. Export it again, or choose that account and leave accountColumn out."
+        : `This file has no column called "${column}". Choose one of its headings.`,
+      { field: "accountColumn" },
+    );
+  }
+  if (appExport && column !== APP_CSV_ACCOUNT_COLUMN) {
+    throw validationError(
+      `A Simple Balance export names each row's account in ${APP_CSV_ACCOUNT_COLUMN}.`,
+      { field: "accountColumn" },
+    );
+  }
+}
+
+type AccountHere = {
+  id: string;
+  name: string;
+  currency: string;
+  /** Why no row may land in it, or null when one may. */
+  closed: "archived" | "frozen" | null;
+};
+
+export async function accountsForCsv(tx: DbTransaction, actor: Actor): Promise<AccountHere[]> {
+  const rows = await tx
+    .select()
+    .from(ledgerAccounts)
+    // A CSV can never post directly into a counter-account.
+    .where(and(eq(ledgerAccounts.userId, actor.userId), isNull(ledgerAccounts.systemKind)));
+  const { frozen } = await accountFreeze(tx, actor, new Map(rows.map((row) => [row.id, row])));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    currency: row.currency,
+    closed: row.archivedAt ? "archived" : frozen.has(row.id) ? "frozen" : null,
+  }));
+}
+
+type PlannedCreate = {
+  name: string;
+  type: UserAccountType;
+  currency: string;
+  openingDate?: string;
+};
+
+export type CsvAccountPlan = {
+  accounts: CsvFileAccount[];
+  /** Rows naming no account, which go to the one chosen for the import. */
+  rowsWithoutAccount: number;
+  creates: Map<string, PlannedCreate>;
+};
+
+const either = (values: readonly string[]) => values.join(" or ");
+
+/**
+ * What every name in the file lands in, with the question said wherever it is
+ * the person's to answer. Nothing is chosen that a name does not already say:
+ * the same one here once case and spacing are set aside, open for new rows, and
+ * in the currency the file has it in.
+ */
+export function planCsvAccounts(
+  rows: readonly NamedCsvAccount[][],
+  here: readonly AccountHere[],
+  decisions: readonly CsvAccountDecision[] = [],
+): CsvAccountPlan {
+  const files = new Map<string, CsvFileAccount>();
+  let rowsWithoutAccount = 0;
+  for (const named of rows) {
+    if (named.length === 1 && !named[0]!.name) rowsWithoutAccount += 1;
+    for (const { name, currency } of named) {
+      if (!name) continue;
+      const key = normalizeHumanName(name);
+      const file = files.get(key) ?? {
+        inputName: name,
+        rowCount: 0,
+        currencies: [],
+        resolution: "undecided" as const,
+        accountId: null,
+        resolvedName: null,
+        message: null,
+      };
+      files.set(key, file);
+      file.rowCount += 1;
+      if (currency && !file.currencies.includes(currency)) file.currencies.push(currency);
+    }
+  }
+
+  const decided = new Map<string, CsvAccountDecision>();
+  for (const decision of decisions) {
+    const key = normalizeHumanName(decision.key);
+    const about = { field: "accountDecisions", key: decision.key };
+    if (decided.has(key)) {
+      throw validationError(
+        `Decide once about each account: "${decision.key}" is there twice.`,
+        about,
+      );
+    }
+    if (!files.has(key)) {
+      throw validationError(`The file names no account called "${decision.key}".`, about);
+    }
+    decided.set(key, decision);
+  }
+
+  const creates = new Map<string, PlannedCreate>();
+  for (const [key, file] of files) {
+    const inFileCurrency = (account: AccountHere) =>
+      !file.currencies.length || file.currencies.includes(account.currency);
+    const use = (account: AccountHere) =>
+      Object.assign(file, {
+        resolution: "existing",
+        accountId: account.id,
+        resolvedName: account.name,
+      });
+    const decision = decided.get(key);
+    const about = { field: "accountDecisions", key: file.inputName };
+
+    if (decision?.action === "leave_staged") {
+      file.resolution = "deferred";
+    } else if (decision?.action === "match") {
+      const account = here.find((each) => each.id === decision.id);
+      if (!account) {
+        throw validationError(`The account chosen for "${file.inputName}" was not found.`, about);
+      }
+      if (account.closed) {
+        throw validationError(
+          `"${account.name}" is ${account.closed}, so it takes no new rows. Choose another account for "${file.inputName}", or leave its rows for review.`,
+          about,
+        );
+      }
+      if (!inFileCurrency(account)) {
+        throw validationError(
+          `"${account.name}" is in ${account.currency} and the file has "${file.inputName}" in ${either(file.currencies)}. Choose an account in the same currency.`,
+          about,
+        );
+      }
+      use(account);
+    } else if (decision?.action === "create") {
+      const currency =
+        decision.currency ?? (file.currencies.length === 1 ? file.currencies[0]! : undefined);
+      if (!currency) {
+        throw validationError(`Say which currency to open "${file.inputName}" in.`, about);
+      }
+      if (file.currencies.length && !file.currencies.includes(currency)) {
+        throw validationError(
+          `The file has "${file.inputName}" in ${either(file.currencies)}, so it cannot be opened in ${currency}.`,
+          about,
+        );
+      }
+      const name = decision.name ?? file.inputName;
+      creates.set(key, {
+        name,
+        type: decision.type,
+        currency,
+        ...(decision.openingDate ? { openingDate: decision.openingDate } : {}),
+      });
+      Object.assign(file, { resolution: "new", resolvedName: name });
+    } else {
+      const same = here.filter((account) => normalizeHumanName(account.name) === key);
+      const open = same.filter((account) => !account.closed && inFileCurrency(account));
+      const [closed] = same.filter((account) => account.closed);
+      if (open.length === 1) use(open[0]!);
+      else if (open.length) {
+        file.message = `More than one account here is called "${file.inputName}".`;
+      } else if (closed) {
+        file.message = `"${closed.name}" here is ${closed.closed}, so it takes no new rows.`;
+      } else if (same.length) {
+        file.message = `"${same[0]!.name}" here is in ${same[0]!.currency}, and the file has it in ${either(file.currencies)}.`;
+      } else file.message = `No account here is called "${file.inputName}".`;
+    }
+  }
+  return { accounts: [...files.values()], rowsWithoutAccount, creates };
+}
+
+export function assertCsvAccountCount(plan: CsvAccountPlan, column: string) {
+  if (plan.accounts.length <= MAX_CSV_ACCOUNT_NAMES) return;
+  throw validationError(
+    `"${column}" names ${plan.accounts.length.toLocaleString("en-US")} different accounts, and one import takes at most ${MAX_CSV_ACCOUNT_NAMES}. It may be another kind of column.`,
+    { field: "accountColumn", limit: MAX_CSV_ACCOUNT_NAMES, count: plan.accounts.length },
+  );
+}
+
+class Rehearsed extends Error {}
+
+/**
+ * Open the accounts a plan creates, and say where each row's money is.
+ *
+ * A dry run opens them too, inside a savepoint it then throws away: the plan's
+ * limit and a name already taken are `createAccount`'s refusals, and a dry run
+ * that did not meet them would call a file ready that the stage then refuses.
+ */
+export async function settleCsvAccounts(
+  tx: DbTransaction,
+  actor: Actor,
+  input: {
+    plan: CsvAccountPlan;
+    here: readonly AccountHere[];
+    defaultAccountId: string | undefined;
+    dryRun: boolean;
+    /** The earliest day a row naming this account states, by normalized name. */
+    earliest: ReadonlyMap<string, string>;
+  },
+) {
+  const { plan, here, defaultAccountId, dryRun, earliest } = input;
+  const byId = new Map(here.map((account) => [account.id, account]));
+  const settled = new Map<string, { id: string; name: string; currency: string }>();
+  for (const file of plan.accounts) {
+    if (file.accountId) {
+      settled.set(normalizeHumanName(file.inputName), byId.get(file.accountId)!);
+    }
+  }
+  const opened = new Map<string, string>();
+  const files = new Map(plan.accounts.map((file) => [normalizeHumanName(file.inputName), file]));
+
+  if (plan.creates.size) {
+    const open = async (within: DbTransaction) => {
+      for (const [key, create] of plan.creates) {
+        const openingDate = create.openingDate ?? earliest.get(key);
+        if (!openingDate) {
+          throw validationError(
+            `No row naming "${create.name}" has a date that could be read, so say which day it opens.`,
+            { field: "accountDecisions", key: create.name },
+          );
+        }
+        const made = await createAccount(
+          actor,
+          { ...create, openingDate, openingBalance: "0" },
+          { auditOperation: "create_from_csv" },
+          within,
+        );
+        settled.set(key, made);
+        opened.set(made.id, made.name);
+        if (!dryRun) files.get(key)!.accountId = made.id;
+      }
+    };
+    // Account references before the namespace, which `helpers.ts` asks for.
+    await lockAccountReferences(tx, actor, [
+      ...[...settled.values()].map((account) => account.id),
+      ...(defaultAccountId ? [defaultAccountId] : []),
+    ]);
+    if (dryRun) {
+      await tx
+        .transaction(async (within) => {
+          await open(within);
+          throw new Rehearsed();
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof Rehearsed)) throw error;
+        });
+    } else await open(tx);
+  }
+
+  const accountOf = ({ name, currency }: NamedCsvAccount, transfer: boolean): CsvRowAccount => {
+    const issue = (message: string) => ({ issue: { field: "account", message } });
+    if (!name && (transfer || !defaultAccountId)) {
+      return issue(
+        transfer
+          ? "One side of this transfer names no account. Choose it here."
+          : "This row names no account. Choose one here.",
+      );
+    }
+    const account = name ? settled.get(normalizeHumanName(name)) : byId.get(defaultAccountId!);
+    if (!account) {
+      return issue(`The file has this row in "${name}", which no account here was chosen for.`);
+    }
+    if (currency && currency !== account.currency) {
+      return issue(
+        `The file has this row in ${currency} and "${account.name}" is in ${account.currency}. Choose an account in ${currency}.`,
+      );
+    }
+    return { id: account.id };
+  };
+  return { accountOf, opened };
+}
+
+const cellsOf = (row: unknown) =>
+  JSON.stringify(Object.entries(row as CsvRow).sort(([left], [right]) => (left < right ? -1 : 1)));
+
+/**
+ * The transfers in one of our exports that another file already brought.
+ *
+ * A transfer is one row in the export of either of its accounts, so somebody
+ * who exports two accounts and imports both files sends it twice. It is the same
+ * one only where every cell agrees, its id in the ledger it came from included:
+ * somebody who copies a row in a spreadsheet to add another has the id twice and
+ * a different entry. A row since discarded, or whose entry was deleted, is not
+ * here any more and comes in again.
+ */
+export async function repeatedTransfers(tx: DbTransaction, actor: Actor, rows: readonly CsvRow[]) {
+  const repeated = new Set<number>();
+  const transfers = rows.flatMap((row, index) =>
+    row.transaction_type === "transfer" && row.transaction_id
+      ? [{ index, id: row.transaction_id, cells: cellsOf(row) }]
+      : [],
+  );
+  if (!transfers.length) return repeated;
+  const raw = stagedTransactions.rawData;
+  const stored = await tx
+    .select({ raw })
+    .from(stagedTransactions)
+    .leftJoin(
+      transactions,
+      and(
+        eq(transactions.userId, stagedTransactions.userId),
+        eq(transactions.id, stagedTransactions.committedTransactionId),
+      ),
+    )
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        inArray(stagedTransactions.status, ["staged", "committed"]),
+        isNull(stagedTransactions.deletedAt),
+        isNotNull(stagedTransactions.importBatchId),
+        or(isNull(stagedTransactions.committedTransactionId), isNull(transactions.deletedAt)),
+        sql`${raw} ->> 'transaction_type' = 'transfer'`,
+        inArray(
+          sql`${raw} ->> 'transaction_id'`,
+          transfers.map((transfer) => transfer.id),
+        ),
+      ),
+    );
+  const seen = new Set(stored.map((row) => cellsOf(row.raw)));
+  for (const { index, cells } of transfers) {
+    if (seen.has(cells)) repeated.add(index);
+    seen.add(cells);
+  }
+  return repeated;
+}

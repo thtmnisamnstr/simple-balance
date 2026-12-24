@@ -66,6 +66,26 @@ function waitingLines() {
   };
 }
 
+const turns = waitingLines();
+
+/**
+ * Work whose cost is memory rather than a connection, one piece at a time in
+ * this process. One person has one place in the line however many they send, so
+ * somebody else's file waits behind one of theirs and never behind all of them.
+ */
+export async function inTurn<T>(work: string, begin: () => Promise<T>): Promise<T> {
+  const person = asking.getStore()?.userId;
+  const places = person ? [`${work} ${person}`, work] : [work];
+  for (const place of places) {
+    await new Promise<void>((ready) => turns.take(place, 1, ready));
+  }
+  try {
+    return await begin();
+  } finally {
+    places.forEach((place) => turns.giveBack(place));
+  }
+}
+
 type AcquireCallback = (
   error: Error | undefined,
   client: PoolClient | undefined,

@@ -398,7 +398,7 @@ Five sites were found this way and all five name both columns:
 `src/server/services/accounts.ts:542` and `:647`,
 `src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:154`.
+`src/server/services/import-export.ts:196`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the
@@ -557,6 +557,10 @@ writing, refreshing an agent and signing in throughout (2026-12-23):
   opens its transaction, and one of five hundred or fewer never waits behind
   this. An MCP tool that opens the transaction itself says so first.
 
+- **Large CSV files are read on a thread of their own, one at a time.**
+  `inTurn`, in the same file, is the line they wait in, one person's behind each
+  other's. `csv.md` §12 has what one costs in time and memory.
+
 Whatever is over waits, with no time limit, and is not refused, because a client
 that sends ten at once has always been answered. A pool of one or two cannot be
 shared and is not.
@@ -579,7 +583,7 @@ the one thread that answers everybody is §5's.
 | 3.1 One grid query | Nothing stops a second one being written. |
 | 4.2 Migrations under a lock | Only a second process starting against the same database at the same moment can tell the lock is there, and nothing starts one. The suite runs `runMigrations()` and would run it unlocked just as happily. |
 | 4.3 Locks per person or per record | The duplicate lock is counted. A lock keyed by row written anywhere else fails only near the 10,000-row cap on a server allowing few connections, and the suite runs against none. |
-| 4.5 Work on the one thread | The test stops a request in the database, so it cannot see one that keeps the process busy. Reading a CSV is the longest: 0.1 seconds for 10 MB of ordinary rows, and close to one for 10 MB of rows a few characters long, whether or not the file is then refused. |
+| 4.5 Work on the one thread | The test stops a request in the database, so it cannot see one that keeps the process busy. `tests/csv-parse.test.ts` holds it for reading a CSV, which was the longest. Staging ten thousand rows still keeps it busy for a quarter of a second at a time, while they are written. |
 | 4.4 One transaction for the OAuth tables | The single-node suite passes without the lock, because the deadlock it prevents is Citus's. A writer that goes around it would show only on a cluster, under load. |
 
 4.1 used to be a row here, and its stated reason was wrong rather than merely

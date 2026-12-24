@@ -30,6 +30,15 @@ tokens. It is one row per agent and per grant, so it takes a moment however larg
 the ledger is. It holds a lock on the old tables while it copies, and a 0.2.2
 server still running waits for it.
 
+**An exported CSV has one more column, `account_name`.** It comes after
+`roundtrip_text_json`. Every other column keeps its name and meaning, but a
+script that reads the file by position rather than by heading needs a look.
+Older exports still import, and 0.2.2 can import a file this release writes.
+
+**Reading a large CSV takes memory for a moment.** It always did, and still does
+for one file at a time in each server: about 740 MB at the default 10 MB limit,
+in the worst case. `CSV_MAX_BYTES` lowers it.
+
 **On a rolling update, an agent that is signing in while it happens may have to
 start again.** That is one whose sign-in begins on one release and finishes on
 the other, which the split deployment and the chart run side by side while they
