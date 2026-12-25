@@ -217,7 +217,7 @@ describe("what a format has no room for", () => {
     const text = write("ofx", awkward);
     const values = (tag: string) =>
       [...text.matchAll(new RegExp(`<${tag}>(.*)`, "g"))].map(([, value]) =>
-        value!.replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">").trim(),
+        value!.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&").trim(),
       );
     expect(Math.max(...values("NAME").map((value) => value.length))).toBeLessThanOrEqual(32);
     expect(Math.max(...values("ACCTID").map((value) => value.length))).toBeLessThanOrEqual(22);
