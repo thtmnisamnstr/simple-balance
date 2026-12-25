@@ -381,7 +381,10 @@ following it when it changes — which is why it is the default and why nothing
 detects a theme and stores the answer. It affects nothing but what their screen
 looks like, so set it when asked and not otherwise.
 
-`set_preferences` changes any of the three; what you leave out keeps its current
+`suggestCategories` is whether a waiting row with no category is offered the one
+its payee was last filed under. It is on until somebody turns it off.
+
+`set_preferences` changes any of the four; what you leave out keeps its current
 value. There is no version to check on this record and no undo beyond setting it
 back, so confirm it with the person first.
 
@@ -616,6 +619,18 @@ of the two you asked about: a committed transaction is always `second`, and of
 two staged rows the older one is. `second` is `null` when nothing matches
 anymore. Each side names its `kind` and fills either
 `staged` or `committed`, never both.
+
+A row with no category may carry `suggestedCategory`: the category's `id` and
+`name`, and `entryCount`, how many of the payee's latest entries were looked at.
+It is there when those entries, three at most, are all filed under that one
+category. It is not in the draft and the row is still uncategorized. To use one,
+put its `id` in the draft with `update_staged_transaction`, or name it at the
+commit with `suggestedCategories`, a map from the row's id to the category's.
+Ask the person once for the whole selection rather than row by row, and leave
+the field out if they would rather not. A commit with `dryRun: true` answers
+with what is suggested for each row now, which is what to ask about if the rows
+were listed a while ago. `suggestCategories: false` in `set_preferences` turns
+suggestions off.
 
 Resolving a duplicate means editing one side or dropping one. Only a staged side
 can be dropped: a committed transaction is already in the books, so the copy to
@@ -1127,11 +1142,11 @@ record whose `choices` is empty.
 then writes all of it or none of it. Each problem names its record by `kind` and
 `key` and carries the numbers its sentence states as fields. No record here is
 ever changed by an import. The settings are the one exception, and only when
-asked: where this copy has chosen its own regional settings and the file's
+asked: where this copy has chosen its own settings and the file's
 differ, `preferences` must say `file` or `keep`, and `file` replaces the
-timezone, default currency and theme chosen here. That is why `add_ledger_file`
-is annotated destructive: confirm `file` with the person, and `set_preferences`
-puts their own back. Where nothing was chosen here, the file's are used.
+settings chosen here. That is why `add_ledger_file` is annotated destructive:
+confirm `file` with the person, and `set_preferences` puts their own back. Where
+nothing was chosen here, the file's are used.
 
 Entries go to Staged transactions like any import, as complete drafts wherever
 every name resolves, with both sides of a transfer filled in. Each carries the

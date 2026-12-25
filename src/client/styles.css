@@ -2631,6 +2631,49 @@ input[type="radio"] {
   font-size: 11px;
 }
 
+/* What a row with no category is offered, under the cell that says it has none. */
+.suggested-category {
+  margin-top: 5px;
+  font-size: 11px;
+}
+
+/* Tall enough to be a target of its own, and far enough from the category above
+   it, which is not, for that one to pass on its spacing. */
+.suggested-category .link-button {
+  min-height: 24px;
+}
+
+.suggested-category > span {
+  display: block;
+  color: var(--muted);
+}
+
+.suggested-category-list {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.suggested-category-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.suggested-category-list li > :last-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.suggested-category-list small {
+  display: block;
+  color: var(--muted);
+}
+
 .transaction-type-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3671,6 +3714,7 @@ input[type="radio"] {
   background: none;
   color: var(--green);
   font: inherit;
+  text-align: inherit;
   cursor: pointer;
   text-decoration: underline;
 }

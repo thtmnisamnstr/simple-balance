@@ -38,12 +38,12 @@ a subscription Stripe cannot return without a price
 Balance file brought two more. The exporter checks its own output against its
 own reader, and the add and the move read this ledger's records through that
 reader too, so a failure there is the exporter disagreeing with itself
-(`src/server/services/ledger-file.ts:318` and `:1629`); and an argument only a
+(`src/server/services/ledger-file.ts:323` and `:1637`); and an argument only a
 move passes — an archive instant, a deferred close — is refused when it arrives
 somewhere it cannot mean anything (`src/server/services/accounts.ts:1084`,
 `:1091` and `:1094`, `src/server/services/transactions.ts:2871`), as is a move's
 plan that left a transaction unresolved after the planner said it had resolved
-every one (`src/server/services/ledger-file.ts:2565`). Those are arguments,
+every one (`src/server/services/ledger-file.ts:2574`). Those are arguments,
 never fields, so no request can supply one. The last is a write larger than one
 batch handed a transaction to join, which would hold every row in it until the
 caller finished (`src/server/services/batches.ts:157`); the one caller that
@@ -85,10 +85,10 @@ reachable from a session and never from a token, which is exactly the pair
 `AGENTS.md` names as the boundary between the surfaces.
 
 **The type is not what keeps them out, and believing it is would mislead.**
-Both are in `serviceErrorCodes` already (`src/shared/domain.ts:3158-3168`),
+Both are in `serviceErrorCodes` already (`src/shared/domain.ts:3172-3182`),
 which is why `new AppError("FORBIDDEN", …)` type-checks anywhere at all; what
 `ServiceErrorCode` narrows against is the transport list beside it
-(`src/shared/domain.ts:3180-3197`), and neither of these is in that. So the
+(`src/shared/domain.ts:3194-3211`), and neither of these is in that. So the
 reason there is no sixth constructor is an argument rather than a compiler
 error, and it has to be made rather than assumed: a constructor is an
 invitation, and what it would invite is a service raising
@@ -265,22 +265,22 @@ more, and moving one brought two more again, `movedEntryRefusal` and
 `rowsLeftOut` in `src/server/services/batches.ts`: a bulk write that left out
 rows somebody changed while it ran, where the page reads its list again by
 itself and an agent is told which call does. A file bringing more accounts in use
-than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2184`)
+than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2193`)
 offers the browser choosing which arrive archived, or upgrading, and tells an
 agent the numbers and the field that takes the choice, and nothing about a
 bigger plan — the allowance's argument again. And the conflicts a part
-meets when the ledger moved after it was read (`:2224`, for an add and a
+meets when the ledger moved after it was read (`:2233`, for an add and a
 move alike), or when another import staged or wrote the same rows first
-(`:2154` and `:2456`), are the case running the other way round from billing:
+(`:2163` and `:2465`), are the case running the other way round from billing:
 the person's way back is a button, so their sentence names it in its own
 words, **Check file again**, and an agent has no button, so its sentence
 names `preview_ledger_file`. Both had told everyone to preview the file again,
 which was neither: no button says it, and no tool is called it. A move's own
 refusals hand an agent its own sentence through `planRefusal`'s `forAgent`
-(`moveRefusal`, `:2412`) for the four causes the page answers with something
+(`moveRefusal`, `:2421`) for the four causes the page answers with something
 an agent has not got — add the file instead, discard the rows waiting in
 Staged that did not come from a file, commit or discard the file's own waiting
-rows, upgrade — and a balance that would not come out (`:2794`) tells
+rows, upgrade — and a balance that would not come out (`:2803`) tells
 a person the causes they can act on from the page — a file for the days before
 this one to move first, an account here to rename, or adding the file instead —
 and never blames an earlier part, because the page sends them in order; an
@@ -428,7 +428,7 @@ has to be told *when* to blame it: a plan already held and a plan set to end
 are disabled on their own account, so the tab offers the grant's sentence only
 where `planChangeTakesEffect` says the press would have spent money, which is
 the same line the route draws with `sellsSomething`.
-`frozenAccountRefusal` (`src/shared/domain.ts:4465`) is thrown by
+`frozenAccountRefusal` (`src/shared/domain.ts:4479`) is thrown by
 `assertAccountsWritable` (`src/server/services/accounts.ts:864`) and is the
 reason an account card's **Edit**, **Archive** and **Delete** now carry, and a
 transaction row's **Edit**, **Delete** and **Restore** with them.

@@ -101,6 +101,15 @@ connection goes instead, the
 message says that too and asks you to reload — the work is never canceled
 because a browser went away, so it may well have finished.
 
+A row that arrives without a category is offered the one you last used for that
+payee: **Use Groceries**, with how many times you filed it there. It appears when
+the last transactions you categorized for the payee, up to three, all have the
+same category, and not when they differ. Press it to use it, or set another as usual. When you
+commit rows that still have one, you are asked once for all of them whether to
+use the suggestions or leave the rows uncategorized. It works the same for a
+row from a file, a recurring transaction or an agent, and there are no rules to
+write or look after. **Suggested categories** in Settings turns it off.
+
 Staged transactions flags a row that repeats something you already have. The
 check anchors on the amount, with the account and the direction to keep two
 unrelated spends of the same size apart, and three days of latitude on the date

@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1848`, `src/server/http-security.ts:535` and `:1008`),
+(`src/server/api.ts:1848`, `src/server/http-security.ts:536` and `:1009`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -105,7 +105,7 @@ judge the decision, only keep the evidence for it true.
 
 ### 1.4 `noUncheckedIndexedAccess` is declined, for now
 
-**Contested.** 739 errors, **63 of them in `src`** and the rest in `tests`. It
+**Contested.** 743 errors, **64 of them in `src`** and the rest in `tests`. It
 is the setting on this list most worth having, because indexing into an array or
 a record is exactly where an `undefined` arrives unannounced.
 
@@ -330,7 +330,7 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1564`.)
+(`src/shared/domain.ts:1578`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
@@ -338,7 +338,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:3944-3947`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:3958-3961`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which

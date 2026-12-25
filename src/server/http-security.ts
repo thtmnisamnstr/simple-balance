@@ -388,11 +388,12 @@ export const API_REQUEST_BODY_LIMIT_BYTES = 256 * 1024;
 const JSON_STRING_WORST_CASE_EXPANSION = 6;
 const CSV_REQUEST_ENVELOPE_BYTES = 64 * 1024;
 /**
- * A selected row costs a quoted UUID in an id array (39 bytes) plus an
- * `"id": version` entry in the expected-version map (50 bytes). 96 leaves room
- * for a longer version integer and for another id-bearing field being added.
+ * A selected row costs a quoted UUID in an id array (39 bytes), an
+ * `"id": version` entry in the expected-version map (50 bytes), and on a commit
+ * an `"id": "category"` entry in the suggestions somebody said to use (78). 176
+ * leaves room for a longer version integer.
  */
-const BULK_SELECTION_ENTRY_BYTES = 96;
+const BULK_SELECTION_ENTRY_BYTES = 176;
 const BULK_REQUEST_ENVELOPE_BYTES = 64 * 1024;
 /**
  * Bulk routes legitimately send one entry per selected row, so their limit is

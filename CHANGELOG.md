@@ -74,6 +74,19 @@ gives it.
 [The how-to](docs/how-to.md#come-from-another-finance-program) says which file
 to ask each for and what does not come across.
 
+**A waiting row is offered the category you last used for its payee.** Files
+rarely say what a purchase was for, so the same shops had to be filed by hand
+every month. A row in Staged with no category now says **Use Groceries**, or
+whatever the last transactions you categorized for that payee are filed under,
+up to three of them, when they agree. Nothing is filed until you say so. Commit
+rows that still have a suggestion and you are asked once, for all of them. It
+never replaces a category, and never suggests an archived one or one that would
+turn a purchase into a refund. There is no list of rules to keep, and Settings
+turns it off.
+
+Agents see it too, as `suggestedCategory` on a waiting row, and say which to use
+when they commit.
+
 **A program of your own can use the HTTP API.** `/api/v1` answered a signed-in
 browser and nothing else. It now also takes the token an agent gets, so a script
 or another application signs in the same way, is approved on the same screen,

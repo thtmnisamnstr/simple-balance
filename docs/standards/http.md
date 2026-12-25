@@ -460,13 +460,13 @@ Unversioned, and each for a reason.
 | Route | What it is |
 | --- | --- |
 | `GET /health/live`, `GET /health/ready` | Liveness, and a `select 1` against the database. `503` when the database is unreachable. One function answers readiness for both entrypoints and records each answer for a scrape (`src/server/readiness.ts:37-66`). |
-| `/api/auth/*` | Better Auth, plus this product's own sign-up, consent and MCP token routes. The library's OAuth provider registers some thirty endpoints of its own under `/oauth2`, `/mcp` and `/.well-known`, and every one this product does not use answers 404 by prefix (`src/server/api.ts:1179`): each would be a way to an agent's access that skips the checks made here. *Checked by:* `tests/oauth-surface.test.ts`, which asks the library for its list and tries every one. No JSON body under it carries the session token: the `HttpOnly` cookie does, and a script that could read the token from a body could do everything the cookie keeps from it (`withholdSessionTokens`, `src/server/http-security.ts:888`). |
+| `/api/auth/*` | Better Auth, plus this product's own sign-up, consent and MCP token routes. The library's OAuth provider registers some thirty endpoints of its own under `/oauth2`, `/mcp` and `/.well-known`, and every one this product does not use answers 404 by prefix (`src/server/api.ts:1179`): each would be a way to an agent's access that skips the checks made here. *Checked by:* `tests/oauth-surface.test.ts`, which asks the library for its list and tries every one. No JSON body under it carries the session token: the `HttpOnly` cookie does, and a script that could read the token from a body could do everything the cookie keeps from it (`withholdSessionTokens`, `src/server/http-security.ts:889`). |
 | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | RFC 9728 and OAuth discovery, each also served under `/mcp` and `/mcp/` because RFC 9728 puts the resource path after the well-known segment (`src/server/api.ts:1286-1303`). The first two answer under `/api/auth/.well-known/` as well, from the same two handlers, so a client reads one document wherever it asks, and the authorization-server document lists `none` as the only token endpoint method because registration makes every client public. |
 | `GET /.well-known/openai-apps-challenge` | OpenAI's app-portal domain check: exactly the value of `SB_OPENAI_APPS_CHALLENGE` as `text/plain`, no JSON and no trailing newline, because the portal compares bytes. Unset, the catch-all's 404, the answer every deployment gave before. |
 | `/mcp`, `/mcp/` | The MCP transport. Governed by [`mcp.md`](mcp.md). |
 | `GET /metrics` | Prometheus text format, and registered only when `METRICS_ENABLED=true`, so a deployment that did not ask for it has no such route rather than a route that refuses. A `METRICS_TOKEN` makes it demand a bearer token. Answered only for a request target that is exactly `/metrics`, query aside, and a 404 for anything the adapter merely resolved to it, such as `/api/..\metrics` (`src/server/metrics-route.ts:29-30`): the bundled frontend does not proxy `/metrics`, but it proxied that as an `/api` path. [`operations.md`](operations.md) §Nothing in front of the application forwards `/metrics` has the rest. |
 | `POST /api/billing/webhook` | Where Stripe reports what happened, and registered only when Stripe is configured, so a deployment that sells nothing has no such route. Outside `/api/v1` because everything under that prefix is guarded by `protectBrowserMutation`, which refuses a mutation carrying no matching `Origin` — and a webhook carries none. Authenticated by Stripe's signature over the raw body rather than by a session. Every deliberate no-op answers 2xx, because a non-2xx makes Stripe retry and delays finalization of every auto-collection invoice on the account for up to 72 hours. |
-| `GET /robots.txt` | A static file in the client bundle (`public/robots.txt`), so it is served wherever the client is, including by the decomposed profile's nginx. It lets every crawler in, and every response the application answers says `X-Robots-Tag: noindex` (`responseHeaders`, `src/server/http-security.ts:1188-1196`), as does every file the decomposed profile's nginx serves itself (both nginx header snippets), because nothing behind a sign-in belongs in a search index and a crawler that is turned away never reads a `noindex`. An error written before a request reaches either — Node's own 400 for a malformed request, a terminator's 413 or 502, Caddy's 404 for `/metrics` — carries none, and a search engine does not index an error. 0.2.1's asked every crawler but AdSense's to stay out, so an address somebody linked to could still be listed as a bare link. AdSense's crawler keeps a group of its own, and it is the only group that crawler reads, because Google ignores `*` for it: it reads the pages it places ads on, and `noindex` is about search results. Unconditional, unlike `/ads.txt`: a ledger stays out of a search index whether or not the deployment sells anything. |
+| `GET /robots.txt` | A static file in the client bundle (`public/robots.txt`), so it is served wherever the client is, including by the decomposed profile's nginx. It lets every crawler in, and every response the application answers says `X-Robots-Tag: noindex` (`responseHeaders`, `src/server/http-security.ts:1189-1197`), as does every file the decomposed profile's nginx serves itself (both nginx header snippets), because nothing behind a sign-in belongs in a search index and a crawler that is turned away never reads a `noindex`. An error written before a request reaches either — Node's own 400 for a malformed request, a terminator's 413 or 502, Caddy's 404 for `/metrics` — carries none, and a search engine does not index an error. 0.2.1's asked every crawler but AdSense's to stay out, so an address somebody linked to could still be listed as a bare link. AdSense's crawler keeps a group of its own, and it is the only group that crawler reads, because Google ignores `*` for it: it reads the pages it places ads on, and `noindex` is about search results. Unconditional, unlike `/ads.txt`: a ledger stays out of a search index whether or not the deployment sells anything. |
 | `GET /ads.txt` | The authorized-sellers file, registered only when AdSense is configured. Derived from the publisher id rather than stored, because there is one correct answer for a deployment whose only ad partner is AdSense and it cannot ship in the image — one image serves every operator. `text/plain`, cached an hour. Unversioned because the format is the IAB's. |
 | `POST /api/csp-report` | Where a browser posts what the content security policy would have blocked, registered only while `SB_CSP_REPORT_ONLY` is set. Outside `/api/v1` and above its guards because a violation report carries no `Origin` this app would recognize and a content type of its own — under `protectBrowserMutation` every report would be refused before it was read, and the rehearsal would produce a silence indistinguishable from a clean run. Always `204`; it is a one-way message with nobody to tell about a failure. |
 
@@ -653,10 +653,10 @@ left open honestly rather than closed by a test that would pass forever.
 - **House.** JSON in, JSON out. `Content-Type: application/json` is required
   on every state-changing request, with no body-present exception, and a request
   that omits it is refused with 415 before anything reads the body
-  (`src/server/http-security.ts:551-563`). The consequence is real and the
+  (`src/server/http-security.ts:552-564`). The consequence is real and the
   browser client lives with it: revoking an agent is a `DELETE` that sends `{}`
   purely so it can declare a content type
-  (`src/client/pages/SettingsPage.tsx:674-683`).
+  (`src/client/pages/SettingsPage.tsx:725-734`).
   *Checked by:* `tests/api-security.test.ts:73-97`, both halves, the refusal and
   the bodyless request that gets through the gate.
 - **House.** A malformed or absent JSON body is a 400 with a message saying so,
@@ -679,14 +679,14 @@ left open honestly rather than closed by a test that would pass forever.
   a selection-derived limit for any route whose last segment is `bulk-edit`,
   `bulk-delete`, `bulk-selection`, `commit` or `delete`, and 256 KiB for
   everything else under `/api/v1`
-  (`src/server/http-security.ts:386-404`, `:406-424`, `:1111-1132`, `:1148-1156`). A limit is
+  (`src/server/http-security.ts:386-405`, `:407-425`, `:1112-1133`, `:1149-1157`). A limit is
   derived, not guessed: the template mass edit and mass delete were once sized
   as ordinary requests, so a selection their own schemas accepted came back 413.
   Recognizing a bulk route by shape rather than by a hand-kept list is what
   stops that recurring.
 
   The report limit is the one whose derivation is a measurement, and its
-  docblock carries it (`:1134-1147`): Chromium batches pending violations into
+  docblock carries it (`:1135-1148`): Chromium batches pending violations into
   one delivery rather than posting one report each — about 17 KiB for seventeen
   and 100 KiB for a hundred — so a limit sized for a single report answers that
   batch 413 and logs nothing, and the rehearsal records the first violation and
@@ -699,7 +699,7 @@ left open honestly rather than closed by a test that would pass forever.
   real limit on `/mcp`: `stage_csv` refused a CSV past it with a bare 413 before
   any tool ran, however much `CSV_MAX_BYTES` allowed, and a sixteen-mebibyte
   part would have met the same. The transport is now given the route's own limit
-  (`maxRequestBodySize`, `src/server/mcp.ts:2870`), so the one number above is
+  (`maxRequestBodySize`, `src/server/mcp.ts:2868`), so the one number above is
   the one an agent meets.
 
   *Checked by:* `tests/http-security.test.ts:346-501` for the arithmetic,
@@ -719,10 +719,10 @@ left open honestly rather than closed by a test that would pass forever.
   unknown body fields are an error. A program is always refused over one
   (`refuseUnknown` in `src/server/api.ts`). For a browser, newer schemas are
   `.strict()` and the older core ones are not.
-  `listQuerySchema` (`src/shared/domain.ts:2271-2338`) accepts anything, so
+  `listQuerySchema` (`src/shared/domain.ts:2285-2352`) accepts anything, so
   `?sortt=date` returns page one in the default order with a 200, which is the
   wrong answer delivered confidently. The bulk filter schema derived from it
-  **is** strict (`src/shared/domain.ts:2346-2348`), so the two disagree about
+  **is** strict (`src/shared/domain.ts:2360-2362`), so the two disagree about
   the same parameter set. Make `listQuerySchema` strict. The two staged
   selection schemas were the same disagreement between callers rather than
   between schemas, and are strict now; see [the bulk selection
@@ -748,7 +748,7 @@ left open honestly rather than closed by a test that would pass forever.
   **on**, so `?includeArchived=1` turned them off without saying so, and on that
   report off means every penny spent through a closed account leaves the
   figures. The only thing that differed was the default, so `queryBoolean` takes
-  one (`src/shared/domain.ts:1689-1697`) and the route hands the schema the raw
+  one (`src/shared/domain.ts:1703-1711`) and the route hands the schema the raw
   query. `tests/domain.test.ts` holds both halves: the two spellings that work,
   and that `1`, `yes`, `TRUE`, `on` and an empty value are refused rather than
   read as off.
@@ -830,7 +830,7 @@ only for template mass edits.
   and reading it as "clear this" turns a mis-click into a data loss.
 
 The budgeting schemas already follow it: `activeTo` present and null ends a
-plan, absent leaves it alone (`src/shared/domain.ts:2014-2045`). So does the
+plan, absent leaves it alone (`src/shared/domain.ts:2028-2059`). So does the
 template mass edit, whose schema comment says why blank and absent have to stay
 different: "blank and absent being different is the whole of what a stored draft
 records" (`src/shared/domain.ts:1015-1021`).
@@ -838,9 +838,9 @@ records" (`src/shared/domain.ts:1015-1021`).
 **Where the code disagrees.** Three patch schemas answer this question and two
 of them read `""` as a clear rather than refusing it. The transaction bulk patch
 carries `.transform((value) => (value === "" ? null : value))` on `description`
-and `notes` (`src/shared/domain.ts:2493-2506`), pinned by
+and `notes` (`src/shared/domain.ts:2507-2520`), pinned by
 `tests/domain.test.ts:144-185`, and the staged bulk patch carries the identical
-transform on the same two fields (`src/shared/domain.ts:3076-3089`). The
+transform on the same two fields (`src/shared/domain.ts:3090-3103`). The
 template mass edit (`:1089-1102`) is the only one of the three that refuses the
 empty string. So fixing only the transaction path leaves the same defect on the
 staged one. There is an argument for the
@@ -914,10 +914,10 @@ deprecation rather than a fix.
   that no longer exists fails too, so the register cannot drift the way the
   shapes did.
 - **House.** Two list envelopes:
-  - `Page<T>`: `{items, nextCursor}` (`src/shared/domain.ts:3228-3232`), where
+  - `Page<T>`: `{items, nextCursor}` (`src/shared/domain.ts:3242-3246`), where
     callers only stream forward.
   - `PaginatedPage<T>`: `Page<T>` plus `{page, pageSize, totalCount,
-    totalPages, cursorAvailable}` (`src/shared/domain.ts:3234-3248`), where
+    totalPages, cursorAvailable}` (`src/shared/domain.ts:3248-3262`), where
     `cursorAvailable` says whether this ordering can be resumed with a cursor.
 - **House.** `201 Created` on a create that mints a row, `200 OK` on everything
   else that succeeds. **No `/api/v1` route returns `204`**; every response there
@@ -1066,7 +1066,7 @@ code.
   and reject the rest with 405.
 - **House.** A 429 carries `Retry-After`. Neither of the first two the process
   emitted did. The setup-code limiter now sends the window it counts by, taken from the
-  limiter rather than written beside it (`src/server/http-security.ts:731-738`)
+  limiter rather than written beside it (`src/server/http-security.ts:732-739`)
   — the whole window rather than what is left of it, because the remaining time
   is known only to whichever replica counted the first attempt and a local
   reading can be shorter than the truth. Over-reporting only makes the caller
@@ -1149,13 +1149,13 @@ derives by reading the `(code, status)` pair off every `AppError` and
 ### Rules that hold either way
 
 - **House.** The published enumeration is frozen contract, and it is complete.
-  `apiErrorCodes` (`src/shared/domain.ts:3200`) is the sum of two lists
+  `apiErrorCodes` (`src/shared/domain.ts:3214`) is the sum of two lists
   held apart on purpose: `serviceErrorCodes`, the nine an `AppError` can carry,
   and `transportErrorCodes`, the six the transport refuses with before a service
-  runs — `CROSS_ORIGIN_REQUEST` (`src/server/http-security.ts:546`, `:615`),
-  `UNSUPPORTED_MEDIA_TYPE` (`:560`, `:599`), `PAYLOAD_TOO_LARGE` (`:1035`,
-  `:1081`), `INVALID_CONTENT_LENGTH` (`:1024`), `REQUEST_BODY_NOT_ALLOWED`
-  (`:1051`) and `MALFORMED_BODY` (`src/server/api.ts:1934`), which the
+  runs — `CROSS_ORIGIN_REQUEST` (`src/server/http-security.ts:547`, `:616`),
+  `UNSUPPORTED_MEDIA_TYPE` (`:561`, `:600`), `PAYLOAD_TOO_LARGE` (`:1036`,
+  `:1082`), `INVALID_CONTENT_LENGTH` (`:1025`), `REQUEST_BODY_NOT_ALLOWED`
+  (`:1052`) and `MALFORMED_BODY` (`src/server/api.ts:1934`), which the
   [status codes](#status-codes) section above argues for by name and which is
   therefore the sixth rather than an addition this list has not caught up with.
   All fifteen reach a caller from `/api/v1` in this guide's own
@@ -1331,7 +1331,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   things: the collection has ended, and this ordering issues no cursors at all.
   A client could not tell them apart, so the envelope now says which:
   `cursorAvailable` rides on every paginated page from both listings
-  (`src/shared/domain.ts:3234-3248`), and a null beside `cursorAvailable: true`
+  (`src/shared/domain.ts:3248-3262`), and a null beside `cursorAvailable: true`
   is an ended collection rather than a guess. [`mcp.md`](mcp.md) records the
   same field on the tool side.
 - **Binding.** A cursor binds the ordering it was issued for and is refused
@@ -1442,7 +1442,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   **The code disagrees with that bound today**, on both cursor lists.
   `listTransactions` runs its `count()` unconditionally, before it looks at
   whether a cursor was sent (`src/server/services/transactions.ts:1633-1638`),
-  and `listStages` does the same (`src/server/services/staging.ts:786-791`),
+  and `listStages` does the same (`src/server/services/staging.ts:791-796`),
   so a cursor page pays for a full count it does not use. The fix is not simply
   to skip it: `totalCount` is a field every client of those two lists reads,
   and a cursor page that stopped carrying it, or carried a null, is a narrowing
@@ -1486,7 +1486,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
      `instantMarker` in `src/server/services/cursor.ts` and resume with a row
      comparison, as pitfall 3 asks.
 - **House.** `limit` is optional, defaults to 50 and is capped at 200
-  (`src/shared/domain.ts:2304`). A server may return fewer rows than asked for.
+  (`src/shared/domain.ts:2318`). A server may return fewer rows than asked for.
   **One list differs and keeps it:** `GET /api/v1/import-batches` defaults to 25
   and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:1031-1049`),
   because each row on it is a count over that batch's staged rows, worked out
@@ -1499,7 +1499,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   service, so `?limit=x` arrived as `NaN` and the service grew a guard against
   it — the right defense in the wrong place, and one the MCP tool's own inline
   shape said nothing about. Both transports now parse `auditListQuerySchema`
-  (`src/shared/domain.ts:2251-2269`), which lives with the others, is coerced so
+  (`src/shared/domain.ts:2265-2283`), which lives with the others, is coerced so
   that a query string's `"50"` and a tool call's `50` are one contract, and is
   *not* `.strict()`: both transports have always ignored an unknown query
   parameter and refusing one now is a narrowing a release may not make. The
@@ -1524,13 +1524,13 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   list query, the bulk filter selection and the MCP tool, and adding one changes
   what a fingerprint covers.
 - **House.** Sorting is `sort` plus `direction`, with `direction` one of `asc`
-  or `desc` (`src/shared/domain.ts:2277-2286`). If multi-key sorting ever
+  or `desc` (`src/shared/domain.ts:2291-2300`). If multi-key sorting ever
   arrives it becomes `sort=-date,payee`, following JSON:API and Zalando rule
   137, rather than a second parameter, because a second parameter cannot express
   precedence.
 - **Binding.** Order is presentation and never scopes a write. `sort`,
   `direction`, `cursor`, `page` and `limit` are omitted from every bulk filter
-  schema (`src/shared/domain.ts:2346-2348`), so two requests selecting the same
+  schema (`src/shared/domain.ts:2360-2362`), so two requests selecting the same
   rows in different orders are the same selection.
 
 *Checked by:* the bulk filter schemas being `.strict()` in `src/shared/domain.ts`,
@@ -1580,7 +1580,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
   **Two updates outside the ledger already take one**, which is why the claim is
   scoped rather than general. `PUT /api/v1/billing/subscription` and
   `PUT …/subscription/cancellation` each carry an `idempotencyKey`
-  (`src/shared/domain.ts:4500-4512`), as the billing section above states. They
+  (`src/shared/domain.ts:4514-4526`), as the billing section above states. They
   are the proof the shape works on an update and not an exception to the rule:
   each spends money at a third party, where a lost response and a retry is a
   second charge rather than a second refetch. What the ledger updates are
@@ -1588,7 +1588,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
 - **House, one named exception.** `PUT /api/v1/budget-entries` is an upsert and
   its `expectedVersion` is optional: absent on the first set for a period,
   required to change one that is already there
-  (`src/shared/domain.ts:2048-2057`).
+  (`src/shared/domain.ts:2062-2071`).
 - **Binding.** `AGENTS.md`: "Any write that changes a leg must bump the parent
   transaction's `version` in the same transaction." A version that does not move when a leg moves would
   let a bulk selection fingerprint describe a row that has changed underneath
@@ -1704,7 +1704,7 @@ so a second submit fails rather than duplicating."
   should not get two rows. `POST /transactions` and `POST /staged-transactions`
   take a key (`src/shared/domain.ts:1349` and `:1393`) and `POST /accounts`,
   `POST /categories`, `POST /recurrences` and `POST /transaction-templates` do
-  not (`src/shared/domain.ts:1186`, `:1226`, `:3839`, `:3799`) — those four are
+  not (`src/shared/domain.ts:1186`, `:1226`, `:3853`, `:3813`) — those four are
   protected by a unique name, which is the `AGENTS.md` carve-out, and the reason
   the gap is narrower than it looks.
   `POST /categories/merge` was protected by nothing while the sister route
@@ -1763,7 +1763,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
 
 - **House, scoped to what the invariant above covers: transaction and staged
   mass edits.** Two selection shapes and no third for those
-  (`src/shared/domain.ts:2429-2432`):
+  (`src/shared/domain.ts:2443-2446`):
   - `{"mode": "ids", "items": [{"id", "expectedVersion"}]}` for rows the caller
     can see.
   - `{"mode": "filter", "filter", "excludedIds", "expectedCount",
@@ -1779,13 +1779,13 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   required new request field bought for nothing. The schema's own comment
   (`src/shared/domain.ts:976-983`) argued this before this guide asked.
 
-  `commitStageSchema` (`src/shared/domain.ts:1444-1470`) and
-  `bulkDeleteStageSchema` (`src/shared/domain.ts:1483-1505`) are `{stagedIds:
+  `commitStageSchema` (`src/shared/domain.ts:1444-1476`) and
+  `bulkDeleteStageSchema` (`src/shared/domain.ts:1497-1519`) are `{stagedIds:
   uuid[], expectedVersions: Record<string, number>}`, a parallel map rather than
   a list of pairs. That is the older spelling and it stays. Moving it changes
   the wire on the one route that puts money in the books, and the request shape
   is what the recorded idempotency payload is hashed from
-  (`src/server/services/staging.ts:1623-1628`), so a commit retried across the
+  (`src/server/services/staging.ts:1667-1675`), so a commit retried across the
   deploy would come back `CONFLICT` instead of replaying — a self-inflicted
   failure on the write that can least afford one, in exchange for no behavior a
   caller can observe. A missing map entry already refused rather than wrote.
@@ -1796,7 +1796,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   fault named: nothing went stale, the request arrived incomplete, and an agent
   told to read the row again and retry sends the same payload back. Both
   services now refuse it by name with the offending id in the details
-  (`src/server/services/staging.ts:1094-1112`), the way `mergeCategories`
+  (`src/server/services/staging.ts:1109-1127`), the way `mergeCategories`
   (`src/server/services/categories.ts:1186-1192`) already did with the identical
   encoding, and a repeated id is refused as a duplicate rather than reported as
   a missing row. A superset map is still accepted: naming a version the caller
@@ -1860,7 +1860,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   per-row reporting. A caller that wants to know what will happen asks first,
   rather than being told afterwards which rows failed. Six of the seven had it;
   `bulkDeleteStageSchema`, behind `POST /api/v1/staged-transactions/bulk-delete`
-  (`src/shared/domain.ts:1483-1505`), did not, which made the one bulk write
+  (`src/shared/domain.ts:1497-1519`), did not, which made the one bulk write
   that removes rows the one nobody could ask about first. It validates the whole
   request — every row present, every row still staged, every version current —
   and returns the ids it would have deleted with `dryRun: true`, stopping before
@@ -1883,7 +1883,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   file is held to the same number, counted before anything large is read rather
   than discovered partway through the walk, and refused with both numbers and
   a remedy built from what was asked for, a date range first
-  (`src/server/services/ledger-file.ts:355-367`). What rows do not bound has a
+  (`src/server/services/ledger-file.ts:360-372`). What rows do not bound has a
   bound of its own: an entry's notes, a split's legs, a staged row's source
   data and the history's snapshots are not the same size on every row, so a
   file inside the row cap could still be large enough to take the heap with it.
@@ -1943,7 +1943,7 @@ socket already open is the only channel that needs neither.
   payload is identical; only the transcript differs, which is what `Accept` is
   for. A body field would have put the switch in the contract and published it
   on a tool whose transport answers in a single JSON object
-  (`enableJsonResponse: true`, `src/server/mcp.ts:2865`) and could never honor
+  (`enableJsonResponse: true`, `src/server/mcp.ts:2863`) and could never honor
   it — advertising a capability an agent cannot reach, which is the
   `categoryKind` defect pointing the other way.
 - **Three frame types, and exactly one terminal frame, last:** `progress` while
@@ -2020,7 +2020,7 @@ test, and a streamed commit has not been watched through the chart's ingress.
   decided per request path rather than once for the process: one middleware
   picks between two prebuilt header sets by asking `isStripeSurfacePath`
   (`src/server/api.ts:349-369`). Each set is built by `responseHeaders`
-  (`src/server/http-security.ts:1188-1196`), which turns the options into
+  (`src/server/http-security.ts:1189-1197`), which turns the options into
   Hono's `secureHeaders` and adds `X-Robots-Tag` beside them, because
   `secureHeaders` sets only the headers it has an option for; the parity test
   builds the same middleware, so nginx is held to that header as well as to the
@@ -2042,7 +2042,7 @@ test, and a streamed commit has not been watched through the chart's ingress.
   | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains`, in production only |
   | `Cross-Origin-Opener-Policy` | `same-origin`, or `same-origin-allow-popups` on the plan tab alone, where a wallet payment can finish in a popup |
   | Hono's remaining defaults | `Cross-Origin-Resource-Policy`, `Origin-Agent-Cluster`, `X-DNS-Prefetch-Control`, `X-Download-Options`, `X-Permitted-Cross-Domain-Policies`, `X-XSS-Protection: 0` |
-  | `X-Robots-Tag` | `noindex` (`ROBOTS_DIRECTIVE`, `src/server/http-security.ts:1173`), on the shell, every file out of the bundle, `/robots.txt`, `/ads.txt` and every API answer and refusal. Not a security header: it travels with them because it has to reach every response the same way, and `/robots.txt` lets crawlers in so that they read it |
+  | `X-Robots-Tag` | `noindex` (`ROBOTS_DIRECTIVE`, `src/server/http-security.ts:1174`), on the shell, every file out of the bundle, `/robots.txt`, `/ads.txt` and every API answer and refusal. Not a security header: it travels with them because it has to reach every response the same way, and `/robots.txt` lets crawlers in so that they read it |
 
   **There is no longer one content policy.** `default-src 'self'`, `base-uri
   'self'`, `form-action 'self'`, `frame-ancestors 'none'` and `object-src

@@ -304,7 +304,7 @@ in the same breath, which reads as one toolchain over one tree.
 those files failed a format check — `scripts/capacity/load.mjs`,
 `scripts/capacity/schedule.mjs`, `scripts/ralph/git-guard.mjs`,
 `scripts/ralph/runner.mjs`, and `scripts/set-version.mjs`, the tool the release
-procedure runs first (`docs/upgrades.md:2420`) — while all thirteen Pulumi
+procedure runs first (`docs/upgrades.md:2431`) — while all thirteen Pulumi
 modules happened to be clean, so the gap stayed invisible while
 `npm run verify` went on passing. The five are formatted now, and the test
 below holds every file the command does not reach to the formatter anyway. `typescript.md` §3.5 records
@@ -343,7 +343,7 @@ five sites and is on. Four were measured and declined:
 | `erasableSyntaxOnly` | 5 | On. Two classes lost their constructor parameter properties. |
 | `noImplicitReturns` | 3 | **Declined.** All three are Hono middleware, where returning nothing is the contract. See `typescript.md`. |
 | `exactOptionalPropertyTypes` | 110 | Declined for now. |
-| `noUncheckedIndexedAccess` | 739 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
+| `noUncheckedIndexedAccess` | 743 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
 | `noPropertyAccessFromIndexSignature` | 966 | Declined. |
 
 **The last three are readings, and this table needed saying so.** The lint

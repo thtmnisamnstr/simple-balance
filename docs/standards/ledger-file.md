@@ -85,7 +85,7 @@ The top level is strict and is written in this order:
 | `throughDate` | The day the balance checks describe: today where the person lives, or the range's last day when that is earlier |
 | `producer` | `{version}`, the release that wrote it |
 | `scope` | `{kinds, accounts: "all" \| "chosen", start, end}`, what was asked for, so a reader can tell a kind left out from one the ledger had none of |
-| `preferences` | Timezone, default currency and theme, or `null` when left out or never chosen |
+| `preferences` | Timezone, default currency and theme, and `suggestCategories` only where it was turned off, so a 0.2.2 copy still reads the file. `null` when left out or never chosen |
 | `groups`, `categories`, `accounts`, `templates`, `recurrences` | The records, each with a `key` |
 | `budgets` | `{plans, entries}` |
 | `entries`, `staged` | The rows, entries sorted by date and then origin |
@@ -125,7 +125,7 @@ it rather than copied from it.
 | The file | `format`, `exportedAt`, `throughDate`, `producer`, `scope`, `preferences`, `groups`, `categories`, `accounts`, `templates`, `recurrences`, `budgets`, `entries`, `staged`, `history?` |
 | Producer | `version` |
 | Scope | `kinds`, `accounts`, `start`, `end` |
-| Settings | `timezone`, `defaultCurrency`, `theme` |
+| Settings | `timezone`, `defaultCurrency`, `theme`, `suggestCategories?` |
 | Category group | `key`, `name`, `detail`, `policy` |
 | Category, whole | `key`, `name`, `detail`, `kind`, `group`, `archivedAt` |
 | Category, reference | `key`, `name`, `detail`, `kind`, `group` |
@@ -287,7 +287,7 @@ by the copy it started in. A staged row is the same.
 **A row committed from the queue keeps the row's identity.** A staged row with
 no origin of its own is exported under its own id, and committing it gives the
 entry a new one. So an entry committed from such a row is exported under the
-row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:777-800`),
+row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:785-808`),
 and a file written while the row still waited is skipped once the row is in
 the books, whether or not the entry was deleted since. The id is worked out
 from the queue at export rather than stored in `import_origin`, because an
@@ -313,7 +313,7 @@ row's identity once it is committed, so a later file adds nothing").
 | Recurring transactions | The shape with keys, the whole schedule, whether it emails, and the last occurrence it decided |
 | Budgets | Every plan and every one-period amount, aimed at a category or a group by key |
 | Staged rows | The draft as the queue holds it, with keys where it could resolve them, and the raw row it came from |
-| Settings | Timezone, default currency and theme, when the person chose them |
+| Settings | Timezone, default currency, theme, and whether suggested categories were turned off, when the person chose them |
 | Activity history | When asked for, every event as stored, without the owner's id — on a snapshot, or as what an event is about, which says `owner` instead — or which agent did it |
 
 | Not preserved | Why |
@@ -362,7 +362,7 @@ history events by the instant they happened, from the start of `start` to the
 start of the day after `end` where the person lives — worked out by
 `startOfDayIn` rather than by asking the database what day an event fell on,
 which `calendarDayIn` answers and PostgreSQL answers differently for a bare
-offset (`historyConditions`, `src/server/services/ledger-file.ts:546-555`).
+offset (`historyConditions`, `src/server/services/ledger-file.ts:554-563`).
 With entries ranged, **every** whole account carries `carriedForward`, dated
 `start`, whatever its opening date: its `amount` is what the account's postings
 summed to the day before, future-dated ones included, since those entries are
@@ -397,7 +397,7 @@ moves that would work: narrow with a start and end date whatever a range
 narrows, export the staged rows, budgets or history separately when they are
 beside something else, and failing both, commit or discard some staged rows —
 or, for budget amounts alone, say that this export cannot carry that many
-(`src/server/services/ledger-file.ts:355-367`, `:588-620`). This export, and not
+(`src/server/services/ledger-file.ts:360-372`, `:596-628`). This export, and not
 no export, because the download carries ten times an agent's call. There is a
 second limit, on content: the bytes of what the row cap does not bound, because
 it is not the same size on every row — the entries' free text, every leg of a
@@ -429,7 +429,7 @@ and `bytes` and the same moves. The download has no such limit: the import page
 cuts it into parts.
 
 **One snapshot.** Every read happens in one `REPEATABLE READ, READ ONLY`
-transaction (`src/server/services/ledger-file.ts:270-321`), so the sections of a
+transaction (`src/server/services/ledger-file.ts:275-326`), so the sections of a
 file agree with each other. Several reads at the default isolation could name
 an account created between two of them.
 
@@ -606,7 +606,7 @@ taken for the one here, is a guess: "Checking" in one ledger and "Checking" in
 another can be two banks, and a guess never overwrites a decision.
 
 **House. One planner, at both ends.** What decides every record is
-`planLedgerFileAdd` (`src/shared/ledger-file-import.ts:1637-3060`), pure, and
+`planLedgerFileAdd` (`src/shared/ledger-file-import.ts:1643-3069`), pure, and
 the page and the server both run it. The page runs it over the whole file each
 time somebody decides something; the server runs it again over each part, on
 what it reads under the locks its writes will hold, and refuses with the very
@@ -614,7 +614,7 @@ problems the preview listed: the first one's sentence as the message and its
 numbers as fields beside it, and every one, with its own numbers, in
 `details.issues`. A record here is compared with the file's in the form a file
 writes it: the destination is read by the exporter's own snapshot and assembly
-(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1616-1701`), so "the
+(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1624-1710`), so "the
 same record" means "would export to the same record". That is what makes a
 record an earlier part created read as the same one when the next part arrives,
 and a file added twice write nothing the second time, without anything keeping a
@@ -721,7 +721,7 @@ file came from those were two records, and the one here may be the other one,
 made by an earlier part. An account created from a reference opens at zero on
 the earliest day a live entry or a staged row in the part names it, or the
 file's last day when none does (`ledgerReferenceOpeningDate`,
-`src/shared/ledger-file-import.ts:1144-1157`), and a file sent in parts sends
+`src/shared/ledger-file-import.ts:1150-1163`), and a file sent in parts sends
 `openingDate` on the decision, worked out over the whole file, so the account
 opens on the same day whichever part creates it. Once `create` is chosen the
 record says so, and that its balance will be only what the file's entries move:
@@ -732,7 +732,7 @@ carried-forward balance, the file's own. An account opened before a ranged
 file's first day opens on that day at what it held the day before; one opened
 inside the range keeps its own day, and the money dated before the range,
 which no entry carries, is added to its opening balance
-(`ledgerAccountOpening`, `src/shared/ledger-file-import.ts:1066-1084`). An
+(`ledgerAccountOpening`, `src/shared/ledger-file-import.ts:1072-1090`). An
 account has one opening, so one of the two figures has to move, and moving the
 money keeps the day the person sees and makes every balance from it on exact.
 A duplicate account whose opening differs says both openings and what using
@@ -788,7 +788,7 @@ than flagged. Two entries with different origins are never duplicates of each
 other: not at stage, at commit, on an edit or a restore, or in a mass edit."
 
 **House. Every live entry stages as a complete draft wherever its references
-resolve** (`ledgerEntryDraft`, `src/shared/ledger-file-import.ts:1315-1361`). A
+resolve** (`ledgerEntryDraft`, `src/shared/ledger-file-import.ts:1321-1367`). A
 transfer carries both sides and both amounts, always, so a transfer in two
 accounts' files stages whole the first time and is skipped by its origin the
 second, and a conversion arrives with the two figures that moved. A category is
@@ -815,7 +815,7 @@ them. Every snapshot of an entry or a staged row goes through `auditedRow`
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,
-`src/server/services/ledger-file.ts:1438-1466`), so a commit landing between
+`src/server/services/ledger-file.ts:1446-1474`), so a commit landing between
 two lookups cannot slip an origin past both: an entry's own id, which is what a
 file re-imported into the ledger it left carries; an entry's `import_origin`,
 deleted entries included, because deleting an entry is a decision about it and
@@ -839,7 +839,7 @@ again. On a Citus cluster the index's name carries a shard
 suffix, so the violation is recognized by the name it starts with.
 
 **Different origins are never duplicates, and no origin is compared as it always
-was.** `importOriginsDiffer` (`src/shared/ledger-file-import.ts:3137-3142`) is
+was.** `importOriginsDiffer` (`src/shared/ledger-file-import.ts:3146-3151`) is
 true only when both rows carry an origin and the two differ: two coffees bought
 the same morning and committed apart are two entries, so nothing pairs them —
 not the check at stage or at commit, on an edit or a restore, in a mass edit, or
@@ -876,7 +876,7 @@ at most 10,000 rows, the cap `AGENTS.md` fixes for every bulk write, and at most
 10,000 records apart from its rows, because every part carries all of them and
 creates or matches each; a part
 over either is refused with `limit` and `count` before the ledger is read
-(`readPart`, `src/server/services/ledger-file.ts:1379-1408`). The splitter
+(`readPart`, `src/server/services/ledger-file.ts:1387-1416`). The splitter
 never cuts a part over the row cap, and refuses up front a file whose records
 alone are over the other. So the part that meets the row refusal is one nobody
 cut: a file made by hand, or the browser's download — up to 100,000 rows —
@@ -944,8 +944,9 @@ of the paths that changes the live set, so it holds `lockAccountNamespace` like
 the rest.
 
 **Binding, settings.** `AGENTS.md`: "A guess never overwrites a decision." A
-file's timezone, default currency and theme are applied where this copy has
-none of its own (`chosen` false), written with `ifUnchosen` so a choice made
+file's settings, which are the timezone, the default currency, the theme and
+whether suggested categories are off, are applied where this copy has none of
+its own (`chosen` false), written with `ifUnchosen` so a choice made
 since the preview wins. Where it has and the file's differ, the add needs
 `preferences`, `file` or `keep`, and the page asks with nothing preselected;
 where they match, or the file has none, it is passed over. `file` replaces

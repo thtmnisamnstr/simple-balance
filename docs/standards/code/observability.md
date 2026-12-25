@@ -223,7 +223,7 @@ connection, so a full pool read as slow transactions — the opposite diagnosis 
 and the wait is now `db_pool_acquire_duration_seconds` alone.
 
 **The same shape at the other edges.** `mcp_requests_total` is counted where an
-HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:2802`),
+HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:2800`),
 the one place a call the protocol refused and a call a tool answered both pass;
 the tool wrapper sees only the second. A Stripe call is counted, timed and
 classified in `measured` (`src/server/stripe.ts:87`). A failure nobody meant is
@@ -244,7 +244,7 @@ token endpoint's limiter standing in for it set (`:536`), so neither has to know
 the setup code's exists. The shared
 limiter falling back to a tally in this process is counted in the catch of
 `take`, beside the line it already wrote, and never in `clear`'s
-(`src/server/http-security.ts:757`). A message is timed around the relay's
+(`src/server/http-security.ts:758`). A message is timed around the relay's
 answer, accepted or refused, and not at all when there is no relay, which
 `mail_messages_total{outcome="skipped"}` counts instead
 (`src/server/mail.ts:154`, `:192`): a refusal is the half worth timing, since
@@ -400,7 +400,7 @@ list and a copy in each is three lists. The allow-list in §1.2 builds its
 reason from the export, so the reason and the list a caller maps onto cannot
 come apart; the mapping derives its own lookup from it, so a method added to
 the tuple is recognized by existing (`NAMED_RPC_METHODS`,
-`src/server/mcp.ts:2741`); and a test can hold its cases to the whole tuple.
+`src/server/mcp.ts:2739`); and a test can hold its cases to the whole tuple.
 The obvious alternative — copy the caller's value and strip the characters a
 label cannot carry — bounds the characters and not the count, which is the
 property 1.2 is about.
@@ -949,7 +949,7 @@ was designed to avoid in the first place.
 
 An empty `catch` is for a case where nothing went wrong, and it says which in a
 comment. There are two in `src/server`, both canceling a request body the peer
-may have closed already (`src/server/http-security.ts:522` and `:1073`), and both
+may have closed already (`src/server/http-security.ts:523` and `:1074`), and both
 carry that sentence.
 
 *Checked by:* `tests/log-level.test.ts`, which finds every `catch` whose body is

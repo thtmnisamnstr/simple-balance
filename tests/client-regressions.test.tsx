@@ -1091,7 +1091,10 @@ describe("staged queue pagination", () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), window.location.origin);
         if (url.pathname === "/api/v1/staged-transactions/commit" && init?.method === "POST") {
-          commitBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          // What the page asks first, about a row with no category.
+          if (body.dryRun) return Response.json({ valid: true, count: 1, items: [] });
+          commitBodies.push(body);
           commitAttempts += 1;
           if (commitAttempts === 1) throw new TypeError("Commit response lost");
           return new Response(

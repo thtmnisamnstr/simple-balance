@@ -23,9 +23,9 @@ contract. Anything in this guide that contradicts it loses.
   stateless protocol: all the information needed to process a request is
   contained in the request itself." This surface holds by construction rather
   than by discipline: `handleMcpRequest` builds a server and a transport per
-  request (`src/server/mcp.ts:2850-2885`), so there is no connection to carry
+  request (`src/server/mcp.ts:2848-2883`), so there is no connection to carry
   state in — and so anything but a POST is a `405` (`methodNotAllowed`,
-  `:2724`), because a stream nothing can write to and a session that does not
+  `:2722`), because a stream nothing can write to and a session that does not
   exist are not things to hand out.
 - **Where the target is not met, say so rather than claiming it.** The installed
   SDK, `@modelcontextprotocol/sdk` 1.32.3, declares
@@ -214,7 +214,7 @@ to be argued again rather than quietly standing.
   the sentence `commit_staged_transactions` owns: a person approving that dialog
   could believe they were releasing a row they had already reviewed rather than
   writing one they had never seen. It is titled "Write a new transaction
-  straight into the books" (`src/server/mcp.ts:2401`), and "Commit"
+  straight into the books" (`src/server/mcp.ts:2399`), and "Commit"
   appears in exactly two titles on this surface, on the two tools that commit
   what was waiting: `commit_staged_transactions` and `commit_proposal`. Each
   says which of the two it releases.
@@ -269,7 +269,7 @@ parts, in order:
 Further rules:
 
 - **House.** A floor of three to four sentences. Measured today: 101
-  descriptions, 46,667 characters, median 373, range 33 to 1,999, and **7 under
+  descriptions, 46,852 characters, median 373, range 33 to 1,999, and **7 under
   100 characters**. The distribution is bimodal, but the terse half does not
   cover the dangerous tools: `commit_staged_transactions` is 431 characters and
   tells the agent to confirm with the person first and what `DUPLICATE` means,
@@ -551,7 +551,7 @@ unrepresentable, so the model's own sampling cannot produce it.
   closing the schemas they share with `/api/v1`, because what a browser may send
   and what an agent may invent are different questions.
 - **Binding, and now true of every field rather than of every parameter.**
-  Measured: **0 of 1012 carry none**, having been 146 of 225 at the top level and
+  Measured: **0 of 1014 carry none**, having been 146 of 225 at the top level and
   263 of 673 once anybody counted the fields inside `draft`, `shape`, `patch`,
   `selection`, `schedule` and `mapping` — which is to say the fields an agent
   has to fill in to write anything. The measurement said zero for a year because
@@ -590,17 +590,17 @@ unrepresentable, so the model's own sampling cannot produce it.
   `preview_bulk_transaction_selection`, `bulk_edit_transactions` and
   `bulk_delete_transactions`. **Done**, and in one edit rather than five:
   `listQuerySchema.currency` now carries a filter sentence of its own
-  (`src/shared/domain.ts:2325-2329`), and the other four derive from it through
+  (`src/shared/domain.ts:2339-2343`), and the other four derive from it through
   `bulkTransactionFilterSchema`, which keeps the field and drops only paging and
-  ordering (`:2346-2348`). **Five, and exactly five.** A sixth position was
-  claimed here for a while, on `stageListQuerySchema` at `:2892-2893` — and
+  ordering (`:2360-2362`). **Five, and exactly five.** A sixth position was
+  claimed here for a while, on `stageListQuerySchema` at `:2906-2907` — and
   those two lines are the `.omit()` that *removes* `currency`, because a draft
   carries no currency of its own. The claim was the opposite of what the code
   does, which is the worse kind of wrong in a sentence whose job is to say how
   many copies have to be kept in step. The shared sentence is untouched, because
   it is right where an account is being opened. `set_preferences`'s `defaultCurrency` was the same
   sentence in a third context and now says what a default is
-  (`src/shared/domain.ts:4920-4922`).
+  (`src/shared/domain.ts:4934-4936`).
 - **House.** Where a mutual exclusion cannot be expressed in a schema that stays
   strict-compatible, state it in the parameter description and refuse it with a
   teaching error. The two bulk selection shapes and the leg-versus-category
@@ -609,9 +609,9 @@ unrepresentable, so the model's own sampling cannot produce it.
   "MUST NOT automatically dereference `$ref` values that resolve to a network
   URI" and SHOULD bound schema depth and subschema count as a denial-of-service
   defense, so heavy `oneOf`/`anyOf` composition is both a strict-sampling risk
-  and a thing clients are told to refuse. Measured: 573 `anyOf` and 14 `oneOf`
-  across the surface. 459 of the 573 are two-member nullable pairs, 189 of them
-  on inputs; 198 of all the `anyOf` are on inputs and 375 on outputs. The 14
+  and a thing clients are told to refuse. Measured: 579 `anyOf` and 14 `oneOf`
+  across the surface. 465 of the 579 are two-member nullable pairs, 189 of them
+  on inputs; 198 of all the `anyOf` are on inputs and 381 on outputs. The 14
   `oneOf` are all on inputs, and each is a union a word tells apart: five are an
   entry's draft by its type, five are a selection by its mode, two are what
   `stage_csv` and `stage_statement_file` do with an account a file names, and
@@ -648,14 +648,14 @@ them more often.
 | Token holds | Tools | `tools/list` characters | Approx tokens |
 | --- | --- | --- | --- |
 | no ledger scope | 0 | `tools/list` is not offered at all | 0 |
-| `ledger:read` | 47 | 260,896 | ~65,000 |
-| `ledger:stage` | 60 | 379,299 | ~95,000 |
-| `ledger:write` | 101 | 728,384 | ~182,000 |
+| `ledger:read` | 47 | 263,654 | ~66,000 |
+| `ledger:stage` | 60 | 383,279 | ~96,000 |
+| `ledger:write` | 101 | 733,276 | ~183,000 |
 
-Composition at the write tier: names 1,905, titles 2,580, descriptions 46,667,
-input schemas 298,344, output schemas 353,458. **Descriptions are 6.4% of what
+Composition at the write tier: names 1,905, titles 2,580, descriptions 46,852,
+input schemas 298,932, output schemas 357,577. **Descriptions are 6.4% of what
 an agent loads; names, titles and descriptions together are 7.0%.** Output
-schemas are 48.5%. Each title is counted once here and is sent twice since
+schemas are 48.8%. Each title is counted once here and is sent twice since
 0.2.2, as `Tool.title` and as `annotations.title`, which is about 2,400
 characters of the write tier's total.
 
@@ -744,6 +744,12 @@ against the commit before it. It is two tools: `preview_csv` saying what the fil
 leaves open, and six more fields in `stage_csv`'s mapping. The count of rows left
 out is not on `stage_statement_file`, which leaves none out and was carrying
 1,118 characters to say so.
+
+Suggesting a category (SB-039) cost 2,854 characters at `ledger:read`, 4,180 at
+`ledger:stage` and 5,164 at `ledger:write`, measured on 2026-12-24 against the
+commit before it. Most is one field on a waiting row, `suggestedCategory`, in
+the five results that carry a row, and the rest is `commit_staged_transactions`
+taking the ones to use and saying, on a dry run, what is suggested now.
 
 Proposing a change to what is already in the books cost 8,004 characters at
 `ledger:read`, 58,328 at `ledger:stage` and 60,751 at `ledger:write`, measured
@@ -856,7 +862,7 @@ The rules:
   property except by named exception, and the walk leaves a `userId` inside
   each of the three maps alone. Nothing finds a fourth map before it ships.
 - **House.** Describe an output field whose meaning its name does not give — and
-  only those. Measured: **2,727 output properties, 875 with a description**,
+  only those. Measured: **2,758 output properties, 882 with a description**,
   having been 52, and having gone up by forty-eight when the input fields were
   described — a schema shared between a draft and the row it becomes carries its
   sentences both ways. `decimalSchema` and `timestampSchema` were bare `z.string()`,
@@ -878,7 +884,7 @@ The rules:
   `effectiveRate` (audit only, never applied), `templateId` (provenance, no
   foreign key), `externalId`, `status`, `repeatsStagedRow` (null is "not worked
   out", not "no"), `duplicateOfId`, `likelyDuplicateOfId`, and `chosen`.
-  `tests/mcp-output.test.ts:465-479` is where that list lives, and it holds every
+  `tests/mcp-output.test.ts:511-525` is where that list lives, and it holds every
   published copy to carrying one, so a new result schema spreading
   an undescribed copy fails rather than passing a total nobody remembers to
   raise. **Read the list there rather than this sentence.** It stood at ten here
@@ -907,7 +913,7 @@ The rules:
   `export_transactions_csv` returns `{csv, rowCount, fileName}`,
   `export_statement_file` returns `{statementFile, rowCount, fileName}` and
   `export_ledger_file` returns `{ledgerFile, rowCount, fileName}`
-  (`src/server/mcp-output-schemas.ts:658-664`, `:689-705`), and in each the name
+  (`src/server/mcp-output-schemas.ts:680-686`, `:711-727`), and in each the name
   is the one the browser's download is saved under, worked out by the service
   rather than by each surface — the CSV's was the route's alone until 0.2.2, so
   an agent had to invent one. The bytes an import later
@@ -938,7 +944,7 @@ The rules:
   does not reach it.** `get_learn_article` returns the copy smpl.money publishes
   of a guide as `markdown`, byte for byte, inside the envelope, beside
   `inSimpleBalance`, the structured half
-  (`src/server/mcp-output-schemas.ts:1748`).
+  (`src/server/mcp-output-schemas.ts:1775`).
   The JSON-only rule exists because a ledger figure rendered into prose is one a
   model may reformat, round or add across currencies. A guide's dollar figures
   were never ledger amounts: they are invented examples, the copy says so under
@@ -1064,7 +1070,7 @@ envelope and the worked sentences.
   `tests/mcp-output.test.ts` pins the shape of that refusal and holds
   `docs/mcp.md` to naming it.
 - **House.** The code list is closed and published. `serviceErrorCodes`
-  (`src/shared/domain.ts:3158-3168`) is a `const` array rather than a bare
+  (`src/shared/domain.ts:3172-3182`) is a `const` array rather than a bare
   TypeScript union precisely so `toolErrorSchema` can publish it as an enum
   (`src/server/mcp-output-schemas.ts:124-130`): a closed list exists so a caller
   can branch — `STALE_VERSION` means read it again, `DUPLICATE` may mean it
@@ -1115,7 +1121,7 @@ envelope and the worked sentences.
 - **House, and the worked rule's second case, met late.** The frozen-account
   refusal is the most common new refusal on this surface and it broke the rule
   above in the same way `staleVersion` had: browser copy, reaching an agent
-  unchanged. `frozenAccountRefusal` (`src/shared/domain.ts:4465-4474`) ended "so
+  unchanged. `frozenAccountRefusal` (`src/shared/domain.ts:4479-4488`) ended "so
   its entries and details cannot change until you make it one of the active ones
   or upgrade",
   and both of those are moves an agent cannot make — and the first was not a
@@ -1906,7 +1912,7 @@ One line each, with the condition that would reopen it.
 | Elicitation | The staging queue solves the same problem asynchronously and durably, and form mode may not be used for anything sensitive anyway. |
 | Completion | Covers prompt and resource template arguments only. It cannot cover tool arguments, which is what this surface would want it for. |
 | Tasks | A second protocol surface with per-client opt-in, against a ten-thousand-row cap that already keeps work inside one request. |
-| Progress notifications | The transport answers in a single JSON object (`enableJsonResponse: true`, `src/server/mcp.ts:2865`), so there is no open channel a `notifications/progress` could travel on — which is why the two routes that report progress to the browser do it with `Accept` rather than a request field an agent would see and could not use. Reopen with `Tasks`, above: both need the same change to how every tool call answers. |
+| Progress notifications | The transport answers in a single JSON object (`enableJsonResponse: true`, `src/server/mcp.ts:2863`), so there is no open channel a `notifications/progress` could travel on — which is why the two routes that report progress to the browser do it with `Accept` rather than a request field an agent would see and could not use. Reopen with `Tasks`, above: both need the same change to how every tool call answers. |
 | Icons | Nothing renders them here. |
 | `x-mcp-header` | Nothing needs proxy routing, and the sensitive-parameter warning points the wrong way for a ledger. |
 | `server/discover`, caching hints, `_meta` version negotiation | Wanted, and blocked on the SDK. See the first section. |

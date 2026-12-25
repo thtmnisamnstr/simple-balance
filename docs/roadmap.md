@@ -98,7 +98,7 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 | Somebody who | Is held up today by | What answers it |
 | --- | --- | --- |
 | Is starting with nothing | An empty Overview with one button | SB-040 |
-| Refuses to link a bank | Filing the same shops by hand every month | SB-037, SB-038, SB-039 |
+| Refuses to link a bank | Nothing, since the three stories beside this were built | SB-037, SB-038, SB-039 |
 | Is leaving another product | Nothing, since the two stories beside this were built | SB-037, SB-038 |
 | Pays a card, a loan or a mortgage | A payment the bank shows as one line and the books need as two entries | SB-037, SB-045 |
 | Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
@@ -116,64 +116,30 @@ advertising differ between them (`docs/monetization.md`).
 
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
-| 1 | SB-039 | Suggest a category from the payee's last | S | Upkeep is what makes people stop |
-| 2 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 3 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
-| 4 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 5 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 6 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
-| 7 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 8 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 9 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 10 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 11 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 12 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 13 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 14 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 15 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 16 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 17 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 1 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
+| 2 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
+| 3 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 4 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
+| 5 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 6 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 7 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 8 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 9 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 10 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 11 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 12 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 13 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 14 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 15 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 16 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
-last and is now second. Bank sync was second and is fifteenth, because items 1
-and 2 are what a sync would need anyway, with the two stories before them, which
-are built. Those are transfers that arrive as two entries (SB-037) and files
+last and is now first. Bank sync was second and is fourteenth, because item 1
+is what a sync would need anyway, with the three stories before it, which are
+built. Two of those are transfers that arrive as two entries (SB-037) and files
 that need fixing by hand (SB-038), and each got a story of its own at the top
 because the same two complaints turned up in every field that was read.
-
-## SB-039 — Suggest a category from the payee's last
-
-**Priority 208. Depends on nothing. Narrows "a rules engine" under "Deliberately
-not planned".**
-
-An imported row arrives with a payee and no category. The person filed the same
-payee last week.
-
-This page has said the agent is the rules engine, and has recorded the weakness
-in that: the agent is not there unless somebody invokes it. Most requests for
-rules on the boards read in December are for this one case. Tiller shipped it as
-[Description Match][tiller-new], and YNAB changes a payee's default only when
-[two of the last three agree][ynab-csv].
-
-A suggestion on a waiting row is not a decision and writes nothing to the books,
-so it needs no rule list, nobody has to debug one, and the invariant that a
-guess never overwrites a decision holds as it stands.
-
-**Acceptance criteria**
-
-- A row staged without a category is offered the one the payee's recent entries
-  agree on, and is offered nothing when they disagree
-- The row says it is a suggestion and where it came from, and committing a row
-  whose suggestion nobody touched is a choice made for the whole selection, not
-  one made for them
-- A category the file or a person gave is never replaced, and neither is
-  anything committed
-- A split is never suggested, and neither is an archived category or one that
-  would make the row a refund
-- It works the same from a file, from a recurring transaction, from an agent and
-  by hand, because it is one function in the service
-- It can be turned off
 
 ## SB-024 — Reconciliation, and setting a balance
 
@@ -704,7 +670,7 @@ holding `ledger:read` and `ledger:stage` categorizes better than any pattern
 list and leaves its work somewhere it can be looked at. A second, dumber
 automation path would duplicate the surface and undercut the reason MCP is here.
 The counter-argument used to be recorded here as real: the agent is not present
-during an import unless somebody invokes it. SB-039 answers the common case of
+during an import unless somebody invokes it. SB-039 answered the common case of
 it without a rule list. If that turns out not to be enough, this is the entry to
 revisit first.
 
@@ -793,9 +759,43 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first nine are written, tested and waiting for
+**done** is in a release. The first ten are written, tested and waiting for
 the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-039 — Suggest a category from the payee's last
+
+**Priority 208. Done, unreleased, carrying migration 0033. Depends on nothing.
+Narrowed "a rules engine" under "Deliberately not planned".**
+
+An imported row arrives with a payee and no category. The person filed the same
+payee last week. Most requests for rules on the boards read in December are for
+this one case. Tiller shipped it as [Description Match][tiller-new], and YNAB
+changes a payee's default only when [two of the last three agree][ynab-csv].
+
+**What was built**
+
+- A waiting row with no category is offered the one its payee's last three
+  entries are filed under. All three have to agree, and where there are fewer
+  the ones there are do. An entry nobody filed is passed over, and a split
+  counts as disagreeing.
+- It is worked out when the row is read and kept on no record, so it is the same
+  for a file, a recurring transaction, an agent and a form, and it changes as
+  rows are committed.
+- The row says **Suggested** and how many times the payee was filed there. A
+  commit asks once about every suggestion nobody touched, with neither answer
+  picked, and an agent names the ones to use. The page asks the server what is
+  suggested at that moment first, because a row ticked a while ago can have
+  gained a suggestion since, or lost one.
+- Only entries that went the same way are looked at, so it is never a refund,
+  and never an archived category.
+- Settings turns it off, and that travels in a Simple Balance file.
+
+**What was relaxed**
+
+Nothing in the criteria. Three in agreement is stricter than YNAB's two of
+three: a suggestion that is wrong one time in three has to be read every time,
+and one that has to be read every time saves nothing.
 
 ## SB-038 — Files that come in right the first time
 

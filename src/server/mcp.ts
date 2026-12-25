@@ -975,7 +975,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Get preferences",
         description:
-          "This person's timezone, default currency and color theme. Read it before dating anything: what counts as today is decided by their timezone, not the server's, and a transaction dated by the wrong one lands on the wrong day. `theme` is `system`, `light` or `dark`, where `system` means they follow whatever their own machine is set to; it affects nothing but what their screen looks like. `chosen` is false until somebody has actually picked these rather than been given them.",
+          "This person's timezone, default currency and color theme. Read it before dating anything: what counts as today is decided by their timezone, not the server's, and a transaction dated by the wrong one lands on the wrong day. `theme` is `system`, `light` or `dark`, where `system` means they follow whatever their own machine is set to; it affects nothing but what their screen looks like. `suggestCategories` is whether waiting rows are offered a category. `chosen` is false until somebody has actually picked these rather than been given them.",
         inputSchema: toolInput({}),
         outputSchema: mcpOutputSchema(preferencesResultSchema),
         annotations: readAnnotations,
@@ -2208,7 +2208,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Set preferences",
         description:
-          'Set the timezone, the default currency, or the color theme. What you leave out keeps its current value. The timezone decides what today means everywhere a date is worked out, so changing it changes which day an open-ended range stops at and which day an entry dated "today" lands on. Confirm it with the person before changing it; there is no version to check and no undo beyond setting it back. The theme is `system`, `light` or `dark`, where `system` follows whatever the person\'s own machine is set to and is the only one of the three that keeps following it when they change it. Set the theme only when asked to: it is what their screen looks like, and you cannot see it.',
+          'Set the timezone, the default currency, the color theme, or whether waiting rows are offered a category. What you leave out keeps its current value. The timezone decides what today means everywhere a date is worked out, so changing it changes which day an open-ended range stops at and which day an entry dated "today" lands on. Confirm it with the person before changing it; there is no version to check and no undo beyond setting it back. The theme is `system`, `light` or `dark`, where `system` follows whatever the person\'s own machine is set to and is the only one of the three that keeps following it when they change it. Set the theme only when asked to: it is what their screen looks like, and you cannot see it.',
         // Every field of the patch is optional, so without this an agent is
         // told `{ idempotencyKey }` alone is a valid call and finds out
         // otherwise from a runtime refusal. The service checks it too; this is
@@ -2216,10 +2216,8 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: preferencePatchSchema
           .extend({ idempotencyKey: idempotencyKeySchema })
           .refine(
-            (patch) =>
-              patch.timezone !== undefined ||
-              patch.defaultCurrency !== undefined ||
-              patch.theme !== undefined,
+            ({ idempotencyKey: _key, ...patch }) =>
+              Object.values(patch).some((value) => value !== undefined),
             { message: "Choose at least one preference to change" },
           )
           .strict(),
@@ -2491,7 +2489,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Commit staged transactions",
         description:
-          "Validate and commit explicit staged transaction IDs; supports dry-run. Committing records them as transactions in the person's ledger — bookkeeping entries that move no real money — and they leave the review queue for good, so confirm it with the person first unless they asked for exactly this. Use dryRun to show them what would happen. A row that repeats something already in the ledger, or another row in the same call, refuses the whole call with DUPLICATE; send allowDuplicates only once the person has said the repeat is intended.",
+          "Validate and commit explicit staged transaction IDs; supports dry-run. Committing records them as transactions in the person's ledger — bookkeeping entries that move no real money — and they leave the review queue for good, so confirm it with the person first unless they asked for exactly this. Use dryRun to show them what would happen. A row that repeats something already in the ledger, or another row in the same call, refuses the whole call with DUPLICATE; send allowDuplicates only once the person has said the repeat is intended. Where rows were listed with a suggestedCategory, ask once whether to use them, and send the ones to use as suggestedCategories.",
         inputSchema: commitStageSchema.strict(),
         outputSchema: mcpOutputSchema(committedStagesResultSchema),
         annotations: destructiveAnnotations,
@@ -2571,7 +2569,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Add a Simple Balance file to this ledger",
         description:
-          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. With preferences file it replaces the timezone, default currency and theme this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
+          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. With preferences file it replaces the settings this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
         inputSchema: ledgerFileAddInputSchema,
         outputSchema: mcpOutputSchema(ledgerFileAddResultSchema),
         // Destructive, not additive: `preferences: "file"` overwrites settings
@@ -2588,7 +2586,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Move a Simple Balance file into this ledger",
         description:
-          "Move a Simple Balance file, or one part of one, straight into this ledger's books. Only while every transaction and waiting staged row here came from a Simple Balance file — a new ledger, or one part-way through a move; otherwise use `add_ledger_file`, and `preview_ledger_file` says which applies in move.qualifies. Records are created, used or decided as `add_ledger_file` does them, except that an account or category the file's transactions name has to come in; read movePlan from the preview for the choices. Every transaction is written, deleted ones written and deleted again, archived accounts arrive archived with their transactions in them, and the part carrying the file's balances is refused, writing nothing, if any account comes out different. Send the parts in order, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. Files exported a date range at a time are moved oldest first, each into the accounts the earlier ones brought. What it writes is undone only by deleting each transaction and record, so confirm with the person first; with preferences file it also replaces this copy's timezone, default currency and theme, which `set_preferences` puts back.",
+          "Move a Simple Balance file, or one part of one, straight into this ledger's books. Only while every transaction and waiting staged row here came from a Simple Balance file — a new ledger, or one part-way through a move; otherwise use `add_ledger_file`, and `preview_ledger_file` says which applies in move.qualifies. Records are created, used or decided as `add_ledger_file` does them, except that an account or category the file's transactions name has to come in; read movePlan from the preview for the choices. Every transaction is written, deleted ones written and deleted again, archived accounts arrive archived with their transactions in them, and the part carrying the file's balances is refused, writing nothing, if any account comes out different. Send the parts in order, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. Files exported a date range at a time are moved oldest first, each into the accounts the earlier ones brought. What it writes is undone only by deleting each transaction and record, so confirm with the person first; with preferences file it also replaces this copy's settings, which `set_preferences` puts back.",
         inputSchema: ledgerFileMoveInputSchema,
         outputSchema: mcpOutputSchema(ledgerFileMoveResultSchema),
         // Destructive for the add's reason, `preferences: "file"`, and for its

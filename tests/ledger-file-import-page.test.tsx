@@ -761,6 +761,33 @@ describe("settings", () => {
     expect(adds[0]!.body.preferences).toBe("keep");
   });
 
+  it("say so where all that differs is whether categories are suggested", async () => {
+    stubServer({
+      facts: factsOf(
+        {},
+        {
+          preferences: {
+            chosen: true,
+            timezone: "Europe/Berlin",
+            defaultCurrency: "EUR",
+            theme: "system",
+          },
+        },
+      ),
+    });
+    renderImport();
+    const file = wholeLedger();
+    choose({ ...file, preferences: { ...file.preferences!, suggestCategories: false } });
+    await checked();
+    const radios = within(
+      screen.getByRole("radiogroup", { name: "Regional defaults and appearance" }),
+    ).getAllByRole("radio");
+    expect(radios.map((radio) => radio.closest("label")!.textContent)).toEqual([
+      "Use the file's: Europe/Berlin · EUR · Follow my system · Suggested categories off",
+      "Keep this copy's: Europe/Berlin · EUR · Follow my system · Suggested categories on",
+    ]);
+  });
+
   it("are taken from the file where this copy never chose, and the page says so", async () => {
     const { adds } = stubServer({ facts: factsOf() });
     renderImport();

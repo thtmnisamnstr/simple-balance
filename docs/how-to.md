@@ -184,6 +184,10 @@ written and the message beside the bar says so. If the connection drops instead,
 nobody can say — the work continues at the server whatever the browser does —
 so the message asks you to reload and look.
 
+A row without a category may say **Use Groceries** or whatever you last filed that
+payee under. Press it to file the row there. Commit rows that still have a
+suggestion and you are asked once whether to use them all or none.
+
 Small repairs happen right in the list: click a row's **date, payee, category
 or amount** and it turns into the same editor the full form uses. Click away
 to save (for the date and amount, Enter saves too); Escape cancels. A split's

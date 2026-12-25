@@ -197,7 +197,12 @@ export type LedgerSnapshot = {
   /** The day the balance checks describe: today, or the range's end when that is earlier. */
   readonly throughDate: string;
   /** The person's settings, or null when they were left out or never chosen. */
-  readonly preferences: { timezone: string; defaultCurrency: string; theme: string } | null;
+  readonly preferences: {
+    timezone: string;
+    defaultCurrency: string;
+    theme: string;
+    suggestCategories?: false;
+  } | null;
   readonly accounts: readonly AccountRow[];
   /**
    * Each account's signed posting sum as of `throughDate`, or null when the
@@ -472,6 +477,9 @@ async function readLedgerSnapshot(
             timezone: stored.timezone,
             defaultCurrency: stored.defaultCurrency,
             theme: stored.theme,
+            // Said only when it is off, so that a file from somebody who never
+            // touched it is still one an earlier release can read.
+            ...(stored.suggestCategories ? {} : { suggestCategories: false }),
           }
         : null,
     accounts,
@@ -1686,6 +1694,7 @@ async function readLedgerFileFacts(
         timezone: stored.timezone,
         defaultCurrency: stored.defaultCurrency,
         theme: stored.theme as Theme,
+        ...(stored.suggestCategories ? {} : { suggestCategories: false }),
       },
     },
     rows: {

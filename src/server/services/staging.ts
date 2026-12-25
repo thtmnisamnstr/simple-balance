@@ -18,6 +18,7 @@ import type {
   BulkStagePatch,
   CategoryKind,
   PaginatedPage,
+  SuggestedCategory,
   TransactionDraft,
   ValidationIssue,
   SortDirection,
@@ -49,6 +50,7 @@ import {
 } from "./errors.js";
 import { collectionFingerprint, decodeCursor, encodeCursor } from "./cursor.js";
 import {
+  type Executor,
   exceedsBulkSelectionCap,
   getIdempotent,
   likePattern,
@@ -86,6 +88,7 @@ import {
   pruneOrphanedCategories,
   settleNewCategoryKinds,
 } from "./categories.js";
+import { filedAsSuggested, suggestCategories } from "./category-suggestions.js";
 import { canonicalizeStagedDraftPayee, isPayee } from "./payees.js";
 import {
   assertNoneBecomeRefunds,
@@ -114,6 +117,7 @@ export function stageView(
     joinId?: string | null;
     cursorSort?: unknown;
   },
+  suggestions?: ReadonlyMap<string, SuggestedCategory>,
 ) {
   // The fingerprint itself is an internal detail; what a caller needs is
   // whether the row repeats something, and which something.
@@ -155,6 +159,7 @@ export function stageView(
     // one: the list, and the duplicate review on the row it was asked about.
     // Where neither did the answer is unknown rather than none.
     likelyDuplicateOfId: likely === undefined ? null : likely,
+    suggestedCategory: suggestions?.get(row.id) ?? null,
   };
 }
 
@@ -324,12 +329,12 @@ export async function createStage(actor: Actor, input: unknown, transaction?: Db
         duplicateKey: validation.duplicateKey,
       })
       .returning();
-    const view = stageView(created);
+    const view = await viewWithSuggestion(tx, actor, created);
     await writeAudit(tx, actor, {
       entityType: "staged_transaction",
       entityId: created.id,
       operation: "create",
-      after: view,
+      after: stageView(created),
     });
     await setIdempotent(tx, actor, "stage.create", parsed.idempotencyKey, idempotencyPayload, view);
     return view;
@@ -816,8 +821,9 @@ export async function listStages(actor: Actor, input: unknown): Promise<Paginate
   const hasMore = rows.length > query.limit;
   const pageRows = rows.slice(0, query.limit);
   const last = pageRows.at(-1);
+  const suggestions = await suggestCategories(db, actor, pageRows);
   return {
-    items: pageRows.map(stageView),
+    items: pageRows.map((row) => stageView(row, suggestions)),
     nextCursor:
       hasMore && last && plan.cursorValue
         ? encodeCursor({
@@ -849,7 +855,17 @@ export async function getStage(actor: Actor, id: string) {
     .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
     .limit(1);
   if (!row) throw notFound("Staged transaction not found");
-  return stageView(row);
+  return viewWithSuggestion(getDb(), actor, row);
+}
+
+/** One waiting row as a list of them shows it, less what only a list can compare. */
+async function viewWithSuggestion(
+  executor: Executor,
+  actor: Actor,
+  row: Parameters<typeof stageView>[0],
+) {
+  if (row.status !== "staged") return stageView(row);
+  return stageView(row, await suggestCategories(executor, actor, [row]));
 }
 
 /**
@@ -1005,7 +1021,7 @@ export async function updateStage(
       duplicateOfId: validation.duplicateOfId,
       duplicateKey: validation.duplicateKey,
     };
-    if (patchChangesNothing(before, next)) return stageView(before);
+    if (patchChangesNothing(before, next)) return viewWithSuggestion(tx, actor, before);
     const [updated] = await tx
       .update(stagedTransactions)
       .set({
@@ -1023,13 +1039,12 @@ export async function updateStage(
       )
       .returning();
     if (!updated) throw staleVersion();
-    const view = stageView(updated);
     await writeAudit(tx, actor, {
       entityType: "staged_transaction",
       entityId: id,
       operation: "update",
       before: stageView(before),
-      after: view,
+      after: stageView(updated),
     });
     // Only for a caller who could delete the category outright. A queue token
     // proposes and never decides, and removing one of the ledger's own records
@@ -1041,7 +1056,7 @@ export async function updateStage(
         draftCategoriesReleasedBy(before.draft, canonicalDraft),
       );
     }
-    return view;
+    return viewWithSuggestion(tx, actor, updated);
   });
 }
 
@@ -1321,6 +1336,8 @@ async function settleJoinedHalves(
   );
 }
 
+type StageCommit = z.infer<typeof commitStageSchema>;
+
 type StageToCommit = {
   row: StagedTransactionRow;
   draft: TransactionDraft;
@@ -1338,7 +1355,10 @@ async function readyToCommit(
   tx: DbTransaction,
   actor: Actor,
   ids: readonly string[],
-  expectedVersions: Record<string, number>,
+  {
+    expectedVersions,
+    suggestedCategories,
+  }: Pick<StageCommit, "expectedVersions" | "suggestedCategories">,
   onChecked: () => void = () => {},
 ): Promise<{ ready: StageToCommit[]; references: LedgerReferences }> {
   const rows = await stagedRowsNamed(tx, actor, ids);
@@ -1353,7 +1373,11 @@ async function readyToCommit(
     if (expectedVersions[row.id] !== row.version) {
       throw staleVersion({ id: row.id, currentVersion: row.version });
     }
-    const canonicalStagedDraft = await storedStagedDraft(tx, actor, row.draft);
+    const canonicalStagedDraft = await storedStagedDraft(
+      tx,
+      actor,
+      filedAsSuggested(row, suggestedCategories?.[row.id], references),
+    );
     // Validity only. Whether this row duplicates a committed one is asked by
     // `assertNoneRepeats`, once the duplicate lock is held and the answer can
     // be acted on.
@@ -1563,7 +1587,15 @@ export async function commitStages(
   // request that contradicts itself, and it should not cost a connection or an
   // advisory lock to say so.
   requireExpectedVersionForEach(parsed);
-  const { allowDuplicates, expectedVersions } = parsed;
+  const { allowDuplicates, expectedVersions, suggestedCategories } = parsed;
+  const selected = new Set(parsed.stagedIds);
+  const unselected = Object.keys(suggestedCategories ?? {}).find((id) => !selected.has(id));
+  if (unselected) {
+    throw validationError("A category was sent for a row that is not among those to commit.", {
+      field: "suggestedCategories",
+      id: unselected,
+    });
+  }
   const rows = inIdOrder(parsed.stagedIds);
   const total = rows.length;
   const counting = (phase: ProgressEvent["phase"]) => {
@@ -1590,9 +1622,7 @@ export async function commitStages(
     const checked: StageToCommit[][] = [];
     for (const chunk of chunksOf(rows)) {
       const ids = chunk.map((row) => row.id);
-      const { ready } = await read((tx) =>
-        readyToCommit(tx, actor, ids, expectedVersions, onChecked),
-      );
+      const { ready } = await read((tx) => readyToCommit(tx, actor, ids, parsed, onChecked));
       checked.push(ready);
     }
     const claimed: ClaimedKeys = new Map();
@@ -1607,12 +1637,26 @@ export async function commitStages(
   };
 
   if (parsed.dryRun) {
-    const checked = await rehearse(total, checkAll);
-    return {
-      valid: true,
-      count: checked.length,
-      items: checked.map(({ row, draft }) => ({ stagedId: row.id, draft })),
-    };
+    return rehearse(total, async (read) => {
+      const checked = await checkAll(read);
+      // As they are now, not as they were when somebody listed them: a row
+      // committed since is one more entry its payee was filed under.
+      const suggested = await read((tx) =>
+        suggestCategories(
+          tx,
+          actor,
+          checked.flatMap(({ row }) => (suggestedCategories?.[row.id] ? [] : [row])),
+        ),
+      );
+      return {
+        valid: true,
+        count: checked.length,
+        items: checked.map(({ row, draft }) => {
+          const suggestedCategory = suggested.get(row.id);
+          return { stagedId: row.id, draft, ...(suggestedCategory && { suggestedCategory }) };
+        }),
+      };
+    });
   }
 
   const { answer } = await inBatches(
@@ -1624,6 +1668,9 @@ export async function commitStages(
         stagedIds: parsed.stagedIds,
         expectedVersions,
         allowDuplicates,
+        // Only where there are any, so that a commit an earlier release left
+        // part-way is still the same request when it is sent again.
+        ...(suggestedCategories ? { suggestedCategories } : {}),
         dryRun: false,
       },
       rows: total,
@@ -1644,7 +1691,7 @@ export async function commitStages(
         rows,
         async (tx, batch) => {
           const ids = batch.map((row) => row.id);
-          const checked = await readyToCommit(tx, actor, ids, expectedVersions, onChecked);
+          const checked = await readyToCommit(tx, actor, ids, parsed, onChecked);
           await assertNoneRepeats(tx, actor, checked.ready, allowDuplicates, new Map(), onCompared);
           return commitBatch(tx, actor, checked, allowDuplicates, onPosted);
         },

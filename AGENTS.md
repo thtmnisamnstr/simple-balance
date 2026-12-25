@@ -207,6 +207,18 @@
 - Per-account FX stores distinct source/destination native amounts and an implied
   audit rate only. Do not add global rates or revaluation.
 - Staged transactions never affect balances or reports.
+- A suggested category is not a decision. `suggestCategories`
+  (`src/server/services/category-suggestions.ts`) works one out whenever a
+  waiting row with no category is read, from the last three entries with that
+  payee that somebody filed, and keeps it on no record: not in the draft, not on
+  the row, not in the audit entry. A create sent again under its key repeats the
+  one it answered with, and that is the only copy. So one function answers for a row from a file, a
+  schedule, an agent and a form, and it follows the books. A commit files a row
+  under one only where the request names it, and a commit that names none leaves
+  the row uncategorized, which is what the clients from before it send. It is
+  never a split, an archived category, or one that would make a refund, and what
+  a commit sends is held to that too, because nothing says where the id came
+  from.
 - Updates/deletes require an expected version. Commits, and creates that write
   postings, require idempotency; a record somebody names is protected by its own
   name being unique, so a second submit fails rather than duplicating. Bulk
@@ -522,9 +534,9 @@
   and `0026_ledger_file_origins.sql` and
   `0027_oauth_client_first_authorized.sql` in 0.2.2.
   `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
-  `0030_change_proposals.sql`, `0031_http_actor_source.sql` and
-  `0032_transfer_joins.sql` are written and unreleased; the next schema change
-  after them starts at `0033`.
+  `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
+  `0032_transfer_joins.sql` and `0033_suggested_categories.sql` are written and
+  unreleased; the next schema change after them starts at `0034`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -558,7 +570,8 @@
   nullable columns, two partial indexes on columns that are empty when it runs,
   and one empty table, of transfers somebody turned down, distributed as
   `0030`'s is. It replaces a check, and names the check's columns bare: Citus
-  adds a check to every shard, and a table name in one is no shard's.
+  adds a check to every shard, and a table name in one is no shard's. `0033` adds
+  one column with a constant default to `user_preferences`, on `0024`'s terms.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on

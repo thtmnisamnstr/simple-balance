@@ -87,7 +87,12 @@ const failure = (message: string, details: unknown, status: number) =>
   });
 
 /** Answers the reads, and gives each write to `write` with what it was sent. */
-function serve(write: (path: string, body: Record<string, unknown>) => Response) {
+function serve(
+  write: (path: string, body: Record<string, unknown>) => Response,
+  /** What the page asks before a commit, about rows with no category. */
+  checked: (body: Record<string, unknown>) => Response = () =>
+    Response.json({ valid: true, count: 1, items: [] }),
+) {
   const reads: string[] = [];
   const page = (items: unknown[]) => ({
     items,
@@ -109,7 +114,9 @@ function serve(write: (path: string, body: Record<string, unknown>) => Response)
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin);
       if (init?.method === "POST") {
-        return write(url.pathname, JSON.parse(String(init.body)) as Record<string, unknown>);
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (url.pathname.endsWith("/commit") && body.dryRun) return checked(body);
+        return write(url.pathname, body);
       }
       reads.push(url.pathname);
       return new Response(JSON.stringify(answers[url.pathname] ?? []), {
@@ -225,16 +232,30 @@ describe("Staged", () => {
 
   it("says how much of a commit is in, never that nothing was committed", async () => {
     const sent: Record<string, unknown>[] = [];
-    serve((_path, body) => {
-      sent.push(body);
-      return failure(STOPPED, stopped, 500);
-    });
+    const suggestedCategory = { id: staged.id, name: "Groceries", entryCount: 3 };
+    serve(
+      (_path, body) => {
+        sent.push(body);
+        return failure(STOPPED, stopped, 500);
+      },
+      // Once some are in, asking about them again is refused.
+      () =>
+        sent.length
+          ? failure("That row is not waiting.", {}, 404)
+          : Response.json({
+              valid: true,
+              count: 1,
+              items: [{ stagedId: staged.id, suggestedCategory }],
+            }),
+    );
     open("staged");
     await commit();
+    fireEvent.click(await screen.findByRole("button", { name: "Use it and commit" }));
     expect(await screen.findByText(STOPPED)).toBeInTheDocument();
     expect(screen.queryByText(/Nothing was committed/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
     await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0]).toMatchObject({ suggestedCategories: { [staged.id]: staged.id } });
     expect(sent[1]).toEqual(sent[0]);
   });
 

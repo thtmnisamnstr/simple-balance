@@ -118,9 +118,19 @@
       "screenshot": "staged"
     },
     {
-      "id": "multi-currency",
+      "id": "suggested-categories",
       "tier": "B",
       "rank": 8,
+      "name": "Filed the way you filed it last time",
+      "plain": "When something arrives from a shop you have paid before, it says what you filed that shop under last time. One press files it, or one answer files the whole statement. Nothing is filed until you say so.",
+      "why": "Sorting the same shops by hand every month is the chore that makes people stop. It follows what you actually did, so there are no rules to write or look after.",
+      "screen": "/staged",
+      "screenshot": "staged"
+    },
+    {
+      "id": "multi-currency",
+      "tier": "B",
+      "rank": 9,
       "name": "More than one currency",
       "plain": "Hold accounts in different currencies. Totals are kept separate rather than converted at a rate that would be out of date tomorrow.",
       "why": "Anybody who has moved to another country, works abroad, or travels has this problem and most tools guess at it.",
@@ -130,7 +140,7 @@
     {
       "id": "categories",
       "tier": "B",
-      "rank": 9,
+      "rank": 10,
       "name": "Spending by category",
       "plain": "Group your spending the way you think about it, and see where the money actually went.",
       "why": "It is the first question people ask of their own records.",
@@ -158,9 +168,19 @@
       "screenshot": "import"
     },
     {
-      "id": "bulk-edits",
+      "id": "switch-programs",
       "tier": "C",
       "rank": 3,
+      "name": "Come from another finance program",
+      "plain": "Bring what you have kept in Firefly III, Actual, Sure, YNAB or Monarch. It recognizes the file, opens the accounts it names, and starts each one at the right balance where the file gives one.",
+      "why": "Years of history are why people stay with a program they have stopped liking.",
+      "screen": "/import",
+      "screenshot": "import"
+    },
+    {
+      "id": "bulk-edits",
+      "tier": "C",
+      "rank": 4,
       "name": "Fix thousands of rows at once",
       "plain": "Change or delete up to ten thousand transactions at once, after seeing exactly what it will touch.",
       "why": "One mis-mapped import can put a year of entries in the wrong category.",
@@ -170,7 +190,7 @@
     {
       "id": "templates",
       "tier": "C",
-      "rank": 4,
+      "rank": 5,
       "name": "Templates for repeat entries",
       "plain": "Save the transactions you type over and over and reuse them in a click.",
       "why": "Cash spending is the part nobody imports, and typing it is the part nobody keeps up.",
@@ -180,7 +200,7 @@
     {
       "id": "agents",
       "tier": "C",
-      "rank": 5,
+      "rank": 6,
       "name": "Let an AI assistant do the filing",
       "plain": "Connect an assistant and let it import statements and clean up categories. When you connect it you see exactly what it is asking to do and can refuse; an assistant limited to suggesting queues new entries, and its changes to old ones, for you to approve, showing each before and after. Settings shows what each connected assistant can do and lets you cut it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
       "why": "It is genuinely useful and genuinely alarming, so the limits matter more than the capability. It is not a reason to choose this over anything else: most of the market has a connector now. What we found nowhere else is the level between looking and doing, where an assistant can suggest a change to what is already in your books and never make one.",
@@ -190,7 +210,7 @@
     {
       "id": "payees",
       "tier": "C",
-      "rank": 6,
+      "rank": 7,
       "name": "Everyone you have paid",
       "plain": "A list of everyone you have paid, and everything you have paid them.",
       "why": "It is how you notice the subscription you forgot about.",

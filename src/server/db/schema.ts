@@ -414,6 +414,10 @@ export const userPreferences = pgTable(
     // is metadata-only on PostgreSQL 11 and later, so there is no backfill to
     // write and no table rewrite to wait for.
     theme: userThemeEnum("theme").default("system").notNull(),
+    // Whether a waiting row with no category is offered the one its payee was
+    // last filed under. On for everybody, those who were here before it too: it
+    // writes nothing until somebody says to use one.
+    suggestCategories: boolean("suggest_categories").default(true).notNull(),
     ...timestamps,
   },
   (table) => [

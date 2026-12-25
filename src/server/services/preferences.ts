@@ -16,6 +16,7 @@ const unchosenPreferences = {
   timezone: "UTC",
   defaultCurrency: "USD",
   theme: "system",
+  suggestCategories: true,
 } as const;
 
 /**
@@ -109,6 +110,7 @@ export async function setPreferences(actor: Actor, input: unknown, transaction?:
       timezone: patch.timezone ?? unchosenPreferences.timezone,
       defaultCurrency: patch.defaultCurrency ?? unchosenPreferences.defaultCurrency,
       theme: patch.theme ?? unchosenPreferences.theme,
+      suggestCategories: patch.suggestCategories ?? unchosenPreferences.suggestCategories,
     });
 
     if (ifUnchosen) {

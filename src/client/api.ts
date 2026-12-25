@@ -562,6 +562,7 @@ import type {
   BudgetGroupLimitSource,
   BudgetLimitSource,
   StripeInterval,
+  SuggestedCategory,
 } from "../shared/domain.js";
 export type { Theme } from "../shared/domain.js";
 
@@ -581,6 +582,8 @@ export type Preferences = {
    * stores the answer.
    */
   theme: Theme;
+  /** Whether waiting rows with no category are offered one. */
+  suggestCategories: boolean;
   /** False until somebody has actually picked these, rather than been given them. */
   chosen: boolean;
 };
@@ -801,6 +804,11 @@ export type StagedTransaction = {
    * being the two most likely to differ between two records of one purchase.
    */
   likelyDuplicateOfId?: string | null;
+  /**
+   * For a row with no category, the one its payee's latest entries agree on.
+   * Not in the draft, and nothing files the row under it until somebody says.
+   */
+  suggestedCategory?: SuggestedCategory | null;
   importBatchId?: string | null;
   recurrenceId?: string | null;
   occurrenceDate?: string | null;

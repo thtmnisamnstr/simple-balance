@@ -282,11 +282,16 @@ export const transactionResultSchema = z
     externalId: nullableStringSchema.describe(
       "The reference this entry carried in the file it was imported from, if any, and what a re-import matches on so a statement line is not filed twice. Its presence means the payee, description and notes are text from that file rather than something this person typed.",
     ),
-    destinationExternalId: nullableStringSchema.describe(
-      "On a transfer, the reference the receiving account's bank gave it, where its own file brought one. externalId is then the sending bank's.",
-    ),
+    // This and the join may be missing: a write sent again is answered with what
+    // was stored the first time, by a release from before there were any.
+    destinationExternalId: nullableStringSchema
+      .optional()
+      .describe(
+        "On a transfer, the reference the receiving account's bank gave it, where its own file brought one. externalId is then the sending bank's.",
+      ),
     joinId: uuidSchema
       .nullable()
+      .optional()
       .describe(
         "Set where this was made of two records of one transfer: `get_transfer_join` reads both as they were, and `undo_transfer_join` gives them back.",
       ),
@@ -344,6 +349,12 @@ const validationIssueSchema = z.object({
   message: z.string(),
 });
 
+const suggestedCategorySchema = z.object({
+  id: uuidSchema,
+  name: z.string(),
+  entryCount: z.number().int().positive(),
+});
+
 export const stagedTransactionResultSchema = z
   .object({
     ...versionedEntitySchema,
@@ -380,14 +391,25 @@ export const stagedTransactionResultSchema = z
       .describe(
         "A committed transaction that resembles this row closely enough to check before committing, or null.",
       ),
+    // This, the suggestion and the join may be missing: a create sent again is
+    // answered with what was stored the first time, by a release from before
+    // there were any.
     possibleTransfer: z
       .boolean()
       .nullable()
+      .optional()
       .describe(
         "Whether another record here looks like the other half of a transfer this row is one half of. `get_transfer_matches` lists them. Null is not worked out, as for repeatsStagedRow.",
       ),
+    suggestedCategory: suggestedCategorySchema
+      .nullable()
+      .optional()
+      .describe(
+        "For a row with no category, the one the payee's latest entries (entryCount of them, three at most) are all filed under. A suggestion and not a decision: it is not in the draft, and the row commits with no category unless the person says to use it. Null where there is none, and in a reply that does not work it out: `list_staged_transactions` and `get_staged_transaction` always do.",
+      ),
     joinId: uuidSchema
       .nullable()
+      .optional()
       .describe(
         "Set where two records were made one transfer: `get_transfer_join` reads both as they were, and `undo_transfer_join` gives them back.",
       ),
@@ -779,8 +801,10 @@ const csvFileAccountSchema = z.object({
 } satisfies Record<keyof CsvFileAccount, z.ZodType>);
 
 const csvReferenceResolutionSchema = z.object({
+  // Optional as `skippedCount` is, for the import sent again after an upgrade.
   accounts: z
     .array(csvFileAccountSchema)
+    .optional()
     .describe("Every account the file names. Empty when accountColumn was not sent."),
   categories: z.array(
     z.object({
@@ -810,6 +834,7 @@ const csvPreviewSchema = z.object({
     .number()
     .int()
     .nonnegative()
+    .optional()
     .describe(
       "Rows left out, and not in rowCount, because an earlier import brought the same one: a transfer that is in the export of both of its accounts, or a line two statements share.",
     ),
@@ -876,6 +901,7 @@ export const preferencesResultSchema = z
     timezone: z.string(),
     defaultCurrency: z.string(),
     theme: z.string(),
+    suggestCategories: z.boolean().optional(),
     chosen: z
       .boolean()
       .describe(
@@ -1276,6 +1302,7 @@ export const committedStagesResultSchema = z.union([
       z.object({
         stagedId: uuidSchema,
         draft: z.unknown(),
+        suggestedCategory: suggestedCategorySchema.optional(),
       }),
     ),
   }),

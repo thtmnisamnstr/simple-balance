@@ -1461,6 +1461,12 @@ export const commitStageSchema = z.object({
     .describe(
       "Write rows that look like entries already in the ledger. Leave it false and read the refusal first: the duplicate check is what keeps the same statement from landing twice.",
     ),
+  suggestedCategories: z
+    .record(z.string(), uuid())
+    .optional()
+    .describe(
+      "Categories to file rows under as they are committed, by staged id: the `suggestedCategory.id` each was listed with. Send them only once the person has said to use the suggestions. A row that has one and is not named here is committed with no category.",
+    ),
   dryRun: z
     .boolean()
     .default(false)
@@ -1468,6 +1474,14 @@ export const commitStageSchema = z.object({
       "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
     ),
 });
+
+/** The category a waiting row's payee was last filed under, where nobody has given it one. */
+export type SuggestedCategory = {
+  id: string;
+  name: string;
+  /** How many of the payee's latest entries are filed there: all of those looked at. */
+  entryCount: number;
+};
 
 /**
  * Open, like every other shared schema, and strict only at the tool boundary.
@@ -4924,6 +4938,14 @@ export const preferencesSchema = z.object({
     .enum(themes)
     .describe(
       "system, light or dark. `system` follows the person's own machine and is the only one that keeps following it when they change it. Set it only when asked to: it is what their screen looks like and you cannot see it.",
+    ),
+  // Optional, unlike the rest, because a Simple Balance file is read with this
+  // schema and one written before 0.2.3 says nothing of it.
+  suggestCategories: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether a waiting row with no category is offered the one its payee was last filed under. On until turned off.",
     ),
 });
 

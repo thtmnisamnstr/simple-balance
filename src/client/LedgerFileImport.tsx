@@ -2156,8 +2156,18 @@ function PreferencesChoice({
   // Three values rather than a sentence, joined the way a composed label
   // joins values elsewhere (the staged queue's batch filter): "Europe/Berlin,
   // EUR, Follow my system" read as a sentence with a command at its end.
-  const describe = (one: { timezone: string; defaultCurrency: string; theme: string }) =>
-    `${one.timezone} · ${one.defaultCurrency} · ${themeLabel(one.theme)}`;
+  const suggests = (one: { suggestCategories?: boolean | undefined }) =>
+    one.suggestCategories ?? ours.suggestCategories ?? true;
+  // Said only where it is what differs, or both answers would read the same.
+  const describe = (one: Omit<typeof ours, "chosen">) =>
+    [
+      one.timezone,
+      one.defaultCurrency,
+      themeLabel(one.theme),
+      ...(suggests(theirs) === suggests(ours)
+        ? []
+        : [suggests(one) ? "Suggested categories on" : "Suggested categories off"]),
+    ].join(" · ");
   if (!plan.preferences.chosenHere) {
     return (
       <Note>

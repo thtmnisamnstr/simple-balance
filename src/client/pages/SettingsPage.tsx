@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useThemeSetting } from "../theme.js";
-import { Bot, KeyRound, Link, Plug, Settings2, SunMoon, TriangleAlert } from "lucide-react";
+import { Bot, KeyRound, Link, Plug, Settings2, SunMoon, Tag, TriangleAlert } from "lucide-react";
 import { useRef, useState, useId } from "react";
 import { useSearchParams } from "../router.js";
 import { formatTimestamp } from "../money.js";
@@ -235,6 +235,8 @@ export default function SettingsPage({ session }: { session: Session }) {
             </form>
           </section>
 
+          <SuggestionPreference session={session} />
+
           <ConnectedApps />
         </div>
 
@@ -412,6 +414,55 @@ export default function SettingsPage({ session }: { session: Session }) {
 
       <DeleteAccount session={session} />
     </>
+  );
+}
+
+/**
+ * Whether waiting rows are offered a category.
+ *
+ * Saved as it is ticked, like the theme: one box is the whole of it, and a Save
+ * button beside it is a second press to say the same thing.
+ */
+function SuggestionPreference({ session }: { session: Session }) {
+  const queryClient = useQueryClient();
+  const saving = useMutation({
+    mutationFn: (suggestCategories: boolean) =>
+      api("/api/v1/preferences", { ...json({ suggestCategories }), method: "PUT" }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["session"] }),
+        queryClient.invalidateQueries({ queryKey: ["staged"] }),
+      ]),
+  });
+  return (
+    <section className="panel panel-stack">
+      <header className="section-title">
+        <span>
+          <Tag size={19} />
+        </span>
+        <div>
+          <h2>Suggested categories</h2>
+          <p>For rows waiting in Staged without one.</p>
+        </div>
+      </header>
+      <label className="check-label">
+        <input
+          type="checkbox"
+          checked={saving.isPending ? saving.variables : session.preferences.suggestCategories}
+          aria-disabled={saving.isPending || undefined}
+          onClick={(event) => {
+            if (saving.isPending) event.preventDefault();
+          }}
+          onChange={(event) => saving.mutate(event.target.checked)}
+        />
+        Suggest what the payee was last filed under
+      </label>
+      <Note>
+        A suggestion is offered when the last transactions you categorized for that payee, up to
+        three, all have the same category. Nothing is filed under it until you say so.
+      </Note>
+      {saving.error ? <Alert>{saving.error.message}</Alert> : null}
+    </section>
   );
 }
 

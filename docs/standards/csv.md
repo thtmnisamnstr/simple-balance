@@ -946,7 +946,7 @@ the same strictness:
    (`stagedDuplicateKey`, `src/server/services/transactions.ts:3271-3346`).
 2. **The advisory badge.** The queue also looks for a committed transaction that
    moved the same amount the same way through the same account within
-   `LIKELY_DUPLICATE_DAYS`, which is three (`src/shared/domain.ts:1526`,
+   `LIKELY_DUPLICATE_DAYS`, which is three (`src/shared/domain.ts:1540`,
    `src/server/services/staged-sql.ts:99-188`). The payee is ignored outright and
    the date gets three days of latitude, on purpose: the bank posts when it
    settles rather than when the card was swiped, and it names the merchant its
@@ -1089,8 +1089,8 @@ Lines above the headings are counted, so the number is still the file's.
 Blank lines are skipped before anything is counted, so an interior blank leaves
 the number one low; a trailing blank, which is the common case, comes after
 everything it could shift. Nothing else numbers a row at all: the queue shows no
-position (`src/client/pages/StagingPage.tsx:1232-1287`) and a staged row stores
-no source row number (`src/server/db/schema.ts:1007-1174`), so a queue entry is
+position (`src/client/pages/StagingPage.tsx:1446-1501`) and a staged row stores
+no source row number (`src/server/db/schema.ts:1011-1178`), so a queue entry is
 traceable to a line only through its `raw_data`.
 
 *Checked by:* `tests/domain.test.ts` ("reports the file's own line for a row with
@@ -1192,7 +1192,7 @@ the same number.
   somebody maps its columns (`src/server/services/import-export.ts:125-136`).
 - **The request envelope.** A CSV route and `/mcp` are sized at six times
   `CSV_MAX_BYTES` plus 64 KiB, the six being the worst case for JSON string
-  escaping (`src/server/http-security.ts:388-389`, `:1123`).
+  escaping (`src/server/http-security.ts:388-389`, `:1124`).
 - **Rows.** Counted after blank lines are skipped, so a trailing newline is not
   a row.
 - **Everybody else's time and memory.** A file over 256 KB is parsed in a worker

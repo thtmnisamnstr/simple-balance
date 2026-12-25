@@ -5,7 +5,7 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** Five migrations, which run themselves, no new
+**Nothing to do by hand so far.** Six migrations, which run themselves, no new
 setting, and a deployment that changes nothing starts and serves what it did.
 Every agent connected before the upgrade stays connected after it. This note is
 written as work lands rather than when the release is cut.
@@ -55,6 +55,15 @@ can read or write either until it is done: about what `0026` cost on the way to
 commits a transfer that somebody has joined and not yet committed, that is one
 transfer in the books, as it should be.
 
+**The sixth, `0033_suggested_categories.sql`, rewrites no row.** It adds one
+column to each person's settings: whether waiting rows are offered a category.
+It is on for everybody and can be turned off in Settings. A script that commits
+staged rows gets what it always did, because a suggestion is used only where the
+request names it. A 0.2.2 server running beside this release has never heard of
+one, so a commit it answers during the upgrade leaves the rows uncategorized
+even where you said to use them. They are in the books and can be categorized
+there.
+
 **A token you gave an agent now works on `/api/v1` as well as `/mcp`**, on the
 scopes you allowed it and for nothing more. Deleting an account, passwords and
 billing take none. If a proxy in front of your deployment let `/mcp` through for
@@ -81,7 +90,9 @@ tokens, eight at `ledger:stage` and all nine at `ledger:write`, about 15,000. Si
 are for the two halves of a transfer: two at `ledger:read`, three at
 `ledger:stage` and all six at `ledger:write`, about 3,900, 5,400 and 8,700.
 `preview_csv` and `stage_csv` say more about a file, about 1,000 tokens at
-`ledger:read` and 1,900 above it.
+`ledger:read` and 1,900 above it. A waiting row carries the category suggested
+for it, about 700 tokens at `ledger:read`, 1,000 at `ledger:stage` and 1,300 at
+`ledger:write`.
 
 **An agent allowed only to propose can now ask to change what is already in the
 books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody

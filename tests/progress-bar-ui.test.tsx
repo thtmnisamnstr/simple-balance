@@ -72,6 +72,10 @@ function stubQueue(count: number, commit: (init?: RequestInit) => Response | Pro
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin);
       if (url.pathname === "/api/v1/staged-transactions/commit") {
+        // Whether any row has a category to suggest, which is asked first.
+        if ((JSON.parse(String(init?.body)) as { dryRun: boolean }).dryRun) {
+          return Response.json({ valid: true, count, items: [] });
+        }
         commits.push({ accept: new Headers(init?.headers).get("Accept") });
         return commit(init);
       }

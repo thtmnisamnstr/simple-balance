@@ -391,7 +391,7 @@ export const ledgerFileAddInputSchema = z
       .enum(ledgerPreferencesChoices)
       .optional()
       .describe(
-        "file or keep. Needed only when this copy has chosen its own regional settings and the file's differ. file replaces the timezone, default currency and theme chosen here, and the timezone decides what today means, so confirm it with the person; keep leaves them alone. Where nothing was chosen here the file's are used, and otherwise this is passed over.",
+        "file or keep. Needed only when this copy has chosen its own settings and the file's differ. file replaces the timezone, default currency, theme and category suggestions chosen here, and the timezone decides what today means, so confirm it with the person; keep leaves them alone. Where nothing was chosen here the file's are used, and otherwise this is passed over.",
       ),
   })
   .strict();
@@ -437,6 +437,12 @@ export const ledgerFileHereSchema = z
         timezone: z.string(),
         defaultCurrency: z.string(),
         theme: z.enum(themes),
+        suggestCategories: z
+          .boolean()
+          .optional()
+          .describe(
+            "False where suggested categories are turned off, and absent where they are on.",
+          ),
       })
       .strict(),
   })
@@ -2730,7 +2736,10 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     ours !== null &&
     (ours.timezone !== theirs.timezone ||
       ours.defaultCurrency !== theirs.defaultCurrency ||
-      ours.theme !== theirs.theme);
+      ours.theme !== theirs.theme ||
+      // A file that says nothing may be from before there was anything to say.
+      (ours.suggestCategories ?? theirs.suggestCategories ?? true) !==
+        (theirs.suggestCategories ?? true));
   let preferences: LedgerFilePlan["preferences"]["action"] = "none";
   if (ours !== null && !theirs.chosen) preferences = "apply";
   else if (differs && input.preferences === "file") preferences = "apply";
