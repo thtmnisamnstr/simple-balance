@@ -67,6 +67,8 @@ describe("the sidebar", () => {
       // The run through the flagged rows, started from Staged transactions.
       // It is a job you do to the queue, not a place alongside it.
       "/staged/duplicates",
+      // The same, over the rows that may be half of a transfer.
+      "/staged/transfers",
       // Reached from a card on Settings, and by a plain anchor rather than a
       // client-side push, because it is served under a wider content security
       // policy so Stripe's payment form can load. A sidebar entry would be a

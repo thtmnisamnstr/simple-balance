@@ -597,6 +597,33 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       idempotencyKey: "sweep-proposal",
     })) as { id: string };
 
+    const { id: savingsId } = (await call("create_account", {
+      name: "Sweep savings",
+      type: "savings",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "0",
+      idempotencyKey: "sweep-savings",
+    })) as { id: string };
+    const halves = [];
+    for (const draft of [
+      { type: "withdrawal", fromAccountId: accountId },
+      { type: "deposit", toAccountId: savingsId },
+    ]) {
+      halves.push(
+        (await call("create_staged_transaction", {
+          draft: { ...draft, date: "2026-02-05", payee: "Sweep across", amount: "8.00" },
+          idempotencyKey: `sweep-${draft.type}`,
+        })) as { id: string; version: number },
+      );
+    }
+    const join = (await call("join_transfer", {
+      stagedId: halves[0]!.id,
+      expectedVersion: halves[0]!.version,
+      other: { kind: "staged", id: halves[1]!.id, expectedVersion: halves[1]!.version },
+      idempotencyKey: "sweep-join",
+    })) as { id: string };
+
     // The preview reads a file, so it is handed the one the export just wrote.
     const exported = (await call("export_ledger_file", { kinds: ["accounts", "entries"] })) as {
       ledgerFile: string;
@@ -615,6 +642,8 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       get_transaction: { id: transaction.id },
       get_staged_transaction: { id: staged.id },
       get_staged_duplicate: { id: staged.id },
+      get_transfer_matches: { id: staged.id },
+      get_transfer_join: { id: join.id },
       get_recurrence: { id: recurrence.id },
       get_transaction_template: { id: template.id },
       get_budget_plan: { id: budget.id },

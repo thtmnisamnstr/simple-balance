@@ -159,6 +159,18 @@ describe("every delete a row confirms", () => {
       "Deleting the account signs the person out and leaves the app; the sentence it would need has nowhere to render.",
   };
 
+  /**
+   * Deletes confirmed in a dialog more than one page opens. The dialog closes
+   * as it succeeds, so the page says it, and each page that opens one is held
+   * to that below: it hands the dialog a setter one of its own alerts renders.
+   */
+  const SAID_BY_THE_PAGE: Record<string, { component: string; callback: string }> = {
+    "src/client/TransferJoin.tsx#/api/v1/transfer-joins/": {
+      component: "UndoJoin",
+      callback: "onUndone",
+    },
+  };
+
   const deletes = sourceFiles("src/client").flatMap((file) =>
     [...file.code.matchAll(/useMutation\b[^(]*\(/g)].flatMap((hit) => {
       const body = balanced(file.code, hit.index + hit[0].length - 1);
@@ -187,7 +199,7 @@ describe("every delete a row confirms", () => {
 
   it("says, where focus lands, that the row has gone", () => {
     const silent = deletes
-      .filter((one) => !(one.key in NO_PAGE_LEFT))
+      .filter((one) => !(one.key in NO_PAGE_LEFT) && !(one.key in SAID_BY_THE_PAGE))
       .filter((one) => {
         const words = focusedWords(one.file.code);
         return !one.setters.some((state) => words.has(state));
@@ -196,6 +208,24 @@ describe("every delete a row confirms", () => {
     expect(silent, "set a notice an Alert with takeFocus renders").toEqual([]);
     const keys = new Set(deletes.map((one) => one.key));
     expect(Object.keys(NO_PAGE_LEFT).filter((key) => !keys.has(key))).toEqual([]);
+    expect(Object.keys(SAID_BY_THE_PAGE).filter((key) => !keys.has(key))).toEqual([]);
+  });
+
+  it("says so on every page that opens a shared dialog for one", () => {
+    for (const [key, { component, callback }] of Object.entries(SAID_BY_THE_PAGE)) {
+      const opened = sourceFiles("src/client").flatMap((file) =>
+        [...file.code.matchAll(new RegExp(`<${component}\\b`, "g"))].map((hit) => {
+          const at = file.code.indexOf(`${callback}=`, hit.index);
+          const setter = /\bset([A-Z]\w*)\(/.exec(
+            at < 0 ? "" : balanced(file.code, at + callback.length + 1),
+          )?.[1];
+          const state = setter && setter.charAt(0).toLowerCase() + setter.slice(1);
+          return { file: file.path, said: Boolean(state && focusedWords(file.code).has(state)) };
+        }),
+      );
+      expect(opened.length, `nothing opens ${component} for ${key}`).toBeGreaterThan(1);
+      expect(opened.filter((one) => !one.said).map((one) => one.file)).toEqual([]);
+    }
   });
 });
 

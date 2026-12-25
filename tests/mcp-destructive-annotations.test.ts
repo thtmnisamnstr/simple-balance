@@ -106,8 +106,9 @@ describe("tools that overwrite say so", () => {
       "propose_category_merge",
       "propose_payee_merge",
       "propose_transaction_update",
+      "propose_transfer_join",
     ]);
-    expect(proposing.map((tool) => hint(tool.name))).toEqual([false, false, false, false, false]);
+    expect(proposing.filter((tool) => hint(tool.name) !== false)).toEqual([]);
     expect([hint("commit_proposal"), hint("discard_proposal")]).toEqual([true, true]);
   });
 

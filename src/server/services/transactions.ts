@@ -55,6 +55,7 @@ import {
   categories,
   ledgerAccounts,
   postings,
+  stagedTransactions,
   transactionLegs,
   transactionTemplates,
   transactions,
@@ -62,7 +63,7 @@ import {
   type TransactionLegRow,
   type TransactionRow,
 } from "../db/schema.js";
-import { duplicate, notFound, staleVersion, validationError } from "./errors.js";
+import { conflict, duplicate, notFound, staleVersion, validationError } from "./errors.js";
 import { collectionFingerprint, decodeCursor, encodeCursor } from "./cursor.js";
 import {
   auditedRow,
@@ -161,6 +162,7 @@ function transactionView(
   destinationAccount?: { id: string; name: string; currency: string } | null,
   category?: CategoryLabel | null,
   legs: TransactionLegView[] = [],
+  joinId: string | null = null,
 ) {
   // An origin is how a ledger recognizes an entry it was handed in a Simple
   // Balance file. No form or tool can act on it, so it is not part of what an
@@ -176,6 +178,7 @@ function transactionView(
     destinationAccount: destinationAccount ?? null,
     category: category ?? null,
     legs,
+    joinId,
   };
 }
 
@@ -627,6 +630,7 @@ export function buildPreparedTransaction(
       sourceCurrency: source.currency,
       destinationCurrency: destination.currency,
       effectiveRate,
+      destinationExternalId: draft.destinationExternalId ?? null,
       legCount: 0,
     },
     legs: [],
@@ -681,6 +685,9 @@ function transactionShapeColumns(values: typeof transactions.$inferInsert) {
     sourceCurrency: values.sourceCurrency ?? null,
     destinationCurrency: values.destinationCurrency ?? null,
     effectiveRate: values.effectiveRate ?? null,
+    // Part of the shape where the other reference is not, because only a
+    // transfer is on a second statement.
+    destinationExternalId: values.destinationExternalId ?? null,
     // Editing a split down to one category has to clear this, or the check
     // constraint holds the row to a shape it no longer has.
     legCount: values.legCount ?? 0,
@@ -1312,6 +1319,24 @@ export async function createTransaction(
 }
 
 /**
+ * The join each of these entries came out of, which is what undoing it names.
+ */
+async function joinIdsOf(tx: DbTransaction, actor: Actor, ids: readonly string[]) {
+  const rows = await tx
+    .select({ id: stagedTransactions.id, entryId: stagedTransactions.committedTransactionId })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        inArray(stagedTransactions.committedTransactionId, [...ids]),
+      ),
+    )
+    .orderBy(stagedTransactions.updatedAt, stagedTransactions.id);
+  return new Map(rows.map((row) => [row.entryId, row.id]));
+}
+
+/**
  * Names for a whole page of rows in two queries rather than two per row.
  *
  * hydrateTransaction is right for the one row a write returns. Mapping it over
@@ -1367,6 +1392,11 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
 
   const accountMap = new Map(accountRows.map((account) => [account.id, account]));
   const categoryMap = new Map(categoryRows.map((category) => [category.id, category]));
+  const joins = await joinIdsOf(
+    tx,
+    actor,
+    rows.map((row) => row.id),
+  );
   return rows.map((row) =>
     transactionView(
       row,
@@ -1374,6 +1404,7 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
       row.destinationAccountId ? accountMap.get(row.destinationAccountId) : null,
       row.categoryId ? categoryMap.get(row.categoryId) : undefined,
       legViews(legs.get(row.id), categoryMap),
+      joins.get(row.id),
     ),
   );
 }
@@ -1416,6 +1447,7 @@ async function hydrateTransaction(tx: DbTransaction, actor: Actor, row: Transact
     row.destinationAccountId ? accountMap.get(row.destinationAccountId) : null,
     row.categoryId ? categoryMap.get(row.categoryId) : undefined,
     legViews(legs, categoryMap),
+    (await joinIdsOf(tx, actor, [row.id])).get(row.id),
   );
 }
 
@@ -2679,10 +2711,16 @@ export async function bulkDeleteTransactions(
   return removed;
 }
 
+/**
+ * `apart` is an undone join's alone: what the entry was before it was a
+ * transfer, which its postings and its own row no longer say. It has the side
+ * of the books it was on, and a template that may have been deleted since.
+ */
 export async function updateTransaction(
   actor: Actor,
   id: string,
   input: unknown,
+  { apart }: { apart?: { heldSide: CounterKind | undefined; templateId: string | null } } = {},
   transaction?: DbTransaction,
 ) {
   const { draft, expectedVersion, allowDuplicate } = transactionUpdateSchema.parse(input);
@@ -2695,6 +2733,10 @@ export async function updateTransaction(
       .limit(1);
     if (!before) throw notFound("Transaction not found");
     if (before.version !== expectedVersion) throw staleVersion({ currentVersion: before.version });
+    if (!apart && before.type === "transfer") {
+      const joined = { column: "committedTransactionId", ids: [id] } as const;
+      await assertKeepsJoinedHalf(tx, actor, joined, draft);
+    }
     const allowedArchivedAccountIds = new Set(
       [before.sourceAccountId, before.destinationAccountId].filter(
         (accountId): accountId is string => accountId !== null,
@@ -2723,15 +2765,17 @@ export async function updateTransaction(
     // the two the other way round: the ABBA inversion helpers.ts orders against,
     // which `bulkEditTransactions` already closed for the rows it reads.
     if (allowedArchivedCategoryIds.size) await lockCategoryNamespace(tx, actor);
-    const resolvedDraft = await resolveDraftCategory(tx, actor, draft);
     const stored = transactionToDraft(before, beforeLegs);
+    const resolvedDraft = await resolveDraftCategory(tx, actor, withKeptReference(stored, draft));
     const prepared = await prepareTransaction(tx, actor, resolvedDraft, {
       allowedArchivedAccountIds,
       allowedArchivedCategoryIds,
-      storedTemplateId: before.templateId,
-      heldSide: sameLabels(stored, resolvedDraft)
-        ? (await heldSides(tx, actor, [id])).get(id)
-        : undefined,
+      storedTemplateId: apart ? apart.templateId : before.templateId,
+      heldSide: apart
+        ? apart.heldSide
+        : sameLabels(stored, resolvedDraft)
+          ? (await heldSides(tx, actor, [id])).get(id)
+          : undefined,
     });
     if (changesNothing(before, beforeLegs ?? [], prepared)) {
       wrote = false;
@@ -2880,6 +2924,13 @@ export async function setTransactionDeleted(
         id,
         before.importOrigin,
       );
+      const joined = {
+        column: "committedTransactionId",
+        origins: new Map([[id, before.importOrigin]]),
+      } as const;
+      for (const half of (await joinedHalvesOf(tx, actor, joined)).get(id) ?? []) {
+        await assertDuplicateAllowed(tx, actor, half.draft, allowDuplicate, id, half.importOrigin);
+      }
     }
     const now = new Date();
     const [updated] = await tx
@@ -2995,7 +3046,8 @@ export async function findDuplicate(
     importOrigin === null
       ? sql`true`
       : or(isNull(transactions.importOrigin), eq(transactions.importOrigin, importOrigin))!;
-  if (draft.externalId) {
+  const references = referencesOf(draft);
+  if (references.length) {
     const [exact] = await tx
       .select({ id: transactions.id })
       .from(transactions)
@@ -3005,7 +3057,10 @@ export async function findDuplicate(
           isNull(transactions.deletedAt),
           exclusion,
           sameOrigin,
-          eq(transactions.externalId, draft.externalId),
+          or(
+            inArray(transactions.externalId, references),
+            inArray(transactions.destinationExternalId, references),
+          ),
         ),
       )
       .limit(1);
@@ -3058,14 +3113,145 @@ export async function findDuplicate(
       ),
     )
     .limit(1);
-  return match?.id ?? null;
+  if (match) return match.id;
+  // The half of a transfer that went when somebody joined two records into it.
+  // Its own date and payee are on no entry, so its statement is recognized by
+  // the row it was. Only while the entry is still a transfer: one somebody has
+  // since made a withdrawal again no longer holds that half.
+  const [half] = await tx
+    .select({ id: transactions.id })
+    .from(stagedTransactions)
+    .innerJoin(
+      transactions,
+      and(
+        eq(transactions.userId, stagedTransactions.userId),
+        eq(transactions.id, stagedTransactions.committedTransactionId),
+      ),
+    )
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        eq(stagedTransactions.duplicateKey, stagedDuplicateKey(draft)),
+        eq(transactions.type, "transfer"),
+        isNull(transactions.deletedAt),
+        exclusion,
+        sameOrigin,
+      ),
+    )
+    .limit(1);
+  return half?.id ?? null;
 }
+
+/** A transfer somebody joined, by the row it waits as or by the entry it is. */
+type JoinedTransfer = { column: "joinedIntoId" | "committedTransactionId"; ids: readonly string[] };
+
+const joinedRowsOf = (tx: DbTransaction, actor: Actor, { column, ids }: JoinedTransfer) =>
+  ids.length
+    ? tx
+        .select()
+        .from(stagedTransactions)
+        .where(
+          and(
+            eq(stagedTransactions.userId, actor.userId),
+            eq(stagedTransactions.status, "joined"),
+            inArray(stagedTransactions[column], [...ids]),
+          ),
+        )
+        .orderBy(stagedTransactions.id)
+    : Promise.resolve([]);
+
+/**
+ * The two records each joined transfer was made of, as their statements have
+ * them.
+ *
+ * The transfer carries one date and one payee, and its halves had their own, so
+ * comparing the transfer alone finds nothing where a statement has since
+ * brought one of them again, and the money goes in twice. `origins` is each
+ * transfer's own.
+ */
+export async function joinedHalvesOf(
+  tx: DbTransaction,
+  actor: Actor,
+  transfer: { column: JoinedTransfer["column"]; origins: ReadonlyMap<string, string | null> },
+) {
+  const { column, origins } = transfer;
+  const halves = new Map<string, { draft: TransactionDraft; importOrigin: string | null }[]>();
+  for (const row of await joinedRowsOf(tx, actor, { column, ids: [...origins.keys()] })) {
+    const id = row[column]!;
+    halves.set(id, [
+      { draft: row.draft as TransactionDraft, importOrigin: row.importOrigin },
+      // The kept record's origin is the transfer's.
+      { draft: row.joinedDraft as TransactionDraft, importOrigin: origins.get(id) ?? null },
+    ]);
+  }
+  return halves;
+}
+
+/**
+ * Refuses an edit that would leave half of a joined transfer on no record.
+ *
+ * The half that went is kept out of the queue and out of an import because this
+ * transfer holds it. Made one-sided again, or moved off the account that half
+ * was on, the transfer would hold it no longer and nothing would bring it back.
+ */
+export async function assertKeepsJoinedHalf(
+  tx: DbTransaction,
+  actor: Actor,
+  transfer: JoinedTransfer,
+  draft: unknown,
+) {
+  const { type, fromAccountId, toAccountId } = draft as Record<string, unknown>;
+  for (const row of await joinedRowsOf(tx, actor, transfer)) {
+    const half = row.draft as TransactionDraft;
+    const held =
+      type === "transfer" &&
+      (half.type === "deposit"
+        ? toAccountId === half.toAccountId
+        : fromAccountId === half.fromAccountId);
+    if (held) continue;
+    throw conflict(
+      "This transfer was joined from two records, and this change would leave one of them out. Take the transfer apart to get both back, then change the one that is wrong.",
+      { joinId: row.id },
+      "This transfer was joined from two records, and this change would leave one of them out. Call undo_transfer_join with details.joinId to get both back, then change the one that is wrong.",
+    );
+  }
+}
+
+/**
+ * A transfer's second reference, kept where an edit says nothing about it.
+ *
+ * Any other field left out of a draft is cleared. A client written before this
+ * one existed sends a transfer back without it, and clearing it there would
+ * take away what the receiving account's statement is recognized by. Null
+ * clears it.
+ */
+export function withKeptReference<T extends object>(before: unknown, draft: T): T {
+  const kept = (before as { destinationExternalId?: unknown } | null)?.destinationExternalId;
+  const { type, destinationExternalId } = draft as {
+    type?: unknown;
+    destinationExternalId?: unknown;
+  };
+  return kept && type === "transfer" && destinationExternalId === undefined
+    ? { ...draft, destinationExternalId: kept }
+    : draft;
+}
+
+/** The references a file or a bank gave this money: a transfer has one from each end. */
+const referencesOf = (draft: {
+  externalId?: string | null;
+  destinationExternalId?: string | null;
+}) =>
+  [draft.externalId, draft.destinationExternalId].flatMap((reference) =>
+    reference?.trim() ? [reference.trim()] : [],
+  );
 
 /** What the keys below read, so a projection can ask them about an entry nobody has written. */
 export type MovedMoney = {
   date: string;
   payee: string;
   externalId?: string | null;
+  destinationExternalId?: string | null;
   fromAccountId?: string | null;
   toAccountId?: string | null;
 } & (
@@ -3136,9 +3322,7 @@ export function duplicateClaims(draft: MovedMoney) {
 
 export function transactionDuplicateKeys(draft: MovedMoney) {
   const keys = [transactionHeuristicDuplicateKey(draft)];
-  if (draft.externalId) {
-    keys.push(`external:${draft.externalId.trim()}`);
-  }
+  for (const reference of referencesOf(draft)) keys.push(`external:${reference}`);
   return [...new Set(keys)].sort();
 }
 
@@ -3154,9 +3338,11 @@ export function transactionDuplicateKeys(draft: MovedMoney) {
  * write that records it and the payee merge that has to recompute it — and the
  * rule choosing between the keys is not one to state twice.
  */
-export function stagedDuplicateKey(draft: TransactionDraft): string | null {
-  const keys = transactionDuplicateKeys(draft);
-  return keys.find((key) => key.startsWith("external:")) ?? keys[0] ?? null;
+export function stagedDuplicateKey(draft: TransactionDraft): string {
+  const [reference] = referencesOf(draft);
+  return reference === undefined
+    ? transactionHeuristicDuplicateKey(draft)
+    : `external:${reference}`;
 }
 
 /**
@@ -3256,6 +3442,7 @@ export function transactionToDraft(
     toAccountId: row.destinationAccountId!,
     sourceAmount: canonicalDecimal(row.sourceAmount!),
     destinationAmount: canonicalDecimal(row.destinationAmount!),
+    destinationExternalId: row.destinationExternalId,
     ...common,
   };
 }

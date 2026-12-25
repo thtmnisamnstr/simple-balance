@@ -204,7 +204,15 @@ async function linesHere(
       and(
         eq(stagedTransactions.userId, actor.userId),
         eq(importBatches.kind, "statement"),
-        inArray(stagedTransactions.status, ["staged", "committed"]),
+        inArray(stagedTransactions.status, ["staged", "committed", "joined"]),
+        // A half whose transfer has gone from the queue without it, which a
+        // replica of the release before this one does to it during a rollout.
+        sql`not exists (
+          select 1 from staged_transaction kept
+          where kept.user_id = ${stagedTransactions.userId}
+            and kept.id = ${stagedTransactions.joinedIntoId}
+            and kept.status = 'deleted'
+        )`,
         isNull(stagedTransactions.deletedAt),
         isNotNull(stagedTransactions.importBatchId),
         or(isNull(stagedTransactions.committedTransactionId), isNull(transactions.deletedAt)),
@@ -303,8 +311,8 @@ function statementDraft(
   ];
   const [own, other] = accounts.map((account) => ("id" in account ? account : undefined));
   const unsigned = row.amount?.replace(/^-/, "");
-  const reference = [row.bank_reference, row.other_reference].find(
-    (each) => each && identifying.has(each),
+  const [reference, otherReference] = [row.bank_reference, row.other_reference].map((each) =>
+    each && identifying.has(each) ? each : null,
   );
   const common = {
     date: row.date,
@@ -322,6 +330,8 @@ function statementDraft(
       toAccountId: other?.id,
       sourceAmount: unsigned ?? (oneCurrency ? row.other_amount : undefined),
       destinationAmount: row.other_amount ?? (oneCurrency ? unsigned : undefined),
+      // One given to both halves names the transfer, and is kept once.
+      destinationExternalId: otherReference === reference ? null : otherReference,
       ...common,
     };
     if (own && other && own.id === other.id) {

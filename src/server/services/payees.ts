@@ -409,6 +409,25 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
           .returning()
       : [];
 
+    // What a joined entry said before is what undoing the join puts back, so a
+    // spelling left in it would bring the merged one back with it.
+    await tx
+      .update(stagedTransactions)
+      .set({
+        joinedDraft: sql`jsonb_set(
+          ${stagedTransactions.joinedDraft},
+          '{payee}',
+          to_jsonb(${parsed.targetPayee}::text)
+        )`,
+      })
+      .where(
+        and(
+          eq(stagedTransactions.userId, actor.userId),
+          eq(stagedTransactions.status, "joined"),
+          inArray(sql<string>`${stagedTransactions.joinedDraft} ->> 'payee'`, sourcePayees),
+        ),
+      );
+
     const transactionBeforeById = new Map(transactionRowsBefore.map((row) => [row.id, row]));
     for (const updated of updatedTransactions) {
       await writeAudit(tx, actor, {
@@ -431,7 +450,7 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
         const key = stagedDuplicateKey(parsed.data);
         return key === row.duplicateKey ? null : { id: row.id, key };
       })
-      .filter((entry): entry is { id: string; key: string | null } => entry !== null);
+      .filter((entry): entry is { id: string; key: string } => entry !== null);
     if (rekeyed.length) {
       // One statement over a values list rather than one per row: a merge can
       // cover the whole queue.

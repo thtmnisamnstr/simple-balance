@@ -225,6 +225,8 @@ describe("every mutating route", () => {
       "A proposal is never edited, so there is no revision of it to be stale about. What it names carries the versions it was made against, and one that has moved on refuses the commit.",
     "DELETE /api/v1/proposals/:id":
       "The same: a proposal is never edited, and one already committed or discarded is not found.",
+    "POST /api/v1/transfer-joins:decline":
+      "Records that two records are not one transfer, and changes neither. Declining twice is declining, and refusing the second attempt because one of them had been edited since would offer the pair again after somebody said no.",
     "POST /api/v1/ledger-file:preview":
       "Reads a Simple Balance file against the ledger and says what adding it would do. It writes nothing at all and names no record by id.",
     "POST /api/v1/ledger-file:add":
@@ -250,6 +252,8 @@ describe("every mutating route", () => {
       "An account edit can move the opening balance, which reposts. It is an update and carries the expected version.",
     "PUT /api/v1/transactions/:id":
       "An edit reposts the difference per account, currency and date. It is an update of a transaction somebody named and carries the expected version, which is what makes a repeat of the same request safe.",
+    "DELETE /api/v1/transfer-joins/:id":
+      "Undoing a join edits the transfer back to the half it was, and carries the transfer's expected version. A second one finds no join and writes nothing.",
   };
 
   it("is found, with a schema behind it", () => {

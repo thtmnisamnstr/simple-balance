@@ -604,10 +604,11 @@ worked out by the list and, on the row you asked about, by
 `get_staged_duplicate`. Everywhere else both come back `null`, meaning "not
 compared" rather than "no".
 
-`validity` filters the list to `valid`, `invalid` or `duplicate`. `duplicate`
-covers all three of the above, so one filter finds everything worth a second
-look. `importBatchId` scopes it to one imported file and `recurrenceId` to one
-recurring transaction.
+`validity` filters the list to `valid`, `invalid`, `duplicate` or `transfer`.
+`duplicate` covers all three of the above, so one filter finds everything worth a
+second look, and `transfer` finds the rows whose other half is here (see
+[Two halves of a transfer](#two-halves-of-a-transfer)). `importBatchId` scopes it
+to one imported file and `recurrenceId` to one recurring transaction.
 
 `get_staged_duplicate` opens a row beside the one thing it repeats, which is what
 the browser's side-by-side review reads. The pair comes back oldest last, whichever
@@ -625,6 +626,43 @@ A row that fails validation, or that repeats another row in the same selection,
 refuses the whole batch rather than committing part of it. `dryRun: true` tells
 you what would happen without doing it.
 
+## Two halves of a transfer
+
+A card payment is on the checking account's statement and on the card's. Bring
+in both and there is a withdrawal and a deposit: every balance is right, and
+income and spending are each too high by the payment. Joining the two makes the
+one transfer they are.
+
+| Tool | Does | Scope |
+| --- | --- | --- |
+| `get_transfer_matches` | Lists what could be the other half of one waiting row | `ledger:read` |
+| `propose_transfer_join` | Asks for a join, for the person to commit | `ledger:stage` |
+| `join_transfer` | Makes one transfer of the two | `ledger:write` |
+| `decline_transfer_match` | Records that two are not a transfer, so they are not offered again | `ledger:write` |
+| `get_transfer_join` | Reads both records a transfer was made of | `ledger:read` |
+| `undo_transfer_join` | Gives both records back | `ledger:write` |
+
+`list_staged_transactions` with `validity: "transfer"` finds the rows to look
+at: the same amount and currency, the other way around, on another of the
+person's accounts, within ten days. The other half may be waiting too or may be
+in the books already. `get_transfer_matches` shows every one that fits and picks
+none. `alsoFitsCount` says how many other waiting rows the same record would fit,
+and more than none is a reason to ask. `wider: true` adds the pairs somebody
+turned down and records in another currency, where the amounts prove nothing.
+
+Joining to a transaction in the books changes that transaction, and is refused
+for whatever `update_transaction` would be. Joining two waiting rows leaves one
+waiting transfer. The transfer keeps the date and payee of the transaction in
+the books, or of the money leaving, and both banks' references, `externalId` and
+`destinationExternalId`, so either statement imported again is found to be here.
+Two currencies keep their two amounts, and no rate is worked out.
+
+`joinId` on a staged row or a transaction says it was joined and names the join.
+Undoing puts the waiting row back in Staged and the other record back as it was
+before. A change made to the transfer since goes with it. An edit that would
+make a joined transfer a deposit or a withdrawal, or move it off the account the
+other record was on, answers `CONFLICT` with the `joinId` to undo first.
+
 ## Proposed changes
 
 A staged row is a new entry. A proposed change is about an entry that is already
@@ -639,6 +677,7 @@ groceries are filed wrong" is not a new transaction.
 | `propose_bulk_delete` | One transaction or many deleted | `bulk_delete_transactions` |
 | `propose_category_merge` | Categories made one | `merge_categories` |
 | `propose_payee_merge` | Spellings of a payee made one | `merge_payees` |
+| `propose_transfer_join` | Two halves made one transfer | `join_transfer` |
 
 Each takes what the direct tool takes, an `idempotencyKey`, and an optional
 `note` of up to 1,000 characters. The person reads the note beside the change, so

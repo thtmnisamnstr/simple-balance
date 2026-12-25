@@ -66,6 +66,7 @@ type Seed = {
   recurrence: Record_;
   template: Record_;
   proposal: { id: string };
+  join: { id: string; transfer: Record_ };
   clientId: string;
   draft: Record<string, unknown>;
 };
@@ -140,6 +141,12 @@ const PROBES: Record<string, Probe> = {
   "GET /api/v1/staged-transactions/:id": (seed) => ({ id: seed.stage.id }),
   "GET /api/v1/staged-transactions/:id/duplicate": (seed) => ({ id: seed.stage.id }),
   "GET /api/v1/staged/:id/duplicate": (seed) => ({ id: seed.stage.id }),
+  "GET /api/v1/staged-transactions/:id/transfer-matches": (seed) => ({ id: seed.stage.id }),
+  "GET /api/v1/transfer-joins/:id": (seed) => ({ id: seed.join.id }),
+  "DELETE /api/v1/transfer-joins/:id": (seed) => ({
+    id: seed.join.id,
+    body: { expectedVersion: seed.join.transfer.version },
+  }),
   "PUT /api/v1/staged-transactions/:id": (seed) => ({
     id: seed.stage.id,
     body: {
@@ -331,6 +338,32 @@ integration("another person's record, by every route that names one", () => {
       idempotencyKey: "tenant-routes-proposal",
     });
 
+    const savings = await created<Record_>("/api/v1/accounts", {
+      name: "Owner Savings",
+      type: "savings",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "0",
+    });
+    const halves = [];
+    for (const half of [
+      { type: "withdrawal", fromAccountId: account.id },
+      { type: "deposit", toAccountId: savings.id },
+    ]) {
+      halves.push(
+        await created<Record_>("/api/v1/staged-transactions", {
+          idempotencyKey: `tenant-routes-${half.type}`,
+          draft: { ...half, date: "2026-02-03", payee: "Owner Only Transfer", amount: "77.00" },
+        }),
+      );
+    }
+    const join = await created<Seed["join"]>("/api/v1/transfer-joins", {
+      stagedId: halves[0]!.id,
+      expectedVersion: halves[0]!.version,
+      other: { kind: "staged", id: halves[1]!.id, expectedVersion: halves[1]!.version },
+      idempotencyKey: "tenant-routes-join",
+    });
+
     // An agent connected to the first person, which only the OAuth flow makes,
     // so its three rows are written directly as that flow would leave them.
     const clientId = "tenant-routes-agent";
@@ -348,6 +381,7 @@ integration("another person's record, by every route that names one", () => {
       recurrence,
       template,
       proposal,
+      join,
       clientId,
       draft,
     };

@@ -56,9 +56,10 @@ for the six months after it, February through July 2027.
     month (the first Tuesday, the last Friday), some move off a weekend, two
     have no amount because the figure changes, one is a split, and two send an
     email when they come up.
-  - thirty-two rows waiting in Staged. Eight are in the last finished month,
-    one of them a refund into a spending category. Four more are in each of the
-    six months after it, some with an account or a category still to choose.
+  - thirty-four rows waiting in Staged. Ten are in the last finished month,
+    one of them a refund into a spending category, and two of them the halves
+    of one card payment. Four more are in each of the six months after it, some
+    with an account or a category still to choose.
 
 `tests/demo-ledger.test.ts` fails if a screen the product kit photographs
 would come out empty.

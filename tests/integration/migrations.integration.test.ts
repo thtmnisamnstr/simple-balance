@@ -80,6 +80,7 @@ integration("PostgreSQL migrations", () => {
       "category",
       "category_group",
       "change_proposal",
+      "declined_transfer",
       "idempotency_record",
       "import_batch",
       "ledger_account",

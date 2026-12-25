@@ -25,6 +25,28 @@ proposal too. There are nine tools: two at `ledger:read`, eight at
 `ledger:stage`, all nine at `ledger:write`. They add about 2,000 tokens to an
 agent's tool list at `ledger:read` and 15,000 above it.
 
+**The two halves of a transfer can be made one.** A card payment is on the
+checking account's statement and on the card's. Import both and it counted as
+spending and as income, every month, with nothing to say the two were one
+payment. Staged now marks a row **Possible transfer** where another record, on
+another of your accounts and within ten days, moved the same amount the other
+way. The other record may be waiting too, or in your books already.
+
+**Review N possible transfers** at the top of Staged goes through them. Each row
+is shown beside every record that fits, with none picked, and nothing is joined
+until you say which. Joining leaves one transfer that remembers both banks'
+references, so importing either statement again adds nothing. Say two are
+separate and they are not offered again. Any row's menu can look for its other
+half, and there you can ask for records in another currency, which keep both
+amounts. A joined transfer can be taken apart from its menu, in Staged or in
+your books, and both records go back to what they were. If a statement brings
+one of them in again, it is refused as already here.
+
+An agent with `ledger:write` can do all of this, and one with `ledger:stage` can
+propose a join for you to commit. It is six more tools, about 3,900 tokens on an
+agent's tool list at `ledger:read`, 5,500 at `ledger:stage` and 8,800 at
+`ledger:write`.
+
 **A program of your own can use the HTTP API.** `/api/v1` answered a signed-in
 browser and nothing else. It now also takes the token an agent gets, so a script
 or another application signs in the same way, is approved on the same screen,
@@ -260,6 +282,9 @@ their columns and hold the names at the left as the figures scroll.
 
 **The menu scrolls.** On a phone on its side, a short window or a screen zoomed
 in, Settings and Sign out were past the bottom with no way to reach them.
+
+**A page's buttons stay on the page.** With three of them at the top of Staged,
+the last ran off the right edge of a window about 900px wide.
 
 **A report prints whole.** It was cut off at the edge of the page, so a year
 ended in the spring. It now prints on its side, without the menu and the

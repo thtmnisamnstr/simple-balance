@@ -45,6 +45,7 @@ import PayeeDetailPage from "./pages/PayeeDetailPage.js";
 import PayeesPage from "./pages/PayeesPage.js";
 import DashboardPage from "./pages/DashboardPage.js";
 import DuplicateReviewPage from "./pages/DuplicateReviewPage.js";
+import TransferMatchesPage from "./pages/TransferMatchesPage.js";
 import BudgetsPage from "./pages/BudgetsPage.js";
 import ReportsPage from "./pages/ReportsPage.js";
 import ImportPage from "./pages/ImportPage.js";
@@ -1093,6 +1094,8 @@ function Shell({ session }: { session: Session }) {
                   which is how the queue is entered from the list. */}
               <Route path="/staged/duplicates" element={<DuplicateReviewPage />} />
               <Route path="/staged/duplicates/:id" element={<DuplicateReviewPage />} />
+              <Route path="/staged/transfers" element={<TransferMatchesPage />} />
+              <Route path="/staged/transfers/:id" element={<TransferMatchesPage />} />
               <Route path="/categories" element={<CategoriesPage />} />
               <Route path="/categories/:categoryId" element={<CategoryDetailPage />} />
               <Route path="/payees" element={<PayeesPage />} />

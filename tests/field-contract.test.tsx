@@ -455,6 +455,9 @@ describe("a disabled button", () => {
    * archive and delete, and are held while a row's request runs. The row that
    * was changed is what is working, so nothing beside the held button has a
    * question to answer.
+   *
+   * The page of possible transfers is the sixth: joining or turning down one
+   * match holds the buttons on every other, and the pressed one spins.
    */
   const WORKING_NOT_BLOCKED = new Set([
     "src/client/App.tsx",
@@ -463,6 +466,7 @@ describe("a disabled button", () => {
     "src/client/pages/StagingPage.tsx",
     "src/client/pages/PlanPage.tsx",
     "src/client/pages/CategoriesPage.tsx",
+    "src/client/pages/TransferMatchesPage.tsx",
   ]);
 
   /**

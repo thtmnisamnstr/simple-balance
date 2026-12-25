@@ -319,7 +319,7 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Statement file** | A QIF, OFX, QFX or camt.053 file, which states its own fields so nothing is mapped. A *bank file* on the page that imports one, and each called by its own name where one is exported; `statement_file` in paths and tool names. [`statement-files.md`](statement-files.md) says what is read from each. | A CSV, whose columns somebody maps, or a Simple Balance file. Nor a *statement* a bank prints: a PDF is refused. |
 | **Origin** | The id an entry was first written under, which it keeps in every Simple Balance file and every copy it moves to, so the same entry arriving twice is recognized and skipped. `import_origin` once it has arrived from a file. | A duplicate check, a primary key, or provenance anybody is shown. Two entries with different origins are never duplicates of each other; an entry without one is compared as it always was. |
 | **Plan** | What a sign-in is entitled to and billed for: free or paid. `plus` on the wire, **Premium** on screen. | A budget plan, which is always written out in full. |
-| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:3895`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
+| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:4030`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
 | **Frozen** | A live account a plan's limit leaves closed to every change to what it holds: fully readable, counted in every balance, summary and report, and still free to be archived, or deleted while nothing is on it. | Archived. An archived account already refuses writes, is outside the limit, and uses up no place. |
 | **Place** | One of the accounts a plan keeps usable; the product's word for the slot. | An account. A place opens up only when an account in use is archived or deleted. |
 
@@ -338,7 +338,7 @@ sentence is "Everything in it goes: accounts, transactions, categories…"
 (`src/client/pages/SettingsPage.tsx:482-484`), meaning the financial ones. The
 confirmation repeats it (`:611`, `:618`). `AGENTS.md` wins over this guide and
 calls a sign-in an account throughout, as do three places in the product
-(`src/client/App.tsx:432`, `src/client/pages/SettingsPage.tsx:175`,
+(`src/client/App.tsx:433`, `src/client/pages/SettingsPage.tsx:175`,
 `src/client/pages/PlanPage.tsx:1196`), so the old row — "A user. A person has a
 sign-in, not an account." — was asserting a rule the repository has never
 followed, and the sharp case is the one screen where the ambiguity it was written
@@ -519,11 +519,11 @@ exception to.
 **House.** §Naming says a name is the same word on every surface, and names no
 exception. Six closed sets already read against that sentence:
 `accountTypeLabels` (`src/shared/domain.ts:54`), `PLAN_LABELS`
-(`src/shared/domain.ts:3809`), `categoryKindLabels`
+(`src/shared/domain.ts:3944`), `categoryKindLabels`
 (`src/client/select-options.ts:113`, which both category pages read),
 `transactionTypeLabels`
 (`src/client/pages/TemplatesPage.tsx:78`), and `ORDINAL_LABELS` and
-`FREQUENCY_LABELS` (`src/client/forms.tsx:2741`, `:2769`) for the two schedule
+`FREQUENCY_LABELS` (`src/client/forms.tsx:2743`, `:2771`) for the two schedule
 pickers. In four of the six the label is a different *word* rather than the same
 word capitalized: `credit_card` reads "Credit card", `plus` reads Premium, `both`
 reads "Income or expense", and the ordinal `-1` reads Last.
@@ -557,7 +557,7 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:927-933`) — with the reply
+word with them" (`src/server/mcp-output-schemas.ts:1023-1029`) — with the reply
 itself unchanged.
 
 *Checked by:* `tests/plan-labels.test.ts`, which refuses the old capitalized

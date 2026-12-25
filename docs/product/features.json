@@ -108,9 +108,19 @@
       "screenshot": "staged"
     },
     {
-      "id": "multi-currency",
+      "id": "transfers",
       "tier": "B",
       "rank": 7,
+      "name": "A card payment counts once",
+      "plain": "Paying your card shows up on two statements, the bank's and the card's. When you import both, it spots the pair and asks whether they are one payment, so it does not count as spending and as income as well.",
+      "why": "It happens every month to anybody with a card, and it quietly makes every total too high.",
+      "screen": "/staged",
+      "screenshot": "staged"
+    },
+    {
+      "id": "multi-currency",
+      "tier": "B",
+      "rank": 8,
       "name": "More than one currency",
       "plain": "Hold accounts in different currencies. Totals are kept separate rather than converted at a rate that would be out of date tomorrow.",
       "why": "Anybody who has moved to another country, works abroad, or travels has this problem and most tools guess at it.",
@@ -120,7 +130,7 @@
     {
       "id": "categories",
       "tier": "B",
-      "rank": 8,
+      "rank": 9,
       "name": "Spending by category",
       "plain": "Group your spending the way you think about it, and see where the money actually went.",
       "why": "It is the first question people ask of their own records.",

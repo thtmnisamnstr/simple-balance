@@ -84,7 +84,7 @@ what the person typed.
 The other thing that is not a derived value: an answer a handler needs before
 the next render can deliver it. The staged list's inline editors keep
 `inlineInFlight`, `inlineCanceled` and `focusAfterInline` in refs
-(`src/client/pages/StagingPage.tsx:672-685`) even though the first shadows
+(`src/client/pages/StagingPage.tsx:683-696`) even though the first shadows
 `isPending`, because the deciding read happens in the same event burst as the
 write: Enter commits, and the blur that follows a click away runs before the
 render that would have set `isPending`, so the state version double-submits —
@@ -94,7 +94,7 @@ does, it is state hiding in a ref, which is the same bug from the other side. Do
 not "fix" these to `isPending` — that is the obvious edit and the wrong one, and
 the comments at the three sites say so.
 
-That citation named `:663-671` for a release, which is the two `useState` calls
+That citation named `:674-682` for a release, which is the two `useState` calls
 immediately above — the opposite of what the sentence says, in the sentence
 that says it. `tests/standards-citations.test.ts` cannot catch that kind, because
 the lines it pointed at exist and have something on them. The habit that avoids
@@ -238,10 +238,10 @@ The two deciders live in `src/shared/domain.ts` and are imported by no file in
 what somebody may do, and `frozenAccountIds`, which turns that into a set of
 ids. Both are reachable — the module boundary allows it — and both are named in
 the client only in comments explaining why they are not called
-(`src/client/api.ts:599-601`, `src/client/TransactionBrowser.tsx:459`). What
+(`src/client/api.ts:599-601`, `src/client/TransactionBrowser.tsx:462`). What
 the browser reads instead is the answer: `frozen` on each account
 (`src/client/api.ts:605`), and an ad that exists only because the server sent a
-placement at all (`src/server/api.ts:2000`, `src/client/ads.tsx:7-14`).
+placement at all (`src/server/api.ts:2009`, `src/client/ads.tsx:7-14`).
 
 **The obvious alternative was to compute it in the browser from the session**,
 which is one import and looks like 2.2 being obeyed. It is wrong three times
@@ -352,9 +352,9 @@ What is left for this guide is the code-side half: where in `src/client` the
 field has to become reachable. A request type in `api.ts` that carries the
 field is not reachability — it makes the field settable by code and by nobody
 at a screen. The control is what closes it, and the shape has recurred three
-times: a body field (`src/client/forms.tsx:3137-3144`), a creation field
+times: a body field (`src/client/forms.tsx:3139-3146`), a creation field
 (`src/client/pages/CategoriesPage.tsx:315-318`) and a list filter
-(`src/client/pages/StagingPage.tsx:978-982`), each site carrying the same note
+(`src/client/pages/StagingPage.tsx:995-999`), each site carrying the same note
 about the one before it. Three instances is a pattern rather than a scar: when
 a shared schema gains a field, the form gains a control in the same change.
 

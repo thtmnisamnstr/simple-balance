@@ -202,12 +202,20 @@ const VERSION_LEFT_ALONE = new Map([
     "The same standing reference one door along, for the recurrence's reason",
   ],
   [
+    "categories.ts mergeCategories stagedTransactions",
+    "The rows a join took in, whose kept record of the other half is relabeled so undoing it names the category that is here. No form or tool holds the version of a row that is part of a transfer",
+  ],
+  [
     "category-groups.ts deleteCategoryGroup categories",
     "The foreign key never bumped it, and bumping it would make a Citus cluster refuse an edit a single node accepts — AGENTS.md",
   ],
   [
     "payees.ts mergePayees recurrences",
     "The category merge's reason, cited there: a merge relabels what the row points at",
+  ],
+  [
+    "payees.ts mergePayees stagedTransactions",
+    "The category merge's reason for the same rows: what a join keeps of its other half is relabeled, and nobody holds that row's version",
   ],
   ["payees.ts mergePayees transactionTemplates", "The same, for the template's standing reference"],
   [

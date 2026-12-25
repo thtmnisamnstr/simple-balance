@@ -25,6 +25,7 @@ const DISTRIBUTION = [
   "drizzle/0023_citus_distribution.sql",
   "drizzle/0028_oauth_provider_tables.sql",
   "drizzle/0030_change_proposals.sql",
+  "drizzle/0032_transfer_joins.sql",
 ];
 
 /**

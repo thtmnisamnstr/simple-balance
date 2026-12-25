@@ -260,6 +260,25 @@
   still waits, never applied to what is there now. It is all of itself or none
   in one transaction, so it holds at most `BATCH_ROWS` rows. Nobody can edit
   one: a different change is a different proposal.
+- Two records are one transfer when somebody says they are, and never before.
+  The queue offers a waiting row beside the other side of the same money, all of
+  them and none picked, and a pair turned down is remembered. Joining keeps one
+  record and makes it the transfer: an entry through the edit a person would
+  make (`updateTransaction`), so that no rule about it is written twice, and
+  otherwise the withdrawal's row. The other stays as a `joined` staged row
+  carrying what the first one said, which is how undoing gives both back and how
+  its statement, imported again, is found to be here. So a `joined` row is a
+  record of money that is here: anything that asks whether a line has arrived
+  counts it, and nothing that asks what is waiting does. The transfer says one
+  half's day and payee and the other's are nowhere on it, so whatever refuses a
+  duplicate compares both halves as well (`joinedHalvesOf`), or the half that
+  went goes in a second time. And no edit may leave that half on no record: one
+  that would make the transfer one-sided, or move it off the account the half
+  was on, is refused and points at undoing the join. A transfer keeps both
+  banks' references, `externalId` for the account it left and
+  `destinationExternalId` for the one it reached, and an edit that says nothing
+  of the second leaves it alone, because a client from before it had never heard
+  of it.
 - Outside data reaches the books through the review queue. A Simple Balance
   file's transactions stage like any import — complete where every reference
   resolves, with both sides of a transfer filled in — and its deleted entries
@@ -503,8 +522,9 @@
   and `0026_ledger_file_origins.sql` and
   `0027_oauth_client_first_authorized.sql` in 0.2.2.
   `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
-  `0030_change_proposals.sql` and `0031_http_actor_source.sql` are written and
-  unreleased; the next schema change after them starts at `0032`.
+  `0030_change_proposals.sql`, `0031_http_actor_source.sql` and
+  `0032_transfer_joins.sql` are written and unreleased; the next schema change
+  after them starts at `0033`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -534,7 +554,11 @@
   to an enum, which reads no row and which Citus carries to every worker.
   `0030` adds one empty table, of proposed changes, and distributes it itself on
   a cluster for the reason `0028` replicates its own: `0023` has already run.
-  `0031` adds one value to an enum, as `0029` does.
+  `0031` adds one value to an enum, as `0029` does. `0032` adds two more, three
+  nullable columns, two partial indexes on columns that are empty when it runs,
+  and one empty table, of transfers somebody turned down, distributed as
+  `0030`'s is. It replaces a check, and names the check's columns bare: Citus
+  adds a check to every shard, and a table name in one is no shard's.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
@@ -641,7 +665,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 26.4% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 26.0% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

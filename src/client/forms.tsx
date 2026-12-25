@@ -2364,7 +2364,9 @@ export function TransactionForm({
         // Carried through rather than edited. This is the reference the row
         // arrived with from a bank file, and it is what stops the same
         // statement being imported twice. Dropping it on an edit would let the
-        // next import bring the row back in as a new transaction.
+        // next import bring the row back in as a new transaction. A transfer has
+        // a second, `destinationExternalId`, which an edit that leaves it out
+        // keeps, so it is not sent.
         externalId: initial?.externalId || null,
         // Provenance, kept so a template can report what came of it. The
         // template last applied wins, and an entry that never had one keeps

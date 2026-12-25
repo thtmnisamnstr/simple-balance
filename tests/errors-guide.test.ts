@@ -144,6 +144,15 @@ const SECOND_AUDIENCE = [
     because: "The template mass edit and delete, the same refusal and the same split.",
   },
   {
+    where: "src/server/services/transactions.ts",
+    declaration: "assertKeepsJoinedHalf",
+    raises: "conflict",
+    times: 1,
+    because:
+      "An edit that would drop half of a joined transfer. Both are sent to undo the join, " +
+      "which is a menu item in the browser and, for an agent, a tool and the id it takes.",
+  },
+  {
     where: "src/server/services/billing.ts",
     declaration: "closeBillingForDeletion",
     raises: "conflict",

@@ -1409,6 +1409,24 @@ export async function mergeCategories(
           .returning()
       : [];
 
+    // And what an entry said before it was joined into a transfer, which is
+    // where undoing the join looks. It is never a split.
+    await tx
+      .update(stagedTransactions)
+      .set({
+        joinedDraft: recategorized(stagedTransactions.joinedDraft, sourceCategoryIds, target.id),
+      })
+      .where(
+        and(
+          eq(stagedTransactions.userId, actor.userId),
+          eq(stagedTransactions.status, "joined"),
+          inArray(
+            sql<string>`${stagedTransactions.joinedDraft} ->> 'categoryId'`,
+            sourceCategoryIds,
+          ),
+        ),
+      );
+
     // A standing instruction is a reference too, and one that keeps producing
     // rows after the merge. Left naming a hard-deleted id it would propose a
     // flagged row on every occurrence from here on. The version is

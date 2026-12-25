@@ -732,6 +732,8 @@ export type Transaction = {
    * quotient would read as a rate somebody chose rather than one derived.
    */
   effectiveRate?: string | null;
+  /** Set on a transfer made of two records, for taking it apart again. */
+  joinId?: string | null;
   deletedAt?: string | null;
   /**
    * `legCount` is for a caller that asked for rows without their legs. Every
@@ -785,6 +787,10 @@ export type StagedTransaction = {
   duplicateOfId?: string | null;
   /** Another row still waiting in the queue carries the same fingerprint. */
   repeatsStagedRow?: boolean;
+  /** Its other half, on another account, is waiting here or in the books. */
+  possibleTransfer?: boolean;
+  /** Set on a transfer made of two records, for taking it apart again. */
+  joinId?: string | null;
   /**
    * A committed transaction that looks like the same money: same account, same
    * direction, same amount, within a few days. Payee and category are ignored,

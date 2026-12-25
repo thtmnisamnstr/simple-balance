@@ -1146,6 +1146,13 @@ describe("a filtered list with nothing in it", () => {
     // The queue is the whole population: a reviewed pair leaves it.
     "src/client/pages/DuplicateReviewPage.tsx#No duplicates left to review":
       "no control narrows the queue",
+    // The same queue, of the rows that may be half of a transfer.
+    "src/client/pages/TransferMatchesPage.tsx#No transfers left to review":
+      "no control narrows the queue",
+    // One row's matches. The one control on them widens the search, and the
+    // body says which search found nothing.
+    "src/client/pages/TransferMatchesPage.tsx#No other half here":
+      "the body names which search it was, and the control only widens it",
     // One pair, not a list: it empties when the last spelling is kept or
     // dropped, which is a change to the set rather than a view of it.
     "src/client/pages/DuplicateReviewPage.tsx#Nothing repeats this anymore":
@@ -1419,6 +1426,11 @@ describe("a list whose query failed", () => {
       /summary\.error \? null :/,
     ],
     [
+      "No other half here",
+      // Guarded at the head of the same chain, a card and a list above it.
+      /matches\.error \? null :/,
+    ],
+    [
       "No file yet",
       // No query behind it. This is the CSV preview before a file is chosen —
       // local state, not a request that can fail, so there is no error for it
@@ -1565,6 +1577,16 @@ describe("a read whose failure nothing on the page says", () => {
       "src/client/pages/StagingPage.tsx StagingPage duplicateCount",
       "A shortcut into the duplicate review, offered only with a count. Every duplicate row " +
         "still carries its own flag and the Status filter still finds them.",
+    ],
+    [
+      "src/client/pages/StagingPage.tsx StagingPage transferCount",
+      "The same shortcut into the possible transfers, on the same terms: each row carries its " +
+        "own badge and the Status filter still finds them.",
+    ],
+    [
+      "src/client/review-queue.tsx useReviewQueue query",
+      "Handed back whole to the page that walks the queue. Both read its error beside their " +
+        "own, which tests/ui-copy.test.ts cannot follow through a hook.",
     ],
   ]);
 

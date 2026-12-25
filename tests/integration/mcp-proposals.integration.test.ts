@@ -2,13 +2,21 @@ import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Actor, Page, ProposalDetail, ProposalSummary } from "../../src/shared/domain.js";
+import type {
+  Actor,
+  Page,
+  ProposalDetail,
+  ProposalSummary,
+  TransferJoin,
+  TransferMatches,
+} from "../../src/shared/domain.js";
 import { MCP_PROPOSAL_MAX_TRANSACTIONS } from "../../src/server/config-limits.js";
 import { getDb } from "../../src/server/db/client.js";
 import { user } from "../../src/server/db/schema.js";
 import { createMcpServer } from "../../src/server/mcp.js";
 import { createAccount } from "../../src/server/services/accounts.js";
 import { createCategory } from "../../src/server/services/categories.js";
+import { createStage } from "../../src/server/services/staging.js";
 import { createTransaction, getTransaction } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -25,6 +33,7 @@ const connections: { close: () => Promise<void> }[] = [];
 let proposing: Client;
 let deciding: Client;
 let checking: string;
+let savings: string;
 let food: string;
 let groceries: string;
 
@@ -60,6 +69,12 @@ const spend = (payee: string) =>
     },
     randomUUID(),
   );
+/** The other side of what `spend` writes, waiting on another account. */
+const arriving = async (date = "2026-03-02") =>
+  (await createStage(actor, {
+    draft: { type: "deposit", date, payee: "Arrived", toAccountId: savings, amount: "10.00" },
+    idempotencyKey: randomUUID(),
+  })) as { id: string; version: number };
 const category = async (name: string) =>
   (await createCategory(actor, { name, kind: "expense" })).id;
 
@@ -72,15 +87,18 @@ integration("proposing a change over MCP", () => {
       email: "proposals@example.com",
       emailVerified: true,
     });
-    checking = (
-      await createAccount(actor, {
-        name: "Checking",
-        type: "checking",
-        currency: "USD",
-        openingDate: "2026-01-01",
-        openingBalance: "1000",
-      })
-    ).id;
+    const account = async (name: string, type: "checking" | "savings") =>
+      (
+        await createAccount(actor, {
+          name,
+          type,
+          currency: "USD",
+          openingDate: "2026-01-01",
+          openingBalance: "1000",
+        })
+      ).id;
+    checking = await account("Checking", "checking");
+    savings = await account("Savings", "savings");
     food = await category("Food");
     groceries = await category("Groceries");
     proposing = await connect("ledger:stage");
@@ -98,6 +116,7 @@ integration("proposing a change over MCP", () => {
     const market = await spend("Market");
     const twice = await spend("Market twice");
     const spelled = await spend("MARKET  St");
+    const arrived = await arriving();
 
     const proposed: ProposalSummary[] = [
       await call(proposing, "propose_transaction_update", {
@@ -141,6 +160,12 @@ integration("proposing a change over MCP", () => {
         targetPayee: "Market",
         ...key(),
       }),
+      await call(proposing, "propose_transfer_join", {
+        stagedId: arrived.id,
+        expectedVersion: arrived.version,
+        other: { kind: "committed", id: twice.id, expectedVersion: twice.version },
+        ...key(),
+      }),
     ];
 
     const waiting = await call<Page<ProposalSummary>>(proposing, "list_proposals");
@@ -156,6 +181,10 @@ integration("proposing a change over MCP", () => {
       target: "Food",
       sources: [{ name: "Groceries", transactionCount: 0 }],
     });
+    expect(details[5]!.join).toMatchObject({
+      from: { kind: "committed", id: twice.id },
+      to: { kind: "staged", id: arrived.id },
+    });
     expect(await getTransaction(actor, market.id)).toMatchObject({ version: market.version });
 
     for (const { id } of proposed) {
@@ -165,6 +194,48 @@ integration("proposing a change over MCP", () => {
       });
     }
     expect(await call(proposing, "list_proposals")).toEqual({ items: [], nextCursor: null });
+  });
+
+  it("finds the two halves of a transfer, and joins, declines and parts them", async () => {
+    const paid = await spend("Transfer to savings");
+    const row = await arriving("2026-03-03");
+    const { tools } = await proposing.listTools();
+    expect(tools.map((tool) => tool.name)).toContain("propose_transfer_join");
+    expect(tools.map((tool) => tool.name)).not.toContain("join_transfer");
+    const read = async (wider = false) =>
+      call<TransferMatches>(proposing, "get_transfer_matches", { id: row.id, wider });
+    expect((await read()).matches).toContainEqual(
+      expect.objectContaining({ kind: "committed", id: paid.id, daysApart: 2, declined: false }),
+    );
+    const other = { kind: "committed", id: paid.id };
+    expect(
+      await call(deciding, "decline_transfer_match", { stagedId: row.id, other, ...key() }),
+    ).toMatchObject({ declined: true });
+    expect((await read()).matches.map(({ id }) => id)).not.toContain(paid.id);
+    expect((await read(true)).matches).toContainEqual(
+      expect.objectContaining({ id: paid.id, declined: true }),
+    );
+
+    const join = await call<TransferJoin>(deciding, "join_transfer", {
+      stagedId: row.id,
+      expectedVersion: row.version,
+      other: { ...other, expectedVersion: paid.version },
+      ...key(),
+    });
+    expect(join.transfer).toMatchObject({ kind: "committed", id: paid.id });
+    expect(await call(proposing, "get_transaction", { id: paid.id })).toMatchObject({
+      type: "transfer",
+      joinId: join.id,
+    });
+    expect(await call(proposing, "get_transfer_join", { id: join.id })).toEqual(join);
+    expect(
+      await call(deciding, "undo_transfer_join", {
+        id: join.id,
+        expectedVersion: join.transfer.version,
+        ...key(),
+      }),
+    ).toMatchObject({ staged: { id: row.id, version: expect.any(Number) }, other });
+    expect(await getTransaction(actor, paid.id)).toMatchObject({ type: "withdrawal" });
   });
 
   it("commits one for an agent that may write, and refuses one out of date", async () => {

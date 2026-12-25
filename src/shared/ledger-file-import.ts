@@ -47,6 +47,7 @@ import {
   categoryGroupCreateSchema,
   counterKinds,
   enter,
+  entryTypes,
   idempotencyKeySchema,
   isoDateSchema,
   MAX_RECURRENCES,
@@ -739,9 +740,7 @@ export type LedgerBalanceCheck = z.infer<typeof balanceCheckSchema>;
 const driftSchema = z
   .object({
     currency: z.string(),
-    type: z
-      .enum(["deposit", "withdrawal"])
-      .describe("The direction the transactions were entered in."),
+    type: z.enum(entryTypes).describe("The direction the transactions were entered in."),
     from: z
       .enum(counterKinds)
       .describe("The side the transactions posted to where they came from."),
@@ -1335,6 +1334,7 @@ export function ledgerEntryDraft(
       ...present("toAccountId", accountId(ref, entry.to)),
       sourceAmount: entry.sourceAmount,
       destinationAmount: entry.destinationAmount,
+      ...present("destinationExternalId", entry.destinationExternalId),
       ...categoryFields(entry.category, ref, true, false),
     };
   }

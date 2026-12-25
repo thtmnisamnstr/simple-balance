@@ -6,9 +6,9 @@ keeping.
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
 | Unit (node) | 241 | `npm test` | nothing |
-| Unit (jsdom) | 71 | `npm test` | nothing |
-| Integration | 112 | `npm test` **or** `npm run test:integration` | PostgreSQL |
-| Browser | 14 | `npm run test:browser` | PostgreSQL, Chromium |
+| Unit (jsdom) | 72 | `npm test` | nothing |
+| Integration | 113 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Browser | 15 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
 worth stating plainly. `vitest.config.ts:21` excludes four things and only two
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 314 pass, 110 skip | **4,032 pass, 1,250 skip** |
-| `npm test`, database set | 424 pass | **5,282 pass** |
-| `npm run test:integration` | 112 pass | 1,253 pass |
+| `npm test`, no database | 315 pass, 111 skip | **4,045 pass, 1,291 skip** |
+| `npm test`, database set | 426 pass | **5,336 pass** |
+| `npm run test:integration` | 113 pass | 1,294 pass |
 
-The integration tier reports 1,253 tests on its own and 1,250 skips inside a
+The integration tier reports 1,294 tests on its own and 1,291 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 4,032 rather than among the skips, which is why the two rows add up
-to 5,282 both times.
+among the 4,045 rather than among the skips, which is why the two rows add up
+to 5,336 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -42,7 +42,7 @@ question about the router rather than about a ledger. All three run on every
 `npm test`, database or not, and that file therefore counts as passing rather
 than skipped in the first row.
 
-The first row is what CI and `npm run verify` see, and 4,032 is the number that
+The first row is what CI and `npm run verify` see, and 4,045 is the number that
 actually gates a change by default. The second is what a developer with a local
 PostgreSQL sees, and it is strictly better. Reporting the second as though it
 were the first overstates what the gate covers, which is a mistake worth naming
@@ -99,9 +99,9 @@ two assumptions with nothing watching.
 
 ### 1.2 The browser tier is small on purpose
 
-**House.** Fourteen files, one worker, against a real API and a real PostgreSQL.
+**House.** Fifteen files, one worker, against a real API and a real PostgreSQL.
 `budgets.spec.ts` is the one that drives flows — twenty-three tests of a person
-getting through the budgets page — and the other thirteen are each here rather
+getting through the budgets page — and the other fourteen are each here rather
 than in jsdom for the reason 1.1 gives: what they assert is something only a
 layout, paint or focus engine computes. `plan-buttons.spec.ts` measures an
 offset between two buttons, `progress-paint.spec.ts` reads a progress bar's
@@ -145,16 +145,18 @@ each native select answered by typing, Tab going on into the fields an answer
 opened, and the account and rows there afterward. It also drops a file on both
 zones that ask for one, with a drag sent through the browser, because the
 question is which element a real drop lands on, and asks for the four columns of
-the dry run's preview to be in view. `narrow-screens.spec.ts` reads the demo
-ledger at a phone's width and a tablet's: whether a row's name, amount and
-actions are on screen together, whether they still are at a desktop's width with
-a question open under an amount, whether a pinned cell marks a figure it cuts,
-whether the menu scrolls to its last link, where a row's menu opens, whether the
-panel over a list ever hides what has focus, and whether a printed report holds
-its last month. The tier is slow and it is the only one that proves the whole
-stack works, so it covers a path per capability rather than a case per branch.
-`tests/testing-guide-counts.test.ts` holds the first of those numbers to the
-file it counts, because it sat at eleven while the file grew to eighteen and
+the dry run's preview to be in view. `transfer-matches.spec.ts` joins two rows,
+commits them and takes the transfer apart from the keyboard, because each step
+removes the row or the dialog it was pressed in. `narrow-screens.spec.ts` reads
+the demo ledger at a phone's width and a tablet's: whether a row's name, amount
+and actions are on screen together, whether they still are at a desktop's width
+with a question open under an amount, whether a pinned cell marks a figure it
+cuts, whether the menu scrolls to its last link, where a row's menu opens,
+whether the panel over a list ever hides what has focus, and whether a printed
+report holds its last month. The tier is slow and it is the only one that proves
+the whole stack works, so it covers a path per capability rather than a case per
+branch. `tests/testing-guide-counts.test.ts` holds the first of those numbers to
+the file it counts, because it sat at eleven while the file grew to eighteen and
 nothing noticed; the others are held by nothing finer than the tier table above.
 
 Everything it asserts that a cheaper tier could assert is a test in the wrong
@@ -589,21 +591,21 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 75 of the 112 files
+creates, migrates and registers the drop in one call, and 76 of the 113 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
 helper exists to end, and its docstring says so. `dropScratchDatabase` covers
 the 13 hand-rolled files that only need the guarded teardown.
 
-Seventy-one, thirteen and twenty-four, which is all hundred and eight. The last
-twenty-four take neither helper by name. Five of them get a database from
+Seventy-six, thirteen and twenty-four, which is all hundred and thirteen. The
+last twenty-four take neither helper by name. Five of them get a database from
 `agentDeployment()` (`tests/integration/support/agent-sign-in.ts`), which takes
 the helper for them. The other nineteen hand-roll all of it — their own admin
 client, their own `create database`, their own `runMigrations`, their own drop.
 They are not doing anything else; they are the group the helper was written for
-and the group nothing has converted yet. Counting them is the point of writing the three
-numbers down.
+and the group nothing has converted yet. Counting them is the point of writing
+the three numbers down.
 
 ### 5.3 Stubbed globals are unstubbed
 

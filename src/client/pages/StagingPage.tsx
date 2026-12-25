@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from "../router.js";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeftRight,
   CheckCheck,
   CircleAlert,
   ClipboardList,
@@ -11,6 +12,7 @@ import {
   Plus,
   Repeat,
   Trash2,
+  Unlink,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -110,6 +112,7 @@ import { useDebounced } from "../debounce.js";
 import { emptyScreen, waysOut, noAccountReason } from "../list-filters.js";
 import { transactionTypeLabels } from "./TemplatesPage.js";
 import { ProposedChanges } from "../ProposedChanges.js";
+import { UndoJoin } from "../TransferJoin.js";
 
 /** The four cells a staged row edits in place. */
 type InlineField = "date" | "payee" | "category" | "amount";
@@ -145,6 +148,7 @@ export default function StagingPage() {
   const bulkRemoval = useConfirm<number>();
   const rowRemoval = useConfirm<StagedTransaction>();
   const duplicate = useConfirm<StagedTransaction>();
+  const [undoing, setUndoing] = useState<string | null>(null);
   const [editing, setEditing] = useState<StagedTransaction | "new" | null>(null);
   const [cloning, setCloning] = useState<StagedTransaction | null>(null);
   const [savingTemplate, setSavingTemplate] = useState<StagedTransaction | null>(null);
@@ -251,6 +255,13 @@ export default function StagingPage() {
           validity: "duplicate",
           limit: "1",
         })}`,
+      ).then((page) => page.totalCount),
+  });
+  const transferCount = useQuery({
+    queryKey: ["staged", "transfer", "count"],
+    queryFn: () =>
+      api<PaginatedPage<StagedTransaction>>(
+        `/api/v1/staged-transactions?${queryString({ validity: "transfer", limit: "1" })}`,
       ).then((page) => page.totalCount),
   });
 
@@ -949,6 +960,12 @@ export default function StagingPage() {
                 {duplicateCount.data === 1 ? " duplicate" : " duplicates"}
               </Link>
             ) : null}
+            {transferCount.data ? (
+              <Link className="button button-secondary" to="/staged/transfers">
+                <ArrowLeftRight size={16} /> Review {formatCount(transferCount.data)} possible
+                {transferCount.data === 1 ? " transfer" : " transfers"}
+              </Link>
+            ) : null}
             <Button
               onClick={() => setEditing("new")}
               disabled={!accounts.data?.length}
@@ -999,6 +1016,7 @@ export default function StagingPage() {
           <option value="valid">Ready to commit</option>
           <option value="invalid">Needs attention</option>
           <option value="duplicate">Possible duplicate</option>
+          <option value="transfer">Possible transfer</option>
         </Select>
         <Select
           aria-label="Filter by account"
@@ -1519,6 +1537,13 @@ export default function StagingPage() {
                                 : "Repeats another row"}
                             </Badge>
                           </Link>
+                        ) : stage.possibleTransfer ? (
+                          <Link
+                            className="duplicate-badge-link"
+                            to={`/staged/transfers/${stage.id}`}
+                          >
+                            <Badge tone="amber">Possible transfer</Badge>
+                          </Link>
                         ) : (
                           <Badge tone="green">Ready</Badge>
                         )}
@@ -1622,6 +1647,18 @@ export default function StagingPage() {
                           <Trash2 size={16} />
                         </button>
                         <RowMenu label={`Actions for ${payee}`}>
+                          {isOneSided(stage) &&
+                          !stageLegs(stage).length &&
+                          !stage.validationIssues.length ? (
+                            <Link to={`/staged/transfers/${stage.id}`}>
+                              <ArrowLeftRight size={15} /> Find the other half of a transfer
+                            </Link>
+                          ) : null}
+                          {stage.joinId ? (
+                            <button onClick={() => setUndoing(stage.joinId!)}>
+                              <Unlink size={15} /> Take this transfer apart
+                            </button>
+                          ) : null}
                           <button onClick={() => setCloning(stage)}>
                             <Copy size={15} /> Clone transaction
                           </button>
@@ -1957,6 +1994,12 @@ export default function StagingPage() {
         description="It is removed from the queue. Nothing has been committed, so no balance changes."
         onConfirm={rowRemoval.confirm}
         onCancel={rowRemoval.cancel}
+      />
+
+      <UndoJoin
+        joinId={undoing}
+        onClose={() => setUndoing(null)}
+        onUndone={(notice) => setRowOutcome(notice)}
       />
 
       <ConfirmDialog

@@ -84,6 +84,7 @@ const WORDS: Record<number, string> = {
   40: "forty",
   41: "forty-one",
   43: "forty-three",
+  46: "forty-six",
 };
 
 const word = (count: number): string => {

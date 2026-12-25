@@ -48,17 +48,28 @@ const negated = (amount: string) => (amount.startsWith("-") ? amount.slice(1) : 
  * One reference for each entry, the same in every file it is ever in: the
  * bank's own where the entry has one no other entry has, so that a program
  * holding the bank's download already knows the line, and otherwise its origin.
+ * A transfer is a line of two banks', and each has its own where it is known.
  */
 function referencesOf(entries: readonly LedgerFileEntry[]) {
   const uses = new Map<string, number>();
-  for (const { externalId } of entries) {
-    if (externalId) uses.set(externalId, (uses.get(externalId) ?? 0) + 1);
+  const given = (entry: LedgerFileEntry) => ({
+    own: entry.externalId,
+    arrived: entry.type === "transfer" ? entry.destinationExternalId : undefined,
+  });
+  for (const entry of entries) {
+    const { own, arrived } = given(entry);
+    for (const reference of new Set([own, arrived])) {
+      if (reference) uses.set(reference, (uses.get(reference) ?? 0) + 1);
+    }
   }
+  const usable = (reference: string | null | undefined) =>
+    reference && uses.get(reference) === 1 && /^[\w.:+-]{6,32}$/.test(reference)
+      ? reference
+      : undefined;
   return (entry: LedgerFileEntry) => {
-    const { externalId } = entry;
-    return externalId && uses.get(externalId) === 1 && /^[\w.:+-]{6,32}$/.test(externalId)
-      ? externalId
-      : entry.id.replaceAll("-", "");
+    const { own, arrived } = given(entry);
+    const reference = usable(own) ?? entry.id.replaceAll("-", "");
+    return { reference, arrived: usable(arrived) ?? reference };
   };
 }
 
@@ -83,12 +94,13 @@ export function statementsOf(file: LedgerFile): {
   const add = (account: string, line: WrittenLine) => lines.get(account)?.push(line);
 
   for (const entry of entries) {
+    const { reference, arrived } = referenceOf(entry);
     const common = {
       date: entry.date,
       payee: flat(entry.payee),
       description: flat(entry.description),
       check: /^Check (\d{1,12})$/m.exec(entry.notes ?? "")?.[1] ?? null,
-      reference: referenceOf(entry),
+      reference,
       other: null,
       category: categoryOf(entry.category),
       splits: [],
@@ -96,7 +108,12 @@ export function statementsOf(file: LedgerFile): {
     if (entry.type === "transfer") {
       const amounts = [negated(entry.sourceAmount), entry.destinationAmount] as const;
       add(entry.from, { ...common, amount: amounts[0], other: accounts.get(entry.to)! });
-      add(entry.to, { ...common, amount: amounts[1], other: accounts.get(entry.from)! });
+      add(entry.to, {
+        ...common,
+        reference: arrived,
+        amount: amounts[1],
+        other: accounts.get(entry.from)!,
+      });
       continue;
     }
     const signed = entry.type === "withdrawal" ? negated : (amount: string) => amount;

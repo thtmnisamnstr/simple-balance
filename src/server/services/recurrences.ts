@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Actor, RecurrenceShape, ValidationIssue } from "../../shared/domain.js";
 import {
   draftAccountFields,
@@ -765,13 +765,20 @@ function recurrenceView(row: RecurrenceRow, counts: RecurrenceCounts, today: str
   };
 }
 
-/** Aggregated before any join, so a recurrence nothing references reports zero. */
+/**
+ * Aggregated before any join, so a recurrence nothing references reports zero.
+ *
+ * A proposal joined to another record as one transfer counts as that transfer
+ * does: waiting until it is committed, and then in the books.
+ */
 async function countsByRecurrence(actor: Actor) {
+  const joined = sql`${stagedTransactions.status} = 'joined'`;
+  const inTheBooks = isNotNull(stagedTransactions.committedTransactionId);
   const rows = await getDb()
     .select({
       recurrenceId: stagedTransactions.recurrenceId,
-      proposed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'staged')::int`,
-      committed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'committed')::int`,
+      proposed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'staged' or (${joined} and not (${inTheBooks})))::int`,
+      committed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'committed' or (${joined} and ${inTheBooks}))::int`,
       discarded: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'deleted')::int`,
     })
     .from(stagedTransactions)

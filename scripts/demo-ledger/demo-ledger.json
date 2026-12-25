@@ -1,6 +1,6 @@
 {
   "format": "simple-balance-ledger-1",
-  "exportedAt": "2027-02-24T19:55:07.547Z",
+  "exportedAt": "2027-02-25T02:14:00.765Z",
   "throughDate": "2027-01-31",
   "producer": {"version":"0.2.2"},
   "scope": {"kinds":["categories","accounts","entries","deletedEntries","templates","recurrences","budgets","staged"],"accounts":"all","start":null,"end":null},
@@ -1611,6 +1611,8 @@
     {"id":"dec90d3b-30aa-4c98-8b8f-352438e18812","draft":{"type":"withdrawal","date":"2027-07-05","from":"Travel Card","amount":"74.5","payee":"Northside Cinema","description":"Outdoor film series","category":"Entertainment"},"rawData":null},
     {"id":"39d259d7-601f-4ce0-a58f-24b402cb0268","draft":{"type":"deposit","date":"2027-07-12","to":"Everyday Checking","amount":"1400","payee":"Halberd Design","description":"Invoice 054, draft","category":"Freelance"},"rawData":null},
     {"id":"2c31be38-94ae-43d2-9f8d-6df01f492dec","draft":{"type":"withdrawal","date":"2027-07-19","from":"Cash","amount":"20","payee":"Little Owl Coffee","description":"Card purchase"},"rawData":null},
-    {"id":"4d1ce96a-79e5-4145-a343-156f068b2048","draft":{"type":"withdrawal","date":"2027-07-27","from":"Car Loan","amount":"15","payee":"Northbank Auto","description":"Payoff quote fee","category":"Fees"},"rawData":null}
+    {"id":"4d1ce96a-79e5-4145-a343-156f068b2048","draft":{"type":"withdrawal","date":"2027-07-27","from":"Car Loan","amount":"15","payee":"Northbank Auto","description":"Payoff quote fee","category":"Fees"},"rawData":null},
+    {"id":"09af186b-3826-4c8f-bad4-f0db05f1961d","draft":{"type":"withdrawal","date":"2027-01-22","from":"Everyday Checking","amount":"320.00","payee":"Travel Card Autopay","description":"Card payment"},"rawData":null},
+    {"id":"a27de87a-c592-49a5-a61c-184ef326c329","draft":{"type":"deposit","date":"2027-01-25","to":"Travel Card","amount":"320.00","payee":"Payment received","description":"Thank you"},"rawData":null}
   ]
 }

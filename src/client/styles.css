@@ -642,11 +642,13 @@ a {
 /* Beside the title while both fit, and on a row of their own, still at the
    right edge, once they do not. Without the wrap a long set of actions held
    its width and pushed the page sideways: Staged with duplicates waiting was
-   59px wider than an 820px window, with its title squeezed onto two lines. */
+   59px wider than an 820px window, with its title squeezed onto two lines.
+   And never wider than the page, so three of them wrap among themselves. */
 .page-actions {
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 9px;
   margin-left: auto;
@@ -1957,7 +1959,8 @@ input[type="radio"] {
   right: auto;
 }
 
-.menu-popover button {
+.menu-popover button,
+.menu-popover a {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1975,7 +1978,8 @@ input[type="radio"] {
 /* Narrowed rather than answered by a later rule repainting the hover fill: two
    rules fighting leaves both spellings live, and the next hover state added
    here would have to remember the second one. */
-.menu-popover button:hover:not(:disabled) {
+.menu-popover button:hover:not(:disabled),
+.menu-popover a:hover {
   background: var(--fill-subtle);
 }
 
@@ -3140,7 +3144,7 @@ input[type="radio"] {
    question under the field ran on one line too, and widened the column until
    every other row's amount was under the pinned buttons beside it. */
 .data-table .money-input {
-  width: 148px;
+  width: 124px;
   margin-left: auto;
 }
 
@@ -3308,8 +3312,8 @@ input[type="radio"] {
 
 .proposed-review p,
 .proposed-changes,
-.proposed-changes dl,
-.proposed-changes dd {
+.fact-list,
+.fact-list dd {
   margin: 0;
 }
 
@@ -3331,18 +3335,24 @@ input[type="radio"] {
   border-top: 0;
 }
 
-.proposed-changes dl > div {
+.fact-list {
+  color: var(--ink-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.fact-list > div {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);
   gap: 12px;
   margin-top: 8px;
 }
 
-.proposed-changes dt {
+.fact-list dt {
   color: var(--muted);
 }
 
-.proposed-changes dd > svg {
+.fact-list dd > svg {
   display: inline-block;
   margin: 0 7px;
   vertical-align: middle;
@@ -3350,7 +3360,7 @@ input[type="radio"] {
 
 /* What it was is as much of the answer as what it becomes, so it is quieter
    and no smaller. */
-.proposed-changes dd > .subtle {
+.fact-list dd > .subtle {
   font-size: inherit;
 }
 
@@ -4855,6 +4865,16 @@ polyline.chart-line {
   gap: 14px;
 }
 
+.transfer-matches {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+.transfer-matches > .button {
+  justify-self: start;
+}
+
 /* A badge sits beside the words in this one. The size and the margin come
    from the shared panel-header rule now, so only the row is left here. */
 .duplicate-side .panel-header h2 {
@@ -4865,6 +4885,8 @@ polyline.chart-line {
 
 .duplicate-side-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: flex-end;
   border-top: 1px solid var(--line);
   padding-top: 14px;

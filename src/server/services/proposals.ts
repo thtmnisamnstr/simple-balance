@@ -62,7 +62,9 @@ import {
   selectBulkSnapshot,
   transactionToDraft,
   updateTransaction,
+  withKeptReference,
 } from "./transactions.js";
+import { describeProposedJoin, joinTransfer } from "./transfer-matches.js";
 import { legsByTransaction } from "./transaction-legs.js";
 
 /**
@@ -97,6 +99,7 @@ async function makeChange(
         actor,
         transactionId,
         { draft, expectedVersion, allowDuplicate },
+        {},
         tx,
       );
       return {
@@ -135,6 +138,16 @@ async function makeChange(
         tx,
       );
       return { updatedTransactionCount, updatedStagedTransactionCount, payee: undefined };
+    }
+    case "join_transfer": {
+      const { kind: _kind, ...request } = change;
+      await joinTransfer(actor, { ...request, allowDuplicate, idempotencyKey }, tx);
+      const isInTheBooks = request.other.kind === "committed";
+      return {
+        updatedTransactionCount: isInTheBooks ? 1 : 0,
+        updatedStagedTransactionCount: isInTheBooks ? 1 : 2,
+        payee: undefined,
+      };
     }
   }
 }
@@ -206,7 +219,7 @@ async function settled(
     // Whether it repeats another entry is a question for whoever commits it.
     makeChange(within, actor, change, { idempotencyKey: "proposal-check", allowDuplicate: true }),
   );
-  if (!("sourceCategoryIds" in change || "sourcePayees" in change)) {
+  if ("selection" in change || "transactionId" in change) {
     if (written.updatedTransactionCount === 0) {
       throw validationError("That would change nothing, so there is nothing to propose.");
     }
@@ -229,9 +242,11 @@ const summaryColumns = {
   createdAt: changeProposals.createdAt,
   subject: sql<
     string | null
-  >`coalesce(${transactions.payee}, ${categories.name}, ${changeProposals.request} ->> 'targetPayee')`,
+  >`coalesce(${transactions.payee}, ${stagedTransactions.draft} ->> 'payee', ${categories.name}, ${changeProposals.request} ->> 'targetPayee')`,
   transactionCount: sql<number | null>`case
     when ${changeProposals.kind} = 'update_transaction' then 1
+    when ${changeProposals.kind} = 'join_transfer'
+      then (${changeProposals.request} -> 'other' ->> 'kind' = 'committed')::int
     else jsonb_array_length(${changeProposals.request} -> 'selection' -> 'items')
   end`,
 };
@@ -242,7 +257,14 @@ const summaryColumns = {
  */
 const namedTransaction = and(
   eq(transactions.userId, changeProposals.userId),
-  sql`${transactions.id} = (${changeProposals.request} ->> 'transactionId')::uuid`,
+  sql`${transactions.id} = coalesce(
+    ${changeProposals.request} ->> 'transactionId',
+    ${changeProposals.request} -> 'other' ->> 'id'
+  )::uuid`,
+);
+const namedStage = and(
+  eq(stagedTransactions.userId, changeProposals.userId),
+  sql`${stagedTransactions.id} = (${changeProposals.request} ->> 'stagedId')::uuid`,
 );
 const targetCategory = and(
   eq(categories.userId, changeProposals.userId),
@@ -297,6 +319,7 @@ export async function createProposal(
       .select(summaryColumns)
       .from(changeProposals)
       .leftJoin(transactions, namedTransaction)
+      .leftJoin(stagedTransactions, namedStage)
       .leftJoin(categories, targetCategory)
       .where(owned(actor, row.id));
     const response = dated(summary);
@@ -311,6 +334,7 @@ export async function listProposals(actor: Actor): Promise<Page<ProposalSummary>
     .select(summaryColumns)
     .from(changeProposals)
     .leftJoin(transactions, namedTransaction)
+    .leftJoin(stagedTransactions, namedStage)
     .leftJoin(categories, targetCategory)
     .where(eq(changeProposals.userId, actor.userId))
     .orderBy(asc(changeProposals.createdAt), asc(changeProposals.id));
@@ -424,6 +448,7 @@ function sideOf(
     description: text(draft.description),
     notes: text(draft.notes),
     reference: text(draft.externalId),
+    destinationReference: draft.type === "transfer" ? text(draft.destinationExternalId) : [],
     template: name(names.templates, draft.templateId),
   };
 }
@@ -491,7 +516,7 @@ async function proposedTransactions(
     const after = stale
       ? before
       : change.kind === "update_transaction"
-        ? change.draft
+        ? withKeptReference(before, change.draft)
         : change.kind === "bulk_edit_transactions"
           ? applyBulkPatch(row, change.patch, legs.get(row.id))
           : before;
@@ -580,6 +605,7 @@ export async function getProposal(
     .select({ ...getTableColumns(changeProposals), ...summaryColumns })
     .from(changeProposals)
     .leftJoin(transactions, namedTransaction)
+    .leftJoin(stagedTransactions, namedStage)
     .leftJoin(categories, targetCategory)
     .where(owned(actor, id));
   if (!row) throw notFound(PROPOSAL_NOT_FOUND);
@@ -593,6 +619,16 @@ export async function getProposal(
         : proposedCategoryMerge(actor, change))),
       transactions: [],
       transactionsTruncated: false,
+      join: null,
+    };
+  }
+  if (change.kind === "join_transfer") {
+    return {
+      ...summary,
+      ...(await describeProposedJoin(getDb(), actor, change)),
+      transactions: [],
+      transactionsTruncated: false,
+      merge: null,
     };
   }
   // A transaction to make the change in and take it back, though it is a read.
@@ -609,6 +645,7 @@ export async function getProposal(
     transactions: shown,
     transactionsTruncated: shown.length < (summary.transactionCount ?? 0),
     merge: null,
+    join: null,
   };
 }
 

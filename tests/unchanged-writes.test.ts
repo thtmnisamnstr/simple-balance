@@ -25,6 +25,8 @@ const ALWAYS_A_CHANGE: Record<string, string> = {
   voidTransactions: "passes over a row already deleted and voids the rest",
   resolveCategoryByName: "writes only to bring a category back or to widen what it may carry",
   settleImportedCategories: "writes only to bring an archived category back",
+  settleJoinedHalves: "gives each half the entry its transfer became, or takes it out of the queue",
+  writeStage: "joins a row, gives it back, or changes its type to or from a transfer",
 };
 
 /** A write whose rows were compared by the function that planned them. */

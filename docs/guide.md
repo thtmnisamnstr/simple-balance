@@ -109,6 +109,18 @@ dropping a copy lands you on the next pair rather than back at the list. The
 badge on any single row still opens that pair directly, for when you only care
 about one.
 
+A card payment is on two statements, the account's and the card's, so importing
+both leaves a withdrawal and a deposit that are one transfer. Such a row is
+marked **Possible transfer** when something on another of your accounts, within
+ten days, moved the same amount the other way. Press **Review N possible
+transfers** to go through them. Every record that fits is shown and none is
+picked, because two payments of one amount in one week look the same from here.
+**Join as one transfer** makes them one, and **Keep separate** stops the pair
+being offered again. The menu on a joined transfer takes it apart, in Staged or
+on Transactions, and both records go back to what they were. Take it apart
+before turning it back into a deposit or a withdrawal, because otherwise one of
+the two records would be nowhere.
+
 One of Simple Balance's own exports needs no mapping at all. It says which
 account each row belongs to, and so can a file from a bank or another app: every
 account it names is listed before anything is staged, matched to yours by name,

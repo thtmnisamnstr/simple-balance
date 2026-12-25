@@ -622,6 +622,9 @@ const entrySchema = z.discriminatedUnion("type", [
       category: keySchema.optional(),
       notes: entryCommon.notes,
       externalId: entryCommon.externalId,
+      // Since 0.2.3. A file without it says only that no second bank's
+      // reference is known, which is all an earlier release could say.
+      destinationExternalId: transferFields.destinationExternalId,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
     })
@@ -682,6 +685,7 @@ const stagedDraftFileSchema = z
       .optional(),
     notes: stagedFields.notes,
     externalId: stagedFields.externalId,
+    destinationExternalId: stagedFields.destinationExternalId,
     template: keySchema.nullable().optional(),
   })
   .strict();

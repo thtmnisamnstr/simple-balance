@@ -5,7 +5,7 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** Four migrations, which run themselves, no new
+**Nothing to do by hand so far.** Five migrations, which run themselves, no new
 setting, and a deployment that changes nothing starts and serves what it did.
 Every agent connected before the upgrade stays connected after it. This note is
 written as work lands rather than when the release is cut.
@@ -46,6 +46,15 @@ running beside this release, it cannot answer an agent's `list_audit_events` for
 a page with something a program did on it. The browser shows such an entry as
 `http`.
 
+**The fifth, `0032_transfer_joins.sql`, rewrites no row.** It adds three empty
+columns and two indexes over them to the staged rows and the transactions, two
+values to the kinds of thing they may be, and one empty table, distributed with
+the rest on a cluster. Building the indexes reads both tables once, and nobody
+can read or write either until it is done: about what `0026` cost on the way to
+0.2.2. A 0.2.2 server running beside this release ignores all of it. If it
+commits a transfer that somebody has joined and not yet committed, that is one
+transfer in the books, as it should be.
+
 **A token you gave an agent now works on `/api/v1` as well as `/mcp`**, on the
 scopes you allowed it and for nothing more. Deleting an account, passwords and
 billing take none. If a proxy in front of your deployment let `/mcp` through for
@@ -60,7 +69,9 @@ template reminder that was missed, about the most recent day it missed.
 **Agents are offered more tools.** Three are for bank files, and an MCP client
 loads their descriptions with the rest, about 2,100 tokens at `ledger:read` and
 5,000 above it. Nine are for proposed changes: two at `ledger:read`, about 2,000
-tokens, eight at `ledger:stage` and all nine at `ledger:write`, about 15,000.
+tokens, eight at `ledger:stage` and all nine at `ledger:write`, about 15,000. Six
+are for the two halves of a transfer: two at `ledger:read`, three at
+`ledger:stage` and all six at `ledger:write`, about 3,900, 5,400 and 8,700.
 
 **An agent allowed only to propose can now ask to change what is already in the
 books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody
@@ -128,7 +139,9 @@ keeps two copies of its credentials, on two machines, is the one that meets this
 date by this release, so agents connected under either stay connected, and it
 does not read the four new ones. Rows from a bank file stay as they are, with the
 limits above on `list_import_batches` and `list_audit_events`, which last. A
-program using `/api/v1` stops working, because 0.2.2 takes no token there.
+transfer made of two records stays one, and 0.2.2 cannot take it apart or tell
+that the statement its second half came from has been imported. A program using
+`/api/v1` stops working, because 0.2.2 takes no token there.
 
 **`docs/citus-runbook.md` has a second step** for moving a database that is
 already on this release onto a cluster. A cluster that upgrades to it has nothing

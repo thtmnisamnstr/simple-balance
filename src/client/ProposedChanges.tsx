@@ -15,6 +15,7 @@ import { retainedIdempotencyKey } from "./idempotency.js";
 import { formatDate, formatTimestamp, movementSign, shownMoney } from "./money.js";
 import { transactionTypeLabels } from "./pages/TemplatesPage.js";
 import { useTimezone } from "./timezone.js";
+import { TransferHalves } from "./TransferJoin.js";
 
 const entries = (count: number) =>
   `${formatCount(count)} ${count === 1 ? "transaction" : "transactions"}`;
@@ -26,6 +27,9 @@ function headline({ kind, subject, transactionCount }: ProposalSummary) {
   if (kind === "merge_categories") return `Merge categories into ${name}`;
   if (kind === "merge_payees") return `Merge payees into ${name}`;
   if (kind === "update_transaction") return `Edit transaction ${name}`;
+  if (kind === "join_transfer") {
+    return subject === null ? "Join two records as a transfer" : `Join ${name} as a transfer`;
+  }
   const count = transactionCount ?? 0;
   return `${kind === "bulk_delete_transactions" ? "Delete" : "Edit"} ${entries(count)}`;
 }
@@ -46,6 +50,7 @@ const FIELD_LABELS: Record<ProposalChangeField, string> = {
   description: "Description",
   notes: "Notes",
   reference: "Bank reference",
+  destinationReference: "Receiving bank’s reference",
   template: "Template",
 };
 
@@ -79,7 +84,7 @@ function ProposedEntry({ entry }: { entry: ProposedTransaction }) {
       </strong>
       {entry.stale ? <Note>Changed since this was proposed.</Note> : null}
       {entry.changes.length ? (
-        <dl>
+        <dl className="fact-list">
           {entry.changes.map((change) => (
             <div key={change.field}>
               <dt>{FIELD_LABELS[change.field]}</dt>
@@ -120,6 +125,9 @@ function ProposedMerge({ kind, merge }: Pick<ProposalDetail, "kind" | "merge">) 
 
 const outcomeOf = (result: ProposalCommitResult) => {
   const { updatedTransactionCount: committed, updatedStagedTransactionCount: staged } = result;
+  if (result.kind === "join_transfer") {
+    return `Joined as one transfer, ${committed ? "in your books" : "still waiting below"}.`;
+  }
   const verb = result.kind === "bulk_delete_transactions" ? "deleted" : "changed";
   return `Proposed change committed. ${entries(committed)} ${verb}${
     staged ? `, and ${formatCount(staged)} staged ${staged === 1 ? "row" : "rows"}` : ""
@@ -208,8 +216,7 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
             <div>
               <h2>Proposed changes</h2>
               <p>
-                What an agent or a program asked to change about entries already in your books.
-                Nothing changes until you commit it.
+                What an agent or a program asked to change. Nothing changes until you commit it.
               </p>
             </div>
           </div>
@@ -279,6 +286,12 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
                 <p>These leave your balances. You can restore any of them afterward.</p>
               ) : null}
               <ProposedMerge kind={change.kind} merge={change.merge} />
+              {change.join ? (
+                <>
+                  <p>These two become one transfer. You can take it apart again afterward.</p>
+                  <TransferHalves from={change.join.from} to={change.join.to} />
+                </>
+              ) : null}
               {/* All of them: `transactionsTruncated` is for an agent, whose
                   reply is cut short, and this route never cuts one. */}
               {change.transactions.length ? (

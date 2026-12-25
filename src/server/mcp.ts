@@ -26,10 +26,12 @@ import {
   categoryUpdateSchema,
   commitStageSchema,
   dateRangeSchema,
+  declineTransferSchema,
   directTransactionCreateSchema,
   expectedVersionSchema,
   idempotencyKeySchema,
   isoDateSchema,
+  joinTransferSchema,
   listQuerySchema,
   MAX_BULK_SELECTION_ENTRIES,
   payeeListQuerySchema,
@@ -39,6 +41,7 @@ import {
   proposeBulkEditSchema,
   proposeCategoryMergeSchema,
   proposePayeeMergeSchema,
+  proposeTransferJoinSchema,
   proposeTransactionUpdateSchema,
   recurrenceCreateSchema,
   recurrenceUpdateSchema,
@@ -52,6 +55,7 @@ import {
   transactionTemplateCreateSchema,
   transactionTemplateUpdateSchema,
   transactionUpdateSchema,
+  transferMatchQuerySchema,
   uuid,
 } from "../shared/domain.js";
 import { getConfig } from "./config.js";
@@ -219,6 +223,13 @@ import {
   updateTransaction,
 } from "./services/transactions.js";
 import {
+  declineTransfer,
+  getTransferJoin,
+  getTransferMatches,
+  joinTransfer,
+  undoTransferJoin,
+} from "./services/transfer-matches.js";
+import {
   accountBalancesResultSchema,
   accountResultSchema,
   auditEventResultSchema,
@@ -273,9 +284,13 @@ import {
   recurrenceViewResultSchema,
   transactionTemplateResultSchema,
   committedProposalResultSchema,
+  declinedTransferResultSchema,
   discardedProposalResultSchema,
   proposalResultSchema,
   proposalSummaryResultSchema,
+  transferJoinResultSchema,
+  transferMatchesResultSchema,
+  undoneTransferJoinResultSchema,
 } from "./mcp-output-schemas.js";
 
 const toolResult = (result: unknown) => {
@@ -509,6 +524,8 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["get_proposal", "ledger:read"],
   ["get_financial_summary", "ledger:read"],
   ["get_staged_duplicate", "ledger:read"],
+  ["get_transfer_matches", "ledger:read"],
+  ["get_transfer_join", "ledger:read"],
   ["get_report", "ledger:read"],
   ["get_account_register", "ledger:read"],
   ["export_transactions_csv", "ledger:read"],
@@ -536,6 +553,7 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["propose_bulk_delete", "ledger:stage"],
   ["propose_category_merge", "ledger:stage"],
   ["propose_payee_merge", "ledger:stage"],
+  ["propose_transfer_join", "ledger:stage"],
   ["discard_proposal", "ledger:stage"],
   ["create_category_group", "ledger:write"],
   ["update_category_group", "ledger:write"],
@@ -573,6 +591,9 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["set_transaction_deleted", "ledger:write"],
   ["commit_staged_transactions", "ledger:write"],
   ["commit_proposal", "ledger:write"],
+  ["join_transfer", "ledger:write"],
+  ["decline_transfer_match", "ledger:write"],
+  ["undo_transfer_join", "ledger:write"],
   ["add_ledger_file", "ledger:write"],
   ["move_ledger_file", "ledger:write"],
 ]);
@@ -1115,7 +1136,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List proposed changes",
         description:
-          "List the changes to what is already in the books that are waiting for the person to decide, oldest first: an edit, a mass edit or delete, a category or payee merge. None of them affects a balance until it is committed. New entries waiting for review are `list_staged_transactions`.",
+          "List the changes that are waiting for the person to decide, oldest first: an edit, a mass edit or delete, a category or payee merge, two records to be made one transfer. None of them affects a balance until it is committed. New entries waiting for review are `list_staged_transactions`.",
         inputSchema: toolInput({}),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(proposalSummaryResultSchema)),
         annotations: readAnnotations,
@@ -1180,6 +1201,33 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         annotations: readAnnotations,
       },
       ({ id }) => runTool(() => getStagedDuplicateReview(actor, id)),
+    );
+    server.registerTool(
+      "get_transfer_matches",
+      {
+        title: "Find the other half of a transfer",
+        description:
+          "List the records that could be the other half of a transfer one waiting deposit or withdrawal is half of: the same amount the other way, on another account, within ten days, waiting or in the books. Both accounts' statements carry it, so until the two are one it counts as income and as spending. Nothing is picked: with several, ask the person which. With wider it adds records in another currency, which only the person can say belong together.",
+        inputSchema: toolInput({
+          id: recordIdSchema.describe("The waiting row to find the other half of."),
+          wider: transferMatchQuerySchema.shape.wider,
+        }),
+        outputSchema: mcpOutputSchema(transferMatchesResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id, ...input }) => runTool(() => getTransferMatches(actor, id, input)),
+    );
+    server.registerTool(
+      "get_transfer_join",
+      {
+        title: "Read what a transfer was made of",
+        description:
+          "Read the two records that were made one transfer, each as it was before, and the version undoing it takes. A staged row and a transaction name their join in joinId.",
+        inputSchema: toolInput({ id: recordIdSchema.describe("The joinId.") }),
+        outputSchema: mcpOutputSchema(transferJoinResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id }) => runTool(() => getTransferJoin(actor, id)),
     );
     server.registerTool(
       "get_report",
@@ -1641,6 +1689,18 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         annotations: additiveAnnotations,
       },
       (input) => runTool(() => createProposal(actor, { ...input, kind: "merge_payees" })),
+    );
+    server.registerTool(
+      "propose_transfer_join",
+      {
+        title: "Propose joining two halves of a transfer",
+        description:
+          "Ask for two records to be made one transfer, for the person to commit or discard. `get_transfer_matches` finds what a waiting row could be joined to. Where several fit, propose none and ask the person. Committed, it does what `join_transfer` does.",
+        inputSchema: proposeTransferJoinSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "join_transfer" })),
     );
     server.registerTool(
       "discard_proposal",
@@ -2370,7 +2430,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             "transaction.update",
             idempotencyKey,
             { id, input },
-            (tx) => updateTransaction(actor, id, input, tx),
+            (tx) => updateTransaction(actor, id, input, {}, tx),
           ),
         ),
     );
@@ -2448,6 +2508,62 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         annotations: unrecoverableAnnotations,
       },
       (input) => runTool(() => commitProposal(actor, input)),
+    );
+    server.registerTool(
+      "join_transfer",
+      {
+        title: "Join two halves of a transfer",
+        description:
+          "Make a waiting row and its other half one transfer, once the person has said they are. Two waiting rows become one waiting transfer. Where the other half is in the books, that transaction becomes the transfer, under everything `update_transaction` checks. Each keeps its own amount, and the transfer keeps both banks' references, so neither statement brings its half again. It can be undone with `undo_transfer_join`.",
+        inputSchema: joinTransferSchema.strict(),
+        outputSchema: mcpOutputSchema(transferJoinResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      (input) => runTool(() => joinTransfer(actor, input)),
+    );
+    server.registerTool(
+      "decline_transfer_match",
+      {
+        title: "Say two records are not one transfer",
+        description:
+          "Remember that the person has said these two are not one transfer, so that they are not offered as one again. It changes neither record, and joining them later is still possible.",
+        inputSchema: declineTransferSchema
+          .extend({ idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(declinedTransferResultSchema),
+        annotations: additiveAnnotations,
+      },
+      ({ idempotencyKey, ...input }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "transfer.decline", idempotencyKey, input, (tx) =>
+            declineTransfer(actor, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "undo_transfer_join",
+      {
+        title: "Undo a joined transfer",
+        description:
+          "Give back the two records a transfer was made of. The one that was taken in waits in the queue again. The other says what it said before the join, and stays in the books if it was in them, so a change made to the transfer since is lost: if there is one, confirm this with the person first. Read it with `get_transfer_join` first, and send the version it reports.",
+        inputSchema: toolInput({
+          id: recordIdSchema.describe("The joinId."),
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(undoneTransferJoinResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(
+            actor,
+            "transfer.undo",
+            idempotencyKey,
+            { id, expectedVersion },
+            (tx) => undoTransferJoin(actor, id, expectedVersion, tx),
+          ),
+        ),
     );
     server.registerTool(
       "add_ledger_file",

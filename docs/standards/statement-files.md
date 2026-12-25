@@ -18,7 +18,7 @@ page and the server both use it. `src/server/statement-worker.ts` finds the
 lines, `src/server/statement-rows.ts` says what they mean,
 `src/server/statement-write.ts` writes them, and
 `src/server/services/statement-file.ts` puts them in the queue and takes them
-out of the ledger. Three routes (`src/server/api.ts:2500-2528`) and the
+out of the ledger. Three routes (`src/server/api.ts:2509-2537`) and the
 `preview_statement_file`, `stage_statement_file` and `export_statement_file`
 tools are the ways in, and **Import/Export** is the page.
 
@@ -173,6 +173,8 @@ reference, the payee and the description stand in for it.
 - Two lines alike are two lines. A file with three where two are here brings the
   third.
 - A transfer with one half here stages the other half alone.
+- A transfer somebody made of two lines answers for both, by the reference each
+  bank gave its own. So does one still waiting, and one since taken apart.
 - A line is not compared with an entry somebody typed, or one from a CSV. The
   duplicate checks every staged row meets do that, as they do for a CSV
   ([`csv.md`](csv.md#10-duplicates)).

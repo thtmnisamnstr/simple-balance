@@ -11,9 +11,11 @@ import {
   Repeat,
   RotateCcw,
   Trash2,
+  Unlink,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useState, useRef } from "react";
 import { Link, payeeDetailSearch, useLocation, withoutLedgerText } from "./router.js";
+import { UndoJoin } from "./TransferJoin.js";
 import {
   api,
   ApiClientError,
@@ -298,6 +300,7 @@ export function TransactionBrowser({
   const [page, setPage] = useState(1);
   const deletion = useConfirm<number>();
   const rowDeletion = useConfirm<Transaction>();
+  const [undoing, setUndoing] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState<TransactionSortField>>({
     field: "date",
     direction: "desc",
@@ -1513,6 +1516,14 @@ export function TransactionBrowser({
                                 <button onClick={() => setSavingRecurrence(transaction)}>
                                   <Repeat size={15} /> Save as recurring transaction
                                 </button>
+                                {transaction.joinId ? (
+                                  <button
+                                    {...rowBlock}
+                                    onClick={() => setUndoing(transaction.joinId!)}
+                                  >
+                                    <Unlink size={15} /> Take this transfer apart
+                                  </button>
+                                ) : null}
                               </RowMenu>
                             </>
                           )}
@@ -1898,6 +1909,12 @@ export function TransactionBrowser({
           ) : null}
         </form>
       </Modal>
+      <UndoJoin
+        joinId={undoing}
+        onClose={() => setUndoing(null)}
+        onUndone={(message) => setBulkNotice({ kind: "success", message })}
+      />
+
       <ConfirmDialog
         open={rowDeletion.open}
         confirmLabel="Delete transaction"

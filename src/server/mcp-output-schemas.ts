@@ -22,6 +22,7 @@ import {
   transactionTypes,
   uuid,
   duplicateSideKinds,
+  entryTypes,
   budgetGroupLimitSources,
   budgetLimitSources,
   importBatchKinds,
@@ -29,6 +30,8 @@ import {
   plans,
   proposalChangeFields,
   proposalKinds,
+  type TransferJoin,
+  type TransferMatches,
 } from "../shared/domain.js";
 import {
   categoryResolutions,
@@ -274,6 +277,14 @@ export const transactionResultSchema = z
     externalId: nullableStringSchema.describe(
       "The reference this entry carried in the file it was imported from, if any, and what a re-import matches on so a statement line is not filed twice. Its presence means the payee, description and notes are text from that file rather than something this person typed.",
     ),
+    destinationExternalId: nullableStringSchema.describe(
+      "On a transfer, the reference the receiving account's bank gave it, where its own file brought one. externalId is then the sending bank's.",
+    ),
+    joinId: uuidSchema
+      .nullable()
+      .describe(
+        "Set where this was made of two records of one transfer: `get_transfer_join` reads both as they were, and `undo_transfer_join` gives them back.",
+      ),
     sourceAccountId: uuidSchema.nullable(),
     destinationAccountId: uuidSchema.nullable(),
     sourceAmount: decimalSchema.nullable(),
@@ -334,7 +345,7 @@ export const stagedTransactionResultSchema = z
     status: z
       .enum(stagedStatuses)
       .describe(
-        "staged is waiting for review, committed has become a real transaction — see committedTransactionId — and deleted was dropped from the queue.",
+        "staged is waiting for review, committed has become a real transaction — see committedTransactionId — deleted was dropped from the queue, and joined was one half of a transfer and is now part of it: joinId reads what it was.",
       ),
     draft: z.unknown(),
     rawData: z
@@ -363,6 +374,17 @@ export const stagedTransactionResultSchema = z
       .nullable()
       .describe(
         "A committed transaction that resembles this row closely enough to check before committing, or null.",
+      ),
+    possibleTransfer: z
+      .boolean()
+      .nullable()
+      .describe(
+        "Whether another record here looks like the other half of a transfer this row is one half of. `get_transfer_matches` lists them. Null is not worked out, as for repeatsStagedRow.",
+      ),
+    joinId: uuidSchema
+      .nullable()
+      .describe(
+        "Set where two records were made one transfer: `get_transfer_join` reads both as they were, and `undo_transfer_join` gives them back.",
       ),
     importBatchId: uuidSchema
       .nullable()
@@ -400,6 +422,80 @@ const duplicateReviewSideSchema = z.object({
 export const stagedDuplicateReviewResultSchema = z.object({
   first: duplicateReviewSideSchema,
   second: duplicateReviewSideSchema.nullable(),
+});
+
+const joinedHalfSchema = z.object({
+  type: z.enum(entryTypes),
+  date: isoDateSchema,
+  payee: z.string(),
+  description: nullableStringSchema,
+  notes: nullableStringSchema,
+  accountName: nullableStringSchema,
+  amount: decimalSchema,
+  currency: nullableStringSchema,
+  categoryName: nullableStringSchema,
+});
+
+const transferHalfSchema = joinedHalfSchema.extend({
+  kind: z.enum(duplicateSideKinds),
+  id: uuidSchema,
+  version: versionSchema,
+  accountId: uuidSchema,
+  accountName: z.string(),
+  currency: z.string(),
+});
+
+export const transferMatchesResultSchema = z.object({
+  half: transferHalfSchema,
+  matches: z.array(
+    transferHalfSchema.extend({
+      daysApart: z.number().int().nonnegative(),
+      otherCurrency: z
+        .boolean()
+        .describe("In another currency, so nothing here says whether the amounts agree."),
+      declined: z
+        .boolean()
+        .describe("The person has said already that these two are not one transfer."),
+      alsoFitsCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "How many other waiting rows this record could as well be the other half of. Above zero, ask which.",
+        ),
+    }),
+  ),
+  matchesTruncated: z.boolean(),
+} satisfies Record<keyof TransferMatches, z.ZodType>);
+
+export const transferJoinResultSchema = z.object({
+  id: uuidSchema,
+  transfer: z
+    .object({
+      kind: z.enum(duplicateSideKinds),
+      id: uuidSchema,
+      version: versionSchema,
+    })
+    .describe(
+      "What the two became: a transfer still waiting in the queue, or a transaction in the books.",
+    ),
+  from: joinedHalfSchema.describe("The withdrawal, as it was before."),
+  to: joinedHalfSchema.describe("The deposit, as it was before."),
+} satisfies Record<keyof TransferJoin, z.ZodType>);
+
+export const undoneTransferJoinResultSchema = z.object({
+  staged: z
+    .object({ id: uuidSchema, version: versionSchema })
+    .describe("The half that is waiting in the queue again."),
+  other: z
+    .object({ kind: z.enum(duplicateSideKinds), id: uuidSchema })
+    .describe("The half that was the transfer, which says again what it said before."),
+});
+
+export const declinedTransferResultSchema = z.object({
+  stagedId: uuidSchema,
+  other: z.object({ kind: z.enum(duplicateSideKinds), id: uuidSchema }),
+  declined: z.literal(true),
 });
 
 export function pageResultSchema<T extends z.ZodType>(itemSchema: T) {
@@ -1013,7 +1109,7 @@ export const proposalSummaryResultSchema = z.object({
   ),
   createdAt: timestampSchema,
   subject: nullableStringSchema.describe(
-    "The payee of the transaction it changes, or the name a merge merges into. Null for a mass edit or delete.",
+    "The payee of the record it changes, or the name a merge merges into. Null for a mass edit or delete.",
   ),
   transactionCount: z
     .number()
@@ -1074,6 +1170,12 @@ export const proposalResultSchema = proposalSummaryResultSchema.extend({
     })
     .nullable()
     .describe("The names a merge would fold together, or null for any other kind."),
+  join: z
+    .object({ from: transferHalfSchema.nullable(), to: transferHalfSchema.nullable() })
+    .nullable()
+    .describe(
+      "The two records a transfer would be made of, null for any other kind, and a side of it null where that record is no longer here to join.",
+    ),
 });
 
 export const committedProposalResultSchema = z.object({

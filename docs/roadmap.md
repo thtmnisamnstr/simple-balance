@@ -116,69 +116,32 @@ advertising differ between them (`docs/monetization.md`).
 
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
-| 1 | SB-037 | Match the two halves of a transfer | M | Two statements between them count a card payment as income and as spending |
-| 2 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
-| 3 | SB-039 | Suggest a category from the payee's last | S | The same |
-| 4 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 5 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
-| 6 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 7 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 8 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
-| 9 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 10 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 11 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 12 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 13 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 14 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 15 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 16 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 17 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 18 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 19 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 1 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
+| 2 | SB-039 | Suggest a category from the payee's last | S | The same |
+| 3 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
+| 4 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
+| 5 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 6 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
+| 7 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 8 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 9 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 10 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 11 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 12 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 13 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 14 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 15 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 16 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 17 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 18 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
-last and is now fourth. Bank sync was second and is seventeenth, because items 1
-to 4 are what a sync would need anyway. And transfers that arrive as two
-entries, and files that need fixing by hand, each have a story of their own near
-the top, because the same two complaints turned up in every field that was read.
-
-## SB-037 — Match the two halves of a transfer
-
-**Priority 206. Depends on nothing; SB-033 and SB-035 made it urgent.**
-
-A card payment is on the checking statement and on the card's. Import both and
-the books hold a withdrawal and a deposit: every balance is right, and income
-and spending are both too high by the payment. Now that a statement in any of
-five formats fills the queue, this happens once a month for everybody with a
-card.
-
-**Research.** Actual's request for it has [397 votes][actual-transfers], and a
-pull request for it has been open there since November. YNAB [rebuilt its card
-payment matching][ynab-cards] in August. Lunch Money and Money Manager Ex leave
-it to be done by hand. It is also most of what goes wrong when somebody arrives
-from Actual, Sure or two of their bank's own files.
-
-It is a suggestion somebody confirms, because two equal amounts a day apart are
-often two unrelated things. YNAB's published rule is a fair start: the same
-amount, within ten days.
-
-**Acceptance criteria**
-
-- A waiting deposit and a waiting withdrawal of the same amount and currency, on
-  two of the person's accounts and within ten days, are offered as one transfer,
-  showing both rows as they arrived
-- A waiting row is offered against a committed entry too, since the two
-  statements rarely arrive together. Accepting changes that entry through the
-  edit a person would make, and needs what that edit needs
-- Accepting leaves one transfer that remembers both banks' references, so
-  importing either statement again finds it
-- Two rows in different currencies are offered only when somebody asks, and both
-  amounts are kept as they are; no rate is worked out
-- One row with several possible halves shows them all and picks none
-- Saying no is remembered, and the pair is not offered again
-- Nothing is joined without somebody saying so, an agent with `ledger:stage` may
-  propose it, and undoing a join gives back the two rows
+last and is now third. Bank sync was second and is sixteenth, because items 1
+to 3 are what a sync would need anyway, with the matching of transfers, which is
+built (SB-037). And transfers that arrive as two entries, and files that need
+fixing by hand, each got a story of their own near the top, because the same two
+complaints turned up in every field that was read.
 
 ## SB-038 — Files that come in right the first time
 
@@ -871,9 +834,44 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first seven are written, tested and waiting for
+**done** is in a release. The first eight are written, tested and waiting for
 the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-037 — Match the two halves of a transfer
+
+**Priority 206. Done, unreleased, carrying migration 0032. Depends on nothing.**
+
+A card payment is on the checking statement and on the card's. Import both and
+the books held a withdrawal and a deposit: every balance right, and income and
+spending both too high by the payment, once a month for everybody with a card.
+Actual's request for this has [397 votes][actual-transfers]. YNAB [rebuilt its
+own][ynab-cards] in August.
+
+**What was built**
+
+- A waiting row is marked where another record on another of the person's
+  accounts moved the same amount and currency the other way within ten days,
+  whether that one is waiting or in the books. A page goes through them, showing
+  every record that fits and picking none.
+- Joining keeps one of the two and makes it the transfer. An entry in the books
+  is changed through the edit a person would make, and refused for what that
+  would be refused for. Two waiting rows leave one waiting transfer.
+- The transfer keeps both banks' references, so either statement imported again
+  adds nothing, before it is committed, after it, and after it is taken apart.
+- Records in another currency are shown only when somebody asks, and both
+  amounts are kept. No rate is worked out.
+- A pair turned down is not offered again, though it can still be asked for.
+- Taking a transfer apart gives both records back as they were.
+- An agent with `ledger:write` can do each of these. One with `ledger:stage` can
+  propose a join, which a person commits.
+
+**What is left**
+
+A split is not offered, because a transfer is filed under nothing and joining
+would lose how it was divided. A join does not travel in a Simple Balance file:
+the transfer does, with both references, and it cannot be taken apart in the
+copy it arrives in.
 
 ## SB-036 — Fix what is already known to be wrong
 

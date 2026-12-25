@@ -124,7 +124,7 @@ export type CategoryKind = (typeof categoryKinds)[number];
 export const transactionTypes = ["deposit", "withdrawal", "transfer"] as const;
 
 /** The two types that file under a category: a transfer has no category side. */
-const entryTypes = ["deposit", "withdrawal"] as const;
+export const entryTypes = ["deposit", "withdrawal"] as const;
 export type EntryType = (typeof entryTypes)[number];
 
 /** The two fields a draft names an account in, one per side of the movement. */
@@ -144,7 +144,7 @@ export type DuplicateSideKind = (typeof duplicateSideKinds)[number];
  * array literal, so a fourth value added to the other two compiles and the
  * database refuses it at run time.
  */
-export const stagedStatuses = ["staged", "committed", "deleted"] as const;
+export const stagedStatuses = ["staged", "committed", "deleted", "joined"] as const;
 export type StagedStatus = (typeof stagedStatuses)[number];
 export type TransactionType = (typeof transactionTypes)[number];
 
@@ -721,6 +721,12 @@ const transferDraftSchema = z
       .describe(
         "What arrived in toAccountId, in that account's currency, so a conversion records both real amounts rather than a rate. Required when the accounts differ in currency; on a same-currency transfer, omit it or match sourceAmount.",
       ),
+    // A transfer is on two statements, and each bank numbers its own line. One
+    // of its own type rather than a list, because a deposit and a withdrawal
+    // are on one statement each and have one reference to hold.
+    destinationExternalId: transactionCommon.externalId.describe(
+      "The reference the receiving account's bank gave this transfer, where that bank's own file brought one; externalId is then the sending bank's. Either one finds the transfer again when its statement is imported a second time. Bank-supplied text, like externalId.",
+    ),
   })
   .superRefine(checkTransactionLegs);
 
@@ -792,6 +798,12 @@ const stagedDraftSchema = z
       .optional()
       .describe(
         "The reference the row carried in the file it came from. It is what keeps a second import of the same statement from staging the same rows twice.",
+      ),
+    destinationExternalId: z
+      .unknown()
+      .optional()
+      .describe(
+        "On a transfer, the reference the receiving account's bank gave it, where each bank's file brought one of its own.",
       ),
     templateId: z
       .unknown()
@@ -1512,6 +1524,15 @@ export const dateRangeSchema = z.object({
  * week's.
  */
 export const LIKELY_DUPLICATE_DAYS = 3;
+
+/**
+ * How far apart the two halves of one transfer may be.
+ *
+ * Wider than the window above, because it is two banks rather than one bank and
+ * a person: a card payment leaves on a Friday, and the card posts it after the
+ * weekend and whatever days it takes to clear.
+ */
+export const TRANSFER_MATCH_DAYS = 10;
 
 export const reportNames = [
   "net-worth",
@@ -2588,6 +2609,7 @@ export const proposalKinds = [
   "bulk_delete_transactions",
   "merge_categories",
   "merge_payees",
+  "join_transfer",
 ] as const;
 export type ProposalKind = (typeof proposalKinds)[number];
 
@@ -2652,6 +2674,58 @@ export const proposePayeeMergeSchema = z
   })
   .strict();
 
+/** One of the two records a transfer is made of, as it was last read. */
+const transferHalfFields = {
+  kind: z
+    .enum(duplicateSideKinds)
+    .describe(
+      "Whether the other half is still waiting in the queue (staged) or already in the books (committed).",
+    ),
+  id: uuid().describe("The other half: a staged row's id or a transaction's, as `kind` says."),
+};
+
+const joinTransferFields = {
+  stagedId: uuid().describe("One half: a deposit or a withdrawal waiting in the queue."),
+  expectedVersion: expectedVersionSchema,
+  other: z
+    .object({ ...transferHalfFields, expectedVersion: expectedVersionSchema })
+    .strict()
+    .describe("The other half, on another account and the other way around."),
+};
+
+/** Two records of one transfer made into that transfer. */
+export const joinTransferSchema = z.object({
+  ...joinTransferFields,
+  allowDuplicate: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Join them even though the transfer they make looks like another entry in the books. Leave it false and read the refusal first.",
+    ),
+  idempotencyKey: idempotencyKeySchema,
+});
+
+export type JoinTransferInput = z.infer<typeof joinTransferSchema>;
+
+/** Two records somebody has said are not one transfer. */
+export const declineTransferSchema = z.object({
+  stagedId: uuid().describe("The waiting row the pair was offered on."),
+  other: z.object(transferHalfFields).strict().describe("The record it is not the other half of."),
+});
+
+export const transferMatchQuerySchema = z.object({
+  wider: queryBooleanSchema.describe(
+    "Also list records in another currency, whose amounts cannot say whether they match, and pairs somebody has already said are not a transfer. Both are left out unless asked for.",
+  ),
+});
+
+/** As many possible halves as one answer lists. */
+export const MAX_TRANSFER_MATCHES = 50;
+
+export const proposeTransferJoinSchema = z
+  .object({ ...joinTransferFields, ...proposalCommon })
+  .strict();
+
 /** The route's body: one kind, and that kind's own fields beside it. */
 export const proposalCreateSchema = z.discriminatedUnion("kind", [
   proposeTransactionUpdateSchema.extend({ kind: z.literal("update_transaction") }),
@@ -2659,6 +2733,7 @@ export const proposalCreateSchema = z.discriminatedUnion("kind", [
   proposeBulkDeleteSchema.extend({ kind: z.literal("bulk_delete_transactions") }),
   proposeCategoryMergeSchema.extend({ kind: z.literal("merge_categories") }),
   proposePayeeMergeSchema.extend({ kind: z.literal("merge_payees") }),
+  proposeTransferJoinSchema.extend({ kind: z.literal("join_transfer") }),
 ]);
 export type ProposalCreateInput = z.infer<typeof proposalCreateSchema>;
 
@@ -2692,6 +2767,7 @@ export const proposalChangeFields = [
   "description",
   "notes",
   "reference",
+  "destinationReference",
   "template",
 ] as const;
 export type ProposalChangeField = (typeof proposalChangeFields)[number];
@@ -2716,9 +2792,12 @@ export type ProposalSummary = {
   kind: ProposalKind;
   note: string | null;
   createdAt: string;
-  /** Whose name says which one it is: the transaction's payee, or what a merge merges into. */
+  /** Whose name says which one it is: the payee, or what a merge merges into. */
   subject: string | null;
-  /** Null for a merge, which takes whatever names its sources when it is committed. */
+  /**
+   * How many it changes that are in the books already. Null for a merge, which
+   * takes whatever names its sources when it is committed.
+   */
   transactionCount: number | null;
 };
 
@@ -2740,6 +2819,62 @@ export type ProposalDetail = ProposalSummary & {
   transactions: ProposedTransaction[];
   transactionsTruncated: boolean;
   merge: { sources: { name: string; transactionCount: number }[]; target: string } | null;
+  /** The two records a proposed transfer would be made of, as they are now. */
+  join: { from: TransferHalf | null; to: TransferHalf | null } | null;
+};
+
+/** One of two records that may be one transfer, in the names a person reads. */
+export type TransferHalf = {
+  kind: DuplicateSideKind;
+  id: string;
+  version: number;
+  type: EntryType;
+  date: string;
+  payee: string;
+  description: string | null;
+  notes: string | null;
+  accountId: string;
+  accountName: string;
+  amount: string;
+  currency: string;
+  categoryName: string | null;
+};
+
+/** A record that may be the other half, and what stands against it. */
+export type TransferMatch = TransferHalf & {
+  daysApart: number;
+  /** In another currency, so nothing but somebody's word says the amounts agree. */
+  otherCurrency: boolean;
+  /** Somebody has said already that these two are not one transfer. */
+  declined: boolean;
+  /** How many other waiting rows this record could as well be the other half of. */
+  alsoFitsCount: number;
+};
+
+export type TransferMatches = {
+  half: TransferHalf;
+  matches: TransferMatch[];
+  matchesTruncated: boolean;
+};
+
+/** One of the two records a transfer was made of, as it was before. */
+export type JoinedHalf = Omit<
+  TransferHalf,
+  "kind" | "id" | "version" | "accountId" | "accountName" | "currency"
+> & {
+  /** Null where the account is no longer here. */
+  accountName: string | null;
+  currency: string | null;
+};
+
+/** A transfer made of two records, and what each of them said before. */
+export type TransferJoin = {
+  /** The row that went, which is what the join is known by. */
+  id: string;
+  /** What the two became: a transfer still waiting, or one in the books. */
+  transfer: { kind: DuplicateSideKind; id: string; version: number };
+  from: JoinedHalf;
+  to: JoinedHalf;
 };
 
 export type ProposalCommitResult = {
@@ -2766,10 +2901,10 @@ export const stageListQuerySchema = listQuerySchema
     importBatchId: uuid().optional().describe("Only rows from this CSV or Simple Balance file."),
     recurrenceId: uuid().optional().describe("Only rows proposed by this recurrence."),
     validity: z
-      .enum(["valid", "invalid", "duplicate"])
+      .enum(["valid", "invalid", "duplicate", "transfer"])
       .optional()
       .describe(
-        "Only rows that would commit cleanly, only rows with an issue, or only rows that look like something already in the ledger.",
+        "Only rows that would commit cleanly, only rows with an issue, only rows that look like something already in the ledger or the queue, or only rows that may be one half of a transfer whose other half is here too.",
       ),
   });
 

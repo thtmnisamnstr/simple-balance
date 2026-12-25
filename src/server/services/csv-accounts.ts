@@ -368,7 +368,7 @@ export async function repeatedTransfers(tx: DbTransaction, actor: Actor, rows: r
     .where(
       and(
         eq(stagedTransactions.userId, actor.userId),
-        inArray(stagedTransactions.status, ["staged", "committed"]),
+        inArray(stagedTransactions.status, ["staged", "committed", "joined"]),
         isNull(stagedTransactions.deletedAt),
         isNotNull(stagedTransactions.importBatchId),
         or(isNull(stagedTransactions.committedTransactionId), isNull(transactions.deletedAt)),

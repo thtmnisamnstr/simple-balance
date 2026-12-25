@@ -653,7 +653,7 @@ async function countRows(
     const [row] = await tx
       .select({
         total: count(),
-        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0)), 0)::text`,
+        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0) + coalesce(octet_length(${transactions.destinationExternalId}), 0)), 0)::text`,
       })
       .from(transactions)
       .where(and(...entryScope));
@@ -893,6 +893,7 @@ const STAGED_PASSTHROUGH = [
   "categoryKind",
   "notes",
   "externalId",
+  "destinationExternalId",
 ] as const;
 const STAGED_AMOUNTS = ["amount", "sourceAmount", "destinationAmount"] as const;
 
@@ -1001,6 +1002,7 @@ export function assembleLedgerFile(
         to: account(draft.toAccountId),
         sourceAmount: draft.sourceAmount,
         destinationAmount: draft.destinationAmount,
+        ...present("destinationExternalId", draft.destinationExternalId),
       };
     }
     const legs = draft.legs?.map((leg) => ({
@@ -1418,7 +1420,8 @@ function readPart(text: string): LedgerFile {
  *   entry is a decision about it and importing it again would undo that;
  * - a waiting row's own id, which is the origin its export wrote when the row
  *   never had one of its own;
- * - a waiting row's `import_origin`;
+ * - a waiting row's `import_origin`, and either of a row that was joined to
+ *   another as one transfer, which is here as half of that transfer;
  * - the id of a row with no origin that has been committed, which is the
  *   origin its entry is exported under from then on (`readCommittedFrom`), so
  *   a file written while the row waited is still skipped once it is in the
@@ -1448,11 +1451,12 @@ async function findImportOrigins(
        and import_origin = any(${wanted()})
     union
     select id::text from staged_transaction
-     where user_id = ${actor.userId} and status = 'staged' and id = any(${wanted()})
+     where user_id = ${actor.userId} and status in ('staged', 'joined')
+       and id = any(${wanted()})
     union
     select import_origin::text from staged_transaction
-     where user_id = ${actor.userId} and status = 'staged' and import_origin is not null
-       and import_origin = any(${wanted()})
+     where user_id = ${actor.userId} and status in ('staged', 'joined')
+       and import_origin is not null and import_origin = any(${wanted()})
     union
     select id::text from staged_transaction
      where user_id = ${actor.userId} and status = 'committed' and import_origin is null

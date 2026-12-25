@@ -22,6 +22,7 @@ const editDetail: ProposalDetail = {
   stale: false,
   transactionsTruncated: false,
   merge: null,
+  join: null,
   transactions: [
     {
       id: "22222222-2222-4222-8222-222222222222",
@@ -67,6 +68,7 @@ const mergeDetail: ProposalDetail = {
   ...merge,
   stale: false,
   transactionsTruncated: false,
+  join: null,
   transactions: [],
   merge: {
     target: "Market",
@@ -191,6 +193,59 @@ describe("the changes an agent proposed", () => {
     expect(await within(dialog).findByText("MARKET ST")).toBeVisible();
     expect(dialog).toHaveTextContent("Mkt · 1,200 transactions");
     expect(dialog).toHaveTextContent("these names are gone afterward. There is no undo.");
+  });
+
+  it("shows both records a proposed transfer would join, and says where it went", async () => {
+    const half = {
+      kind: "staged",
+      version: 1,
+      date: "2026-03-06",
+      description: null,
+      notes: null,
+      amount: "250",
+      currency: "USD",
+      categoryName: null,
+    } as const;
+    show(
+      [
+        {
+          id: "44444444-4444-4444-8444-444444444444",
+          kind: "join_transfer",
+          note: null,
+          createdAt: "2026-04-02T12:00:00.000Z",
+          subject: "CARD PAYMENT",
+          transactionCount: null,
+          stale: false,
+          transactionsTruncated: false,
+          transactions: [],
+          merge: null,
+          join: {
+            from: {
+              ...half,
+              id: "55555555-5555-4555-8555-555555555555",
+              type: "withdrawal",
+              payee: "CARD PAYMENT",
+              accountId: "66666666-6666-4666-8666-666666666666",
+              accountName: "Checking",
+            },
+            to: null,
+          },
+        },
+      ],
+      () => ({
+        body: {
+          id: "44444444-4444-4444-8444-444444444444",
+          kind: "join_transfer",
+          updatedTransactionCount: 0,
+          updatedStagedTransactionCount: 2,
+        },
+      }),
+    );
+    const dialog = await open("Join “CARD PAYMENT” as a transfer");
+    expect(await within(dialog).findByText(/Money out/)).toHaveTextContent("Money out · −$250.00");
+    expect(dialog).toHaveTextContent("Money inThis record has changed or is not here anymore.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Commit change" }));
+    await screen.findByText("Joined as one transfer, still waiting below.");
   });
 
   it("commits the one on screen, says what changed and hands it focus", async () => {

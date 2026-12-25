@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1839`, `src/server/http-security.ts:535` and `:1008`),
+(`src/server/api.ts:1848`, `src/server/http-security.ts:535` and `:1008`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -260,13 +260,11 @@ It is a tuple now (`src/server/mcp.ts`), and the array is that tuple.
 **Not caught: a `z.enum` of literals that restates a tuple.** The case that reads
 literal enums looks only for sets *nobody* wrote a tuple for, and the case that
 compares against tuples reads unions alone, so the one spelling between them
-passes both. There is one: the direction in a move's report of transactions
-whose other half lands on another side here, `driftSchema`
-(`src/shared/ledger-file-import.ts:742-743`), spells `"deposit"` and
-`"withdrawal"` where `entryTypes` in `src/shared/domain.ts:127` already holds
-them, unexported. Found by the release audit of October 2026 and left open,
-because closing it is an export and a third comparison in that test rather
-than a sentence here.
+passes both. The release audit of October 2026 found one, in `driftSchema`
+(`src/shared/ledger-file-import.ts`), which spelled `"deposit"` and
+`"withdrawal"` beside the tuple that held them. It reads `entryTypes`
+(`src/shared/domain.ts:127`) now that the tuple is exported. A third comparison
+in that test is what would catch the next.
 
 `tests/client-closed-sets.test.ts` covers the one position that check cannot
 reach. Its `inlineUnions()` anchors on what may precede a *type* — a property, an
@@ -332,7 +330,7 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1543`.)
+(`src/shared/domain.ts:1564`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
@@ -340,7 +338,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:3809-3812`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:3944-3947`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
@@ -627,11 +625,11 @@ needs, then optionals with defaults, and `transaction?: DbTransaction` last:
 
 ```ts
 createTransaction(actor, draft, idempotencyKey, allowDuplicate?, transaction?)
-updateTransaction(actor, id, input, transaction?)
+updateTransaction(actor, id, input, options?, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1261`, `:2682` and `:2817`.)
+(`src/server/services/transactions.ts:1268`, `:2719` and `:2861`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance

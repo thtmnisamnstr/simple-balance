@@ -7,6 +7,7 @@ import { oauthTransaction, retryingDeadlocks } from "../db/oauth-transaction.js"
 import {
   auditEvents,
   categories,
+  declinedTransfers,
   idempotencyRecords,
   importBatches,
   ledgerAccounts,
@@ -180,7 +181,13 @@ export async function summarizeOwnData(actor: Actor): Promise<OwnDataSummary> {
  * allow: a staged row may name the transaction it became. A transaction's legs
  * and postings go with it.
  */
-const GROWS_WITH_USE = [stagedTransactions, transactions, auditEvents, idempotencyRecords] as const;
+const GROWS_WITH_USE = [
+  stagedTransactions,
+  transactions,
+  declinedTransfers,
+  auditEvents,
+  idempotencyRecords,
+] as const;
 
 export type AccountDeletionResult = {
   deleted: true;

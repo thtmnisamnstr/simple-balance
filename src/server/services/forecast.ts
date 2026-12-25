@@ -628,7 +628,12 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
           lte(stagedTransactions.occurrenceDate, windowEnd),
         ),
       );
-    for (const row of rows) decided.set(`${row.recurrenceId}:${row.occurrenceDate}`, row.status);
+    for (const row of rows) {
+      // One joined to another as a transfer is wherever that transfer is.
+      const status =
+        row.status === "joined" ? (row.entryId === null ? "staged" : "committed") : row.status;
+      decided.set(`${row.recurrenceId}:${row.occurrenceDate}`, status);
+    }
     // One that came out of a schedule's own row has stood for that occurrence
     // already, and may not stand for another schedule's as well.
     const linked = new Set(rows.map((row) => row.entryId));

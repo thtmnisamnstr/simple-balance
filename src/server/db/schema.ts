@@ -668,6 +668,10 @@ export const transactions = pgTable(
     importOrigin: uuid("import_origin"),
     notes: text("notes"),
     externalId: text("external_id"),
+    // A transfer is a line on two statements, and each bank numbers its own.
+    // `external_id` is the only reference of an entry one file brought, and
+    // the sending bank's once a second file has brought the other half.
+    destinationExternalId: text("destination_external_id"),
     sourceAccountId: uuid("source_account_id"),
     destinationAccountId: uuid("destination_account_id"),
     sourceAmount: numeric("source_amount", { precision: 44, scale: 18 }),
@@ -722,6 +726,9 @@ export const transactions = pgTable(
     index("transaction_user_category_idx").on(table.userId, table.categoryId),
     index("transaction_user_template_idx").on(table.userId, table.templateId),
     index("transaction_external_id_idx").on(table.userId, table.externalId),
+    index("transaction_destination_external_id_idx")
+      .on(table.userId, table.destinationExternalId)
+      .where(sql`${table.destinationExternalId} is not null`),
     // One entry per origin per ledger, which is the rule an import's skip
     // rests on, held where two concurrent imports cannot both pass it.
     // Unique rather than only indexed because the skip is a read and a read
@@ -1034,6 +1041,14 @@ export const stagedTransactions = pgTable(
     // what stops a second import of the same file staging the row twice while
     // the first is still waiting for review.
     importOrigin: uuid("import_origin"),
+    // Set on a `joined` row, which is one half of a transfer somebody made of
+    // two records. The row keeps what it said, so that importing its statement
+    // again finds it and undoing the join gives it back. `joinedIntoId` is the
+    // waiting row that became the transfer, and `committedTransactionId` the
+    // entry it is, or has since been committed as. `joinedDraft` is what that
+    // other record said before, which is the half this row does not hold.
+    joinedIntoId: uuid("joined_into_id"),
+    joinedDraft: jsonb("joined_draft"),
     version: integer("version").default(1).notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
@@ -1067,6 +1082,10 @@ export const stagedTransactions = pgTable(
     // check is a sequential scan of the queue for every transaction removed.
     index("staged_duplicate_of_reference_idx").on(table.userId, table.duplicateOfId),
     index("staged_committed_reference_idx").on(table.userId, table.committedTransactionId),
+    // From a waiting transfer to the row that was joined into it.
+    index("staged_user_joined_into_idx")
+      .on(table.userId, table.joinedIntoId)
+      .where(sql`${table.joinedIntoId} is not null`),
     // Finding the rows that share a fingerprint is a grouped lookup.
     index("staged_user_duplicate_key_idx").on(table.userId, table.duplicateKey),
     // The same expression over the draft's payee, for the same reason: the
@@ -1120,9 +1139,38 @@ export const stagedTransactions = pgTable(
           and ${table.deletedAt} is null
           and ${table.committedTransactionId} is not null
         )
+        or
+        (
+          ${table.status}::text = 'joined'
+          and ${table.deletedAt} is null
+          and ${table.joinedDraft} is not null
+          and (${table.joinedIntoId} is not null or ${table.committedTransactionId} is not null)
+        )
       `,
     ),
   ],
+);
+
+/**
+ * Two records somebody has said are not one transfer, so they are not offered
+ * as one again.
+ *
+ * Each id is what that record was first known by here: a staged row's own, also
+ * once it has been committed and is an entry, and an entry's only where no row
+ * was ever behind it. No foreign key, because the answer outlives either record
+ * and says nothing about anything else once they are gone.
+ */
+export const declinedTransfers = pgTable(
+  "declined_transfer",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    withdrawalId: uuid("withdrawal_id").notNull(),
+    depositId: uuid("deposit_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.withdrawalId, table.depositId] })],
 );
 
 export const idempotencyRecords = pgTable(

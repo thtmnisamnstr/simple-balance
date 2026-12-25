@@ -65,6 +65,9 @@ const operationWords: Record<string, string> = {
   create_from_stage: "committed from the staged queue",
   commit: "committed",
   discard: "discarded",
+  join: "joined to another as one transfer",
+  unjoin: "taken back out of a transfer",
+  decline_transfer: "marked as not half of a transfer",
   moveOnMerge: "moved by a category merge",
   activate: "marked in use",
   // The other half of the one-time choice of accounts in use: the ones left

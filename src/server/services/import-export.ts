@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
+  atMost,
   categoryCreateSchema,
   isoDateSchema,
   transactionDraftSchema,
@@ -271,6 +272,7 @@ function appExportDraft(
   const roundtripExtras = z
     .object({
       externalId: z.string().max(200).nullable().optional(),
+      destinationExternalId: z.string().max(200, atMost("A reference", 200)).nullable().optional(),
       categoryName: z.string().trim().min(1).max(120).nullable().optional(),
     })
     .safeParse(roundtripJson);
@@ -326,6 +328,9 @@ function appExportDraft(
       restoreNeutralizedCell(row[APP_CSV_EXTERNAL_ID_COLUMN] || "") ||
       null,
   };
+  // The JSON alone, because a column of its own would be blank on every row of
+  // a file from a release that has none.
+  const destinationExternalId = roundtripExtras.data?.destinationExternalId || null;
 
   if (row.transaction_type === "transfer" && !named) {
     return {
@@ -334,6 +339,7 @@ function appExportDraft(
         type: "transfer",
         sourceAmount: row.source_amount,
         destinationAmount: row.destination_amount,
+        destinationExternalId,
         ...common,
       },
       issues: [
@@ -355,6 +361,7 @@ function appExportDraft(
       toAccountId: otherAccountId,
       sourceAmount: row.source_amount,
       destinationAmount: row.destination_amount,
+      destinationExternalId,
       ...common,
     };
     if (accountId && accountId === otherAccountId) {
@@ -1484,6 +1491,9 @@ export async function exportTransactionsCsv(
       notes: transaction.notes,
       categoryName: transaction.category?.name ?? null,
       externalId: transaction.externalId ?? null,
+      ...(transaction.destinationExternalId
+        ? { destinationExternalId: transaction.destinationExternalId }
+        : {}),
     }),
     [APP_CSV_ACCOUNT_COLUMN]: (transaction.sourceAccount ?? transaction.destinationAccount)?.name,
     source_account_id: transaction.sourceAccountId,

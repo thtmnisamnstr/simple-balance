@@ -3,8 +3,10 @@ import {
   count,
   eq,
   inArray,
+  isNull,
   ne,
   notInArray,
+  or,
   sql,
   type SQL,
   getTableColumns,
@@ -22,7 +24,6 @@ import type {
   StageSortField,
 } from "../../shared/domain.js";
 import {
-  LIKELY_DUPLICATE_DAYS,
   bulkDeleteStageSchema,
   bulkStageEditSchema,
   bulkStageFilterSelectionRequestSchema,
@@ -65,6 +66,14 @@ import {
   writeAuditMany,
 } from "./helpers.js";
 import { type SortPlan, keysetAfter, ordered } from "./sorting.js";
+import {
+  draftAmount,
+  joinedRowOf,
+  likelyDuplicateOfId,
+  possibleTransferIds,
+  possiblyDuplicate,
+  repeatsAnotherStagedRow,
+} from "./staged-sql.js";
 import { ledgerWrites, stagedRowsCommitted } from "../metrics.js";
 import { plainAmount } from "../../shared/amounts.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
@@ -81,23 +90,28 @@ import { canonicalizeStagedDraftPayee, isPayee } from "./payees.js";
 import {
   assertNoneBecomeRefunds,
   createTransactionWithinTx,
+  assertKeepsJoinedHalf,
   duplicateClaims,
   findDuplicate,
+  joinedHalvesOf,
   getTransaction,
   type LedgerReferences,
   loadLedgerReferences,
   lockTransactionDuplicateKeys,
   stagedDuplicateKey,
   prepareTransaction,
+  withKeptReference,
 } from "./transactions.js";
 
 export type StageView = ReturnType<typeof stageView>;
 const referenceUuidSchema = z.string().uuid();
 
-function stageView(
+export function stageView(
   row: StagedTransactionRow & {
     repeatsStagedRow?: boolean;
+    possibleTransfer?: boolean;
     likelyDuplicateOfId?: string | null;
+    joinId?: string | null;
     cursorSort?: unknown;
   },
 ) {
@@ -106,7 +120,13 @@ function stageView(
   const {
     duplicateKey: _duplicateKey,
     repeatsStagedRow,
+    possibleTransfer,
     likelyDuplicateOfId: likely,
+    joinId,
+    // What another record said before a join, which `getTransferJoin` answers
+    // with in words rather than as somebody else's draft beside this one.
+    joinedIntoId,
+    joinedDraft: _joinedDraft,
     // An ordering expression is presentation, not a row: the committed list
     // strips its copy for the same reason, and leaving it here published a
     // column of internals on every staged row over HTTP and MCP.
@@ -126,6 +146,11 @@ function stageView(
     // rather than no, and saying `false` there contradicted what the same row
     // reports in a list.
     repeatsStagedRow: repeatsStagedRow ?? null,
+    possibleTransfer: possibleTransfer ?? null,
+    // A row that went into a transfer is what its join is known by, and the
+    // transfer it went into names that row.
+    joinId: row.status === "joined" ? row.id : (joinId ?? null),
+    ...(joinedIntoId === null ? {} : { joinedIntoId }),
     // Same rule as above, but two callers compare against the ledger rather than
     // one: the list, and the duplicate review on the row it was asked about.
     // Where neither did the answer is unknown rather than none.
@@ -170,7 +195,7 @@ export async function lockStagedDraftReferences(
   await lockPayeeNamespace(tx, actor);
 }
 
-async function validateDraft(
+export async function validateDraft(
   tx: DbTransaction,
   actor: Actor,
   input: unknown,
@@ -520,19 +545,6 @@ export async function insertImportedStages(
 }
 
 /**
- * `decimalStringSchema`'s rule, written for PostgreSQL: at most 26 digits before
- * the point and 18 after.
- *
- * The bound is the whole point. Guarding a `::numeric` cast on shape alone
- * admits literals `numeric` cannot hold, and a draft amount of two hundred
- * thousand digits then raises SQLSTATE 22003 and takes the queue down on its
- * default sort — the same failure, and the same dead end, as an impossible date.
- * Anything the domain would accept casts; anything it would not lands as NULL,
- * which is where a draft the person still has to fix belongs anyway.
- */
-const DRAFT_DECIMAL = "^-?(0|[1-9][0-9]{0,25})(\\.[0-9]{1,18})?$";
-
-/**
  * A staged row is a draft, so the columns the queue shows live inside unvalidated
  * JSON. Every expression here reads that JSON as text and compares it as text,
  * which keeps a malformed draft from turning a sort into a cast error.
@@ -623,163 +635,6 @@ function stageSortPlan(
     }
   }
 }
-
-/**
- * A row is a possible duplicate when it matches something already committed, or
- * when another row still waiting in the queue carries the same fingerprint.
- * Only the first was recorded before, so two imported copies of one statement
- * were refused at commit while this filter found nothing to show for it.
- *
- * At module scope because it depends on no query, and both the filter and the
- * flag the list reports read it.
- *
- * Two rows that each carry an origin from a Simple Balance file, and different
- * ones, are two entries the ledger they came from committed separately, so
- * neither is "another row still waiting" for the other — the rule
- * `findDuplicate` follows against the books. A row without one is compared as
- * it always was. Equal origins never meet here: a second waiting row for one
- * origin is what `staged_user_import_origin_unique` refuses.
- */
-const differentOrigins = (other: SQL) => sql`(
-  ${other} is not null
-  and ${stagedTransactions.importOrigin} is not null
-  and ${other} <> ${stagedTransactions.importOrigin}
-)`;
-
-const repeatsAnotherStagedRow = sql`(
-  ${stagedTransactions.duplicateKey} is not null
-  and exists (
-    select 1 from staged_transaction other
-    where other.user_id = ${stagedTransactions.userId}
-      and other.status = 'staged'
-      and other.deleted_at is null
-      and other.duplicate_key = ${stagedTransactions.duplicateKey}
-      and other.id <> ${stagedTransactions.id}
-      and not ${differentOrigins(sql`other.import_origin`)}
-  )
-)`;
-/**
- * Whether a committed transaction looks like the same money as this staged row.
- *
- * Deliberately looser than `findDuplicate`, which is the guard a commit runs and
- * demands the same day and the same payee. Neither survives a real import: the
- * bank posts when it settles rather than when the card was swiped, and it names
- * the merchant its own way. What does survive is the amount, so that is the
- * anchor, with the account and the direction to keep two unrelated spends of the
- * same size apart and a few days of latitude on the date. Payee and category are
- * ignored on purpose, being the two fields most likely to differ.
- *
- * A one-sided row is compared with transfers too, on the side it names. The
- * bank goes on writing a payment to a card as money that left, whatever
- * somebody turned that line into the first time it was imported.
- *
- * Advisory only. It badges the queue and opens the review; the strict guard is
- * what still decides whether a commit is refused, because loosening that would
- * start turning down two genuine coffees bought on one card in one week.
- */
-const draftAmount = (field: string) => sql`(
-  case
-    when ${stagedTransactions.draft} ->> ${field} ~ ${DRAFT_DECIMAL}
-      then (${stagedTransactions.draft} ->> ${field})::numeric
-  end
-)`;
-
-const likelyCommittedMatch = sql`(
-  select candidate.id
-  from ledger_transaction candidate
-  where candidate.user_id = ${stagedTransactions.userId}
-    and candidate.deleted_at is null
-    and not ${differentOrigins(sql`candidate.import_origin`)}
-    and abs(
-      candidate.date - (${stagedTransactions.draft} ->> 'date')::date
-    ) <= ${LIKELY_DUPLICATE_DAYS}
-    and (
-      (
-        candidate.type in ('deposit', 'transfer')
-        and ${stagedTransactions.draft} ->> 'type' = 'deposit'
-        and candidate.destination_account_id::text
-          = ${stagedTransactions.draft} ->> 'toAccountId'
-        and candidate.destination_amount = ${draftAmount("amount")}
-      )
-      or (
-        candidate.type in ('withdrawal', 'transfer')
-        and ${stagedTransactions.draft} ->> 'type' = 'withdrawal'
-        and candidate.source_account_id::text
-          = ${stagedTransactions.draft} ->> 'fromAccountId'
-        and candidate.source_amount = ${draftAmount("amount")}
-      )
-      or (
-        ${stagedTransactions.draft} ->> 'type' = 'transfer'
-        and candidate.type = 'withdrawal'
-        and candidate.source_account_id::text
-          = ${stagedTransactions.draft} ->> 'fromAccountId'
-        and candidate.source_amount = ${draftAmount("sourceAmount")}
-      )
-      or (
-        ${stagedTransactions.draft} ->> 'type' = 'transfer'
-        and candidate.type = 'deposit'
-        and candidate.destination_account_id::text
-          = ${stagedTransactions.draft} ->> 'toAccountId'
-        and candidate.destination_amount
-          = coalesce(${draftAmount("destinationAmount")}, ${draftAmount("sourceAmount")})
-      )
-      or (
-        ${stagedTransactions.draft} ->> 'type' = 'transfer'
-        and candidate.type = 'transfer'
-        and candidate.source_account_id::text
-          = ${stagedTransactions.draft} ->> 'fromAccountId'
-        and candidate.destination_account_id::text
-          = ${stagedTransactions.draft} ->> 'toAccountId'
-        and candidate.source_amount = ${draftAmount("sourceAmount")}
-      )
-    )
-  order by
-    abs(candidate.date - (${stagedTransactions.draft} ->> 'date')::date),
-    (candidate.type::text = ${stagedTransactions.draft} ->> 'type') desc,
-    candidate.date desc,
-    candidate.id
-  limit 1
-)`;
-
-/**
- * The date cast would raise on a row whose draft holds whatever a CSV put in
- * that column, and those are exactly the rows somebody is in the queue to fix.
- * A `case` is the one construct that promises not to evaluate the branch it
- * does not take.
- *
- * The shape of a date is not enough to make it castable: `2026-02-30` and
- * `2026-13-01` both match the pattern and PostgreSQL refuses both, which took
- * the whole queue down with SQLSTATE 22008 for as long as one such row existed
- * — the queue being the only place that row could be seen and fixed. So the
- * guard asks what validation already decided instead of trying to out-guess the
- * calendar: a row reaches the cast only if nothing filed an issue against its
- * date, and only if its type named one of the union branches. The second term
- * is not redundant. An unrecognized type fails the discriminator, so Zod never
- * reaches the date at all and files nothing against it; such a row would carry
- * a bad date and no date issue.
- */
-const guardedByDate = (expression: SQL) => sql`(
-  case
-    when ${stagedTransactions.draft} ->> 'date' ~ '^\\d{4}-\\d{2}-\\d{2}$'
-      and ${stagedTransactions.draft} ->> 'type'
-        in ('deposit', 'withdrawal', 'transfer')
-      and not exists (
-        select 1
-        from jsonb_array_elements(${stagedTransactions.validationIssues}) as issue
-        where issue ->> 'field' = 'date'
-      )
-      then ${expression}
-  end
-)`;
-
-const likelyDuplicateOfId = guardedByDate(likelyCommittedMatch);
-const repeatsCommittedRow = sql`${guardedByDate(sql`exists ${likelyCommittedMatch}`)} is true`;
-
-const possiblyDuplicate = sql`(
-  ${stagedTransactions.duplicateOfId} is not null
-  or ${repeatsAnotherStagedRow}
-  or ${repeatsCommittedRow}
-)`;
 
 export type StageFilterQuery = Pick<
   z.infer<typeof stageListQuerySchema>,
@@ -883,6 +738,8 @@ export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
     conditions.push(sql`jsonb_array_length(${stagedTransactions.validationIssues}) > 0`);
   } else if (query.validity === "duplicate") {
     conditions.push(possiblyDuplicate);
+  } else if (query.validity === "transfer") {
+    conditions.push(sql`${stagedTransactions.id} in ${possibleTransferIds(actor.userId)}`);
   }
   return conditions;
 }
@@ -941,6 +798,9 @@ export async function listStages(actor: Actor, input: unknown): Promise<Paginate
       // the rest of the queue, not on the row, so it is answered here rather
       // than stored.
       repeatsStagedRow: sql<boolean>`${repeatsAnotherStagedRow}`,
+      // Whether its other half is here, waiting or in the books.
+      possibleTransfer: sql<boolean>`${stagedTransactions.id} in ${possibleTransferIds(actor.userId)}`,
+      joinId: sql<string | null>`${joinedRowOf}`,
       // Which committed transaction it looks like, so the review can open the
       // pair without asking again.
       likelyDuplicateOfId: sql<string | null>`${likelyDuplicateOfId}`,
@@ -981,7 +841,10 @@ export async function listStages(actor: Actor, input: unknown): Promise<Paginate
 
 export async function getStage(actor: Actor, id: string) {
   const [row] = await getDb()
-    .select()
+    .select({
+      ...getTableColumns(stagedTransactions),
+      joinId: sql<string | null>`${joinedRowOf}`,
+    })
     .from(stagedTransactions)
     .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
     .limit(1);
@@ -1041,20 +904,39 @@ export async function getStagedDuplicateReview(actor: Actor, id: string) {
     };
   }
 
-  const [sibling] = row.duplicateKey
+  const [repeated] = row.duplicateKey
     ? await db
-        .select()
+        .select({
+          id: sql<string>`coalesce(${stagedTransactions.joinedIntoId}, ${stagedTransactions.id})`,
+        })
         .from(stagedTransactions)
         .where(
           and(
             eq(stagedTransactions.userId, actor.userId),
-            eq(stagedTransactions.status, "staged"),
+            or(
+              eq(stagedTransactions.status, "staged"),
+              // A half somebody joined is still waiting, inside the transfer it
+              // went into, so that transfer is what this row repeats.
+              and(
+                eq(stagedTransactions.status, "joined"),
+                isNull(stagedTransactions.committedTransactionId),
+                ne(stagedTransactions.joinedIntoId, row.id),
+              ),
+            ),
             eq(stagedTransactions.duplicateKey, row.duplicateKey),
             ne(stagedTransactions.id, row.id),
           ),
         )
         .orderBy(stagedTransactions.createdAt, stagedTransactions.id)
         .limit(1)
+    : [];
+  const [sibling] = repeated
+    ? await db
+        .select()
+        .from(stagedTransactions)
+        .where(
+          and(eq(stagedTransactions.userId, actor.userId), eq(stagedTransactions.id, repeated.id)),
+        )
     : [];
 
   if (!sibling) {
@@ -1100,7 +982,11 @@ export async function updateStage(
       .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
       .limit(1);
     await lockStagedDraftReferences(tx, actor, prior ? [draft, prior.draft] : [draft]);
-    const canonicalDraft = await storedStagedDraft(tx, actor, draft);
+    const canonicalDraft = await storedStagedDraft(
+      tx,
+      actor,
+      withKeptReference(prior?.draft, draft),
+    );
     const [before] = await tx
       .select()
       .from(stagedTransactions)
@@ -1108,6 +994,8 @@ export async function updateStage(
       .limit(1);
     if (!before || before.status !== "staged") throw notFound("Staged transaction not found");
     if (before.version !== expectedVersion) throw staleVersion({ currentVersion: before.version });
+    const joined = { column: "joinedIntoId", ids: [id] } as const;
+    await assertKeepsJoinedHalf(tx, actor, joined, canonicalDraft);
     const validation = await validateDraft(tx, actor, canonicalDraft, {
       importOrigin: before.importOrigin,
     });
@@ -1377,7 +1265,60 @@ async function deleteStageBatch(
       before: stageView(row),
     })),
   );
+  await settleJoinedHalves(tx, actor, new Map(rows.map((row) => [row.id, null])));
   return ids;
+}
+
+/**
+ * The halves that went into these waiting transfers, taken where the transfers
+ * go: into the books as part of the entry each became, or out of the queue.
+ */
+async function settleJoinedHalves(
+  tx: DbTransaction,
+  actor: Actor,
+  entries: ReadonlyMap<string, string | null>,
+) {
+  if (!entries.size) return;
+  const halves = await tx
+    .select()
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        inArray(stagedTransactions.joinedIntoId, [...entries.keys()]),
+      ),
+    )
+    .orderBy(stagedTransactions.id)
+    .for("update");
+  const now = new Date();
+  const settled = [];
+  for (const half of halves) {
+    const entryId = entries.get(half.joinedIntoId!) ?? null;
+    const [after] = await tx
+      .update(stagedTransactions)
+      .set({
+        ...(entryId === null
+          ? { status: "deleted" as const, deletedAt: now }
+          : { committedTransactionId: entryId }),
+        version: half.version + 1,
+        updatedAt: now,
+      })
+      .where(and(eq(stagedTransactions.userId, actor.userId), eq(stagedTransactions.id, half.id)))
+      .returning();
+    settled.push({ half, after: after!, operation: entryId === null ? "delete" : "commit" });
+  }
+  await writeAuditMany(
+    tx,
+    actor,
+    settled.map(({ half, after, operation }) => ({
+      entityType: "staged_transaction",
+      entityId: half.id,
+      operation,
+      before: stageView(half),
+      after: stageView(after),
+    })),
+  );
 }
 
 type StageToCommit = {
@@ -1463,32 +1404,44 @@ async function assertNoneRepeats(
     actor,
     rows.map(({ draft }) => draft),
   );
+  // Asked only when the answer can refuse, for the reason
+  // `assertDuplicateAllowed` gives.
+  if (allowDuplicates) {
+    for (const _ of rows) onCompared();
+    return;
+  }
+  const halves = await joinedHalvesOf(tx, actor, {
+    column: "joinedIntoId",
+    origins: new Map(rows.map(({ row }) => [row.id, row.importOrigin])),
+  });
   for (const { row, draft } of rows) {
-    // Asked only when the answer can refuse, for the reason
-    // `assertDuplicateAllowed` gives.
-    const duplicateOfId = allowDuplicates
-      ? null
-      : await findDuplicate(tx, actor, draft, undefined, row.importOrigin);
-    if (duplicateOfId) {
-      throw duplicate("A selected staged transaction matches a committed transaction", {
-        id: row.id,
-        duplicateOfId,
-      });
+    const compared = [{ draft, importOrigin: row.importOrigin }, ...(halves.get(row.id) ?? [])].map(
+      (each) => ({ ...each, ...duplicateClaims(each.draft) }),
+    );
+    for (const { draft: money, importOrigin, repeats } of compared) {
+      const duplicateOfId = await findDuplicate(tx, actor, money, undefined, importOrigin);
+      if (duplicateOfId) {
+        throw duplicate("A selected staged transaction matches a committed transaction", {
+          id: row.id,
+          duplicateOfId,
+        });
+      }
+      const duplicateOfStagedId = repeats
+        .map((key) => claimed.get(key))
+        .find((seen) => seen !== undefined && !importOriginsDiffer(seen.origin, importOrigin))?.id;
+      if (duplicateOfStagedId) {
+        throw duplicate("Two selected staged transactions appear to be duplicates", {
+          id: row.id,
+          duplicateOfStagedId,
+        });
+      }
     }
-    const { claims, repeats } = duplicateClaims(draft);
-    const duplicateOfStagedId = repeats
-      .map((key) => claimed.get(key))
-      .find(
-        (seen) => seen !== undefined && !importOriginsDiffer(seen.origin, row.importOrigin),
-      )?.id;
-    if (duplicateOfStagedId && !allowDuplicates) {
-      throw duplicate("Two selected staged transactions appear to be duplicates", {
-        id: row.id,
-        duplicateOfStagedId,
-      });
-    }
-    for (const key of claims) {
-      if (!claimed.has(key)) claimed.set(key, { id: row.id, origin: row.importOrigin });
+    // Claimed only once all of it has been compared, since a transfer's halves
+    // would otherwise be found repeating the transfer.
+    for (const { claims, importOrigin } of compared) {
+      for (const key of claims) {
+        if (!claimed.has(key)) claimed.set(key, { id: row.id, origin: importOrigin });
+      }
     }
     onCompared();
   }
@@ -1586,6 +1539,11 @@ async function commitBatch(
     committed.push({ stagedId: row.id, transactionId: transaction.id });
     onPosted();
   }
+  await settleJoinedHalves(
+    tx,
+    actor,
+    new Map(committed.map(({ stagedId, transactionId }) => [stagedId, transactionId])),
+  );
   return committed;
 }
 

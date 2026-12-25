@@ -30,6 +30,8 @@ import {
   payeeMergeSchema,
   proposalCommitSchema,
   proposalCreateSchema,
+  declineTransferSchema,
+  joinTransferSchema,
   queryBooleanSchema,
   recurrenceCreateSchema,
   recurrenceUpdateSchema,
@@ -283,6 +285,13 @@ import {
   setTransactionDeleted,
   updateTransaction,
 } from "./services/transactions.js";
+import {
+  declineTransfer,
+  getTransferJoin,
+  getTransferMatches,
+  joinTransfer,
+  undoTransferJoin,
+} from "./services/transfer-matches.js";
 import { isOwnerSetupTokenValid } from "./setup-token.js";
 
 const uuidPathSchema = z.string().uuid("Use an id returned by a list or a create");
@@ -2601,6 +2610,26 @@ const stagedDuplicate: Handler<AppEnv> = async (c) =>
   c.json(await getStagedDuplicateReview(c.get("actor"), pathId(c)));
 app.get("/api/v1/staged-transactions/:id/duplicate", stagedDuplicate);
 app.get("/api/v1/staged/:id/duplicate", stagedDuplicate);
+app.get("/api/v1/staged-transactions/:id/transfer-matches", async (c) =>
+  c.json(await getTransferMatches(c.get("actor"), pathId(c), query(c))),
+);
+app.post("/api/v1/transfer-joins", async (c) =>
+  created(
+    c,
+    "transfer-joins",
+    await joinTransfer(c.get("actor"), await body(c, joinTransferSchema)),
+  ),
+);
+app.get("/api/v1/transfer-joins/:id", async (c) =>
+  c.json(await getTransferJoin(c.get("actor"), pathId(c))),
+);
+app.post("/api/v1/transfer-joins:decline", async (c) =>
+  c.json(await declineTransfer(c.get("actor"), await body(c, declineTransferSchema))),
+);
+app.delete("/api/v1/transfer-joins/:id", async (c) => {
+  const parsed = await parsedBody(c, versionedMutationSchema);
+  return c.json(await undoTransferJoin(c.get("actor"), pathId(c), parsed.expectedVersion));
+});
 app.get("/api/v1/reports/:report", async (c) =>
   c.json(
     await getReport(
