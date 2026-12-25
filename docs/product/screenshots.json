@@ -10,6 +10,7 @@
     "budgets",
     "categories",
     "dashboard",
+    "example",
     "import",
     "payees",
     "recurrences",
@@ -82,6 +83,18 @@
       "kb": 48
     },
     {
+      "file": "example-dark.webp",
+      "route": "/example",
+      "theme": "dark",
+      "kb": 49
+    },
+    {
+      "file": "example-light.webp",
+      "route": "/example",
+      "theme": "light",
+      "kb": 49
+    },
+    {
       "file": "import-dark.webp",
       "route": "/import",
       "theme": "dark",
@@ -133,13 +146,13 @@
       "file": "settings-dark.webp",
       "route": "/settings",
       "theme": "dark",
-      "kb": 68
+      "kb": 71
     },
     {
       "file": "settings-light.webp",
       "route": "/settings",
       "theme": "light",
-      "kb": 69
+      "kb": 72
     },
     {
       "file": "settings-plan-dark.webp",
@@ -157,13 +170,13 @@
       "file": "staged-dark.webp",
       "route": "/staged",
       "theme": "dark",
-      "kb": 67
+      "kb": 72
     },
     {
       "file": "staged-light.webp",
       "route": "/staged",
       "theme": "light",
-      "kb": 68
+      "kb": 72
     },
     {
       "file": "templates-dark.webp",

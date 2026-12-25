@@ -167,6 +167,9 @@ async function main() {
   else
     console.log(`no Stripe on this deployment, so ${kept.length} plan pictures stay as they were`);
 
+  // Reached from an Overview with nothing on it, and this ledger's is full.
+  routes.push("/example");
+
   const slug = (route) =>
     route === "/" ? "dashboard" : route.replace(/^\//, "").replace(/\//g, "-");
   const shots = [...kept];

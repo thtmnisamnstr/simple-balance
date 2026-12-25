@@ -202,7 +202,7 @@
       "tier": "C",
       "rank": 6,
       "name": "Let an AI assistant do the filing",
-      "plain": "Connect an assistant and let it import statements and clean up categories. When you connect it you see exactly what it is asking to do and can refuse; an assistant limited to suggesting queues new entries, and its changes to old ones, for you to approve, showing each before and after. Settings shows what each connected assistant can do and lets you cut it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
+      "plain": "Connect an assistant and let it import statements, enter a receipt from a photo or clean up categories. You choose how far it goes when you let it in: it can only look, it can suggest and wait for your answer, or it can make changes itself. A suggested change to an old entry is shown before and after. Everything an assistant did is listed under its name, and one press cuts it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
       "why": "It is genuinely useful and genuinely alarming, so the limits matter more than the capability. It is not a reason to choose this over anything else: most of the market has a connector now. What we found nowhere else is the level between looking and doing, where an assistant can suggest a change to what is already in your books and never make one.",
       "screen": "/settings",
       "screenshot": "settings"
@@ -216,6 +216,16 @@
       "why": "It is how you notice the subscription you forgot about.",
       "screen": "/payees",
       "screenshot": "payees"
+    },
+    {
+      "id": "first-look",
+      "tier": "C",
+      "rank": 8,
+      "name": "See a month of it before you start",
+      "plain": "A new account offers three ways to begin: bring in a file from your bank, add an account by hand, or look at a finished month first. The month belongs to a made-up household and never mixes with yours.",
+      "why": "An empty screen asks for work before it has shown what the work is for.",
+      "screen": "/example",
+      "screenshot": "example"
     }
   ]
 }

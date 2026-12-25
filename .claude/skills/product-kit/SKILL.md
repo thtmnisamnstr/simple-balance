@@ -202,9 +202,13 @@ appears without being listed. What does *not* update itself is
 nobody will use, and a feature pointing at a screen that has gone fails the
 build. The test catches the second; the first is worth a thought.
 
-**The plan tab is the one screen the navigation does not reach.** It is
-reached from Settings, so the route walk misses it, and for a long time the
-kit carried no picture of the only screen that says what the paid plan costs.
+**Two screens are photographed that the navigation does not reach**, and the
+script names both. The example month is offered on an empty Overview, which the
+demo ledger never shows.
+
+The plan tab is reached from Settings, so the route walk misses it, and for a
+long time the kit carried no picture of the only screen that says what the paid
+plan costs.
 It is photographed now, but only where the deployment being photographed
 answers `billingAvailable` — so to get that picture, run the app with the five
 `STRIPE_*` settings and `SB_BILLING_ENABLED=true` before running this script.
