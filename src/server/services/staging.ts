@@ -38,7 +38,12 @@ import {
   transactionDraftSchema,
 } from "../../shared/domain.js";
 import { getDb, type Database, type DbTransaction, withTransaction } from "../db/client.js";
-import { stagedTransactions, transactions, type StagedTransactionRow } from "../db/schema.js";
+import {
+  auditEvents,
+  stagedTransactions,
+  transactions,
+  type StagedTransactionRow,
+} from "../db/schema.js";
 import {
   conflict,
   duplicate,
@@ -645,6 +650,7 @@ export type StageFilterQuery = Pick<
   z.infer<typeof stageListQuerySchema>,
   | "importBatchId"
   | "recurrenceId"
+  | "clientId"
   | "search"
   | "accountId"
   | "type"
@@ -674,6 +680,20 @@ export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
   }
   if (query.importBatchId) {
     conditions.push(eq(stagedTransactions.importBatchId, query.importBatchId));
+  }
+  if (query.clientId) {
+    // Who brought a row is on its history and not on the row, so an agent that
+    // merely edited one a person typed is not counted as having asked for it.
+    // The id is compared as text because the log names every kind of record.
+    conditions.push(
+      sql`${stagedTransactions.id}::text in (
+        select ${auditEvents.entityId} from ${auditEvents}
+        where ${auditEvents.userId} = ${actor.userId}
+          and ${auditEvents.clientId} = ${query.clientId}
+          and ${auditEvents.entityType} = 'staged_transaction'
+          and ${auditEvents.operation} like 'create%'
+      )`,
+    );
   }
   if (query.search) {
     // The human fields, exactly as the committed list searches them. Matching

@@ -1201,7 +1201,11 @@ describe("a filtered list with nothing in it", () => {
     // The agents a person has approved. Nothing on the page narrows that set:
     // revoking removes one, which is a change to the set rather than a view
     // of it.
-    "src/client/pages/SettingsPage.tsx#Nothing is connected": "no control narrows the agent list",
+    "src/client/ConnectedAgents.tsx#Nothing is connected": "no control narrows the agent list",
+    // One agent's history and what it is waiting on. The page is about that
+    // agent, and nothing on it narrows either list.
+    "src/client/pages/AgentPage.tsx#Nothing yet": "no control narrows one agent's history",
+    "src/client/pages/AgentPage.tsx#Nothing is waiting": "no control narrows what is waiting",
   };
 
   /** Everything between a call's parentheses, counted rather than sliced. */
@@ -1460,6 +1464,10 @@ describe("a list whose query failed", () => {
       // Guarded at the head of the same chain, a card and a list above it.
       /matches\.error \? null :/,
     ],
+    // Handed to the list that asks, which is the one place either is drawn: the
+    // test below holds it to drawing one only behind its own failure.
+    ["No activity yet", /<ActivityList\s+empty=\{/],
+    ["Nothing yet", /<ActivityList\s+clientId=\{clientId\}\s+empty=\{/],
     [
       "No file yet",
       // No query behind it. This is the CSV preview before a file is chosen —
@@ -1499,6 +1507,11 @@ describe("a list whose query failed", () => {
     }
     expect(unguarded, "the empty state has to be behind the error, not beside it").toEqual([]);
     expect(checked, "no empty states found, so this examined nothing").toBeGreaterThan(8);
+    const history = readFileSync("src/client/ActivityList.tsx", "utf8");
+    expect(history.match(/return empty;/g), "drawn in one place").toHaveLength(1);
+    expect(history).toMatch(
+      /if \(events\.error && !items\.length\) return <Alert>.*\n.*return empty;/,
+    );
   });
 
   it("puts the duplicate queue's finished screen behind its error too", () => {
@@ -1606,6 +1619,16 @@ describe("a read whose failure nothing on the page says", () => {
       "src/client/pages/SettingsPage.tsx SettingsPage authOptions",
       "The plan tab and the note under the password form are each drawn only from an answer; " +
         "without one the tab is not offered and the note is not written.",
+    ],
+    [
+      "src/client/pages/AgentPage.tsx AgentPage last",
+      "The name of an agent whose access has ended, for the title. The list below reads the same " +
+        "history and shows its failure, and the title falls back to what the page is.",
+    ],
+    [
+      "src/client/pages/AgentPage.tsx Waiting accounts",
+      "The account's name and currency beside a row that is waiting. Without them the row says " +
+        "neither, and what is waiting is still all there.",
     ],
     [
       "src/client/pages/ReportsPage.tsx ReportsPage accounts",

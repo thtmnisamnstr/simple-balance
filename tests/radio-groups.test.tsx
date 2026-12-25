@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, Category, Session } from "../src/client/api.js";
+import { AccessChoice } from "../src/client/App.js";
 import {
   CategoryKindQuestion,
   RecurrenceForm,
@@ -72,7 +73,7 @@ function mount(node: React.ReactNode) {
   );
 }
 
-/** A group's name, from `aria-label` or the visible words `aria-labelledby` names. */
+/** A group's name: `aria-label`, the visible words `aria-labelledby` names, or its legend. */
 function groupName(group: Element) {
   const labelledBy = group.getAttribute("aria-labelledby");
   const named = labelledBy
@@ -82,12 +83,20 @@ function groupName(group: Element) {
         .join(" ")
         .trim()
     : "";
-  return group.getAttribute("aria-label")?.trim() || named;
+  const legend = [...group.children].find((child) => child.tagName === "LEGEND");
+  return group.getAttribute("aria-label")?.trim() || named || (legend?.textContent?.trim() ?? "");
 }
 
-/** Every radio, with the group it claims to belong to. */
+/** Every radio, with the group it claims to belong to: a `fieldset` is one when it holds them itself. */
 function radioGroups(container: HTMLElement) {
-  return [...container.querySelectorAll('[role="radiogroup"]')].map((group) => ({
+  const groups = [...container.querySelectorAll('[role="radiogroup"], fieldset')].filter(
+    (group) =>
+      group.tagName !== "FIELDSET" ||
+      [...group.querySelectorAll('input[type="radio"]')].some(
+        (radio) => radio.closest('[role="radiogroup"], fieldset') === group,
+      ),
+  );
+  return groups.map((group) => ({
     label: groupName(group) || "(unlabeled)",
     named: Boolean(groupName(group)),
     native: [...group.querySelectorAll('input[type="radio"]')] as HTMLInputElement[],
@@ -419,6 +428,16 @@ describe("radio groups", () => {
         type="deposit"
         kind="income"
         onChange={() => {}}
+      />,
+    ],
+    [
+      "AccessChoice",
+      "the screen that lets an agent in",
+      <AccessChoice
+        key="AccessChoice"
+        levels={["ledger:read", "ledger:stage", "ledger:write"]}
+        chosen="ledger:stage"
+        onChoose={() => {}}
       />,
     ],
     ["SettingsPage", "the settings page", <SettingsPage key="SettingsPage" session={session} />],

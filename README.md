@@ -205,14 +205,14 @@ With Google enabled, register the callback as
 
 ## Connect an agent
 
-The MCP endpoint is `/mcp`, protected by OAuth. Point a client at your origin and
-it discovers the rest. The client asks for its scopes and the consent screen
-lists them before you allow it: `ledger:read` lets an agent look, `ledger:stage`
-lets it queue work for your review, and `ledger:write` lets it commit. Allow
-`ledger:write` only if you want it to commit, and deny a client that asks for
-more than you want it to have. Settings lists what you have approved, and
-revoking an agent there cuts it off on its next call rather than whenever its
-token happens to expire.
+The MCP endpoint is `/mcp`, protected by OAuth. **Settings > Connected agents**
+has the address to give an agent, and it discovers the rest. You choose how far
+it may go when you let it in, up to what it asked for: `ledger:read` lets an
+agent look, `ledger:stage` lets it queue work for your review, and
+`ledger:write` lets it commit. The screen starts at `ledger:stage`. Settings
+lists what you have approved and what each agent did, and revoking one there
+cuts it off on its next call rather than whenever its token happens to expire.
+[How to use it](docs/how-to.md#connect-an-assistant) has the steps.
 
 An agent can do everything you can: the whole ledger, imports, templates,
 recurrences, mass edits, and your own settings. Three things stay yours alone:
@@ -313,6 +313,8 @@ why, market prices among it. Tags are planned and not built.
 - [Deployment](docs/deployment.md): every setting, reverse proxies, backups
 - [Upgrades](docs/upgrades.md): moving between versions
 - [MCP](docs/mcp.md) for agents, [the HTTP API](docs/http-api.md) for programs
+- [Agent directories](docs/agent-directories.md): what listing the hosted
+  service with Claude and ChatGPT takes
 - [Roadmap](docs/roadmap.md): what is planned, in order, and the evidence for it
 - [Changelog](CHANGELOG.md)
 - [Security](SECURITY.md): reporting a vulnerability

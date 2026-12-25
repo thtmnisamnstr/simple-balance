@@ -259,7 +259,8 @@ export async function adoptPersonGrants(tx: DbTransaction, userId: string) {
     const scopes = scopeList(old.scopes);
     const [updated] = await tx
       .update(oauthConsent)
-      .set({ scopes, updatedAt: old.createdAt, legacyId: old.id })
+      // 0.2.2 granted whatever was asked, so nothing was held back.
+      .set({ scopes, requestedScopes: null, updatedAt: old.createdAt, legacyId: old.id })
       .where(and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, old.clientId)))
       .returning({ id: oauthConsent.id });
     if (updated) continue;
@@ -363,6 +364,14 @@ export async function deleteLegacyGrants(tx: DbTransaction, userId: string, clie
         clientId ? eq(legacyOauthConsent.clientId, clientId) : undefined,
       ),
     );
+}
+
+/** Delete some of one person's old grants, and with them the rows here that point at each. */
+export async function deleteLegacyTokens(tx: DbTransaction, userId: string, ids: string[]) {
+  if (!ids.length) return;
+  await tx
+    .delete(legacyOauthAccessToken)
+    .where(and(eq(legacyOauthAccessToken.userId, userId), inArray(legacyOauthAccessToken.id, ids)));
 }
 
 /** Write an approval given here where 0.2.2 lists and revokes them. */

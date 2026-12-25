@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { matchedRoutes } from "hono/route";
-import { listQuerySchema, stageListQuerySchema } from "../shared/domain.js";
-import type { LedgerTier } from "./mcp.js";
+import type { LedgerTier } from "../shared/agent-access.js";
+import { auditListQuerySchema, listQuerySchema, stageListQuerySchema } from "../shared/domain.js";
 
 /**
  * What a program's token has to hold to reach each route under `/api/v1`: the
@@ -132,7 +132,7 @@ export const ROUTE_QUERIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["GET /api/v1/accounts", ["end", "includeArchived"]],
   ["GET /api/v1/accounts/:id/balances", ["start", "end"]],
   ["GET /api/v1/accounts/:id/register", ["start", "end"]],
-  ["GET /api/v1/audit-events", ["cursor", "limit"]],
+  ["GET /api/v1/audit-events", Object.keys(auditListQuerySchema.shape)],
   [
     "GET /api/v1/budget-report",
     ["start", "end", "periodUnit", "includeArchived", "includeUnbudgeted"],

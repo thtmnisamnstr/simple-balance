@@ -5,7 +5,7 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** Seven migrations, which run themselves, no new
+**Nothing to do by hand so far.** Eight migrations, which run themselves, no new
 setting, and a deployment that changes nothing starts and serves what it did.
 Every agent connected before the upgrade stays connected after it. This note is
 written as work lands rather than when the release is cut.
@@ -69,6 +69,12 @@ It adds one more column to each person's settings: whether they have answered
 the offer of categories to begin with. Only somebody with no category at all is
 ever offered it.
 
+**The eighth, `0035_agent_access.sql`, rewrites no row.** It adds one empty
+column to the agents' approvals and an index over what agents did to the
+history. Building the index reads the history once, and nobody can write to it
+until it is done: 0.4 seconds for a million entries that were already in memory,
+and longer where they have to be read from disk.
+
 **The Overview no longer shows an empty Budget panel** to somebody who has never
 set a budget. Budgets is still in the sidebar, and the panel is there as soon as
 one is set.
@@ -79,6 +85,20 @@ billing take none. If a proxy in front of your deployment let `/mcp` through for
 programs and kept everything else for people, that is still where the line is.
 If a proxy adds an `Authorization: Bearer` header of its own to every request,
 the browser app works as it did.
+
+**Letting an agent in starts at less than it asked for.** The screen used to
+grant everything requested. It now offers each level and starts at read and
+propose, so somebody who presses **Allow access** without reading gives an agent
+less than they did in 0.2.2. An agent already connected keeps what it has. If
+one says it cannot write, connect it again and choose **Read, propose and
+write**.
+
+**An agent's sign-in lasts ninety days unused, where it lasted seven.** One
+already connected gets the longer time when it next refreshes, which one in use
+does within the hour. **Settings > Connected agents** ends any of them at once,
+and changing your password ends all of them. While a 0.2.2 server is still
+running beside this release, a refresh it answers is good for seven days, until
+the next one.
 
 **An `ha` cluster starts sending reminders.** It never had, because of a defect
 this release fixes. The first sweep after upgrading sends one message for each
@@ -102,7 +122,9 @@ are for the two halves of a transfer: two at `ledger:read`, three at
 `ledger:read` and 1,900 above it. A waiting row carries the category suggested
 for it, about 700 tokens at `ledger:read`, 1,000 at `ledger:stage` and 1,300 at
 `ledger:write`. The two tools that stage a file can open one account for it,
-about 500 tokens above `ledger:read`.
+about 500 tokens above `ledger:read`. Naming the agent behind an entry or a
+proposal, and what a person held back, takes about 450 tokens at `ledger:read`
+and 800 above it.
 
 **An agent allowed only to propose can now ask to change what is already in the
 books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody

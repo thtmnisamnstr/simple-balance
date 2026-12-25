@@ -616,6 +616,7 @@ a {
 }
 
 .page-header h1 {
+  overflow-wrap: anywhere;
   margin: 6px 0 6px;
   font-size: clamp(28px, 3.2vw, 40px);
   font-weight: 720;
@@ -2839,6 +2840,23 @@ input[type="radio"] {
   font-size: 11px;
 }
 
+/* What an agent is given and for how long, in the one gap a stack of fields has.
+   Its choices go one to a row: the card is narrow, and three sentences side by
+   side are read across rather than compared. */
+.consent-terms {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0;
+}
+
+.consent-terms .commit-choice {
+  grid-template-columns: 1fr;
+}
+
+.consent-terms .scope-list {
+  margin: 0;
+}
+
 .repeat-entry-options {
   display: grid;
   gap: 8px;
@@ -3378,6 +3396,10 @@ input[type="radio"] {
    Counted rather than named, and `:where()` so the count costs no specificity:
    at its natural weight this would outrank the 560px override below and leave
    a phone with four tracks. */
+/* A name and a figure, with no control for the third column to hold. */
+.record-list-card .record-row:has(> :nth-child(2):last-child) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .record-list-card .record-row:has(> :where(:nth-child(4))) {
   grid-template-columns: minmax(0, 1fr) auto 160px auto;
 }
@@ -3392,6 +3414,11 @@ input[type="radio"] {
   align-items: center;
   gap: 10px;
   cursor: pointer;
+}
+
+/* Nothing in these rows is pressed: what waits is decided in Staged. */
+.agent-section .record-name {
+  cursor: default;
 }
 
 .record-name .record-icon {
@@ -3410,7 +3437,8 @@ input[type="radio"] {
   font-size: 11px;
 }
 
-.duplicate-groups {
+.duplicate-groups,
+.agent-section {
   display: grid;
   gap: 8px;
 }
@@ -3543,6 +3571,11 @@ input[type="radio"] {
   padding: 0 18px;
 }
 
+/* In a dialog, which already insets what it holds. */
+.activity-list:not(.panel) {
+  padding-inline: 0;
+}
+
 .activity-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
@@ -3556,6 +3589,7 @@ input[type="radio"] {
 /* A staged row's original cells, read-only under the form that edits the draft
    read from them. Two columns so a heading and its cell read as one line, and
    the cell wraps anywhere because a bank's reference is one unbroken word. */
+.access-levels h3,
 .arrived-as h3 {
   margin: 0 0 6px;
   font-size: 13px;
@@ -3629,6 +3663,7 @@ input[type="radio"] {
 }
 
 .activity-row small {
+  overflow-wrap: anywhere;
   margin-top: 3px;
   color: var(--muted);
   font-size: 11px;
@@ -3864,6 +3899,26 @@ input[type="radio"] {
 .danger-zone .section-title > span {
   color: var(--red);
   background: var(--red-soft);
+}
+
+/* A field and the button that takes what is in it. The button sits level with
+   the input rather than with the label or the hint, and wraps under it where
+   the two do not fit. */
+.copy-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.copy-field > [role="status"] {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+}
+
+.copy-field > [role="status"]:empty {
+  display: none;
 }
 
 .connected-app {
@@ -5909,7 +5964,8 @@ polyline.chart-line {
   .two-columns,
   .three-columns,
   .transaction-type-grid,
-  .commit-choice {
+  .commit-choice,
+  .copy-field {
     grid-template-columns: 1fr;
   }
   /* A four-field row does not fit a phone, so each leg stacks and the rows

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activitySentence } from "../src/client/pages/ActivityPage.js";
+import { activitySentence } from "../src/client/ActivityList.js";
 import { sourceFiles } from "./support/source.js";
 
 /**

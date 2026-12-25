@@ -104,7 +104,7 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 | Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
 | Works for themselves, or answers for somebody else's money | No report for chosen accounts, and none that can be downloaded | SB-043, SB-047 |
 | Shares some money and not all of it | One set of books to a login | SB-047, SB-022 |
-| Works through an assistant | Settings never gives the address to connect to | SB-042 |
+| Works through an assistant | Nothing, since the story beside this was built, but it is in no assistant's directory | SB-042 |
 | Runs it at home | A plain address on a home network is refused | SB-041, SB-048 |
 
 ## The plan at a glance
@@ -118,23 +118,22 @@ advertising differ between them (`docs/monetization.md`).
 | --- | --- | --- | --- | --- |
 | 1 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
 | 2 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 3 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 4 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
-| 5 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 6 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 7 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 8 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 9 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 10 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 11 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 12 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 13 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 14 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 15 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 3 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 4 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 5 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 6 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 7 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 8 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 9 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 10 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 11 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 12 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 13 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 14 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
-last and is now first. Bank sync was second and is thirteenth, because item 1
+last and is now first. Bank sync was second and is twelfth, because item 1
 is what a sync would need anyway, with the three stories before it, which are
 built. Two of those are transfers that arrive as two entries (SB-037) and files
 that need fixing by hand (SB-038), and each got a story of its own at the top
@@ -211,33 +210,6 @@ raise what a stolen password is worth, so it comes before them.
 - A second factor is asked for at sign-in and before a connection is approved,
   and never of a token already issued
 - All of it is session-only, with a named exception in the parity test
-
-## SB-042 — Connecting an agent, from the product itself
-
-**Priority 212. Depends on SB-020.**
-
-Settings says nothing is connected and never gives the address to connect to. A
-client that does not ask for less is given write access. Activity says "Agent"
-and not which. And a sign-in that goes unused for seven days ends, which cuts
-off anybody who asks their assistant something every other week and any
-automation that runs monthly.
-
-**Acceptance criteria**
-
-- Settings shows the address to connect, with a button to copy it, and what each
-  level of access allows, with reading and proposing named as the place to start
-- The consent screen offers less than a client asked for, and an agent granted
-  less is told so by `whoami`
-- Activity and each entry's history name the agent that acted, by the name it
-  had at the time
-- An agent's own page lists what it did and what it is waiting on, and ends its
-  access
-- A sign-in lasts ninety days unused, where it lasts seven now, and the consent
-  screen says so. One already approved gets the longer time at its next refresh
-- The hosted service is listed in [Claude's][claude-directory] and ChatGPT's
-  directories, using the demo ledger for the account they ask for
-- A guide for each of n8n, a photo of a receipt, and an assistant's own bank
-  link, written only after each has been tried
 
 ## SB-049 — A token for programs that cannot sign in
 
@@ -718,7 +690,7 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 
 | Asked | Decided | Where |
 | --- | --- | --- |
-| Is the order right? | Yes. SB-042 is the first to move up if agents turn out to be how this wins people | The plan |
+| Is the order right? | Yes. SB-042 was the first to move up if agents turned out to be how this wins people, and is built | The plan |
 | A token that lasts, for a spreadsheet? | Yes, as a story of its own: named, read-only unless somebody says otherwise, shown once, with an end | SB-049 |
 | Three choices for budgets? | Yes to each: the month under way above the form, a bill's difference rolled on, and a month that starts on payday afterward | SB-032, SB-050 |
 | Hold a read-only bank key, and let sync cost $15 a year paid to somebody else? | Yes to both, said plainly first | SB-021 |
@@ -730,9 +702,50 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first eleven are written, tested and waiting for
+**done** is in a release. The first twelve are written, tested and waiting for
 the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-042 — Connecting an agent, from the product itself
+
+**Priority 212. Done but for two parts, unreleased, carrying migration 0035.
+Depends on SB-020.**
+
+Settings said nothing was connected and never gave the address to connect to. A
+client that did not ask for less was given write access. Activity said "Agent"
+and not which. And a sign-in that went unused for seven days ended, which cut
+off anybody who asks their assistant something every other week and any
+automation that runs monthly.
+
+**What was built**
+
+- Settings shows the address, with a button to copy it, and what each level of
+  access allows, with reading and proposing named as the place to start.
+- The consent screen offers every level up to the one asked for. Choosing less
+  takes back what that agent held beyond it, and `whoami` tells the agent what
+  was held back.
+- Activity and each transaction's history name the agent that acted. Its name is
+  looked up from its registration, which never changes and is never deleted once
+  somebody has approved it, so it is the name it had at the time.
+- An agent has a page: what it is waiting on, what it did, and the button that
+  ends its access. It is still there afterward.
+- A sign-in lasts ninety days unused, and the consent screen says so. One
+  already approved gets the longer time at its next refresh.
+- Guides for n8n and for a photo of a receipt, each written from having done it.
+
+**What is not done**
+
+- **Neither directory listing has been submitted.** Only the owner of the hosted
+  service can. [Agent directories](agent-directories.md) has the text, the test
+  cases and the steps for [Claude's][claude-directory] and ChatGPT's.
+- **There is no guide for an assistant's own bank link**, because it was not
+  tried. It takes a real bank account linked to an assistant.
+
+**What was relaxed**
+
+Used refresh tokens are remembered for seven days and not ninety. That memory is
+only how a second use is told from a token nobody had, and an agent in use would
+otherwise leave two thousand rows.
 
 ## SB-040 — A first screen with somewhere to go
 

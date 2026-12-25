@@ -194,6 +194,7 @@ export default function StagingPage() {
   const [searchParams] = useSearchParams();
   const [importBatchId, setImportBatchId] = useState(() => searchParams.get("importBatchId") ?? "");
   const [recurrenceId, setRecurrenceId] = useState(() => searchParams.get("recurrenceId") ?? "");
+  const [clientId, setClientId] = useState(() => searchParams.get("clientId") ?? "");
   const [allowDuplicates, setAllowDuplicates] = useState(false);
   const [bulkEditing, setBulkEditing] = useState(false);
   const [bulkEnabled, setBulkEnabled] = useState(emptyBulkEditEnabled);
@@ -214,8 +215,8 @@ export default function StagingPage() {
   // Whether anything but the date range is narrowing this queue. The range is
   // left out because every view carries one, so counting it would report an
   // empty queue as a filtered one.
-  // Six controls, all of them on the bar above the list, and the last two
-  // seeded from the link an import or a recurrence hands over — so arriving
+  // Seven controls, all of them on the bar above the list, and the last three
+  // seeded from the link an import, a recurrence or an agent's page hands over — so arriving
   // here with nothing matching is the common case rather than an edge. In the
   // order they sit on the bar, because that is the order the way out is read
   // in.
@@ -226,6 +227,7 @@ export default function StagingPage() {
     { set: Boolean(accountId), clear: "clear the account filter" },
     { set: Boolean(importBatchId), clear: "clear the import batch filter" },
     { set: Boolean(recurrenceId), clear: "show everything rather than one recurring transaction" },
+    { set: Boolean(clientId), clear: "show everything rather than one agent's rows" },
   ]);
   const payeeListId = useId();
   const issueIdPrefix = useId();
@@ -262,6 +264,7 @@ export default function StagingPage() {
     accountId: accountId || undefined,
     importBatchId: importBatchId || undefined,
     recurrenceId: recurrenceId || undefined,
+    clientId: clientId || undefined,
     start,
     end,
     limit: String(STAGE_PAGE_SIZE),
@@ -359,7 +362,17 @@ export default function StagingPage() {
     setBulkEditKey(null);
     setBulkEditNotice(null);
     setPage(1);
-  }, [settledSearch, typeFilter, validity, accountId, importBatchId, recurrenceId, start, end]);
+  }, [
+    settledSearch,
+    typeFilter,
+    validity,
+    accountId,
+    importBatchId,
+    recurrenceId,
+    clientId,
+    start,
+    end,
+  ]);
 
   // Beside the mutation rather than inside it: a mutation reports pending or
   // settled and has no channel for anything in between, and this arrives four
@@ -1176,7 +1189,11 @@ export default function StagingPage() {
           </>
         }
       />
-      <ProposedChanges waiting={proposals.data?.items ?? []} />
+      <ProposedChanges
+        waiting={(proposals.data?.items ?? []).filter(
+          (proposal) => !clientId || proposal.clientId === clientId,
+        )}
+      />
       <DateRangeBar />
       <div className="filter-bar">
         <SearchBox
@@ -1260,6 +1277,11 @@ export default function StagingPage() {
         {recurrenceId ? (
           <Button variant="ghost" onClick={() => setRecurrenceId("")}>
             Showing one recurring transaction · show everything
+          </Button>
+        ) : null}
+        {clientId ? (
+          <Button variant="ghost" onClick={() => setClientId("")}>
+            Showing one agent · show everything
           </Button>
         ) : null}
         {batchPages.hasNextPage ? (
@@ -1923,9 +1945,9 @@ export default function StagingPage() {
       ) : (
         <EmptyState
           icon={ClipboardList}
-          // Two screens. This queue has six filters — a search, a type, a
-          // validity, an account, an import batch and a recurrence — and the
-          // last two are seeded from the link an import hands over, so arriving
+          // Two screens. This queue has seven filters — a search, a type, a
+          // validity, an account, an import batch, a recurrence and an agent —
+          // and the last three are seeded from the link that leads here, so arriving
           // here with nothing matching is the *common* case rather than an
           // edge. It said "Nothing staged" either way, which tells somebody who
           // has just imported four hundred rows that their import did nothing.

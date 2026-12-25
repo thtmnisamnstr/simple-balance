@@ -230,6 +230,8 @@ function spelled(count: number): string {
     "twenty-two",
     "twenty-three",
     "twenty-four",
+    "twenty-five",
+    "twenty-six",
   ];
   return words[count] ?? String(count);
 }

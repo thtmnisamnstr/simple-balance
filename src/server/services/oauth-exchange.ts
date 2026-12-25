@@ -6,6 +6,7 @@ import { getJwtPluginKeys } from "../mcp-token.js";
 import type { TokenFields } from "../oauth-requests.js";
 import { hashOauthToken } from "../oauth-token-hash.js";
 import { clientHoldsSecret, deleteExpiredTokens, markClientAuthorized } from "./connected-apps.js";
+import { codeStillApproved } from "./oauth-consent.js";
 import {
   adoptClient,
   adoptRefreshToken,
@@ -101,6 +102,9 @@ export async function exchangeTokens(
   return oauthTransaction(async (tx) => {
     if (presented) await adoptRefreshToken(presented);
     await lockPresented(tx, presented);
+    if (fields.grant_type === "authorization_code" && fields.code) {
+      if (!(await codeStillApproved(tx, fields.code))) return { status: "unknown" };
+    }
     const holdsSecret =
       clientId && fields.client_secret ? await clientHoldsSecret(tx, clientId) : false;
     const response = await answer(holdsSecret);

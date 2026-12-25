@@ -1067,10 +1067,24 @@ export type DuplicateReviewSide = {
   committed: Transaction | null;
 };
 
+/** An agent somebody let into their books, as Settings and the agent's own page read one. */
+export type ConnectedApp = {
+  clientId: string;
+  name: string;
+  scopes: string[];
+  authorizedAt: string | null;
+  lastIssuedAt: string | null;
+  expiresAt: string | null;
+  activeTokenCount: number;
+  hasLiveAccess: boolean;
+};
+
 export type AuditEvent = {
   id: string;
   actorSource: ActorSource;
+  /** Which agent, and the name it goes by. Null for a person and the schedule. */
   clientId?: string | null;
+  clientName?: string | null;
   entityType: string;
   /**
    * `entityId` is not shown and is not a link. The log writes a sentence naming

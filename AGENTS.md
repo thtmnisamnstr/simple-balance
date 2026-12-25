@@ -192,6 +192,15 @@
   caller holds, never full power. The same-origin check is waived only for a
   request whose token was verified: a header that merely looks like one, beside
   a session cookie, is a browser's request and is held to it.
+- What an agent may do is the person's answer and never the client's request. The
+  consent screen offers every level up to the one asked for, `scopesAt` in
+  `src/shared/agent-access.ts` works out what is granted, and nothing grants
+  more than was asked. The level chosen is the whole of what that client may do:
+  every token it already holds beyond it goes in the same transaction, from both
+  sets of tables, and a code it has not traded buys nothing the approval standing
+  now does not allow (`codeStillApproved`). An answer that names no level is from
+  a page that offered none. It grants what was asked and takes nothing back, as
+  0.2.2 did.
 - A tool whose result does not satisfy its declared output schema fails the
   call with an `Output validation error` naming the offending path, so a wrong
   schema breaks the tool rather than trimming its reply. Exercise new tools over
@@ -538,9 +547,9 @@
   `0027_oauth_client_first_authorized.sql` in 0.2.2.
   `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
   `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
-  `0032_transfer_joins.sql`, `0033_suggested_categories.sql` and
-  `0034_starter_categories_answered.sql` are written and unreleased; the next
-  schema change after them starts at `0035`.
+  `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
+  `0034_starter_categories_answered.sql` and `0035_agent_access.sql` are written
+  and unreleased; the next schema change after them starts at `0036`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -576,7 +585,8 @@
   `0030`'s is. It replaces a check, and names the check's columns bare: Citus
   adds a check to every shard, and a table name in one is no shard's. `0033` adds
   one column with a constant default to `user_preferences`, on `0024`'s terms, and
-  `0034` another.
+  `0034` another. `0035` adds a nullable column to `auth_agent_consent` and one
+  partial index to `audit_event`, whose cost its header measures.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on

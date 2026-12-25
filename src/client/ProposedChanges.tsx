@@ -21,7 +21,7 @@ const entries = (count: number) =>
   `${formatCount(count)} ${count === 1 ? "transaction" : "transactions"}`;
 
 /** What the change is, in the words of the button that would make it by hand. */
-function headline({ kind, subject, transactionCount }: ProposalSummary) {
+export function proposalHeadline({ kind, subject, transactionCount }: ProposalSummary) {
   // Null once the category it merges into has been deleted.
   const name = subject === null ? "one that is not here anymore" : `“${subject}”`;
   if (kind === "merge_categories") return `Merge categories into ${name}`;
@@ -225,8 +225,12 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
               <li className="duplicate-group" key={proposal.id}>
                 <FilePen size={17} aria-hidden="true" />
                 <span className="duplicate-group-names" id={`${id}-${index}`}>
-                  <strong>{headline(proposal)}</strong>
-                  {proposal.note ? <span className="table-subtitle">{proposal.note}</span> : null}
+                  <strong>{proposalHeadline(proposal)}</strong>
+                  {proposal.clientName || proposal.note ? (
+                    <span className="table-subtitle">
+                      {[proposal.clientName, proposal.note].filter(Boolean).join(" · ")}
+                    </span>
+                  ) : null}
                 </span>
                 <Button
                   type="button"
@@ -244,9 +248,13 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
 
       <Modal
         open={reviewing !== null}
-        title={reviewing ? headline(reviewing) : "Proposed change"}
+        title={reviewing ? proposalHeadline(reviewing) : "Proposed change"}
         description={
-          reviewing ? `Proposed ${formatTimestamp(reviewing.createdAt, timezone)}.` : undefined
+          reviewing
+            ? `Proposed ${formatTimestamp(reviewing.createdAt, timezone)}${
+                reviewing.clientName ? ` by ${reviewing.clientName}` : ""
+              }.`
+            : undefined
         }
         onClose={() => setReviewing(null)}
         footer={

@@ -1,15 +1,18 @@
-import { and, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { generateRandomString } from "better-auth/crypto";
+import { ledgerTiers, tiersWithin, withheldTiers } from "../../shared/agent-access.js";
 import type { Actor } from "../../shared/domain.js";
 import { getDb, type DbTransaction } from "../db/client.js";
 import { oauthDb, oauthTransaction } from "../db/oauth-transaction.js";
 import { oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema.js";
+import { USED_REFRESH_TOKEN_SECONDS } from "../oauth-limits.js";
 import { hashOauthToken } from "../oauth-token-hash.js";
 import { notFound } from "./errors.js";
 import { writeAudit } from "./helpers.js";
 import {
   adoptPersonGrants,
   deleteLegacyGrants,
+  deleteLegacyTokens,
   insertLegacyClient,
   lockLegacyGrants,
   markLegacyClientAuthorized,
@@ -152,6 +155,28 @@ export async function listConnectedApps(
   );
 }
 
+/** Every scope this person has let one client hold, or null for a client that is new to them. */
+export async function grantedScopes(actor: Actor, clientId: string) {
+  const apps = await listConnectedApps(actor);
+  return apps.find((app) => app.clientId === clientId)?.scopes ?? null;
+}
+
+/**
+ * What the client behind this call asked for and was not given, for `whoami`.
+ *
+ * Against what its token holds now rather than what its approval says, so an
+ * agent that has since come back and been given more is not told it lacks it.
+ */
+export async function withheldScopes(actor: Actor, held: Iterable<string>) {
+  if (!actor.clientId) return [];
+  const [consent] = await getDb()
+    .select({ asked: oauthConsent.requestedScopes })
+    .from(oauthConsent)
+    .where(and(eq(oauthConsent.userId, actor.userId), eq(oauthConsent.clientId, actor.clientId)))
+    .limit(1);
+  return withheldTiers(consent?.asked ?? [], [...held]);
+}
+
 /**
  * Delete every token a person's agents hold, or one agent's, and say which.
  *
@@ -160,8 +185,7 @@ export async function listConnectedApps(
  * was no access at all.
  */
 async function deleteGrants(tx: DbTransaction, userId: string, clientId?: string) {
-  await adoptPersonGrants(tx, userId);
-  await lockLegacyGrants(tx, userId, clientId);
+  await lockGrants(tx, userId, clientId);
   const access = await tx
     .delete(oauthAccessToken)
     .where(
@@ -196,6 +220,67 @@ async function deleteGrants(tx: DbTransaction, userId: string, clientId?: string
       refresh.filter((row) => !row.revoked).length + access.filter((row) => !row.refreshId).length,
     revokedConsentCount: consents.length,
   };
+}
+
+/** Take a person's grants in, and hold the old rows, for a write about to change both sets. */
+export async function lockGrants(tx: DbTransaction, userId: string, clientId?: string) {
+  await adoptPersonGrants(tx, userId);
+  await lockLegacyGrants(tx, userId, clientId);
+}
+
+/**
+ * Take back the tokens an agent holds that reach further than `scopes` do.
+ *
+ * After `lockGrants`, and for somebody who has just said how far it may go. The
+ * old row goes first and takes both of ours with it; what is left is a grant
+ * with no old row, and used refresh tokens, which had let go of theirs. One
+ * that reaches no further is left alone, so an agent already held to this is
+ * not signed out by being told so again.
+ */
+export async function deleteWiderGrants(
+  tx: DbTransaction,
+  userId: string,
+  clientId: string,
+  scopes: readonly string[],
+) {
+  const reached = tiersWithin(scopes);
+  const beyond = ledgerTiers.filter((tier) => !reached.includes(tier));
+  const held = await tx
+    .select({ legacyId: oauthAccessToken.legacyId })
+    .from(oauthAccessToken)
+    .where(
+      and(
+        eq(oauthAccessToken.userId, userId),
+        eq(oauthAccessToken.clientId, clientId),
+        arrayOverlaps(oauthAccessToken.scopes, beyond),
+      ),
+    );
+  const renewals = await tx
+    .select({ legacyId: oauthRefreshToken.legacyId })
+    .from(oauthRefreshToken)
+    .where(
+      and(
+        eq(oauthRefreshToken.userId, userId),
+        eq(oauthRefreshToken.clientId, clientId),
+        arrayOverlaps(oauthRefreshToken.scopes, beyond),
+      ),
+    );
+  await deleteLegacyTokens(
+    tx,
+    userId,
+    [...held, ...renewals].flatMap(({ legacyId }) => (legacyId ? [legacyId] : [])),
+  );
+  for (const table of [oauthAccessToken, oauthRefreshToken]) {
+    await tx
+      .delete(table)
+      .where(
+        and(
+          eq(table.userId, userId),
+          eq(table.clientId, clientId),
+          arrayOverlaps(table.scopes, beyond),
+        ),
+      );
+  }
 }
 
 export type RevokedConnectedApp = {
@@ -255,7 +340,7 @@ export async function revokeConnectedApp(
  * Changing a password because somebody else has it signs every session out.
  * An MCP grant is not a session, so without this a token an agent already held
  * would keep full access to the ledger, and its refresh token would keep
- * minting replacements for seven days. Recovering an account has to mean
+ * minting replacements for as long as it was used. Recovering an account has to mean
  * recovering all of it.
  *
  * Takes a user id rather than an Actor because the reset path runs from an
@@ -380,8 +465,11 @@ export async function markClientAuthorized(tx: DbTransaction, clientId: string) 
  *
  * A used refresh token is kept so its second use can be recognized, and one is
  * used every hour an agent is connected, so without this a busy agent would
- * add a row an hour for as long as it lived. Past its own expiry a token is
- * refused for being expired and there is nothing left to recognize.
+ * add a row an hour for as long as it lived. It is kept for a week, and refused
+ * after that as one nobody ever had: what is lost is only that the second use of
+ * a token that old no longer takes the agent's other tokens with it. One nobody
+ * used goes at its own expiry, when it is refused for that and there is nothing
+ * left to recognize.
  *
  * It looks before it deletes, because this runs on every token issued and on a
  * cluster a delete is a write to every node whether or not it finds a row.
@@ -394,11 +482,12 @@ export async function deleteExpiredTokens(tx: DbTransaction, refreshToken: strin
     .limit(1);
   if (!grant) return;
   const now = new Date();
+  const forgotten = new Date(now.getTime() - USED_REFRESH_TOKEN_SECONDS * 1_000);
   for (const table of [oauthAccessToken, oauthRefreshToken]) {
     const expired = and(
       eq(table.userId, grant.userId),
       eq(table.clientId, grant.clientId),
-      lt(table.expiresAt, now),
+      or(lt(table.expiresAt, now), lt(table.revoked, forgotten)),
     );
     const [found] = await tx.select({ id: table.id }).from(table).where(expired).limit(1);
     if (found) await tx.delete(table).where(expired);

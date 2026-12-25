@@ -269,6 +269,10 @@ export const oauthConsent = pgTable(
     resources: text("resources").array(),
     requestedUserInfoClaims: text("requested_user_info_claims").array(),
     scopes: text("scopes").array().notNull(),
+    // What the client asked for, where `scopes` is what the person granted.
+    // Ours rather than the library's, and null for an approval from before
+    // there was a choice, which granted everything asked.
+    requestedScopes: text("requested_scopes").array(),
     ...timestamps,
     legacyId: text("legacy_id").references(() => legacyOauthConsent.id, { onDelete: "cascade" }),
   },
@@ -1221,6 +1225,11 @@ export const auditEvents = pgTable(
   (table) => [
     index("audit_user_created_idx").on(table.userId, table.createdAt, table.id),
     index("audit_user_entity_idx").on(table.userId, table.entityType, table.entityId),
+    // What one agent did, newest first, and which waiting rows it brought. Only
+    // the entries that name one, so a person's own writes pay nothing for it.
+    index("audit_user_client_idx")
+      .on(table.userId, table.clientId, table.createdAt, table.id)
+      .where(sql`${table.clientId} is not null`),
   ],
 );
 

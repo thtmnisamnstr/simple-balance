@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z, ZodError } from "zod";
+import { ledgerTiers, type LedgerTier } from "../shared/agent-access.js";
 import type { Actor } from "../shared/domain.js";
 import { APP_VERSION } from "../shared/version.js";
 import {
@@ -176,7 +177,11 @@ import {
   previewBulkStageSelection,
   updateStage,
 } from "./services/staging.js";
-import { listConnectedApps, revokeConnectedApp } from "./services/connected-apps.js";
+import {
+  listConnectedApps,
+  revokeConnectedApp,
+  withheldScopes,
+} from "./services/connected-apps.js";
 import {
   commitProposal,
   createProposal,
@@ -467,19 +472,6 @@ const destructiveAnnotations = {
 const unrecoverableAnnotations = destructiveAnnotations;
 
 /**
- * The three tiers a tool can be registered behind, in widening order.
- *
- * A tuple with the type derived from it (`typescript.md` 2.3), because the
- * instructions read the set at run time to say which of them a connection
- * holds. It was a bare union beside a plain array spelling the same three, so
- * a tier renamed in the type left the array filtering the old name and the
- * compiler saw nothing: the array widened to `string[]`, and a connection
- * holding the renamed tier was told it held no ledger scope at all.
- */
-const ledgerTiers = ["ledger:read", "ledger:stage", "ledger:write"] as const;
-export type LedgerTier = (typeof ledgerTiers)[number];
-
-/**
  * Which block each tool is registered in, written out a second time.
  *
  * It is a deliberate copy of the three `if` blocks below, and it exists so an
@@ -697,7 +689,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // refused at the call. Said here because every connection reads this
         // string whatever it holds, and a sentence on a gated tool's own
         // description is read only by the caller that already holds the scope.
-        `This connection holds ${heldLedgerScopes.join(" ") || "no ledger scope"}. Scope decides what is in the tool list: a tool outside this grant is absent rather than refused, so a name you cannot find may be one this grant does not reach. Ask to reconnect with a wider scope.`,
+        `This connection holds ${heldLedgerScopes.join(" ") || "no ledger scope"}. A tool outside that grant is absent rather than refused, so a name you cannot find may be outside it. Ask for a wider scope, except one \`whoami\` lists under withheldScopes: the person declined it.`,
         "",
         // Two error envelopes, and only one of them is this project's. An agent
         // that reads structuredContent unconditionally breaks on its first typo.
@@ -930,7 +922,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Who this ledger belongs to",
         description:
-          "The name and email of the person whose books these are, each only where the person granted it (the profile and email scopes; null otherwise), and the client id this call is authorized under, which is how you tell yourself apart in `list_connected_agents`. It reports nothing about how they sign in. plan, accountLimit and accountsUsed say what these books are allowed and how much of it is gone, and activeChoicePending whether the one-time choice of accounts in use is open; plan is null where nothing is sold, and the two counts wherever no limit is in force, the paid plan included. notificationsAvailable says whether this deployment can send mail at all, which decides whether a recurrence set to email on proposal, or a template reminder, will ever arrive. scopes is what this token may do; a call needing more comes back as a 403 naming the scope, so you can say which one you are short of rather than guess.",
+          "The name and email of the person whose books these are, each only where the person granted it (the profile and email scopes; null otherwise), and the client id this call is authorized under, which is how you tell yourself apart in `list_connected_agents`. It reports nothing about how they sign in. plan, accountLimit and accountsUsed say what these books are allowed and how much of it is gone, and activeChoicePending whether the one-time choice of accounts in use is open; plan is null where nothing is sold, and the two counts wherever no limit is in force, the paid plan included. notificationsAvailable says whether this deployment can send mail at all, which decides whether a recurrence set to email on proposal, or a template reminder, will ever arrive. scopes is what this token may do; a call needing more comes back as a 403 naming the scope, so you can say which one you are short of rather than guess. withheldScopes is what you asked for and the person chose not to give.",
         inputSchema: toolInput({}),
         outputSchema: mcpOutputSchema(identityResultSchema),
         annotations: readAnnotations,
@@ -953,6 +945,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             email: scopes.has("email") ? email : null,
             ...identity,
             scopes: [...scopes].sort(),
+            withheldScopes: await withheldScopes(actor, scopes),
             // All three null on a deployment that sells nothing, which is the
             // default: an agent should be able to tell "no limit here" from
             // "limited, and you are near it" without a second call. The count
@@ -1360,7 +1353,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List activity history",
         description:
-          "List append-only ledger activity: every write, whether it came from the browser (web), an agent over MCP (mcp), a program over HTTP (http), or the recurrence scheduler (schedule). actorSource says which.",
+          "List append-only ledger activity: every write, whether it came from the browser (web), an agent over MCP (mcp), a program over HTTP (http), or the recurrence scheduler (schedule). actorSource says which, and clientName names the agent. Narrow it to one agent with clientId, or to one transaction's history with transactionId.",
         inputSchema: auditListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(auditEventResultSchema)),
         annotations: readAnnotations,

@@ -383,9 +383,10 @@ register**; it is fetched only when you ask, because most visits do not need it.
 **Lists**: the transactions list, Staged transactions and the templates list sort
 by any column they show and page by number. The recurring list sorts but does not
 page, because it shows every recurrence you have — there are never enough of them
-for a second page. Activity shows the hundred most recent events and neither sorts
-nor pages. Everything the
-browser or an agent did is in the audit log.
+for a second page. Activity is newest first and does not sort. It shows a
+hundred at a time, back to the first, and names the agent that did each thing.
+**View history** in a transaction's menu shows what happened to that one, from
+the staged row it came from.
 
 ## Budgets
 
@@ -606,9 +607,17 @@ One deployment can hold any number of people, each with their own separate books
 and `ALLOWED_EMAILS` decides who may join. Two people on one deployment cannot
 see each other's accounts, transactions, categories, payees, or totals.
 
-The MCP server runs over OAuth with separate read, stage, and write scopes. What
-an agent can and cannot do is in [MCP](mcp.md). A program you write signs in the
-same way and is held to the same scopes; [the HTTP API](http-api.md) says how.
+An agent signs in as you and does only what you let it. It asks for a level and
+you choose one, up to what it asked for: read only, read and propose, or read,
+propose and write. Proposing is the place to start, because everything it does
+then waits for you. An agent given less than it asked for is told so. It stays
+signed in until ninety days go by without it being used, and its page under
+**Settings > Connected agents** shows what it is waiting on, what it did, and
+the button that ends its access.
+[How to connect one](how-to.md#connect-an-assistant) has the steps, and
+[MCP](mcp.md) says what an agent can and cannot do. A program you write signs in
+the same way and is held to the same levels; [the HTTP API](http-api.md) says
+how.
 
 Leaving is yours to do. Settings deletes the account and everything in it, after
 counting what that is and asking you to type your address. Nothing is kept, and

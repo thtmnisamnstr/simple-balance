@@ -165,9 +165,11 @@ describe("the comment convention outside src", () => {
 
     const application = density(sourceFiles("src"));
     const rest = density([...deploymentSource(), ...sourceFiles("tests")]);
-    // Every comment in `src` tidied away: those lines are gone with them, so
-    // what `src` still contributes to the union is its code and nothing else.
-    const stripped = rest.comments / (rest.lines + application.lines - application.comments);
+    // Nineteen comments in twenty tidied away from `src`, and their lines gone
+    // with them.
+    const kept = application.comments / 20;
+    const stripped =
+      (rest.comments + kept) / (rest.lines + application.lines - application.comments + kept);
     expect(stripped * 100).toBeGreaterThan(14);
   });
 });

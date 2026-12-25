@@ -125,15 +125,19 @@ describe("a token request", () => {
 });
 
 describe("an answer to the consent screen", () => {
-  it("gives the library the request it signed, whole", async () => {
+  it("gives the library the request it signed, whole, and names what is granted", async () => {
     const incoming = new Request(`${BASE}/api/auth/oauth2/consent`, {
       method: "POST",
       headers: { "content-type": "application/json", cookie: "session=1" },
       body: JSON.stringify({ accept: true, consent_code: "abc" }),
     });
-    const request = consentRequest(incoming, false, "client_id=a&exp=1&sig=x%3D");
+    const request = consentRequest(incoming, true, {
+      signedQuery: "client_id=a&exp=1&sig=x%3D",
+      scopes: ["openid", "ledger:read"],
+    });
     expect(await request.json()).toEqual({
-      accept: false,
+      accept: true,
+      scope: "openid ledger:read",
       oauth_query: "client_id=a&exp=1&sig=x%3D",
     });
     expect(request.headers.get("cookie")).toBe("session=1");

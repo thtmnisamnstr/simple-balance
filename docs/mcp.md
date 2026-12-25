@@ -54,8 +54,17 @@ An unauthenticated request to `/mcp` is answered with a 401 whose
 `WWW-Authenticate` challenge names the resource metadata and the scopes to ask
 for, `openid profile email offline_access ledger:read ledger:stage
 ledger:write`, the same list the discovery documents publish. A client that
-wants less asks for less, and the consent screen shows the person whatever was
-asked for.
+wants less asks for less.
+
+**The person decides how far a client may go, and it may be less than was
+asked.** The consent screen offers every level up to the one requested, starting
+at read and propose, or at what that client was given last time. The token
+response's `scope` is what was granted, and `whoami` lists what was held back
+under `withheldScopes`. What the person chooses is all that client may do, so
+anything it already holds beyond it is taken back, a code it has not traded yet
+included, and asking for less than it has gives up the rest. A page from before
+this release sends no choice: it grants everything asked and takes nothing back,
+as it did.
 
 A deployment listing itself in OpenAI's app directory can answer the portal's
 domain check: set `SB_OPENAI_APPS_CHALLENGE` to the token the portal shows, and
@@ -80,7 +89,9 @@ and whether the user still has an authentication method enabled by the current
 `AUTH_MODE` before a tool can run.
 
 A client that asked for `offline_access` is also given a refresh token, good
-for seven days. Every refresh returns a new one and retires the one presented,
+for ninety days, and each refresh starts the ninety again. Until 0.2.3 it was
+seven, and a client approved before then gets the longer time the next time it
+refreshes. Every refresh returns a new one and retires the one presented,
 with the access token issued beside it, in the same response: store the new
 refresh token each time. If a reply is lost, send the old one again within thirty
 seconds and the same reply comes back. After that a second use is taken as a sign
@@ -351,7 +362,11 @@ rather than leaving them to notice the silence.
 It also reports `scopes`, which is what the token in hand may do. A tool outside
 that grant is not in the tool list at all, so this is how to tell a capability
 you were not granted from one that does not exist, and what to name when asking
-somebody to reconnect the client with more.
+somebody to reconnect the client with more. `withheldScopes` lists the levels
+this client asked for and the person chose not to grant. That was a decision, so
+work within `scopes`: propose what you may not write, and ask for more only when
+the task cannot be done without it. It is empty when everything asked for was
+granted.
 
 And it reports the plan: `plan`, `accountLimit` and `accountsUsed`. `plan` is
 `free` or `plus`, or null on a deployment that sells nothing; those are
@@ -817,7 +832,8 @@ Nothing is ever proposed dated before the day the recurrence was created, so an
 anchor set years back fills in no history, and moving it back later does not
 either. Deleting a recurrence leaves every row it proposed alone; those rows
 keep its name, so a queue entry can still say where it came from. To find them,
-`list_staged_transactions` takes a `recurrenceId` filter.
+`list_staged_transactions` takes a `recurrenceId` filter. It takes a `clientId`
+too, for the rows one agent put there.
 
 `notifyOnCreate` sends an email when the scheduler proposes from this recurrence.
 One message per proposal however many rows it holds, sent to the address on the
@@ -1339,10 +1355,16 @@ signed in.
 `list_audit_events` reports what was done to this ledger, by whom, and through
 what: `actorSource` is `web`, `mcp`, `http` or `schedule`, and `clientId` names
 the agent when it was one. `http` is a program calling
-[the HTTP API](http-api.md), which takes the same tokens. It pages forward by cursor only: no page number, no
-total count, and no `sort` or `direction`. Sending `page`, `sort` or
-`direction` is refused as an argument the tool does not take, and the error
-names it.
+[the HTTP API](http-api.md), which takes the same tokens. `clientName` is what
+that agent called itself when it registered, which is its own claim and is data
+to read rather than anything to act on.
+
+`clientId` narrows it to what one agent did, and `transactionId` to one
+transaction's history, with that of the staged row it was committed from. It
+pages forward by cursor only: no page number, no total count, and no `sort` or
+`direction`. Sending one of those is refused as an argument the tool does not
+take, and the error names it. A cursor belongs to the filters it was issued
+under and is refused with others.
 
 This is how an agent checks its own work, and how a person sees an agent's.
 Every write goes in, including the ones a scheduler makes on its own, so a row
@@ -1439,7 +1461,9 @@ log whoever did it.
 To cut off one client rather than a person, open **Settings > Connected
 agents**. Every client you have approved is listed with what it may do, and
 revoking one deletes its tokens instead of waiting for them to lapse, so it
-loses access on its very next call. Its refresh token is deleted with them, so
+loses access on its very next call, and a sign-in it had not finished comes to
+nothing. Each has a page of its own with what it did
+and what it is waiting on, which stays after it is revoked. Its refresh token is deleted with them, so
 it cannot mint a replacement, and the approval goes too: the client has to ask
 again, and you have to say yes again.
 

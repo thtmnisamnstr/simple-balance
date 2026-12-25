@@ -108,6 +108,26 @@ sign-in page says there is no bank login. An agent opens an account the same way
 with `newAccount` on `stage_csv` and `stage_statement_file`, which needs
 `ledger:write`.
 
+**You decide how far an agent may go, and Settings says how to connect one.** An
+agent asked for a level and you could take it or leave it, so one that asked to
+write was allowed to write. The screen that lets it in now offers every level up
+to what it asked for: read only, read and propose, or read, propose and write.
+It starts at read and propose, where everything the agent does waits for you.
+Choose less for one you let in before, and it loses the rest at once.
+
+Settings had no address to give an agent. It now shows one, with a button to
+copy it and what each level allows. Each agent has a page of its own: what it is
+waiting on, everything it did, and the button that ends its access. Activity and
+**View history** on a transaction say which agent did a thing, where they said
+"Agent".
+
+An agent stays signed in until ninety days go by without it being used. It was
+seven, so one you asked something every other week had to be let in again each
+time.
+
+[The how-to](docs/how-to.md#connect-an-assistant) has the steps for an
+assistant, for a receipt from a photo, and for n8n.
+
 **A program of your own can use the HTTP API.** `/api/v1` answered a signed-in
 browser and nothing else. It now also takes the token an agent gets, so a script
 or another application signs in the same way, is approved on the same screen,
@@ -195,6 +215,11 @@ second use is an agent whose reply was lost, and it gets the same reply again.
 After that it means two programs hold one token, so every token that agent holds
 for that person is revoked and it has to be signed in again. 0.2.2 refused the
 second use and left the rest alone.
+
+**Revoking an agent also stops a sign-in it had not finished.** An agent you
+have just let in holds a code, good for ten minutes, that it trades for access.
+Revoking it, or letting it in again to do less, now makes that code worthless
+too.
 
 **Forty-five dependency advisories are closed — three critical, twenty-nine
 high, ten moderate and three low.** Five are in `better-auth`, which moves from

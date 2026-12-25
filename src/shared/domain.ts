@@ -2246,6 +2246,8 @@ export type TransactionSortField = (typeof transactionSortFields)[number];
 const stageSortFields = ["date", "payee", "account", "category", "status", "amount"] as const;
 export type StageSortField = (typeof stageSortFields)[number];
 
+const clientIdSchema = z.string().trim().min(1).max(200);
+
 /**
  * The audit log's own two parameters, which were the one list contract this
  * product did not express in Zod.
@@ -2280,6 +2282,12 @@ export const auditListQuerySchema = z.object({
     .max(200)
     .default(50)
     .describe("Rows per page, 1 to 200. Defaults to 50."),
+  clientId: clientIdSchema
+    .optional()
+    .describe("Only what one connected agent did, by its clientId in `list_connected_agents`."),
+  transactionId: uuid()
+    .optional()
+    .describe("Only one transaction's history, with that of the staged row it was committed from."),
 });
 
 export const listQuerySchema = dateRangeSchema.extend({
@@ -2813,6 +2821,9 @@ export type ProposalSummary = {
    * takes whatever names its sources when it is committed.
    */
   transactionCount: number | null;
+  /** The agent that asked for it, and the name it goes by. */
+  clientId: string | null;
+  clientName: string | null;
 };
 
 export type ProposedTransaction = {
@@ -2914,6 +2925,9 @@ export const stageListQuerySchema = listQuerySchema
       ),
     importBatchId: uuid().optional().describe("Only rows from this CSV or Simple Balance file."),
     recurrenceId: uuid().optional().describe("Only rows proposed by this recurrence."),
+    clientId: clientIdSchema
+      .optional()
+      .describe("Only rows this connected agent staged, by its clientId."),
     validity: z
       .enum(["valid", "invalid", "duplicate", "transfer"])
       .optional()

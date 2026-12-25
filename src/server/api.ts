@@ -111,8 +111,10 @@ import { OAUTH_SCOPES } from "./oauth-limits.js";
 import {
   authorizeParameters,
   authorizeRequest,
+  chosenTier,
   consentRequest,
   pagePath,
+  scopeList,
   tokenFields,
   tokenRequest,
 } from "./oauth-requests.js";
@@ -212,6 +214,7 @@ import {
 import { deleteOwnAccount, summarizeOwnData } from "./services/account-deletion.js";
 import {
   clientName,
+  grantedScopes,
   listConnectedApps,
   pruneAbandonedClients,
   revokeAllConnectedApps,
@@ -1044,7 +1047,7 @@ app.get("/api/auth/mcp/authorize", async (c) => {
   const scope = parameters.get("scope")!;
   const consentCode = await openConsentRequest(webActor(identity), {
     clientId: clientId!,
-    scopes: scope.split(/\s+/).filter(Boolean),
+    scopes: scopeList(scope),
     redirectURI: parameters.get("redirect_uri")!,
     signedQuery: new URL(location!, getConfig().baseUrl).search.slice(1),
   });
@@ -1122,6 +1125,10 @@ app.get("/api/auth/oauth2/consent-request", async (c) => {
     clientId,
     clientName: (await clientName(clientId)) ?? "An unnamed MCP client",
     scopes,
+    // What this very client was let do before, so the screen can start from
+    // the answer they already gave. By its id and never by its name: anything
+    // can call itself Claude, and would be offered what Claude was given.
+    grantedScopes: await grantedScopes(webActor(identity), clientId),
     ...redirectDestination(redirectURI),
     // Which ledger is being granted. A browser still signed in to one account
     // approves for that account, which is easy to miss when the client was
@@ -1133,20 +1140,32 @@ app.get("/api/auth/oauth2/consent-request", async (c) => {
 // Answering an authorization, which has to be done by the person it belongs to.
 // Consent is forced on for every client here, so this screen is the only gate,
 // and `answerConsentRequest` is what holds it.
+//
+// `access` is how far into the ledger they chose to let it. One this server
+// does not know is refused rather than read as no choice, which would grant
+// everything that was asked.
 app.post("/api/auth/oauth2/consent", async (c) => {
   const identity = await getWebIdentity(c.req.raw.headers);
   if (!identity) {
     return c.json(transportError("UNAUTHORIZED", "Sign in is required"), 401);
   }
-  const body: { accept?: unknown; consent_code?: unknown } | null = await c.req.raw
-    .clone()
-    .json()
-    // Not JSON is the client's input, not a failure: there is no code in it.
-    .catch(() => null);
+  const body: { accept?: unknown; access?: unknown; consent_code?: unknown } | null =
+    await c.req.raw
+      .clone()
+      .json()
+      // Not JSON is the client's input, not a failure: there is no code in it.
+      .catch(() => null);
   const code = typeof body?.consent_code === "string" ? body.consent_code : "";
   const accepted = body?.accept === true;
-  const answered = await answerConsentRequest(webActor(identity), code, accepted, (signedQuery) =>
-    getAuth().handler(authRequest(c, consentRequest(c.req.raw, accepted, signedQuery))),
+  const tier = chosenTier(body?.access);
+  if (body?.access !== undefined && !tier) {
+    return c.json(
+      transportError("INVALID_ACCESS", "Choose what this agent may do and try again."),
+      400,
+    );
+  }
+  const answered = await answerConsentRequest(webActor(identity), code, accepted, tier, (granted) =>
+    getAuth().handler(authRequest(c, consentRequest(c.req.raw, accepted, granted))),
   );
   if (answered.status === "not_pending") return consentNotPending(c);
   if (answered.status === "not_yours") return consentNotYours(c);

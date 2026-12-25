@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { PLAN_LABELS, reportNames } from "../../src/shared/domain.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { visitImportStates } from "./support/ledger-file-import.js";
+import { connectedAgent } from "./support/agent.js";
 import { answerHouseAd, answerPlanStatus, pagesToVisit, type Fill } from "./support/routes.js";
 
 /**
@@ -144,10 +145,16 @@ async function seedDetails(page: Page): Promise<Fill> {
     idempotencyKey: randomUUID(),
     draft: { ...pair, fromAccountId: accountId },
   });
+  const clientId = await connectedAgent(page, {
+    ...pair,
+    payee: "Agent’s Bakery",
+    fromAccountId: accountId,
+  });
   return {
     params: {
       accountId: [accountId],
       categoryId: [category.id],
+      clientId: [clientId],
       templateId: [template.id],
       id: [staged.id],
       report: reportNames,

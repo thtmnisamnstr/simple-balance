@@ -90,8 +90,8 @@ export function agentDeployment(label: string) {
     return { consentCode: page.searchParams.get("consent_code")!, verifier, page };
   };
 
-  const answer = (consentCode: string, cookie: string, accept = true) =>
-    json("/api/auth/oauth2/consent", { accept, consent_code: consentCode }, cookie);
+  const answer = (consentCode: string, cookie: string, accept = true, access?: string) =>
+    json("/api/auth/oauth2/consent", { accept, access, consent_code: consentCode }, cookie);
 
   return {
     request,
@@ -133,9 +133,9 @@ export function agentDeployment(label: string) {
     },
 
     /** Approves an agent as this person, and returns the code it would trade. */
-    async approve(cookie: string, scope: string, clientId: string) {
+    async approve(cookie: string, scope: string, clientId: string, access?: string) {
       const { consentCode, verifier } = await askConsent(clientId, cookie, scope);
-      const approved = await answer(consentCode, cookie);
+      const approved = await answer(consentCode, cookie, true, access);
       const { redirectURI } = (await approved.json()) as { redirectURI: string };
       return {
         grant_type: "authorization_code",
@@ -146,9 +146,18 @@ export function agentDeployment(label: string) {
       };
     },
 
-    async connect(cookie: string, scope = "openid offline_access ledger:read", clientId?: string) {
+    /** `access` is the level they chose on the screen, where they chose one. */
+    async connect(
+      cookie: string,
+      scope = "openid offline_access ledger:read",
+      clientId?: string,
+      access?: string,
+    ) {
       const client = clientId ?? (await register());
-      const response = await form("/api/auth/mcp/token", await this.approve(cookie, scope, client));
+      const response = await form(
+        "/api/auth/mcp/token",
+        await this.approve(cookie, scope, client, access),
+      );
       return { clientId: client, tokens: (await response.json()) as Tokens };
     },
 

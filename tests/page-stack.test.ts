@@ -693,6 +693,12 @@ describe("a page-scoped class", () => {
     ["account-mini-group", "One type's accounts inside it"],
     ["account-mini-heading", "Same list"],
     ["account-mini-row", "Same list"],
+    [
+      "activity-list",
+      "The history of a ledger, an agent or one transaction, which three places draw through `ActivityList`",
+    ],
+    ["activity-row", "One entry of it"],
+    ["activity-icon", "Who made that entry, drawn"],
     ["account-register", "The register of one account's entries, on its detail page"],
     ["account-transactions", "Same register, and the category detail page shows one too"],
     ["recurrence-preview", "A schedule's next few dates, previewed in the form as well"],
@@ -788,7 +794,11 @@ describe("a page-scoped class", () => {
     const stale = [...COMPONENTS.keys()].filter((name) => !everything.includes(name));
     expect(stale, "these are excused and unused").toEqual([]);
     // And 6.3 states its size, which said twenty-one through ten additions.
-    const WORDS: Record<number, string> = { 29: "twenty-nine", 30: "thirty", 31: "thirty-one" };
+    const WORDS: Record<number, string> = {
+      30: "thirty",
+      33: "thirty-three",
+      34: "thirty-four",
+    };
     const guide = readFileSync("docs/standards/web.md", "utf8").replaceAll(/\s+/g, " ");
     expect(guide).toContain(
       `register of the ${WORDS[COMPONENTS.size] ?? COMPONENTS.size} that are components`,

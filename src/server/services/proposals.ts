@@ -26,9 +26,11 @@ import {
 import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
+  auditEvents,
   categories,
   changeProposals,
   ledgerAccounts,
+  oauthClient,
   stagedTransactions,
   transactions,
   transactionTemplates,
@@ -249,6 +251,8 @@ const summaryColumns = {
       then (${changeProposals.request} -> 'other' ->> 'kind' = 'committed')::int
     else jsonb_array_length(${changeProposals.request} -> 'selection' -> 'items')
   end`,
+  clientId: auditEvents.clientId,
+  clientName: oauthClient.name,
 };
 
 /**
@@ -270,6 +274,15 @@ const targetCategory = and(
   eq(categories.userId, changeProposals.userId),
   sql`${categories.id} = (${changeProposals.request} ->> 'targetCategoryId')::uuid`,
 );
+
+/** Who asked for it, from the entry its asking left, because the row does not say. */
+const itsAsking = and(
+  eq(auditEvents.userId, changeProposals.userId),
+  eq(auditEvents.entityType, "change_proposal"),
+  eq(auditEvents.entityId, sql`${changeProposals.id}::text`),
+  eq(auditEvents.operation, "create"),
+);
+const itsAgent = eq(oauthClient.clientId, auditEvents.clientId);
 
 const dated = <Row extends { createdAt: Date }>(row: Row) => ({
   ...row,
@@ -321,6 +334,8 @@ export async function createProposal(
       .leftJoin(transactions, namedTransaction)
       .leftJoin(stagedTransactions, namedStage)
       .leftJoin(categories, targetCategory)
+      .leftJoin(auditEvents, itsAsking)
+      .leftJoin(oauthClient, itsAgent)
       .where(owned(actor, row.id));
     const response = dated(summary);
     await setIdempotent(tx, actor, "proposal.create", idempotencyKey, payload, response);
@@ -336,6 +351,8 @@ export async function listProposals(actor: Actor): Promise<Page<ProposalSummary>
     .leftJoin(transactions, namedTransaction)
     .leftJoin(stagedTransactions, namedStage)
     .leftJoin(categories, targetCategory)
+    .leftJoin(auditEvents, itsAsking)
+    .leftJoin(oauthClient, itsAgent)
     .where(eq(changeProposals.userId, actor.userId))
     .orderBy(asc(changeProposals.createdAt), asc(changeProposals.id));
   // One page always, because `MAX_PROPOSALS` is no more than a page may hold.
@@ -607,6 +624,8 @@ export async function getProposal(
     .leftJoin(transactions, namedTransaction)
     .leftJoin(stagedTransactions, namedStage)
     .leftJoin(categories, targetCategory)
+    .leftJoin(auditEvents, itsAsking)
+    .leftJoin(oauthClient, itsAgent)
     .where(owned(actor, id));
   if (!row) throw notFound(PROPOSAL_NOT_FOUND);
   const { userId: _userId, request: _request, ...summary } = dated(row);

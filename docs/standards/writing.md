@@ -32,6 +32,7 @@ of them unusually, so an unwritten convention is a convention with one holder.
 | `docs/upgrades.md` | An operator mid-upgrade | How-to | Every release, without exception |
 | `docs/mcp.md` | Somebody connecting an agent | Reference | A tool is added, renamed or retired |
 | `docs/http-api.md` | Somebody calling the API from a program | How-to | Signing in changes, or what a token may reach does |
+| `docs/agent-directories.md` | Whoever submits the hosted service to Claude's and ChatGPT's directories | How-to | A directory asks for something else, or a listing goes in |
 | `docs/roadmap.md` | The owner, and anybody deciding whether to depend on this | Intent and evidence | An item ships, or the evidence under it moves |
 | `docs/product/` | The marketing site at smpl.money, which is a program | Machine contract | A plan, a limit, a price, a capability or a screen changes |
 | `CHANGELOG.md` | Somebody upgrading, and somebody who has just been surprised | Record | Every change a person would notice |
@@ -244,7 +245,7 @@ convention expects.
 answer: that the list items stay at the five that earned their shape, and that
 the lines running past 80 columns do not grow past where they already are.
 *Not checked:* that the top heading matches `package.json`. That is a hand step
-in the release recipe at `docs/upgrades.md:2495`, step 4, "Date the
+in the release recipe at `docs/upgrades.md:2517`, step 4, "Date the
 `## Unreleased` heading in `CHANGELOG.md`", and it has already been the subject
 of a commit ("Date 0.1.4 the day it is cut"). Nor is whether an entry describes
 a change somebody would notice, which is the judgement this section is mostly
@@ -382,12 +383,12 @@ publish runs `npm run verify` first, so an unwritten note now stops the release
 rather than reaching an operator mid-upgrade. *Also checked:* the frozen
 migration list, which `tests/migrations.test.ts` holds to what is on disk.
 *Not checked:* the changelog heading, a hand step in the release recipe at
-`docs/upgrades.md:2495`, and which release a migration is attributed to, which
+`docs/upgrades.md:2517`, and which release a migration is attributed to, which
 is prose inside a list a test can only check the membership of.
 
 ## Upgrade notes
 
-**Binding, quoting `AGENTS.md:507-583`, the frozen migration list:** "Every
+**Binding, quoting `AGENTS.md:516-593`, the frozen migration list:** "Every
 migration that has shipped is frozen" and "Never edit or regenerate one:
 someone's database has already run it, and changing it would leave their schema
 and its recorded history disagreeing." What follows is the documentation the
@@ -397,7 +398,7 @@ end of the bullet — it grew, and the number did not.
 
 **House, the shape.** A `## Before you upgrade to X.Y.Z` section, and its first
 sentence tells an operator whether they can stop reading. The 0.1.6 note at
-`docs/upgrades.md:2154-2155` is the model: "Nothing refuses to start that 0.1.5
+`docs/upgrades.md:2176-2177` is the model: "Nothing refuses to start that 0.1.5
 accepted, and nothing about an existing configuration has to change. Five
 things are worth knowing." The 0.1.4 section is the other model, because the
 answer there was different: "0.1.4 refuses to start on three configurations
@@ -474,7 +475,7 @@ out.
   mistaken for one waiting on work.
 - **The heading carries the story id and its title, and adds `**done**` once the
   item is built**; the line under it carries the mechanics, including whether it
-  has shipped. `docs/roadmap.md:1808-1810` reads SB-017, "Split transactions",
+  has shipped. `docs/roadmap.md:1821-1823` reads SB-017, "Split transactions",
   **done**, then "Priority 160. Depends on SB-015. Shipped as migration 0005."
   Nine of the thirty-five headings carry the state today: SB-016, SB-017 and
   SB-018, whose lines name the migration or the release that carried them, and
@@ -488,7 +489,7 @@ out.
   unreleased" include items 0.1.6 carried.
 - **Acceptance criteria before it is built, "How it was met" after.** The second
   is where the decision record lives, along with the list introduced at
-  `docs/roadmap.md:1855`: "Two decisions worth writing down rather than leaving
+  `docs/roadmap.md:1868`: "Two decisions worth writing down rather than leaving
   implied". It appears under all nine done items, and the convention held
   only after SB-016 was given one: it had shipped with a paragraph headed
   "Shipped as" sitting above its acceptance criteria, which is a second name for
@@ -531,7 +532,7 @@ The reasoning, which is what the next person should argue with:
 So, taking Nygard's Status field and immutability rule without the ceremony:
 
 - **House. A recorded decision names the release it was made in.** The exemplar
-  is `AGENTS.md:507-583`, the frozen migration list, which names every migration
+  is `AGENTS.md:516-593`, the frozen migration list, which names every migration
   and the release it shipped in, and is the most reliable section in the file
   for exactly that reason.
 - **House. A reversal edits the old text to say it is superseded, and says by
@@ -565,7 +566,7 @@ with `docs/guide.md` keeping the explanations.
   it said where the section sits, which is the shape of error an ordered list
   invites: it reads as complete and nobody counts it against the file.
 - **The license is stated in the README, not only in `LICENSE`.** For an AGPL
-  project the license is a term of use. `README.md:330-340` names it, links it,
+  project the license is a term of use. `README.md:332-342` names it, links it,
   and explains what section 13 adds, including for versions published under the
   older license.
 - **No badge wall.** There are none today.
@@ -786,7 +787,7 @@ them cover the whole range:
   costs, and then the harder half: "Deliberately not `role="menu"` ... menu
   roles without the keyboard behavior they imply are worse than none."
 - **The invariant with the consequence of breaking it.**
-  `src/shared/domain.ts:2929-2931`: "`.strict()` is the load-bearing part: a
+  `src/shared/domain.ts:2943-2945`: "`.strict()` is the load-bearing part: a
   filter this cannot honor is an error rather than a key quietly dropped,
   because a selection resolves twice and an ignored filter makes the count and
   the fingerprint agree about the wrong set."
@@ -1065,7 +1066,7 @@ that moved them "fixed" the history into something false: one landed on prose
 it claims is a closing fence. So a number quoted as it once was is written
 `` `AGENTS.md`:289-326 ``, the line outside the backticks, which no check and
 no repoint pass reads as a pointer — and a citation meant to be followed is
-written as one span, `` `AGENTS.md:507` ``, and is repointed when it drifts.
+written as one span, `` `AGENTS.md:516` ``, and is repointed when it drifts.
 
 *Checked by:* `tests/standards-citations.test.ts`, as far as a test can go: that
 the file exists, that the lines are inside it, that a range does not run
@@ -1099,14 +1100,14 @@ edit.
   than the four sites this bullet used to name, each cited by what it is as well
   as by where it is:
 
-  - `App.tsx:771`, the scope description on the authorization page.
+  - `App.tsx:675`, the scope description on the authorization page.
   - `select-options.ts:110`, the timezone label.
   - `components.tsx:1232`, every page title: `` `${title} — ${APP_NAME}` ``.
   - `TemplatesPage.tsx:715`, "never — every date is skipped".
   - `AccountsPage.tsx:680-681`, the sentence explaining what a frozen account
     still does, and `BudgetsPage.tsx:1639`, the note under an average with
     nothing behind it. Both arrived in 0.2.0.
-  - `SettingsPage.tsx:605`, the warning about what cancelling takes with it.
+  - `SettingsPage.tsx:602`, the warning about what cancelling takes with it.
   - `PlanPage.tsx:1974` and `:1994`, the "Annual — $30.00 a year" price
     labels.
 
@@ -1116,7 +1117,7 @@ edit.
   the line the label check reads. They join their halves with a comma now.
 
   The lone "—" in an empty table cell is a placeholder glyph rather than
-  punctuation and is not counted. Two further sites, `SettingsPage.tsx:148` and
+  punctuation and is not counted. Two further sites, `SettingsPage.tsx:145` and
   `ReportsPage.tsx:265-269`, are prose inside JSX and read as copy but are
   comments, so they answer to the comment rule rather than to this one.
 

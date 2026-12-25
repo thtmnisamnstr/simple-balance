@@ -1,3 +1,4 @@
+import { ledgerTiers, tiersWithin } from "../shared/agent-access.js";
 import { DEFAULT_OAUTH_SCOPE } from "./oauth-limits.js";
 
 /**
@@ -64,11 +65,21 @@ export function authorizeParameters(url: URL) {
  * `prompt=consent` always. Registration is open, so a client that was approved
  * once is still only a name somebody typed, and asking every time is this
  * server's policy rather than the client's choice.
+ *
+ * Every level under the one asked for is named as well. A client that asks to
+ * write asks for `ledger:write` alone, and the library grants nothing that was
+ * not in the request, so somebody choosing to let it only read could not be
+ * answered. What is granted is always sent back by name, so none of these is
+ * given to a client unless it was chosen.
  */
 export function authorizeRequest(request: Request, parameters: URLSearchParams) {
   const url = new URL(request.url);
   url.pathname = AUTHORIZE;
-  url.search = new URLSearchParams([...parameters, ["prompt", "consent"]]).toString();
+  const sent = new URLSearchParams([...parameters, ["prompt", "consent"]]);
+  const asked = scopeList(parameters.get("scope") ?? "");
+  const implied = tiersWithin(asked).filter((tier) => !asked.includes(tier));
+  sent.set("scope", [...asked, ...implied].join(" "));
+  url.search = sent.toString();
   const headers = new Headers(request.headers);
   // The library answers a script's fetch with the address in JSON and a
   // browser's navigation with a redirect. An agent opening this in a browser is
@@ -145,8 +156,18 @@ export function tokenRequest(request: Request, fields: TokenFields, holdsSecret:
   });
 }
 
-/** The request that gives the library somebody's answer to the consent screen. */
-export function consentRequest(request: Request, accept: boolean, signedQuery: string) {
+/** A space-separated `scope`, as OAuth writes one, in a list. */
+export const scopeList = (scope: string) => scope.split(/\s+/).filter(Boolean);
+
+/** The level somebody chose on the consent screen, where the page sent one at all. */
+export const chosenTier = (sent: unknown) => ledgerTiers.find((tier) => tier === sent);
+
+/** The request that gives the library somebody's answer, and exactly what it grants. */
+export function consentRequest(
+  request: Request,
+  accept: boolean,
+  { signedQuery, scopes }: { signedQuery: string; scopes: readonly string[] },
+) {
   const url = new URL(request.url);
   url.pathname = CONSENT;
   url.search = "";
@@ -156,7 +177,7 @@ export function consentRequest(request: Request, accept: boolean, signedQuery: s
   return new Request(url, {
     method: "POST",
     headers,
-    body: JSON.stringify({ accept, oauth_query: signedQuery }),
+    body: JSON.stringify({ accept, scope: scopes.join(" "), oauth_query: signedQuery }),
   });
 }
 

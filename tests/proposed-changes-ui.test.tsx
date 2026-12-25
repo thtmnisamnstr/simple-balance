@@ -16,6 +16,8 @@ const edit: ProposalSummary = {
   createdAt: "2026-04-01T12:00:00.000Z",
   subject: "Market",
   transactionCount: 1,
+  clientId: "agent-1",
+  clientName: "Kitchen agent",
 };
 const editDetail: ProposalDetail = {
   ...edit,
@@ -63,6 +65,8 @@ const merge: ProposalSummary = {
   createdAt: "2026-04-02T12:00:00.000Z",
   subject: "Market",
   transactionCount: null,
+  clientId: "agent-1",
+  clientName: "Kitchen agent",
 };
 const mergeDetail: ProposalDetail = {
   ...merge,
@@ -171,7 +175,9 @@ describe("the changes an agent proposed", () => {
   it("says what each would do and why, and shows every field before and after", async () => {
     show([editDetail, mergeDetail]);
     const region = await screen.findByRole("region", { name: "Proposed changes" });
-    expect(region).toHaveTextContent("Edit transaction “Market”The receipt says eleven.");
+    expect(region).toHaveTextContent(
+      "Edit transaction “Market”Kitchen agent · The receipt says eleven.",
+    );
     expect(region).toHaveTextContent("Merge payees into “Market”");
 
     const dialog = await open("Edit transaction “Market”");
@@ -215,6 +221,8 @@ describe("the changes an agent proposed", () => {
           createdAt: "2026-04-02T12:00:00.000Z",
           subject: "CARD PAYMENT",
           transactionCount: null,
+          clientId: "agent-1",
+          clientName: "Kitchen agent",
           stale: false,
           transactionsTruncated: false,
           transactions: [],

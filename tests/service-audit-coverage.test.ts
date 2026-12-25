@@ -72,6 +72,10 @@ describe("every exported service write", () => {
       "Deletes dynamic registrations that nobody consented to and that were never issued a token. The rows are anonymous by construction, so there is no person whose history this belongs in; a registration tied to an account is left alone.",
     markClientAuthorized:
       "Stamps an OAuth client the first time it is approved or issued a token, so the sweep above never deletes one somebody used. The approval and the token are the person's history, and neither is recorded by this; the stamp is a fact about a registration, which may be shared by several accounts and belongs to none of them.",
+    lockGrants:
+      "Copies a grant the previous release issued into the tables this one reads, and holds the rows for the write that follows. Nobody's access is any different after it.",
+    deleteWiderGrants:
+      "Takes back what an agent held beyond the level somebody has just chosen for it. That choice is the act, and it is kept where the approval is: the consent row, with its date, that Settings lists.",
     registerOauthClient:
       "Dynamic registration is anonymous: an agent names itself before anybody has signed in, so there is no person whose history this belongs in. What a person does is approve it, on the consent screen.",
     deleteExpiredTokens:

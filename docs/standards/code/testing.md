@@ -5,10 +5,10 @@ keeping.
 
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
-| Unit (node) | 244 | `npm test` | nothing |
-| Unit (jsdom) | 75 | `npm test` | nothing |
-| Integration | 117 | `npm test` **or** `npm run test:integration` | PostgreSQL |
-| Browser | 16 | `npm run test:browser` | PostgreSQL, Chromium |
+| Unit (node) | 246 | `npm test` | nothing |
+| Unit (jsdom) | 76 | `npm test` | nothing |
+| Integration | 118 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Browser | 17 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
 worth stating plainly. `vitest.config.ts:21` excludes four things and only two
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 321 pass, 115 skip | **4,185 pass, 1,333 skip** |
-| `npm test`, database set | 436 pass | **5,518 pass** |
-| `npm run test:integration` | 117 pass | 1,336 pass |
+| `npm test`, no database | 324 pass, 116 skip | **4,213 pass, 1,350 skip** |
+| `npm test`, database set | 440 pass | **5,563 pass** |
+| `npm run test:integration` | 118 pass | 1,353 pass |
 
-The integration tier reports 1,336 tests on its own and 1,333 skips inside a
+The integration tier reports 1,353 tests on its own and 1,350 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 4,185 rather than among the skips, which is why the two rows add up
-to 5,518 both times.
+among the 4,213 rather than among the skips, which is why the two rows add up
+to 5,563 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -42,7 +42,7 @@ question about the router rather than about a ledger. All three run on every
 `npm test`, database or not, and that file therefore counts as passing rather
 than skipped in the first row.
 
-The first row is what CI and `npm run verify` see, and 4,185 is the number that
+The first row is what CI and `npm run verify` see, and 4,213 is the number that
 actually gates a change by default. The second is what a developer with a local
 PostgreSQL sees, and it is strictly better. Reporting the second as though it
 were the first overstates what the gate covers, which is a mistake worth naming
@@ -121,6 +121,10 @@ see. `consent-screen.spec.ts` measures the MCP consent screen naming the longest
 things it names — a client, an email address and a host, each one unbroken word
 to a browser — and fails if the page or the card widens at phone width or above
 the sidebar breakpoint, which a long reviewer address once did.
+`connected-agents.spec.ts` copies the address through the browser's clipboard,
+chooses a level with the arrow keys, and follows an agent from the screen that
+let it in to its page, the rows it is waiting on and the end of its access, by
+signing one in for real.
 `ledger-file-export.spec.ts` holds what the export form is only once a browser
 runs its markup: the arrow keys choosing inside a radio group and Tab leaving
 it, Enter in a date field submitting the one form, and a real download saved
@@ -594,15 +598,15 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 80 of the 117 files
+creates, migrates and registers the drop in one call, and 80 of the 118 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
 helper exists to end, and its docstring says so. `dropScratchDatabase` covers
 the 13 hand-rolled files that only need the guarded teardown.
 
-Seventy-six, thirteen and twenty-four, which is all hundred and thirteen. The
-last twenty-four take neither helper by name. Five of them get a database from
+Eighty, thirteen and twenty-five, which is all hundred and eighteen. The last
+twenty-five take neither helper by name. Six of them get a database from
 `agentDeployment()` (`tests/integration/support/agent-sign-in.ts`), which takes
 the helper for them. The other nineteen hand-roll all of it — their own admin
 client, their own `create database`, their own `runMigrations`, their own drop.

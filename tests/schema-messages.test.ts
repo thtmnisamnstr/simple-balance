@@ -67,6 +67,8 @@ const NEVER_READ: Record<string, string> = {
     "A guide's slug, which an agent copies from `list_learn_articles` and nobody types.",
   "src/server/mcp.ts clientId min(1)":
     "A connected agent's id, copied from `list_connected_agents`; the browser sends it from the list.",
+  "src/shared/domain.ts clientIdSchema min(1) max(200)":
+    "The same id, as a filter: the browser takes it from the link it drew for that agent.",
   "src/server/services/cursor.ts key min(1)":
     "Decoded from a signed cursor the server issued; a failure is caught and refused with its own sentence.",
   "src/server/services/import-export.ts payee min(1) max(160)":

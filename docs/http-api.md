@@ -47,7 +47,9 @@ curl -s "$SITE/api/auth/mcp/token" -d grant_type=authorization_code \
   -d redirect_uri=http://127.0.0.1:8976/ -d code_verifier="$VERIFIER"
 ```
 
-The answer has an `access_token`, good for an hour, and a `refresh_token`. A
+The answer has an `access_token`, good for an hour, a `refresh_token`, and
+`scope`, which is what you were given. That can be less than the program asked
+for, because whoever approves it chooses. A
 program that signs people in for itself listens on that address, reads the code,
 and sends a random `state` that it checks on the way back.
 
@@ -77,9 +79,10 @@ Each refresh answers with a new `refresh_token` and retires the one you sent, so
 store the new one every time, and never run two copies of a program on one.
 [MCP](mcp.md) says what happens to one that is used twice.
 
-A refresh token lasts seven days, so a program that runs less often than that
-has to be approved again. There is no token that lasts longer yet, which leaves
-out a spreadsheet or a dashboard that can hold a token and cannot refresh one.
+A refresh token lasts ninety days, and each refresh starts the ninety again, so a
+program that runs once a month stays signed in. There is no token that needs no
+refreshing yet, which leaves out a spreadsheet or a dashboard that can hold one
+and cannot trade it in.
 
 ## When it is refused
 

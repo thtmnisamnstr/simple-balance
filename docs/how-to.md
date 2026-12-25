@@ -21,6 +21,7 @@ the way they do; this page only tells you *what to do*.
 - [Set up recurring transactions](#set-up-recurring-transactions)
 - [Budgeting, from nothing](#budgeting-from-nothing)
 - [See where you stand](#see-where-you-stand)
+- [Connect an assistant](#connect-an-assistant)
 
 ## Set up your accounts
 
@@ -747,8 +748,119 @@ your honesty. The report only works if the entries are true.
   ⋯ menu and choose **Exclude from this view** to read the rest at their own
   scale. Pills above the report name what is left out and put it back, and
   nothing stored changes.
-- **Activity**: the hundred most recent things you or a connected agent did,
-  newest first. The full history is in the audit log underneath.
+- **Activity**: everything you, an import or a connected agent did, newest
+  first, a hundred at a time. **View history** in any transaction's ⋯ menu is
+  the same for that one.
 
 Every figure is per currency; nothing is ever added across currencies, because
 there is no exchange rate here to add them with.
+
+## Connect an assistant
+
+Claude, ChatGPT, an automation tool, or anything else that speaks MCP can work
+in your books, as far as you let it.
+
+1. Open **Settings > Connected agents** and press **Copy address**.
+2. Paste it where your assistant asks for an MCP server or a custom connector.
+   It opens this app and asks you to sign in.
+3. Choose what it may do:
+   - **Read only**: it answers questions and changes nothing.
+   - **Read and propose**: it can also put transactions and changes in your
+     staged queue. Nothing reaches your books until you commit it. Start here.
+   - **Read, propose and write**: it changes your books directly, without
+     asking first.
+4. Press **Allow access**.
+
+An assistant that runs on somebody else's computers has to be able to reach the
+address. One at `localhost`, or on your home network only, works with programs
+on that machine or network and not with an assistant on the web.
+
+It stays signed in until ninety days go by without it being used. To let it do
+more or less, have it sign in again: the screen starts where you left it, and
+what you choose is all it can do from then on.
+
+Select its name in **Connected agents** for a page of its own: what it is
+waiting for you to decide, everything it did, and **Revoke access**. The page is
+still there after you revoke it.
+
+### Enter a receipt from a photo
+
+You need an assistant that can read pictures, connected as above. **Read and
+propose** is enough.
+
+1. Take a photo of the whole receipt, or have one ready.
+2. Give it to the assistant and say how you paid, because a receipt rarely says
+   which of your accounts that was: *Add this receipt to Simple Balance. I paid
+   with my Travel Card.*
+3. To file parts of it under different categories, say so: *Split it: the
+   coffees in one category and the food in another.*
+4. Open **Staged**, check the row against the receipt, and commit it.
+
+Check these before you commit:
+
+- **The currency.** An entry is in its account's currency. A receipt in another
+  one does not say what your bank charged, so the row should be waiting for an
+  amount. Take it from your statement.
+- **The date**, on an old receipt or a faded one.
+- **A tip** you wrote in after it was printed.
+
+Commit the receipt before you import the bank's file. The bank's line for the
+same purchase is then marked **Possible duplicate**, whatever the bank calls the
+shop, when the amount is the same and the dates are within three days. Delete
+that line and keep yours, which knows what you bought.
+
+*Tried in December 2026 with Claude and photographs of two receipts. One was in
+Swiss francs and paid from a dollar account.*
+
+### Add transactions from n8n
+
+[n8n](https://n8n.io) runs a list of steps when something happens. Any of them
+can put a transaction in your queue. This one makes a page to fill in on your
+phone when you spend something.
+
+**Connect it once.**
+
+1. Make a workflow that starts with **Trigger manually**, and add an **MCP
+   Client** step after it.
+2. Paste the address from **Copy address** into **MCP Endpoint URL**, and set
+   **Authentication** to **MCP OAuth2**.
+3. Press **Connect to**. Paste the same address into **Server URL**, leave
+   **Register Client Automatically** on, and press **Connect**.
+4. Leave **Read and propose** chosen and press **Allow access**.
+5. Under **Tool** choose `list_accounts` and press **Execute step**. Copy the
+   `id` of the account you spend from.
+
+**Make the page.**
+
+1. Make another workflow that starts with **On form submission**. Give it a
+   title and two form elements, `Payee` and `Amount`.
+2. Add an **MCP Client** step set up as before. The connection you made is
+   already there to choose.
+3. Under **Tool** choose `create_staged_transaction`.
+4. Switch **draft** to **Expression** and enter this, with the id you copied:
+
+   ```text
+   {{ { type: "withdrawal", date: $today.toISODate(), payee: $json.Payee,
+   amount: $json.Amount, fromAccountId: "the id you copied" } }}
+   ```
+
+5. Switch **idempotencyKey** to **Expression** and enter
+   `spent-{{ $execution.id }}`. A step that runs twice then adds one
+   transaction, not two. If one run adds several, give each its own.
+6. Open the workflow's ⋯ menu, choose **Settings**, and set **Timezone** to
+   yours. It was New York when this was tried, and with the wrong one an evening
+   purchase is dated tomorrow.
+7. Press **Publish**, and open the form's **Production URL** on your phone.
+
+Anybody who has that address can fill it in, so keep it to yourself. What they
+send waits in your queue like the rest.
+
+An amount that is not a number still arrives, marked **Needs attention**, for
+you to correct. If the step fails the form does not say so: **Executions** in
+n8n lists it.
+
+If you revoke n8n and want it back, open its credential in n8n and press
+**Switch account**. It comes back as a new agent, and what it did before stays
+on the old one's page.
+
+*Tried in December 2026 with n8n 3.7.6, running on the same machine.*

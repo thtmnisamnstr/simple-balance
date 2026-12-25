@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1848`, `src/server/http-security.ts:536` and `:1009`),
+(`src/server/api.ts:1867`, `src/server/http-security.ts:536` and `:1009`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -241,7 +241,7 @@ export type CategoryKind = (typeof categoryKinds)[number];
 (`src/shared/domain.ts:121-122`.)
 
 The array is the single source: Zod validates from it, the database enum is
-generated from it (`src/server/db/schema.ts:385`),
+generated from it (`src/server/db/schema.ts:389`),
 and the UI iterates it (`src/client/pages/CategoriesPage.tsx:139`).
 Adding a member is one edit, and every one of those follows.
 
@@ -338,7 +338,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:3958-3961`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:3972-3975`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which

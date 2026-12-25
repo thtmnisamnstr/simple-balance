@@ -50,4 +50,42 @@ test("names a long account and host without widening the page", async ({ page })
     });
     expect(widened, `${width}px`).toEqual({ document: false, card: false });
   }
+
+  // Its own page prints the same name as a title, and beside everything it did.
+  const clientName = "A".repeat(200);
+  await page.route("**/api/v1/connected-apps", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/audit-events**", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: "1",
+            entityType: "transaction",
+            entityId: "1",
+            operation: "create",
+            actorSource: "mcp",
+            clientId: "long",
+            clientName,
+            before: null,
+            after: null,
+            createdAt: "2026-12-01T12:00:00.000Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/settings/agents/long");
+    const title = page.getByRole("heading", { name: clientName });
+    await expect(title).toBeVisible();
+    const over = await page.evaluate(() =>
+      ["html", ".page-header h1", ".activity-row"].filter((selector) => {
+        const element = document.querySelector(selector)!;
+        return element.scrollWidth > element.clientWidth;
+      }),
+    );
+    expect(over, `${width}px`).toEqual([]);
+  }
 });

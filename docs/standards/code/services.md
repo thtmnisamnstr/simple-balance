@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-700 top-level declarations across 38 modules, 275 of them exported functions.
+709 top-level declarations across 38 modules, 281 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 700 declarations — everything at the top level of the
+three rows count the same 709 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 141 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 162 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 397 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 144 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 166 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 399 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 120 of the 141 are exported and
-62 of the 162 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 122 of the 144 are exported and
+66 of the 166 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -100,7 +100,7 @@ first half alone — which reads as a rule about a parameter rather than a rule
 about every query below it.
 
 **One named exception.** `revokeAllConnectedApps(userId: string, …)`
-(`src/server/services/connected-apps.ts:264`)
+(`src/server/services/connected-apps.ts:349`)
 takes a bare id because both its callers run where no `Actor` exists yet: one
 from a session (`identity.user.id`) and one from a password reset, which happens
 before anybody has signed in. Neither reads the id from the request, which is
@@ -284,7 +284,7 @@ the OAuth tables; `database.md` 4.4 says why those have one of their own.
 
 The other four are reads — `listAccounts`, `getEntitlement`,
 `userForStripeCustomer` and `listConnectedApps`
-(`src/server/services/connected-apps.ts:51`) — and all four join the same way,
+(`src/server/services/connected-apps.ts:54`) — and all four join the same way,
 with `transaction ?? getDb()`. Wrapping a read in a transaction of its own would
 buy nothing, so the helper is asked of mutations and a declaration that writes
 nothing is left alone rather than exempted by name. `transaction ?? getDb()` is
@@ -332,7 +332,7 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:379-412`, and every `runIdempotentMcpMutation` call under it)
+(`src/server/mcp.ts:384-417`, and every `runIdempotentMcpMutation` call under it)
 so that
 its idempotency record, the mutation and the audit events land on one connection
 and commit together. Take it away and an agent's write could record its
@@ -765,7 +765,7 @@ at a moment no code observes, and a deployment that stops selling answers
 written on the way down would go on saying what it said then, and that last case
 would lock paying customers out of their own books. `ledger_account.active` is
 the person's choice and nothing else; `frozenAccountIds`
-(`src/shared/domain.ts:4180`) combines it with the entitlement at read time.
+(`src/shared/domain.ts:4194`) combines it with the entitlement at read time.
 
 The obvious alternative is to resolve the entitlement once at the edge — in the
 route, or in a middleware — and pass the answer down. It is wrong for the reason
@@ -895,7 +895,7 @@ service counts through `countAfterCommit`
 (`src/server/services/helpers.ts:213`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:410`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:415`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own

@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Copy,
   Download,
+  History,
   LayoutTemplate,
   Pencil,
   Plus,
@@ -14,6 +15,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useState, useRef } from "react";
+import { ActivityList } from "./ActivityList.js";
 import { Link, payeeDetailSearch, useLocation, withoutLedgerText } from "./router.js";
 import { UndoJoin } from "./TransferJoin.js";
 import {
@@ -212,6 +214,7 @@ export function TransactionBrowser({
   const [cloning, setCloning] = useState<Transaction | null>(null);
   const [savingTemplate, setSavingTemplate] = useState<Transaction | null>(null);
   const [savingRecurrence, setSavingRecurrence] = useState<Transaction | null>(null);
+  const [history, setHistory] = useState<Transaction | null>(null);
   const [search, setSearch] = useState("");
   /**
    * The type filter, held as the shared type rather than as a bare string.
@@ -1464,21 +1467,28 @@ export function TransactionBrowser({
                             </span>
                           ) : null}
                           {transaction.deletedAt ? (
-                            // Each names its row, as the menu beside it does: a
-                            // screen reader's list of buttons read fifty
-                            // identical "Edit"s (web.md 9.8).
-                            <button
-                              aria-label={`Restore ${transaction.payee}`}
-                              {...rowBlock}
-                              onClick={() =>
-                                deleteMutation.mutate({
-                                  transaction,
-                                  deleted: false,
-                                })
-                              }
-                            >
-                              <RotateCcw size={16} />
-                            </button>
+                            <>
+                              {/* Each names its row, as the menu beside it does: a
+                            screen reader's list of buttons read fifty
+                            identical "Edit"s (web.md 9.8). */}
+                              <button
+                                aria-label={`Restore ${transaction.payee}`}
+                                {...rowBlock}
+                                onClick={() =>
+                                  deleteMutation.mutate({
+                                    transaction,
+                                    deleted: false,
+                                  })
+                                }
+                              >
+                                <RotateCcw size={16} />
+                              </button>
+                              <RowMenu label={`Actions for ${transaction.payee}`}>
+                                <button onClick={() => setHistory(transaction)}>
+                                  <History size={15} /> View history
+                                </button>
+                              </RowMenu>
+                            </>
                           ) : (
                             <>
                               <button
@@ -1515,6 +1525,9 @@ export function TransactionBrowser({
                                 </button>
                                 <button onClick={() => setSavingRecurrence(transaction)}>
                                   <Repeat size={15} /> Save as recurring transaction
+                                </button>
+                                <button onClick={() => setHistory(transaction)}>
+                                  <History size={15} /> View history
                                 </button>
                                 {transaction.joinId ? (
                                   <button
@@ -1916,6 +1929,23 @@ export function TransactionBrowser({
             </Alert>
           ) : null}
         </form>
+      </Modal>
+      <Modal
+        open={Boolean(history)}
+        onClose={() => setHistory(null)}
+        title="Transaction history"
+        description={
+          history
+            ? `What happened to “${history.payee}” of ${formatDate(history.date)}, and who did it.`
+            : undefined
+        }
+      >
+        {history ? (
+          <ActivityList
+            transactionId={history.id}
+            empty={<p>Nothing is recorded about this transaction.</p>}
+          />
+        ) : null}
       </Modal>
       <UndoJoin
         joinId={undoing}

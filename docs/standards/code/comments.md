@@ -3,7 +3,7 @@
 The one convention in this repository that is genuinely unusual, and the reason
 it pays.
 
-**25.6% of the non-blank lines in `src` are comments** — 24,500 of 95,535. That
+**25.6% of the non-blank lines in `src` are comments** — 24,657 of 96,437. That
 is far above what most codebases carry and far above what most style guides
 recommend. It is deliberate, and this guide exists so that nobody "tidies" it
 away and so that the density is spent on the right things.
@@ -230,8 +230,8 @@ scan stops at `src` for the same reason, and where
 is wrong.** The three populations do not measure alike — at `cb67604`, `deploy`
 reads 47.8% and `tests` reads 20.1%, on either side of the application's — and a
 floor is one number over whatever it is handed. Keep 14% and it stops defending
-the application outright: `tests` is larger than `src`, so `src` could lose
-*every comment in it* and the union would still clear the floor. Raise it until
+the application: `tests` is larger than `src`, so `src` could lose *nineteen
+comments in twenty* and the union would still clear the floor. Raise it until
 it would mean something for `src` — anywhere near the figure at the top of this
 page — and the union fails on the day it is written, because it reads 23.4% and
 what holds it there is `tests`, where a table of cases is its own explanation

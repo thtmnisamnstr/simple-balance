@@ -33,12 +33,14 @@ import {
   useLocation,
   useSearchParams,
 } from "./router.js";
+import { ACCESS_LEVELS, isLedgerScope, STARTING_LEVEL } from "./agent-access.js";
 import { api, ApiClientError, json, type AuthPublicOptions, type Session } from "./api.js";
 import { authClient } from "./auth-client.js";
 import { Alert, Button, Field, Input, Note } from "./components.js";
 import AccountsPage from "./pages/AccountsPage.js";
 import AccountDetailPage from "./pages/AccountDetailPage.js";
 import ActivityPage from "./pages/ActivityPage.js";
+import AgentPage from "./pages/AgentPage.js";
 import ExamplePage from "./pages/ExamplePage.js";
 import CategoriesPage from "./pages/CategoriesPage.js";
 import CategoryDetailPage from "./pages/CategoryDetailPage.js";
@@ -61,6 +63,12 @@ import TransactionsPage from "./pages/TransactionsPage.js";
 import { detectedCurrency, detectedTimezone } from "./locale.js";
 import { clearCachedTheme, useThemeSetting } from "./theme.js";
 import { TimezoneProvider } from "./timezone.js";
+import {
+  AGENT_SIGN_IN_DAYS,
+  tiersWithin,
+  widestTier,
+  type LedgerTier,
+} from "../shared/agent-access.js";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../shared/domain.js";
 import { APP_NAME } from "../shared/version.js";
 
@@ -657,14 +665,17 @@ function SignIn({ error }: { error?: Error }) {
 }
 
 const scopeDescriptions: Record<string, string> = {
-  "ledger:read": "Read your accounts, transactions, and reports",
-  "ledger:stage": "Propose transactions and changes for you to review, without making them",
-  "ledger:write": "Create, edit, and delete transactions and accounts",
-  offline_access: "Keep working without asking you again",
   openid: "Confirm who you are",
   profile: "See your name",
   email: "See your email address",
 };
+
+function describeScope(scope: string) {
+  const words = isLedgerScope(scope)
+    ? ACCESS_LEVELS[scope as LedgerTier].allows
+    : scopeDescriptions[scope];
+  return words ? ` — ${words}` : null;
+}
 
 type ConsentRequest = {
   clientId: string | null;
@@ -679,7 +690,61 @@ type ConsentRequest = {
    * reply without it.
    */
   accountEmail?: string;
+  /**
+   * What this client was let do before, or null for one that is new here. A
+   * server that does not send it grants everything asked whatever the page
+   * says, so without it nothing is offered to choose.
+   */
+  grantedScopes?: string[] | null;
 };
+
+/**
+ * Where the choice starts: what this client was given last time, or the
+ * starting level, and never past what it asked for.
+ */
+function firstChoice({ scopes, grantedScopes }: ConsentRequest): LedgerTier | null {
+  const offered = tiersWithin(scopes);
+  const before = widestTier(grantedScopes ?? []) ?? STARTING_LEVEL;
+  return offered.includes(before) ? before : (offered.at(-1) ?? null);
+}
+
+/** How far into the ledger an agent may go, of what it asked for. */
+export function AccessChoice({
+  levels,
+  chosen,
+  disabled,
+  onChoose,
+}: {
+  levels: readonly LedgerTier[];
+  chosen: LedgerTier | null;
+  disabled?: boolean;
+  onChoose: (level: LedgerTier) => void;
+}) {
+  const group = useId();
+  return (
+    <fieldset className="commit-choice">
+      <legend>What may it do?</legend>
+      {levels.map((level) => (
+        <label key={level}>
+          <input
+            type="radio"
+            name={group}
+            checked={chosen === level}
+            disabled={disabled}
+            onChange={() => onChoose(level)}
+          />
+          <span>
+            <strong>{ACCESS_LEVELS[level].label}</strong>
+            <small>
+              {ACCESS_LEVELS[level].allows}
+              {level === STARTING_LEVEL ? " A good place to start." : null}
+            </small>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
 
 /**
  * Nothing on this screen is read from the URL except the consent code, which
@@ -695,6 +760,7 @@ export function OAuthConsent() {
   // the spinner on "Allow access" when Deny was pressed — the busy state on the
   // button nobody touched, while the pressed one only grayed out.
   const [deciding, setDeciding] = useState<null | boolean>(null);
+  const [chosen, setChosen] = useState<LedgerTier | null>(null);
   const request = useQuery<ConsentRequest>({
     queryKey: ["consent-request", consentCode],
     enabled: Boolean(consentCode),
@@ -704,6 +770,19 @@ export function OAuthConsent() {
         `/api/auth/oauth2/consent-request?consent_code=${encodeURIComponent(consentCode)}`,
       ),
   });
+  const levels = request.data?.grantedScopes === undefined ? [] : tiersWithin(request.data.scopes);
+  const access = levels.length ? (chosen ?? firstChoice(request.data!)) : null;
+  // Said before it happens: an agent already at work loses what it was not
+  // allowed again, and that is not something to find out from the agent.
+  const givesUp =
+    access !== null &&
+    tiersWithin(request.data?.grantedScopes ?? []).length > levels.indexOf(access) + 1;
+  // Everything asked for that is not decided by the choice: who the person is,
+  // and the ledger's one level where there is no choosing. How long it stays
+  // signed in has a sentence of its own.
+  const others = (request.data?.scopes ?? []).filter(
+    (scope) => scope !== "offline_access" && !(levels.length > 1 && isLedgerScope(scope)),
+  );
   const decide = async (accept: boolean) => {
     setDeciding(accept);
     try {
@@ -711,7 +790,11 @@ export function OAuthConsent() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accept, consent_code: consentCode }),
+        body: JSON.stringify({
+          accept,
+          consent_code: consentCode,
+          ...(access ? { access } : {}),
+        }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "Consent failed");
@@ -764,14 +847,36 @@ export function OAuthConsent() {
                 </>
               ) : null}
             </p>
-            <ul className="scope-list">
-              {request.data.scopes.map((scope) => (
-                <li key={scope}>
-                  <strong>{scope}</strong>
-                  {scopeDescriptions[scope] ? ` — ${scopeDescriptions[scope]}` : null}
-                </li>
-              ))}
-            </ul>
+            <div className="consent-terms">
+              {levels.length > 1 ? (
+                <AccessChoice
+                  levels={levels}
+                  chosen={access}
+                  disabled={deciding !== null}
+                  onChoose={setChosen}
+                />
+              ) : null}
+              {givesUp ? (
+                <Note>
+                  This is less than it can do now. It loses the rest as soon as you allow this.
+                </Note>
+              ) : null}
+              {others.length ? (
+                <ul className="scope-list">
+                  {others.map((scope) => (
+                    <li key={scope}>
+                      <strong>{scope}</strong>
+                      {describeScope(scope)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <Note>
+                {request.data.scopes.includes("offline_access")
+                  ? `It stays signed in until it goes ${AGENT_SIGN_IN_DAYS} days without being used. You can end its access in Settings at any time.`
+                  : "Its access ends after one hour, and then it has to ask you again."}
+              </Note>
+            </div>
             {error ? <Alert>{error}</Alert> : null}
             <div className="form-actions">
               <Button
@@ -1125,6 +1230,7 @@ function Shell({ session }: { session: Session }) {
                   so not one of the places in the sidebar that hold your own. */}
               <Route path="/example" element={<ExamplePage />} />
               <Route path="/settings" element={<SettingsPage session={session} />} />
+              <Route path="/settings/agents/:clientId" element={<AgentPage />} />
               {/* A separate document, not a tab rendered in place, and the
                   reason is the content security policy: the payment form loads
                   a script and an iframe from Stripe, which every other page in
