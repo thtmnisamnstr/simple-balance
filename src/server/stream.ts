@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { routePath } from "hono/route";
 import { stream } from "hono/streaming";
 import { httpStreamOutcomes, type StreamOutcome } from "./metrics.js";
 import {
@@ -92,7 +93,7 @@ export function streamProgress<T>(
   // Read now, while the handler that called this is the one running. Every
   // caller is a registered route, so this is its pattern and never the path,
   // and it is the same value the request counter's label is built from.
-  const route = c.req.routePath;
+  const route = routePath(c);
 
   const response = stream(c, async (writer) => {
     // Mutable on purpose, and read by the pump rather than pushed to it. This

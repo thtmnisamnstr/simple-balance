@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { getSessionCookie } from "better-auth/cookies";
 import { Hono, type Context, type Handler } from "hono";
+import { routePath } from "hono/route";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { Actor } from "../shared/domain.js";
@@ -380,13 +381,14 @@ startDefaultMetrics();
  * happened; leaving it out would report a system that is fast and idle at
  * exactly the moment it is being hammered by something it is refusing.
  *
- * `routePath` rather than `path`: Hono hands back the pattern that matched,
+ * The pattern rather than the path: Hono hands back the one that matched,
  * `/api/v1/accounts/:id`, so a ledger with ten thousand transactions is ten
  * thousand requests against one series rather than ten thousand series. An
  * unmatched path has no pattern of its own and is counted under one literal,
  * because a 404 for a mistyped URL is exactly where unbounded labels come from.
  */
 app.use("*", async (c, next) => {
+  const reached = furthestRoute(c);
   const stop = httpDuration.startTimer();
   httpRequestsInFlight.inc();
   const startedAt = Date.now();
@@ -402,7 +404,7 @@ app.use("*", async (c, next) => {
     // throwing would otherwise leave the request in flight forever, and a
     // gauge that only climbs reads as load nobody is generating.
     httpRequestsInFlight.dec();
-    const labels = { method: c.req.method, route: routeLabel(c) };
+    const labels = { method: c.req.method, route: routeLabel(c, reached()) };
     stop(labels);
     httpRequests.inc({ ...labels, status: String(c.res.status) });
     // Read now, before the adapter writes a byte of an ordinary response, so
@@ -446,9 +448,33 @@ app.use("*", async (c, next) => {
 });
 
 /**
+ * The pattern of the furthest handler a request reaches, asked for once it has
+ * been answered.
+ *
+ * `routePath` alone cannot say. Hono 5 puts `routeIndex` back as each `next()`
+ * settles, so out here it names this middleware's own `/*` whatever answered,
+ * and `routePath(c, -1)` names the last pattern that matched, which is a
+ * catch-all registered after the routes and usually never ran. A request a
+ * guard refused has to be counted under the guard, so what is wanted is how far
+ * it got.
+ */
+function furthestRoute(c: Context<AppEnv>) {
+  let index = c.req.routeIndex;
+  let furthest = index;
+  Object.defineProperty(c.req, "routeIndex", {
+    get: () => index,
+    set: (next: number) => {
+      index = next;
+      furthest = Math.max(furthest, next);
+    },
+  });
+  return () => routePath(c, furthest);
+}
+
+/**
  * The series a request belongs to, always from a closed set.
  *
- * `routePath` is Hono's matched pattern, which is what keeps a ledger with ten
+ * `matched` is Hono's matched pattern, which is what keeps a ledger with ten
  * thousand transactions to one series rather than ten thousand. It is `/*`
  * twice over, though, and those two cases are not the same thing: a mistyped
  * URL that matched no route, and a request answered by middleware mounted on
@@ -473,8 +499,7 @@ app.use("*", async (c, next) => {
  */
 const KNOWN_PREFIXES = ["api", "mcp", "health", ".well-known", "metrics", "assets"] as const;
 
-function routeLabel(c: Context<AppEnv>) {
-  const matched = c.req.routePath;
+function routeLabel(c: Context<AppEnv>, matched: string) {
   if (matched !== "/*") return matched;
   const prefix = c.req.path.split("/")[1] ?? "";
   if (KNOWN_PREFIXES.includes(prefix as (typeof KNOWN_PREFIXES)[number])) return `/${prefix}/*`;
@@ -2734,15 +2759,14 @@ if (getConfig().isProduction && existsSync("./dist/client")) {
     if (!c.res.headers.has("Cache-Control")) {
       c.res.headers.set("Cache-Control", "no-cache");
     }
-    // Everything below this answers under `/*`: the bundle's root files —
-    // `/` itself is `index.html` served from there — and the shell fallback.
-    // A request that got past every route to here and came back under that
-    // pattern without a refusal was answered by the browser app, so the
-    // request counter is told so rather than filing it as a path nothing
-    // matched. Read off the outcome rather than set inside each handler,
-    // because both are `serveStatic` and neither says whether it found a file
-    // except by answering.
-    if (c.req.routePath === "/*" && c.res.status < 400) c.set("servedShell", true);
+    // Everything below this is the browser app: the bundle's root files — `/`
+    // itself is `index.html` served from there — and the shell fallback. A
+    // request that got past every route to here and came back without a
+    // refusal was answered by one of them, so the request counter is told so
+    // rather than filing it as a path nothing matched. Read off the outcome
+    // rather than set inside each handler, because both are `serveStatic` and
+    // neither says whether it found a file except by answering.
+    if (c.res.status < 400) c.set("servedShell", true);
   });
   // Anything the build actually produced at the root of the client bundle:
   // the icon, and whatever is added beside it later. Without this the only

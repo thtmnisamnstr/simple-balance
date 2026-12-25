@@ -226,15 +226,15 @@ high, ten moderate and three low.** Five are in `better-auth`, which moves from
 1.6 to 1.7. One of the five reached this product, the sign-in limit above; the
 others need a feature it does not turn on. Seven more are in packages the
 application's image carries, and four of those are loaded. `papaparse` is the
-one above. `@hono/node-server` moves to 2.1.13 for two: it read a backslash in a
+one above. `@hono/node-server` moves to 2.2.0 for two: it read a backslash in a
 path as a slash, so a proxy in front and the server behind could disagree about
 which page was asked for, and it now answers 400 to a backslash or an encoded
 dot segment. 0.2.2 had already closed the one way that mattered here,
 `/metrics`, from its own side. The other is in WebSocket upgrades, which nothing
-here offers, and `hono` 4.13.28 closes one in an AWS Lambda adapter nothing here
-uses. `cross-spawn` 7.1.2 closes three about starting programs on Windows, one
-of them critical, and arrives under the MCP SDK, whose client half is never
-loaded.
+here offers, and `hono`, which moves from 4 to 5, closes one in an AWS Lambda
+adapter nothing here uses. `cross-spawn` 7.1.2 closes three about starting
+programs on Windows, one of them critical, and arrives under the MCP SDK, whose
+client half is never loaded.
 
 The rest are in no image. Thirty-one, twenty-three of them in `tar`, were under
 the Pulumi programs, and `npm ci` in `deploy/pulumi` installs the packages

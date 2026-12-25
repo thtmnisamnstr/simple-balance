@@ -218,7 +218,7 @@ One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
 sanitize user input (`src/shared/domain.ts:382-383`), one is the CSV-injection
 defense (`src/shared/csv.ts:816`), and one scrubs a CSP report before it reaches
-the log (`src/server/api.ts:1562`), where the body is attacker-controlled and a
+the log (`src/server/api.ts:1587`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
 one of these was written on purpose, and the code that strips control characters

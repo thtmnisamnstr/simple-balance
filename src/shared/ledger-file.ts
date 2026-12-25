@@ -1669,7 +1669,7 @@ export function ledgerFileQueryString(selection: LedgerFileSelection): string {
  * than this dropping it.
  */
 export function parseLedgerFileQuery(
-  query: Readonly<Record<string, string>>,
+  query: Readonly<Record<string, string | undefined>>,
 ): Record<string, unknown> {
   const split = (value: string) =>
     value.trim() === "" ? [] : value.split(",").map((item) => item.trim());

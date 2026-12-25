@@ -1463,14 +1463,14 @@ it means choosing which half to defer to anyway.
   The two documents answer two different questions and give the same answer to
   both: all seven, from one list (`OAUTH_SCOPES`,
   `src/server/oauth-limits.ts:12`). The authorization-server one is right to
-  (`src/server/api.ts:1259`), because RFC 8414's field is what the server
+  (`src/server/api.ts:1284`), because RFC 8414's field is what the server
   accepts, and the list is also what Better Auth is given to accept
   (`src/server/oauth-provider.ts:206`).
   The protected-resource document is the one the Common Mistakes list is about,
   because it is what a client builds its scope request from — the SDK joins
   `scopes_supported` verbatim, ahead of the client's own configured scope, in
   `client/auth.js`'s `resolvedScope` — and it publishes that same array
-  (`src/server/api.ts:1299`).
+  (`src/server/api.ts:1324`).
   **It was narrowed to `openid profile email offline_access ledger:read`
   earlier in this release and taken back out before the release shipped**, and
   the rule that took it out outranks the SHOULD: `AGENTS.md` has "A capability a
@@ -1487,9 +1487,9 @@ it means choosing which half to defer to anyway.
   ships, both of them worked out by the draft that was taken out and kept here
   so the next attempt does not have to find them again. It has to reach every
   path the document is reachable from, including
-  `/api/auth/.well-known/oauth-protected-resource` (`src/server/api.ts:1184`),
+  `/api/auth/.well-known/oauth-protected-resource` (`src/server/api.ts:1209`),
   which is where the 401 from `/mcp` sends a
-  client on first contact (`src/server/api.ts:1391-1392`), since narrowing only the RFC 9728 paths would leave
+  client on first contact (`src/server/api.ts:1416-1417`), since narrowing only the RFC 9728 paths would leave
   the advertisement everybody reads untouched and the one nobody reads correct.
   And it has to keep `offline_access` whatever else goes, because Better Auth
   issues a refresh token only when that scope was requested, and a long-lived
@@ -1908,7 +1908,7 @@ creating state which expires says so, which is prose in a description.
   issued specifically for them as the intended audience" and "MUST NOT accept or
   transit any other tokens". This deployment binds the audience to its own `/mcp`
   and refuses anything that is not a JWT it signed
-  (`src/server/api.ts:1394-1399`), the opaque token inside one included.
+  (`src/server/api.ts:1419-1424`), the opaque token inside one included.
 - **House.** `x-mcp-header` mirrors a tool argument into an HTTP header for proxy
   routing, and the specification warns against marking sensitive parameters with
   it. Nothing here needs proxy routing and everything here is somebody's

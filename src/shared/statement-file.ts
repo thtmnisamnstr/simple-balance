@@ -309,7 +309,7 @@ export const statementFileName = (
   `simple-balance-${accountIds ? "accounts-" : ""}${today}.${statementFormatInfo[format].extension}`;
 
 export function parseStatementExportQuery(
-  query: Readonly<Record<string, string>>,
+  query: Readonly<Record<string, string | undefined>>,
 ): Record<string, unknown> {
   const { accountIds, ...rest } = query;
   return {
