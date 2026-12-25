@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-679 top-level declarations across 37 modules, 272 of them exported functions.
+691 top-level declarations across 37 modules, 272 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 679 declarations — everything at the top level of the
+three rows count the same 691 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
 | `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 141 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 161 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 377 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 162 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 388 |
 
 The three add up because they are one population read one way. Splitting them
 by export tells you something the totals hide: 120 of the 141 are exported and
-62 of the 161 are, which is the shape working. An entry point is reachable and a
+62 of the 162 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -332,7 +332,7 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:378-411`, and every `runIdempotentMcpMutation` call under it)
+(`src/server/mcp.ts:379-412`, and every `runIdempotentMcpMutation` call under it)
 so that
 its idempotency record, the mutation and the audit events land on one connection
 and commit together. Take it away and an agent's write could record its
@@ -895,7 +895,7 @@ service counts through `countAfterCommit`
 (`src/server/services/helpers.ts:213`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:409`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:410`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own

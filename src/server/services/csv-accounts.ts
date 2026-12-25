@@ -6,12 +6,15 @@ import {
   restoreNeutralizedCell,
   type CsvAccountDecision,
   type CsvFileAccount,
+  type CsvMapping,
   type CsvRowAccount,
 } from "../../shared/csv.js";
+import { withoutFormulaGuard } from "../../shared/csv-cells.js";
 import type { Actor, UserAccountType } from "../../shared/domain.js";
 import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import type { DbTransaction } from "../db/client.js";
 import { ledgerAccounts, stagedTransactions, transactions } from "../db/schema.js";
+import { csvRowCurrency } from "../csv-layout.js";
 import { accountFreeze, createAccount } from "./accounts.js";
 import { undone } from "./batches.js";
 import { validationError } from "./errors.js";
@@ -19,7 +22,7 @@ import { lockAccountReferences } from "./helpers.js";
 
 type CsvRow = Record<string, string>;
 
-/** An account as a row names it. A bank's file states no currency for one. */
+/** An account as a row names it, with the currency where the file states one. */
 export type NamedCsvAccount = { name: string; currency: string | null };
 
 /**
@@ -30,8 +33,12 @@ export function accountsNamedIn(
   row: CsvRow,
   column: string,
   appExport: boolean,
+  mapping: Partial<CsvMapping> = {},
 ): NamedCsvAccount[] {
-  if (!appExport) return [{ name: cleanHumanName(csvCell(row, column)), currency: null }];
+  if (!appExport) {
+    const name = cleanHumanName(withoutFormulaGuard(csvCell(row, column).trim()));
+    return [{ name, currency: csvRowCurrency(row, mapping) }];
+  }
   const own = cleanHumanName(restoreNeutralizedCell(row[APP_CSV_ACCOUNT_COLUMN] ?? ""));
   const source = row.source_currency || null;
   const destination = row.destination_currency || null;
@@ -73,6 +80,7 @@ export type AccountHere = {
   currency: string;
   /** Why no row may land in it, or null when one may. */
   closed: "archived" | "frozen" | null;
+  openingBalance: string;
 };
 
 export async function accountsForCsv(tx: DbTransaction, actor: Actor): Promise<AccountHere[]> {
@@ -87,6 +95,7 @@ export async function accountsForCsv(tx: DbTransaction, actor: Actor): Promise<A
     name: row.name,
     currency: row.currency,
     closed: row.archivedAt ? "archived" : frozen.has(row.id) ? "frozen" : null,
+    openingBalance: row.openingBalance,
   }));
 }
 

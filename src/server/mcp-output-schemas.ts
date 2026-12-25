@@ -37,11 +37,16 @@ import {
   categoryResolutions,
   csvAccountResolutions,
   payeeResolutions,
+  type CsvAccountsPreview,
   type CsvFileAccount,
+  type CsvLayoutPreview,
+  type CsvLeftOut,
   type CsvMapping,
+  type CsvPreview,
   csvDateFormats,
   csvDecimalSeparators,
 } from "../shared/csv.js";
+import { csvWays } from "../shared/csv-cells.js";
 import {
   statementFormats,
   statementLeftOutKinds,
@@ -810,15 +815,25 @@ const csvPreviewSchema = z.object({
     ),
   sample: z.array(csvPreviewRowSchema),
   referenceResolution: csvReferenceResolutionSchema,
+  leftOut: z
+    .object({
+      notMoved: z.number().int().nonnegative(),
+      openingBalances: z.number().int().nonnegative(),
+      notEntries: z.number().int().nonnegative(),
+    } satisfies Record<keyof CsvLeftOut, z.ZodType>)
+    .optional()
+    .describe(
+      "The rows not in rowCount: whose status is outside statusMoved, that open an account here at what it already opens at or at zero, or that have neither a date nor an amount. Tell the person.",
+    ),
 });
 
-export const csvStageResultSchema = z.union([
-  csvPreviewSchema,
-  csvPreviewSchema.extend({
-    importBatchId: uuidSchema,
-    stagedIds: z.array(uuidSchema),
-  }),
-]);
+const stageResult = <Shape extends z.ZodRawShape>(preview: z.ZodObject<Shape>) =>
+  z.union([preview, preview.extend({ importBatchId: uuidSchema, stagedIds: z.array(uuidSchema) })]);
+
+export const csvStageResultSchema = stageResult(csvPreviewSchema);
+
+/** A statement's rows are all entries, so nothing is said of any left out. */
+export const statementStageResultSchema = stageResult(csvPreviewSchema.omit({ leftOut: true }));
 
 /**
  * A reminder to make this template's transaction. Null when there is none.
@@ -908,19 +923,82 @@ export const csvFilePreviewResultSchema = z.object({
       payee: z.string().optional(),
       description: z.string().optional(),
       amount: z.string().optional(),
+      positiveAmount: z.enum(csvWays).optional(),
+      direction: z.string().optional(),
+      currency: z.string().optional(),
       debit: z.string().optional(),
       credit: z.string().optional(),
       category: z.string().optional(),
       notes: z.string().optional(),
+      status: z
+        .string()
+        .optional()
+        .describe("The heading guessed to say whether each row's money has moved."),
+      statusMoved: z.array(z.string()).optional(),
+      fee: z.string().optional(),
+      feeCategory: z.string().optional(),
       externalId: z
         .string()
         .optional()
         .describe(
           "The heading guessed to hold the bank's own reference, which a second import of the same statement is recognized by: check it does not repeat across rows.",
         ),
-    } satisfies Record<keyof CsvMapping, z.ZodOptional<z.ZodString>>)
+    } satisfies Record<keyof CsvMapping, z.ZodOptional<z.ZodType>>)
     .describe(
-      "The import page's own guess at `stage_csv`'s mapping, from the headings alone: a guess, so confirm it against rows before staging. A field it could not place is absent. Empty for a Simple Balance export.",
+      "The import page's own guess at `stage_csv`'s mapping: a guess, so confirm it against rows before staging. A field it could not place is absent. Empty for a Simple Balance export.",
+    ),
+  linesAbove: z
+    .array(z.string())
+    .describe("The lines above the headings, which are not imported. Often the account and dates."),
+  program: z
+    .object({ id: z.string(), name: z.string(), leavesOut: z.string() })
+    .nullable()
+    .describe(
+      "The program that wrote the file, where its headings say so. Tell the person leavesOut.",
+    ),
+  readsItself: z
+    .boolean()
+    .describe("True for a Firefly III export, which `stage_csv` reads with no mapping."),
+  dateFormats: z
+    .array(z.enum(csvDateFormats))
+    .describe(
+      "The orders that read the most of the date column. More than one means the file does not settle it, and dateExample is a date they read differently: ask the person and send dateFormat.",
+    ),
+  decimalSeparators: z
+    .array(z.enum(csvDecimalSeparators))
+    .describe("The same for the amounts, with amountExample and decimalSeparator."),
+  dateExample: nullableStringSchema,
+  amountExample: nullableStringSchema,
+  statusValues: z
+    .array(
+      z.object({
+        value: z.string(),
+        rowCount: z.number().int().nonnegative(),
+        moved: z.boolean().describe("Whether statusMoved has it, so its rows are staged."),
+      }),
+    )
+    .describe("What the status column holds. Empty where none is mapped or suggested."),
+  neverNegative: z
+    .boolean()
+    .describe(
+      "No amount has a minus and nothing else says which way the money went. Ask the person which these are, and send positiveAmount.",
+    ),
+  feeColumn: nullableStringSchema.describe(
+    "A column of fees the suggested mapping leaves out. Ask whether the amounts already include them, and under which category they go.",
+  ),
+  remembered: z
+    .array(
+      z.object({
+        accountId: uuidSchema.nullable(),
+        accountColumn: nullableStringSchema,
+        mapping: z.record(z.string(), z.unknown()),
+        dateFormat: z.enum(csvDateFormats),
+        decimalSeparator: z.enum(csvDecimalSeparators),
+        usedAt: timestampSchema,
+      }),
+    )
+    .describe(
+      "How a file with these headings was last read, for each account. Use the entry whose accountId the rows go to, or the one with an accountColumn where the file names its accounts, before the guess. Never another account's: its signs may run the other way.",
     ),
   accountColumn: nullableStringSchema.describe(
     "The column accounts was read from: the one asked for, or else a guess from the headings. Send it to `stage_csv` as accountColumn to file rows by account. Null when no column was read.",
@@ -931,7 +1009,7 @@ export const csvFilePreviewResultSchema = z.object({
     .int()
     .nonnegative()
     .describe("How many rows name none, which go to defaultAccountId."),
-});
+} satisfies Record<keyof (CsvPreview & CsvAccountsPreview & CsvLayoutPreview), z.ZodType>);
 
 const localDate = nullableStringSchema.describe(
   "The day, or null where the file states none that could be read.",
@@ -980,7 +1058,7 @@ export const statementPreviewResultSchema = z.object({
   dateFormats: z
     .array(z.enum(csvDateFormats))
     .describe(
-      "More than one means the dates can be read either way, dateExample among them: ask the person and send dateFormat.",
+      "More than one means the file does not settle it, and dateExample is a date they read differently: ask the person and send dateFormat.",
     ),
   decimalSeparators: z.array(z.enum(csvDecimalSeparators)),
   dateExample: nullableStringSchema,

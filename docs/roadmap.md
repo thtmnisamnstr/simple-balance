@@ -98,8 +98,8 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 | Somebody who | Is held up today by | What answers it |
 | --- | --- | --- |
 | Is starting with nothing | An empty Overview with one button | SB-040 |
-| Refuses to link a bank | A CSV that starts from a guess every time | SB-037, SB-038, SB-039 |
-| Is leaving another product | Files that map badly, and transfers that arrive as two entries | SB-037, SB-038 |
+| Refuses to link a bank | Filing the same shops by hand every month | SB-037, SB-038, SB-039 |
+| Is leaving another product | Nothing, since the two stories beside this were built | SB-037, SB-038 |
 | Pays a card, a loan or a mortgage | A payment the bank shows as one line and the books need as two entries | SB-037, SB-045 |
 | Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
 | Works for themselves, or answers for somebody else's money | No report for chosen accounts, and none that can be downloaded | SB-043, SB-047 |
@@ -116,72 +116,31 @@ advertising differ between them (`docs/monetization.md`).
 
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
-| 1 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
-| 2 | SB-039 | Suggest a category from the payee's last | S | The same |
-| 3 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 4 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
-| 5 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 6 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 7 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
-| 8 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 9 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 10 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 11 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 12 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 13 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 14 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 15 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 16 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 17 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 18 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 1 | SB-039 | Suggest a category from the payee's last | S | Upkeep is what makes people stop |
+| 2 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
+| 3 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
+| 4 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 5 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
+| 6 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 7 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 8 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 9 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 10 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 11 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 12 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 13 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 14 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 15 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 16 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 17 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
-last and is now third. Bank sync was second and is sixteenth, because items 1
-to 3 are what a sync would need anyway, with the matching of transfers, which is
-built (SB-037). And transfers that arrive as two entries, and files that need
-fixing by hand, each got a story of their own near the top, because the same two
-complaints turned up in every field that was read.
-
-## SB-038 — Files that come in right the first time
-
-**Priority 207. Depends on nothing. Revises what `docs/standards/csv.md` lists
-as deliberately missing.**
-
-In a study of people who stopped tracking their money, [57% named the work of
-collecting it][why-quit]. Import is that work here. A CSV's columns are guessed
-afresh from its headers every time, nothing keeps a correction, and the date
-format starts at year-month-day whatever the file holds.
-
-The files payment apps give people mostly fail outright. Venmo's, Revolut's,
-Stripe's and Coinbase's hold a time beside the date, a currency sign or a plus
-in the amount, or a few lines of text above the header, and the importer refuses
-each. One change to the reader covers them, where ten presets would each need
-keeping up to date.
-
-**Acceptance criteria**
-
-- The date format is worked out from the whole column, and asked about only when
-  two formats fit every value in it
-- A date with a time is read, and the time is dropped after it has been put in
-  the file's own zone where the file names one
-- An amount may carry a currency sign, a currency code, a leading `+` or spaces,
-  and a column saying debit or credit may give its direction. A currency that is
-  not the account's is an issue on the row and never ignored
-- A header below the first line is found, and what was above it is shown
-- A mapping may name a status column, with the values that mean the money has
-  moved; the rest are left out and counted
-- A mapping may name a fee column. The fee becomes an entry of its own under a
-  category somebody picks, because one entry cannot hold income and spending
-- The layout somebody corrected is remembered for that account and offered for
-  the next file that has the same headers
-- "Posting date" and the other headings the published bank samples use are
-  recognized
-- Files exported by Firefly III, Actual, YNAB, Monarch and Sure are recognized
-  by their headers and mapped, each tried against a real export; one of a
-  transaction with the account in two columns is read by which side is the
-  person's own
-- A guide for each says which file to ask for and what will not come across
+last and is now second. Bank sync was second and is fifteenth, because items 1
+and 2 are what a sync would need anyway, with the two stories before them, which
+are built. Those are transfers that arrive as two entries (SB-037) and files
+that need fixing by hand (SB-038), and each got a story of its own at the top
+because the same two complaints turned up in every field that was read.
 
 ## SB-039 — Suggest a category from the payee's last
 
@@ -834,9 +793,51 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first eight are written, tested and waiting for
+**done** is in a release. The first nine are written, tested and waiting for
 the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-038 — Files that come in right the first time
+
+**Priority 207. Done, unreleased, no migration. Depends on nothing. Reverses
+three things `docs/standards/csv.md` listed as deliberately missing.**
+
+In a study of people who stopped tracking their money, [57% named the work of
+collecting it][why-quit]. Import is that work here. A CSV's columns were guessed
+afresh every time, the date format began at year-month-day whatever the file
+held, and the files payment apps give people mostly failed outright.
+
+**What was built**
+
+- The date order and the decimal mark are worked out from the whole column, and
+  asked about only when the file does not settle them. A date order nobody chose
+  is then refused rather than assumed.
+- A time beside a date is read and dropped. The day kept is the one written, so
+  it is the day in whatever zone the file is in.
+- An amount may carry a currency sign, a code, a plus, spaces, or its sign after
+  it. A column may say debit or credit. A currency that is not the account's is
+  an issue on the row.
+- Headings below the first line are found, and what was above them is shown.
+- A status column says which rows are money that has moved, and the rest are
+  left out and counted. A fee column makes each fee an entry of its own.
+- The columns last used for an account are offered for its next file with the
+  same headings, and never for another account's.
+- Exports from Firefly III, Actual, YNAB, Monarch and Sure are recognized, and
+  [the how-to](how-to.md#come-from-another-finance-program) has a guide for
+  each. An account one of them creates opens at the balance the file gives it,
+  where it gives one.
+
+**What was relaxed**
+
+Firefly III, Actual and Sure were each run, given a small ledger, and exported
+from. YNAB and Monarch are paid services, so theirs were tried only against
+exports other people have published, some of them edited before they were.
+
+**What is left**
+
+Pairing the two rows a transfer makes in every one of these files but Firefly
+III's is SB-037's queue, one pair at a time. A history with hundreds of
+transfers is hundreds of presses.
 
 ## SB-037 — Match the two halves of a transfer
 

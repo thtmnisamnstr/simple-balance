@@ -66,12 +66,22 @@ the browser app works as it did.
 this release fixes. The first sweep after upgrading sends one message for each
 template reminder that was missed, about the most recent day it missed.
 
+**An import that names no date format is read differently.** `POST
+/api/v1/csv/stage` and `stage_csv` took a file with no `dateFormat` to be
+year-month-day, and staged every row of one that was not with an unreadable
+date. They now work it out from the whole column, and answer `422` naming the
+field where the file does not settle it. A script that sends `dateFormat` gets
+what it always did, and a two-digit year besides. A row with neither a date nor an amount, such as a bank's
+closing line, is left out and counted in `leftOut` instead of being staged.
+
 **Agents are offered more tools.** Three are for bank files, and an MCP client
 loads their descriptions with the rest, about 2,100 tokens at `ledger:read` and
 5,000 above it. Nine are for proposed changes: two at `ledger:read`, about 2,000
 tokens, eight at `ledger:stage` and all nine at `ledger:write`, about 15,000. Six
 are for the two halves of a transfer: two at `ledger:read`, three at
 `ledger:stage` and all six at `ledger:write`, about 3,900, 5,400 and 8,700.
+`preview_csv` and `stage_csv` say more about a file, about 1,000 tokens at
+`ledger:read` and 1,900 above it.
 
 **An agent allowed only to propose can now ask to change what is already in the
 books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody

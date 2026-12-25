@@ -238,9 +238,9 @@ The two deciders live in `src/shared/domain.ts` and are imported by no file in
 what somebody may do, and `frozenAccountIds`, which turns that into a set of
 ids. Both are reachable — the module boundary allows it — and both are named in
 the client only in comments explaining why they are not called
-(`src/client/api.ts:599-601`, `src/client/TransactionBrowser.tsx:462`). What
+(`src/client/api.ts:603-605`, `src/client/TransactionBrowser.tsx:462`). What
 the browser reads instead is the answer: `frozen` on each account
-(`src/client/api.ts:605`), and an ad that exists only because the server sent a
+(`src/client/api.ts:609`), and an ad that exists only because the server sent a
 placement at all (`src/server/api.ts:2009`, `src/client/ads.tsx:7-14`).
 
 **The obvious alternative was to compute it in the browser from the session**,

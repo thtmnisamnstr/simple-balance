@@ -6,7 +6,11 @@ import {
   MAX_CSV_CONFIGURATION_ROWS,
   configuredCsvMaxRows,
 } from "../src/server/config-limits.js";
-import { previewCsvAccounts } from "../src/server/services/import-export.js";
+import { previewCsvFile } from "../src/server/csv-parse.js";
+import {
+  assertCsvWithinSizeLimit,
+  previewCsvAccounts,
+} from "../src/server/services/import-export.js";
 import { AppError } from "../src/server/services/errors.js";
 import { exceedsBulkSelectionCap } from "../src/server/services/helpers.js";
 import {
@@ -112,9 +116,13 @@ describe("the CSV preview", () => {
     });
   });
 
+  // By the two steps the preview takes with a file, because the whole of it
+  // goes on to look the account names up in the ledger.
   it("still previews a file within the limit", async () => {
     process.env.CSV_MAX_BYTES = String(1024 * 1024);
-    const { headers, rows } = await preview("date,payee,amount\n2026-01-01,Someone,1.00\n");
+    const csv = "date,payee,amount\n2026-01-01,Someone,1.00\n";
+    expect(() => assertCsvWithinSizeLimit(csv)).not.toThrow();
+    const { headers, rows } = await previewCsvFile(csv);
     expect(headers).toEqual(["date", "payee", "amount"]);
     expect(rows).toHaveLength(1);
   });

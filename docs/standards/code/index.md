@@ -155,7 +155,7 @@ leaves out:
 | `restriction` | 5,085 | Declined. |
 
 **Those are the numbers the decision was made on, and they are not today's.**
-Re-measured with `npx oxlint -A all -D <category>`, 2026-12-24: correctness 82,
+Re-measured with `npx oxlint -A all -D <category>`, 2026-12-24: correctness 84,
 `suspicious` 4,396, `perf` 1,349, `pedantic` 6,346, `style` 69,964, `restriction`
 19,646. Five of those six are dated rather than held, which `writing.md` §A
 measured number carries a test or a date allows only because holding a figure
@@ -163,10 +163,10 @@ that moves with every file added would teach people to bump it without reading.
 The sixth is held, and it is the only one anybody acts on. The two columns do
 not measure the same rule set, which is most of the movement between them:
 
-- **`correctness` reads 82, and `npm run lint` still reads zero.** That command
-  overrides every exception `.oxlintrc.json` writes down, and the 82 are
-  exactly those exceptions: `prefer-tag-over-role` 35,
-  `no-noninteractive-tabindex` 16, `no-autofocus` 11,
+- **`correctness` reads 84, and `npm run lint` still reads zero.** That command
+  overrides every exception `.oxlintrc.json` writes down, and the 84 are
+  exactly those exceptions: `prefer-tag-over-role` 36,
+  `no-noninteractive-tabindex` 17, `no-autofocus` 11,
   `control-has-associated-label` 9, `label-has-associated-control` 6,
   `no-control-regex` 4, `anchor-has-content` 1. The category is
   denied and clean; this is what denying it with exceptions looks like from
@@ -217,7 +217,7 @@ thing they ever see:
 One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
 sanitize user input (`src/shared/domain.ts:382-383`), one is the CSV-injection
-defense (`src/shared/csv.ts:614`), and one scrubs a CSP report before it reaches
+defense (`src/shared/csv.ts:816`), and one scrubs a CSP report before it reaches
 the log (`src/server/api.ts:1543`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
@@ -231,9 +231,9 @@ codebase rather than about accessibility:
 
 | Rule | Why off |
 | --- | --- |
-| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:634`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2651`, `src/client/pages/ImportPage.tsx:1517`, `src/client/StatementFileExport.tsx:99`). Every site it flagged was correctly labeled. |
+| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:634`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2651`, `src/client/pages/ImportPage.tsx:1526`, `src/client/StatementFileExport.tsx:99`). Every site it flagged was correctly labeled. |
 | `jsx-a11y/control-has-associated-label` | Same: a table cell holding a `RowMenu` alone is named inside the component, which it cannot follow, and that is the commonest of its sites. It also flags `<option>` inside `<datalist>`, which needs no label, a row header whose text is one element deeper, and the empty footer cell under the report table's menu column, which holds nothing to label. |
-| `jsx-a11y/prefer-tag-over-role` | 35 sites in five shapes, and the two this row named are five of them: four `<svg role="img">`, which is the recommended way to expose an SVG and which oxlint 1.99 stopped reporting on the one in `src/client/charts.tsx`, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:996`). Of the rest, eight `role="status"` sit on a line saying what is loading, which part of a file is being read or which file is being sent up and six `role="group"`, five on an option bar and one around the fields of an account a CSV import will open — and **sixteen `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
+| `jsx-a11y/prefer-tag-over-role` | 36 sites in five shapes, and the two this row named are five of them: four `<svg role="img">`, which is the recommended way to expose an SVG and which oxlint 1.99 stopped reporting on the one in `src/client/charts.tsx`, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:996`). Of the rest, eight `role="status"` sit on a line saying what is loading, which part of a file is being read or which file is being sent up and six `role="group"`, five on an option bar and one around the fields of an account a CSV import will open — and **seventeen `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
 | `jsx-a11y/anchor-has-content` | Content arrives through `children`, which it cannot follow. |
 | `jsx-a11y/no-autofocus` | **Contested.** jsx-a11y bans it; WCAG does not. This product autofocuses two things: the first field of a form somebody deliberately opened, and the inline editor a click on a staged-list cell just summoned. Eleven sites, all one of those two shapes — four inline editors on the staging page and seven form fields, two of which are the pass-through props that carry the flag into the payee and category pickers (`src/client/forms.tsx:366`, `:732`) rather than fresh decisions. In both shapes focus lands where the person's own gesture was already headed. The one page that lays forms out rather than opening one — the duplicate review, a transaction form on each side — passes `autoFocus={false}` to both: nobody opened them, and each claiming focus left the cursor in whichever rendered last, halfway down the page. |
 
@@ -242,7 +242,7 @@ rule that is *narrowed* is the same kind of decision as one turned off:
 
 | Rule | Why narrowed |
 | --- | --- |
-| `jsx-a11y/no-noninteractive-tabindex` | `roles` widened to accept `region`. `web.md` §9.6 is Binding under SC 2.1.1 — a container that scrolls horizontally has to be reachable by keyboard — and the sanctioned way to do that is `tabIndex={0}` plus `role="region"` and a name. The rule's default `roles` list is `["tabpanel"]` alone, so it refuses the exact pattern the accessibility rule requires. Every one of the sixteen sites is a named scroll region, and they are the same sixteen the `prefer-tag-over-role` row above is mostly about — two rules objecting to the two halves of one required pattern. |
+| `jsx-a11y/no-noninteractive-tabindex` | `roles` widened to accept `region`. `web.md` §9.6 is Binding under SC 2.1.1 — a container that scrolls horizontally has to be reachable by keyboard — and the sanctioned way to do that is `tabIndex={0}` plus `role="region"` and a name. The rule's default `roles` list is `["tabpanel"]` alone, so it refuses the exact pattern the accessibility rule requires. Every one of the seventeen sites is a named scroll region, and they are the same seventeen the `prefer-tag-over-role` row above is mostly about — two rules objecting to the two halves of one required pattern. |
 
 Two more are denied but disabled at two individual sites, each carrying its
 reason in the code: `jsx-a11y/no-static-element-interactions` at
@@ -304,7 +304,7 @@ in the same breath, which reads as one toolchain over one tree.
 those files failed a format check — `scripts/capacity/load.mjs`,
 `scripts/capacity/schedule.mjs`, `scripts/ralph/git-guard.mjs`,
 `scripts/ralph/runner.mjs`, and `scripts/set-version.mjs`, the tool the release
-procedure runs first (`docs/upgrades.md:2410`) — while all thirteen Pulumi
+procedure runs first (`docs/upgrades.md:2420`) — while all thirteen Pulumi
 modules happened to be clean, so the gap stayed invisible while
 `npm run verify` went on passing. The five are formatted now, and the test
 below holds every file the command does not reach to the formatter anyway. `typescript.md` §3.5 records
@@ -343,7 +343,7 @@ five sites and is on. Four were measured and declined:
 | `erasableSyntaxOnly` | 5 | On. Two classes lost their constructor parameter properties. |
 | `noImplicitReturns` | 3 | **Declined.** All three are Hono middleware, where returning nothing is the contract. See `typescript.md`. |
 | `exactOptionalPropertyTypes` | 110 | Declined for now. |
-| `noUncheckedIndexedAccess` | 655 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
+| `noUncheckedIndexedAccess` | 739 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
 | `noPropertyAccessFromIndexSignature` | 966 | Declined. |
 
 **The last three are readings, and this table needed saying so.** The lint
@@ -351,7 +351,7 @@ section above has carried that caveat for two releases; this one did not, so it
 read as a current cost while standing at 71, 440 and 666 — about 40% under what
 the work actually is, for the one row that tells somebody to come back to it.
 They are `npx tsc --noEmit -p tsconfig.json --<flag>`, and `typescript.md` §1.4
-is where they are argued, split and kept: the 655 is a reading there too, and
+is where they are argued, split and kept: the 739 is a reading there too, and
 the 66 of it that are in `src` is the half a test holds, because a number every
 new test file moves is one a check teaches people to bump without reading. The
 first three rows are properties of the configuration rather than measurements

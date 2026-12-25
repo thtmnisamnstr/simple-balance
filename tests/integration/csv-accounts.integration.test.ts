@@ -552,6 +552,6 @@ integration("a CSV whose rows name their own accounts", () => {
       .select({ mapping: importBatches.mapping })
       .from(importBatches)
       .where(eq(importBatches.userId, actor.userId));
-    expect(batches).toEqual([{ mapping: { ...bankInput.mapping, account: "Account" } }]);
+    expect(batches).toMatchObject([{ mapping: { ...bankInput.mapping, account: "Account" } }]);
   });
 });

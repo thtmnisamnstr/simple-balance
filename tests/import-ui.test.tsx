@@ -502,7 +502,7 @@ describe("the interpreted preview", () => {
     expect(
       await screen.findByText(/Too few fields: expected 4 fields but parsed 3/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Only the first rows of the file are read/)).toBeInTheDocument();
+    expect(screen.getByText(/These are the first of them/)).toBeInTheDocument();
   });
 });
 

@@ -717,19 +717,41 @@ Balance file does not carry the ones still waiting.
 
 ## Imports
 
-`preview_csv` reads the delimiter, headers, and first rows of a file without
-staging anything, and says two things the import page works out from the
-headings, so an agent and a person importing one file start in the same place.
-`simpleBalanceExport` is true for a file carrying every column a Simple Balance
-export writes, which needs no mapping: `stage_csv` takes one without a
-`mapping` at all. `suggestedMapping` is the page's own guess at the mapping for
-any other file — each field whose heading it recognizes, ignoring case, and
-nothing for one it does not. It is a guess from the headings alone and never
-reads a cell, so a "Description" column holding the merchant is offered as
-both the payee and the description: check it against `rows` before staging,
-and check above all that the column it offers as `externalId` does not repeat
-from row to row, because a second import of the same statement is recognized
-by it.
+`preview_csv` reads a file's headings and first rows without staging anything,
+and says everything the import page works out from the file, so an agent and a
+person importing one file start in the same place.
+
+Two kinds of file need no `mapping`. `simpleBalanceExport` is true for one
+carrying every column a Simple Balance export writes, and `readsItself` for one
+from Firefly III, which names two accounts on every row. `program` names the
+program that wrote a file, for one of the five whose exports are recognized,
+with a sentence in `leavesOut` to pass on to the person.
+
+For any other file, start from the entry in `remembered` for the account the
+rows are going to: how that account's last file with the same headings was read.
+Another account's may have its signs the other way round, so leave those alone.
+An entry with an `accountColumn` is for a file that names its own accounts.
+Where there is none, start from `suggestedMapping`. That one is a guess, so
+check it against `rows`.
+
+What the file leaves open is yours to ask the person about:
+
+- `dateFormats` with more than one entry. The file does not settle the order,
+  and `dateExample` is a date in it that reads two ways, or null where its dates
+  are in no one order. `stage_csv` refuses the file until you send `dateFormat`.
+- `decimalSeparators` with more than one entry. Unlike the dates this is not
+  refused, and a point is assumed.
+- `neverNegative`. No amount has a minus and nothing else says which way the
+  money went, so without `positiveAmount` every row is staged as money in.
+- `feeColumn`, a column of fees the guess leaves out. Whether the amounts
+  already include them is not in the file. Mapped as `fee` with a `feeCategory`,
+  each becomes an entry of its own.
+- `statusValues`, with how many rows have each and whether it is money that has
+  moved. `statusMoved` in the mapping is the list to bring in.
+
+Send `mapping` with a preview to have these answered for the columns you mean to
+use rather than the ones guessed. `linesAbove` is what the file had above its
+headings, which is not imported and is often the account and the dates.
 
 `list_import_batches` lists the imports that still have rows waiting on Staged
 transactions. A batch leaves this list once all its rows are committed or
@@ -937,9 +959,11 @@ settle or to send elsewhere:
 ]
 ```
 
-Creating one needs `ledger:write`. It opens at zero on the earliest row naming
-it, or on `openingDate`, and is in the audit log as `create_from_csv`. A stage
-with a name still undecided is refused and writes nothing; a dry run lists them.
+Creating one needs `ledger:write`. It opens on the earliest row naming it, or on
+`openingDate`, at zero or at the balance the file says it started with, which
+exports from Firefly III, Actual and YNAB do. It is in the audit log as
+`create_from_csv`. A stage with a name still undecided is refused and writes
+nothing; a dry run lists them.
 `defaultAccountId` is then optional and takes only the rows that name no
 account. A transfer in our own export arrives with both sides, and one that
 another file already brought is left out and counted in `skippedCount`.
@@ -949,6 +973,15 @@ both. Staging onto either is not refused, because the rows can still be given
 another account in the queue, but every row is stored with an issue saying why
 it cannot be committed, and `validCount`, `invalidCount` and `sample` — a dry
 run's included — say so before anything is stored, in the same words.
+
+The reply's `leftOut` counts what was not staged and `rowCount` does not
+include: rows whose status says the money has not moved, a starting balance of
+nothing or of what the account here already opens with, and rows with neither a
+date nor an amount. Say so to the person when it is not nothing. Any other
+starting balance for an account already here is staged like a row, since the
+account's balance would be out by that much without it. The total Actual writes
+beside the parts of a split is neither staged nor counted. A row in another
+currency than its account is staged, with an issue that says which.
 
 A CSV names its categories by name, and matching them to the ones this ledger
 already has needs no permission. Making one does. Creating a category, bringing

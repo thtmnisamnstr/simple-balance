@@ -1,12 +1,18 @@
 import { Decimal } from "decimal.js";
-import { parseLocalizedAmount } from "../shared/amounts.js";
 import {
-  csvDateFormats,
   csvDecimalSeparators,
   type CsvDateFormat,
   type CsvDecimalSeparator,
 } from "../shared/csv.js";
-import { isoDateSchema, MAX_TRANSACTION_LEGS } from "../shared/domain.js";
+import {
+  dateReadings,
+  fullYear,
+  monthNamed,
+  readings,
+  statementAmount,
+  validDay,
+} from "../shared/csv-cells.js";
+import { MAX_TRANSACTION_LEGS } from "../shared/domain.js";
 import { cleanHumanName, normalizeHumanName } from "../shared/names.js";
 import type { StatementFormat, StatementRow } from "../shared/statement-file.js";
 import {
@@ -41,13 +47,6 @@ export type InterpretedStatement = {
   amountExample: string | null;
 };
 
-const validDay = (year: string, month: string, day: string) => {
-  const date = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-  return isoDateSchema.safeParse(date).success ? date : null;
-};
-
-const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
-
 /**
  * A QIF date under one order.
  *
@@ -60,7 +59,7 @@ export function qifDate(raw: string, format: CsvDateFormat): string | null {
   const value = raw
     .replace(/\s+/g, "")
     .replace(/^(\d{1,2})[-/.]?([a-z]{3})[a-z]*[-/.]?(?='?\d)/i, (whole, day, name) => {
-      const month = MONTHS.indexOf(String(name).toLowerCase()) + 1;
+      const month = monthNamed(String(name));
       if (!month) return whole;
       return `${format === "MDY" ? `${month}/${day}` : `${day}/${month}`}/`;
     })
@@ -80,45 +79,11 @@ export function qifDate(raw: string, format: CsvDateFormat): string | null {
   if (format === "YMD") {
     // Two digits first is a year only where neither of them can be a month.
     if (first.length !== 2 || third.length > 2 || mark === "'") return null;
-    return validDay(`${Number(first) < 70 ? "20" : "19"}${first}`, second, third);
+    return validDay(fullYear(first), second, third);
   }
   const year = century(third);
   if (!year) return null;
   return format === "MDY" ? validDay(year, first, second) : validDay(year, second, first);
-}
-
-/** The ways that read the most of a file's values, and one value they disagree about. */
-function readings<Way extends string>(
-  values: readonly string[],
-  ways: readonly Way[],
-  read: (value: string, way: Way) => string | null,
-): { ways: Way[]; example: string | null } {
-  const scores = ways.map((way) => values.filter((value) => read(value, way) !== null).length);
-  const best = Math.max(...scores);
-  const possible = ways.filter((_, index) => scores[index] === best);
-  const example =
-    values.find((value) => new Set(possible.map((way) => read(value, way))).size > 1) ?? null;
-  return { ways: best && example !== null ? possible : possible.slice(0, 1), example };
-}
-
-/**
- * An amount with the forms programs write and a CSV's reader refuses put right:
- * a plus sign, no digit before the point, a sign after the number.
- */
-export function statementAmount(raw: string, separator: CsvDecimalSeparator): string | null {
-  // One bank writes its daily balance line's amount as a bare point.
-  if (!/\d/.test(raw)) return null;
-  let value = raw.trim().replace(/^\+/, "");
-  if (/^[^-].*-$/.test(value)) value = `-${value.slice(0, -1)}`;
-  const sign = value.startsWith("-") ? "-" : "";
-  const digits = value.slice(sign.length).trimStart();
-  const point = separator === "." ? "\\." : ",";
-  const tidy = digits
-    .replace(new RegExp(`^${point}`), `0${separator}`)
-    .replace(new RegExp(`${point}$`), "")
-    .replace(/^0+(?=\d)/, "");
-  const amount = parseLocalizedAmount(`${sign}${tidy}`, separator);
-  return amount !== null && /^-0+(?:\.0+)?$/.test(amount) ? amount.slice(1) : amount;
 }
 
 /**
@@ -246,7 +211,7 @@ export function interpretStatement(
   const present = (values: (string | undefined)[]) =>
     values.filter((value): value is string => Boolean(value));
   const qif = format === "qif";
-  const dates = qif ? qifDateReadings(present(lines.map((line) => line.date))) : null;
+  const dates = qif ? dateReadings(present(lines.map((line) => line.date)), qifDate) : null;
   const amounts = qif
     ? readings(
         present(
@@ -395,17 +360,6 @@ function addsUp(
     return false;
   }
   return amounts.reduce((sum, amount) => sum.plus(amount!), new Decimal(0)).equals(total);
-}
-
-/**
- * How a QIF's dates may be read. Two digits first are a year only where the
- * file reads better that way, because nearly every program that writes two
- * digits writes the year last.
- */
-function qifDateReadings(values: readonly string[]) {
-  const all = readings(values, csvDateFormats, qifDate);
-  const [year, ...others] = all.ways;
-  return year === "YMD" && others.length ? readings(values, others, qifDate) : all;
 }
 
 /**

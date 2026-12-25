@@ -1114,8 +1114,12 @@ a {
   appearance: none;
 }
 
+/* `align-content`, because a field beside a taller one is stretched to its
+   height, and a grid shares what is left over between its rows: the control
+   drifted from its label, and a `Select`'s arrow from the control. */
 .field {
   display: grid;
+  align-content: start;
   gap: 6px;
 }
 
@@ -2931,6 +2935,43 @@ input[type="radio"] {
   height: 100%;
   opacity: 0;
   cursor: pointer;
+}
+
+/* What a bank wrote before its headings, in its own line breaks. Wrapped, so a
+   disclaimer a hundred words long makes the box taller and never the page
+   wider. */
+.lines-above {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.lines-above p,
+.lines-above pre {
+  margin: 0;
+}
+
+.lines-above pre {
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  font-family: inherit;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.layout-remembered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* The card decides the distance under its header, rather than the table

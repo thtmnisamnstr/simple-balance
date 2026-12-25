@@ -1674,12 +1674,19 @@ describe("what the browser can reach compared with an agent", () => {
  */
 describe("the import mapping, column by column", () => {
   it("offers every column the schema accepts", async () => {
-    const page = await readFile(
-      new URL("../src/client/pages/ImportPage.tsx", import.meta.url),
-      "utf8",
-    );
+    const page = await readFile(new URL("../src/client/CsvColumns.tsx", import.meta.url), "utf8");
     const columns = Object.keys(csvMappingSchema.shape);
     expect(columns.length).toBeGreaterThan(5);
-    expect(columns.filter((column) => !page.includes(`value={mapping.${column}}`))).toEqual([]);
+    // Most go through one helper that binds the value and the change together.
+    // The rest hold something other than a heading, and each is written out.
+    expect(
+      columns.filter(
+        (column) =>
+          !page.includes(`{...column("${column}")}`) &&
+          !new RegExp(`onChange\\(\\{ \\.\\.\\.mapping, [^}]*\\b${column}:`).test(
+            page.replaceAll(/\s+/g, " "),
+          ),
+      ),
+    ).toEqual([]);
   });
 });

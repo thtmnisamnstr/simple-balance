@@ -263,6 +263,7 @@ import {
   csvFilePreviewResultSchema,
   statementExportResultSchema,
   statementPreviewResultSchema,
+  statementStageResultSchema,
   identityResultSchema,
   importBatchResultSchema,
   ownDataSummaryResultSchema,
@@ -1017,7 +1018,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Preview CSV columns",
         description:
-          "Read the delimiter, headers, and first rows of a CSV without staging anything or changing the ledger. Use it before calling `stage_csv`: simpleBalanceExport says whether the file needs a column mapping at all, and suggestedMapping is the import page's own guess at one, to check against the rows. Where a column names each row's account, accounts lists every name in the whole file and the account here it matches; ask the person about each undecided one.",
+          "Read a CSV's headings, its first rows, and how the whole file is laid out, without staging anything or changing the ledger. Use it before calling `stage_csv`. A file with simpleBalanceExport or readsItself true needs no column mapping. For any other, start from the remembered entry for the account the rows go to, or from suggestedMapping, and check it against the rows. Ask the person what the file leaves open: dates that read two ways, amounts with no sign, a column of fees, and each undecided account.",
         inputSchema: csvPreviewInputSchema.strict(),
         outputSchema: mcpOutputSchema(csvFilePreviewResultSchema),
         annotations: readAnnotations,
@@ -1597,7 +1598,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Stage CSV transactions",
         description:
-          "Parse CSV text, preview it with dryRun, or place all rows in the staging queue. Every row goes to defaultAccountId, or with accountColumn to the account here of the name in that column; a name that matches none needs a decision first, and opening an account for one needs ledger:write. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
+          "Parse CSV text, preview it with dryRun, or place its rows in the staging queue. Rows whose status says the money has not moved are left out, and leftOut counts them. Every row goes to defaultAccountId, or with accountColumn to the account here of the name in that column; a name that matches none needs a decision first, and opening an account for one needs ledger:write. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
         inputSchema: csvStageInputSchema.strict(),
         outputSchema: mcpOutputSchema(csvStageResultSchema),
         annotations: additiveAnnotations,
@@ -1618,7 +1619,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         description:
           "Place every line of a QIF, OFX, QFX or camt.053 file in the staging queue, or preview that with dryRun. Each row goes to the account the file names, or to defaultAccountId where it names none. A line an earlier statement already brought is left out and counted in skippedCount, so overlapping statements are safe to stage. Opening an account needs ledger:write, and so does making a category a QIF names: with only ledger:stage the row carries the category's name, and committing it makes the category.",
         inputSchema: statementStageInputSchema.strict(),
-        outputSchema: mcpOutputSchema(csvStageResultSchema),
+        outputSchema: mcpOutputSchema(statementStageResultSchema),
         annotations: additiveAnnotations,
       },
       (input) =>

@@ -73,7 +73,7 @@ it is documented like one.
 
 *Not checked mechanically.* This is a decision, not a rule.
 
-## 2. RFC 4180, and the four places we depart from it
+## 2. RFC 4180, and the six places we depart from it
 
 **Binding.** [`index.md`](index.md) sets the conformance target: RFC 4180, with
 the departures named here.
@@ -92,10 +92,10 @@ escaped = DQUOTE *(TEXTDATA / COMMA / CR / LF / 2DQUOTE) DQUOTE
 Rules 4 and 6 are **SHOULD**, not MUST. Spaces "are considered part of a field
 and should not be ignored", and fields containing a comma, CR, LF or a double
 quote "should be enclosed in double-quotes". A guide that writes MUST there is
-asserting a strictness the document does not carry, which matters because three
-of our four departures sit on exactly those two rules.
+asserting a strictness the document does not carry, which matters because two
+of our departures sit on exactly those two rules.
 
-**The write side conforms.** `rowsToCsv` at `src/shared/csv.ts:646-670` emits
+**The write side conforms.** `rowsToCsv` at `src/shared/csv.ts:848-872` emits
 one header record, CRLF between records, no trailing CRLF, and quotes a field
 only when it contains `"`, `,`, CR or LF, doubling an internal quote. Nothing
 else is quoted, so the file stays readable to a human eye.
@@ -106,9 +106,8 @@ which splits an exported file on `\r\n` to find its header.
 
 The departures, all on the read side, all deliberate:
 
-1. **We trim.** `previewCsv` and `stageCsv` both hand Papa Parse a `transform`
-   and a `transformHeader` that call `trim()` (`src/shared/csv.ts:340-371`,
-   `src/server/csv-worker.ts:32-33`). Rule 4 says a leading or
+1. **We trim.** Every read of a CSV hands Papa Parse a `transform` and a
+   `transformHeader` that call `trim()` (`src/server/csv-worker.ts:37-38`). Rule 4 says a leading or
    trailing space is part of the field. A trailing space in a bank's header row
    is common and never meaningful, and a payee cell padded to a column width is
    the same. **House, knowing departure.** Written down so nobody corrects it
@@ -143,16 +142,34 @@ The departures, all on the read side, all deliberate:
    calls `Amount` twice are usually debit and credit. *Checked by:*
    `tests/csv-departures-and-columns.test.ts` ("arrive under distinct names
    rather than overwriting each other").
+5. **The headings may start below the first line.** A payment app or a bank puts
+   the account, the dates or a disclaimer first. `findCsvTable`
+   (`src/server/csv-layout.ts`) looks for a line that names a day and some
+   money, and failing that for the first line as wide as the table with no day
+   and no figure in it, below something narrower. What it passed over is handed
+   back as `linesAbove` and shown, because it is not imported. It never looks
+   past a first line that will do, nor past one holding every heading the caller
+   has already mapped, so a file that imported before is read the same way.
+   **House.** *Checked by:* `tests/csv-layout.test.ts` ("where a file's headings
+   are").
+6. **A blank field past the last heading is nothing.** Chase ends every row with
+   a comma its headings do not have, and each was reported as a fault. A row
+   with something in that field still is. Nor is a file faulted for being one
+   field short on every row alike, which is how Firefly III writes its own.
+   **House.** *Checked by:* `tests/csv-parse.test.ts`.
 
 ## 3. Bytes
 
 - **UTF-8, always.** The export is a JavaScript string, served with a
-  `charset=utf-8` media type (`CSV_MEDIA_TYPE`, `src/shared/csv.ts:32`). The
-  import is a string by the time it reaches us: the browser decodes the file
-  with `file.text()` (`src/client/pages/ImportPage.tsx:329`) and an API or MCP
-  caller sends a JSON string, which is UTF-8 by definition. Nothing in this product reads a byte
-  stream, so there is no encoding to guess and no `encoding` directive of the
-  kind hledger has. **House.**
+  `charset=utf-8` media type (`CSV_MEDIA_TYPE`, `src/shared/csv.ts:45`). The
+  import is a string by the time it reaches us: the browser decodes the file and
+  an API or MCP caller sends a JSON string, which is UTF-8 by definition. The
+  server reads no byte stream, so there is no `encoding` directive of the kind
+  hledger has. The browser decodes a CSV as it does a statement
+  (`decodeStatementBytes`): as UTF-8, or as UTF-16 where the file starts with
+  that mark, and as Windows-1252 where the bytes are not valid UTF-8, because a
+  German bank still writes one and its umlauts otherwise arrive as question
+  marks. **House.**
 - **The export writes no BOM.** `rowsToCsv` starts with the first header name.
   **House.**
 - **A BOM on read is stripped, unconditionally, and by two mechanisms rather
@@ -205,7 +222,7 @@ Excel at all. Reproduce the Excel behavior before reopening this.
 parameter with the values `present` and `absent`, and it is the parameter that
 decides how a reader treats the first record. The export declares it:
 `CSV_MEDIA_TYPE` is `text/csv; charset=utf-8; header=present`
-(`src/shared/csv.ts:32`), served by the export route in `src/server/api.ts`.
+(`src/shared/csv.ts:45`), served by the export route in `src/server/api.ts`.
 `present` is unconditionally true here because of section 12 — an export
 matching nothing is a header-only file rather than the empty string — so this
 product has no export whose first record is not a header.
@@ -222,7 +239,7 @@ was responsible for — and the defect is in this guide, not in the code.
 
 **Settled.** The download filename is dated in the person's own timezone,
 through `todayIn(timezone)` like every other "today" in this product
-(`src/server/services/import-export.ts:1535-1542`). It used to read the server
+(`src/server/services/import-export.ts:1913-1920`). It used to read the server
 clock, so somebody at UTC+13 downloading at 09:00 got yesterday's date on the
 file — the one thing a dated filename exists to get right.
 
@@ -231,8 +248,8 @@ file — the one thing a dated filename exists to get right.
 **House.** **Import sniffs. Export is always a comma.**
 
 Papa Parse guesses the delimiter and the preview reports what it guessed, both
-in the API response (`CsvPreview.delimiter`, `src/shared/csv.ts:301-371`) and on
-screen (`src/client/pages/ImportPage.tsx:787-793`). The import screen says so
+in the API response (`CsvPreview.delimiter`, `src/shared/csv.ts:405`) and on
+screen (`src/client/pages/ImportPage.tsx:841-847`). The import screen says so
 before a file is chosen: "Comma, semicolon, and tab delimiters are detected
 automatically."
 
@@ -248,19 +265,35 @@ other, one blaming the regional list separator and the other the decimal and
 thousands separator, and neither is Microsoft documentation. **Name no setting
 in this guide.**
 
-**House.** **The decimal separator is asked, never sniffed.** `decimalSeparator`
-is an explicit `"."` or `","` on the stage call, defaulting to `"."`
-(`src/shared/csv.ts:786-791`), and the import screen offers it as
-`1,234.56` or `1.234,56`. Sniffing it would mean deciding whether `12,34` is
-twelve or one thousand two hundred and thirty-four from one cell, and
-`parseLocalizedAmount` refuses that pair outright rather than picking. A file is
-asked about once and every cell follows, which is what sets it apart from an
-amount somebody types: that one is read on its own, by `readTypedAmount`
-([`common.md`](common.md#money)).
+**House.** **The decimal separator and the date order are worked out from the
+whole column, and asked about only when the file leaves them open.** One cell
+cannot settle whether `1,234` is a thousand or one and a bit, or whether
+`03/04/2026` is March or April. A column usually can: `25/04/2026` is a day in
+one order only, and `1.234,56` is an amount with one separator only. `readings`
+(`src/shared/csv-cells.ts`) keeps the ways that read the most cells and answers
+with more than one only where they disagree. A cell that reads two ways is
+handed back as the example, and there is none where a file is in two orders at
+once. It is one function for a CSV, an OFX and a QIF.
 
-*Checked by:* `tests/domain.test.ts` ("detects delimiters and headers", "parses
-US, European, and parenthesized numbers", "rejects malformed or mismatched
-thousands separators"), `tests/import-ui.test.tsx`.
+Two digits first may be the year. `26/01/02` is one, and `dateReadings` offers it
+only where reading the column that way puts its days closer together than the
+others do, because a file covers a few months and not a few decades.
+
+The two are not treated alike when the file leaves them open, because the wrong
+answers are not alike. An order nobody chose is **refused** at the stage, naming
+`dateFormat`: a file in the wrong order is wrong in every row and looks right.
+A separator nobody chose is a point, which is what every caller that left it out
+got before, and the preview says there were two. The import screen asks about
+both before it will stage.
+
+Until 0.2.3 both were always asked and never worked out, and the date order
+began at year-month-day whatever the file held, so an untouched control was a
+file of unreadable dates.
+
+*Checked by:* `tests/csv-cells.test.ts`, `tests/csv-columns-ui.test.tsx` ("how a
+file's dates and amounts are read"), `tests/domain.test.ts` ("detects delimiters
+and headers"), and `tests/integration/csv-layouts.integration.test.ts` ("refuses
+to guess the order of a date it was not told").
 
 **House.** **One of our own exports is locale-independent.** Its amounts are
 read straight out of their columns and validated as decimal strings, so
@@ -273,11 +306,11 @@ account.
 mapping it would ignore", "stages against the chosen account and sends no
 mapping").
 
-**House.** **What the preview works out from the headings is worked out once,
-on the server, and handed to both callers.** `previewCsv`
-(`src/shared/csv.ts:340-371`) returns `simpleBalanceExport`, which is
+**House.** **What the preview works out from the file is worked out once,
+on the server, and handed to both callers.** `previewCsvWithAccounts`
+(`src/server/services/import-export.ts`) returns `simpleBalanceExport`, which is
 `isAppExportCsv` over the headings, and `suggestedMapping`, which is
-`suggestCsvMapping` over them (`:239-247`, reading the table at `:216`) and is
+`suggestCsvLayout` (`src/server/csv-layout.ts`) and is
 empty for an export, whose stage ignores any mapping. The import page reads
 both off the response, and `preview_csv` returns the same object. Until 0.2.2
 the guess was the page's own: the alias table and the function reading it sat
@@ -288,15 +321,22 @@ function — and leaving it in the page was the obvious alternative only because
 the page was where it had first been needed. The page still works both out
 itself in one case, a rolling update serving this bundle against a server from
 before the preview carried them, and does it with the same two shared
-functions (`src/client/pages/ImportPage.tsx:259`, `:341`), so even then there
+functions (`src/client/pages/ImportPage.tsx:267`, `:398`), so even then there
 is one rule.
 
-It is a guess, and both callers are told so. It never reads a cell, so a
-"Description" column holding the merchant is offered as both the payee and the
-description, and the field it can get expensively wrong is the reference: a
-heading guessed as `externalId` that repeats from row to row marks every row
-after the first a duplicate, which is why that one field of the published
-guess carries a description saying to check it.
+It is a guess, and both callers are told so. It starts from the headings and is
+then held to what the columns contain, over the whole file. A reference is
+offered only where no value repeats, because one that does marks every row after
+the first a duplicate. A direction is offered only where every value says one,
+and only where the amounts have no sign. A payee column mostly blank gives way
+to the description. And what the file leaves to a person is said rather than
+guessed: `neverNegative`, where nothing tells money in from money out, and
+`feeColumn`, since whether an amount already includes its fee is not in the
+file.
+
+**A mapping is asked about again when a column it turns on changes.** The page
+sends `mapping` with the preview, so the dates, amounts and statuses it reports
+are those of the columns chosen rather than the ones guessed.
 
 *Checked by:* `tests/csv-guide.test.ts` ("guesses each field from the headings
 a bank writes, ignoring case", "leaves out a field it cannot place rather than
@@ -305,7 +345,48 @@ which its stage ignores"); `tests/import-ui.test.tsx` ("starts the mapping from
 the server's guess", "asks only for the account when the server says the file
 is an export"), each of which fails if the page goes back to guessing for
 itself; and `tests/integration/ledger-file-export-route.integration.test.ts`
-("hands the page and preview_csv one reading of the headings").
+("hands the page and preview_csv one reading of the headings"), and
+`tests/csv-layout.test.ts` ("what a file's columns are guessed to be"), over the
+headings and rows some twenty banks and payment apps write.
+
+**House.** **A program's export is recognized from its headings, and is worth a
+name only where its headings do not say everything.** `programs`
+(`src/server/csv-layout.ts`) lists Firefly III, Actual, YNAB, YNAB 4, Monarch
+and Sure, because each has something a guess gets wrong: Sure writes spending
+without a minus, Actual writes the total of a split beside its parts, YNAB and
+Actual write what an account started with as an entry called Starting Balance. A
+bank's file has no entry there. A better guess serves the next bank too, and a
+list of banks is one to keep up to date.
+
+Firefly III's is the one no mapping describes. Every row names two accounts, and
+it keeps a shop or an employer as an account as well, so which column is the
+person's own changes from row to row. `src/server/csv-firefly.ts` reads it by
+the kind written beside each name, and `readsItself` tells both callers to send
+no mapping.
+
+Each was tried against a real export before it was listed. The files are not in
+the repository, being other people's or made in other people's programs, and the
+tests write rows of the same shape.
+
+*Checked by:* `tests/csv-layout.test.ts` ("the programs whose exports are
+known"), `tests/integration/csv-layouts.integration.test.ts` ("reads Firefly
+III's entries by which side is the person's own", "starts an account where a
+program says it did, once").
+
+**House.** **The columns somebody settles on are offered for the next file with
+the same headings.** Every stage stores its mapping, its headings and how it
+read dates and amounts on its `import_batch`, and the preview answers with the
+latest for each account as `remembered`, newest first, and with one for files
+that name their own accounts. The page starts from the one for the account
+chosen and says so, with **Guess them again** beside it. **It never offers one
+account's for another's**: a card's file and a checking account's can have the
+same headings and opposite signs. It is read from what was staged, so nothing is
+saved that did not work, and there is no list of layouts to name or tidy. A dry
+run leaves nothing to remember.
+
+*Checked by:* `tests/integration/csv-layouts.integration.test.ts` ("the layout
+of the last file"), `tests/csv-columns-ui.test.tsx` ("the columns used last
+time").
 
 ## 5. What a cell holds
 
@@ -340,16 +421,27 @@ negative. It refuses a leading `+`, an interior minus, an inconsistent grouping
 run, and anything that is not digits after the point. It returns a decimal
 string or nothing. **House.**
 
+A form's reader stays that strict. A file's is `readCsvAmount`
+(`src/shared/csv-cells.ts`), which takes the forms programs write and puts them
+right first: a sign or a code for the currency on either side, a plus, a sign
+after the number, spaces, no digit before the point, a DR or CR, and the
+apostrophe other exporters put in front of a cell a spreadsheet would run. A
+sign given twice is still refused. **What was beside the number is handed back and never dropped**,
+because a euro sign in a file going into a dollar account is the file saying so.
+
 *Checked by:* `tests/domain.test.ts`, "parses US, European, and parenthesized
-numbers" and "rejects malformed or mismatched thousands separators".
+numbers" and "rejects malformed or mismatched thousands separators", and
+`tests/csv-cells.test.ts` ("an amount in a file").
 
 ### Direction, stated exactly once
 
-**House.** A file may state direction with a signed amount column, or with a
-debit and a credit column. It may not state it twice. This is House rather than
-Contested because no published guidance covers the case at all: a comparable
-product chose the loose answer and this one chose the strict one, which is a
-disagreement between products rather than within a source.
+**House.** A file may state direction with a signed amount column, with a debit
+and a credit column, or with an amount and a column that says which it was
+(`direction`, in the words of `readCsvDirection`). It may not state it twice.
+This is House rather than Contested because no published guidance covers the
+case at all: a comparable product chose the loose answer and this one chose the
+strict one, which is a disagreement between products rather than within a
+source.
 
 - Both columns mapped, one of them holding a value: the column decides, and a
   minus sign in it is read as redundant rather than contradictory. That is how
@@ -369,34 +461,52 @@ withdrawal is the one import error nobody catches by eye**, and half of real
 files would be reversed by whichever way the guess went. Argue with that
 sentence, not with the code.
 
+**A card that writes spending without a minus is read the other way round when
+somebody says so.** `positiveAmount: "out"` turns every row over. It is guessed
+for the few cards known by headings nobody else has, and otherwise the preview
+says `neverNegative` and the page asks, and will not stage until it is told.
+This guide listed the flip as deliberately missing until 0.2.3. It is here because without
+it such a file is income from top to bottom, and the only way through was a
+spreadsheet.
+
 *Checked by:* `tests/domain.test.ts`, the block "a signed value in a debit or
-credit column", eleven cases including a signed zero, which is left alone.
+credit column", eleven cases including a signed zero, which is left alone, and
+`tests/csv-columns-ui.test.tsx` ("says so when nothing tells money in from money
+out").
 
 ### Dates
 
 **Binding**, deferring to `common.md`. A cell holding a calendar date is
 `YYYY-MM-DD` on export, straight from the transaction. On import the order is
-chosen by the person as `YMD`, `MDY` or `DMY`
-(`src/shared/csv.ts:780-785`) and parsed by `parseCsvDate`
-(`src/shared/csv.ts:373-385`).
+`YMD`, `MDY` or `DMY`, worked out from the column or chosen (section 4), and
+each cell is read by `readCsvDay` (`src/shared/csv-cells.ts`).
 
-**House.** **No two-digit years, and no inferred order.** `parseCsvDate`
-requires a four-digit year and does not attempt to tell `03/04/2026` apart by
-looking at the other rows. The person answers. A date the parser cannot read
-costs the date and nothing else: the row still stages with its payee, amount and
-description.
+**House.** **A time beside a date is dropped and never converted.** The day
+written is the day in the zone the file is in, whichever one it names. Moving a
+midnight in New York to UTC would file a purchase under the day before, and the
+bank's own statement would disagree with the books about when it happened.
 
-*Checked by:* `tests/domain.test.ts` ("turns signed bank rows into deposits and
-withdrawals", which reads `MDY`, and "keeps what it read from a row it could not
-finish"). Two-digit-year refusal is covered by the four-digit-year requirement
-in `parseCsvDate` and by no test of its own.
+**A month by name reads one way under every order**, and a two-digit year is one
+of 1970 to 2069, first under `YMD` and last under the other two. A date the parser cannot read costs the date and nothing else:
+the row still stages with its payee, amount and description.
+
+*Checked by:* `tests/csv-cells.test.ts` ("a day in a file"),
+`tests/domain.test.ts` ("turns signed bank rows into deposits and withdrawals",
+which reads `MDY`, and "keeps what it read from a row it could not finish").
 
 ### Currency
 
-**House.** **A row's currency is its account's, never the file's.** Importing a
-EUR export into one USD account produces USD rows, and the file cannot stop it:
-somebody chose that account for every row, and the alternative is a ledger
-inventing one it was not given.
+**House.** **A row's currency is its account's, never the file's, and a file
+that says otherwise is an issue on the row.** Importing one of our own EUR
+exports into one USD account produces USD rows: somebody chose that account for
+every row, and the alternative is a ledger inventing one it was not given.
+
+From any other file, a currency column that names another, or a sign beside the
+amount that cannot be the account's, leaves the row in the queue with that as
+the reason. `markMayBe` asks what the account's own currency is called rather
+than what the sign means, because `$` is a dozen currencies and `kr` is four.
+The figure stays on the row, so giving it an account in its own currency is all
+it needs. Until 0.2.3 it went in as though the two were the same.
 
 Where a row names its own account (section 9) nobody chose, so
 `source_currency` and `destination_currency` are read as a check on the match. A
@@ -406,8 +516,11 @@ one. They still never set a currency on anything but an account the person
 opens.
 
 *Checked by:* `tests/integration/import-export.integration.test.ts:666` for one
-account, and `tests/integration/csv-accounts.integration.test.ts` ("matches
-nothing to an archived account or one in another currency").
+account, `tests/integration/csv-accounts.integration.test.ts` ("matches nothing
+to an archived account or one in another currency"),
+`tests/integration/csv-layouts.integration.test.ts` ("puts a row in another
+currency in front of somebody, and keeps it there") and
+`tests/csv-cells.test.ts` ("knows a currency by its own signs and no other's").
 
 ### Empty and zero
 
@@ -427,8 +540,8 @@ report's label re-imports as a category by that name.
 
 **House.** An export writes these, in this order. Order is not part of the
 contract: recognition and reading are both by header name (`isAppExportCsv`
-compares a `Set`, `src/shared/csv.ts:87-90`; `appExportDraft` reads every column
-by name, `src/server/services/import-export.ts:234-420`).
+compares a `Set`, `src/shared/csv.ts:100-103`; `appExportDraft` reads every column
+by name, `src/server/services/import-export.ts:383-569`).
 
 *Checked by:* `tests/csv-guide.test.ts`, "are recognized in any order, and read
 by name" — the nineteen recognition columns written in reverse are still
@@ -480,7 +593,7 @@ the file came from, and nothing anywhere else.
 account ids are, and so is `source_account_name`, since `account_name` says the
 same thing. `transaction_id` identifies nothing here either: it is compared only
 with the raw rows of other files (section 10), and the comment at
-`src/server/services/import-export.ts:324-325` records what happened when it was
+`src/server/services/import-export.ts:473-474` records what happened when it was
 not treated that way, which is that the duplicate check keyed on a foreign
 ledger's primary key.
 
@@ -492,7 +605,7 @@ file unless it is asked to", "still imports an export written before the column,
 into one account").
 
 **House.** **The recognition set is frozen.** `isAppExportCsv`
-(`src/shared/csv.ts:87-90`) returns true when every name in `APP_CSV_COLUMNS` is
+(`src/shared/csv.ts:100-103`) returns true when every name in `APP_CSV_COLUMNS` is
 present. That list is the recognition test, so adding to it would stop every
 file written by an earlier version from being recognized. `legs_json`,
 `external_id` and `account_name` are deliberately outside it. **New data goes in a column outside
@@ -515,10 +628,10 @@ defines format evolution, so this is our own invention. The rules for it:
   does.
 - When it changes, the old reader stays reachable.
 - The token is checked per row, not per file
-  (`src/server/services/import-export.ts:243-253`). A row whose token is missing
+  (`src/server/services/import-export.ts:392-402`). A row whose token is missing
   or unrecognized is staged with one issue and nothing else read from it.
 
-Today the token is `simple-balance-csv-1` (`src/shared/csv.ts:18`).
+Today the token is `simple-balance-csv-1` (`src/shared/csv.ts:31`).
 
 *Not checked mechanically.* Nothing pins `APP_CSV_FORMAT` against a change made
 for an additive reason. `tests/integration/import-export.integration.test.ts:629`
@@ -549,7 +662,7 @@ and nothing would catch it until an importer did.
 **House, the split contract.** **A split** travels in `legs_json` as an array of
 at least two objects, each with `categoryName`, `amount` and `note`
 (`parseExportedLegs`,
-`src/shared/csv.ts:99-122`). Legs travel by category **name**: a leg id and a
+`src/shared/csv.ts:112-135`). Legs travel by category **name**: a leg id and a
 category id mean nothing in the ledger the file is read into, exactly as an
 account id does not. The key is written on every row, empty for rows that are
 not splits, because the header comes from the first row's keys and a file whose
@@ -598,7 +711,7 @@ install, then commit the queue. **Preserved:**
 - The payee to within `cleanHumanName`: NFKC, trimmed, internal whitespace
   collapsed, and rewritten to the receiving ledger's canonical spelling where it
   already has one (section 9). `canonicalizeImportedPayees`
-  (`src/server/services/import-export.ts:465-508`) does that on every import, so
+  (`src/server/services/import-export.ts:614-657`) does that on every import, so
   `ACME  Co` comes back as `ACME Co` and a payee the receiving ledger already
   spells its own way comes back in that spelling. Byte-exact payee text is not
   preserved and is not meant to be.
@@ -607,7 +720,7 @@ install, then commit the queue. **Preserved:**
 - The category, by name, matched or created in the receiving ledger. Including
   on a transfer, which stages as a partial rather than a draft and had its
   category silently dropped until the resolver learned to look there
-  (`src/server/services/import-export.ts:691-694`).
+  (`src/server/services/import-export.ts:840-843`).
 - The split, leg by leg, by category name, with each leg's note.
 - The account, by name, and a transfer with both of its accounts, when the
   import reads them (section 9).
@@ -623,11 +736,11 @@ different person import an export of someone else's ledger").
 | The transaction id | It is a foreign ledger's primary key |
 | Account ids | A foreign ledger's primary keys |
 | An account's type, opening balance and everything else about it | Not in the format. An account an import opens starts at zero, and the person says its type. A Simple Balance file carries the rest |
-| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1166-1178`) |
+| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1543-1555`) |
 | Leg ids | Same reason as category ids |
 | The currency | It comes from the account (section 5) |
 | `effective_rate` | Recomputed from the two amounts |
-| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1446-1451`) |
+| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1824-1829`) |
 | Version, timestamps, audit history, template and recurrence provenance | Not in the format. An import is new provenance |
 | Committed status | See below |
 | Byte-exact payee capitalization and spacing | `cleanHumanName` and the canonical rewrite above |
@@ -736,7 +849,7 @@ preserved on what gets stored and ignored on what gets matched.
 - **Payees.** An imported payee is rewritten to the spelling the payee screen
   already considers canonical, using the same query and the same comparator that
   screen uses (`canonicalizeImportedPayees`,
-  `src/server/services/import-export.ts:465-508`). Two copies of "which spelling
+  `src/server/services/import-export.ts:614-657`). Two copies of "which spelling
   wins" is two places for the answer to drift.
 - **Accounts**, when the import sends `accountColumn`
   (`src/server/services/csv-accounts.ts`). A name matches the one account here
@@ -750,9 +863,10 @@ preserved on what gets stored and ignored on what gets matched.
   name is settled a stage is refused, and a dry run says which are left.
 
   Opening one needs a type, because no file states it, and a currency where the
-  file states none. It opens at zero on the earliest day a row names it, through
-  `createAccount`, so a plan's limit and a name already taken refuse it there,
-  in the dry run as well as in the stage.
+  file states none. It opens on the earliest day a row names it, at zero or at
+  the balance the file says it started with, through `createAccount`, so a
+  plan's limit and a name already taken refuse it there, in the dry run as well
+  as in the stage.
 
   The column is guessed as `account` or `account name`, which is what Actual
   Budget, Quicken, Monarch and YNAB write, and Mint did. The guess is
@@ -891,7 +1005,7 @@ refuses whole at its own level, before writing anything:
 
 - **The file.** `stageCsv` refuses the whole file for a file-level fault: over the byte limit, over the row cap, unterminated
   quotes (`MissingQuotes` or `InvalidQuotes`,
-  `src/server/services/import-export.ts:923-935`), an
+  `src/server/services/import-export.ts:1210-1225`), an
   account the caller does not own, or no mapping for a file we do not recognize.
   It never refuses a file for a bad row.
 - **The batch.** One import is one `import_batch`, and the queue can be
@@ -911,6 +1025,37 @@ replay that binds a stage to the file and mapping it was run against, and
 duplicates in dry runs and commits atomically only with override") for the
 commit that refuses whole.
 
+**House.** **What is not an entry is left out and counted, and never staged as a
+broken one.** Three things in a file are not entries, and the stage and the dry
+run answer with how many of each as `leftOut`, which the page says in a sentence
+apiece:
+
+- **a row whose status says the money has not moved** (`notMoved`). The mapping
+  names the column and the values that mean it has. Only a word known to mean
+  otherwise is left out by default, so a status nobody has seen arrives in the
+  queue, where somebody can look at it.
+- **a balance the file starts an account at** (`openingBalances`). An account
+  the import opens starts there. One already here is counted where it opens at
+  the same figure, and so is a balance of nothing. Where it opens at another the
+  row is staged like any other: left out, the account would be short by that
+  much with nothing to say so.
+- **a row with neither a date nor an amount** (`notEntries`), such as a closing
+  balance or a disclaimer. A file in which that is every row is read whole,
+  because the likelier fault is a mapping that names a column the file lacks.
+
+**A fee is an entry of its own.** One entry cannot be both what somebody was
+paid and what it cost them, so a mapped fee column adds a row for each fee under
+the category named with it, on the day and with the payee of the row it was
+charged on. A row that is nothing but a fee is that one entry. Whichever sign
+most of the column has is a charge, since Stripe writes one without a minus and
+PayPal with.
+
+*Checked by:* `tests/csv-layout.test.ts` ("rows that are not one entry each"),
+`tests/integration/csv-layouts.integration.test.ts` ("counts the rows whose
+money has not moved and brings in the rest", "makes a fee an entry of its own,
+under the category somebody named"), `tests/csv-columns-ui.test.tsx` ("what a
+file has besides its columns").
+
 **House.** **An issue is addressed by field, with the sentence for a person and
 the field for the form**, which is the shape `common.md` sets for errors
 everywhere. `{ field, message }`, where `field` is the column name for a file
@@ -922,7 +1067,7 @@ not finish"), `tests/integration/import-export.integration.test.ts:600`.
 
 **House. A row number is the file's own line.** Rows count from one with the
 header as row 1, which is RFC 7111's convention, and `csvFileLine`
-(`src/shared/csv.ts:335`) is the single place that says so. It is adopted as a
+(`src/shared/csv.ts:497`) is the single place that says so. It is adopted as a
 convention and labeled that way rather than as conformance, because RFC 7111 is
 an Independent Submission carrying the disclaimer that it is "not endorsed by
 the IETF and has no formal standing in the IETF standards process", and because
@@ -938,6 +1083,8 @@ said `Row 2` — two numbers, both wrong, and wrong by different amounts. The
 preview's `Row N` sentences and the `row` on the parser errors a refused file
 hands back both go through the helper, so an API caller and a person reading the
 panel are given the same number for the same fault.
+
+Lines above the headings are counted, so the number is still the file's.
 
 Blank lines are skipped before anything is counted, so an interior blank leaves
 the number one low; a trailing blank, which is the common case, comes after
@@ -957,7 +1104,7 @@ right preview and a wrong import is a bug rather than a surprise.
 Before a dry run the panel shows the file's own cells. A dry run replaces them
 with the first rows as the server read them — date, payee, account, category,
 amount and the issues each row carries — out of the same `sample` an MCP caller
-receives (`src/server/services/import-export.ts:1201`), rendered through
+receives (`src/server/services/import-export.ts:1579`), rendered through
 `summarizeStagedDraft`, which is the queue's own summarizer rather than a second
 copy of it. A row that could not be assembled is shown from its `partial`.
 
@@ -972,7 +1119,7 @@ answer to the counts and the sample in the insert's own words: the archived
 sentence `getOwnedAccounts` throws, which is one constant for that reason
 (`ACCOUNT_UNAVAILABLE`, `src/server/services/transactions.ts:207`), and the
 freeze refusal `assertAccountsWritable` throws
-(`src/server/services/import-export.ts:1147-1157`). It is added to the preview
+(`src/server/services/import-export.ts:1524-1534`). It is added to the preview
 and not at the insert, which already files it, or the stored row would carry it
 twice.
 
@@ -994,7 +1141,7 @@ and is what makes the sample answerable — by the browser and by an agent alike
 
 `CsvPreview.errors` is shown too, which it never was. It is reported as the rows
 the parser could not read among those the preview reads, not as a count over the
-file: `previewCsv` takes twenty-five (`src/shared/csv.ts:340`), so a fault past
+file: `previewCsv` takes twenty-five (`src/shared/csv.ts:502`), so a fault past
 that one is not in it. The messages are shown as the parser wrote them, `Row N`
 and all; what N counts is settled by the item above, which is the file's own
 line with the header as row 1.
@@ -1042,7 +1189,7 @@ the same number.
 - **Bytes.** `CSV_MAX_BYTES`, default 10 MiB, configuration ceiling 100 MiB,
   measured as UTF-8 bytes of the decoded string and enforced at the preview as
   well as at the stage, because a file too large to import should say so before
-  somebody maps its columns (`src/server/services/import-export.ts:97-108`).
+  somebody maps its columns (`src/server/services/import-export.ts:125-136`).
 - **The request envelope.** A CSV route and `/mcp` are sized at six times
   `CSV_MAX_BYTES` plus 64 KiB, the six being the worst case for JSON string
   escaping (`src/server/http-security.ts:388-389`, `:1123`).
@@ -1060,7 +1207,7 @@ the same number.
   *Checked by:* `tests/csv-parse.test.ts` and `tests/fair-share.test.ts` ("work
   done one piece at a time").
 
-*Checked by:* `tests/config-limits.test.ts`, `tests/bulk-row-cap.test.ts:44-95`,
+*Checked by:* `tests/config-limits.test.ts`, `tests/bulk-row-cap.test.ts:48-99`,
 `tests/http-security.test.ts:346-445`.
 
 **Settled, and the gap is deliberate.** An export refuses past
@@ -1095,7 +1242,7 @@ export somebody is most likely to want to open — "did it work, or is my filter
 wrong?" — was the one that could not be opened.
 
 It now takes its columns from a declared list when there are no rows to take
-them from (`src/server/services/import-export.ts:1395-1418`).
+them from (`src/server/services/import-export.ts:1773-1796`).
 
 *Checked by:* `tests/integration/import-export.integration.test.ts`, which
 asserts the empty file's header is character-for-character the header a
@@ -1118,14 +1265,14 @@ not optional for that reason.
 **Neutralize the human-readable column, carry the exact value in a JSON channel,
 and never neutralize the channel.**
 
-- `neutralizeSpreadsheetFormula` (`src/shared/csv.ts:616-619`) prefixes an
+- `neutralizeSpreadsheetFormula` (`src/shared/csv.ts:818-821`) prefixes an
   apostrophe to a triggering value. Its argument is not in a docblock of its
   own: it is on `spreadsheetFormulaPattern` below, which is what the function
   is a two-line wrapper around. The citation used to open at that docblock and
   close at this function, bracketing a neighbour, while the next bullet spelled
   its own as doc-comment-plus-function — one guide, one list, two rules.
 - It is applied to exactly eight columns, named at the call site
-  (`src/server/services/import-export.ts:1509-1521`): `payee`, `description`,
+  (`src/server/services/import-export.ts:1887-1899`): `payee`, `description`,
   `category_name`, `external_id`, `notes`, `account_name`,
   `source_account_name`, `destination_account_name`. Free text a person reads,
   and nothing else.
@@ -1135,7 +1282,7 @@ and never neutralize the channel.**
 - `roundtrip_text_json` is never neutralized, and it is what the importer reads
   first. A category named `-Reimbursements` grew an apostrophe on every trip and
   became a second category each time, until the exact value got its own channel.
-- `restoreNeutralizedCell` (`src/shared/csv.ts:621-635`) strips the apostrophe
+- `restoreNeutralizedCell` (`src/shared/csv.ts:823-837`) strips the apostrophe
   back off for a file written before that channel existed. It is not injective
   and cannot be: a category genuinely named `'-Reimbursements` and one named
   `-Reimbursements` export identically. It is the best answer available for an
@@ -1156,7 +1303,7 @@ applications and all downstream consumers". The guarantee here is therefore
 stated narrowly: **the exact value survives our own reader, and the visible cell
 is neutralized on a best-effort basis for whatever opens it.**
 
-**Closed.** `spreadsheetFormulaPattern` (`src/shared/csv.ts:596-614`) covers
+**Closed.** `spreadsheetFormulaPattern` (`src/shared/csv.ts:798-816`) covers
 the full-width variants OWASP names, and the leading-whitespace class it allows
 in front of them now reaches past U+0020 to the no-break space, the Unicode
 spaces and the zero-width space — the same defect one level down, since a wide
@@ -1177,25 +1324,20 @@ formula-like text without exposing formulas or changing data").
 ## 14. What the field does, and what we deliberately lack
 
 **House**, every item. Named as decisions, so an absence does not read as an
-oversight, and not checked, because an absence cannot be. SB-038 in the roadmap
-plans to reverse two: remembering a layout, and an indicator column.
+oversight, and not checked, because an absence cannot be. Three stood here until
+0.2.3 and are built: remembering a layout, a column that says debit or credit,
+and turning the amounts over.
 
-- **No saved, reusable import configuration.** hledger has a rules file, Firefly
-  III has a saved configuration, Actual remembers a mapping. Here the preview
-  guesses a mapping from the headings each time, one guess for the page and
-  `preview_csv` alike (section 4), and `import_batch.mapping` is stored for the
-  record rather than for reuse (`src/server/services/import-export.ts:1313`).
+- **No import configuration to name, share or edit.** hledger has a rules file
+  and Firefly III a saved configuration. Here the columns last used are offered
+  again for the same headings (section 4), and that is all there is to keep.
 - **No conditional rules.** No `if` blocks, no auto-categorization by pattern.
   The roadmap records why, and records the counter-argument: the agent is the
   rules engine, and the agent is not present during an import unless somebody
   invokes it.
-- **No credit/debit indicator column.** Firefly III has a "Bank specific
-  credit/debit indicator" role, which is a real shape in real files. This format
-  reads direction from a sign or from two columns, and a file using a `D`/`C`
-  marker needs a spreadsheet pass first. The cheapest gap here to close.
 - **No concatenating several columns into one field.** Firefly III allows it.
   One column feeds one field here.
-- **No multiplier or amount flip.** Actual has both.
+- **No multiplier.** Actual has one.
 - **No other format is held to a round trip.** QIF, OFX, QFX and camt.053 are
   read and written ([`statement-files.md`](statement-files.md)), and a file of
   ours read back gives the same rows, but only of what each has room for. This
@@ -1260,6 +1402,9 @@ Checked:
 | Duplicate guard, staged against staged, and the commit that refuses whole | `tests/integration/duplicates.integration.test.ts` |
 | The recognized file hides its mapping controls | `tests/import-ui.test.tsx` |
 | Section 4: the export check and the column guess are the server's, and the page and `preview_csv` are handed the same one | `tests/csv-guide.test.ts`, `tests/import-ui.test.tsx`, `tests/integration/ledger-file-export-route.integration.test.ts` |
+| Section 4: the date order and the decimal separator come from the whole column, and are asked about only when the file leaves them open | `tests/csv-cells.test.ts`, `tests/csv-columns-ui.test.tsx` |
+| Section 4: what the columns are guessed to be, over the headings some twenty banks and apps write, and the five programs known by theirs | `tests/csv-layout.test.ts`, `tests/integration/csv-layouts.integration.test.ts` |
+| Section 11: what is not an entry is left out and counted, and a fee is an entry of its own | `tests/csv-layout.test.ts`, `tests/integration/csv-layouts.integration.test.ts` |
 | Section 9: an account column files each row under the account it names, and nothing is opened or picked without somebody | `tests/integration/csv-accounts.integration.test.ts`, `tests/csv-accounts-ui.test.tsx` |
 | Section 10: one transfer in two accounts' exports arrives once | `tests/integration/csv-accounts.integration.test.ts` |
 | Section 12: a large file read off the main thread comes back exactly as it did on it | `tests/csv-parse.test.ts` |
@@ -1305,7 +1450,7 @@ not restore is one section 6 marks as never read back. That last pair is what a
 new text column added on one side alone breaks.
 
 Row addressing used to be item 5 here. The convention is adopted: `csvFileLine`
-(`src/shared/csv.ts:335`) counts the header as row 1, which is RFC 7111's
+(`src/shared/csv.ts:497`) counts the header as row 1, which is RFC 7111's
 convention, and "a row number is the file's own line, whichever fault it came
 from" is in the table above with four cases behind it. Column addressing is not
 adopted and is not worth a row of its own, because nothing in this format

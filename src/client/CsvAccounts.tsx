@@ -33,6 +33,34 @@ export const DECIDE_IN_STAGED = "Decide in Staged";
 export const countOf = (count: number, one: string, many: string) =>
   `${formatCount(count)} ${count === 1 ? one : many}`;
 
+/** The accounts here a name may go to: any, unless the file says its currency. */
+const mayGoTo = ({ currencies }: CsvFileAccount, open: readonly Account[]) =>
+  open.filter(({ currency }) => !currencies.length || currencies.includes(currency));
+
+/**
+ * An answer as it stands for the file read this way.
+ *
+ * Another column can put the same name in another currency, and an account
+ * chosen before that is no longer one of the choices. Left as it was, the page
+ * would show one account and send the other.
+ */
+function standing(
+  file: CsvFileAccount,
+  answer: CsvAccountAnswer | undefined,
+  open: readonly Account[],
+): CsvAccountAnswer | undefined {
+  if (!answer) return undefined;
+  const { currencies } = file;
+  const currency =
+    currencies.length && !currencies.includes(answer.currency) ? currencies[0]! : answer.currency;
+  const goes =
+    [CREATE, LEAVE].includes(answer.goes) ||
+    mayGoTo(file, open).some(({ id }) => id === answer.goes)
+      ? answer.goes
+      : "";
+  return { ...answer, goes, currency };
+}
+
 /** The answer as the stage takes it, or what is still missing from it. */
 function decisionOf(
   file: CsvFileAccount,
@@ -60,11 +88,12 @@ function decisionOf(
 export function csvAccountDecisions(
   accounts: readonly CsvFileAccount[],
   answers: CsvAccountAnswers,
+  open: readonly Account[],
 ): { decisions: CsvAccountDecision[]; waiting: string | null } {
   const decisions: CsvAccountDecision[] = [];
   let waiting: string | null = null;
   for (const file of accounts) {
-    const answer = answers.get(file.inputName);
+    const answer = standing(file, answers.get(file.inputName), open);
     if (!answer && file.resolution === "existing") continue;
     const decision = decisionOf(file, answer);
     if (typeof decision === "string") waiting ??= decision;
@@ -123,7 +152,7 @@ export function CsvAccounts({
       <div className="ledger-import-decisions">
         {accounts.map((file) => {
           const { inputName, currencies, openingBalance } = file;
-          const answer = answers.get(inputName) ?? {
+          const answer = standing(file, answers.get(inputName), open) ?? {
             goes: file.accountId ?? "",
             name: inputName,
             type: "" as const,
@@ -152,15 +181,11 @@ export function CsvAccounts({
                   <option value="" disabled>
                     Choose an account
                   </option>
-                  {open
-                    .filter(
-                      (account) => !currencies.length || currencies.includes(account.currency),
-                    )
-                    .map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name} ({account.currency})
-                      </option>
-                    ))}
+                  {mayGoTo(file, open).map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} ({account.currency})
+                    </option>
+                  ))}
                   <option value={CREATE}>Create a new account</option>
                   <option value={LEAVE}>{DECIDE_IN_STAGED}</option>
                 </Select>

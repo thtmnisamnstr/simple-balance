@@ -21,6 +21,7 @@ const inPlace = (csv: string) => {
     rowCount: data.length,
     rows: data,
     errors,
+    linesAbove: [],
   };
 };
 
@@ -35,6 +36,25 @@ describe("a CSV file parsed off the main thread", () => {
     expect(csv.length).toBeGreaterThan(256 * 1024);
     expect(await parseCsvFile(csv, 10_000)).toEqual(inPlace(csv));
     expect(await previewCsvFile(csv)).toEqual(previewCsv(csv));
+  });
+
+  // Chase ends each row with a comma its headings do not have, and Firefly III
+  // writes a heading more than it writes values.
+  it("finds no fault in a file that is laid out one field long or short throughout", async () => {
+    const long = await parseCsvFile("a,b\n1,2,\n3,4,", 10);
+    expect(long).toMatchObject({
+      errors: [],
+      rows: [
+        { a: "1", b: "2" },
+        { a: "3", b: "4" },
+      ],
+    });
+    expect(await parseCsvFile("a,b,c\n1,2\n3,4", 10)).toMatchObject({ errors: [], rowCount: 2 });
+    const odd = await parseCsvFile("a,b\n1,2,\n3,4,5\n6", 10);
+    expect(odd.errors.map(({ row, code }) => [row, code])).toEqual([
+      [1, "TooManyFields"],
+      [2, "TooFewFields"],
+    ]);
   });
 
   it("counts a file over the cap without handing its rows back", async () => {

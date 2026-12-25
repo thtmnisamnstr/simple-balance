@@ -84,7 +84,8 @@ const NOT_A_MONEY_VALUE: { prefix: string; why: string }[] = [
   {
     prefix: "stage_csv.mapping",
     // Every value under `mapping` is the heading of a column in the uploaded
-    // file — the text "Amount" as the bank spells it — rather than an amount.
+    // file — the text "Amount" as the bank spells it — or, for
+    // `positiveAmount`, which way an unsigned one went, and never an amount.
     // The figures those columns hold are parsed out of the file as text and
     // never reach this schema at all.
     why: "column headings, not values",
@@ -264,6 +265,7 @@ describe("money arguments on the MCP surface", () => {
     expect(idle).toEqual([]);
     expect(covered.get("stage_csv.mapping")).toEqual([
       "stage_csv.mapping.amount",
+      "stage_csv.mapping.positiveAmount",
       "stage_csv.mapping.debit",
       "stage_csv.mapping.credit",
     ]);

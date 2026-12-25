@@ -23,23 +23,53 @@ export type CsvReading = {
   csv: string;
   maxRows: number;
   firstRows?: number;
+  /** Left out, Papa works it out. */
+  delimiter?: string;
 };
 
-export function readCsv({ csv, maxRows, firstRows = 0 }: CsvReading): ParsedCsv {
+/** What Papa keeps the fields past the last heading under. */
+const EXTRA = "__parsed_extra";
+
+export function readCsv({ csv, maxRows, firstRows = 0, delimiter }: CsvReading): ParsedCsv {
   const { data, meta, errors } = Papa.parse<Record<string, string>>(csv, {
     header: true,
     skipEmptyLines: "greedy",
     transformHeader: (value) => value.trim(),
     transform: (value) => value.trim(),
     preview: firstRows,
+    delimiter,
   });
+  // Chase ends every row with a comma its headings do not have. A blank field
+  // past the last heading is nothing at all, so it is neither kept on the row
+  // nor reported about each of them.
+  const padded = new Set<number>();
+  for (const [index, row] of data.entries()) {
+    const extra: unknown = row[EXTRA];
+    if (!Array.isArray(extra) || extra.some(Boolean)) continue;
+    delete row[EXTRA];
+    padded.add(index);
+  }
+  // Firefly III writes a heading more than it writes values, on every row. A
+  // file that is short the same way throughout is laid out like that, and only
+  // a row unlike the rest is worth a line.
+  const short = errors.filter((error) => error.code === "TooFewFields");
+  const laidOutShort =
+    data.length > 1 &&
+    short.length === data.length &&
+    short.every((error) => error.message === short[0]!.message);
   const fits = data.length <= maxRows;
   return {
     headers: meta.fields ?? [],
     delimiter: meta.delimiter,
     rowCount: data.length,
     rows: fits ? data : [],
-    errors: fits ? errors : [],
+    errors: fits
+      ? errors.filter((error) =>
+          error.code === "TooManyFields"
+            ? !padded.has(error.row!)
+            : error.code !== "TooFewFields" || !laidOutShort,
+        )
+      : [],
   };
 }
 

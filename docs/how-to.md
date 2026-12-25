@@ -13,6 +13,7 @@ the way they do; this page only tells you *what to do*.
 - [Split one receipt across categories](#split-one-receipt-across-categories)
 - [Fix a mistake](#fix-a-mistake)
 - [Import a bank file](#import-a-bank-file)
+- [Come from another finance program](#come-from-another-finance-program)
 - [Take your ledger with you](#take-your-ledger-with-you)
 - [Bring a Simple Balance file in](#bring-a-simple-balance-file-in)
 - [Move your ledger to our cloud app, or to a copy you run yourself](#move-your-ledger-to-our-cloud-app-or-to-a-copy-you-run-yourself)
@@ -166,9 +167,9 @@ category side to divide.
    Web Connect), QIF and camt.053 files need no setting up, so take one of
    those if your bank offers it. A CSV works too.
 2. Open **Import/Export** and, under **Import a CSV or bank file**, choose the
-   file. For a CSV, match the columns: which one is the date, the amount (or
-   debit/credit pair), the payee. Press **Dry run** to see how each row will be
-   read before anything is saved.
+   file. For a CSV, check the columns it found: which one is the date, the
+   amount (or debit/credit pair), the payee. Press **Dry run** to see how each
+   row will be read before anything is saved.
 3. Press **Stage all rows**. They land in **Staged**, a review queue where
    nothing counts toward balances yet.
 4. Press the **Review these N rows** link, look the batch over, fix anything
@@ -203,6 +204,45 @@ descriptions a spreadsheet would mangle all come back as they left, and each row
 goes to the account it names. To move a whole ledger, with its opening balances,
 budgets and templates, use a Simple Balance file instead.
 
+### What a CSV may ask you
+
+Most of a CSV is worked out from the file. A currency sign, a plus, a time
+beside the date and lines of text above the headings are all read as they are,
+and what was above the headings is shown to you. You are asked only for what the
+file leaves open:
+
+- **Date format.** Asked when nothing in the file says whether 03/04/2026 is
+  March or April.
+- **Decimal separator.** Asked when nothing in it says whether 1,234 is a
+  thousand or one and a bit.
+- **An amount without a minus is.** Some cards write what you spent without a
+  minus. If nothing in the file has one, you have to say whether they are money
+  in or money out before you can go on.
+- **Status.** If a column says whether the money has moved, tick the values to
+  bring in. Rows marked Pending, Declined and so on start out unticked, and the
+  page says how many rows were left out.
+- **Fee.** If a column holds fees the amounts do not include, choose it and a
+  category. Each fee becomes an entry of its own. PayPal and Stripe both write
+  one.
+
+Status and Fee are under **Show less usual columns**, with a column for the
+direction and one for the currency.
+
+A row in another currency than its account waits in **Staged** with that as the
+reason. Move it to an account in its own currency.
+
+The next file with the same headings starts from the columns you used last time
+for the account it goes to, once you choose the account. **Guess them again**
+starts over.
+
+Two files need something from you that others do not:
+
+- **Venmo** names both people on every row, and which one is the other person
+  changes. Choose **Note**, or **To** if you mostly pay, as the payee. Your
+  choice is remembered.
+- **PayPal** leaves the name blank on its own transfers and conversions. Those
+  rows wait in Staged for you to name.
+
 ### OFX, QFX, QIF and camt files
 
 These say which part of each line is the date, the amount and the payee, so
@@ -232,14 +272,84 @@ where its rows will go:
 - a name you already have here is matched. Check it, because two banks can both
   call an account Checking.
 - for any other, choose an account you have, create a new one, or decide later
-  in **Staged**. A new account starts at zero on its first row in the file. If it
-  held money before that, edit its opening balance afterward.
+  in **Staged**. A new account starts at zero on its first row in the file, or
+  at the starting balance if the file has one. If it held money before that,
+  edit its opening balance afterward. For an account you have already, a
+  starting balance in the file waits in **Staged** like any other row, unless
+  the account opens at that same figure.
 
 Nothing is staged until every name has an answer. Set **Account column** to Not
 mapped to put every row in one account instead.
 
-If you export two accounts separately and import both files, a transfer between
-them is in both. It comes in once.
+If you export two accounts separately from Simple Balance and import both files,
+a transfer between them is in both. It comes in once.
+
+## Come from another finance program
+
+Five programs' exports are recognized from their headings, and their columns are
+matched for you. Choose the file on **Import/Export** under **Import a CSV or
+bank file**, say where each account goes, press **Dry run**, then **Stage all
+rows** and commit them from **Staged**.
+
+A few things are the same for all of them:
+
+- Only transactions come across, with their dates, payees, categories, notes and
+  accounts. Budgets, rules, tags and attachments do not.
+- Each part of a split arrives as an entry of its own.
+- From every program but Firefly III, a transfer arrives as two rows, the money
+  leaving and the money arriving. Staged marks them **Possible transfer**. Press
+  **Review N possible transfers** to join each pair, or they count as spending
+  and as income.
+- Compare each account's balance with the old program's when you are done. If
+  one is out by a fixed amount, its opening balance is what to change.
+
+### Firefly III
+
+Open **Export data** and press **Export all transactions**. The file is called
+something like `2026_12_24_transaction_export.csv`.
+
+Every entry goes to the account of yours it names, and a transfer goes to both.
+An account you create here from the file opens with the balance Firefly III says
+it opened with. Budgets, bills, tags and attachments do not come across. The
+title of a split is kept in the notes of each of its parts.
+
+### Actual Budget
+
+Open **All accounts**, then the **⋯** menu, and choose **Export**. An export
+made from one account works too.
+
+The file has no currencies in it, so every row is taken to be in the currency of
+the account it goes to. An account you create here opens at Actual's Starting
+Balance. Budgets, schedules and rules do not come across.
+
+### YNAB
+
+In a browser, open the menu under the plan's name and choose **Export Plan**.
+You get two files. Choose the one whose name ends in **Register**. The one that
+ends in **Plan** is the budget, and it is not read.
+
+The file has no currencies in it, so every row is taken to be in the currency of
+the account it goes to. An account you create here opens at YNAB's Starting
+Balance. Flags, targets and the plan itself do not come across. The older YNAB 4
+writes the same two files, and its Register is read too.
+
+### Monarch Money
+
+In a browser, download your transactions as a CSV. A long history may need more
+than one file.
+
+The merchant becomes the payee, and the bank's own wording is kept as the
+description. The file has no currencies and no opening balances in it, so set
+each account's opening balance afterward. Pending rows are left out and counted.
+Tags, goals, budgets and rules do not come across.
+
+### Sure
+
+Open **Settings**, then **Exports**, and make a new export. The download is a
+ZIP. Open it and choose the file called `transactions.csv`.
+
+The file has no opening balances in it, so set each account's afterward. Tags,
+budgets, rules and trades do not come across.
 
 ## Take your ledger with you
 

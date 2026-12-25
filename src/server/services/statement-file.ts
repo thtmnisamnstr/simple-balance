@@ -6,7 +6,7 @@ import {
   type CsvRowAccount,
   type CsvSampleRow,
 } from "../../shared/csv.js";
-import { transactionDraftSchema, type Actor } from "../../shared/domain.js";
+import type { Actor } from "../../shared/domain.js";
 import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import {
@@ -24,6 +24,7 @@ import {
 import { configuredCsvMaxBytes, configuredCsvMaxRows } from "../config-limits.js";
 import { withTransaction, type DbTransaction } from "../db/client.js";
 import { importBatches, stagedTransactions, transactions } from "../db/schema.js";
+import { draftOrPartial } from "../import-draft.js";
 import { parseStatementFile } from "../statement-parse.js";
 import {
   accountsNamed,
@@ -359,19 +360,7 @@ function statementDraft(
       }));
     }
   }
-  const parsed = transactionDraftSchema.safeParse(candidate);
-  if (parsed.success && !issues.length) return { draft: parsed.data, issues };
-  const said = new Set(issues.map((issue) => issue.field));
-  for (const issue of parsed.error?.issues ?? []) {
-    const field = issue.path.join(".");
-    const about = field.endsWith("AccountId")
-      ? "account"
-      : field.endsWith("Amount")
-        ? "amount"
-        : field;
-    if (!said.has(about)) issues.push({ field, message: issue.message });
-  }
-  return { draft: null, partial: candidate, issues };
+  return draftOrPartial(candidate, issues);
 }
 
 /**
@@ -411,13 +400,17 @@ export async function stageStatementFile(
   const statement = interpretStatement(read, format, { dateFormat, decimalSeparator });
   if (!dateFormat && statement.dateFormats.length > 1) {
     throw validationError(
-      `The dates in this file can be read more than one way, such as "${statement.dateExample}". Say which with dateFormat.`,
+      statement.dateExample === null
+        ? "The dates in this file are not all written in one order. Say which with dateFormat."
+        : `The dates in this file can be read more than one way, such as "${statement.dateExample}". Say which with dateFormat.`,
       { field: "dateFormat", dateFormats: statement.dateFormats },
     );
   }
   if (!decimalSeparator && statement.decimalSeparators.length > 1) {
     throw validationError(
-      `The amounts in this file can be read more than one way, such as "${statement.amountExample}". Say which mark is the decimal with decimalSeparator.`,
+      statement.amountExample === null
+        ? "The amounts in this file do not all use one decimal mark. Say which with decimalSeparator."
+        : `The amounts in this file can be read more than one way, such as "${statement.amountExample}". Say which mark is the decimal with decimalSeparator.`,
       { field: "decimalSeparator", decimalSeparators: statement.decimalSeparators },
     );
   }

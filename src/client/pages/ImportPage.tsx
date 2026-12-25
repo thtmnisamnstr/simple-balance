@@ -9,10 +9,11 @@ import {
   csvDecimalSeparators,
   isAppExportCsv,
   suggestCsvMapping,
-  type CsvDateFormat,
-  type CsvDecimalSeparator,
   type CsvFileAccount,
+  type CsvLayoutPreview,
+  type CsvLeftOut,
   type CsvMapping,
+  type CsvRememberedLayout,
   type CategoryResolution,
   type PayeeResolution,
 } from "../../shared/csv.js";
@@ -44,6 +45,7 @@ import {
 import { AccountChoices, refusedSelection, useAccountChoices } from "../AccountChoices.js";
 import {
   api,
+  ApiClientError,
   apiStreamed,
   download,
   json,
@@ -72,6 +74,17 @@ import {
   Skeleton,
 } from "../components.js";
 import {
+  columnsWaitFor,
+  CsvColumns,
+  csvLeftOutSentences,
+  FileWayFields,
+  LinesAbove,
+  MappingField,
+  settledWays,
+  type FileQuestions,
+  type FileWays,
+} from "../CsvColumns.js";
+import {
   countOf,
   CsvAccounts,
   csvAccountDecisions,
@@ -97,6 +110,8 @@ type StageResult = {
   invalidCount: number;
   /** Absent from a server that cannot read accounts, which skips nothing. */
   skippedCount?: number;
+  /** Absent for a statement, and from a server that leaves no row of a CSV out. */
+  leftOut?: CsvLeftOut;
   importBatchId?: string;
   /** The first rows as the server read them. Its shape is the server's own. */
   sample: CsvSampleRow[];
@@ -146,17 +161,6 @@ const delimiterNames: Readonly<Record<string, string>> = {
   "\u001f": "unit separator",
 };
 
-const dateFormatLabels: Readonly<Record<CsvDateFormat, string>> = {
-  YMD: "YYYY-MM-DD",
-  MDY: "MM/DD/YYYY",
-  DMY: "DD/MM/YYYY",
-};
-
-const separatorLabels: Readonly<Record<CsvDecimalSeparator, string>> = {
-  ".": "1,234.56",
-  ",": "1.234,56",
-};
-
 /** A statement's lines as the file has them, under headings of our own. */
 const statementColumns: readonly { field: keyof StatementRow; heading: string }[] = [
   { field: "date", heading: "Date" },
@@ -183,38 +187,37 @@ function leftOutSentences(leftOut: StatementPreview["leftOut"]) {
   ].filter((sentence) => sentence !== null);
 }
 
-function MappingField({
-  label,
-  hint,
-  value,
-  headers,
-  required,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  value?: string;
-  headers: string[];
-  required?: boolean;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <Field label={label} hint={hint}>
-      <Select
-        required={required}
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">{required ? "Choose a column…" : "Not mapped"}</option>
-        {headers.map((header) => (
-          <option value={header} key={header}>
-            {header}
-          </option>
-        ))}
-      </Select>
-    </Field>
+/**
+ * What the choices on the page decide about how the file is read, beside the
+ * file itself: the columns its dates, amounts and statuses are in.
+ */
+const columnsRead = (mapping: Partial<CsvMapping>) => {
+  const { date, amount, direction, currency, debit, credit, fee, status, statusMoved } = mapping;
+  return { date, amount, direction, currency, debit, credit, fee, status, statusMoved };
+};
+
+/**
+ * How the last file like this one was read: one that named its accounts, where
+ * this one does, and otherwise the last that went to this account.
+ */
+const layoutFor = (
+  preview: Pick<CsvPreview, "remembered"> | undefined,
+  accountColumn: string | null,
+  accountId: string,
+): CsvRememberedLayout | undefined =>
+  preview?.remembered?.find((each) =>
+    accountColumn === null
+      ? each.accountColumn === null && each.accountId === accountId
+      : each.accountColumn !== null,
   );
-}
+
+/** What a file read by a server from before it could say leaves open: everything. */
+const anyWay: FileQuestions = {
+  dateFormats: [...csvDateFormats],
+  decimalSeparators: [...csvDecimalSeparators],
+  dateExample: null,
+  amountExample: null,
+};
 
 export default function ImportPage({ defaultCurrency }: { defaultCurrency: string }) {
   const queryClient = useQueryClient();
@@ -231,10 +234,15 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // Which file this is, so the accounts one names are never shown for another.
   // Unique rather than counted: the query cache outlives the page.
   const [fileKey, setFileKey] = useState("");
-  // Blank only for a statement whose dates or amounts read more than one way,
-  // until the person says which.
-  const [dateFormat, setDateFormat] = useState<CsvDateFormat | "">("YMD");
-  const [decimalSeparator, setDecimalSeparator] = useState<CsvDecimalSeparator | "">(".");
+  // What the person said about a file whose dates or amounts read more than one
+  // way, and blank until they have.
+  const [chosenWays, setChosenWays] = useState<FileWays>({ dateFormat: "", decimalSeparator: "" });
+  // Where the columns came from. The account's last file with the same headings
+  // was corrected by somebody once, so it is offered before a guess, until one
+  // is changed by hand or the guess is asked for again.
+  const [columnsFrom, setColumnsFrom] = useState<"guess" | "remembered" | "again" | "hand">(
+    "guess",
+  );
   const [result, setResult] = useState<StageResult | null>(null);
   const [resultReading, setResultReading] = useState("");
   const stageIdempotencyKey = useRef(newIdempotencyKey());
@@ -279,18 +287,67 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       : appExport
         ? preview.headers.filter((header) => header === APP_CSV_ACCOUNT_COLUMN)
         : preview.headers;
+  // Whether the file is read with nothing for anybody to map.
+  const readsItself = appExport || preview?.readsItself === true;
+  const saysLayout = preview?.dateFormats !== undefined;
+  const columns = saysLayout && !readsItself ? columnsRead(mapping) : null;
+  const guessedStatus = preview?.suggestedMapping?.status;
   const named = useQuery({
-    queryKey: ["csv-accounts", fileKey, accountColumn],
-    queryFn: () => api<CsvPreview>("/api/v1/csv/preview", json({ csv, accountColumn })),
-    enabled: accountColumn !== null,
+    // One reading of one file, told apart by everything that changes the answer.
+    queryKey: ["csv-accounts", fileKey, accountColumn, columns],
+    queryFn: async () => ({
+      ...(await api<CsvPreview>(
+        "/api/v1/csv/preview",
+        json({ csv, accountColumn, ...(columns ? { mapping: columns } : {}) }),
+      )),
+      statusColumn: columns?.status,
+    }),
+    enabled: preview !== null && (accountColumn !== null || columns !== null),
     // Each reading sends the whole file, and only a stage changes the answer.
     staleTime: Infinity,
+    // The accounts in the file stay on screen while a column that hardly ever
+    // changes them is chosen. Another account column is another question.
+    placeholderData: (before, query) =>
+      query?.queryKey[1] === fileKey && query.queryKey[2] === accountColumn ? before : undefined,
   });
+  // How the columns chosen so far read, or null from a server that cannot say.
+  // What the answer before this one said a status column holds is not said of
+  // another: ticked there, one of its values would leave every row out.
+  const read = named.data ?? preview;
+  const layout: CsvLayoutPreview | null =
+    read && saysLayout
+      ? ({
+          ...read,
+          statusValues:
+            (named.data?.statusColumn ?? (named.data ? undefined : guessedStatus)) ===
+            mapping.status
+              ? read.statusValues
+              : [],
+        } as CsvLayoutPreview)
+      : null;
+  // A status column chosen by hand starts from what the server makes of its
+  // values, as a guessed one does.
+  const settledMapping: Partial<CsvMapping> =
+    layout?.statusValues.length && mapping.status && !mapping.statusMoved
+      ? {
+          ...mapping,
+          statusMoved: layout.statusValues.flatMap(({ value, moved }) => (moved ? [value] : [])),
+        }
+      : mapping;
+  const questions: FileQuestions | null = statement ?? (preview ? (layout ?? anyWay) : null);
+  const ways = questions
+    ? settledWays(questions, chosenWays)
+    : { dateFormat: "" as const, decimalSeparator: "" as const };
+  const { dateFormat, decimalSeparator } = ways;
   const fileAccounts =
     statement?.accounts ?? ((accountColumn !== null && named.data?.accounts) || []);
   const namesAccounts = statement ? statement.accounts.length > 0 : accountColumn !== null;
   const rowsWithoutAccount = (statement ?? named.data)?.rowsWithoutAccount ?? 0;
-  const { decisions: accountDecisions, waiting } = csvAccountDecisions(fileAccounts, answers);
+  const { decisions: accountDecisions, waiting } = csvAccountDecisions(
+    fileAccounts,
+    answers,
+    writableAccounts,
+  );
   // Asked for only where a row will land on it.
   const asksForAccount = !namesAccounts || rowsWithoutAccount > 0;
   const accountForRows = asksForAccount ? defaultAccountId : "";
@@ -299,7 +356,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // one of these and shown beside another is worse than no interpretation at
   // all, because it looks like an answer.
   const reading = JSON.stringify({
-    mapping,
+    fileKey,
+    mapping: settledMapping,
     dateFormat,
     decimalSeparator,
     accountForRows,
@@ -326,9 +384,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
         );
         return { contents: text, statement: read, name: file.name };
       }
-      const contents = await file.text();
-      const parsed = await api<CsvPreview>("/api/v1/csv/preview", json({ csv: contents }));
-      return { contents, parsed, name: file.name };
+      const parsed = await api<CsvPreview>("/api/v1/csv/preview", json({ csv: text }));
+      return { contents: text, parsed, name: file.name };
     },
     onSuccess: ({ contents, parsed, statement: read, name }) => {
       setCsv(contents);
@@ -338,32 +395,48 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       // The guess `preview_csv` hands an agent, so a person and an agent
       // importing one file start from one mapping. Worked out here only
       // against a server from before it sent one, by the function it calls.
-      setMapping(parsed ? (parsed.suggestedMapping ?? suggestCsvMapping(parsed.headers)) : {});
-      const settled = <Way extends string>(ways: readonly Way[] | undefined, otherwise: Way) =>
-        ways && ways.length > 1 ? "" : (ways?.[0] ?? otherwise);
-      if (read) {
-        setDateFormat(settled(read.dateFormats, "YMD"));
-        setDecimalSeparator(settled(read.decimalSeparators, "."));
-      } else {
-        // As they were left for the last CSV, unless a statement blanked them.
-        setDateFormat((current) => current || "YMD");
-        setDecimalSeparator((current) => current || ".");
-      }
+      const guess = parsed ? (parsed.suggestedMapping ?? suggestCsvMapping(parsed.headers)) : {};
       // Chosen for them only when there is nothing to choose between. Picking
       // the alphabetically first of several put a file one press away from
-      // landing in an account nobody had named — and the queue would then
-      // file every row there.
-      setDefaultAccountId(
-        (current) => current || (writableAccounts.length === 1 ? writableAccounts[0]!.id : ""),
+      // landing in an account nobody had named, and the queue would then file
+      // every row there.
+      const accountId =
+        defaultAccountId || (writableAccounts.length === 1 ? writableAccounts[0]!.id : "");
+      setDefaultAccountId(accountId);
+      const column =
+        parsed?.remembered?.find((each) => each.accountColumn !== null)?.accountColumn ??
+        parsed?.accountColumn ??
+        null;
+      const before = layoutFor(parsed, column, accountId);
+      setMapping(before?.mapping ?? guess);
+      setColumnsFrom(before ? "remembered" : "guess");
+      setChosenWays(
+        before ??
+          // A server that cannot say how the file reads is told what this page
+          // always told it.
+          (parsed && !parsed.dateFormats
+            ? { dateFormat: "YMD", decimalSeparator: "." }
+            : { dateFormat: "", decimalSeparator: "" }),
       );
       const key = newIdempotencyKey();
-      const column = parsed?.accountColumn ?? null;
-      if (column !== null) queryClient.setQueryData(["csv-accounts", key, column], parsed);
+      // The first answer is the guess's, so what it says about the accounts and
+      // the dates needs asking again only for another way of reading the file.
+      if (parsed) {
+        const read =
+          parsed.dateFormats && !parsed.readsItself && !parsed.simpleBalanceExport
+            ? columnsRead(guess)
+            : null;
+        queryClient.setQueryData(["csv-accounts", key, parsed.accountColumn ?? null, read], {
+          ...parsed,
+          statusColumn: guess.status,
+        });
+      }
       setFileKey(key);
       setAccountColumn(column);
       setAnswers(new Map());
       setResult(null);
       setResultReading("");
+      stageMutation.reset();
       stageIdempotencyKey.current = newIdempotencyKey();
     },
   });
@@ -417,9 +490,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
         ...about,
         csv,
         ...(accountColumn === null ? {} : { accountColumn, accountDecisions }),
-        mapping: appExport ? undefined : mapping,
-        dateFormat,
-        decimalSeparator,
+        mapping: readsItself ? undefined : settledMapping,
+        ...(readsItself ? {} : { dateFormat, decimalSeparator }),
       });
       return {
         reading: stamped,
@@ -447,8 +519,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
           (account) => account.resolution === "new" && account.accountId,
         );
         if (opened.length) {
-          // What opening one on the Accounts page refetches. It opens at zero,
-          // so no figure moved, but the plan's places did.
+          // What opening one on the Accounts page refetches. It may have opened
+          // at a balance the file gave it, and it took one of the plan's places.
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["accounts"] }),
             queryClient.invalidateQueries({ queryKey: ["summary"] }),
@@ -472,7 +544,13 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     onSettled: () => setStageProgress(null),
   });
 
-  const hasAmounts = Boolean(mapping.amount || mapping.debit || mapping.credit);
+  // A column the server refuses is answered by another. Anything else is no
+  // fault of the column's, and the same request may go through.
+  const columnRefused =
+    named.error instanceof ApiClientError && named.error.code === "VALIDATION_ERROR";
+  const unreadBecause = columnRefused
+    ? "Choose another column."
+    : "The file could not be read. Try again.";
   // The first unmet condition, in the order the steps ask for them (`web.md`
   // 12.3), rather than every condition at once. Never "choose a file": these
   // buttons exist only once a file has been previewed, and the preview refuses
@@ -487,24 +565,29 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     : statement
       ? (waiting ?? undefined)
       : named.error
-        ? "Choose another account column."
+        ? unreadBecause
         : !named.data || named.isFetching
           ? "The accounts in the file are still being read."
           : (waiting ?? undefined);
-  const stageBlockedBecause = accountsBlockedBecause
-    ? accountsBlockedBecause
-    : !dateFormat
-      ? "Choose how the file writes its dates."
-      : !decimalSeparator
-        ? "Choose how the file writes its amounts."
-        : appExport || statement
-          ? undefined
-          : !mapping.date
-            ? "Map the date column."
-            : !mapping.payee
-              ? "Map the payee column."
-              : !hasAmounts
-                ? "Map a signed amount column or one or both debit/credit columns."
+  const columnsBlockedBecause =
+    readsItself || statement ? undefined : columnsWaitFor(settledMapping, layout);
+  // A file that names its own fields has one way to write them and lists none.
+  const unsettled = (field: "dateFormats" | "decimalSeparators", way: string) =>
+    !readsItself && (questions?.[field].length ?? 0) > 1 && !way;
+  const stageBlockedBecause = previewMutation.isPending
+    ? "The file is still being read."
+    : named.error && preview
+      ? unreadBecause
+      : accountsBlockedBecause
+        ? accountsBlockedBecause
+        : named.isFetching && preview
+          ? "The file is still being read."
+          : columnsBlockedBecause
+            ? columnsBlockedBecause
+            : unsettled("dateFormats", dateFormat)
+              ? "Choose how the file writes its dates."
+              : unsettled("decimalSeparators", decimalSeparator)
+                ? "Choose how the file writes its amounts."
                 : undefined;
   // One per distinct name, so a large statement's payees run to four digits
   // and group like every other count on the page (`common.md` §Prose).
@@ -539,6 +622,27 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     return created?.resolvedName ?? "Uncategorized";
   };
 
+  /** Read the file as one was before, or as it is guessed with nothing to go by. */
+  const readAs = (before: CsvRememberedLayout | undefined) => {
+    setMapping(before?.mapping ?? preview!.suggestedMapping ?? {});
+    setChosenWays(before ?? { dateFormat: "", decimalSeparator: "" });
+    setColumnsFrom(before ? "remembered" : "guess");
+  };
+  // Each account's own columns, or the guess where it has none: another
+  // account's may write its signs the other way round.
+  const readFor = (column: string | null, accountId: string) => {
+    if (!preview || !saysLayout || !["guess", "remembered"].includes(columnsFrom)) return;
+    readAs(layoutFor(preview, column, accountId));
+  };
+  const chooseAccount = (accountId: string) => {
+    setDefaultAccountId(accountId);
+    readFor(accountColumn, accountId);
+  };
+  const lastUsedFor =
+    accountColumn === null
+      ? writableAccounts.find((account) => account.id === defaultAccountId)?.name
+      : undefined;
+
   // The one account for every row, or for the rows a named column leaves blank,
   // which may also wait in the queue for theirs.
   const accountForAll =
@@ -553,7 +657,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
         <Select
           required={!namesAccounts}
           value={defaultAccountId}
-          onChange={(event) => setDefaultAccountId(event.target.value)}
+          onChange={(event) => chooseAccount(event.target.value)}
         >
           {namesAccounts ? (
             <option value="">{DECIDE_IN_STAGED}</option>
@@ -690,8 +794,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
               {previewMutation.error ? <Alert>{previewMutation.error.message}</Alert> : null}
               {preview?.errors.length ? (
                 <Alert kind="info">
-                  The parser could not read some rows cleanly. Only the first rows of the file are
-                  read for this preview, so there may be more.
+                  The parser could not read some rows cleanly. These are the first of them.
                   <ul>
                     {preview.errors.slice(0, 5).map((message, index) => (
                       // Keyed on the index as well as the message: an undetectable
@@ -719,56 +822,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                   <div className="form-grid">
                     {accountForAll ? <div className="two-columns">{accountForAll}</div> : null}
                     {accountsInFile}
-                    {statement.dateFormats.length > 1 || statement.decimalSeparators.length > 1 ? (
-                      <div className="two-columns">
-                        {statement.dateFormats.length > 1 ? (
-                          <Field
-                            label="Date format"
-                            hint={`"${statement.dateExample}" can be read more than one way, and the file does not say which.`}
-                          >
-                            <Select
-                              required
-                              value={dateFormat}
-                              onChange={(event) =>
-                                setDateFormat(event.target.value as CsvDateFormat)
-                              }
-                            >
-                              <option value="" disabled>
-                                Choose a format
-                              </option>
-                              {statement.dateFormats.map((format) => (
-                                <option key={format} value={format}>
-                                  {dateFormatLabels[format]}
-                                </option>
-                              ))}
-                            </Select>
-                          </Field>
-                        ) : null}
-                        {statement.decimalSeparators.length > 1 ? (
-                          <Field
-                            label="Decimal separator"
-                            hint={`"${statement.amountExample}" can be read more than one way, and the file does not say which.`}
-                          >
-                            <Select
-                              required
-                              value={decimalSeparator}
-                              onChange={(event) =>
-                                setDecimalSeparator(event.target.value as CsvDecimalSeparator)
-                              }
-                            >
-                              <option value="" disabled>
-                                Choose a separator
-                              </option>
-                              {statement.decimalSeparators.map((separator) => (
-                                <option key={separator} value={separator}>
-                                  {separatorLabels[separator]}
-                                </option>
-                              ))}
-                            </Select>
-                          </Field>
-                        ) : null}
-                      </div>
-                    ) : null}
+                    <FileWayFields questions={statement} ways={ways} onChange={setChosenWays} />
                   </div>
                 </>
               ) : null}
@@ -778,7 +832,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     <span>2</span>
                     <div>
                       <h3>
-                        {!appExport
+                        {!readsItself
                           ? "Map the columns"
                           : accountColumn === null
                             ? "Choose the account"
@@ -802,145 +856,99 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                         : "Each row goes to the account it names, and a transfer to both of its accounts. A transfer another file already brought is left out."}
                     </Alert>
                   ) : null}
-                  <div className="form-grid">
-                    <div className={appExport ? undefined : "two-columns"}>
-                      {accountHeadings.length ? (
-                        <MappingField
-                          label="Account column"
-                          headers={accountHeadings}
-                          value={accountColumn ?? ""}
-                          onChange={(column) => setAccountColumn(column || null)}
-                        />
-                      ) : (
-                        accountForAll
-                      )}
-                      {appExport ? null : (
-                        <Field label="Date format">
-                          <Select
-                            value={dateFormat}
-                            onChange={(event) =>
-                              setDateFormat(event.target.value as typeof dateFormat)
-                            }
-                          >
-                            {csvDateFormats.map((format) => (
-                              <option key={format} value={format}>
-                                {dateFormatLabels[format]}
-                              </option>
-                            ))}
-                          </Select>
-                        </Field>
-                      )}
+                  {/* Said before the columns rather than after them: what a
+                      program does not export is a reason to go back and export
+                      something else. */}
+                  {preview.program ? (
+                    <Alert kind="info">
+                      {preview.readsItself
+                        ? `This is an export from ${preview.program.name}, so there is nothing to map. Each entry goes to the account of yours it names, and a transfer to both.`
+                        : `This looks like an export from ${preview.program.name}.`}{" "}
+                      {preview.program.leavesOut}
+                    </Alert>
+                  ) : null}
+                  <LinesAbove lines={preview.linesAbove ?? []} />
+                  {columnsFrom === "remembered" ? (
+                    <div className="layout-remembered">
+                      <Note>
+                        These are the columns you used for the last
+                        {lastUsedFor ? ` ${lastUsedFor}` : ""} file with these headings.
+                      </Note>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                          readAs(undefined);
+                          setColumnsFrom("again");
+                        }}
+                      >
+                        Guess them again
+                      </Button>
                     </div>
+                  ) : null}
+                  {/* The button that asked for this has gone (`web.md` 13.3). */}
+                  {columnsFrom === "again" ? (
+                    <Alert kind="info" takeFocus>
+                      The columns are guessed from the headings again.
+                    </Alert>
+                  ) : null}
+                  <div className="form-grid">
+                    {preview.readsItself ? null : (
+                      <div className="two-columns">
+                        {accountHeadings.length ? (
+                          <MappingField
+                            label="Account column"
+                            headers={accountHeadings}
+                            value={accountColumn ?? ""}
+                            onChange={(column) => {
+                              setAccountColumn(column || null);
+                              readFor(column || null, defaultAccountId);
+                            }}
+                          />
+                        ) : (
+                          accountForAll
+                        )}
+                      </div>
+                    )}
                     {accountHeadings.length && accountForAll ? (
                       <div className="two-columns">{accountForAll}</div>
                     ) : null}
-                    {named.error ? <Alert>{named.error.message}</Alert> : null}
-                    {accountColumn !== null && named.isPending ? (
+                    {named.error ? (
+                      <Alert>
+                        {named.error.message}{" "}
+                        {columnRefused ? null : (
+                          <button
+                            type="button"
+                            className="link-button"
+                            onClick={() => void named.refetch()}
+                          >
+                            Try again
+                          </button>
+                        )}
+                      </Alert>
+                    ) : null}
+                    {accountColumn !== null && !named.data && named.isPending ? (
                       <Skeleton height={64} label="Reading the accounts in the file…" />
                     ) : null}
                     {accountsInFile}
-                    {appExport ? null : (
-                      <>
-                        <div className="two-columns">
-                          <MappingField
-                            label="Date"
-                            required
-                            headers={preview.headers}
-                            value={mapping.date}
-                            onChange={(date) => setMapping((value) => ({ ...value, date }))}
-                          />
-                          <MappingField
-                            label="Payee"
-                            required
-                            headers={preview.headers}
-                            value={mapping.payee}
-                            onChange={(payee) => setMapping((value) => ({ ...value, payee }))}
-                          />
-                        </div>
-                        <div className="three-columns">
-                          <MappingField
-                            label="Signed amount"
-                            headers={preview.headers}
-                            value={mapping.amount}
-                            onChange={(amount) => setMapping((value) => ({ ...value, amount }))}
-                          />
-                          <MappingField
-                            label="Debit"
-                            headers={preview.headers}
-                            value={mapping.debit}
-                            onChange={(debit) => setMapping((value) => ({ ...value, debit }))}
-                          />
-                          <MappingField
-                            label="Credit"
-                            headers={preview.headers}
-                            value={mapping.credit}
-                            onChange={(credit) => setMapping((value) => ({ ...value, credit }))}
-                          />
-                        </div>
-                        <div className="two-columns">
-                          <MappingField
-                            label="Category"
-                            headers={preview.headers}
-                            value={mapping.category}
-                            onChange={(category) => setMapping((value) => ({ ...value, category }))}
-                          />
-                          <MappingField
-                            label="Description"
-                            headers={preview.headers}
-                            value={mapping.description}
-                            onChange={(description) =>
-                              setMapping((value) => ({ ...value, description }))
-                            }
-                          />
-                        </div>
-                        <div className="two-columns">
-                          <MappingField
-                            label="Notes"
-                            headers={preview.headers}
-                            value={mapping.notes}
-                            onChange={(notes) => setMapping((value) => ({ ...value, notes }))}
-                          />
-                          <Field label="Decimal separator">
-                            <Select
-                              value={decimalSeparator}
-                              onChange={(event) =>
-                                setDecimalSeparator(event.target.value as CsvDecimalSeparator)
-                              }
-                            >
-                              {csvDecimalSeparators.map((separator) => (
-                                <option key={separator} value={separator}>
-                                  {separatorLabels[separator]}
-                                </option>
-                              ))}
-                            </Select>
-                          </Field>
-                        </div>
-                        {/* Guessed from four headings and sent, and until 0.2.1 never
-                          shown: a reference column under any other heading could
-                          not be chosen, and a wrong guess could not be undone,
-                          which an agent's mapping could do both of. */}
-                        <div className="two-columns">
-                          <MappingField
-                            label="Bank reference"
-                            hint="The column your bank identifies each transaction by, which stops the same statement being imported twice. Leave it Not mapped if that column repeats from row to row."
-                            headers={preview.headers}
-                            value={mapping.externalId}
-                            onChange={(externalId) =>
-                              setMapping((value) => ({ ...value, externalId }))
-                            }
-                          />
-                        </div>
-                        {/* An instruction, not an error: nothing has been submitted,
-                          so it is a note beside the mapping rather than a red
-                          `alert` that interrupted a screen reader the moment a
-                          file was chosen (`web.md` 8.2, 12.4). The buttons that
-                          cannot run yet already carry it as their reason. */}
-                        {!hasAmounts ? (
-                          <Note>
-                            Map a signed amount column or one or both debit/credit columns.
-                          </Note>
-                        ) : null}
-                      </>
+                    {readsItself ? null : (
+                      <CsvColumns
+                        key={fileKey}
+                        headers={preview.headers}
+                        layout={layout}
+                        questions={questions!}
+                        mapping={settledMapping}
+                        onChange={(next) => {
+                          setMapping(next);
+                          setColumnsFrom("hand");
+                        }}
+                        ways={ways}
+                        onWays={(next) => {
+                          setChosenWays(next);
+                          setColumnsFrom("hand");
+                        }}
+                        categories={categories.data ?? []}
+                      />
                     )}
                   </div>
                 </>
@@ -1018,6 +1026,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                         {result.skippedCount
                           ? ` ${statement ? countOf(result.skippedCount, "row", "rows") : countOf(result.skippedCount, "transfer", "transfers")} left out, because another file already brought ${result.skippedCount === 1 ? "it" : "them"}.`
                           : null}
+                        {csvLeftOutSentences(result.leftOut).map((sentence) => ` ${sentence}`)}
                         {!result.importBatchId ? (
                           " Nothing was changed during this dry run."
                         ) : result.rowCount ? (

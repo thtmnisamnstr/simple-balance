@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Decimal } from "decimal.js";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -20,9 +21,11 @@ import {
   APP_CSV_LEGS_COLUMN,
   csvCell,
   csvFileLine,
+  csvMappingSchema,
   csvPreviewInputSchema,
   csvRowDate,
   csvStageInputSchema,
+  describeCsv,
   importBatchListQuerySchema,
   isAppExportCsv,
   normalizeCsvRows,
@@ -34,7 +37,11 @@ import {
   type CsvAccountDecision,
   type CsvAccountsPreview,
   type CsvFileAccount,
+  type CsvLayoutPreview,
+  type CsvLeftOut,
+  type CsvMapping,
   type CsvPreview,
+  type CsvRememberedLayout,
   type CsvRowAccount,
   type CsvSampleRow,
   type CategoryResolution,
@@ -47,7 +54,27 @@ import {
   configuredCsvMaxRows,
   CSV_EXPORT_MAX_ROWS,
 } from "../config-limits.js";
+import {
+  FIREFLY_ACCOUNT_COLUMN,
+  fireflyAccountsNamed,
+  fireflyCandidate,
+  fireflyDate,
+  fireflyOpenings,
+} from "../csv-firefly.js";
+import {
+  assertStatusColumn,
+  csvEntries,
+  csvProgramOf,
+  csvStatusValues,
+  feeIsNegative,
+  outIsUnsigned,
+  readCsvLayout,
+  rowsThatMoved,
+  suggestCsvLayout,
+  type CsvOpening,
+} from "../csv-layout.js";
 import { parseCsvFile, previewCsvFile } from "../csv-parse.js";
+import { draftOrPartial } from "../import-draft.js";
 import { AppError, validationError } from "./errors.js";
 import {
   accountsForCsv,
@@ -77,6 +104,7 @@ import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getPreferences } from "./preferences.js";
 import type { ProgressEvent } from "../../shared/progress.js";
+import { addDecimalText } from "../../shared/ledger-file-import.js";
 import { payeeSummaries, preferredPayee, seedCanonicalPayeeCache } from "./payees.js";
 import { chunksOf, inBatches, rehearse } from "./batches.js";
 import { kindOfMost, preferredCategory } from "./categories.js";
@@ -107,32 +135,153 @@ export function assertCsvWithinSizeLimit(csv: string) {
   }
 }
 
+/** Every heading a request already calls the file's columns by. */
+const headingsIn = (mapping: Partial<CsvMapping> | undefined, accountColumn?: string | null) => {
+  if (!mapping) return accountColumn ? [accountColumn] : [];
+  const { positiveAmount: _, statusMoved: __, feeCategory: ___, ...columns } = mapping;
+  return [accountColumn, ...Object.values(columns)].filter((heading) => heading != null);
+};
+
+/** How many imports back a layout is looked for. */
+const REMEMBERED_LAYOUTS = 50;
+
+type CsvRow = Record<string, string>;
+
+type StoredLayout = {
+  layout: Pick<CsvRememberedLayout, "accountId" | "dateFormat" | "decimalSeparator"> & {
+    headings: string;
+    /** The statuses that were left out, so that one never seen is not taken for one of them. */
+    statusLeftOut: string[];
+  };
+  account?: string;
+};
+
+const headingsKey = (headers: readonly string[]) =>
+  createHash("sha256").update(JSON.stringify(headers)).digest("hex");
+
 /**
- * The preview with every account the file names and what each would land in.
+ * The last way each account's file with these headings was read, newest first,
+ * and what that comes to for the rows of this one.
+ */
+async function rememberedLayouts(
+  tx: DbTransaction,
+  actor: Actor,
+  headers: readonly string[],
+  rows: readonly CsvRow[],
+  { status, statusMoved }: Partial<CsvMapping>,
+): Promise<CsvRememberedLayout[]> {
+  const batches = await tx
+    .select({ mapping: importBatches.mapping, usedAt: importBatches.createdAt })
+    .from(importBatches)
+    .where(
+      and(
+        eq(importBatches.userId, actor.userId),
+        eq(importBatches.kind, "csv"),
+        sql`${importBatches.mapping} -> 'layout' ->> 'headings' = ${headingsKey(headers)}`,
+      ),
+    )
+    .orderBy(desc(importBatches.createdAt), desc(importBatches.id))
+    .limit(REMEMBERED_LAYOUTS);
+  const found = new Map<string | null, CsvRememberedLayout>();
+  for (const { mapping, usedAt } of batches) {
+    const { layout, account } = mapping as StoredLayout;
+    // Read back through the schema that took it, which drops what is not a
+    // column and passes over one a later release no longer reads.
+    const columns = csvMappingSchema.safeParse(mapping);
+    if (!columns.success || found.has(layout.accountId)) continue;
+    const { data } = columns;
+    found.set(layout.accountId, {
+      accountId: layout.accountId,
+      accountColumn: account ?? null,
+      mapping: {
+        ...data,
+        // What leaving it out meant, said, so that a month with no spending in
+        // it is not asked about when the month before settled it.
+        ...(data.amount && !data.direction ? { positiveAmount: data.positiveAmount ?? "in" } : {}),
+        ...(data.status
+          ? {
+              statusMoved: csvStatusValues(
+                rows,
+                data.status,
+                data.statusMoved,
+                layout.statusLeftOut,
+              ).flatMap(({ value, moved }) => (moved ? [value] : [])),
+            }
+          : // A file with nothing pending in it maps no status, and the next one
+            // with the same headings may hold plenty.
+            { status, statusMoved }),
+      },
+      dateFormat: layout.dateFormat,
+      decimalSeparator: layout.decimalSeparator,
+      usedAt: usedAt.toISOString(),
+    });
+  }
+  return [...found.values()];
+}
+
+/** The most errors of a file's own the preview lists. */
+const PREVIEW_ERRORS = 25;
+
+/**
+ * The preview: the first rows, how the whole file is laid out, and every
+ * account it names with what each would land in.
  *
- * The rest reads the first twenty-five rows; this reads the whole file, because
- * a name first met on row four thousand is a question for the person like any
- * other. A file over the row cap lists none: the stage refuses it whatever is
+ * Read whole rather than from its first rows, because a name first met on row
+ * four thousand is a question for the person like any other, and so is a date
+ * that settles which way round the rest are. A file over the row cap is judged
+ * on its first rows and lists no accounts: the stage refuses it whatever is
  * decided.
  */
 export async function previewCsvAccounts(
   actor: Actor,
   input: unknown,
-): Promise<CsvPreview & CsvAccountsPreview> {
-  const { csv, accountColumn: asked } = csvPreviewInputSchema.parse(input);
+): Promise<CsvPreview & CsvAccountsPreview & CsvLayoutPreview> {
+  const { csv, accountColumn: asked, mapping: askedMapping } = csvPreviewInputSchema.parse(input);
   assertCsvWithinSizeLimit(csv);
-  const preview = await previewCsvFile(csv);
-  const { headers, simpleBalanceExport: appExport } = preview;
-  const column = asked === undefined ? suggestCsvAccountColumn(headers) : asked;
+  const maxRows = configuredCsvMaxRows();
+  const file = await parseCsvFile(csv, maxRows, headingsIn(askedMapping, asked));
+  const { headers, linesAbove } = file;
+  const sample = file.rowCount > maxRows ? (await previewCsvFile(csv)).rows : file.rows;
+  const described = describeCsv({
+    ...file,
+    rows: sample.slice(0, 25),
+    errors: file.errors.slice(0, PREVIEW_ERRORS),
+    linesAbove: linesAbove.length,
+  });
+  const appExport = described.simpleBalanceExport;
+  const { program, mapping: suggested, feeColumn } = suggestCsvLayout(headers, sample);
+  const readsItself = program?.id === "firefly";
+  const mapping = askedMapping ?? suggested;
+  if (!appExport && mapping.status) assertStatusColumn(sample, mapping.status);
+  const { here, remembered } = await withTransaction(undefined, async (tx) => ({
+    here: await accountsForCsv(tx, actor),
+    remembered:
+      appExport || readsItself
+        ? []
+        : await rememberedLayouts(tx, actor, headers, sample, suggested),
+  }));
+  const preview = {
+    ...described,
+    suggestedMapping: appExport ? {} : suggested,
+    linesAbove,
+    program: program && { id: program.id, name: program.name, leavesOut: program.leavesOut },
+    readsItself,
+    ...readCsvLayout(sample, appExport ? {} : readsItself ? { date: "date" } : mapping),
+    feeColumn: appExport || readsItself ? null : feeColumn,
+    remembered,
+  };
+  const guessed = readsItself ? FIREFLY_ACCOUNT_COLUMN : suggestCsvAccountColumn(headers);
+  const column = asked === undefined ? guessed : asked;
   const none = { ...preview, accountColumn: null, accounts: [], rowsWithoutAccount: 0 };
   if (column === null) return none;
   assertAccountColumn(column, headers, appExport);
-  const { rows } = await parseCsvFile(csv, configuredCsvMaxRows());
-  const here = await withTransaction(undefined, (tx) => accountsForCsv(tx, actor));
-  const plan = planCsvAccounts(
-    rows.map((row) => accountsNamedIn(row, column, appExport)),
-    here,
-  );
+  const named =
+    readsItself && column === FIREFLY_ACCOUNT_COLUMN
+      ? file.rows.map(fireflyAccountsNamed)
+      : (appExport ? file.rows : rowsThatMoved(file.rows, mapping).about).map((row) =>
+          accountsNamedIn(row, column, appExport, mapping),
+        );
+  const plan = planCsvAccounts(named, here);
   // A guess that lands on some other kind of column is no answer at all. A
   // column somebody chose is refused, so they know to choose another.
   if (asked === undefined && plan.accounts.length > MAX_CSV_ACCOUNT_NAMES) return none;
@@ -900,6 +1049,140 @@ function namingOpened(row: CsvStageRow, opened: ReadonlyMap<string, string>): Cs
   };
 }
 
+/** What a file's rows come to, whichever way they are read. */
+type CsvReading = Pick<
+  ImportSource<CsvRow>,
+  "rows" | "about" | "namedIn" | "dateOf" | "drafts" | "categoryColumn"
+> & {
+  openings: CsvOpening[];
+  leftOut: Omit<CsvLeftOut, "openingBalances">;
+};
+
+const nothingLeftOut = { notMoved: 0, notEntries: 0 };
+
+const appExportReading = (rows: CsvRow[], accountColumn: string | undefined): CsvReading => ({
+  rows,
+  openings: [],
+  leftOut: nothingLeftOut,
+  namedIn: accountColumn ? (row) => accountsNamedIn(row, accountColumn, true) : null,
+  dateOf: (row) => row.date ?? null,
+  drafts: (kept, accountsOf) =>
+    kept.map((row) => appExportDraft(row, accountsOf(row), Boolean(accountColumn))),
+  categoryColumn: "category_name",
+});
+
+function fireflyReading(rows: CsvRow[]): CsvReading {
+  return {
+    rows,
+    openings: fireflyOpenings(rows),
+    leftOut: nothingLeftOut,
+    namedIn: fireflyAccountsNamed,
+    dateOf: fireflyDate,
+    drafts: (kept, accountsOf) =>
+      kept.map((row) => {
+        const { candidate, issues } = fireflyCandidate(row, accountsOf(row));
+        return draftOrPartial(candidate, issues);
+      }),
+    categoryColumn: "category",
+  };
+}
+
+type CsvLayout = Parameters<typeof csvEntries>[2];
+
+function mappedReading(
+  fileRows: CsvRow[],
+  headers: readonly string[],
+  layout: CsvLayout,
+  accountColumn: string | undefined,
+): CsvReading {
+  const { mapping, decimalSeparator } = layout;
+  const { rows, fees, openings, about, ...leftOut } = csvEntries(fileRows, headers, layout);
+  const outUnsigned = outIsUnsigned(rows, layout);
+  const { fee, feeCategory } = mapping;
+  const feeMapping: CsvMapping | null = fee
+    ? {
+        date: mapping.date,
+        payee: mapping.payee,
+        currency: mapping.currency,
+        amount: fee,
+        positiveAmount: feeIsNegative(fileRows, fee, decimalSeparator) ? "in" : "out",
+      }
+    : null;
+  const feeDraft = (row: CsvRow, accountOf: (row: CsvRow) => CsvRowAccount): CsvStageRow => {
+    const [read] = normalizeCsvRows([row], { ...layout, mapping: feeMapping!, accountOf });
+    const reference = csvCell(row, mapping.externalId).trim();
+    const said = {
+      description: "Fee",
+      categoryName: feeCategory,
+      // The row it was charged on has the reference itself, and two entries
+      // with one between them are one entry seen twice.
+      ...(reference ? { externalId: `${reference.slice(0, 196)} fee` } : {}),
+    };
+    return read!.draft
+      ? { ...read!, draft: { ...read!.draft, ...said } }
+      : { ...read!, partial: { ...read!.partial, ...said } };
+  };
+  return {
+    rows,
+    about,
+    openings,
+    leftOut,
+    namedIn: accountColumn ? (row) => accountsNamedIn(row, accountColumn, false, mapping) : null,
+    dateOf: (row) => csvRowDate(row, layout),
+    drafts: (kept, accountsOf) => {
+      const accountOf = (row: CsvRow) => accountsOf(row)[0]!;
+      return kept.flatMap((row) =>
+        fees.has(row)
+          ? [feeDraft(row, accountOf)]
+          : normalizeCsvRows([row], { ...layout, outUnsigned, accountOf }),
+      );
+    },
+    categoryColumn: mapping.category,
+  };
+}
+
+/**
+ * How the file's dates and amounts are to be read: as asked, or as the whole of
+ * their columns settles it.
+ *
+ * A date either order reads is refused rather than guessed, because it lands on
+ * the wrong day and looks right. An amount goes on being read with a point, as
+ * it was before anybody could leave this out.
+ */
+function settledLayout(
+  rows: readonly CsvRow[],
+  mapping: CsvMapping,
+  asked: Partial<Pick<CsvLayout, "dateFormat" | "decimalSeparator">>,
+): CsvLayout {
+  const { dateFormats, decimalSeparators, dateExample } = readCsvLayout(rows, mapping);
+  if (!asked.dateFormat && dateFormats.length > 1) {
+    throw validationError(
+      dateExample === null
+        ? "The dates in this file are not all written in one order. Say which with dateFormat."
+        : `The dates in this file can be read more than one way, such as "${dateExample}". Say which with dateFormat.`,
+      { field: "dateFormat", dateFormats, ...(dateExample === null ? {} : { dateExample }) },
+    );
+  }
+  return {
+    mapping,
+    dateFormat: asked.dateFormat ?? dateFormats[0]!,
+    decimalSeparator:
+      asked.decimalSeparator ?? (decimalSeparators.length > 1 ? "." : decimalSeparators[0]!),
+  };
+}
+
+/** What each account held before the file starts, and the rows that said so. */
+function openingsByAccount(openings: readonly CsvOpening[], namedIn: CsvReading["namedIn"]) {
+  const held = new Map<string, { date: string | null; amount: string }>();
+  for (const { row, date, amount } of namedIn ? openings : []) {
+    const key = normalizeHumanName(namedIn!(row)[0]!.name);
+    const before = held.get(key);
+    const [first = null] = [before?.date, date].filter((day) => day != null).sort();
+    held.set(key, { date: first, amount: before ? addDecimalText(before.amount, amount) : amount });
+  }
+  return held;
+}
+
 export async function stageCsv(
   actor: Actor,
   input: unknown,
@@ -913,7 +1196,11 @@ export async function stageCsv(
   const parsed = csvStageInputSchema.parse(input);
   const maxRows = configuredCsvMaxRows();
   assertCsvWithinSizeLimit(parsed.csv);
-  const parsedCsv = await parseCsvFile(parsed.csv, maxRows);
+  const parsedCsv = await parseCsvFile(
+    parsed.csv,
+    maxRows,
+    headingsIn(parsed.mapping, parsed.accountColumn),
+  );
   if (parsedCsv.rowCount > maxRows) {
     throw validationError(
       `CSV exceeds the ${maxRows}-row limit. A larger export can be filtered by date and imported one range at a time.`,
@@ -930,12 +1217,23 @@ export async function stageCsv(
       // Through the same helper the preview uses, so an API caller and a person
       // looking at the preview are given the same line number for the same
       // fault rather than Papa Parse's two different bases.
-      parsedCsv.errors.map((error) => ({ ...error, row: csvFileLine(error) })),
+      parsedCsv.errors.map((error) => ({
+        ...error,
+        row: csvFileLine(error, parsedCsv.linesAbove.length),
+      })),
     );
   }
-  const { accountColumn, accountDecisions = [], mapping } = parsed;
-  const appExport = isAppExportCsv(parsedCsv.headers);
-  if (accountColumn) assertAccountColumn(accountColumn, parsedCsv.headers, appExport);
+  const { headers, rows: fileRows } = parsedCsv;
+  const { accountDecisions = [], mapping } = parsed;
+  const appExport = isAppExportCsv(headers);
+  // Read by its own reader unless somebody has mapped it by hand, and then too
+  // where they name the column that stands for both of its accounts: a page
+  // open since before this was read that way sends both.
+  const firefly =
+    csvProgramOf(headers)?.id === "firefly" &&
+    (!mapping || parsed.accountColumn === FIREFLY_ACCOUNT_COLUMN);
+  const accountColumn = parsed.accountColumn ?? (firefly ? FIREFLY_ACCOUNT_COLUMN : undefined);
+  if (accountColumn) assertAccountColumn(accountColumn, headers, appExport);
   if (
     options.mayCreateAccounts === false &&
     accountDecisions.some((decision) => decision.action === "create")
@@ -945,56 +1243,81 @@ export async function stageCsv(
       { field: "accountDecisions" },
     );
   }
-  if (!appExport && !mapping) throw validationError("Map the columns this file uses");
+  if (!appExport && !firefly && !mapping) {
+    throw validationError("Map the columns this file uses");
+  }
+  const layout = appExport || firefly ? null : settledLayout(fileRows, mapping!, parsed);
+  const reading = appExport
+    ? appExportReading(fileRows, accountColumn)
+    : firefly
+      ? fireflyReading(fileRows)
+      : mappedReading(fileRows, headers, layout!, accountColumn);
+  const { openings, leftOut, ...rest } = reading;
+  if (reading.rows.length > maxRows) {
+    throw validationError(
+      `With an entry for each fee, this file comes to ${reading.rows.length.toLocaleString("en-US")} rows, over the ${maxRows.toLocaleString("en-US")}-row limit. Import one range of dates at a time.`,
+      { field: "csv", limit: maxRows, rowCount: reading.rows.length },
+    );
+  }
   const fileHash = createHash("sha256").update(parsed.csv).digest("hex");
   const idempotencyPayload = {
     fileHash,
     fileName: parsed.fileName,
     defaultAccountId: parsed.defaultAccountId,
     mapping: parsed.mapping,
-    dateFormat: parsed.dateFormat,
-    decimalSeparator: parsed.decimalSeparator,
-    // Only when sent, so a retry of a request made before these existed still
-    // hashes to the record it left.
-    ...(accountColumn ? { accountColumn, accountDecisions } : {}),
+    // What leaving either out meant before it was worked out, so a retry of a
+    // request made then still hashes to the record it left.
+    dateFormat: parsed.dateFormat ?? "YMD",
+    decimalSeparator: parsed.decimalSeparator ?? ".",
+    // Only when sent, for the same reason.
+    ...(parsed.accountColumn ? { accountColumn, accountDecisions } : {}),
   };
 
-  const { rows } = parsedCsv;
-  const namedIn = accountColumn
-    ? (row: Record<string, string>) => accountsNamedIn(row, accountColumn, appExport)
-    : null;
-  return stageImport(
+  const staged = await stageImport<CsvRow>(
     actor,
     {
       ...parsed,
+      ...rest,
       kind: "csv",
       claims: "csv.stage",
       fileHash,
       idempotencyPayload,
-      rows,
-      namedIn,
-      dateOf: (row) =>
-        appExport ? row.date : mapping ? csvRowDate(row, { ...parsed, mapping }) : null,
+      openings: openingsByAccount(openings, reading.namedIn),
+      openingRows: openings,
       alreadyHere: async (tx) => {
-        const repeated = accountColumn ? await repeatedTransfers(tx, actor, rows) : [];
+        const repeated =
+          appExport && accountColumn ? await repeatedTransfers(tx, actor, fileRows) : [];
         return new Map([...repeated].map((index) => [index, null]));
       },
       checkAccounts: (plan) => assertCsvAccountCount(plan, accountColumn!),
-      drafts: (kept, accountsOf) =>
-        appExport
-          ? kept.map((row) => appExportDraft(row, accountsOf(row), Boolean(accountColumn)))
-          : normalizeCsvRows(kept, {
-              ...parsed,
-              mapping: mapping!,
-              accountOf: (row) => accountsOf(row)[0]!,
-            }),
-      categoryColumn: appExport ? "category_name" : mapping?.category,
       foreignCategoryIds: appExport,
       delimiter: parsedCsv.delimiter,
-      mapping: () => ({ ...mapping, ...(accountColumn ? { account: accountColumn } : {}) }),
+      mapping: () => ({
+        ...mapping,
+        ...(accountColumn ? { account: accountColumn } : {}),
+        ...(layout
+          ? {
+              layout: {
+                headings: headingsKey(headers),
+                accountId: accountColumn ? null : (parsed.defaultAccountId ?? null),
+                dateFormat: layout.dateFormat,
+                decimalSeparator: layout.decimalSeparator,
+                statusLeftOut: layout.mapping.status
+                  ? csvStatusValues(
+                      fileRows,
+                      layout.mapping.status,
+                      layout.mapping.statusMoved,
+                    ).flatMap(({ value, moved }) => (moved ? [] : [value]))
+                  : [],
+              } satisfies StoredLayout["layout"],
+            }
+          : {}),
+      }),
     },
     { mayMutateCategories, onProgress: options.onProgress },
   );
+  const { openingBalances = 0, ...report } = staged;
+  return { ...report, leftOut: { ...leftOut, openingBalances } satisfies CsvLeftOut };
 }
 
 /** What an import has read from its file, for `stageImport` to put in the queue. */
@@ -1009,6 +1332,8 @@ export type ImportSource<Row extends object> = {
   dryRun: boolean;
   /** Every row of the file, each kept on the staged row it becomes. */
   rows: Row[];
+  /** The rows to list the accounts of, where that is more than the ones above. */
+  about?: Row[];
   /** The accounts a row names, or null where every row goes to one account. */
   namedIn: ((row: Row) => NamedCsvAccount[]) | null;
   /** Whether a transfer's side the file leaves unnamed is the account chosen for it. */
@@ -1022,6 +1347,8 @@ export type ImportSource<Row extends object> = {
   known?: (tx: DbTransaction) => Promise<ReadonlyMap<string, string>>;
   /** What the file says each account held before its rows, by normalized name. */
   openings?: ReadonlyMap<string, { date: string | null; amount: string }>;
+  /** The rows that say so, where it is rows of the file that do. */
+  openingRows?: readonly { row: Row; amount: string }[];
   checkAccounts: (plan: CsvAccountPlan) => void;
   drafts: (rows: Row[], accountsOf: (row: Row) => CsvRowAccount[]) => CsvStageRow[];
   categoryColumn?: string;
@@ -1046,18 +1373,62 @@ type ImportPlan<Row extends object> = {
   creates: [string, PlannedCreate][];
   /** The rows here already, by place, and what is left of each. */
   alreadyHere: [number, Row | null][];
+  /** The opening balances the books have without a row for them, by place. */
+  openingsHeld: { rows: number[]; leftOut: number };
   accountIssue: { field: string; message: string } | null;
   payees: CsvReferenceResolution["payees"];
 };
 
+/**
+ * Which of the file's opening balances need no row of their own.
+ *
+ * An account the import opens starts at what the file says it held, and one
+ * here that starts at the same figure need not be told twice. Anywhere else the
+ * money is nowhere in the books, so the row goes to the queue like any other,
+ * where somebody who has it another way can delete it.
+ */
+function openingsHeld<Row extends object>(
+  { namedIn, defaultAccountId, rows, openingRows = [] }: ImportSource<Row>,
+  { here, accounts, creates }: Pick<ImportPlan<Row>, "here" | "accounts" | "creates">,
+): ImportPlan<Row>["openingsHeld"] {
+  if (!openingRows.length) return { rows: [], leftOut: 0 };
+  const opens = new Set(creates.map(([key]) => key));
+  const goesTo = new Map(accounts.map((file) => [normalizeHumanName(file.inputName), file]));
+  const startsAt = new Map(here.map((account) => [account.id, account.openingBalance]));
+  const said = openingRows.map(({ row, amount }) => ({
+    row,
+    amount,
+    key: normalizeHumanName(namedIn?.(row)[0]?.name ?? ""),
+  }));
+  const totals = new Map<string, string>();
+  for (const { key, amount } of said)
+    totals.set(key, addDecimalText(totals.get(key) ?? "0", amount));
+  const places = new Map(rows.map((row, index) => [row, index]));
+  const held: number[] = [];
+  let leftOut = 0;
+  for (const { row, amount, key } of said) {
+    const accountId = key ? goesTo.get(key)?.accountId : defaultAccountId;
+    const start = accountId ? startsAt.get(accountId) : undefined;
+    const nothingNew =
+      new Decimal(amount).isZero() ||
+      (start !== undefined && new Decimal(start).equals(totals.get(key)!));
+    if (!opens.has(key) && !nothingNew) continue;
+    held.push(places.get(row)!);
+    if (!opens.has(key)) leftOut += 1;
+  }
+  return { rows: held, leftOut };
+}
+
 /** The file's rows as drafts, in the accounts and under the payees settled for them. */
 function draftsOf<Row extends object>(
   source: ImportSource<Row>,
-  plan: Pick<ImportPlan<Row>, "here" | "accounts" | "alreadyHere">,
+  plan: Pick<ImportPlan<Row>, "here" | "accounts" | "alreadyHere" | "openingsHeld">,
   opened: readonly OpenedAccount[],
 ) {
   const alreadyHere = new Map(plan.alreadyHere);
+  const held = new Set(plan.openingsHeld.rows);
   const rawRows = source.rows.flatMap((row, index) => {
+    if (held.has(index)) return [];
     const left = alreadyHere.has(index) ? alreadyHere.get(index) : row;
     return left ? [left] : [];
   });
@@ -1068,7 +1439,7 @@ function draftsOf<Row extends object>(
         const named = namedIn(row);
         return named.map((account) => accountOf(account, named.length > 1 && !source.unnamedSides));
       }
-    : (_row: Row): CsvRowAccount[] => [{ id: defaultAccountId! }];
+    : (): CsvRowAccount[] => [accountOf({ name: "", currency: null }, false)];
   return { rawRows, rows: source.drafts(rawRows, accountsOf) };
 }
 
@@ -1095,7 +1466,7 @@ async function planImport<Row extends object>(
   actor: Actor,
   source: ImportSource<Row>,
 ) {
-  const { rows: fileRows, namedIn, defaultAccountId, accountDecisions, dryRun } = source;
+  const { about = source.rows, namedIn, defaultAccountId, accountDecisions, dryRun } = source;
   const here = await accountsForCsv(tx, actor);
   if (defaultAccountId && !here.some((account) => account.id === defaultAccountId)) {
     throw validationError(
@@ -1109,7 +1480,7 @@ async function planImport<Row extends object>(
     // Over the whole file, repeats included, because the preview was: a name
     // only a skipped transfer has was still asked about, and answered.
     const plan = planCsvAccounts(
-      fileRows.map(namedIn),
+      about.map(namedIn),
       here,
       accountDecisions,
       await source.known?.(tx),
@@ -1125,7 +1496,13 @@ async function planImport<Row extends object>(
       );
     }
   }
-  const settled = { here, accounts, creates, alreadyHere };
+  const settled = {
+    here,
+    accounts,
+    creates,
+    alreadyHere,
+    openingsHeld: openingsHeld(source, { here, accounts, creates }),
+  };
   const opened = await openCsvAccounts(tx, actor, {
     ...openingsFor(source, settled),
     rehearsal: true,
@@ -1196,6 +1573,7 @@ function importReport<Row extends object>(
     validCount,
     invalidCount: rows.length - validCount,
     skippedCount: plan.alreadyHere.length,
+    ...(source.openingRows ? { openingBalances: plan.openingsHeld.leftOut } : {}),
     // The stored rows are written from `rows`, not from this, and the insert
     // adds the account's issue itself; adding it there too would store it twice.
     sample: rows.slice(0, 25).map((row) => ({ ...shown(row), issues: issuesOf(row) })),

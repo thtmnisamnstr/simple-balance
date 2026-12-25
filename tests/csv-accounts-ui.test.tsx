@@ -105,8 +105,7 @@ async function open(
     </QueryClientProvider>,
   );
   await screen.findByRole("heading", { name: "Choose a file" });
-  const chosen = new File(["x"], "bank.csv", { type: "text/csv" });
-  Object.defineProperty(chosen, "text", { value: async () => "the file" });
+  const chosen = new File(["the file"], "bank.csv", { type: "text/csv" });
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [chosen] } });
   await screen.findByRole("heading", { name: /Map the columns|Check the accounts/ });
   return sent;

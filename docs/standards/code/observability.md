@@ -181,7 +181,7 @@ produce refusals, is where the label itself is checked.
 ### 1.7 Instrument the seam, not the call sites
 
 **House.** Every tool is timed and counted by wrapping `registerTool`
-once (`src/server/mcp.ts:730`), and every HTTP request by one middleware
+once (`src/server/mcp.ts:731`), and every HTTP request by one middleware
 mounted above everything, including the guards (`src/server/api.ts:386`). Both
 are chosen so a tool or a route added tomorrow is instrumented by existing
 rather than by somebody remembering.
@@ -223,7 +223,7 @@ connection, so a full pool read as slow transactions — the opposite diagnosis 
 and the wait is now `db_pool_acquire_duration_seconds` alone.
 
 **The same shape at the other edges.** `mcp_requests_total` is counted where an
-HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:2801`),
+HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:2802`),
 the one place a call the protocol refused and a call a tool answered both pass;
 the tool wrapper sees only the second. A Stripe call is counted, timed and
 classified in `measured` (`src/server/stripe.ts:87`). A failure nobody meant is
@@ -231,7 +231,7 @@ counted at the one place each surface turns it into an `INTERNAL_ERROR`, and
 never for a refusal the caller can act on: `errorEnvelope` for a 500 and for a
 streamed `error` frame, told apart by the surface its caller names
 (`src/server/api.ts:573`, counted at `:628`), `runTool` for a tool
-(`src/server/mcp.ts:347`), and the catch Better Auth's background tasks land in
+(`src/server/mcp.ts:348`), and the catch Better Auth's background tasks land in
 (`src/server/auth.ts:149`). How a stream ended is counted in the stream
 helper's `finally`, before it settles the request timer
 (`src/server/stream.ts:169`).
@@ -400,7 +400,7 @@ list and a copy in each is three lists. The allow-list in §1.2 builds its
 reason from the export, so the reason and the list a caller maps onto cannot
 come apart; the mapping derives its own lookup from it, so a method added to
 the tuple is recognized by existing (`NAMED_RPC_METHODS`,
-`src/server/mcp.ts:2740`); and a test can hold its cases to the whole tuple.
+`src/server/mcp.ts:2741`); and a test can hold its cases to the whole tuple.
 The obvious alternative — copy the caller's value and strip the characters a
 label cannot carry — bounds the characters and not the count, which is the
 property 1.2 is about.
@@ -822,7 +822,7 @@ deliberately leaves out:
   (`src/server/api.ts:432`) and never the query string, because a filter carries
   payees and search terms.
 - **An MCP tool call** logs the tool name and the outcome
-  (`src/server/mcp.ts:756`) and never the arguments, which are somebody's ledger
+  (`src/server/mcp.ts:757`) and never the arguments, which are somebody's ledger
   by definition.
 - **A message** logs `message.about` — "the password reset", "the reminder" —
   and never the recipient or the subject (`src/server/mail.ts:177`, `:182`), and

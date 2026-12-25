@@ -244,7 +244,7 @@ convention expects.
 answer: that the list items stay at the five that earned their shape, and that
 the lines running past 80 columns do not grow past where they already are.
 *Not checked:* that the top heading matches `package.json`. That is a hand step
-in the release recipe at `docs/upgrades.md:2464`, step 4, "Date the
+in the release recipe at `docs/upgrades.md:2474`, step 4, "Date the
 `## Unreleased` heading in `CHANGELOG.md`", and it has already been the subject
 of a commit ("Date 0.1.4 the day it is cut"). Nor is whether an entry describes
 a change somebody would notice, which is the judgement this section is mostly
@@ -382,7 +382,7 @@ publish runs `npm run verify` first, so an unwritten note now stops the release
 rather than reaching an operator mid-upgrade. *Also checked:* the frozen
 migration list, which `tests/migrations.test.ts` holds to what is on disk.
 *Not checked:* the changelog heading, a hand step in the release recipe at
-`docs/upgrades.md:2464`, and which release a migration is attributed to, which
+`docs/upgrades.md:2474`, and which release a migration is attributed to, which
 is prose inside a list a test can only check the membership of.
 
 ## Upgrade notes
@@ -397,7 +397,7 @@ end of the bullet — it grew, and the number did not.
 
 **House, the shape.** A `## Before you upgrade to X.Y.Z` section, and its first
 sentence tells an operator whether they can stop reading. The 0.1.6 note at
-`docs/upgrades.md:2123-2124` is the model: "Nothing refuses to start that 0.1.5
+`docs/upgrades.md:2133-2134` is the model: "Nothing refuses to start that 0.1.5
 accepted, and nothing about an existing configuration has to change. Five
 things are worth knowing." The 0.1.4 section is the other model, because the
 answer there was different: "0.1.4 refuses to start on three configurations
@@ -474,7 +474,7 @@ out.
   mistaken for one waiting on work.
 - **The heading carries the story id and its title, and adds `**done**` once the
   item is built**; the line under it carries the mechanics, including whether it
-  has shipped. `docs/roadmap.md:1797-1799` reads SB-017, "Split transactions",
+  has shipped. `docs/roadmap.md:1798-1800` reads SB-017, "Split transactions",
   **done**, then "Priority 160. Depends on SB-015. Shipped as migration 0005."
   Nine of the thirty-five headings carry the state today: SB-016, SB-017 and
   SB-018, whose lines name the migration or the release that carried them, and
@@ -488,7 +488,7 @@ out.
   unreleased" include items 0.1.6 carried.
 - **Acceptance criteria before it is built, "How it was met" after.** The second
   is where the decision record lives, along with the list introduced at
-  `docs/roadmap.md:1844`: "Two decisions worth writing down rather than leaving
+  `docs/roadmap.md:1845`: "Two decisions worth writing down rather than leaving
   implied". It appears under all nine done items, and the convention held
   only after SB-016 was given one: it had shipped with a paragraph headed
   "Shipped as" sitting above its acceptance criteria, which is a second name for

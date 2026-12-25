@@ -13,7 +13,20 @@ import {
   type EntryType,
   type TransactionDraft,
 } from "./domain.js";
-import { decimalSeparators, parseLocalizedAmount, type DecimalSeparator } from "./amounts.js";
+import { decimalSeparators, type DecimalSeparator } from "./amounts.js";
+import {
+  csvDateFormats,
+  csvWays,
+  markMayBe,
+  readCsvAmount,
+  readCsvDay,
+  readCsvDirection,
+  withoutFormulaGuard,
+  type CsvAmount,
+  type CsvDateFormat,
+} from "./csv-cells.js";
+
+export { csvDateFormats, type CsvDateFormat };
 
 export const APP_CSV_FORMAT = "simple-balance-csv-1";
 
@@ -122,13 +135,10 @@ export function parseExportedLegs(value: string | undefined) {
 }
 
 /**
- * How an ambiguous date in a file is read, and which character a file's
- * amounts use for decimals. One tuple each, so the stage schema, the parser and
- * the import page cannot disagree about the set; each was spelled four or five
- * times before, one of them a literal `z.enum` in a service.
+ * Which character a file's amounts use for decimals. One tuple, as
+ * `csvDateFormats` is, so the stage schema, the parser and the import page
+ * cannot disagree about the set.
  */
-export const csvDateFormats = ["YMD", "MDY", "DMY"] as const;
-export type CsvDateFormat = (typeof csvDateFormats)[number];
 export const csvDecimalSeparators = decimalSeparators;
 export type CsvDecimalSeparator = DecimalSeparator;
 
@@ -142,65 +152,124 @@ export type CategoryResolution = (typeof categoryResolutions)[number];
 export const payeeResolutions = ["existing", "new"] as const;
 export type PayeeResolution = (typeof payeeResolutions)[number];
 
+/** The most values a status column may hold before it is some other column. */
+export const MAX_CSV_STATUS_VALUES = 50;
+
+const csvMappingFields = {
+  date: z
+    .string()
+    .min(1)
+    .describe(
+      "The heading of the column holding each row's date, spelled as the file spells it rather than as this product names the field. A cell dateFormat cannot parse leaves that row in the queue with a date issue, and a heading the file lacks does that to every row: nothing checks a mapping against the header line.",
+    ),
+  payee: z
+    .string()
+    .min(1)
+    .describe(
+      "The heading of the column naming who the money was with. Every row needs one, so a heading the file lacks stages the whole file unfinished. The text is matched against your existing payees, ignoring case and spacing, so a match files under the spelling already here.",
+    ),
+  description: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of the column holding the one-line description for each entry. Leave it out where the file has no such column: a misspelled heading is not refused, it reads blank on every row, so the import succeeds with no descriptions.",
+    ),
+  amount: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a single amount column. A minus sign says money went out, unless direction or positiveAmount says otherwise. Map this or the debit and credit pair; amount wins outright when both are mapped, so a row with a blank amount cell stages unfinished even though those columns hold its figure.",
+    ),
+  positiveAmount: z
+    .enum(csvWays)
+    .optional()
+    .describe(
+      "What an amount without a minus is, in the amount column: `in`, the default, or `out` for a file that writes spending that way, as Amex, Discover and Sure do. The preview's neverNegative is true where no amount has a minus, which is a reason to ask.",
+    ),
+  direction: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a column that says debit or credit, or in or out, read with an amount column that has no signs. A row whose word says neither waits with an issue.",
+    ),
+  currency: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a column naming each row's currency. It never sets one: a row in another currency than the account it goes to waits with an issue. A sign or code beside the amount is checked the same way with nothing mapped.",
+    ),
+  debit: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a two-column file's money-out column, paired with credit and read only when amount is unmapped. A row with non-zero figures in both is refused, and so is a negative figure here unless credit is mapped too: with one column the sign is the only other way to state direction.",
+    ),
+  credit: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a two-column file's money-in column, paired with debit and read only when amount is unmapped. A row with non-zero figures in both is refused, and so is a negative figure here unless debit is mapped too: with one column the sign is the only other way to state direction.",
+    ),
+  category: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of the column naming each row's category, matched against those already here and created only where nothing matches. Rows naming the same new category settle its kind together, so a purchase and its refund land in one; under ledger:stage the name travels on the staged row instead.",
+    ),
+  notes: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of the column holding the longer note for each entry. A heading the file lacks reads blank on every row without complaint, so check it against the headings `preview_csv` returned before staging four thousand rows with their notes missing.",
+    ),
+  externalId: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of the column holding the bank's own reference, which is what keeps a statement from being imported twice. It is an identity, not a hint: pointed at a column that repeats, such as an account number or a running balance, every row after the first looks like one already seen.",
+    ),
+  status: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a column saying whether each row's money has moved, such as Status or State. Rows with any value outside statusMoved are left out and counted.",
+    ),
+  statusMoved: z
+    .array(z.string().max(200, atMost("A status", 200)))
+    .max(MAX_CSV_STATUS_VALUES)
+    .optional()
+    .describe(
+      "The values in the status column that mean the money has moved, ignoring case, with an empty string for a blank cell. The preview's statusValues lists what the column holds.",
+    ),
+  fee: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a column of fees that are not in the amount already, as Stripe's and Revolut's are not. Each becomes an entry of its own beside the row it was charged on. Leave it unmapped where the amount already has the fee in it, as Venmo's and Wise's do, or it is counted twice.",
+    ),
+  feeCategory: z
+    .string()
+    .trim()
+    .min(1, enter("a category name"))
+    .max(120, atMost("A category name", 120))
+    .optional()
+    .describe(
+      "The category the fees go under, by name, and needed with fee. Matched and made as a category the file names is. Ask the person which.",
+    ),
+};
+
 export const csvMappingSchema = z
-  .object({
-    date: z
-      .string()
-      .min(1)
-      .describe(
-        "The heading of the column holding each row's date, spelled as the file spells it rather than as this product names the field. A cell dateFormat cannot parse leaves that row in the queue with a date issue, and a heading the file lacks does that to every row: nothing checks a mapping against the header line.",
-      ),
-    payee: z
-      .string()
-      .min(1)
-      .describe(
-        "The heading of the column naming who the money was with. Every row needs one, so a heading the file lacks stages the whole file unfinished. The text is matched against your existing payees, ignoring case and spacing, so a match files under the spelling already here.",
-      ),
-    description: z
-      .string()
-      .optional()
-      .describe(
-        "The heading of the column holding the one-line description for each entry. Leave it out where the file has no such column: a misspelled heading is not refused, it reads blank on every row, so the import succeeds with no descriptions.",
-      ),
-    amount: z
-      .string()
-      .optional()
-      .describe(
-        "The heading of a single signed column, where the minus sign is the only thing saying money went out. Map this or the debit and credit pair; amount wins outright when both are mapped, so a row with a blank amount cell stages unfinished even though those columns hold its figure.",
-      ),
-    debit: z
-      .string()
-      .optional()
-      .describe(
-        "The heading of a two-column file's money-out column, paired with credit and read only when amount is unmapped. A row with non-zero figures in both is refused, and so is a negative figure here unless credit is mapped too: with one column the sign is the only other way to state direction.",
-      ),
-    credit: z
-      .string()
-      .optional()
-      .describe(
-        "The heading of a two-column file's money-in column, paired with debit and read only when amount is unmapped. A row with non-zero figures in both is refused, and so is a negative figure here unless debit is mapped too: with one column the sign is the only other way to state direction.",
-      ),
-    category: z
-      .string()
-      .optional()
-      .describe(
-        "The heading of the column naming each row's category, matched against those already here and created only where nothing matches. Rows naming the same new category settle its kind together, so a purchase and its refund land in one; under ledger:stage the name travels on the staged row instead.",
-      ),
-    notes: z
-      .string()
-      .optional()
-      .describe(
-        "The heading of the column holding the longer note for each entry. A heading the file lacks reads blank on every row without complaint, so check it against the headings `preview_csv` returned before staging four thousand rows with their notes missing.",
-      ),
-    externalId: z
-      .string()
-      .optional()
-      .describe(
-        "The heading of the column holding the bank's own reference, which is what keeps a statement from being imported twice. It is an identity, not a hint: pointed at a column that repeats, such as an account number or a running balance, every row after the first looks like one already seen.",
-      ),
-  })
+  .object(csvMappingFields)
   .refine((mapping) => Boolean(mapping.amount || mapping.debit || mapping.credit), {
     message: "Map an amount column, or a debit column, or a credit column",
+  })
+  .refine((mapping) => !mapping.status || mapping.statusMoved?.length, {
+    path: ["statusMoved"],
+    message: "Say which values of the status column mean the money has moved",
+  })
+  .refine((mapping) => !mapping.fee || mapping.feeCategory, {
+    path: ["feeCategory"],
+    message: "Choose the category the fees go under",
   });
 
 export type CsvMapping = z.infer<typeof csvMappingSchema>;
@@ -213,20 +282,50 @@ export type CsvMapping = z.infer<typeof csvMappingSchema>;
  * redid it from the bare headings and could arrive somewhere else — the one
  * rule `AGENTS.md` says has to be one function when a browser previews it.
  */
-const csvHeadingGuesses: Readonly<Record<keyof CsvMapping, readonly string[]>> = {
-  date: ["date", "posted date", "transaction date"],
-  description: ["description", "memo", "details"],
-  amount: ["amount", "signed amount"],
-  debit: ["debit", "withdrawal", "money out"],
-  credit: ["credit", "deposit", "money in"],
-  payee: ["payee", "merchant", "description", "memo", "details", "name"],
-  category: ["category"],
-  notes: ["notes", "note"],
+const csvHeadingGuesses: Readonly<Partial<Record<keyof CsvMapping, readonly string[]>>> = {
+  date: [
+    ["date", "posted date", "transaction date", "posting date", "post date", "date posted"],
+    ["trans. date", "trans date", "completed date", "date completed (utc)", "booking date"],
+    ["clearing date", "datetime", "date time", "timestamp", "created utc", "created (utc)"],
+    ["created", "postedon", "started date", "date started (utc)", "value date"],
+    ["buchungstag", "buchungsdatum", "buchung", "datum", "wertstellung", "wertstellungsdatum"],
+  ].flat(),
+  description: ["description", "memo", "details", "verwendungszweck", "mededelingen"],
+  amount: [
+    ["amount", "signed amount", "transaction amount", "amount (total)", "gross", "value"],
+    ["net amount", "betrag", "bedrag", "total (inclusive of fees and/or spread)"],
+    ["total (inclusive of fees)"],
+  ].flat(),
+  debit: ["debit", "withdrawal", "money out", "debit amount", "paid out", "outflow", "withdrawals"],
+  credit: ["credit", "deposit", "money in", "credit amount", "paid in", "inflow", "deposits"],
+  payee: [
+    ["payee", "merchant", "description", "memo", "details", "name", "transaction description"],
+    ["counter party", "payee name", "partner name", "name of sender/receiver"],
+    ["auftraggeber/empfänger", "zahlungsempfänger*in", "empfänger", "naam / omschrijving"],
+  ].flat(),
+  category: ["category", "spending category", "kategorie"],
+  notes: ["notes", "note", "notes and #tags", "notiz"],
   // The file's own column first. `transaction_id` is the primary key of the
   // ledger the export came from and means nothing here, so guessing it as a
   // bank reference fabricates one and keys the duplicate check on it.
   externalId: ["external_id", "external id", "reference", "fitid"],
 };
+
+/**
+ * A heading as the guesses compare one: `Trans. Date`, `amount_total` and
+ * `Amount (GBP)` as a person would say them. Only a currency comes off the end,
+ * because Venmo's `Amount (tip)` is not its amount.
+ */
+export const csvHeadingKey = (heading: string) =>
+  heading
+    // Before anything looks for the end of a run of them, which it would do
+    // from each one in turn.
+    .replace(/\s+/g, " ")
+    .replace(/ ?\((?:[A-Z]{3}|\p{Sc})\)$/u, "")
+    .replaceAll("_", " ")
+    .replace(/ +/g, " ")
+    .trim()
+    .toLowerCase();
 
 /**
  * A mapping guessed from the headings alone: each field whose heading this
@@ -238,9 +337,14 @@ const csvHeadingGuesses: Readonly<Record<keyof CsvMapping, readonly string[]>> =
  */
 export function suggestCsvMapping(headers: readonly string[]): Partial<CsvMapping> {
   const byLowercase = new Map(headers.map((header) => [header.toLowerCase(), header]));
+  // The first of two that read alike, so a file with two amount columns is
+  // guessed by the one that comes first.
+  const byKey = new Map([...headers].reverse().map((header) => [csvHeadingKey(header), header]));
   return Object.fromEntries(
     Object.entries(csvHeadingGuesses).flatMap(([field, candidates]) => {
-      const match = candidates.map((candidate) => byLowercase.get(candidate)).find(Boolean);
+      const match = candidates
+        .map((candidate) => byLowercase.get(candidate) ?? byKey.get(candidate))
+        .find(Boolean);
       return match ? [[field, match]] : [];
     }),
   );
@@ -257,9 +361,9 @@ export function suggestCsvAccountColumn(headers: readonly string[]): string | nu
   if (isAppExportCsv(headers)) {
     return headers.includes(APP_CSV_ACCOUNT_COLUMN) ? APP_CSV_ACCOUNT_COLUMN : null;
   }
-  // What Actual Budget, Quicken, Monarch and YNAB write, then Mint.
+  // What Actual Budget, Quicken, Monarch and YNAB write, then Mint and Sure.
   for (const candidate of ["account", "account name"]) {
-    const match = headers.find((header) => header.toLowerCase() === candidate);
+    const match = headers.find((header) => csvHeadingKey(header) === candidate);
     if (match) return match;
   }
   return null;
@@ -282,7 +386,7 @@ export type CsvFileAccount = {
   inputName: string;
   /** How many rows name it, a transfer counting once for each side. */
   rowCount: number;
-  /** The currencies the file states for it. Only our own export states any. */
+  /** The currencies the file states for it, where it states any. */
   currencies: string[];
   resolution: CsvAccountResolution;
   accountId: string | null;
@@ -312,6 +416,63 @@ export type CsvPreview = {
   suggestedMapping: Partial<CsvMapping>;
 };
 
+/** Another program whose exports are known by their headings. */
+export type CsvProgram = {
+  id: "firefly" | "actual" | "ynab" | "ynab4" | "monarch" | "sure";
+  name: string;
+  /** What its export does not carry, for the person to know before they rely on it. */
+  leavesOut: string;
+};
+
+/**
+ * How somebody read the last file with the same headings.
+ *
+ * Each account has its own, because two banks can name their columns alike and
+ * write their signs the other way round. One that read each row's account from
+ * a column has no account of its own.
+ */
+export type CsvRememberedLayout = {
+  accountId: string | null;
+  accountColumn: string | null;
+  mapping: Partial<CsvMapping>;
+  dateFormat: CsvDateFormat;
+  decimalSeparator: CsvDecimalSeparator;
+  usedAt: string;
+};
+
+/** What reading the whole file settles that its first rows cannot. */
+export type CsvLayoutPreview = {
+  /** The lines above the headings, in a file that has any. */
+  linesAbove: string[];
+  program: CsvProgram | null;
+  /** Whether that program's file is read by a reader of its own, with nothing to map. */
+  readsItself: boolean;
+  /** The orders that read the most of the date column. More than one is a question. */
+  dateFormats: CsvDateFormat[];
+  decimalSeparators: CsvDecimalSeparator[];
+  /** A value the orders above disagree about, or null when none does. */
+  dateExample: string | null;
+  amountExample: string | null;
+  /** What the mapped status column holds, and which of it means money moved. */
+  statusValues: { value: string; rowCount: number; moved: boolean }[];
+  /** No amount has a minus and nothing else says which way the money went. */
+  neverNegative: boolean;
+  /** A column of fees nobody has mapped, which the amount may not include. */
+  feeColumn: string | null;
+  /** The last layout used for each account, and for files that name theirs, newest first. */
+  remembered: CsvRememberedLayout[];
+};
+
+/** The rows of a file that did not become entries, and why. */
+export type CsvLeftOut = {
+  /** The status column says their money has not moved. */
+  notMoved: number;
+  /** What an account here already starts at, or nothing at all. */
+  openingBalances: number;
+  /** They say neither a day nor an amount. */
+  notEntries: number;
+};
+
 /**
  * Which line of the file an error is about, counted the way a person counts.
  *
@@ -328,13 +489,14 @@ export type CsvPreview = {
  * unterminated quote said "Row 2" — two numbers, both wrong, and wrong by
  * different amounts.
  *
- * Blank lines are skipped before anything is counted, so an interior blank
- * leaves the number one low. A trailing blank, which is the common case, comes
+ * Lines above the headings are part of the file and are counted. Blank lines
+ * among the rows are skipped before anything is, so an interior blank leaves
+ * the number one low. A trailing blank, which is the common case, comes
  * after everything it could shift.
  */
-export function csvFileLine(error: { type?: string; row?: number }): number | null {
+export function csvFileLine(error: { type?: string; row?: number }, linesAbove = 0): number | null {
   if (typeof error.row !== "number") return null;
-  return error.type === "FieldMismatch" ? error.row + 2 : error.row + 1;
+  return linesAbove + (error.type === "FieldMismatch" ? error.row + 2 : error.row + 1);
 }
 
 export function previewCsv(csv: string, limit = 25): CsvPreview {
@@ -354,8 +516,9 @@ export function describeCsv(read: {
   delimiter: string;
   rows: Record<string, string>[];
   errors: { type?: string; row?: number; message: string }[];
+  linesAbove?: number;
 }): CsvPreview {
-  const { headers, delimiter, rows, errors } = read;
+  const { headers, delimiter, rows, errors, linesAbove } = read;
   // Worked out here, beside the headings they are read from, so the page and
   // `preview_csv` are handed one answer by one function rather than each
   // reaching its own from `headers`.
@@ -364,24 +527,10 @@ export function describeCsv(read: {
     delimiter,
     headers,
     rows,
-    errors: errors.map((error) => `Row ${csvFileLine(error) ?? "?"}: ${error.message}`),
+    errors: errors.map((error) => `Row ${csvFileLine(error, linesAbove) ?? "?"}: ${error.message}`),
     simpleBalanceExport,
     suggestedMapping: simpleBalanceExport ? {} : suggestCsvMapping(headers),
   };
-}
-
-function parseCsvDate(value: string, dateFormat: CsvDateFormat): string | null {
-  const trimmed = value.trim();
-  if (dateFormat === "YMD") {
-    return isoDateSchema.safeParse(trimmed).success ? trimmed : null;
-  }
-  const match = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(trimmed);
-  if (!match) return null;
-  const [, first, second, year] = match;
-  const month = dateFormat === "MDY" ? first : second;
-  const day = dateFormat === "MDY" ? second : first;
-  const result = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-  return isoDateSchema.safeParse(result).success ? result : null;
 }
 
 export type CsvRowAccount =
@@ -391,10 +540,19 @@ export type CsvRowAccount =
 export const csvRowDate = (
   row: Record<string, string>,
   options: Pick<CsvNormalizeOptions, "mapping" | "dateFormat">,
-) => parseCsvDate(csvCell(row, options.mapping.date), options.dateFormat);
+) => readCsvDay(csvCell(row, options.mapping.date), options.dateFormat);
+
+/** Which way a row says the money went, in a column of its own or beside the figure. */
+export const csvWayOf = (
+  row: Record<string, string>,
+  mapping: Pick<Partial<CsvMapping>, "direction">,
+  { way }: CsvAmount,
+) => readCsvDirection(csvCell(row, mapping.direction)) ?? way;
 
 export type CsvNormalizeOptions = {
   mapping: CsvMapping;
+  /** Whether the file writes money out with no minus, so that one says something else. */
+  outUnsigned?: boolean;
   defaultAccountId?: string;
   accountOf?: (row: Record<string, string>) => CsvRowAccount;
   dateFormat: CsvDateFormat;
@@ -443,7 +601,48 @@ export function csvCell(row: Record<string, string>, column: string | undefined)
   return typeof value === "string" ? value : "";
 }
 
+/** Words from a cell, without what an exporter puts in front of one that starts `=`. */
+const csvText = (row: Record<string, string>, column: string | undefined) =>
+  withoutFormulaGuard(csvCell(row, column).trim()).trim();
+
+const notANumber = {
+  amount: "Amount must be a number. Check the decimal and thousands separators.",
+  debit: "Debit must be a number. Check the decimal and thousands separators.",
+  credit: "Credit must be a number. Check the decimal and thousands separators.",
+};
+
 const zeroAmountPattern = /^-?0(?:\.0+)?$/;
+
+/** Which way a single amount column says the money went, or an issue when it does not. */
+function signedAmountType(
+  row: Record<string, string>,
+  { mapping, outUnsigned }: CsvNormalizeOptions,
+  read: CsvAmount,
+  issues: { field: string; message: string }[],
+): EntryType {
+  const { amount, signed } = read;
+  const negative = amount.startsWith("-");
+  const says = csvWayOf(row, mapping, read);
+  if (!mapping.direction && !says) {
+    return negative === (mapping.positiveAmount === "out") ? "deposit" : "withdrawal";
+  }
+  const word = csvCell(row, mapping.direction).trim();
+  // A debit of -1.00 among debits of 12.50 is a debit taken back, or it is not.
+  if (negative && (says === "in" || (says === "out" && outUnsigned))) {
+    issues.push({
+      field: "type",
+      message: `The file says ${word ? `"${word}"` : `money ${says}`} beside a negative amount, so it says both ways. Choose which it was.`,
+    });
+  } else if (!says && !signed) {
+    issues.push({
+      field: "type",
+      message: word
+        ? `"${word}" does not say whether the money came in or went out. Choose which it was.`
+        : "The file does not say whether the money came in or went out. Choose which it was.",
+    });
+  }
+  return says === "in" || (!says && signed && !negative) ? "deposit" : "withdrawal";
+}
 
 export function normalizeCsvRows(
   rows: Record<string, string>[],
@@ -458,44 +657,33 @@ export function normalizeCsvRows(
     const date = csvRowDate(row, options);
     if (!date) issues.push({ field: "date", message: "Date could not be parsed" });
 
-    const payee = csvCell(row, mapping.payee).trim();
+    const payee = csvText(row, mapping.payee);
     if (!payee) issues.push({ field: "payee", message: "Payee is required" });
-    const description = mapping.description
-      ? csvCell(row, mapping.description).trim() || null
-      : null;
+    const description = csvText(row, mapping.description) || null;
+    const notes = csvText(row, mapping.notes) || null;
+    const externalId = csvText(row, mapping.externalId) || null;
 
-    const signedRaw = csvCell(row, mapping.amount);
-    const debitRaw = csvCell(row, mapping.debit);
-    const creditRaw = csvCell(row, mapping.credit);
-    const signedAmount = mapping.amount
-      ? parseLocalizedAmount(signedRaw, options.decimalSeparator)
-      : null;
-    const debit = mapping.debit ? parseLocalizedAmount(debitRaw, options.decimalSeparator) : null;
-    const credit = mapping.credit
-      ? parseLocalizedAmount(creditRaw, options.decimalSeparator)
-      : null;
+    const money = (field: "amount" | "debit" | "credit"): CsvAmount | null => {
+      // The amount wins outright, so the pair is not read beside it.
+      if (field !== "amount" && mapping.amount) return null;
+      const written = csvCell(row, mapping[field]).trim();
+      const read = readCsvAmount(written, options.decimalSeparator);
+      if (written && !read) {
+        issues.push({
+          field,
+          message: notANumber[field],
+        });
+      }
+      return read;
+    };
+    const signedAmount = money("amount");
+    const debitRead = money("debit");
+    const creditRead = money("credit");
+    const debit = debitRead?.amount;
+    const credit = creditRead?.amount;
 
-    if (mapping.amount && signedRaw.trim() && signedAmount === null) {
-      issues.push({
-        field: "amount",
-        message: "Amount must be a number. Check the decimal and thousands separators.",
-      });
-    }
-    if (!mapping.amount && mapping.debit && debitRaw.trim() && debit === null) {
-      issues.push({
-        field: "debit",
-        message: "Debit must be a number. Check the decimal and thousands separators.",
-      });
-    }
-    if (!mapping.amount && mapping.credit && creditRaw.trim() && credit === null) {
-      issues.push({
-        field: "credit",
-        message: "Credit must be a number. Check the decimal and thousands separators.",
-      });
-    }
-
-    const debitPresent = !mapping.amount && Boolean(debit) && !zeroAmountPattern.test(debit!);
-    const creditPresent = !mapping.amount && Boolean(credit) && !zeroAmountPattern.test(credit!);
+    const debitPresent = debit !== undefined && !zeroAmountPattern.test(debit);
+    const creditPresent = credit !== undefined && !zeroAmountPattern.test(credit);
     if (debitPresent && creditPresent) {
       issues.push({
         field: "amount",
@@ -527,9 +715,9 @@ export function normalizeCsvRows(
     const creditReadable = creditPresent && (bothColumnsMapped || !credit!.startsWith("-"));
     let type: EntryType;
     let amount: string | null;
-    if (mapping.amount && signedAmount) {
-      type = signedAmount.startsWith("-") ? "withdrawal" : "deposit";
-      amount = signedAmount.replace(/^-/, "");
+    if (signedAmount) {
+      type = signedAmountType(row, options, signedAmount, issues);
+      amount = signedAmount.amount.replace(/^-/, "");
     } else if (debitPresent && creditPresent) {
       type = "withdrawal";
       amount = null;
@@ -548,6 +736,25 @@ export function normalizeCsvRows(
       issues.push({ field: "amount", message: "A non-zero amount is required" });
     }
 
+    // The file saying which money this is, in a column or beside the figure.
+    // The account's currency is the one the entry gets, so a file that says
+    // another is put in front of somebody rather than quietly renamed.
+    const currency = "id" in account ? account.currency : undefined;
+    const written = [
+      csvCell(row, mapping.currency).trim(),
+      ...[signedAmount, debitPresent && debitRead, creditPresent && creditRead].flatMap((read) =>
+        read ? read.marks : [],
+      ),
+    ];
+    const other = currency && written.find((mark) => mark && !markMayBe(mark, currency));
+    const unsaid = issues.some((issue) => issue.field === "type");
+    if (other) {
+      issues.push({
+        field: "account",
+        message: `The file has this row in ${/^[a-z]{3}$/.test(other) ? other.toUpperCase() : other}, and its account is in ${currency}. Choose an account in that currency, or enter what this one was charged.`,
+      });
+    }
+
     if (issues.length || !date || !amount || !payee || !accountId) {
       // Everything that did parse travels with the row. Returning nothing threw
       // away five good fields because a sixth was unreadable, leaving somebody to
@@ -557,17 +764,18 @@ export function normalizeCsvRows(
         draft: null,
         issues,
         rawData: row,
+        // What the file contradicts is left blank rather than carried: a row is
+        // checked again whenever it is edited, and a full one would pass then
+        // without anybody having answered.
         partial: {
-          type,
+          ...(unsaid ? {} : { type }),
           ...(date ? { date } : {}),
           ...(payee ? { payee } : {}),
           ...(amount ? { amount } : {}),
           ...(description ? { description } : {}),
-          ...(csvCell(row, mapping.notes) ? { notes: csvCell(row, mapping.notes) } : {}),
-          ...(csvCell(row, mapping.externalId)
-            ? { externalId: csvCell(row, mapping.externalId) }
-            : {}),
-          ...(accountId
+          ...(notes ? { notes } : {}),
+          ...(externalId ? { externalId } : {}),
+          ...(accountId && !other
             ? type === "deposit"
               ? { toAccountId: accountId }
               : { fromAccountId: accountId }
@@ -576,13 +784,7 @@ export function normalizeCsvRows(
       };
     }
 
-    const common = {
-      date,
-      payee,
-      description,
-      notes: csvCell(row, mapping.notes) || null,
-      externalId: csvCell(row, mapping.externalId) || null,
-    };
+    const common = { date, payee, description, notes, externalId };
 
     const draft: TransactionDraft =
       type === "deposit"
@@ -679,6 +881,27 @@ export const csvPreviewInputSchema = z.object({
     .describe(
       "The heading of the column naming each row's account, to have `accounts` list what it names. Leave it out and the heading is guessed; null reads no accounts.",
     ),
+  // The columns the answer turns on and no others. Each is described where
+  // `stage_csv` takes it, one call away, and only named here.
+  mapping: z
+    .object({
+      date: z.string().describe("The date column."),
+      amount: z.string().describe("The amount column."),
+      direction: z.string().describe("The column saying debit or credit."),
+      currency: z.string().describe("The currency column."),
+      debit: z.string().describe("The debit column."),
+      credit: z.string().describe("The credit column."),
+      fee: z.string().describe("The fee column."),
+      status: z.string().describe("The status column."),
+      statusMoved: csvMappingFields.statusMoved
+        .unwrap()
+        .describe("The statuses that mean the money has moved."),
+    })
+    .partial()
+    .optional()
+    .describe(
+      "Columns to read instead of the suggested ones, as in `stage_csv`'s mapping, so that dateFormats, decimalSeparators and statusValues answer for them.",
+    ),
 });
 
 const accountKeySchema = z
@@ -712,7 +935,7 @@ const csvAccountDecisionSchema = z
         action: z
           .literal("create")
           .describe(
-            "Open an account for it, which needs ledger:write. It opens at zero, so its balance is only what the file's rows move.",
+            "Open an account for it, which needs ledger:write. It opens at zero, or at the starting balance the file gives it.",
           ),
         name: oneLine(z.string().trim().min(1, enter("a name")).max(120, atMost("A name", 120)))
           .optional()
@@ -775,19 +998,19 @@ export const csvStageInputSchema = z
     mapping: csvMappingSchema
       .optional()
       .describe(
-        "Which column holds which field. Not needed for a Simple Balance export, whose columns are already known.",
+        "Which column holds which field. Not needed for a Simple Balance export or one from Firefly III, whose columns are already known. `preview_csv` suggests one, and gives the last one used for a file with the same headings.",
       ),
     dateFormat: z
       .enum(csvDateFormats)
-      .default("YMD")
+      .optional()
       .describe(
-        "How to read an ambiguous date. 03/04/2026 is April 3 under DMY and March 4 under MDY, and nothing in the file says which, so getting this wrong misfiles rows silently rather than failing.",
+        "How to read the dates. Left out, it is worked out from the whole column, and refused where two orders read every date: 03/04/2026 is April 3 under DMY and March 4 under MDY. `preview_csv` lists what fits as dateFormats; ask the person when there is more than one.",
       ),
     decimalSeparator: z
       .enum(csvDecimalSeparators)
-      .default(".")
+      .optional()
       .describe(
-        "Whether the file writes 1.234,56 or 1,234.56. Wrong, an amount is misread by a factor of a thousand rather than refused.",
+        "Whether the file writes 1.234,56 or 1,234.56. Left out, it is worked out from the amounts, and is a point where either reads them all. `preview_csv` lists both as decimalSeparators then, which is a reason to ask: wrong, an amount is out by a factor of a thousand.",
       ),
     dryRun: z
       .boolean()

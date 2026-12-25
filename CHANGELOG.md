@@ -47,6 +47,33 @@ propose a join for you to commit. It is six more tools, about 3,900 tokens on an
 agent's tool list at `ledger:read`, 5,500 at `ledger:stage` and 8,800 at
 `ledger:write`.
 
+**More files come in right the first time.** A CSV from Venmo, Revolut, Stripe
+or Coinbase was mostly refused: they put a time beside the date, a currency sign
+or a plus in the amount, or a few lines of text above the headings. All of that
+is read now, and what was above the headings is shown to you. The date format is
+worked out from the whole column instead of starting at year-month-day, and you
+are asked only when the file leaves it open.
+
+You can also tell it more about a file. A **Status** column says which rows are
+money that has moved: pending and declined ones start out unticked, and the page
+counts what it left out. A **Fee** column holds fees the amounts do not include,
+and each becomes an entry of its own under a category you choose. **Direction**
+is for a file that says debit or credit in a column, and **An amount without a
+minus is** for a card that writes spending without one. A row in another
+currency than its account waits for you in Staged. It used to go in as though
+the two were the same.
+
+The columns you settle on for an account are used for its next file with the
+same headings.
+
+**Exports from Firefly III, Actual Budget, YNAB, Monarch and Sure are
+recognized**, with their columns matched for you. Firefly III's names two
+accounts on every row, and each entry goes to whichever is yours. An account
+created from a Firefly III, Actual or YNAB file opens at the balance the file
+gives it.
+[The how-to](docs/how-to.md#come-from-another-finance-program) says which file
+to ask each for and what does not come across.
+
 **A program of your own can use the HTTP API.** `/api/v1` answered a signed-in
 browser and nothing else. It now also takes the token an agent gets, so a script
 or another application signs in the same way, is approved on the same screen,

@@ -12,7 +12,7 @@ The wire format — RFC 9457, status codes, the envelope — is
 HTTP status, optional details, and an optional second message for an agent
 (see 2.2 and 2.4). Both transports render it: HTTP into a problem document, MCP
 into a tool error — and the MCP one puts `agentMessage` where the message would
-go wherever a throw site set one (`src/server/mcp.ts:361`), so the fifth field
+go wherever a throw site set one (`src/server/mcp.ts:362`), so the fifth field
 is wire-visible rather than a note to ourselves.
 
 The distinction is the question **is there something the caller could do
@@ -358,9 +358,9 @@ array. Showing the envelope is how "A budget cannot be negative" reached the
 screen as "Request validation failed".
 
 The client digs the messages out of the details
-(`src/client/api.ts:145-151`, discriminating on `path` so a CSV parser's errors
+(`src/client/api.ts:149-155`, discriminating on `path` so a CSV parser's errors
 fall through), deduplicates them on the field-and-sentence pair rather than the
-sentence (`:159-167`), and shows those in preference to the envelope (`:171`).
+sentence (`:163-171`), and shows those in preference to the envelope (`:175`).
 Which means schema messages are user-facing: write them that way.
 
 Nineteen request schemas left their length rules to Zod, so typing a space where

@@ -111,7 +111,7 @@ ways, and this sentence just reports them. The scope column is the scope a
 bearer token needs, which is the scope of the MCP tool that does the same thing.
 An old spelling takes the scope of the new one. `ledger:read` is implied by both
 of the others
-(`src/server/mcp.ts:611-622`).
+(`src/server/mcp.ts:612-623`).
 
 The register at `tests/mcp-parity.test.ts:28-51` does two jobs rather than one,
 and reading it as one job is how the second gets lost. Most of its entries are
@@ -699,7 +699,7 @@ left open honestly rather than closed by a test that would pass forever.
   real limit on `/mcp`: `stage_csv` refused a CSV past it with a bare 413 before
   any tool ran, however much `CSV_MAX_BYTES` allowed, and a sixteen-mebibyte
   part would have met the same. The transport is now given the route's own limit
-  (`maxRequestBodySize`, `src/server/mcp.ts:2869`), so the one number above is
+  (`maxRequestBodySize`, `src/server/mcp.ts:2870`), so the one number above is
   the one an agent meets.
 
   *Checked by:* `tests/http-security.test.ts:346-501` for the arithmetic,
@@ -1124,7 +1124,7 @@ and does not know this product's envelope. **The rule:**
 - **The migration keeps `error` as an extension member** for one deprecation
   window, because the browser client reads `payload.error.code`,
   `payload.error.message` and `payload.error.details`
-  (`src/client/api.ts:128-176`), and so may anybody who built against the API
+  (`src/client/api.ts:132-180`), and so may anybody who built against the API
   before this guide existed. Then it goes at the sunset date.
 
 Until that lands, the honest statement is: **this API does not conform to its own
@@ -1201,7 +1201,7 @@ derives by reading the `(code, status)` pair off every `AppError` and
 - **House, and settled the same way.** Field errors are `{field, message}` with
   `field` a dotted path. `zodIssues()` produces exactly that
   (`src/server/services/errors.ts:218-223`) and MCP uses it
-  (`src/server/mcp.ts:368`); the global HTTP handler shipped `error.issues`
+  (`src/server/mcp.ts:369`); the global HTTP handler shipped `error.issues`
   straight from Zod, putting the validator's own discriminators on the wire as
   public contract. Each issue now carries `field` beside what it already had
   (`src/server/api.ts:611-614`), because 0.1.5 shipped the raw issue and a client
@@ -1488,7 +1488,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
 - **House.** `limit` is optional, defaults to 50 and is capped at 200
   (`src/shared/domain.ts:2304`). A server may return fewer rows than asked for.
   **One list differs and keeps it:** `GET /api/v1/import-batches` defaults to 25
-  and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:808-826`),
+  and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:1031-1049`),
   because each row on it is a count over that batch's staged rows, worked out
   when the page is read, so a page costs a grouped join where another list's
   costs an index read. Raising its cap would be additive; changing its default
@@ -1566,7 +1566,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
   grounds that the other exists.
 - **House, and the objection is open on HTTP today.** Over MCP every mutation is
   wrapped in an idempotency record by the transport itself
-  (`runIdempotentMcpMutation`, `src/server/mcp.ts:378-411`, used on twenty-nine
+  (`runIdempotentMcpMutation`, `src/server/mcp.ts:379-412`, used on twenty-nine
   tools at last count — nothing pins the number, so recount before leaning on
   it), so the Azure objection does not bite there. Over HTTP only the writes
   whose schema declares an `idempotencyKey` are protected, and **no ledger
@@ -1875,7 +1875,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   the body limit derived from that cap rather than guessed.
   **The two operations that outgrow this are the two exports.** CSV export
   buffers up to 100,000 transactions in memory
-  (`src/server/services/import-export.ts:1453`) against very carefully specified
+  (`src/server/services/import-export.ts:1831`) against very carefully specified
   request limits. The bound it needed is now stated and enforced:
   `CSV_EXPORT_MAX_ROWS` (`src/server/config-limits.ts:31`) refuses a larger
   export with the remedy named — narrow the date range and export one range at
@@ -1943,7 +1943,7 @@ socket already open is the only channel that needs neither.
   payload is identical; only the transcript differs, which is what `Accept` is
   for. A body field would have put the switch in the contract and published it
   on a tool whose transport answers in a single JSON object
-  (`enableJsonResponse: true`, `src/server/mcp.ts:2864`) and could never honor
+  (`enableJsonResponse: true`, `src/server/mcp.ts:2865`) and could never honor
   it — advertising a capability an agent cannot reach, which is the
   `categoryKind` defect pointing the other way.
 - **Three frame types, and exactly one terminal frame, last:** `progress` while

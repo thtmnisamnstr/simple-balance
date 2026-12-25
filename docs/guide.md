@@ -77,6 +77,14 @@ date and number conventions your bank uses, and creates categories and payees as
 it goes. You look at the result before any of it counts, and every row you
 commit is checked before the first one is written.
 
+It asks only what the file leaves open, such as whether 03/04 is March or April
+where every date in it could be either. A line that says the money has not moved
+yet is left out and counted, and one in another currency than its account waits
+for you. The columns you settle on are used again for the next file with the
+same headings. Exports from Firefly III, Actual Budget, YNAB, Monarch and Sure
+are recognized, and [the how-to](how-to.md#come-from-another-finance-program)
+says which file to ask each for and what does not come across.
+
 A bank that offers **OFX, QFX, QIF** or **camt.053** saves you the mapping:
 those say what each field is, and usually which account they are for. A statement
 that overlaps the last one brings in only the lines that are new. Where a QIF

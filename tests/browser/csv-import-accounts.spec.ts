@@ -136,3 +136,79 @@ test("a file is taken wherever it is dropped, and shows how it will be read", as
   });
   expect(cutOff).toEqual([]);
 });
+
+const wallet = (day: string) =>
+  [
+    "Wallet statement",
+    "Account Activity,,,,,",
+    "Date,Who,How much,Charged,State,Remark",
+    `0${day}/04/2026,Corner Market,$12.50,0.00,Completed,Milk`,
+    `0${day}/05/2026,Book Shop,$20.00,0.45,Completed,Atlas`,
+    `0${day}/06/2026,Hotel,$90.00,0.00,Pending,Deposit`,
+  ].join("\n");
+
+const sideways = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/**
+ * What a file leaves open, answered at a phone's width without a pointer, and
+ * the same answers standing there for the next one.
+ */
+test("a payment app's file is answered for once, from the keyboard", async ({ page }) => {
+  await signUp(page, `csv-columns-${Date.now()}@example.com`);
+  await page.evaluate(async () => {
+    const opened = await fetch("/api/v1/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({
+        name: "Wallet",
+        type: "checking",
+        currency: "USD",
+        openingDate: "2026-01-01",
+        openingBalance: "0",
+      }),
+    });
+    if (!opened.ok) throw new Error(await opened.text());
+  });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/import");
+  await chooseByKeyboard(page, page.locator(".import-steps"), wallet("1"), "wallet.csv");
+  await expect(page.getByText("The headings are on line 3.")).toBeVisible();
+  const answer = async (label: string, typed: string, value: string) => {
+    const control = page.getByLabel(label, { exact: true });
+    await control.focus();
+    await page.keyboard.type(typed);
+    await expect(control).toHaveValue(value);
+  };
+  await answer("Payee", "Who", "Who");
+  await answer("Signed amount", "How", "How much");
+  await answer("Date format", "DD", "DMY");
+  await answer("An amount without a minus is", "Money o", "out");
+  await answer("Fee", "Cha", "Charged");
+  await page.getByLabel("Category for the fees").focus();
+  await page.keyboard.type("Bank fees");
+  await expect(page.getByRole("checkbox", { name: "Completed (2 rows)" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Pending (1 row)" })).not.toBeChecked();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  const stage = page.getByRole("button", { name: "Stage all rows" });
+  await expect(stage).not.toHaveAttribute("aria-disabled", "true");
+  await stage.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("1 row was left out by its status.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Review these 3 rows" })).toBeVisible();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  await page.goto("/import");
+  await chooseByKeyboard(page, page.locator(".import-steps"), wallet("2"), "wallet.csv");
+  await expect(page.getByText(/columns you used for the last Wallet file/)).toBeVisible();
+  await expect(page.getByLabel("Payee", { exact: true })).toHaveValue("Who");
+  await expect(page.getByLabel("An amount without a minus is")).toHaveValue("out");
+  await expect(page.getByLabel("Category for the fees")).toHaveValue("Bank fees");
+  await expect(stage).not.toHaveAttribute("aria-disabled", "true");
+
+  await page.getByRole("button", { name: "Guess them again" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(":focus")).toContainText("guessed from the headings again");
+  await expect(page.getByLabel("Payee", { exact: true })).toHaveValue("");
+});
