@@ -554,4 +554,151 @@ integration("a CSV whose rows name their own accounts", () => {
       .where(eq(importBatches.userId, actor.userId));
     expect(batches).toMatchObject([{ mapping: { ...bankInput.mapping, account: "Account" } }]);
   });
+
+  describe("a file from one bank account that is not here", () => {
+    const csv = [
+      "Date,Payee,Amount",
+      "2026-03-04,Shop,-5",
+      "2026-02-27,Pay,900",
+      "2026-03-09,Rent,-300",
+    ].join("\n");
+    const mapping = bankInput.mapping;
+    const newAccount = { name: " First Bank ", type: "checking", currency: "USD" };
+    const headless = { accountColumn: undefined, mapping };
+    const stageNew = (actor: Actor, input: Record<string, unknown> = {}) =>
+      stage(actor, csv, { ...headless, newAccount, ...input });
+
+    it("opens it, on the day of its earliest row, and a dry run opens nothing", async () => {
+      const actor = await person();
+      const dry = await stageNew(actor, { dryRun: true });
+      expect(dry).toMatchObject({
+        validCount: 3,
+        invalidCount: 0,
+        referenceResolution: {
+          accounts: [{ inputName: "", rowCount: 3, resolution: "new", accountId: null }],
+        },
+      });
+      // Named, because the id belonged to an account that was never opened.
+      expect(dry.sample[0]!.draft).toMatchObject({ fromAccountName: "First Bank" });
+      expect(dry.sample[0]!.draft).not.toHaveProperty("fromAccountId");
+      expect(await ownAccounts(actor)).toEqual([]);
+
+      const staged = await stageNew(actor);
+      const [opened] = await listAccounts(actor);
+      expect(opened).toMatchObject({
+        name: "First Bank",
+        type: "checking",
+        openingDate: "2026-02-27",
+        balance: "0",
+      });
+      expect(staged.referenceResolution.accounts).toMatchObject([
+        { inputName: "", resolution: "new", accountId: opened!.id },
+      ]);
+      await commitAll(actor, staged.stagedIds);
+      expect(await balances(actor)).toEqual({ "First Bank": 595 });
+    });
+
+    it("answers a retry with the account it opened, and opens one", async () => {
+      const actor = await person();
+      const input = { idempotencyKey: "the-same-stage" };
+      const first = await stageNew(actor, input);
+      expect(await stageNew(actor, input)).toEqual(first);
+      expect(await ownAccounts(actor)).toHaveLength(1);
+      await expect(
+        stageNew(actor, { ...input, newAccount: { ...newAccount, name: "Another" } }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
+    it("is read the same way the next time, for the account it opened", async () => {
+      const actor = await person();
+      await stageNew(actor);
+      const [opened] = await listAccounts(actor);
+      const preview = await previewCsvAccounts(actor, { csv });
+      expect(preview.remembered).toMatchObject([{ accountId: opened!.id, mapping }]);
+    });
+
+    it("takes the rows that name none, beside accounts the file does name", async () => {
+      const actor = await person();
+      const staged = await stage(
+        actor,
+        bank("2026-03-01,Shop,-5,Named", "2026-03-02,Pay,20,", "2026-03-03,Cafe,-4,"),
+        {
+          ...bankInput,
+          accountDecisions: [{ key: "Named", action: "create", type: "savings", currency: "USD" }],
+          newAccount,
+        },
+      );
+      expect(staged.validCount).toBe(3);
+      await commitAll(actor, staged.stagedIds);
+      expect(await balances(actor)).toEqual({ Named: -5, "First Bank": 16 });
+    });
+
+    it("opens nothing for a file with no row to put in it", async () => {
+      const actor = await person();
+      expect(await stage(actor, "Date,Payee,Amount", { ...headless, newAccount })).toMatchObject({
+        rowCount: 0,
+        referenceResolution: { accounts: [] },
+      });
+      expect(await ownAccounts(actor)).toEqual([]);
+    });
+
+    it("is refused in another currency than the file states", async () => {
+      const actor = await person();
+      const euros = "Date,Payee,Amount,Cur\n2026-03-04,Shop,-5,EUR\n2026-03-05,Cafe,-3,EUR";
+      const input = { ...headless, mapping: { ...mapping, currency: "Cur" } };
+      await expect(stage(actor, euros, { ...input, newAccount })).rejects.toThrow(
+        'The file has these rows in EUR, so "First Bank" cannot be opened in USD.',
+      );
+      expect(await ownAccounts(actor)).toEqual([]);
+      const staged = await stage(actor, euros, {
+        ...input,
+        newAccount: { ...newAccount, currency: "EUR" },
+      });
+      expect(staged).toMatchObject({
+        validCount: 2,
+        referenceResolution: { accounts: [{ currencies: ["EUR"] }] },
+      });
+    });
+
+    it("says a day is missing in words a person and a program can each act on", async () => {
+      const actor = await person();
+      const undated = "Date,Payee,Amount\nsoon,Shop,-5";
+      await expect(stage(actor, undated, { ...headless, newAccount })).rejects.toMatchObject({
+        message: expect.stringMatching(/Check which column the dates are in/),
+        agentMessage: expect.stringMatching(/openingDate/),
+      });
+    });
+
+    it("is refused, with nothing written, where it has nothing to hold or no right to open", async () => {
+      const actor = await person();
+      const taken = await account(actor, "first bank");
+      await expect(stageNew(actor)).rejects.toMatchObject({ code: "DUPLICATE" });
+      await expect(stageNew(actor, { defaultAccountId: taken.id })).rejects.toThrow(/not both/);
+      await expect(
+        stage(actor, bank("2026-03-01,Shop,-5,first bank"), {
+          ...bankInput,
+          newAccount: { ...newAccount, name: "Spare" },
+        }),
+      ).rejects.toMatchObject({ details: { field: "newAccount" } });
+      await expect(
+        stageCsv(
+          actor,
+          {
+            csv,
+            fileName: "file.csv",
+            idempotencyKey: randomUUID(),
+            mapping,
+            newAccount: { ...newAccount, name: "Spare" },
+          },
+          { mayCreateAccounts: false },
+        ),
+      ).rejects.toMatchObject({ details: { field: "newAccount" } });
+      expect(await ownAccounts(actor)).toHaveLength(1);
+      const waiting = await getDb()
+        .select({ id: stagedTransactions.id })
+        .from(stagedTransactions)
+        .where(eq(stagedTransactions.userId, actor.userId));
+      expect(waiting).toEqual([]);
+    });
+  });
 });

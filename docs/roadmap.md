@@ -97,7 +97,7 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 
 | Somebody who | Is held up today by | What answers it |
 | --- | --- | --- |
-| Is starting with nothing | An empty Overview with one button | SB-040 |
+| Is starting with nothing | Nothing, since the story beside this was built | SB-040 |
 | Refuses to link a bank | Nothing, since the three stories beside this were built | SB-037, SB-038, SB-039 |
 | Is leaving another product | Nothing, since the two stories beside this were built | SB-037, SB-038 |
 | Pays a card, a loan or a mortgage | A payment the bank shows as one line and the books need as two entries | SB-037, SB-045 |
@@ -117,25 +117,24 @@ advertising differ between them (`docs/monetization.md`).
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
 | 1 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 2 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
-| 3 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 4 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 5 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
-| 6 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 7 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 8 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 9 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 10 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 11 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 12 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 13 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 14 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 15 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 16 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 2 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 3 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
+| 4 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 5 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 6 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 7 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 8 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 9 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 10 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 11 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 12 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 13 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 14 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 15 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
-last and is now first. Bank sync was second and is fourteenth, because item 1
+last and is now first. Bank sync was second and is thirteenth, because item 1
 is what a sync would need anyway, with the three stories before it, which are
 built. Two of those are transfers that arrive as two entries (SB-037) and files
 that need fixing by hand (SB-038), and each got a story of its own at the top
@@ -186,34 +185,6 @@ so nothing needs locking: a warning is enough.
 - Changing an entry dated on or before the last reconciled statement warns, and
   says what it will do
 - An agent may prepare one; finishing it needs `ledger:write`
-
-## SB-040 — A first screen with somewhere to go
-
-**Priority 210. Depends on SB-036.**
-
-A new account opens on an Overview that says there are no accounts and offers
-one button. In a random sample of an expense tracker's users, [76% made their
-first record on the day they signed up][expense-study]. The money guides this
-product carries can be read by an agent, and nothing in the pages tells a person
-they exist.
-
-**Acceptance criteria**
-
-- An empty Overview offers three ways on: bring in a bank file, add an account
-  by hand, or look at an example first
-- Importing a file into an empty ledger opens the account it names, where today
-  the page begins by saying there is no account to import into
-- The example is the demo ledger, shown so that it can never mix with somebody's
-  own books
-- A short list of starter categories is offered once and can be declined, and
-  nothing is created that nobody chose
-- Each empty page says what will appear there, how to put it there, and links
-  the guide for it
-- Nothing here mentions a budget. In the same study [6 to 7% had ever set a
-  limit][expense-study], and tracking comes first
-- "No bank login, ever" is said where somebody is deciding whether to go on, and
-  on the hosted service so is that it carries nobody else's advertising. The
-  house ad stays, and the hosted deployment names no AdSense account
 
 ## SB-041 — Single sign-on, a second factor and passkeys
 
@@ -759,9 +730,48 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first ten are written, tested and waiting for
+**done** is in a release. The first eleven are written, tested and waiting for
 the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-040 — A first screen with somewhere to go
+
+**Priority 210. Done, unreleased, carrying migration 0034. Depends on SB-036.**
+
+A new account opened on an Overview that said there were no accounts and offered
+one button. In a random sample of an expense tracker's users, [76% made their
+first record on the day they signed up][expense-study]. The money guides this
+product carries could be read by an agent, and nothing in the pages told a
+person they exist.
+
+**What was built**
+
+- An empty Overview offers three ways to start: bring in a bank file, add an
+  account by hand, or look at an example first. Somebody whose accounts are all
+  archived is told that instead.
+- Importing a file with no account here asks what to call the one it came from
+  and opens it with the import, on the day of the file's earliest row. An agent
+  does the same with `newAccount`, and needs `ledger:write` for it.
+- The example is one month of the demo ledger, recorded, on a page of its own
+  that calls no route. A test works the recording out again from the file.
+- Twelve starter categories are offered to somebody who has none, with nothing
+  ticked, and the answer is kept with their settings.
+- Every page with nothing on it yet says what will be there and how to put it
+  there, and links a guide on smpl.money. The titles are held to the copies an
+  agent reads.
+- The first screen mentions no budget, and the Overview's Budget panel is shown
+  only to people who have set one. In the same study [6 to 7% had ever set a
+  limit][expense-study].
+- The sign-in page says "No bank login, ever". Where a plan is sold and no
+  AdSense account is named it adds that no other company advertises there.
+
+**What was relaxed**
+
+The Categories page still speaks of budgets, in its Groups section, because a
+group is for budgeting several categories together. And the page saying there is
+no outside advertising works it out from the deployment's settings, so it is
+true of the hosted service while no AdSense account is named there, which is for
+whoever runs it to keep.
 
 ## SB-039 — Suggest a category from the payee's last
 

@@ -462,6 +462,7 @@ describe("a disabled button", () => {
   const WORKING_NOT_BLOCKED = new Set([
     "src/client/App.tsx",
     "src/client/ProposedChanges.tsx",
+    "src/client/StarterCategories.tsx",
     "src/client/TransactionBrowser.tsx",
     "src/client/pages/StagingPage.tsx",
     "src/client/pages/PlanPage.tsx",

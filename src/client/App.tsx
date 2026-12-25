@@ -39,6 +39,7 @@ import { Alert, Button, Field, Input, Note } from "./components.js";
 import AccountsPage from "./pages/AccountsPage.js";
 import AccountDetailPage from "./pages/AccountDetailPage.js";
 import ActivityPage from "./pages/ActivityPage.js";
+import ExamplePage from "./pages/ExamplePage.js";
 import CategoriesPage from "./pages/CategoriesPage.js";
 import CategoryDetailPage from "./pages/CategoryDetailPage.js";
 import PayeeDetailPage from "./pages/PayeeDetailPage.js";
@@ -319,6 +320,15 @@ function SignIn({ error }: { error?: Error }) {
           Every account on one page, with a running balance beside every row. When a total looks
           wrong, you can open it and find the entry that made it wrong. Nothing counts until you say
           so.
+        </p>
+        {/* The two things somebody weighs before handing a page their money. The
+            second is said where a plan is sold, because that is the deployment
+            a stranger signs up to and wonders how it is paid for. */}
+        <p className="auth-promise">
+          No bank login, ever.
+          {options.data?.billingAvailable && !options.data.adsAvailable
+            ? " No advertising from other companies."
+            : null}
         </p>
         {error && !(error instanceof ApiClientError && error.code === "UNAUTHORIZED") ? (
           <Alert>{error.message}</Alert>
@@ -1082,7 +1092,10 @@ function Shell({ session }: { session: Session }) {
         <main className="content" id="main" tabIndex={-1} ref={main}>
           <TimezoneProvider timezone={session.preferences.timezone}>
             <Routes>
-              <Route path="/" element={<DashboardPage />} />
+              <Route
+                path="/"
+                element={<DashboardPage defaultCurrency={session.preferences.defaultCurrency} />}
+              />
               <Route path="/accounts" element={<AccountsPage session={session} />} />
               <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
               <Route path="/budgets" element={<BudgetsPage session={session} />} />
@@ -1108,6 +1121,9 @@ function Shell({ session }: { session: Session }) {
                 element={<ImportPage defaultCurrency={session.preferences.defaultCurrency} />}
               />
               <Route path="/activity" element={<ActivityPage />} />
+              {/* Reached from the first screen: a look at somebody else’s money, and
+                  so not one of the places in the sidebar that hold your own. */}
+              <Route path="/example" element={<ExamplePage />} />
               <Route path="/settings" element={<SettingsPage session={session} />} />
               {/* A separate document, not a tab rendered in place, and the
                   reason is the content security policy: the payment form loads

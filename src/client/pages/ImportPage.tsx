@@ -86,12 +86,17 @@ import {
 } from "../CsvColumns.js";
 import {
   countOf,
+  CREATE,
+  CREATE_ACCOUNT,
   CsvAccounts,
   csvAccountDecisions,
   DECIDE_IN_STAGED,
+  newAccountOf,
+  NewAccountFields,
   openedAccounts,
   withOpenedAccounts,
   type CsvAccountAnswers,
+  type NewAccountAnswer,
 } from "../CsvAccounts.js";
 import { newIdempotencyKey } from "../idempotency.js";
 import { LedgerFileImport } from "../LedgerFileImport.js";
@@ -229,6 +234,9 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   const [statement, setStatement] = useState<StatementPreview | null>(null);
   const [mapping, setMapping] = useState<Partial<CsvMapping>>({});
   const [defaultAccountId, setDefaultAccountId] = useState("");
+  // What opening an account for the file's rows still has to be told.
+  const undescribed: NewAccountAnswer = { name: "", type: "", currency: defaultCurrency };
+  const [described, setDescribed] = useState(undescribed);
   const [accountColumn, setAccountColumn] = useState<string | null>(null);
   const [answers, setAnswers] = useState<CsvAccountAnswers>(new Map());
   // Which file this is, so the accounts one names are never shown for another.
@@ -347,10 +355,16 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     fileAccounts,
     answers,
     writableAccounts,
+    defaultCurrency,
   );
   // Asked for only where a row will land on it.
   const asksForAccount = !namesAccounts || rowsWithoutAccount > 0;
-  const accountForRows = asksForAccount ? defaultAccountId : "";
+  // With no account here there is one thing its rows can go to.
+  const goesTo =
+    defaultAccountId || (accounts.data && !writableAccounts.length && !namesAccounts ? CREATE : "");
+  const opening = asksForAccount && goesTo === CREATE ? newAccountOf(described) : undefined;
+  const newAccount = typeof opening === "string" ? undefined : opening;
+  const accountForRows = asksForAccount && goesTo !== CREATE ? goesTo : "";
 
   // Everything that decides how the file is read. An interpretation made under
   // one of these and shown beside another is worse than no interpretation at
@@ -361,6 +375,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     dateFormat,
     decimalSeparator,
     accountForRows,
+    newAccount,
     accountColumn,
     accountDecisions,
     appExport,
@@ -400,8 +415,11 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       // the alphabetically first of several put a file one press away from
       // landing in an account nobody had named, and the queue would then file
       // every row there.
+      // An account to open was described for the file before this one, whose
+      // bank it may not be.
       const accountId =
-        defaultAccountId || (writableAccounts.length === 1 ? writableAccounts[0]!.id : "");
+        (defaultAccountId === CREATE ? "" : defaultAccountId) ||
+        (writableAccounts.length === 1 ? writableAccounts[0]!.id : "");
       setDefaultAccountId(accountId);
       const column =
         parsed?.remembered?.find((each) => each.accountColumn !== null)?.accountColumn ??
@@ -434,6 +452,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       setFileKey(key);
       setAccountColumn(column);
       setAnswers(new Map());
+      setDescribed(undescribed);
       setResult(null);
       setResultReading("");
       stageMutation.reset();
@@ -457,6 +476,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
         fileName,
         idempotencyKey: stageIdempotencyKey.current,
         defaultAccountId: accountForRows || undefined,
+        newAccount,
         dryRun,
       };
       // A dry run stages nothing and does no per-row work, so there is
@@ -533,11 +553,18 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
           // second one under a name now taken.
           setAnswers((current) => {
             const next = new Map(current);
-            for (const { inputName, accountId } of opened) {
-              next.set(inputName, { ...next.get(inputName)!, goes: accountId! });
+            for (const { inputName, resolvedName, accountId } of opened) {
+              const before = next.get(inputName) ?? {
+                name: resolvedName ?? inputName,
+                type: "" as const,
+                currency: defaultCurrency,
+              };
+              if (inputName) next.set(inputName, { ...before, goes: accountId! });
             }
             return next;
           });
+          const forRows = opened.find((account) => !account.inputName);
+          if (forRows) setDefaultAccountId(forRows.accountId!);
         }
       }
     },
@@ -551,24 +578,23 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   const unreadBecause = columnRefused
     ? "Choose another column."
     : "The file could not be read. Try again.";
+  const newAccountWaits = typeof opening === "string" ? opening : undefined;
   // The first unmet condition, in the order the steps ask for them (`web.md`
   // 12.3), rather than every condition at once. Never "choose a file": these
   // buttons exist only once a file has been previewed, and the preview refuses
   // an empty one. And our own export has nothing to map, so naming columns
   // there sent somebody looking for controls this screen hides.
   const accountsBlockedBecause = !namesAccounts
-    ? defaultAccountId
-      ? undefined
-      : writableAccounts.length
-        ? "Choose the account to post the rows to."
-        : "Create an account to post the rows to first."
+    ? goesTo
+      ? newAccountWaits
+      : "Choose the account to post the rows to."
     : statement
-      ? (waiting ?? undefined)
+      ? (waiting ?? newAccountWaits)
       : named.error
         ? unreadBecause
         : !named.data || named.isFetching
           ? "The accounts in the file are still being read."
-          : (waiting ?? undefined);
+          : (waiting ?? newAccountWaits);
   const columnsBlockedBecause =
     readsItself || statement ? undefined : columnsWaitFor(settledMapping, layout);
   // A file that names its own fields has one way to write them and lists none.
@@ -593,7 +619,10 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // and group like every other count on the page (`common.md` §Prose).
   const resolved = (items: readonly { resolution: string }[], resolution: string) =>
     formatCount(items.filter((item) => item.resolution === resolution).length);
-  const previewAccounts = [...(accounts.data ?? []), ...openedAccounts(accountDecisions)];
+  const previewAccounts = [
+    ...(accounts.data ?? []),
+    ...openedAccounts(accountDecisions, newAccount),
+  ];
   const fileRows: readonly Record<string, string>[] = statement?.rows ?? preview?.rows ?? [];
   const sampleColumns = useMemo(
     () =>
@@ -646,7 +675,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // The one account for every row, or for the rows a named column leaves blank,
   // which may also wait in the queue for theirs.
   const accountForAll =
-    asksForAccount && (writableAccounts.length || namesAccounts) ? (
+    asksForAccount && accounts.data ? (
       <Field
         label={
           namesAccounts
@@ -656,7 +685,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       >
         <Select
           required={!namesAccounts}
-          value={defaultAccountId}
+          value={goesTo}
           onChange={(event) => chooseAccount(event.target.value)}
         >
           {namesAccounts ? (
@@ -671,8 +700,31 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
               {account.name} ({account.currency})
             </option>
           ))}
+          <option value={CREATE}>{CREATE_ACCOUNT}</option>
         </Select>
       </Field>
+    ) : null;
+  const newAccountForAll =
+    asksForAccount && goesTo === CREATE ? (
+      <>
+        <NewAccountFields
+          about="New account for this file"
+          answer={described}
+          currencies={[]}
+          onChange={(part) => {
+            // Chosen, from the first thing said about it. Worked out from there
+            // being no account here, it was forgotten once the import had
+            // opened one, and an import cut short could not be sent again.
+            setDefaultAccountId(CREATE);
+            setDescribed((current) => ({ ...current, ...part }));
+          }}
+        />
+        <Note>
+          It opens on the day of the file&apos;s earliest row, at a starting balance the file gives
+          or at zero. If it held money before that, edit it on Accounts afterward and change its
+          opening balance.
+        </Note>
+      </>
     ) : null;
 
   const accountsInFile = fileAccounts.length ? (
@@ -738,17 +790,6 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
           </div>
         </div>
         {accounts.error ? <Alert>{accounts.error.message}</Alert> : null}
-        {/* No account is a note beside the import rather than an empty state in
-            place of it: a file that names its accounts opens them itself.
-            "No account", not "no accounts yet": this list leaves archived
-            accounts out, so somebody whose accounts are all archived reads it
-            too, and "yet" would be false for them. */}
-        {accounts.data?.length === 0 ? (
-          <Alert kind="info">
-            There is no account here to import into. A file that names its accounts can open them as
-            it is imported. For any other, <Link to="/accounts">create an account</Link> first.
-          </Alert>
-        ) : null}
         {accounts.isPending ? (
           <Skeleton height={64} label="Loading accounts…" />
         ) : accounts.error ? null : accounts.data?.length && !writableAccounts.length ? (
@@ -821,6 +862,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                   {leftOut.length ? <Alert kind="info">{leftOut.join(" ")}</Alert> : null}
                   <div className="form-grid">
                     {accountForAll ? <div className="two-columns">{accountForAll}</div> : null}
+                    {newAccountForAll}
                     {accountsInFile}
                     <FileWayFields questions={statement} ways={ways} onChange={setChosenWays} />
                   </div>
@@ -913,6 +955,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     {accountHeadings.length && accountForAll ? (
                       <div className="two-columns">{accountForAll}</div>
                     ) : null}
+                    {newAccountForAll}
                     {named.error ? (
                       <Alert>
                         {named.error.message}{" "}

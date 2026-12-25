@@ -318,8 +318,9 @@ export default function PayeesPage() {
           body={
             payees.data?.length
               ? waysOut(ways)
-              : "Payees appear here when you commit or stage a transaction."
+              : "Everybody you pay or are paid by is listed here, with how many transactions name them. Add one on Transactions, or bring in a bank file."
           }
+          guide={payees.data?.length ? undefined : "find-your-subscriptions"}
         />
       )}
       <ConfirmDialog

@@ -24,6 +24,12 @@ the way they do; this page only tells you *what to do*.
 
 ## Set up your accounts
 
+When you first sign in, **Overview** offers three ways to start: bring in a bank
+file, add an account by hand, or look at an example first. The example is a made-up
+household. Nothing on it is in your books, and there is nothing to clear out
+afterward. This section is the second way. The first is
+[Import a bank file](#import-a-bank-file).
+
 An account is anywhere money sits or is owed: a checking account, a savings
 account, a credit card, a loan, cash in a drawer.
 
@@ -36,6 +42,10 @@ account, a credit card, a loan, cash in a drawer.
    asks for a **Starting amount** instead. Enter what you owe as a plain
    positive number and leave **Starting balance type** on **Amount owed**.
 4. Press **Create account**.
+
+Once you have an account, **Overview** and **Categories** offer a few categories
+to begin with. Tick any that fit and press **Add chosen categories**, or press
+**No thanks**. You are asked once, and you can add your own whenever you like.
 
 Start with the accounts you actually use. You can add more whenever you like,
 unless you are on the **Free** plan of a deployment that sells plans and every
@@ -163,16 +173,23 @@ category side to divide.
 
 ## Import a bank file
 
+You can do this first, before there is any account here.
+
 1. Download a statement from your bank. OFX, QFX (often called Quicken or
    Web Connect), QIF and camt.053 files need no setting up, so take one of
    those if your bank offers it. A CSV works too.
 2. Open **Import/Export** and, under **Import a CSV or bank file**, choose the
    file. For a CSV, check the columns it found: which one is the date, the
-   amount (or debit/credit pair), the payee. Press **Dry run** to see how each
-   row will be read before anything is saved.
-3. Press **Stage all rows**. They land in **Staged**, a review queue where
+   amount (or debit/credit pair), the payee.
+3. Choose the account the rows go to, or **Create a new account** and give it a
+   name, a type and a currency. A new one opens on the day of the file's
+   earliest row, at a starting balance the file gives or at zero. If it held
+   money before that, change its opening balance on **Accounts** afterward.
+4. Press **Dry run** to see how each row will be read before anything is saved,
+   and open anything the file asks about.
+5. Press **Stage all rows**. They land in **Staged**, a review queue where
    nothing counts toward balances yet.
-4. Press the **Review these N rows** link, look the batch over, fix anything
+6. Press the **Review these N rows** link, look the batch over, fix anything
    the importer flagged (a row missing an account, an unreadable date), and
    press **Commit selected**. If a row can't be committed, none are, and the
    message says which.
@@ -715,7 +732,8 @@ your honesty. The report only works if the entries are true.
   week has not moved. Archived accounts are left out until you tick **Include
   archived accounts** under the range, which counts them and what moved
   through them and marks each one "(archived)"; the choice is kept in the
-  page's address, as it is on Reports. Below those, **Budget** shows where the period stands —
+  page's address, as it is on Reports. Below those, once you have set a budget,
+  **Budget** shows where the period stands —
   what it has spent against what it may spend — and under it every group and
   category you have budgeted, whether or not anything has been spent against
   them yet, each category linking to its own page. Categories with no budget are

@@ -5,7 +5,7 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** Six migrations, which run themselves, no new
+**Nothing to do by hand so far.** Seven migrations, which run themselves, no new
 setting, and a deployment that changes nothing starts and serves what it did.
 Every agent connected before the upgrade stays connected after it. This note is
 written as work lands rather than when the release is cut.
@@ -64,6 +64,15 @@ one, so a commit it answers during the upgrade leaves the rows uncategorized
 even where you said to use them. They are in the books and can be categorized
 there.
 
+**The seventh, `0034_starter_categories_answered.sql`, rewrites no row** either.
+It adds one more column to each person's settings: whether they have answered
+the offer of categories to begin with. Only somebody with no category at all is
+ever offered it.
+
+**The Overview no longer shows an empty Budget panel** to somebody who has never
+set a budget. Budgets is still in the sidebar, and the panel is there as soon as
+one is set.
+
 **A token you gave an agent now works on `/api/v1` as well as `/mcp`**, on the
 scopes you allowed it and for nothing more. Deleting an account, passwords and
 billing take none. If a proxy in front of your deployment let `/mcp` through for
@@ -92,7 +101,8 @@ are for the two halves of a transfer: two at `ledger:read`, three at
 `preview_csv` and `stage_csv` say more about a file, about 1,000 tokens at
 `ledger:read` and 1,900 above it. A waiting row carries the category suggested
 for it, about 700 tokens at `ledger:read`, 1,000 at `ledger:stage` and 1,300 at
-`ledger:write`.
+`ledger:write`. The two tools that stage a file can open one account for it,
+about 500 tokens above `ledger:read`.
 
 **An agent allowed only to propose can now ask to change what is already in the
 books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody

@@ -374,7 +374,8 @@ describe("a scrolling table", () => {
     // pattern has to be a decision rather than something that slips in.
     // Sixteen with the Simple Balance file's preview, which draws two tables:
     // what happens to each kind of record, and every record on request.
-    expect(checked).toBe(16);
+    // Seventeen with the example ledger's one table, drawn twice.
+    expect(checked).toBe(17);
   });
 });
 
@@ -685,6 +686,10 @@ describe("a page-scoped class", () => {
     ["import-batches", "The import-batch list, read by the staged queue as well"],
     ["template-blank", "A template's unfilled field, shown wherever one is applied"],
     ["account-mini-list", "The dashboard's compact account list"],
+    [
+      "dashboard-detail-grid",
+      "The two panels under one currency's figures, in the part the Overview and the example share",
+    ],
     ["account-mini-group", "One type's accounts inside it"],
     ["account-mini-heading", "Same list"],
     ["account-mini-row", "Same list"],

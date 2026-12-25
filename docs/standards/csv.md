@@ -239,7 +239,7 @@ was responsible for — and the defect is in this guide, not in the code.
 
 **Settled.** The download filename is dated in the person's own timezone,
 through `todayIn(timezone)` like every other "today" in this product
-(`src/server/services/import-export.ts:1913-1920`). It used to read the server
+(`src/server/services/import-export.ts:1971-1978`). It used to read the server
 clock, so somebody at UTC+13 downloading at 09:00 got yesterday's date on the
 file — the one thing a dated filename exists to get right.
 
@@ -249,7 +249,7 @@ file — the one thing a dated filename exists to get right.
 
 Papa Parse guesses the delimiter and the preview reports what it guessed, both
 in the API response (`CsvPreview.delimiter`, `src/shared/csv.ts:405`) and on
-screen (`src/client/pages/ImportPage.tsx:841-847`). The import screen says so
+screen (`src/client/pages/ImportPage.tsx:883-889`). The import screen says so
 before a file is chosen: "Comma, semicolon, and tab delimiters are detected
 automatically."
 
@@ -321,7 +321,7 @@ function — and leaving it in the page was the obvious alternative only because
 the page was where it had first been needed. The page still works both out
 itself in one case, a rolling update serving this bundle against a server from
 before the preview carried them, and does it with the same two shared
-functions (`src/client/pages/ImportPage.tsx:267`, `:398`), so even then there
+functions (`src/client/pages/ImportPage.tsx:275`, `:413`), so even then there
 is one rule.
 
 It is a guess, and both callers are told so. It starts from the headings and is
@@ -541,7 +541,7 @@ report's label re-imports as a category by that name.
 **House.** An export writes these, in this order. Order is not part of the
 contract: recognition and reading are both by header name (`isAppExportCsv`
 compares a `Set`, `src/shared/csv.ts:100-103`; `appExportDraft` reads every column
-by name, `src/server/services/import-export.ts:383-569`).
+by name, `src/server/services/import-export.ts:387-573`).
 
 *Checked by:* `tests/csv-guide.test.ts`, "are recognized in any order, and read
 by name" — the nineteen recognition columns written in reverse are still
@@ -593,7 +593,7 @@ the file came from, and nothing anywhere else.
 account ids are, and so is `source_account_name`, since `account_name` says the
 same thing. `transaction_id` identifies nothing here either: it is compared only
 with the raw rows of other files (section 10), and the comment at
-`src/server/services/import-export.ts:473-474` records what happened when it was
+`src/server/services/import-export.ts:477-478` records what happened when it was
 not treated that way, which is that the duplicate check keyed on a foreign
 ledger's primary key.
 
@@ -628,7 +628,7 @@ defines format evolution, so this is our own invention. The rules for it:
   does.
 - When it changes, the old reader stays reachable.
 - The token is checked per row, not per file
-  (`src/server/services/import-export.ts:392-402`). A row whose token is missing
+  (`src/server/services/import-export.ts:396-406`). A row whose token is missing
   or unrecognized is staged with one issue and nothing else read from it.
 
 Today the token is `simple-balance-csv-1` (`src/shared/csv.ts:31`).
@@ -711,7 +711,7 @@ install, then commit the queue. **Preserved:**
 - The payee to within `cleanHumanName`: NFKC, trimmed, internal whitespace
   collapsed, and rewritten to the receiving ledger's canonical spelling where it
   already has one (section 9). `canonicalizeImportedPayees`
-  (`src/server/services/import-export.ts:614-657`) does that on every import, so
+  (`src/server/services/import-export.ts:618-661`) does that on every import, so
   `ACME  Co` comes back as `ACME Co` and a payee the receiving ledger already
   spells its own way comes back in that spelling. Byte-exact payee text is not
   preserved and is not meant to be.
@@ -720,7 +720,7 @@ install, then commit the queue. **Preserved:**
 - The category, by name, matched or created in the receiving ledger. Including
   on a transfer, which stages as a partial rather than a draft and had its
   category silently dropped until the resolver learned to look there
-  (`src/server/services/import-export.ts:840-843`).
+  (`src/server/services/import-export.ts:844-847`).
 - The split, leg by leg, by category name, with each leg's note.
 - The account, by name, and a transfer with both of its accounts, when the
   import reads them (section 9).
@@ -736,11 +736,11 @@ different person import an export of someone else's ledger").
 | The transaction id | It is a foreign ledger's primary key |
 | Account ids | A foreign ledger's primary keys |
 | An account's type, opening balance and everything else about it | Not in the format. An account an import opens starts at zero, and the person says its type. A Simple Balance file carries the rest |
-| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1543-1555`) |
+| The category id, where this ledger does not own it | It is dropped so the name can resolve instead, rather than importing with no category at all (`src/server/services/import-export.ts:1601-1613`) |
 | Leg ids | Same reason as category ids |
 | The currency | It comes from the account (section 5) |
 | `effective_rate` | Recomputed from the two amounts |
-| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1824-1829`) |
+| Deleted transactions | Never exported. The format has no column saying an entry is void, so a row indistinguishable from live money would go in front of the importer and reading it back would raise the amount from the dead (`src/server/services/import-export.ts:1882-1887`) |
 | Version, timestamps, audit history, template and recurrence provenance | Not in the format. An import is new provenance |
 | Committed status | See below |
 | Byte-exact payee capitalization and spacing | `cleanHumanName` and the canonical rewrite above |
@@ -849,7 +849,7 @@ preserved on what gets stored and ignored on what gets matched.
 - **Payees.** An imported payee is rewritten to the spelling the payee screen
   already considers canonical, using the same query and the same comparator that
   screen uses (`canonicalizeImportedPayees`,
-  `src/server/services/import-export.ts:614-657`). Two copies of "which spelling
+  `src/server/services/import-export.ts:618-661`). Two copies of "which spelling
   wins" is two places for the answer to drift.
 - **Accounts**, when the import sends `accountColumn`
   (`src/server/services/csv-accounts.ts`). A name matches the one account here
@@ -875,8 +875,15 @@ preserved on what gets stored and ignored on what gets matched.
   column naming more than five hundred accounts is some other column, so a guess
   is dropped and a choice refused.
 
-  A row naming no account goes to the one chosen for the import, or is staged
-  asking for one. A transfer with one side blank is staged asking for it and
+  A row naming no account goes to the one chosen for the import, or to one
+  opened for it with `newAccount`, or is staged asking for one. **The account
+  such rows go to can be opened with the import**, on the terms a named one is,
+  because a file is what most people have on their first day and it had to wait
+  for a form. Sending both is refused: an import that named an account here and
+  opened another would leave the second empty. Nothing is opened for a file with
+  no row to put in it, one whose every line is here already among them, and one
+  that states another currency than the account is to be opened in is refused, as
+  a named one is. A transfer with one side blank is staged asking for it and
   never takes the chosen account, which would invent half of a movement. In
   another product's file two rows for one transfer stay two rows: those files do
   not reliably mark one, and pairing them is a guess about somebody's money.
@@ -1005,7 +1012,7 @@ refuses whole at its own level, before writing anything:
 
 - **The file.** `stageCsv` refuses the whole file for a file-level fault: over the byte limit, over the row cap, unterminated
   quotes (`MissingQuotes` or `InvalidQuotes`,
-  `src/server/services/import-export.ts:1210-1225`), an
+  `src/server/services/import-export.ts:1216-1231`), an
   account the caller does not own, or no mapping for a file we do not recognize.
   It never refuses a file for a bad row.
 - **The batch.** One import is one `import_batch`, and the queue can be
@@ -1090,7 +1097,7 @@ Blank lines are skipped before anything is counted, so an interior blank leaves
 the number one low; a trailing blank, which is the common case, comes after
 everything it could shift. Nothing else numbers a row at all: the queue shows no
 position (`src/client/pages/StagingPage.tsx:1446-1501`) and a staged row stores
-no source row number (`src/server/db/schema.ts:1011-1178`), so a queue entry is
+no source row number (`src/server/db/schema.ts:1014-1181`), so a queue entry is
 traceable to a line only through its `raw_data`.
 
 *Checked by:* `tests/domain.test.ts` ("reports the file's own line for a row with
@@ -1104,7 +1111,7 @@ right preview and a wrong import is a bug rather than a surprise.
 Before a dry run the panel shows the file's own cells. A dry run replaces them
 with the first rows as the server read them — date, payee, account, category,
 amount and the issues each row carries — out of the same `sample` an MCP caller
-receives (`src/server/services/import-export.ts:1579`), rendered through
+receives (`src/server/services/import-export.ts:1637`), rendered through
 `summarizeStagedDraft`, which is the queue's own summarizer rather than a second
 copy of it. A row that could not be assembled is shown from its `partial`.
 
@@ -1119,7 +1126,7 @@ answer to the counts and the sample in the insert's own words: the archived
 sentence `getOwnedAccounts` throws, which is one constant for that reason
 (`ACCOUNT_UNAVAILABLE`, `src/server/services/transactions.ts:207`), and the
 freeze refusal `assertAccountsWritable` throws
-(`src/server/services/import-export.ts:1524-1534`). It is added to the preview
+(`src/server/services/import-export.ts:1582-1592`). It is added to the preview
 and not at the insert, which already files it, or the stored row would carry it
 twice.
 
@@ -1189,7 +1196,7 @@ the same number.
 - **Bytes.** `CSV_MAX_BYTES`, default 10 MiB, configuration ceiling 100 MiB,
   measured as UTF-8 bytes of the decoded string and enforced at the preview as
   well as at the stage, because a file too large to import should say so before
-  somebody maps its columns (`src/server/services/import-export.ts:125-136`).
+  somebody maps its columns (`src/server/services/import-export.ts:129-140`).
 - **The request envelope.** A CSV route and `/mcp` are sized at six times
   `CSV_MAX_BYTES` plus 64 KiB, the six being the worst case for JSON string
   escaping (`src/server/http-security.ts:388-389`, `:1124`).
@@ -1242,7 +1249,7 @@ export somebody is most likely to want to open — "did it work, or is my filter
 wrong?" — was the one that could not be opened.
 
 It now takes its columns from a declared list when there are no rows to take
-them from (`src/server/services/import-export.ts:1773-1796`).
+them from (`src/server/services/import-export.ts:1831-1854`).
 
 *Checked by:* `tests/integration/import-export.integration.test.ts`, which
 asserts the empty file's header is character-for-character the header a
@@ -1272,7 +1279,7 @@ and never neutralize the channel.**
   close at this function, bracketing a neighbour, while the next bullet spelled
   its own as doc-comment-plus-function — one guide, one list, two rules.
 - It is applied to exactly eight columns, named at the call site
-  (`src/server/services/import-export.ts:1887-1899`): `payee`, `description`,
+  (`src/server/services/import-export.ts:1945-1957`): `payee`, `description`,
   `category_name`, `external_id`, `notes`, `account_name`,
   `source_account_name`, `destination_account_name`. Free text a person reads,
   and nothing else.

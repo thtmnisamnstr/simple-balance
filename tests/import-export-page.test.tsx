@@ -179,10 +179,7 @@ describe("the page", () => {
     renderPage({ accounts: [] });
     const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     expect(await within(csv).findByRole("heading", { name: "Choose a file" })).toBeVisible();
-    expect(within(csv).getByRole("link", { name: "create an account" })).toHaveAttribute(
-      "href",
-      "/accounts",
-    );
+    expect(within(csv).queryByRole("heading", { name: "Every account is frozen" })).toBeNull();
     expect(exportButton()).toBeEnabled();
   });
 

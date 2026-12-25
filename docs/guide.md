@@ -347,8 +347,8 @@ discarded.
 
 ## Reading it back
 
-**Overview** covers balances, cash flow, spending by category and where
-your budget stands, over any date range, and the range is in the URL, so you can
+**Overview** covers balances, cash flow, spending by category and, once you have
+set one, where your budget stands, over any date range, and the range is in the URL, so you can
 link to it. It stops at today whatever range you pick, because money dated next
 month is not money you have. Each category in the spending panel links to its own
 page, carrying the range with it.

@@ -1204,7 +1204,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
         <EmptyState
           icon={Target}
           title="Nothing budgeted in this range"
-          body="Set a budget above, or widen the dates."
+          body="Set a budget above and what you spend is shown against it here. If you have one already, widen the dates."
+          guide="make-a-budget"
         />
       ) : (
         periods.map((period) => {

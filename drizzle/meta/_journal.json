@@ -239,6 +239,13 @@
       "when": 1798168226272,
       "tag": "0033_suggested_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798171163495,
+      "tag": "0034_starter_categories_answered",
+      "breakpoints": true
     }
   ]
 }

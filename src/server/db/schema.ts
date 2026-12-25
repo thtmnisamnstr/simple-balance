@@ -418,6 +418,9 @@ export const userPreferences = pgTable(
     // last filed under. On for everybody, those who were here before it too: it
     // writes nothing until somebody says to use one.
     suggestCategories: boolean("suggest_categories").default(true).notNull(),
+    // Whether the starter categories have been answered, by taking some or by
+    // turning them down, which is what offering them once means.
+    starterCategoriesAnswered: boolean("starter_categories_answered").default(false).notNull(),
     ...timestamps,
   },
   (table) => [

@@ -983,6 +983,18 @@ nothing; a dry run lists them.
 account. A transfer in our own export arrives with both sides, and one that
 another file already brought is left out and counted in `skippedCount`.
 
+**With no account here for a file to go to, open one with it.** Send
+`newAccount` instead of `defaultAccountId`, and ask the person for all three:
+
+```json
+{ "name": "Everyday checking", "type": "checking", "currency": "USD" }
+```
+
+It needs `ledger:write`, opens on the file's earliest row or on `openingDate`,
+and starts at zero or at the balance the file gives. Its id comes back in
+`referenceResolution.accounts`, under an empty `inputName`. Send one or the
+other, never both. `stage_statement_file` takes it too.
+
 Choose one that is neither archived nor frozen; `list_accounts` reports
 both. Staging onto either is not refused, because the rows can still be given
 another account in the queue, but every row is stored with an issue saying why
@@ -1024,7 +1036,8 @@ rows, and:
   lands in. One you have been asked about before is matched to where its rows
   went last time. Ask the person about each `undecided` one, as for a CSV.
 - `rowsWithoutAccount`: the rows that name none, which is every row of most QIF
-  files a bank writes. `defaultAccountId` takes them.
+  files a bank writes. `defaultAccountId` takes them, or `newAccount` opens an
+  account for them.
 - `dateFormats` and `decimalSeparators`: how a QIF may be read. **More than one
   means the file cannot say**, and `dateExample` or `amountExample` is a value
   that reads two ways. Ask the person. Staging is refused until you send the
@@ -1033,7 +1046,7 @@ rows, and:
   ones, which the bank sends again once they are booked.
 
 `stage_statement_file` puts the rows in Staged. `accountDecisions`,
-`defaultAccountId`, `dryRun` and `idempotencyKey` mean what they mean on
+`defaultAccountId`, `newAccount`, `dryRun` and `idempotencyKey` mean what they mean on
 `stage_csv`, and so do the limits and what `ledger:stage` may do. An account it
 opens starts with the balance the file says it had before its first line. A line
 an earlier statement already brought is left out and counted in `skippedCount`,

@@ -374,6 +374,15 @@ integration("files laid out by somebody else", () => {
       dryRun: true,
     });
     expect(whole.staged).toMatchObject({ rowCount: 2, leftOut: { openingBalances: 0 } });
+    // An account opened for the whole file starts at it, with no row to commit.
+    const opened = await stageAsSuggested(actor, csv, {
+      accountColumn: undefined,
+      accountDecisions: undefined,
+      newAccount: { name: "New card", type: "credit_card", currency: "USD" },
+    });
+    expect(opened.staged).toMatchObject({ rowCount: 1, leftOut: { openingBalances: 0 } });
+    await commitAll(actor, opened.staged.stagedIds);
+    expect(await balances(actor)).toEqual({ Card: 0, "New card": -260 });
   });
 
   it("leaves a Firefly III transfer between two names of one account for somebody", async () => {

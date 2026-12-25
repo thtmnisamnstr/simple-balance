@@ -66,7 +66,14 @@ async function open(
     accounts = [checking, euros],
     stage = {},
     previews = {},
-  }: { accounts?: Account[]; stage?: Body; previews?: Record<string, CsvPreview> } = {},
+    cutShort,
+  }: {
+    accounts?: Account[];
+    stage?: Body;
+    previews?: Record<string, CsvPreview>;
+    /** The account a first stage had opened by the time it failed. */
+    cutShort?: Account;
+  } = {},
 ) {
   const sent: { preview: Body[]; stage: Body[] } = { preview: [], stage: [] };
   vi.stubGlobal(
@@ -82,6 +89,13 @@ async function open(
       }
       if (pathname === "/api/v1/csv/stage") {
         sent.stage.push(body);
+        if (cutShort && sent.stage.length === 1) {
+          accounts.push(cutShort);
+          return Response.json(
+            { error: { code: "PARTLY_DONE", message: "Stage the same file again to finish." } },
+            { status: 500 },
+          );
+        }
         return Response.json({
           rowCount: 2,
           validCount: 2,
@@ -95,20 +109,22 @@ async function open(
       return new Response("Not found", { status: 404 });
     }),
   );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { container } = render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <BrowserRouter>
         <ImportPage defaultCurrency="CAD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );
   await screen.findByRole("heading", { name: "Choose a file" });
-  const chosen = new File(["the file"], "bank.csv", { type: "text/csv" });
-  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [chosen] } });
+  const chooseFile = (name = "bank.csv") =>
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["the file"], name, { type: "text/csv" })] },
+    });
+  chooseFile();
   await screen.findByRole("heading", { name: /Map the columns|Check the accounts/ });
-  return sent;
+  return { ...sent, client, chooseFile };
 }
 
 const dryRun = () => screen.getByRole("button", { name: "Dry run" });
@@ -258,10 +274,104 @@ describe("a CSV whose rows name their own accounts", () => {
 
   it("imports into a ledger with no account at all", async () => {
     const sent = await open({ ...file, accounts: [named("Brokerage")] }, { accounts: [] });
-    choose('"Brokerage" goes to', "create");
+    // Nothing to choose between, so the one thing asked is what no file says.
+    expect(screen.getByLabelText('"Brokerage" goes to')).toHaveValue("create");
+    expect(screen.getByLabelText("Account name")).toHaveValue("Brokerage");
+    expect(screen.getByLabelText("Currency")).toHaveValue("CAD");
+    expect(dryRun()).toHaveAccessibleDescription('Choose a type for the new account "Brokerage".');
     choose("Account type", "investment");
     fireEvent.click(dryRun());
     await waitFor(() => expect(sent.stage).toHaveLength(1));
+    expect(sent.stage[0]!.accountDecisions).toEqual([
+      {
+        key: "Brokerage",
+        action: "create",
+        name: "Brokerage",
+        type: "investment",
+        currency: "CAD",
+      },
+    ]);
+  });
+
+  const unnamed: CsvPreview = {
+    ...file,
+    headers: ["Date", "Payee", "Amount"],
+    accountColumn: null,
+    accounts: [],
+  };
+
+  it("opens an account for a file that names none, where none is here", async () => {
+    const opened = {
+      ...named(""),
+      resolution: "new" as const,
+      accountId: checking.id,
+      resolvedName: "First Bank",
+    };
+    const sent = await open(unnamed, {
+      accounts: [],
+      stage: {
+        importBatchId: "batch",
+        referenceResolution: { accounts: [opened], categories: [], payees: [] },
+      },
+    });
+    expect(screen.queryByText(/no account here to import into/)).toBeNull();
+    expect(screen.getByLabelText("Account")).toHaveValue("create");
+    expect(screen.getByRole("group", { name: "New account for this file" })).toBeVisible();
+    expect(dryRun()).toHaveAccessibleDescription("Name the new account.");
+    choose("Account name", "First Bank");
+    expect(dryRun()).toHaveAccessibleDescription("Choose a type for the new account.");
+    choose("Account type", "checking");
+    fireEvent.click(screen.getByRole("button", { name: /Stage all rows/ }));
+    await waitFor(() => expect(sent.stage).toHaveLength(1));
+    expect(sent.stage[0]).toMatchObject({
+      newAccount: { name: "First Bank", type: "checking", currency: "CAD" },
+    });
+    expect(sent.stage[0]).not.toHaveProperty("defaultAccountId");
+    // It is here now, so pressing again must not ask for a second.
+    await waitFor(() =>
+      expect(screen.queryByRole("group", { name: "New account for this file" })).toBeNull(),
+    );
+  });
+
+  it("sends the same request again once the account it opened is here", async () => {
+    const { stage, client } = await open(unnamed, { accounts: [], cutShort: checking });
+    choose("Account name", "First Bank");
+    choose("Account type", "checking");
+    fireEvent.click(screen.getByRole("button", { name: /Stage all rows/ }));
+    expect(await screen.findByText(/Stage the same file again/)).toBeVisible();
+    await client.refetchQueries({ queryKey: ["accounts"] });
+    expect(await screen.findByRole("option", { name: "Checking (USD)" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Account")).toHaveValue("create");
+    fireEvent.click(screen.getByRole("button", { name: /Stage all rows/ }));
+    await waitFor(() => expect(stage).toHaveLength(2));
+    expect(stage[1]).toEqual(stage[0]);
+  });
+
+  it("describes the new account again for another file", async () => {
+    const { chooseFile } = await open(unnamed, { accounts: [] });
+    choose("Account name", "First Bank");
+    choose("Account type", "checking");
+    expect(dryRun()).toBeEnabled();
+    chooseFile("another.csv");
+    expect(await screen.findByText(/another\.csv/)).toBeVisible();
+    await waitFor(() => expect(dryRun()).toHaveAccessibleDescription("Name the new account."));
+  });
+
+  it("offers a new account beside the ones here, and picks none", async () => {
+    const sent = await open(unnamed);
+    const account = screen.getByLabelText("Account");
+    expect(account).toHaveValue("");
+    expect(
+      within(account)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Choose an account", "Checking (USD)", "Euros (EUR)", "Create a new account"]);
+    expect(dryRun()).toHaveAccessibleDescription("Choose the account to post the rows to.");
+    choose("Account", euros.id);
+    fireEvent.click(dryRun());
+    await waitFor(() => expect(sent.stage).toHaveLength(1));
+    expect(sent.stage[0]).toMatchObject({ defaultAccountId: euros.id });
+    expect(sent.stage[0]).not.toHaveProperty("newAccount");
   });
 
   it("offers none of it to a server that cannot read accounts", async () => {

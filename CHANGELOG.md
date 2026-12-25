@@ -87,6 +87,27 @@ turns it off.
 Agents see it too, as `suggestedCategory` on a waiting row, and say which to use
 when they commit.
 
+**A new account opens on somewhere to go.** It used to open on an Overview that
+said there were no accounts and offered one button. It now offers three ways to
+start: bring in a file from your bank, add an account by hand, or look at an
+example first. The example is a month of a made-up household's books. It is a
+page to look at and nothing on it is in yours.
+
+A bank file can now be the first thing you do. Import it with no account here
+and the page asks what to call the account it came from, what kind it is and
+which currency, then opens it with the import. **Create a new account** is also
+in the list whenever a file asks where its rows go.
+
+Once there is an account, the Overview and Categories offer a short list of
+categories to begin with. Nothing is ticked, it is asked once, and **No thanks**
+is an answer. Every page with nothing on it yet says what will be there and how
+to put it there, and links the guide that explains it.
+
+The Overview's Budget panel shows only for people who have set a budget, and the
+sign-in page says there is no bank login. An agent opens an account the same way
+with `newAccount` on `stage_csv` and `stage_statement_file`, which needs
+`ledger:write`.
+
 **A program of your own can use the HTTP API.** `/api/v1` answered a signed-in
 browser and nothing else. It now also takes the token an agent gets, so a script
 or another application signs in the same way, is approved on the same screen,

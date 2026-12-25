@@ -45,6 +45,7 @@ import {
   type CsvRowAccount,
   type CsvSampleRow,
   type CategoryResolution,
+  type ImportNewAccount,
   type PayeeResolution,
 } from "../../shared/csv.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
@@ -65,6 +66,7 @@ import {
   assertStatusColumn,
   csvEntries,
   csvProgramOf,
+  csvRowCurrency,
   csvStatusValues,
   feeIsNegative,
   outIsUnsigned,
@@ -81,6 +83,8 @@ import {
   accountsNamedIn,
   assertAccountColumn,
   assertCsvAccountCount,
+  assertMayOpenAccounts,
+  either,
   planCsvAccounts,
   repeatedTransfers,
   csvAccountOf,
@@ -1052,7 +1056,7 @@ function namingOpened(row: CsvStageRow, opened: ReadonlyMap<string, string>): Cs
 /** What a file's rows come to, whichever way they are read. */
 type CsvReading = Pick<
   ImportSource<CsvRow>,
-  "rows" | "about" | "namedIn" | "dateOf" | "drafts" | "categoryColumn"
+  "rows" | "about" | "namedIn" | "currencyOf" | "dateOf" | "drafts" | "categoryColumn"
 > & {
   openings: CsvOpening[];
   leftOut: Omit<CsvLeftOut, "openingBalances">;
@@ -1065,6 +1069,7 @@ const appExportReading = (rows: CsvRow[], accountColumn: string | undefined): Cs
   openings: [],
   leftOut: nothingLeftOut,
   namedIn: accountColumn ? (row) => accountsNamedIn(row, accountColumn, true) : null,
+  currencyOf: (row) => accountsNamedIn(row, APP_CSV_ACCOUNT_COLUMN, true)[0]!.currency,
   dateOf: (row) => row.date ?? null,
   drafts: (kept, accountsOf) =>
     kept.map((row) => appExportDraft(row, accountsOf(row), Boolean(accountColumn))),
@@ -1128,6 +1133,7 @@ function mappedReading(
     openings,
     leftOut,
     namedIn: accountColumn ? (row) => accountsNamedIn(row, accountColumn, false, mapping) : null,
+    currencyOf: (row) => csvRowCurrency(row, mapping),
     dateOf: (row) => csvRowDate(row, layout),
     drafts: (kept, accountsOf) => {
       const accountOf = (row: CsvRow) => accountsOf(row)[0]!;
@@ -1174,8 +1180,8 @@ function settledLayout(
 /** What each account held before the file starts, and the rows that said so. */
 function openingsByAccount(openings: readonly CsvOpening[], namedIn: CsvReading["namedIn"]) {
   const held = new Map<string, { date: string | null; amount: string }>();
-  for (const { row, date, amount } of namedIn ? openings : []) {
-    const key = normalizeHumanName(namedIn!(row)[0]!.name);
+  for (const { row, date, amount } of openings) {
+    const key = normalizeHumanName(namedIn?.(row)[0]?.name ?? "");
     const before = held.get(key);
     const [first = null] = [before?.date, date].filter((day) => day != null).sort();
     held.set(key, { date: first, amount: before ? addDecimalText(before.amount, amount) : amount });
@@ -1234,15 +1240,7 @@ export async function stageCsv(
     (!mapping || parsed.accountColumn === FIREFLY_ACCOUNT_COLUMN);
   const accountColumn = parsed.accountColumn ?? (firefly ? FIREFLY_ACCOUNT_COLUMN : undefined);
   if (accountColumn) assertAccountColumn(accountColumn, headers, appExport);
-  if (
-    options.mayCreateAccounts === false &&
-    accountDecisions.some((decision) => decision.action === "create")
-  ) {
-    throw validationError(
-      "Opening an account needs ledger:write. Match the name to an account here, or leave its rows for review.",
-      { field: "accountDecisions" },
-    );
-  }
+  assertMayOpenAccounts(options.mayCreateAccounts, parsed);
   if (!appExport && !firefly && !mapping) {
     throw validationError("Map the columns this file uses");
   }
@@ -1271,6 +1269,7 @@ export async function stageCsv(
     decimalSeparator: parsed.decimalSeparator ?? ".",
     // Only when sent, for the same reason.
     ...(parsed.accountColumn ? { accountColumn, accountDecisions } : {}),
+    ...(parsed.newAccount ? { newAccount: parsed.newAccount } : {}),
   };
 
   const staged = await stageImport<CsvRow>(
@@ -1292,14 +1291,16 @@ export async function stageCsv(
       checkAccounts: (plan) => assertCsvAccountCount(plan, accountColumn!),
       foreignCategoryIds: appExport,
       delimiter: parsedCsv.delimiter,
-      mapping: () => ({
+      mapping: (accounts) => ({
         ...mapping,
         ...(accountColumn ? { account: accountColumn } : {}),
         ...(layout
           ? {
               layout: {
                 headings: headingsKey(headers),
-                accountId: accountColumn ? null : (parsed.defaultAccountId ?? null),
+                accountId: accountColumn
+                  ? null
+                  : (parsed.defaultAccountId ?? openedForRest(accounts) ?? null),
                 dateFormat: layout.dateFormat,
                 decimalSeparator: layout.decimalSeparator,
                 statusLeftOut: layout.mapping.status
@@ -1336,10 +1337,14 @@ export type ImportSource<Row extends object> = {
   about?: Row[];
   /** The accounts a row names, or null where every row goes to one account. */
   namedIn: ((row: Row) => NamedCsvAccount[]) | null;
+  /** The currency a row states, asked where the one above is null. */
+  currencyOf?: (row: Row) => string | null;
   /** Whether a transfer's side the file leaves unnamed is the account chosen for it. */
   unnamedSides?: boolean;
   dateOf: (row: Row) => string | null;
   defaultAccountId?: string;
+  /** An account to open in place of the one above. */
+  newAccount?: ImportNewAccount;
   accountDecisions?: CsvAccountDecision[];
   /** The rows here already, by place, and what is left of each: nothing, or a row. */
   alreadyHere: (tx: DbTransaction) => Promise<ReadonlyMap<number, Row | null>>;
@@ -1419,19 +1424,27 @@ function openingsHeld<Row extends object>(
   return { rows: held, leftOut };
 }
 
+/** The file's rows less the ones here already, and what is left of one half here. */
+function rowsLeft<Row extends object>(
+  { rows }: Pick<ImportSource<Row>, "rows">,
+  alreadyHere: ImportPlan<Row>["alreadyHere"],
+  held: ReadonlySet<number> = new Set(),
+) {
+  const here = new Map(alreadyHere);
+  return rows.flatMap((row, index) => {
+    if (held.has(index)) return [];
+    const left = here.has(index) ? here.get(index) : row;
+    return left ? [left] : [];
+  });
+}
+
 /** The file's rows as drafts, in the accounts and under the payees settled for them. */
 function draftsOf<Row extends object>(
   source: ImportSource<Row>,
   plan: Pick<ImportPlan<Row>, "here" | "accounts" | "alreadyHere" | "openingsHeld">,
   opened: readonly OpenedAccount[],
 ) {
-  const alreadyHere = new Map(plan.alreadyHere);
-  const held = new Set(plan.openingsHeld.rows);
-  const rawRows = source.rows.flatMap((row, index) => {
-    if (held.has(index)) return [];
-    const left = alreadyHere.has(index) ? alreadyHere.get(index) : row;
-    return left ? [left] : [];
-  });
+  const rawRows = rowsLeft(source, plan.alreadyHere, new Set(plan.openingsHeld.rows));
   const { namedIn, defaultAccountId } = source;
   const accountOf = csvAccountOf(plan.accounts, plan.here, opened, defaultAccountId);
   const accountsOf = namedIn
@@ -1443,6 +1456,10 @@ function draftsOf<Row extends object>(
   return { rawRows, rows: source.drafts(rawRows, accountsOf) };
 }
 
+/** The account opened for the rows that name none, once it has been. */
+const openedForRest = (accounts: readonly CsvFileAccount[]) =>
+  accounts.find((file) => !file.inputName)?.accountId;
+
 /** What opening the accounts a plan creates needs of the file and the ledger. */
 const openingsFor = <Row extends object>(
   source: ImportSource<Row>,
@@ -1453,9 +1470,7 @@ const openingsFor = <Row extends object>(
     ...plan.accounts.flatMap((file) => file.accountId ?? []),
     ...(source.defaultAccountId ? [source.defaultAccountId] : []),
   ],
-  earliest: source.namedIn
-    ? earliestByAccount(source.rows, source.namedIn, source.dateOf)
-    : new Map<string, string>(),
+  earliest: earliestByAccount(source.rows, source.namedIn ?? (() => [{ name: "" }]), source.dateOf),
   openings: source.openings,
   openedBy: `create_from_${source.kind}`,
 });
@@ -1494,6 +1509,49 @@ async function planImport<Row extends object>(
         `Decide what to do about ${undecided.length === 1 ? `"${undecided[0]!.inputName}"` : `${undecided.length} accounts`} in the file before staging it.`,
         { field: "accountDecisions", count: undecided.length, accounts: undecided },
       );
+    }
+  }
+  if (source.newAccount) {
+    const unnamed = (rows: readonly Row[]) =>
+      rows.flatMap((row): NamedCsvAccount[] => {
+        if (!namedIn) return [{ name: "", currency: source.currencyOf?.(row) ?? null }];
+        const named = namedIn(row);
+        const blank = named.find(({ name }) => !name);
+        return blank && (named.length === 1 || source.unnamedSides) ? [blank] : [];
+      });
+    if (about.length && !unnamed(about).length) {
+      throw validationError(
+        "Every row in this file names its own account, so there is no other to open. Leave newAccount out.",
+        { field: "newAccount" },
+      );
+    }
+    // Only what will be put in it: a statement whose every line is here already
+    // would otherwise leave an empty account behind, on a plan that counts them.
+    const arriving = unnamed(rowsLeft(source, alreadyHere));
+    const currencies = [...new Set(arriving.flatMap(({ currency }) => currency ?? []))];
+    const { name, currency } = source.newAccount;
+    if (currencies.length && !currencies.includes(currency)) {
+      throw validationError(
+        `The file has these rows in ${either(currencies)}, so "${name}" cannot be opened in ${currency}.`,
+        { field: "newAccount", currencies },
+      );
+    }
+    if (arriving.length) {
+      // Under the blank name its rows have, so everything below that looks an
+      // account up by name finds this one.
+      accounts = [
+        ...accounts,
+        {
+          inputName: "",
+          rowCount: arriving.length,
+          currencies,
+          resolution: "new",
+          accountId: null,
+          resolvedName: name,
+          message: null,
+        },
+      ];
+      creates = [...creates, ["", source.newAccount]];
     }
   }
   const settled = {

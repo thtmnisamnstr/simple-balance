@@ -124,7 +124,7 @@ describe("accounts grouped by type", () => {
     render(
       <QueryClientProvider client={client()}>
         <BrowserRouter>
-          <DashboardPage />
+          <DashboardPage defaultCurrency="USD" />
         </BrowserRouter>
       </QueryClientProvider>,
     );
@@ -152,7 +152,7 @@ describe("accounts grouped by type", () => {
     render(
       <QueryClientProvider client={client()}>
         <BrowserRouter>
-          <DashboardPage />
+          <DashboardPage defaultCurrency="USD" />
         </BrowserRouter>
       </QueryClientProvider>,
     );

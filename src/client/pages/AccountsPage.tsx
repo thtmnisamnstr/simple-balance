@@ -457,7 +457,7 @@ export default function AccountsPage({ session }: { session: Session }) {
           body={
             narrowed
               ? waysOut(ways)
-              : `Start with a checking account, savings account, card, or cash wallet.${
+              : `Each account is listed here with what it holds. Start with a checking account, savings account, card, or cash wallet, or bring in a bank file and its account is opened for you.${
                   ways.length ? ` ${waysOut(ways)}` : ""
                 }`
           }
@@ -479,6 +479,7 @@ export default function AccountsPage({ session }: { session: Session }) {
               New account
             </Button>
           }
+          guide={narrowed ? undefined : "net-worth"}
         />
       )}
       <Modal

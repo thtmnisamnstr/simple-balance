@@ -262,7 +262,11 @@ const nothingBudgeted: BudgetReport = {
   ],
 };
 
-function stub(budget: BudgetReport | "error" = report, overview: Summary = summary) {
+function stub(
+  budget: BudgetReport | "error" = report,
+  overview: Summary = summary,
+  plans: unknown[] = [{}],
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -273,6 +277,7 @@ function stub(budget: BudgetReport | "error" = report, overview: Summary = summa
           return Response.json({ error: { message: "nope" } }, { status: 500 });
         return Response.json(budget);
       }
+      if (url.pathname === "/api/v1/budget-plans") return Response.json(plans);
       return Response.json([]);
     }),
   );
@@ -287,7 +292,7 @@ function renderOverview() {
       <TimezoneProvider timezone="UTC">
         <BrowserRouter>
           <Routes>
-            <Route path="/" element={<DashboardPage />} />
+            <Route path="/" element={<DashboardPage defaultCurrency="USD" />} />
           </Routes>
         </BrowserRouter>
       </TimezoneProvider>
@@ -357,6 +362,8 @@ describe("the Overview's archived accounts", () => {
           return Response.json(overview);
         }
         if (url.pathname === "/api/v1/budget-report") return Response.json(report);
+        // One put away, so a ledger showing nothing is not one with nothing in it.
+        if (url.searchParams.get("includeArchived") === "true") return Response.json([{}]);
         return Response.json([]);
       }),
     );
@@ -403,7 +410,7 @@ describe("the Overview's archived accounts", () => {
     expect(screen.getByRole("link", { name: /Current/ })).not.toHaveTextContent("(archived)");
   });
 
-  it("names the box as a way out when the ledger shows nothing", async () => {
+  it("names the box as a way out when every account is archived", async () => {
     stubAndRecord({ ...summary, currencies: [] });
     renderOverview();
     expect(

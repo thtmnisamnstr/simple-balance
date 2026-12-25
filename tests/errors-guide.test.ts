@@ -116,6 +116,16 @@ const SECOND_AUDIENCE = [
       "where the ids and reasons are, and which call reads those rows again.",
   },
   {
+    where: "src/server/services/csv-accounts.ts",
+    declaration: "openCsvAccounts",
+    raises: "validationError",
+    times: 1,
+    because:
+      "An account to open for rows with no day anybody can read. The import page asks for no " +
+      "opening day, so a person is sent to the column or to the Accounts page, and a program " +
+      "is told the field that settles it.",
+  },
+  {
     where: "src/server/services/staging.ts",
     declaration: "stagedRowsMissing",
     raises: "notFound",

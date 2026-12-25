@@ -11,6 +11,8 @@ import {
   csvAccountDecisionsSchema,
   csvDateFormats,
   csvDecimalSeparators,
+  importNewAccountSchema,
+  NEW_OR_CHOSEN_ACCOUNT,
   type CsvDateFormat,
   type CsvDecimalSeparator,
   type CsvFileAccount,
@@ -190,44 +192,50 @@ export const statementPreviewInputSchema = z.object({
   file: fileText.describe("The file's text: QIF, OFX, QFX or a camt.053 XML document."),
 });
 
-export const statementStageInputSchema = z.object({
-  file: fileText.describe(
-    "The file's text, whole. Which of the four formats it is, is read from it.",
-  ),
-  fileName: z
-    .string()
-    .trim()
-    .min(1, enter("a file name"))
-    .max(240, atMost("A file name", 240))
-    .describe(
-      "What the file was called. Recorded on the import batch so somebody can tell one import from another later.",
+export const statementStageInputSchema = z
+  .object({
+    file: fileText.describe(
+      "The file's text, whole. Which of the four formats it is, is read from it.",
     ),
-  idempotencyKey: idempotencyKeySchema,
-  defaultAccountId: uuid()
-    .optional()
-    .describe(
-      "The account for rows the file names none for, which is every row of most QIF files a bank writes. Left out, they stage asking for one.",
+    fileName: z
+      .string()
+      .trim()
+      .min(1, enter("a file name"))
+      .max(240, atMost("A file name", 240))
+      .describe(
+        "What the file was called. Recorded on the import batch so somebody can tell one import from another later.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+    defaultAccountId: uuid()
+      .optional()
+      .describe(
+        "The account for rows the file names none for, which is every row of most QIF files a bank writes. Left out, they stage asking for one.",
+      ),
+    newAccount: importNewAccountSchema,
+    accountDecisions: csvAccountDecisionsSchema.describe(
+      "What to do about the accounts `preview_statement_file` reports as undecided, or to send a matched one elsewhere. Every one needs an answer before anything is staged; a dry run reports which still do. Ask the person rather than choosing for them.",
     ),
-  accountDecisions: csvAccountDecisionsSchema.describe(
-    "What to do about the accounts `preview_statement_file` reports as undecided, or to send a matched one elsewhere. Every one needs an answer before anything is staged; a dry run reports which still do. Ask the person rather than choosing for them.",
-  ),
-  dateFormat: z
-    .enum(csvDateFormats)
-    .optional()
-    .describe(
-      "How to read a QIF's dates, needed when the preview lists more than one dateFormats: the file cannot say whether 03/04/2026 is March or April, so ask the person. The other formats write dates one way and refuse this.",
-    ),
-  decimalSeparator: z
-    .enum(csvDecimalSeparators)
-    .optional()
-    .describe(
-      "Whether a QIF writes 1.234,56 or 1,234.56, needed when the preview lists both decimalSeparators. The other formats refuse this.",
-    ),
-  dryRun: z
-    .boolean()
-    .default(false)
-    .describe("Read the whole file and report what would be staged, without staging anything."),
-});
+    dateFormat: z
+      .enum(csvDateFormats)
+      .optional()
+      .describe(
+        "How to read a QIF's dates, needed when the preview lists more than one dateFormats: the file cannot say whether 03/04/2026 is March or April, so ask the person. The other formats write dates one way and refuse this.",
+      ),
+    decimalSeparator: z
+      .enum(csvDecimalSeparators)
+      .optional()
+      .describe(
+        "Whether a QIF writes 1.234,56 or 1,234.56, needed when the preview lists both decimalSeparators. The other formats refuse this.",
+      ),
+    dryRun: z
+      .boolean()
+      .default(false)
+      .describe("Read the whole file and report what would be staged, without staging anything."),
+  })
+  .refine((input) => !(input.defaultAccountId && input.newAccount), {
+    path: ["newAccount"],
+    message: NEW_OR_CHOSEN_ACCOUNT,
+  });
 
 export const statementExportSelectionSchema = z
   .object({

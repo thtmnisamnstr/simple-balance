@@ -1947,8 +1947,9 @@ export default function StagingPage() {
               ? waysOut([...ways, "widen the date range"])
               : `${
                   start || end ? "Widen the date range to see rows dated outside it. " : ""
-                }Imported rows, drafts you save for later, and anything an agent prepares land here.`
+                }Imported rows, drafts you save for later, and anything an agent prepares wait here until you commit them. None of them counts toward a balance before that.`
           }
+          guide={narrowed ? undefined : "balance-your-checking-account"}
         />
       )}
       <Modal open={Boolean(cloning)} onClose={() => setCloning(null)} title="Stage a transaction">

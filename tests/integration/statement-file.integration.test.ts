@@ -245,6 +245,33 @@ integration("a bank's own statement file", () => {
     expect(audit).toEqual({ operation: "create_from_statement" });
   });
 
+  it("opens an account for a file whose lines name none", async () => {
+    const actor = await person();
+    const file = qifFile(
+      "!Type:Bank",
+      "D03/14/2026 | T-30.00 | PMarket | ^",
+      "D03/13/2026 | T900.00 | PEmployer | ^",
+    );
+    const newAccount = { name: "Everyday", type: "checking", currency: "USD" };
+    const staged = await stage(actor, file, { newAccount });
+    expect(staged).toMatchObject({ rowCount: 2, validCount: 2 });
+    await commitAll(actor, staged.stagedIds);
+    expect(await balances(actor)).toEqual({ Everyday: 870 });
+    const [opened] = await listAccounts(actor);
+    expect(opened).toMatchObject({ openingDate: "2026-03-13" });
+    // Its lines are found again whatever they were filed under, and no name was
+    // remembered for it, since the file gave none.
+    const again = await stage(actor, file, { defaultAccountId: opened!.id });
+    expect(again.referenceResolution.accounts).toEqual([]);
+    // Every line is here, so a second account would be left with nothing in it.
+    const second = await stage(actor, file, { newAccount: { ...newAccount, name: "Second" } });
+    expect(second).toMatchObject({ rowCount: 0, skippedCount: 2 });
+    expect(await listAccounts(actor)).toHaveLength(1);
+    await expect(stage(actor, file, { newAccount, defaultAccountId: opened!.id })).rejects.toThrow(
+      /not both/,
+    );
+  });
+
   it("makes one transfer of the two lines two accounts have of it", async () => {
     const actor = await person();
     const checking = await account(actor, "111");

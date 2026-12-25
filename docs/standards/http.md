@@ -1488,7 +1488,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
 - **House.** `limit` is optional, defaults to 50 and is capped at 200
   (`src/shared/domain.ts:2318`). A server may return fewer rows than asked for.
   **One list differs and keeps it:** `GET /api/v1/import-batches` defaults to 25
-  and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:1031-1049`),
+  and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:1069-1087`),
   because each row on it is a count over that batch's staged rows, worked out
   when the page is read, so a page costs a grouped join where another list's
   costs an index read. Raising its cap would be additive; changing its default
@@ -1875,7 +1875,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   the body limit derived from that cap rather than guessed.
   **The two operations that outgrow this are the two exports.** CSV export
   buffers up to 100,000 transactions in memory
-  (`src/server/services/import-export.ts:1831`) against very carefully specified
+  (`src/server/services/import-export.ts:1889`) against very carefully specified
   request limits. The bound it needed is now stated and enforced:
   `CSV_EXPORT_MAX_ROWS` (`src/server/config-limits.ts:31`) refuses a larger
   export with the remedy named — narrow the date range and export one range at

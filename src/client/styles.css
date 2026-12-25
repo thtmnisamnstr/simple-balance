@@ -1368,6 +1368,70 @@ input[type="radio"] {
   line-height: 1.55;
 }
 
+.guide-link {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.empty-state .guide-link {
+  margin: 14px 0 0;
+}
+
+/* The three ways on from a ledger with nothing in it. The track is what decides
+   how many stand beside each other, so the sidebar coming and going needs no
+   breakpoint of its own. */
+.first-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.first-steps h2 {
+  margin-bottom: 6px;
+  font-size: 17px;
+}
+
+.first-steps p {
+  max-width: 680px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.first-steps ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.first-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.first-steps h3 {
+  margin-bottom: 6px;
+  font-size: 15px;
+}
+
+/* Takes the slack, so three buttons under three lengths of sentence line up. */
+.first-steps li p {
+  flex: 1;
+  margin-bottom: 16px;
+}
+
+.starter-category-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+
 .currency-sections {
   display: grid;
   /* A grid item defaults to its min-content width, which a wide table pushes
@@ -3602,6 +3666,12 @@ input[type="radio"] {
   color: var(--muted);
   font-size: 14px;
   line-height: 1.65;
+}
+
+.auth-card > .auth-promise {
+  margin-top: 12px;
+  color: var(--ink);
+  font-weight: 700;
 }
 
 /* A client's name, an email address and a host are each one unbroken word as

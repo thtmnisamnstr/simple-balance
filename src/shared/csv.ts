@@ -911,6 +911,39 @@ const accountKeySchema = z
   .max(400, atMost("An account name", 400))
   .describe("The name in the file, as `inputName` in the preview gives it.");
 
+const newAccountName = oneLine(
+  z.string().trim().min(1, enter("a name")).max(120, atMost("A name", 120)),
+);
+const newAccountType = z
+  .enum(userAccountTypes)
+  .describe("What kind of account it is. No file says.");
+
+/**
+ * An account to open for the rows no account is named for, which in a file from
+ * one bank account is all of them.
+ */
+export const importNewAccountSchema = z
+  .object({
+    name: newAccountName.describe("What to call it."),
+    type: newAccountType,
+    currency: currencyCodeSchema.describe(
+      "The currency the file is in. Ask where it does not say.",
+    ),
+    openingDate: isoDateSchema
+      .optional()
+      .describe("The day it opens, which is otherwise that of the earliest of its rows."),
+  })
+  .strict()
+  .optional()
+  .describe(
+    "Open this account for the rows that would go to defaultAccountId, instead of sending one. Needs ledger:write. It opens at zero, or at a starting balance the file gives. The id it was given is in referenceResolution.accounts, under an empty inputName.",
+  );
+export type ImportNewAccount = NonNullable<z.infer<typeof importNewAccountSchema>>;
+
+/** A row nobody named an account for goes to one account, here already or opened. */
+export const NEW_OR_CHOSEN_ACCOUNT =
+  "Send defaultAccountId for an account that is here or newAccount for one to open, not both";
+
 /**
  * What to do about one name in the file. The three answers a Simple Balance
  * file's import offers for an account it only names, under the same words
@@ -937,10 +970,10 @@ const csvAccountDecisionSchema = z
           .describe(
             "Open an account for it, which needs ledger:write. It opens at zero, or at the starting balance the file gives it.",
           ),
-        name: oneLine(z.string().trim().min(1, enter("a name")).max(120, atMost("A name", 120)))
+        name: newAccountName
           .optional()
           .describe("Another name to open it under, needed only when its own is taken here."),
-        type: z.enum(userAccountTypes).describe("What kind of account it is. No file says."),
+        type: newAccountType,
         currency: currencyCodeSchema
           .optional()
           .describe("Its currency, needed unless the preview lists exactly one for it."),
@@ -985,6 +1018,7 @@ export const csvStageInputSchema = z
       .describe(
         "The account every row is posted against, unless accountColumn says to read each row's own; then it takes only the rows that name none, and may be left out. Choose one that is neither archived nor frozen (`list_accounts` reports both): against either, its rows stage with an issue and cannot commit.",
       ),
+    newAccount: importNewAccountSchema,
     accountColumn: z
       .string()
       .min(1, enter("a column heading"))
@@ -1019,9 +1053,13 @@ export const csvStageInputSchema = z
         "Parse and validate the whole file, reporting what would be staged, without staging anything.",
       ),
   })
-  .refine((input) => input.defaultAccountId || input.accountColumn, {
+  .refine((input) => input.defaultAccountId || input.newAccount || input.accountColumn, {
     path: ["defaultAccountId"],
     message: "Choose the account the rows go to, or the column that names each row's own",
+  })
+  .refine((input) => !(input.defaultAccountId && input.newAccount), {
+    path: ["newAccount"],
+    message: NEW_OR_CHOSEN_ACCOUNT,
   })
   .refine((input) => input.accountColumn || !input.accountDecisions?.length, {
     path: ["accountDecisions"],

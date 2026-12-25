@@ -1590,13 +1590,21 @@ export function TransactionBrowser({
                 ? `${start || end ? "Widen the date range, or add" : "Add"} a deposit, a withdrawal or a transfer, or import a CSV of what has already happened.${
                     ways.length ? ` ${waysOut(ways)}` : ""
                   }`
-                : [start || end ? "Widen the date range." : "", addRefusal ?? "", waysOut(ways)]
+                : [
+                    // Somebody with no account has nothing to widen onto yet.
+                    allowCreate && accounts.data?.length === 0
+                      ? "What you spend, receive and move between accounts is listed here. Add an account first, or bring in a bank file and its account is opened for you."
+                      : (addRefusal ?? ""),
+                    start || end ? "Widen the date range." : "",
+                    waysOut(ways),
+                  ]
                     .filter(Boolean)
                     .join(" ")
           }
           action={
             canAdd ? <Button onClick={() => setEditing("new")}>Add transaction</Button> : undefined
           }
+          guide={narrowed || heading.kind === "section" ? undefined : "track-your-spending"}
         />
       )}
       <Modal open={Boolean(cloning)} onClose={() => setCloning(null)} title="Stage a transaction">

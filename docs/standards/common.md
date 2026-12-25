@@ -338,7 +338,7 @@ sentence is "Everything in it goes: accounts, transactions, categories…"
 (`src/client/pages/SettingsPage.tsx:533-535`), meaning the financial ones. The
 confirmation repeats it (`:662`, `:669`). `AGENTS.md` wins over this guide and
 calls a sign-in an account throughout, as do three places in the product
-(`src/client/App.tsx:433`, `src/client/pages/SettingsPage.tsx:175`,
+(`src/client/App.tsx:443`, `src/client/pages/SettingsPage.tsx:175`,
 `src/client/pages/PlanPage.tsx:1196`), so the old row — "A user. A person has a
 sign-in, not an account." — was asserting a rule the repository has never
 followed, and the sharp case is the one screen where the ambiguity it was written
@@ -373,13 +373,13 @@ commit subject and a comment: plain, declarative, specific.
   a glyph rather than punctuation.
 - **Numbers a person reads are formatted.** Money through `formatMoney`, dates
   through `formatDate`, and a count shown as a figure through `formatCount`
-  (`src/client/components.tsx:1546`), which groups its thousands. It was the
+  (`src/client/components.tsx:1547`), which groups its thousands. It was the
   selection bars' helper and only they asked it, so the bar read "4,318" while
   the dialog it opened, the notice after it, the pages under the list and an
   import's result counts all read "4318". A count written as a literal in a
   sentence is spelled out below ten. A count that arrives as a *value* cannot be
   spelled out by writing the sentence differently, so it is spelled out by
-  `countInWords` (`src/client/components.tsx:1565`) where the sentence reads as
+  `countInWords` (`src/client/components.tsx:1566`) where the sentence reads as
   a sentence — it falls back to digits past the end of its list, which "reads
   worse and is still true" — and left as a digit where it reads as a figure
   beside others. The plan and freezing copy is all of the second kind and none
@@ -388,8 +388,8 @@ commit subject and a comment: plain, declarative, specific.
   not, so the same tab said "fifteen days" and "up to 3 accounts". The list
   moved beside `formatCount` as `countInWords`, and "up to three accounts"
   (`src/client/pages/PlanPage.tsx:1700`) and "Your plan keeps three accounts
-  usable" (`src/client/pages/AccountsPage.tsx:678`) read it now, while "All 3
-  places are in use" (`src/client/pages/AccountsPage.tsx:719`) is a figure
+  usable" (`src/client/pages/AccountsPage.tsx:679`) read it now, while "All 3
+  places are in use" (`src/client/pages/AccountsPage.tsx:720`) is a figure
   beside a figure and right as a digit. So is the Simple Balance file's "Your
   plan keeps 3 accounts in use, and 2 are in use here", which sets the limit
   beside three other counts. A sentence that shares its line with a digit
@@ -557,7 +557,7 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:1127-1133`) — with the reply
+word with them" (`src/server/mcp-output-schemas.ts:1129-1135`) — with the reply
 itself unchanged.
 
 *Checked by:* `tests/plan-labels.test.ts`, which refuses the old capitalized

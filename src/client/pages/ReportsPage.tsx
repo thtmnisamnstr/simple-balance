@@ -336,7 +336,7 @@ export default function ReportsPage() {
         <EmptyState
           icon={BarChart3}
           title={ways.length ? "Nothing in this view to report" : "Nothing to report yet"}
-          body={`Once there are transactions in this date range, this report will fill in.${
+          body={`This report is worked out from the transactions in this date range. Add some, or bring in a bank file, and it fills in.${
             ways.length ? ` ${waysOut(ways)}` : ""
           }`}
           action={
@@ -353,6 +353,7 @@ export default function ReportsPage() {
               </Link>
             )
           }
+          guide="net-worth"
         />
       ) : (
         <div className="currency-sections">

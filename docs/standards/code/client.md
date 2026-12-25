@@ -238,9 +238,9 @@ The two deciders live in `src/shared/domain.ts` and are imported by no file in
 what somebody may do, and `frozenAccountIds`, which turns that into a set of
 ids. Both are reachable — the module boundary allows it — and both are named in
 the client only in comments explaining why they are not called
-(`src/client/api.ts:606-608`, `src/client/TransactionBrowser.tsx:462`). What
+(`src/client/api.ts:608-610`, `src/client/TransactionBrowser.tsx:462`). What
 the browser reads instead is the answer: `frozen` on each account
-(`src/client/api.ts:612`), and an ad that exists only because the server sent a
+(`src/client/api.ts:614`), and an ad that exists only because the server sent a
 placement at all (`src/server/api.ts:2009`, `src/client/ads.tsx:7-14`).
 
 **The obvious alternative was to compute it in the browser from the session**,
@@ -269,13 +269,13 @@ exist in `src/shared/domain.ts` so a rename cannot void the check quietly.
 ### 3.1 `Field` wraps every labeled control in a form
 
 **House.** Layout, label, hint, error **and the word "optional"** in one place
-(`src/client/components.tsx:634`). The fourth is the newest and the one this
+(`src/client/components.tsx:635`). The fourth is the newest and the one this
 enumeration left out for a release, which matters because of the direction a
 reader acts in: somebody marking a field optional from a list of three writes
 the word into the label, and a name computed from `<label for>` is the label's
 entire text, so "(optional)" becomes part of the control's accessible **name**
 — the defect the `optional` prop was added to remove
-(`src/client/components.tsx:654-665`). `web.md` §8.4 owns the scheme, the
+(`src/client/components.tsx:655-666`). `web.md` §8.4 owns the scheme, the
 census and the WCAG argument; what belongs here is that the slot is a prop and
 never a per-page decision. Three consequences worth knowing, and the first of
 them used to be the opposite:
@@ -298,7 +298,7 @@ them used to be the opposite:
 **In a filter bar.** One shape takes a bare control and an `aria-label` instead:
 a filter bar, which `web.md` §7.6 governs. **`.inline-form` was a second, and
 is superseded in 0.2.1.** The one-row "add a category"
-(`src/client/pages/CategoriesPage.tsx:509`) and "add a group" (`:568`) bars took
+(`src/client/pages/CategoriesPage.tsx:510`) and "add a group" (`:569`) bars took
 bare controls on the argument that a stacked label per control would treble the
 row's height. They are forms — a submit, a refusal, a required field — and a
 placeholder as the only visible word is a label that vanishes on the first
@@ -353,7 +353,7 @@ field has to become reachable. A request type in `api.ts` that carries the
 field is not reachability — it makes the field settable by code and by nobody
 at a screen. The control is what closes it, and the shape has recurred three
 times: a body field (`src/client/forms.tsx:3139-3146`), a creation field
-(`src/client/pages/CategoriesPage.tsx:315-318`) and a list filter
+(`src/client/pages/CategoriesPage.tsx:316-319`) and a list filter
 (`src/client/pages/StagingPage.tsx:1195-1199`), each site carrying the same note
 about the one before it. Three instances is a pattern rather than a scar: when
 a shared schema gains a field, the form gains a control in the same change.

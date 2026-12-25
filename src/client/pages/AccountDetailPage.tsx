@@ -385,7 +385,12 @@ export default function AccountDetailPage() {
                       ? "This account was not empty before this range began, so widen the dates to find what it holds."
                       : start || end
                         ? "Every deposit, withdrawal and transfer that touches this account shows up here, oldest first. Widen the dates to look outside this range."
-                        : "Every deposit, withdrawal and transfer that touches this account shows up here, oldest first."
+                        : "Every deposit, withdrawal and transfer that touches this account shows up here, oldest first. Add one on Transactions, or bring in the account’s file on Import/Export."
+                  }
+                  guide={
+                    compareMoney(register.data.openingBalance, "0") !== 0
+                      ? undefined
+                      : "balance-your-checking-account"
                   }
                 />
               )}

@@ -75,6 +75,9 @@ describe("the sidebar", () => {
       // thirteenth place somebody goes on purpose, and it is a page most people
       // open twice: once to subscribe and once to cancel.
       "/settings/plan",
+      // Somebody else's month, read from the first screen by whoever has not
+      // decided yet. The sidebar is the places that hold a person's own books.
+      "/example",
     ]);
     for (const route of served) {
       if (reachedFromElsewhere.has(route)) continue;

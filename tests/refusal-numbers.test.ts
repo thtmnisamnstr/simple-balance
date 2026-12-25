@@ -50,6 +50,7 @@ const NOT_A_NUMBER: Record<string, string> = {
   "account.closed": "Why an account takes no rows: archived or frozen.",
   "account.currency": "An ISO currency code.",
   "either(file.currencies)": "The currency codes the file states for an account, joined.",
+  "either(currencies)": "The same, for the rows that name none.",
   label: "What a statement file's format is called.",
   "statement.dateExample": "A date as the caller's file writes it.",
   what: "What a mass edit's rows are called: transactions or staged rows.",

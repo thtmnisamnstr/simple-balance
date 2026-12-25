@@ -1598,7 +1598,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Stage CSV transactions",
         description:
-          "Parse CSV text, preview it with dryRun, or place its rows in the staging queue. Rows whose status says the money has not moved are left out, and leftOut counts them. Every row goes to defaultAccountId, or with accountColumn to the account here of the name in that column; a name that matches none needs a decision first, and opening an account for one needs ledger:write. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
+          "Parse CSV text, preview it with dryRun, or place its rows in the staging queue. Rows whose status says the money has not moved are left out, and leftOut counts them. Every row goes to defaultAccountId or to the account newAccount opens, or with accountColumn to the account here of the name in that column; a name that matches none needs a decision first, and opening any account needs ledger:write. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
         inputSchema: csvStageInputSchema.strict(),
         outputSchema: mcpOutputSchema(csvStageResultSchema),
         annotations: additiveAnnotations,
@@ -1617,7 +1617,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Stage a bank statement file",
         description:
-          "Place every line of a QIF, OFX, QFX or camt.053 file in the staging queue, or preview that with dryRun. Each row goes to the account the file names, or to defaultAccountId where it names none. A line an earlier statement already brought is left out and counted in skippedCount, so overlapping statements are safe to stage. Opening an account needs ledger:write, and so does making a category a QIF names: with only ledger:stage the row carries the category's name, and committing it makes the category.",
+          "Place every line of a QIF, OFX, QFX or camt.053 file in the staging queue, or preview that with dryRun. Each row goes to the account the file names, or where it names none to defaultAccountId or the account newAccount opens. A line an earlier statement already brought is left out and counted in skippedCount, so overlapping statements are safe to stage. Opening an account needs ledger:write, and so does making a category a QIF names: with only ledger:stage the row carries the category's name, and committing it makes the category.",
         inputSchema: statementStageInputSchema.strict(),
         outputSchema: mcpOutputSchema(statementStageResultSchema),
         annotations: additiveAnnotations,

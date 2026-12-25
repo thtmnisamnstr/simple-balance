@@ -46,6 +46,7 @@ import {
 } from "../components.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { categoryKindLabels } from "../select-options.js";
+import { StarterCategories } from "../StarterCategories.js";
 
 const kindLabels: Record<CategoryKind, string> = categoryKindLabels;
 
@@ -836,6 +837,9 @@ export default function CategoriesPage() {
       {categories.error ? <Alert>{categories.error.message}</Alert> : null}
       {duplicates.error ? <Alert>{duplicates.error.message}</Alert> : null}
 
+      {/* Outside the empty screen below, which the first category it makes takes
+          away: what it did has to be said by something still here to say it. */}
+      <StarterCategories />
       {filtered.length ? (
         <div className="record-list record-list-card">
           {filtered.map((category, index) => (
@@ -984,6 +988,7 @@ export default function CategoriesPage() {
                   ways.length ? ` ${waysOut(ways)}` : ""
                 }`
           }
+          guide={narrowed ? undefined : "budget-categories"}
         />
       )}
 

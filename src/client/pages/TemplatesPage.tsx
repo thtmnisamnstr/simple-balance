@@ -559,8 +559,9 @@ export default function TemplatesPage() {
                 // box does, and blaming the search to somebody who typed
                 // nothing sends them to the wrong control.
                 waysOut(ways)
-              : "Make one here, or open the menu on any transaction and choose “Save as template”."
+              : "A template fills in an entry you make often, so only what changed is left to type. Make one here, or open the menu on any transaction and choose “Save as template”."
           }
+          guide={templates.data?.length ? undefined : "track-your-spending"}
         />
       ) : (
         <div className="table-card">

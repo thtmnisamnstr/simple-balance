@@ -65,6 +65,7 @@ const WORDS: Record<number, string> = {
   13: "thirteen",
   14: "fourteen",
   16: "sixteen",
+  17: "seventeen",
   20: "twenty",
   23: "twenty-three",
   24: "twenty-four",
@@ -77,6 +78,7 @@ const WORDS: Record<number, string> = {
   31: "thirty-one",
   32: "thirty-two",
   33: "thirty-three",
+  34: "thirty-four",
   35: "thirty-five",
   36: "thirty-six",
   37: "thirty-seven",
@@ -85,6 +87,7 @@ const WORDS: Record<number, string> = {
   41: "forty-one",
   43: "forty-three",
   46: "forty-six",
+  49: "forty-nine",
 };
 
 const word = (count: number): string => {
@@ -567,14 +570,18 @@ describe("web.md's rules about markup", () => {
    * 13.6: a link that leaves the app, in the one shape all of them take.
    *
    * The population is derived rather than listed — every anchor in the client
-   * whose `href` is not a route — so a sixth operator document is inside this
-   * rule by construction. Two files are excluded by name because their href is a
-   * route by construction and no pattern can say so: `Link`, which builds one
-   * out of the router's own location, and `SettingsTabs`, which maps over two
-   * literal paths.
+   * whose `href` is not a route — so another outside document is inside this
+   * rule by construction. Two anchors are excluded by name because their href is
+   * a route by construction and no pattern can say so: `Link`'s, which is built
+   * out of the router's own location, and `SettingsTabs`', which maps over two
+   * literal paths. The anchor and not its file, because `GuideLink` sits beside
+   * the second and leaves the app.
    */
   it("holds every link that leaves the app to one shape", () => {
-    const ROUTE_BY_CONSTRUCTION = new Set(["src/client/router.tsx", "src/client/components.tsx"]);
+    const ROUTE_BY_CONSTRUCTION = new Set([
+      "src/client/router.tsx {href}",
+      "src/client/components.tsx {tab.href}",
+    ]);
     const leaving: { where: string; tag: string; body: string }[] = [];
     for (const file of client()) {
       if (!file.path.endsWith(".tsx")) continue;
@@ -584,7 +591,7 @@ describe("web.md's rules about markup", () => {
         const literal = href[1] ?? href[2];
         // A literal path or fragment is this app's own address space.
         if (literal !== undefined && /^[/#]/.test(literal)) continue;
-        if (ROUTE_BY_CONSTRUCTION.has(file.path)) continue;
+        if (ROUTE_BY_CONSTRUCTION.has(`${file.path} {${href[3]}}`)) continue;
         const closes = file.code.indexOf("</a>", anchor.at);
         leaving.push({
           where: `${file.path}:${file.code.slice(0, anchor.at).split("\n").length}`,
@@ -596,7 +603,7 @@ describe("web.md's rules about markup", () => {
 
     expect(leaving.length, "the client has links that leave it").toBeGreaterThan(0);
     expect(guide(), `${leaving.length} anchors leave the app`).toContain(
-      `${capitalized(leaving.length)} anchors in this product point at a document the operator`,
+      `${capitalized(leaving.length)} anchors in this product point at a document this deployment does not serve`,
     );
     expect(
       leaving.filter((one) => !one.tag.includes('target="_blank"')).map((one) => one.where),

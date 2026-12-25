@@ -155,6 +155,17 @@ in three ways:
 After an unchanged round trip, the diff is just `exportedAt`. Read the diff
 before committing.
 
+**Record the example page again.** `src/client/example-ledger.json` is the last
+finished month of this file as the application reads it, and is what a new
+account sees under **See example**. It's a recording, so it goes stale when the
+file changes, and `tests/integration/example-ledger.integration.test.ts` fails
+until it's taken again:
+
+```sh
+# the application running against a fresh database, loaded as above
+npx tsx scripts/demo-ledger/record-example.mjs
+```
+
 **When to change it:**
 
 - **A feature lands with a screen or record the file doesn't reach.** Add it

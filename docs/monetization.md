@@ -52,6 +52,12 @@ sold anything, and not on one that has stopped while its subscribers go on being
 charged at Stripe. Configuring AdSense on a deployment that sells no plan
 therefore shows no ads to anyone, which is worth knowing before setting it.
 
+**The hosted service names no AdSense account, and its sign-in page says so.**
+Above the form it reads "No bank login, ever. No advertising from other
+companies." The second sentence is there only where a deployment sells a plan
+and has none of the `ADSENSE_*` settings, so it goes by itself the day they are
+set. The house ad is this product's own and is not what the sentence is about.
+
 The fifth row is the one to read twice, because it is the state an operator
 reaches by winding a deployment down: Stripe still configured, subscriptions
 still being charged, nothing new for sale. Nobody is held to a limit there, and

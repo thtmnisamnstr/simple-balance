@@ -240,7 +240,8 @@ export default function ActivityPage() {
         <EmptyState
           icon={History}
           title="No activity yet"
-          body="Account, category, transaction, import, and agent actions show up here."
+          body="Every change to your books is listed here as it is made, by you, by an import or by an agent, so a figure that looks wrong can be traced. Adding an account is the first."
+          guide="balance-your-checking-account"
         />
       )}
     </>

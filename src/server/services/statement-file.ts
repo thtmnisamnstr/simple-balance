@@ -38,7 +38,12 @@ import {
 } from "../statement-rows.js";
 import type { ReadStatement } from "../statement-worker.js";
 import { cannotHold, statementsOf, writeCamt, writeOfx, writeQif } from "../statement-write.js";
-import { accountsForCsv, planCsvAccounts, type CsvAccountPlan } from "./csv-accounts.js";
+import {
+  accountsForCsv,
+  assertMayOpenAccounts,
+  planCsvAccounts,
+  type CsvAccountPlan,
+} from "./csv-accounts.js";
 import { validationError } from "./errors.js";
 import { stageImport } from "./import-export.js";
 import { readLedgerFile, type LedgerFileExportLimits } from "./ledger-file.js";
@@ -378,15 +383,7 @@ export async function stageStatementFile(
 ) {
   const { file, ...asked } = statementStageInputSchema.parse(input);
   const { accountDecisions = [], dateFormat, decimalSeparator } = asked;
-  if (
-    options.mayCreateAccounts === false &&
-    accountDecisions.some((decision) => decision.action === "create")
-  ) {
-    throw validationError(
-      "Opening an account needs ledger:write. Match the name to an account here, or leave its rows for review.",
-      { field: "accountDecisions" },
-    );
-  }
+  assertMayOpenAccounts(options.mayCreateAccounts, asked);
   const { format, read } = await readFile(file);
   const label = statementFormatInfo[format].label;
   for (const [field, choice] of Object.entries({ dateFormat, decimalSeparator })) {
@@ -432,6 +429,8 @@ export async function stageStatementFile(
         accountDecisions,
         dateFormat,
         decimalSeparator,
+        // Only when sent, so a retry from before it could be still matches.
+        ...(asked.newAccount ? { newAccount: asked.newAccount } : {}),
       },
       rows: statement.rows.map(({ row }) => row),
       namedIn: accountsNamed,
@@ -467,7 +466,7 @@ export async function stageStatementFile(
       mapping: (accounts: readonly CsvFileAccount[]): StatementMapping => ({
         format,
         accounts: accounts.flatMap(({ inputName, accountId }) =>
-          accountId ? [{ name: normalizeHumanName(inputName), id: accountId }] : [],
+          accountId && inputName ? [{ name: normalizeHumanName(inputName), id: accountId }] : [],
         ),
       }),
     },

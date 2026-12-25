@@ -1,23 +1,26 @@
-import type { CsvAccountDecision, CsvFileAccount } from "../shared/csv.js";
+import type { CsvAccountDecision, CsvFileAccount, ImportNewAccount } from "../shared/csv.js";
 import {
   accountTypeLabels,
   userAccountTypes,
   type StagedDraft,
   type UserAccountType,
 } from "../shared/domain.js";
-import { cleanHumanName } from "../shared/names.js";
 import type { StatementFileAccount } from "../shared/statement-file.js";
 import type { Account } from "./api.js";
 import { Field, formatCount, Input, Select } from "./components.js";
 import { formatMoney } from "./money.js";
 import { currencyOptionLabel, currencyOptions } from "./select-options.js";
 
-export type CsvAccountAnswer = {
-  /** An account's id, or one of the two other answers. */
-  goes: string;
+/** An account being described, before there is one. */
+export type NewAccountAnswer = {
   name: string;
   type: UserAccountType | "";
   currency: string;
+};
+
+export type CsvAccountAnswer = NewAccountAnswer & {
+  /** An account's id, or one of the two other answers. */
+  goes: string;
 };
 
 /**
@@ -26,7 +29,8 @@ export type CsvAccountAnswer = {
  */
 export type CsvAccountAnswers = ReadonlyMap<string, CsvAccountAnswer>;
 
-const CREATE = "create";
+export const CREATE = "create";
+export const CREATE_ACCOUNT = "Create a new account";
 const LEAVE = "leave_staged";
 export const DECIDE_IN_STAGED = "Decide in Staged";
 
@@ -61,24 +65,43 @@ function standing(
   return { ...answer, goes, currency };
 }
 
-/** The answer as the stage takes it, or what is still missing from it. */
-function decisionOf(
+/**
+ * The answer an account starts with. A name that matched nothing is the
+ * person's to answer, except where there is no account here at all: then there
+ * is nothing to choose between, and what is left to say is what kind it is.
+ */
+const firstAnswer = (
   file: CsvFileAccount,
-  answer: CsvAccountAnswer | undefined,
-): CsvAccountDecision | string {
+  open: readonly Account[],
+  defaultCurrency: string,
+): CsvAccountAnswer => ({
+  goes: file.accountId ?? (open.length ? "" : CREATE),
+  name: file.inputName,
+  type: "",
+  currency: file.currencies[0] ?? defaultCurrency,
+});
+
+/** The new account as the stage takes it, or what is still missing from it. */
+export function newAccountOf(
+  answer: NewAccountAnswer,
+  /** What the file calls it, where it calls it anything. */
+  key?: string,
+): ImportNewAccount | string {
+  const { type, currency } = answer;
+  const name = answer.name.trim();
+  if (!name) return key ? `Name the new account for "${key}".` : "Name the new account.";
+  if (!type) return `Choose a type for the new account${key ? ` "${key}"` : ""}.`;
+  return { name, type, currency };
+}
+
+/** The answer as the stage takes it, or what is still missing from it. */
+function decisionOf(file: CsvFileAccount, answer: CsvAccountAnswer): CsvAccountDecision | string {
   const key = file.inputName;
-  if (!answer?.goes) return `Choose where "${key}" goes.`;
+  if (!answer.goes) return `Choose where "${key}" goes.`;
   if (answer.goes === LEAVE) return { key, action: "leave_staged" };
   if (answer.goes !== CREATE) return { key, action: "match", id: answer.goes };
-  if (!answer.name.trim()) return `Name the new account for "${key}".`;
-  if (!answer.type) return `Choose a type for the new account "${key}".`;
-  return {
-    key,
-    action: "create",
-    name: answer.name,
-    type: answer.type,
-    currency: answer.currency,
-  };
+  const account = newAccountOf(answer, key);
+  return typeof account === "string" ? account : { key, action: "create", ...account };
 }
 
 /**
@@ -89,13 +112,14 @@ export function csvAccountDecisions(
   accounts: readonly CsvFileAccount[],
   answers: CsvAccountAnswers,
   open: readonly Account[],
+  defaultCurrency: string,
 ): { decisions: CsvAccountDecision[]; waiting: string | null } {
   const decisions: CsvAccountDecision[] = [];
   let waiting: string | null = null;
   for (const file of accounts) {
     const answer = standing(file, answers.get(file.inputName), open);
     if (!answer && file.resolution === "existing") continue;
-    const decision = decisionOf(file, answer);
+    const decision = decisionOf(file, answer ?? firstAnswer(file, open, defaultCurrency));
     if (typeof decision === "string") waiting ??= decision;
     else decisions.push(decision);
   }
@@ -106,12 +130,19 @@ export function csvAccountDecisions(
  * The accounts a dry run would open, for a table that looks accounts up by id.
  * A dry run names one where its id would be, since it has none until the stage.
  */
-export const openedAccounts = (decisions: readonly CsvAccountDecision[]) =>
-  decisions.flatMap((decision) => {
+export const openedAccounts = (
+  decisions: readonly CsvAccountDecision[],
+  newAccount?: ImportNewAccount,
+) => [
+  ...decisions.flatMap((decision) => {
     if (decision.action !== "create") return [];
-    const name = cleanHumanName(decision.name ?? decision.key);
+    const name = decision.name ?? decision.key;
     return [{ id: name, name, currency: decision.currency ?? "" }];
-  });
+  }),
+  ...(newAccount
+    ? [{ id: newAccount.name, name: newAccount.name, currency: newAccount.currency }]
+    : []),
+];
 
 export function withOpenedAccounts(draft: StagedDraft): StagedDraft {
   const { fromAccountName, toAccountName } = draft as Record<string, unknown>;
@@ -120,6 +151,64 @@ export function withOpenedAccounts(draft: StagedDraft): StagedDraft {
     ...(fromAccountName ? { fromAccountId: fromAccountName } : {}),
     ...(toAccountName ? { toAccountId: toAccountName } : {}),
   } as StagedDraft;
+}
+
+/** What an account the import opens is called, and what it is. */
+export function NewAccountFields({
+  about,
+  answer,
+  currencies,
+  onChange,
+}: {
+  /** What the three are about, for somebody who meets them by their label. */
+  about: string;
+  answer: NewAccountAnswer;
+  /** What the file says it is in, where it does. */
+  currencies: readonly string[];
+  onChange: (part: Partial<NewAccountAnswer>) => void;
+}) {
+  return (
+    <div className="three-columns" role="group" aria-label={about}>
+      <Field label="Account name">
+        <Input
+          required
+          value={answer.name}
+          onChange={(event) => onChange({ name: event.target.value })}
+        />
+      </Field>
+      <Field label="Account type">
+        <Select
+          required
+          value={answer.type}
+          onChange={(event) =>
+            onChange({ type: userAccountTypes.find((type) => type === event.target.value) })
+          }
+        >
+          <option value="" disabled>
+            Choose a type
+          </option>
+          {userAccountTypes.map((type) => (
+            <option key={type} value={type}>
+              {accountTypeLabels[type]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Currency">
+        <Select
+          required
+          value={answer.currency}
+          onChange={(event) => onChange({ currency: event.target.value })}
+        >
+          {(currencies.length ? currencies : currencyOptions(answer.currency)).map((currency) => (
+            <option key={currency} value={currency}>
+              {currencyOptionLabel(currency)}
+            </option>
+          ))}
+        </Select>
+      </Field>
+    </div>
+  );
 }
 
 /**
@@ -152,12 +241,9 @@ export function CsvAccounts({
       <div className="ledger-import-decisions">
         {accounts.map((file) => {
           const { inputName, currencies, openingBalance } = file;
-          const answer = standing(file, answers.get(inputName), open) ?? {
-            goes: file.accountId ?? "",
-            name: inputName,
-            type: "" as const,
-            currency: currencies[0] ?? defaultCurrency,
-          };
+          const answer =
+            standing(file, answers.get(inputName), open) ??
+            firstAnswer(file, open, defaultCurrency);
           const change = (part: Partial<CsvAccountAnswer>) =>
             onAnswer(inputName, { ...answer, ...part });
           const rows = countOf(file.rowCount, "row", "rows");
@@ -186,55 +272,17 @@ export function CsvAccounts({
                       {account.name} ({account.currency})
                     </option>
                   ))}
-                  <option value={CREATE}>Create a new account</option>
+                  <option value={CREATE}>{CREATE_ACCOUNT}</option>
                   <option value={LEAVE}>{DECIDE_IN_STAGED}</option>
                 </Select>
               </Field>
               {answer.goes === CREATE ? (
-                <div
-                  className="three-columns"
-                  role="group"
-                  aria-label={`New account for "${inputName}"`}
-                >
-                  <Field label="Account name">
-                    <Input
-                      required
-                      value={answer.name}
-                      onChange={(event) => change({ name: event.target.value })}
-                    />
-                  </Field>
-                  <Field label="Account type">
-                    <Select
-                      required
-                      value={answer.type}
-                      onChange={(event) => change({ type: event.target.value as UserAccountType })}
-                    >
-                      <option value="" disabled>
-                        Choose a type
-                      </option>
-                      {userAccountTypes.map((type) => (
-                        <option key={type} value={type}>
-                          {accountTypeLabels[type]}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field label="Currency">
-                    <Select
-                      required
-                      value={answer.currency}
-                      onChange={(event) => change({ currency: event.target.value })}
-                    >
-                      {(currencies.length ? currencies : currencyOptions(answer.currency)).map(
-                        (currency) => (
-                          <option key={currency} value={currency}>
-                            {currencyOptionLabel(currency)}
-                          </option>
-                        ),
-                      )}
-                    </Select>
-                  </Field>
-                </div>
+                <NewAccountFields
+                  about={`New account for "${inputName}"`}
+                  answer={answer}
+                  currencies={currencies}
+                  onChange={change}
+                />
               ) : null}
             </div>
           );

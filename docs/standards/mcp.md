@@ -269,7 +269,7 @@ parts, in order:
 Further rules:
 
 - **House.** A floor of three to four sentences. Measured today: 101
-  descriptions, 46,852 characters, median 373, range 33 to 1,999, and **7 under
+  descriptions, 46,912 characters, median 373, range 33 to 1,999, and **7 under
   100 characters**. The distribution is bimodal, but the terse half does not
   cover the dangerous tools: `commit_staged_transactions` is 431 characters and
   tells the agent to confirm with the person first and what `DUPLICATE` means,
@@ -500,7 +500,7 @@ it already learned to guard against.
 unrepresentable, so the model's own sampling cannot produce it.
 
 - **Flat over nested, and enums over free text.** A nested object is a shape a
-  model has to hold; an enum is a choice it cannot get wrong. Measured: 104
+  model has to hold; an enum is a choice it cannot get wrong. Measured: 106
   enums across the input schemas, and 290 more on the output side, where they
   constrain nothing a model sends but are what
   `tests/mcp-output.test.ts:252-275` exists to guard. Half of that output figure
@@ -551,7 +551,7 @@ unrepresentable, so the model's own sampling cannot produce it.
   closing the schemas they share with `/api/v1`, because what a browser may send
   and what an agent may invent are different questions.
 - **Binding, and now true of every field rather than of every parameter.**
-  Measured: **0 of 1014 carry none**, having been 146 of 225 at the top level and
+  Measured: **0 of 1024 carry none**, having been 146 of 225 at the top level and
   263 of 673 once anybody counted the fields inside `draft`, `shape`, `patch`,
   `selection`, `schedule` and `mapping` — which is to say the fields an agent
   has to fill in to write anything. The measurement said zero for a year because
@@ -649,13 +649,13 @@ them more often.
 | --- | --- | --- | --- |
 | no ledger scope | 0 | `tools/list` is not offered at all | 0 |
 | `ledger:read` | 47 | 263,654 | ~66,000 |
-| `ledger:stage` | 60 | 383,279 | ~96,000 |
-| `ledger:write` | 101 | 733,276 | ~183,000 |
+| `ledger:stage` | 60 | 385,325 | ~96,000 |
+| `ledger:write` | 101 | 735,322 | ~184,000 |
 
-Composition at the write tier: names 1,905, titles 2,580, descriptions 46,852,
-input schemas 298,932, output schemas 357,577. **Descriptions are 6.4% of what
+Composition at the write tier: names 1,905, titles 2,580, descriptions 46,912,
+input schemas 300,850, output schemas 357,645. **Descriptions are 6.4% of what
 an agent loads; names, titles and descriptions together are 7.0%.** Output
-schemas are 48.8%. Each title is counted once here and is sent twice since
+schemas are 48.6%. Each title is counted once here and is sent twice since
 0.2.2, as `Tool.title` and as `annotations.title`, which is about 2,400
 characters of the write tier's total.
 
@@ -944,7 +944,7 @@ The rules:
   does not reach it.** `get_learn_article` returns the copy smpl.money publishes
   of a guide as `markdown`, byte for byte, inside the envelope, beside
   `inSimpleBalance`, the structured half
-  (`src/server/mcp-output-schemas.ts:1775`).
+  (`src/server/mcp-output-schemas.ts:1777`).
   The JSON-only rule exists because a ledger figure rendered into prose is one a
   model may reformat, round or add across currencies. A guide's dollar figures
   were never ledger amounts: they are invented examples, the copy says so under

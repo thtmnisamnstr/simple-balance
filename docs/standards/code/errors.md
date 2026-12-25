@@ -248,7 +248,7 @@ agent *can* make, so its sentence names the call, says what a valid one looks
 like, and — where nothing is frozen — says that no list at all is valid, so the
 agent stops trying different ones instead of guessing.
 
-Sixteen throw sites carry one today and the shape recurs: the archive restore meets
+Seventeen throw sites carry one today and the shape recurs: the archive restore meets
 the same ceiling from the other side
 (`src/server/services/accounts.ts:1290`), the frozen-account refusal is the same
 argument under a 422 (`src/server/services/accounts.ts:869`), and the two in
@@ -310,7 +310,7 @@ to refresh, one field deeper.
 the shape 1 uses and for the same reason — whether two callers need different
 advice cannot be read off a call's syntax, but who claimed they did can be. It
 finds every `conflict`, `validationError` and `notFound` given a third
-argument, holds the set to the sixteen argued for — and holds this section to
+argument, holds the set to the seventeen argued for — and holds this section to
 saying sixteen, twice, after it said nine through a branch that brought six
 more — fails on an entry whose throw has gone, counts them,
 and refuses a sentence naming a `details.` field its own declaration neither

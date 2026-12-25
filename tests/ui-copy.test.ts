@@ -1163,6 +1163,10 @@ describe("a filtered list with nothing in it", () => {
     // why it is empty.
     "src/client/pages/DashboardPage.tsx#No budget in this range":
       "the only narrowing is the shared date range",
+    // One currency's spending, handed to whichever page draws it. The box that
+    // narrows it is the page's, and so is the sentence naming it.
+    "src/client/CurrencyOverview.tsx#No spending in this range":
+      "the page that owns the box says it is a way out, through `noSpendingWays`",
     // A register for one account over the date range every view carries. 12.1
     // excludes that range deliberately: counting it would report every empty
     // account as a filtered one. The screens are told apart by the opening
@@ -1305,6 +1309,8 @@ describe("a filtered list with nothing in it", () => {
       return {
         key: `${file.path}#${titleOf(element)}`,
         asks: bound.some((name) => new RegExp(`\\b${name}\\b`).test(element)),
+        compact: /\bcompact\b/.test(element),
+        guide: /\bguide=/.test(element),
       };
     });
   });
@@ -1346,6 +1352,31 @@ describe("a filtered list with nothing in it", () => {
     // standing for a list that no longer needs one.
     const asking = new Set(emptyStates.filter((state) => state.asks).map((state) => state.key));
     expect(Object.keys(ONE_SITUATION).filter((key) => asking.has(key))).toEqual([]);
+  });
+
+  /**
+   * The money guides, which an agent could read and nothing told a person about.
+   *
+   * A page with nothing on it yet is where somebody is wondering what it is
+   * for. Named here are the empty screens that are not that: work that has run
+   * out, a step of a form, and an archive that holds everything.
+   */
+  it("links a guide from every page that has nothing on it yet", () => {
+    const NO_GUIDE = new Set([
+      "src/client/pages/DashboardPage.tsx#No accounts in this view",
+      "src/client/pages/DuplicateReviewPage.tsx#No duplicates left to review",
+      "src/client/pages/DuplicateReviewPage.tsx#Nothing repeats this anymore",
+      "src/client/pages/TransferMatchesPage.tsx#No transfers left to review",
+      "src/client/pages/TransferMatchesPage.tsx#No other half here",
+      "src/client/pages/ImportPage.tsx#Every account is frozen",
+      "src/client/pages/ImportPage.tsx#No file yet",
+    ]);
+    const whole = emptyStates.filter((state) => !state.compact);
+    expect(whole.length).toBeGreaterThan(NO_GUIDE.size);
+    expect(
+      new Set(whole.filter((state) => !state.guide).map((state) => state.key)),
+      "say which guide is about this page, or name it above",
+    ).toEqual(NO_GUIDE);
   });
 
   it("decides it from the filters the reader can reach, and not from the row count", () => {
@@ -1420,10 +1451,9 @@ describe("a list whose query failed", () => {
     ],
     [
       "No spending in this range",
-      // Guarded at the head of the same chain, like the register: the panel
-      // sits inside `summary.data.currencies.map(...)`, a hundred lines below
-      // the `summary.error ? null :` that decides whether any of it renders.
-      /summary\.error \? null :/,
+      // No query behind it. It draws one currency of an answer it is handed,
+      // so there is an answer; the page that asked guards the asking.
+      /currency: Summary\["currencies"\]\[number\];/,
     ],
     [
       "No other half here",
@@ -1539,6 +1569,15 @@ describe("a read whose failure nothing on the page says", () => {
       "src/client/TransactionBrowser.tsx TransactionBrowser session",
       "The shell's own session, served from its cache: the shell reads its failure and renders " +
         "no page without it, so this copy is never the one that failed.",
+    ],
+    [
+      "src/client/StarterCategories.tsx StarterCategories session",
+      "The same copy of the shell's session, on the same terms.",
+    ],
+    [
+      "src/client/StarterCategories.tsx StarterCategories existing",
+      "Offers a list to somebody with no categories. Without the answer nothing is offered, and " +
+        "nothing is said about how many there are.",
     ],
     [
       "src/client/TransactionBrowser.tsx TransactionBrowser payeeSuggestions",

@@ -28,11 +28,11 @@ the budget set, `0013` through `0021`, in 0.1.6, the plans, billing and
 distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
 0.2.2. `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
 `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
-`0032_transfer_joins.sql` and `0033_suggested_categories.sql` are written and
-unreleased, so they are the six files that may still change, under 1.5's
-condition; the next schema change after them starts at `0034`. A change to
-what has shipped is a new forward-only migration, generated with
-`npm run db:generate`.
+`0032_transfer_joins.sql`, `0033_suggested_categories.sql` and
+`0034_starter_categories_answered.sql` are written and unreleased, so they are
+the seven files that may still change, under 1.5's condition; the next schema
+change after them starts at `0035`. A change to what has shipped is a new
+forward-only migration, generated with `npm run db:generate`.
 
 The freeze line moves at every cut and this paragraph has to move with it. It
 did not, once: it went on naming `0013` through `0021` as the regenerable set
@@ -111,7 +111,7 @@ A table added without its cascade makes deletion fail rather than silently
 orphan rows, which is the right failure and still a bug.
 
 One table must **not** cascade, and naming it is part of the rule rather than an
-aside. `billing_webhook_event` (`src/server/db/schema.ts:1951`) carries no
+aside. `billing_webhook_event` (`src/server/db/schema.ts:1954`) carries no
 `user_id` and hangs from nobody: it records which deliveries Stripe has already
 been answered for, which is the deployment's fact rather than any person's.
 Letting it cascade would drop that record with the account and let a retry
@@ -224,7 +224,7 @@ review is what makes it. §5 carries it.
 ### 2.1 Money is `numeric(44, 18)`
 
 **Binding.** `AGENTS.md`. Every amount column, without exception
-(`src/server/db/schema.ts:484`).
+(`src/server/db/schema.ts:487`).
 Drizzle returns `numeric` as a string, which is exactly what the rest of the
 codebase wants, so nothing casts.
 
@@ -288,7 +288,7 @@ customer; `src/server/services/billing.ts:494` reads `billing_customer` by
 `stripe_customer_id` alone to find out whose it is. There is nothing to scope it
 by, because this read is *how* the user is derived. It is safe for one reason,
 and the reason is what a second unscoped read would have to supply too:
-`src/server/db/schema.ts:1762` makes `stripe_customer_id` unique across the
+`src/server/db/schema.ts:1765` makes `stripe_customer_id` unique across the
 table, and the value is issued by Stripe rather than typed by anybody, so the
 row it returns is the only row it could return. A read keyed on something a
 person can choose has no such argument, and everything downstream of this one is
@@ -400,7 +400,7 @@ Five sites were found this way and all five name both columns:
 `src/server/services/accounts.ts:542` and `:647`,
 `src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:349`.
+`src/server/services/import-export.ts:353`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the

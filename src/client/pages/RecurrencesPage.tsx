@@ -228,6 +228,7 @@ export default function RecurrencesPage() {
                 waysOut(ways)
               : "Set one up for anything that arrives on a schedule: rent, a salary, a subscription. Make one here, or open the menu on any transaction and choose “Save as recurring transaction”. Each due date puts a row on Staged transactions for you to check."
           }
+          guide={recurrences.data?.items.length ? undefined : "find-your-subscriptions"}
         />
       ) : (
         <div className="table-card">

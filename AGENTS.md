@@ -260,7 +260,7 @@
   are changes to the ledger's own records and need `ledger:write`, wherever they
   are reached from, including a CSV import. An import reads accounts from a file
   only when it is asked to, and opens or picks one for a name that matches
-  nothing only when somebody says so.
+  nothing, or for rows that name none, only when somebody says so.
 - A proposed change is a direct write's own request, kept in `change_proposal`
   until a person or an agent with `ledger:write` commits it. It is never a
   posting, and nothing it says reaches a balance, a report, or a Simple Balance
@@ -396,6 +396,9 @@
   do the writing. A page decides it against the session it loaded with, which
   another tab may already have made stale. It is not part of the MCP contract:
   an agent has no browser locale and nothing to be tentative about.
+  `starterCategoriesAnswered` on the same request is outside it too: it records
+  that somebody answered a panel on a page, and an agent that wants a category
+  creates one.
 - Transaction and staged mass edits share one selection contract, checked whole
   before the first batch, and each batch checks its own rows' versions again.
   Explicit rows carry expected versions; all-filtered selections carry a
@@ -535,8 +538,9 @@
   `0027_oauth_client_first_authorized.sql` in 0.2.2.
   `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
   `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
-  `0032_transfer_joins.sql` and `0033_suggested_categories.sql` are written and
-  unreleased; the next schema change after them starts at `0034`.
+  `0032_transfer_joins.sql`, `0033_suggested_categories.sql` and
+  `0034_starter_categories_answered.sql` are written and unreleased; the next
+  schema change after them starts at `0035`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -571,7 +575,8 @@
   and one empty table, of transfers somebody turned down, distributed as
   `0030`'s is. It replaces a check, and names the check's columns bare: Citus
   adds a check to every shard, and a table name in one is no shard's. `0033` adds
-  one column with a constant default to `user_preferences`, on `0024`'s terms.
+  one column with a constant default to `user_preferences`, on `0024`'s terms, and
+  `0034` another.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
@@ -678,7 +683,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 25.8% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 25.6% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

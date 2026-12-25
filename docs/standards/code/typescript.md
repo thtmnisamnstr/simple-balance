@@ -137,7 +137,7 @@ proposed changes, which insert a row, summarize it and hand the summary back,
 and that is four more reads of the same kind. The total went
 from 441 to 655 because the branch added tests, and a number that every new
 test file moves is one a check would teach people to bump without reading. So
-**66 is held by a test and 655 is a reading**, which is the same division `testing.md` makes about its own two
+**64 is held by a test and 743 is a reading**, which is the same division `testing.md` makes about its own two
 tables and for the same reason.
 
 `exactOptionalPropertyTypes` (110) and `noPropertyAccessFromIndexSignature`
@@ -148,8 +148,8 @@ against the whole of `tsconfig.json`. What that is had been stated wrongly here:
 not `src`, `tests` and the five root config files, but those **plus whatever
 they import**. The compiler follows an import past the include list, and the
 suite imports five files out of `deploy/pulumi` — four modules and the
-`.d.mts` beside the settings script — and six `.d.mts` declaration files out of
-`scripts/`, so all eleven are inside every
+`.d.mts` beside the settings script — and seven `.d.mts` declaration files out
+of `scripts/`, so all twelve are inside every
 number in this section and inside every flag in 1.1 — and nothing said so. It is
 not academic: two of the 110 above are in `deploy/pulumi/aws-single/platform.ts`
 and `deploy/pulumi/oci-single/platform.ts`, files §3.5 describes as belonging to
@@ -157,8 +157,8 @@ the other program and which this one typechecks as well.
 
 *Checked by:* `tests/typescript-guide.test.ts` for the `src` half of the first
 flag, which runs the compiler and compares what it reports with the number this
-section states, and which also holds the eleven-file list in the paragraph above
-so a twelfth cannot arrive unnoticed. `human` for the three whole-program totals:
+section states, and which also holds the twelve-file list in the paragraph above
+so a thirteenth cannot arrive unnoticed. `human` for the three whole-program totals:
 a reading goes stale quietly, so read one as the last reading rather than as
 today's and take it again before arguing from it.
 
@@ -242,7 +242,7 @@ export type CategoryKind = (typeof categoryKinds)[number];
 
 The array is the single source: Zod validates from it, the database enum is
 generated from it (`src/server/db/schema.ts:385`),
-and the UI iterates it (`src/client/pages/CategoriesPage.tsx:138`).
+and the UI iterates it (`src/client/pages/CategoriesPage.tsx:139`).
 Adding a member is one edit, and every one of those follows.
 
 *Checked by:* `npm run typecheck`, for the half of it that is a refusal:
@@ -612,7 +612,7 @@ infrastructure projects pin their own compiler and keep `moduleResolution: node`
 `deploy/pulumi`'s typecheck script names every directory holding a
 `Pulumi.yaml`, so a fifth stack that nothing typechecks fails here; and the
 register of first-party files the root program reads from outside `src` and
-`tests` is held at the eleven 1.4 names. The flag rows, the project count, the
+`tests` is held at the twelve 1.4 names. The flag rows, the project count, the
 SDK count and the size are read out of the configuration files and the tree, so
 a divergence that closes stops being described as open.
 

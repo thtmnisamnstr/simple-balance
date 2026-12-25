@@ -805,7 +805,9 @@ const csvReferenceResolutionSchema = z.object({
   accounts: z
     .array(csvFileAccountSchema)
     .optional()
-    .describe("Every account the file names. Empty when accountColumn was not sent."),
+    .describe(
+      "Every account the file names, and the one newAccount opens, under an empty inputName.",
+    ),
   categories: z.array(
     z.object({
       inputName: z.string(),

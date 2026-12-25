@@ -1,0 +1,403 @@
+{
+  "currencies": [
+    {
+      "currency": "USD",
+      "balance": "39961.1",
+      "deposits": "6287.7",
+      "withdrawals": "5768.22",
+      "netCashFlow": "519.48",
+      "accounts": [
+        {
+          "id": "Brokerage",
+          "name": "Brokerage",
+          "type": "investment",
+          "balance": "18246.22",
+          "archivedAt": null
+        },
+        {
+          "id": "Car Loan",
+          "name": "Car Loan",
+          "type": "loan",
+          "balance": "-7209.89",
+          "archivedAt": null
+        },
+        {
+          "id": "Cash",
+          "name": "Cash",
+          "type": "cash",
+          "balance": "282.47",
+          "archivedAt": null
+        },
+        {
+          "id": "Everyday Checking",
+          "name": "Everyday Checking",
+          "type": "checking",
+          "balance": "4404.25",
+          "archivedAt": null
+        },
+        {
+          "id": "Savings",
+          "name": "Savings",
+          "type": "savings",
+          "balance": "26135.66",
+          "archivedAt": null
+        },
+        {
+          "id": "Travel Card",
+          "name": "Travel Card",
+          "type": "credit_card",
+          "balance": "-1897.61",
+          "archivedAt": null
+        }
+      ],
+      "spendingByCategory": [
+        {
+          "categoryId": "Rent",
+          "category": "Rent",
+          "amount": "1925"
+        },
+        {
+          "categoryId": "Travel",
+          "category": "Travel",
+          "amount": "1310"
+        },
+        {
+          "categoryId": "Taxes",
+          "category": "Taxes",
+          "amount": "900"
+        },
+        {
+          "categoryId": "Groceries",
+          "category": "Groceries",
+          "amount": "638.39"
+        },
+        {
+          "categoryId": "Dining out",
+          "category": "Dining out",
+          "amount": "181.42"
+        },
+        {
+          "categoryId": "Car",
+          "category": "Car",
+          "amount": "140.17"
+        },
+        {
+          "categoryId": "Utilities",
+          "category": "Utilities",
+          "amount": "130.51"
+        },
+        {
+          "categoryId": "Transportation",
+          "category": "Transportation",
+          "amount": "110.3"
+        },
+        {
+          "categoryId": "Phone & internet",
+          "category": "Phone & internet",
+          "amount": "110"
+        },
+        {
+          "categoryId": "Shopping",
+          "category": "Shopping",
+          "amount": "68.88"
+        },
+        {
+          "categoryId": "Fitness",
+          "category": "Fitness",
+          "amount": "49"
+        },
+        {
+          "categoryId": "Personal care",
+          "category": "Personal care",
+          "amount": "38"
+        },
+        {
+          "categoryId": "Pets",
+          "category": "Pets",
+          "amount": "32"
+        },
+        {
+          "categoryId": "Subscriptions",
+          "category": "Subscriptions",
+          "amount": "27.99"
+        },
+        {
+          "categoryId": "Health",
+          "category": "Health",
+          "amount": "27.39"
+        },
+        {
+          "categoryId": "Gifts & giving",
+          "category": "Gifts & giving",
+          "amount": "25"
+        },
+        {
+          "categoryId": "Hobbies",
+          "category": "Hobbies",
+          "amount": "21.62"
+        },
+        {
+          "categoryId": "Fees",
+          "category": "Fees",
+          "amount": "20.05"
+        },
+        {
+          "categoryId": "Home",
+          "category": "Home",
+          "amount": "12.5"
+        }
+      ]
+    },
+    {
+      "currency": "EUR",
+      "balance": "1542.94",
+      "deposits": "750",
+      "withdrawals": "164",
+      "netCashFlow": "586",
+      "accounts": [
+        {
+          "id": "Euro Account",
+          "name": "Euro Account",
+          "type": "checking",
+          "balance": "1542.94",
+          "archivedAt": null
+        }
+      ],
+      "spendingByCategory": [
+        {
+          "categoryId": "Transportation",
+          "category": "Transportation",
+          "amount": "68.13"
+        },
+        {
+          "categoryId": "Groceries",
+          "category": "Groceries",
+          "amount": "56.17"
+        },
+        {
+          "categoryId": "Education",
+          "category": "Education",
+          "amount": "32"
+        },
+        {
+          "categoryId": "Fees",
+          "category": "Fees",
+          "amount": "4.5"
+        },
+        {
+          "categoryId": "Dining out",
+          "category": "Dining out",
+          "amount": "3.2"
+        }
+      ]
+    }
+  ],
+  "transactions": [
+    {
+      "day": 28,
+      "type": "deposit",
+      "payee": "Fairway Investments",
+      "description": "Cash sweep interest",
+      "fromAccount": null,
+      "toAccount": "Brokerage",
+      "category": "Interest",
+      "parts": 0,
+      "amount": "5.2",
+      "currency": "USD"
+    },
+    {
+      "day": 28,
+      "type": "deposit",
+      "payee": "Pacific Mutual",
+      "description": "Interest",
+      "fromAccount": null,
+      "toAccount": "Savings",
+      "category": "Interest",
+      "parts": 0,
+      "amount": "82.5",
+      "currency": "USD"
+    },
+    {
+      "day": 27,
+      "type": "withdrawal",
+      "payee": "Banca Sella",
+      "description": "Account fee",
+      "fromAccount": "Euro Account",
+      "toAccount": null,
+      "category": "Fees",
+      "parts": 0,
+      "amount": "4.5",
+      "currency": "EUR"
+    },
+    {
+      "day": 27,
+      "type": "withdrawal",
+      "payee": "Kin Noodle Bar",
+      "description": "Dinner",
+      "fromAccount": "Travel Card",
+      "toAccount": null,
+      "category": "Dining out",
+      "parts": 0,
+      "amount": "35.03",
+      "currency": "USD"
+    },
+    {
+      "day": 27,
+      "type": "withdrawal",
+      "payee": "Saturday Farmers Market",
+      "description": "Produce and bread",
+      "fromAccount": "Cash",
+      "toAccount": null,
+      "category": "Groceries",
+      "parts": 0,
+      "amount": "22.51",
+      "currency": "USD"
+    },
+    {
+      "day": 26,
+      "type": "withdrawal",
+      "payee": "Coastal Food Bank",
+      "description": "Monthly donation",
+      "fromAccount": "Everyday Checking",
+      "toAccount": null,
+      "category": "Gifts & giving",
+      "parts": 0,
+      "amount": "25",
+      "currency": "USD"
+    },
+    {
+      "day": 26,
+      "type": "withdrawal",
+      "payee": "Harbor Fuel",
+      "description": "Fuel",
+      "fromAccount": "Travel Card",
+      "toAccount": null,
+      "category": "Car",
+      "parts": 0,
+      "amount": "54.61",
+      "currency": "USD"
+    },
+    {
+      "day": 25,
+      "type": "withdrawal",
+      "payee": "Greenline Market",
+      "description": "Weekly groceries",
+      "fromAccount": "Everyday Checking",
+      "toAccount": null,
+      "category": "Groceries",
+      "parts": 0,
+      "amount": "131",
+      "currency": "USD"
+    },
+    {
+      "day": 24,
+      "type": "withdrawal",
+      "payee": "Alder & Co",
+      "description": "Pharmacy",
+      "fromAccount": "Everyday Checking",
+      "toAccount": null,
+      "category": "Health",
+      "parts": 0,
+      "amount": "27.39",
+      "currency": "USD"
+    },
+    {
+      "day": 23,
+      "type": "withdrawal",
+      "payee": "Corner Market",
+      "description": "Top-up shop",
+      "fromAccount": "Travel Card",
+      "toAccount": null,
+      "category": "Groceries",
+      "parts": 0,
+      "amount": "17.35",
+      "currency": "USD"
+    },
+    {
+      "day": 22,
+      "type": "transfer",
+      "payee": "Northbank",
+      "description": "Card payment",
+      "fromAccount": "Everyday Checking",
+      "toAccount": "Travel Card",
+      "category": null,
+      "parts": 0,
+      "amount": "765.71",
+      "currency": "USD"
+    },
+    {
+      "day": 21,
+      "type": "withdrawal",
+      "payee": "Little Owl Coffee",
+      "description": "Coffee",
+      "fromAccount": "Cash",
+      "toAccount": null,
+      "category": "Dining out",
+      "parts": 0,
+      "amount": "5.03",
+      "currency": "USD"
+    }
+  ],
+  "waiting": [
+    {
+      "day": 28,
+      "type": "withdrawal",
+      "payee": "Little Owl Coffee",
+      "description": "Coffee beans",
+      "fromAccount": "Travel Card",
+      "toAccount": null,
+      "category": "Dining out",
+      "parts": 0,
+      "amount": "14.75",
+      "currency": "USD"
+    },
+    {
+      "day": 27,
+      "type": "withdrawal",
+      "payee": "Bulkway Warehouse",
+      "description": "Card purchase",
+      "fromAccount": "Travel Card",
+      "toAccount": null,
+      "category": null,
+      "parts": 0,
+      "amount": "186.42",
+      "currency": "USD"
+    },
+    {
+      "day": 26,
+      "type": "deposit",
+      "payee": "Halberd Design",
+      "description": "Invoice 047",
+      "fromAccount": null,
+      "toAccount": "Everyday Checking",
+      "category": "Freelance",
+      "parts": 0,
+      "amount": "1150.00",
+      "currency": "USD"
+    },
+    {
+      "day": 26,
+      "type": "withdrawal",
+      "payee": "Trenitalia",
+      "description": "Rail fare",
+      "fromAccount": "Euro Account",
+      "toAccount": null,
+      "category": "Transportation",
+      "parts": 0,
+      "amount": "38.90",
+      "currency": "EUR"
+    },
+    {
+      "day": 25,
+      "type": "withdrawal",
+      "payee": "Paper & Ink",
+      "description": "Card purchase",
+      "fromAccount": "Everyday Checking",
+      "toAccount": null,
+      "category": null,
+      "parts": 0,
+      "amount": "42.00",
+      "currency": "USD"
+    }
+  ]
+}

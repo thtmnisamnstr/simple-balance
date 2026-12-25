@@ -38,6 +38,7 @@ import { PROGRESS_VERB, type ProgressEvent } from "../shared/progress.js";
 import { errorIssues } from "./api.js";
 import type { DatePreset } from "./date-range.js";
 import { useDateRange } from "./date-range.js";
+import { GUIDES, guideUrl, type Guide } from "./guides.js";
 
 export type SortState<Field extends string> = {
   field: Field;
@@ -1648,6 +1649,21 @@ export function MetricTile({
   );
 }
 
+/**
+ * A way to the money guide about what a page is for, in a tab of its own so
+ * whatever was open here still is.
+ */
+export function GuideLink({ guide }: { guide: Guide }) {
+  return (
+    <p className="guide-link">
+      Guide:{" "}
+      <a href={guideUrl(guide)} target="_blank" rel="noreferrer">
+        {GUIDES[guide]}
+      </a>
+    </p>
+  );
+}
+
 /** The one size an empty state's glyph is drawn at, inside its 48px tile. */
 const EMPTY_ICON = 24;
 
@@ -1656,6 +1672,7 @@ export function EmptyState({
   title,
   body,
   action,
+  guide,
   compact = false,
   level = 3,
 }: {
@@ -1676,6 +1693,11 @@ export function EmptyState({
   title: string;
   body: string;
   action?: ReactNode;
+  /**
+   * The guide about what belongs here, on a page with nothing on it yet. Not on
+   * one a filter emptied, where the way out is the filter.
+   */
+  guide?: Guide | undefined;
   /**
    * For a slot inside a panel rather than a page's whole answer.
    *
@@ -1707,6 +1729,7 @@ export function EmptyState({
       <Heading>{title}</Heading>
       <p>{body}</p>
       {action}
+      {guide ? <GuideLink guide={guide} /> : null}
     </div>
   );
 }

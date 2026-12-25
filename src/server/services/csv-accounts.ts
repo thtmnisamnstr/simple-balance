@@ -8,6 +8,7 @@ import {
   type CsvFileAccount,
   type CsvMapping,
   type CsvRowAccount,
+  type ImportNewAccount,
 } from "../../shared/csv.js";
 import { withoutFormulaGuard } from "../../shared/csv-cells.js";
 import type { Actor, UserAccountType } from "../../shared/domain.js";
@@ -106,6 +107,32 @@ export type PlannedCreate = {
   openingDate?: string;
 };
 
+/** Refuses an account opened by somebody who may only propose. */
+export function assertMayOpenAccounts(
+  mayCreateAccounts: boolean | undefined,
+  {
+    accountDecisions = [],
+    newAccount,
+  }: {
+    accountDecisions?: readonly CsvAccountDecision[];
+    newAccount?: ImportNewAccount;
+  },
+) {
+  if (mayCreateAccounts !== false) return;
+  if (accountDecisions.some((decision) => decision.action === "create")) {
+    throw validationError(
+      "Opening an account needs ledger:write. Match the name to an account here, or leave its rows for review.",
+      { field: "accountDecisions" },
+    );
+  }
+  if (newAccount) {
+    throw validationError(
+      "Opening an account needs ledger:write. Send defaultAccountId for one that is here.",
+      { field: "newAccount" },
+    );
+  }
+}
+
 export type CsvAccountPlan = {
   accounts: CsvFileAccount[];
   /** Rows naming no account, which go to the one chosen for the import. */
@@ -113,7 +140,7 @@ export type CsvAccountPlan = {
   creates: Map<string, PlannedCreate>;
 };
 
-const either = (values: readonly string[]) => values.join(" or ");
+export const either = (values: readonly string[]) => values.join(" or ");
 
 /**
  * What every name in the file lands in, with the question said wherever it is
@@ -284,8 +311,9 @@ export async function openCsvAccounts(
       const openingDate = create.openingDate ?? first;
       if (!openingDate) {
         throw validationError(
-          `No row naming "${create.name}" has a date that could be read, so say which day it opens.`,
-          { field: "accountDecisions", key: create.name },
+          `No row for "${create.name}" has a date that could be read, so there is no day to open it on. Check which column the dates are in, or add the account on Accounts first.`,
+          { field: key ? "accountDecisions" : "newAccount", key: create.name },
+          `No row for "${create.name}" has a date that could be read, so say which day it opens with openingDate.`,
         );
       }
       const { id, name, currency } = await createAccount(
@@ -322,14 +350,15 @@ export function csvAccountOf(
   }
   return ({ name, currency }: NamedCsvAccount, transfer: boolean): CsvRowAccount => {
     const issue = (message: string) => ({ issue: { field: "account", message } });
-    if (!name && (transfer || !defaultAccountId)) {
+    const unnamed = settled.get("") ?? byId.get(defaultAccountId ?? "");
+    if (!name && (transfer || !unnamed)) {
       return issue(
         transfer
           ? "One side of this transfer names no account. Choose it here."
           : "This row names no account. Choose one here.",
       );
     }
-    const account = name ? settled.get(normalizeHumanName(name)) : byId.get(defaultAccountId!);
+    const account = name ? settled.get(normalizeHumanName(name)) : unnamed;
     if (!account) {
       return issue(`The file has this row in "${name}", which no account here was chosen for.`);
     }

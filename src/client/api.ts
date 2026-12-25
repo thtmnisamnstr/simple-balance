@@ -530,11 +530,11 @@ export type AuthPublicOptions = {
   /** Whether this deployment sells a plan, and whether it serves ads. */
   billingAvailable: boolean;
   /**
-   * `adsAvailable` is read by nothing in the browser, deliberately. Whether a
-   * slot renders is decided by whether the session carried an `AdPlacement` at
-   * all, and `ads.tsx` argues at length why a second gate written here would be
-   * the wrong shape: it would have to be the right way round AND wait for an
-   * entitlement that lands after first paint.
+   * Read by the sign-in screen, which says so where there is none, and never by
+   * a slot. Whether a slot renders is decided by whether the session carried an
+   * `AdPlacement` at all, and `ads.tsx` argues at length why a second gate
+   * written there would be the wrong shape: it would have to be the right way
+   * round AND wait for an entitlement that lands after first paint.
    */
   adsAvailable: boolean;
   /**
@@ -584,6 +584,8 @@ export type Preferences = {
   theme: Theme;
   /** Whether waiting rows with no category are offered one. */
   suggestCategories: boolean;
+  /** Whether the starter categories have been taken or turned down. */
+  starterCategoriesAnswered: boolean;
   /** False until somebody has actually picked these, rather than been given them. */
   chosen: boolean;
 };
