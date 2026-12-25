@@ -529,10 +529,30 @@ async function assertCategoryKindCompatible(
         sql`${stagedTransactions.draft} ->> 'type' = ${incompatibleType}`,
       ),
     );
+  // What two records said before somebody made one transfer of them, which files
+  // under nothing. Undoing that gives both back as they were, so this counts
+  // them as it counts a deleted entry.
+  const saidIn = (half: AnyPgColumn) =>
+    and(
+      sql`${half} ->> 'categoryId' = ${categoryId}`,
+      sql`${half} ->> 'type' = ${incompatibleType}`,
+    );
+  const [{ count: joinedCount }] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        or(saidIn(stagedTransactions.draft), saidIn(stagedTransactions.joinedDraft)),
+      ),
+    );
 
-  if (transactionCount || stagedCount) {
+  if (transactionCount || stagedCount || joinedCount) {
     throw conflict(
-      "This category's applicability conflicts with transactions that use it. Use Both or recategorize them first.",
+      transactionCount || stagedCount
+        ? "This category's applicability conflicts with transactions that use it. Use Both or recategorize them first."
+        : "This category's applicability conflicts with a transaction that used it before you joined it into a transfer. Use Both, or undo the join first.",
       {
         incompatibleType,
         transactionCount,

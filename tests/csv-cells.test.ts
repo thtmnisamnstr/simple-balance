@@ -160,4 +160,7 @@ it("takes two digits first for a year only where that makes the file fewer days 
   expect(ways("02/01/26", "15/01/26", "31/01/26")).toEqual(["DMY"]);
   expect(ways("01/02/26", "02/02/26")).toEqual(["MDY", "DMY"]);
   expect(ways("25/04/26")).toEqual(["DMY"]);
+  // One day either way: a question where year first is the later of the two.
+  expect(ways("26/03/04", "26/03/04")).toEqual(["YMD", "DMY"]);
+  expect(ways("31/12/25")).toEqual(["DMY"]);
 });

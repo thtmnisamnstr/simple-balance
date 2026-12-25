@@ -512,6 +512,40 @@ integration("PostgreSQL migrations", () => {
     });
   });
 
+  it("runs again where a replica of the release before it locked the tables the other way", async () => {
+    const old = new PgClient({
+      connectionString: new URL(`/${databaseName}_upgrade_deadlock`, connection!).toString(),
+    });
+    let request = Promise.resolve();
+    await upgradesFrom(28, "upgrade_deadlock", {
+      seed: async (previous) => {
+        // PostgreSQL ends whichever of the two looks first, so the migration
+        // does, and late enough that the request is waiting by then.
+        await previous.query(
+          `alter database "${databaseName}_upgrade_deadlock" set deadlock_timeout = '3s'`,
+        );
+        await old.connect();
+        await old.query("set deadlock_timeout = '60s'");
+        await old.query("begin; lock table ledger_transaction in row exclusive mode");
+        request = (async () => {
+          // Until the migration has the queue and is waiting for the entries.
+          for (let waiting = 0; !waiting;) {
+            const locks = await previous.query<{ waiting: number }>(
+              `select count(*)::int as waiting from pg_locks
+               where not granted and relation = 'ledger_transaction'::regclass`,
+            );
+            waiting = locks.rows[0]!.waiting;
+          }
+          await old.query("select count(*) from staged_transaction; commit");
+        })();
+      },
+      check: async () => {
+        await expect(request).resolves.toBeUndefined();
+        await old.end();
+      },
+    });
+  });
+
   // The narrower case, kept because it stays honest whatever ships next: a
   // database missing only the newest migration gets exactly that one.
   it("applies only the newest migration to a database missing just it", async () => {

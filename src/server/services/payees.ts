@@ -1,5 +1,4 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Actor, PayeeMergeResult, PayeeSummary } from "../../shared/domain.js";
 import {
   payeeDuplicateGroupSchema,
@@ -19,6 +18,7 @@ import {
 } from "../db/schema.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
 import { notFound, validationError } from "./errors.js";
+import { isPayee } from "./payee-sql.js";
 import { stagedDuplicateKey } from "./transactions.js";
 import {
   auditedRow,
@@ -70,21 +70,6 @@ function count(value: unknown) {
 export async function payeeSummaries(executor: Executor, actor: Actor) {
   return summariesWhere(executor, actor, sql`true`, sql`true`);
 }
-
-/** A payee as both indexes on one spell it, so it may not be respelled. */
-export const foldedPayee = (value: SQL) =>
-  sql`lower(regexp_replace(trim(normalize(${value}, NFKC)), '\\s+', ' ', 'g'))`;
-
-/**
- * Whether the payee in this column is the one named.
- *
- * The database lowercases both sides. The key used to arrive lowercased by
- * JavaScript, and the two do not agree about every letter: "İstanbul Kebap" had
- * an empty page, an empty filter, and a second spelling the duplicate check did
- * not see.
- */
-export const isPayee = (column: SQL | PgColumn, name: string) =>
-  sql`${foldedPayee(sql`${column}`)} = ${foldedPayee(sql`${cleanHumanName(name)}::text`)}`;
 
 /**
  * The one logical payee a name belongs to, rather than all of them.

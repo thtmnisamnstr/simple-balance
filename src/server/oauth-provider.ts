@@ -65,7 +65,9 @@ function profileClaims(
   };
 }
 
-const isSafeRedirect = (value: string) => !/^\s*(?:javascript|data|vbscript):/i.test(value);
+/** Read as a browser reads it, which drops control characters and spaces first. */
+const isSafeRedirect = (value: string) =>
+  !/^(?:javascript|data|vbscript):/i.test(value.replace(/[\0- ]/g, ""));
 
 /**
  * What a registration may say, which is what 1.6 let it say.

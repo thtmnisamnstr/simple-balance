@@ -147,7 +147,7 @@ export async function adoptClient(clientId: string) {
     .from(legacyOauthApplication)
     .where(eq(legacyOauthApplication.clientId, clientId))
     .limit(1);
-  if (old) await oauthTransaction((tx) => copyClient(tx, clientId));
+  if (old) await oauthTransaction(null, (tx) => copyClient(tx, clientId));
 }
 
 async function copyToken(tx: DbTransaction, old: LegacyToken) {
@@ -213,21 +213,22 @@ async function adoptTokens(tx: DbTransaction, condition: SQL) {
  * which on a Citus cluster goes to every node.
  */
 async function adoptToken(condition: SQL) {
-  if (await isWaiting(condition)) await oauthTransaction((tx) => adoptTokens(tx, condition));
+  const token = await waitingToken(condition);
+  if (token) await oauthTransaction(token.userId, (tx) => adoptTokens(tx, condition));
 }
 
-async function isWaiting(condition: SQL) {
-  const [any] = await oauthDb()
-    .select({ id: legacyOauthAccessToken.id })
+async function waitingToken(condition: SQL) {
+  const [token] = await oauthDb()
+    .select({ userId: legacyOauthAccessToken.userId, clientId: legacyOauthAccessToken.clientId })
     .from(legacyOauthAccessToken)
     .where(waiting(condition))
     .limit(1);
-  return Boolean(any);
+  return token;
 }
 
-/** Whether 0.2.2 issued this refresh token and nothing here has taken it in yet. */
-export const isWaitingRefreshToken = (refreshToken: string) =>
-  isWaiting(eq(legacyOauthAccessToken.refreshToken, refreshToken));
+/** Whose a refresh token is that 0.2.2 issued and nothing here has taken in yet. */
+export const waitingRefreshToken = (refreshToken: string) =>
+  waitingToken(eq(legacyOauthAccessToken.refreshToken, refreshToken));
 
 /** Take in the grant a refresh token belongs to, before the library looks for it. */
 export async function adoptRefreshToken(refreshToken: string) {

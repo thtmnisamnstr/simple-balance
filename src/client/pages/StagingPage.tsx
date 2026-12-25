@@ -79,6 +79,7 @@ import {
   RecurrenceForm,
   TemplateForm,
   TransactionForm,
+  usePayeeSuggestions,
 } from "../forms.js";
 import {
   MAX_BULK_SELECTION_ENTRIES,
@@ -335,18 +336,19 @@ export default function StagingPage() {
     () => new Map((categories.data ?? []).map((category) => [category.id, category.name])),
     [categories.data],
   );
-  const selectedRows = useMemo(() => [...selected.values()], [selected]);
+  // As the list has them now where it has them: an edit answers before the queue
+  // has been asked again what a row looks like, and one ticked as a possible
+  // duplicate went on being one after it was put right.
+  const selectedRows = useMemo(() => {
+    const listed = new Map(stages.map((stage) => [stage.id, stage]));
+    return [...selected.values()].map((held) => {
+      const now = listed.get(held.id);
+      return now?.version === held.version ? now : held;
+    });
+  }, [selected, stages]);
   const selectableRows = stages;
 
-  const payeeSuggestions = useQuery({
-    queryKey: ["payees", "suggestions", bulkValues.payee.trim().toLowerCase()],
-    queryFn: () =>
-      api<string[]>(
-        `/api/v1/payees/suggestions?search=${encodeURIComponent(bulkValues.payee.trim())}`,
-      ),
-    enabled: bulkEditing && bulkEnabled.payee,
-    placeholderData: (previous) => previous,
-  });
+  const payeeSuggestions = usePayeeSuggestions(bulkValues.payee, bulkEditing && bulkEnabled.payee);
 
   useEffect(() => {
     // A selection is accumulated rather than worked out, so there is nothing to
@@ -374,14 +376,50 @@ export default function StagingPage() {
     end,
   ]);
 
+  /**
+   * Read again everything a commit or a delete here can change. The categories
+   * too, because a row may name one nobody had, and the next row from its payee
+   * is then offered it by an id this page could put no name to.
+   */
+  const refreshAfter = () =>
+    Promise.all(
+      [
+        ["staged"],
+        ["import-batches"],
+        ["transactions"],
+        ["accounts"],
+        ["categories"],
+        ["summary"],
+        ["budgets"],
+        ["forecast"],
+      ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    );
+  /**
+   * One press answers for itself. What the last one said, and what it was
+   * refused for, stood beside this one's result as though they were about it.
+   * One that is still running is left to say how it went, and the one that has
+   * just started is not among those named here: resetting it forgets it.
+   */
+  const clearLastAnswer = (...others: { isPending: boolean; reset: () => void }[]) => {
+    setBulkOutcome(null);
+    setRowOutcome(null);
+    setInlineError("");
+    for (const last of others) if (!last.isPending) last.reset();
+  };
+
   // Beside the mutation rather than inside it: a mutation reports pending or
   // settled and has no channel for anything in between, and this arrives four
   // times a second while one is in flight.
   const [commitProgress, setCommitProgress] = useState<ProgressEvent | null>(null);
-  const [askingAbout, setAskingAbout] = useState<{
-    rows: StagedTransaction[];
-    commit: (suggestedCategories?: Record<string, string>) => void;
-  } | null>(null);
+  /** The questions still to be answered, the first of them on screen. */
+  const [asking, setAskingAbout] = useState<
+    {
+      rows: StagedTransaction[];
+      commit: (suggestedCategories?: Record<string, string>) => void;
+    }[]
+  >([]);
+  const askingAbout = asking[0];
+  const answered = () => setAskingAbout((waiting) => waiting.slice(1));
 
   const bulkMutation = useMutation({
     // The rows that were asked about, not the selection as it is by now. A
@@ -418,7 +456,7 @@ export default function StagingPage() {
     // Cleared here as well as in onSettled, because onSettled runs after
     // onSuccess has awaited six refetches — long enough for the finished bar
     // and the result to sit on screen together.
-    onMutate: () => setBulkOutcome(null),
+    onMutate: (): void => clearLastAnswer(suggestionCheck, rowMutation),
     onSuccess: async (_result, { rows, action }) => {
       setCommitProgress(null);
       bulkCommitKeys.current.clear();
@@ -437,15 +475,7 @@ export default function StagingPage() {
       );
       setSelected(new Map());
       setAllowDuplicates(false);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["staged"] }),
-        queryClient.invalidateQueries({ queryKey: ["import-batches"] }),
-        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
-        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
-        queryClient.invalidateQueries({ queryKey: ["summary"] }),
-        queryClient.invalidateQueries({ queryKey: ["budgets"] }),
-        queryClient.invalidateQueries({ queryKey: ["forecast"] }),
-      ]);
+      await refreshAfter();
     },
     // What is left is in the queue as it is now, and choosing it again is what
     // the next attempt needs. The same goes for a row somebody changed since it
@@ -767,7 +797,10 @@ export default function StagingPage() {
     const now = { draft, version, validationIssues, duplicateOfId, suggestedCategory };
     setSelected((current) => {
       const held = current.get(saved.id);
-      return held ? new Map(current).set(saved.id, { ...held, ...now }) : current;
+      // A save says nothing of what the row resembles, and it may leave the list
+      // with the next read. The server refuses a commit that repeats something.
+      const unknown = { likelyDuplicateOfId: null, repeatsStagedRow: false };
+      return held ? new Map(current).set(saved.id, { ...held, ...now, ...unknown }) : current;
     });
     queryClient.setQueryData<PaginatedPage<StagedTransaction>>(
       ["staged", stageQuery, page, sort],
@@ -835,13 +868,8 @@ export default function StagingPage() {
     if (cell.value || !name || known || !isOneSided(stage)) return null;
     return cell.categoryKind || (draftType(stage) === "deposit" ? "income" : "expense");
   };
-  const commitInline = (
-    stage: StagedTransaction,
-    override?: { value?: string; categoryName?: string },
-  ) => {
+  const commitInline = (stage: StagedTransaction, value = inline?.value ?? "") => {
     if (!inline || inlineInFlight.current || inlineCanceled.current) return;
-    const value = override?.value ?? inline.value;
-    const categoryName = override?.categoryName ?? inline.categoryName;
     const source = stage.draft as Record<string, unknown>;
     // Emptying a date or an amount in place reads as abandoning the edit, not
     // as a request to erase the field: the modal is where a deliberate clear
@@ -859,7 +887,7 @@ export default function StagingPage() {
       // otherwise the name travels and the commit resolves or creates it.
       // Both keys are settled here so the draft never carries two answers.
       draft.categoryId = value || null;
-      draft.categoryName = value ? null : categoryName.trim() || null;
+      draft.categoryName = value ? null : inline.categoryName.trim() || null;
       // The stored categoryKind goes ONLY when the category really changed, or
       // when the question under it was answered: it was somebody's answer about
       // the old name, and riding along with a new one it would file a brand-new
@@ -970,7 +998,9 @@ export default function StagingPage() {
         focusAfterInline.current = { id: saved.id, field: "category" };
       }
       takeSavedRow(saved);
-      await queryClient.invalidateQueries({ queryKey: ["staged"] });
+      await Promise.all(
+        [["staged"], ["categories"]].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
     },
     onError: async (cause: Error, { stage }) => {
       suggestionsInFlight.current.delete(stage.id);
@@ -1025,10 +1055,7 @@ export default function StagingPage() {
       const suggested = new Map(items.map((item) => [item.stagedId, item.suggestedCategory]));
       return new Map([...rows].map(([payee, { id }]) => [payee, suggested.get(id)]));
     },
-    onMutate: () => {
-      bulkMutation.reset();
-      rowMutation.reset();
-    },
+    onMutate: (): void => clearLastAnswer(bulkMutation, rowMutation),
     onError: async (error, { rows }) => {
       if (!(error instanceof ApiClientError && error.code === "STALE_VERSION")) return;
       const ticked = [...rows.values()];
@@ -1036,13 +1063,17 @@ export default function StagingPage() {
       await queryClient.invalidateQueries({ queryKey: ["staged"] });
     },
   });
+  /** The rows whose suggestions are being checked, so a second press waits. */
+  const checking = useRef(new Set<string>());
   /** Commit these, asking once first if any has a suggestion nobody has touched. */
   const askAboutSuggestions = (
     from: CommitFrom,
     rows: StagedTransaction[],
     commit: (suggestedCategories?: Record<string, string>) => void,
   ) => {
-    if (suggestionCheck.isPending) return;
+    // Each answers for its own rows. One at a time was what a list worked down at
+    // speed ran into: the second press did nothing, and nothing said so.
+    if (rows.some(({ id }) => checking.current.has(id))) return;
     const { preferences } = queryClient.getQueryData<Session>(["session"]) ?? {};
     const payeeKey = ({ draft }: StagedTransaction) => {
       const of = preferences?.suggestCategories === false ? null : unfiled(draft);
@@ -1055,26 +1086,27 @@ export default function StagingPage() {
       }),
     );
     if (!payees.size) {
-      suggestionCheck.reset();
       commit();
       return;
     }
-    suggestionCheck.mutate(
-      { from, rows: payees },
-      {
-        onSuccess: (suggested) => {
-          if (![...suggested.values()].some(Boolean)) commit();
-          else
-            setAskingAbout({
-              rows: rows.map((stage) => ({
-                ...stage,
-                suggestedCategory: suggested.get(payeeKey(stage) ?? "") ?? null,
-              })),
-              commit,
-            });
-        },
-      },
-    );
+    for (const { id } of rows) checking.current.add(id);
+    suggestionCheck
+      .mutateAsync({ from, rows: payees })
+      .then((suggested) => {
+        if (![...suggested.values()].some(Boolean)) commit();
+        else {
+          const asked = rows.map((stage) => ({
+            ...stage,
+            suggestedCategory: suggested.get(payeeKey(stage) ?? "") ?? null,
+          }));
+          setAskingAbout((waiting) => [...waiting, { rows: asked, commit }]);
+        }
+      })
+      // The mutation holds the refusal, and the page shows it from there.
+      .catch(() => undefined)
+      .finally(() => {
+        for (const { id } of rows) checking.current.delete(id);
+      });
   };
   const committingSelected =
     (suggestionCheck.isPending && suggestionCheck.variables.from === "selection") ||
@@ -1114,7 +1146,7 @@ export default function StagingPage() {
     // Cleared as each press starts: an import is a run of rows from one payee,
     // and "Amazon committed." a second time is a sentence an alert already
     // showing it neither announces again nor gives focus to.
-    onMutate: () => setRowOutcome(null),
+    onMutate: (): void => clearLastAnswer(suggestionCheck, bulkMutation),
     onSuccess: async (_result, { stage, action }) => {
       /*
        * 13.3, and the shape `web.md` 9.8 names: committing a row runs straight
@@ -1131,15 +1163,7 @@ export default function StagingPage() {
           : `${stage.draft.payee || "The staged row"} deleted.`,
       );
       rowCommitKeys.current.clear();
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["staged"] }),
-        queryClient.invalidateQueries({ queryKey: ["import-batches"] }),
-        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
-        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
-        queryClient.invalidateQueries({ queryKey: ["summary"] }),
-        queryClient.invalidateQueries({ queryKey: ["budgets"] }),
-        queryClient.invalidateQueries({ queryKey: ["forecast"] }),
-      ]);
+      await refreshAfter();
     },
   });
 
@@ -1406,7 +1430,6 @@ export default function StagingPage() {
         <ProgressBar
           label={progressLabel(commitProgress)}
           value={progressFraction(commitProgress)}
-          max={1}
         />
       ) : null}
       {failure ? (
@@ -1606,9 +1629,7 @@ export default function StagingPage() {
                             ariaLabel={`Payee of ${payee}`}
                             value={inline!.value}
                             onChange={(next: string) => setInline({ ...inline!, value: next })}
-                            onCommit={(finalValue: string) =>
-                              commitInline(stage, { value: finalValue })
-                            }
+                            onCommit={(finalValue: string) => commitInline(stage, finalValue)}
                             onCancel={cancelInline}
                           />
                         ) : (
@@ -2098,7 +2119,7 @@ export default function StagingPage() {
               onEnabled={setBulkFieldEnabled}
               onValue={setBulkFieldValues}
               listId={payeeListId}
-              suggestions={payeeSuggestions.data ?? []}
+              suggestions={payeeSuggestions}
             />
 
             <BulkEditToggle
@@ -2126,11 +2147,13 @@ export default function StagingPage() {
                 }
               >
                 <option value="">Uncategorized (clear)</option>
-                {(categories.data ?? []).map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
+                {(categories.data ?? [])
+                  .filter((category) => !category.archivedAt)
+                  .map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
               </Select>
             </BulkEditToggle>
 
@@ -2252,10 +2275,10 @@ export default function StagingPage() {
       <SuggestedCategoriesQuestion
         rows={(askingAbout?.rows ?? []).filter((stage) => stage.suggestedCategory)}
         total={askingAbout?.rows.length ?? 0}
-        onCancel={() => setAskingAbout(null)}
+        onCancel={answered}
         onAnswer={(use) => {
           const { rows, commit } = askingAbout!;
-          setAskingAbout(null);
+          answered();
           commit(
             use
               ? Object.fromEntries(

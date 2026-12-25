@@ -1040,7 +1040,6 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     <ProgressBar
                       label={progressLabel(stageProgress)}
                       value={progressFraction(stageProgress)}
-                      max={1}
                     />
                   ) : null}
                   {stageMutation.error ? (

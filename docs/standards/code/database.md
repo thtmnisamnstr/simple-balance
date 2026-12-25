@@ -100,7 +100,7 @@ of that row and nothing enumerates tables."
 
 The reason runs the opposite way from how this section used to state it, and the
 inversion was expensive: account deletion does **not** enumerate the tables it
-clears. `src/server/services/account-deletion.ts:29` is one delete of the
+clears. `src/server/services/account-deletion.ts:30` is one delete of the
 person's row, and its own docstring says why — "A hand-written list of tables to
 empty is a list somebody will forget to add to, and the thing it would forget is
 somebody's data left behind after they asked for it to be gone." Under the old
@@ -176,7 +176,7 @@ column is part of the constraint — in every spelling, including PostgreSQL 15'
 column list — so `drizzle/0023_citus_distribution.sql:277` reinstalls the same
 key as `NO ACTION`, under which deleting a group that still holds categories
 fails outright rather than orphaning them. The service clears the column itself
-(`src/server/services/category-groups.ts:292`), and that statement is what makes
+(`src/server/services/category-groups.ts:278`), and that statement is what makes
 the two schemas behave the same way. It deliberately does not bump the
 category's `version`: the foreign key never did, and a cluster refusing an edit
 a single node accepts is the same divergence one step along.
@@ -389,7 +389,7 @@ somebody gives it a case where the two tables disagree.
 
 PostgreSQL lets a select list name a column that is functionally determined by
 the grouping, and only when the grouping covers the **whole** primary key.
-`src/server/services/accounts.ts:542` groups by `a.user_id, a.id` and selects
+`src/server/services/accounts.ts:553` groups by `a.user_id, a.id` and selects
 `a.*`. Under the key `0023` installs — `(user_id, id)` where the single-node
 schema has `(id)` — a grouping on the id alone determines nothing, and the
 statement fails with `column "a.name" must appear in the GROUP BY clause`.
@@ -397,7 +397,7 @@ Widening the key to carry the owner is what turns a legal query into an error,
 so this is a plain-PostgreSQL rule that happens to be triggered by a migration.
 
 Five sites were found this way and all five name both columns:
-`src/server/services/accounts.ts:542` and `:647`,
+`src/server/services/accounts.ts:553` and `:658`,
 `src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
 `src/server/services/import-export.ts:353`.
@@ -432,7 +432,7 @@ all. `user_id` is on both sides of every join, though the `WHERE` already fixes 
 
 It has been left out three times. The forecast's was found before a cluster ran
 in production. The reminder sweep's was not: `claimDueNotification`
-(`src/server/services/notifications.ts:355`) joined a reminder to its template
+(`src/server/services/notifications.ts:343`) joined a reminder to its template
 on the id, so on the `ha` profile no reminder was ever sent, from 0.2.0 until
 this was written, and the log said so once per reminder while nothing else did.
 
@@ -457,6 +457,12 @@ naming a category at once do not queue behind each other.
 `src/server/services/helpers.ts:411` is the account namespace's, taken by every
 path that changes the live set.
 
+**Where a query compares payees it uses `isPayee`**
+(`src/server/services/payee-sql.ts`), which folds both sides in the database.
+Folding one side in JavaScript and the other in PostgreSQL disagrees about a few
+letters, the capital of "İstanbul" among them, and a payee spelled with one was
+on nobody's page.
+
 *Checked by:* `tests/name-locks.test.ts` for the shape, and
 `tests/integration/account-limit.integration.test.ts` for the account
 namespace, which races it four times for real: two creates, a restore against a
@@ -468,6 +474,18 @@ specifically.
 
 **Binding.** `AGENTS.md`. Startup is the only production migration path, so two
 instances starting together must not both migrate.
+
+The lock keeps out another migration and not the release before this one, which
+goes on writing while a rollout moves. Every migration there is to run is one
+transaction that locks one table after another, so it can meet such a write the
+other way round. PostgreSQL ends one of the two, and a migration it ended has
+left nothing behind, so it is run again (`retryingDeadlocks`,
+`src/server/db/deadlocks.ts`). Thirteen of twenty-five runs under constant payee
+merges on 0.2.2 met one.
+
+*Checked by:* `tests/integration/migrations.integration.test.ts` ("runs again
+where a replica of the release before it locked the tables the other way") for
+the second half. The lock itself is §5's.
 
 ### 4.3 A write takes its advisory locks per person or per record, never per row
 
@@ -504,9 +522,10 @@ else is §5's.
 
 ### 4.4 Every write to an OAuth table goes through one transaction and one lock
 
-**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:103`) is the
-only way to write a table an agent's sign-in lives in, old or new, and deleting a
-person ends in it because the cascade reaches those tables (4.5 has the rest).
+**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:102`) is
+the only way to write a table an agent's sign-in lives in, old or new, and
+deleting a person ends in it because the cascade reaches those tables (4.5 has
+the rest).
 
 It does two things. **It makes an exchange atomic.** Better Auth rotates a
 refresh token in several statements, each committed as it goes, so a failure
@@ -534,6 +553,9 @@ up. Hence:
   token endpoint's limiter runs first (`src/server/api.ts`), and
   `exchangeTokens` takes the lock only for a code or a token some row here
   answers to. Better Auth's own limiter would run inside it.
+- **A person's turns wait for each other first.** `oauthTransaction` is told
+  whose agent it is for, so an agent that sends one request a hundred times is
+  one place in the shared line and not a hundred.
 - **The holder is on a clock.** The server ends a transaction that has been
   quiet for fifteen seconds and a wait that has lasted thirty, and the queue in
   the process gives up on a turn that hangs. What is bounded is the waiting;

@@ -29,6 +29,7 @@ import {
 import {
   createTransaction,
   setTransactionDeleted,
+  updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { statementFormats } from "../../src/shared/statement-file.js";
 import { camtFile, ofxFile, qifFile } from "../support/statement-files.js";
@@ -270,6 +271,90 @@ integration("a bank's own statement file", () => {
     await expect(stage(actor, file, { newAccount, defaultAccountId: opened!.id })).rejects.toThrow(
       /not both/,
     );
+  });
+
+  it("does not take one account's line for another's where the files name neither", async () => {
+    const actor = await person();
+    const [checking, savings, cash] = await Promise.all(
+      ["Checking", "Savings", "Cash"].map((name) => account(actor, name)),
+    );
+    const fee = "D03/31/2026 | T-5.00 | PMonthly fee | ^";
+    const file = (...records: string[]) => qifFile("!Type:Bank", fee, ...records);
+    const into = (id: string, ...records: string[]) =>
+      stage(actor, file(...records), { defaultAccountId: id });
+    await commitAll(
+      actor,
+      (await into(checking!.id, "D03/15/2026 | T-20.00 | PShop | ^")).stagedIds,
+    );
+    const second = await into(savings!.id, "D03/16/2026 | T100.00 | PInterest | ^");
+    expect(second).toMatchObject({ rowCount: 2, skippedCount: 0 });
+    await commitAll(actor, second.stagedIds);
+    expect(await balances(actor)).toEqual({ Checking: -25, Savings: 95, Cash: 0 });
+    // Each is still found where it was put, and where somebody moves it.
+    const more = "D04/01/2026 | T-1.00 | PBus | ^";
+    expect(await into(checking!.id, more)).toMatchObject({ rowCount: 1, skippedCount: 1 });
+    const [moved] = (await entries(actor)).filter(
+      (entry) => entry.payee === "Monthly fee" && entry.sourceAccountId === savings!.id,
+    );
+    await updateTransaction(actor, moved!.id, {
+      expectedVersion: moved!.version,
+      draft: transactionDraftSchema.parse({
+        type: "withdrawal",
+        date: moved!.date,
+        fromAccountId: cash!.id,
+        amount: "5",
+        payee: "Monthly fee",
+      }),
+    });
+    expect(await into(cash!.id, "D04/03/2026 | T-1.50 | PBus | ^")).toMatchObject({
+      rowCount: 1,
+      skippedCount: 1,
+    });
+    expect(
+      await stage(actor, file("D04/02/2026 | T-2.00 | PTram | ^"), {
+        newAccount: { name: "Joint", type: "checking", currency: "USD" },
+      }),
+    ).toMatchObject({ rowCount: 2, skippedCount: 0 });
+  });
+
+  it("keeps a member's checking and savings apart under the one number they share", async () => {
+    const actor = await person();
+    const lines = [{ date: "2026-03-02", amount: "-10.00", id: "20260302-9", name: "Shop" }];
+    const checking = ofxFile([{ account: "123456", lines }]);
+    const savings = checking
+      .replace("<ACCTTYPE>CHECKING", "<ACCTTYPE>SAVINGS")
+      .replace("20260302-9", "20260302-8");
+    await stage(actor, checking, {
+      accountDecisions: [
+        { key: "123456", action: "match", id: (await account(actor, "Everyday")).id },
+      ],
+    });
+    const resolution = async (file: string) =>
+      (await previewStatementFile(actor, { file })).accounts.map((each) => each.resolution);
+    expect(await resolution(checking)).toEqual(["existing"]);
+    expect(await resolution(savings)).toEqual(["undecided"]);
+  });
+
+  it("cuts a long name before an emoji and never through one", async () => {
+    const actor = await person();
+    const { id } = await account(actor, "Everyday");
+    const name = `${"x".repeat(159)}\u{1f600} and more`;
+    const line = { date: "2026-03-02", amount: "-10.00", id: "20260302-7" };
+    const cut = await stage(actor, ofxFile([{ account: "Everyday", lines: [{ ...line, name }] }]));
+    expect(cut.sample[0]!.draft).toMatchObject({ payee: "x".repeat(159) });
+    const note = `${"y".repeat(239)}\u{1f600}`;
+    const split = `D03/31/2026|T-5.00|PShop|SFood|E${note}|$-2.00|SFun|Eb|$-3.00|^`;
+    expect(
+      await stage(actor, qifFile("!Type:Bank", split), { defaultAccountId: id }),
+    ).toMatchObject({ validCount: 1 });
+    // And one a file asks for outright by its number, which is no character.
+    const half = await stage(
+      actor,
+      ofxFile([
+        { account: "Everyday", lines: [{ ...line, id: "20260302-6", name: "a&#55357;b" }] },
+      ]),
+    );
+    expect(half.sample[0]!.draft).toMatchObject({ payee: "a&#55357;b" });
   });
 
   it("makes one transfer of the two lines two accounts have of it", async () => {

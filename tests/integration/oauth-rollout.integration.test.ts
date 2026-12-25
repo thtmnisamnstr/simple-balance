@@ -207,6 +207,20 @@ integration("an agent between this release and a 0.2.2 replica", () => {
     expect(await old.find(next.refresh_token!)).toEqual([]);
   });
 
+  // A code names the client it was given to, and somebody replaying a stolen one
+  // may well name another.
+  it("takes back in both what a code used twice costs, whoever sends it again", async () => {
+    const clientId = await deployment.register();
+    const exchange = await deployment.approve(owner.cookie, "openid ledger:write", clientId);
+    const first = await deployment.form("/api/auth/mcp/token", exchange);
+    const { access_token: access } = (await first.json()) as { access_token: string };
+    expect(await old.honors(access)).toBe(true);
+    const again = { ...exchange, client_id: await deployment.register() };
+    expect((await deployment.form("/api/auth/mcp/token", again)).status).toBe(400);
+    expect(await deployment.mcp(access)).toBe(401);
+    expect(await old.honors(access)).toBe(false);
+  });
+
   it("lists a grant the other release made without writing anything", async () => {
     const clientId = await deployment.register("Listed where it lies");
     await old.issue(clientId, owner.userId);

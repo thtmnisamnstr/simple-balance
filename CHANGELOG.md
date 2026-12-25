@@ -204,6 +204,10 @@ was written, so attempts sent at the same moment could pass it by about the
 number of database connections. Twenty-five sent at once are now stopped at
 three, which is the limit.
 
+**Attempts from one IPv6 network are counted together.** Each address was
+counted on its own, and a home connection has more of them than anybody could
+try. The limit is now for the network, which is the first half of the address.
+
 **An agent's tokens are stored as hashes, in tables of their own.** The old
 tables still hold them as they were, and are kept up to date for this release so
 that a server running 0.2.2 can go on serving agents during a rolling update. So
@@ -390,6 +394,19 @@ its own size. On a phone, a row's menu opens inside the screen, and the panel
 that merges payees or categories no longer covers the way to the menu or the row
 you are on. A net worth column is headed with the day its balance is from. The
 import preview shows the amount and the status without scrolling.
+
+**A CSV whose rows end one way and headings another is read.** Its rows came in
+as one, or not at all.
+
+**A character a database cannot hold is said to be the problem.** A name or a
+note with half an emoji in it, or a null character, was answered with an
+internal error. It is refused now, with that as the reason. A long name from a
+bank file is never cut through an emoji.
+
+**A page left open across an upgrade no longer keeps a wrong copy of a file.**
+A script or style of the last version was answered with the app's own page, and
+marked to be kept for a year. It is answered as missing now, and nothing keeps
+it.
 
 **Merging two categories works on an `ha` cluster.** It failed there with an
 internal error, every time, in every release that has had the profile. Nothing

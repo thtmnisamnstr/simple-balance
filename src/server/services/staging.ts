@@ -1,16 +1,4 @@
-import {
-  and,
-  count,
-  eq,
-  inArray,
-  isNull,
-  ne,
-  notInArray,
-  or,
-  sql,
-  type SQL,
-  getTableColumns,
-} from "drizzle-orm";
+import { and, count, eq, inArray, notInArray, sql, type SQL, getTableColumns } from "drizzle-orm";
 import { z, ZodError } from "zod";
 import type {
   Actor,
@@ -80,6 +68,7 @@ import {
   possibleTransferIds,
   possiblyDuplicate,
   repeatsAnotherStagedRow,
+  stagedRowRepeated,
 } from "./staged-sql.js";
 import { ledgerWrites, stagedRowsCommitted } from "../metrics.js";
 import { plainAmount } from "../../shared/amounts.js";
@@ -94,7 +83,8 @@ import {
   settleNewCategoryKinds,
 } from "./categories.js";
 import { filedAsSuggested, suggestCategories } from "./category-suggestions.js";
-import { canonicalizeStagedDraftPayee, isPayee } from "./payees.js";
+import { isPayee } from "./payee-sql.js";
+import { canonicalizeStagedDraftPayee } from "./payees.js";
 import {
   assertNoneBecomeRefunds,
   createTransactionWithinTx,
@@ -106,6 +96,7 @@ import {
   type LedgerReferences,
   loadLedgerReferences,
   lockTransactionDuplicateKeys,
+  originBehind,
   stagedDuplicateKey,
   prepareTransaction,
   withKeptReference,
@@ -908,6 +899,7 @@ export async function getStagedDuplicateReview(actor: Actor, id: string) {
     .select({
       ...getTableColumns(stagedTransactions),
       likelyDuplicateOfId: sql<string | null>`${likelyDuplicateOfId}`,
+      repeats: sql<string | null>`${stagedRowRepeated}`,
     })
     .from(stagedTransactions)
     .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
@@ -940,38 +932,12 @@ export async function getStagedDuplicateReview(actor: Actor, id: string) {
     };
   }
 
-  const [repeated] = row.duplicateKey
-    ? await db
-        .select({
-          id: sql<string>`coalesce(${stagedTransactions.joinedIntoId}, ${stagedTransactions.id})`,
-        })
-        .from(stagedTransactions)
-        .where(
-          and(
-            eq(stagedTransactions.userId, actor.userId),
-            or(
-              eq(stagedTransactions.status, "staged"),
-              // A half somebody joined is still waiting, inside the transfer it
-              // went into, so that transfer is what this row repeats.
-              and(
-                eq(stagedTransactions.status, "joined"),
-                isNull(stagedTransactions.committedTransactionId),
-                ne(stagedTransactions.joinedIntoId, row.id),
-              ),
-            ),
-            eq(stagedTransactions.duplicateKey, row.duplicateKey),
-            ne(stagedTransactions.id, row.id),
-          ),
-        )
-        .orderBy(stagedTransactions.createdAt, stagedTransactions.id)
-        .limit(1)
-    : [];
-  const [sibling] = repeated
+  const [sibling] = row.repeats
     ? await db
         .select()
         .from(stagedTransactions)
         .where(
-          and(eq(stagedTransactions.userId, actor.userId), eq(stagedTransactions.id, repeated.id)),
+          and(eq(stagedTransactions.userId, actor.userId), eq(stagedTransactions.id, row.repeats)),
         )
     : [];
 
@@ -1383,11 +1349,15 @@ async function readyToCommit(
 ): Promise<{ ready: StageToCommit[]; references: LedgerReferences }> {
   const rows = await stagedRowsNamed(tx, actor, ids);
   if (rows.length !== ids.length) throw stagedRowsMissing(ids, rows);
-  const references = await referencesForBatch(
-    tx,
-    actor,
-    rows.map((row) => row.draft),
+  // A suggestion taken is on no draft yet, and a row filed under it takes the
+  // category lock all the same, which has to come before the payee one.
+  const suggested = rows.flatMap(({ id }) =>
+    suggestedCategories?.[id] ? [{ categoryId: suggestedCategories[id] }] : [],
   );
+  const references = await referencesForBatch(tx, actor, [
+    ...rows.map((row) => row.draft),
+    ...suggested,
+  ]);
   const checked: StageToCommit[] = [];
   for (const row of rows) {
     if (expectedVersions[row.id] !== row.version) {
@@ -1471,8 +1441,12 @@ async function assertNoneRepeats(
         });
       }
       const duplicateOfStagedId = repeats
-        .map((key) => claimed.get(key))
-        .find((seen) => seen !== undefined && !importOriginsDiffer(seen.origin, importOrigin))?.id;
+        .map((key) => ({ key, seen: claimed.get(key) }))
+        .find(
+          ({ key, seen }) =>
+            seen !== undefined &&
+            !importOriginsDiffer(seen.origin, originBehind(money, key, importOrigin)),
+        )?.seen?.id;
       if (duplicateOfStagedId) {
         throw duplicate("Two selected staged transactions appear to be duplicates", {
           id: row.id,
@@ -1482,9 +1456,10 @@ async function assertNoneRepeats(
     }
     // Claimed only once all of it has been compared, since a transfer's halves
     // would otherwise be found repeating the transfer.
-    for (const { claims, importOrigin } of compared) {
+    for (const { draft: money, claims, importOrigin } of compared) {
       for (const key of claims) {
-        if (!claimed.has(key)) claimed.set(key, { id: row.id, origin: importOrigin });
+        if (claimed.has(key)) continue;
+        claimed.set(key, { id: row.id, origin: originBehind(money, key, importOrigin) });
       }
     }
     onCompared();

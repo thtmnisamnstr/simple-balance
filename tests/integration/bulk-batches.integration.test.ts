@@ -451,13 +451,17 @@ integration("a bulk write of more rows than one transaction takes", { timeout: 1
     const { rows: waiting } = await getDb().execute<{ id: string }>(
       sql`select id from staged_transaction where user_id = ${who.actor.userId} and status = 'staged'`,
     );
-    await expect(
-      commitStages(who.actor, {
-        ...everyRow(waiting.map((row) => row.id)),
-        allowDuplicates: false,
-        dryRun: false,
-        idempotencyKey: rows[0]!.key,
-      }),
-    ).rejects.toThrow(/already used with a different request/);
+    // One small enough to need no batches as well, which took the key and left
+    // the first with none to finish under.
+    for (const asked of [waiting, waiting.slice(0, 3)]) {
+      await expect(
+        commitStages(who.actor, {
+          ...everyRow(asked.map((row) => row.id)),
+          allowDuplicates: false,
+          dryRun: false,
+          idempotencyKey: rows[0]!.key,
+        }),
+      ).rejects.toThrow(/already used with a different request/);
+    }
   });
 });

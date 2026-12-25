@@ -1,22 +1,23 @@
 import Papa from "papaparse";
 import { describe, expect, it } from "vitest";
 import { parseCsvFile, previewCsvFile } from "../src/server/csv-parse.js";
-import { previewCsv } from "../src/shared/csv.js";
+import { describeCsv } from "../src/shared/csv.js";
 
 /** Past the size a file is read in place, so these go through the worker. */
 const pad = "x".repeat(400);
 const rows = (count: number, row: (index: number) => string) =>
   Array.from({ length: count }, (_, index) => row(index)).join("\n");
 
-const inPlace = (csv: string) => {
+const inPlace = (csv: string, preview = 0) => {
   const { data, meta, errors } = Papa.parse<Record<string, string>>(csv, {
     header: true,
     skipEmptyLines: "greedy",
     transformHeader: (value) => value.trim(),
     transform: (value) => value.trim(),
+    preview,
   });
   return {
-    headers: meta.fields,
+    headers: meta.fields ?? [],
     delimiter: meta.delimiter,
     rowCount: data.length,
     rows: data,
@@ -35,7 +36,8 @@ describe("a CSV file parsed off the main thread", () => {
   ])("reads %s as it was read in place", async (_, csv) => {
     expect(csv.length).toBeGreaterThan(256 * 1024);
     expect(await parseCsvFile(csv, 10_000)).toEqual(inPlace(csv));
-    expect(await previewCsvFile(csv)).toEqual(previewCsv(csv));
+    const first = { ...inPlace(csv, 25), linesAbove: 0 };
+    expect(await previewCsvFile(csv)).toEqual(describeCsv(first));
   });
 
   // Chase ends each row with a comma its headings do not have, and Firefly III
@@ -54,6 +56,19 @@ describe("a CSV file parsed off the main thread", () => {
     expect(odd.errors.map(({ row, code }) => [row, code])).toEqual([
       [1, "TooManyFields"],
       [2, "TooFewFields"],
+    ]);
+  });
+
+  it("reads rows that end another way than the headings do", async () => {
+    const parsed = await parseCsvFile(
+      'Date,Payee,Amount\r\n2026-03-02,"Shop, big",-10\n2026-03-03,Cafe,-5\n2026-03-04,"Pay",9\r\n',
+      10,
+    );
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.rows).toEqual([
+      { Date: "2026-03-02", Payee: "Shop, big", Amount: "-10" },
+      { Date: "2026-03-03", Payee: "Cafe", Amount: "-5" },
+      { Date: "2026-03-04", Payee: "Pay", Amount: "9" },
     ]);
   });
 

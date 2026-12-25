@@ -32,7 +32,7 @@ import {
 } from "../shared/domain.js";
 import {
   addDays,
-  latestOccurrence,
+  latestOwed,
   nextOccurrenceAfter,
   proposalFloorSwallows,
   scheduleCursor,
@@ -64,6 +64,7 @@ import {
   Textarea,
   useFieldDescribedBy,
 } from "./components.js";
+import { useDebounced } from "./debounce.js";
 import { MoneyInput } from "./MoneyInput.js";
 import {
   amountForInput,
@@ -320,6 +321,26 @@ export function AccountForm({
   );
 }
 
+const NO_PAYEES: readonly string[] = [];
+
+/**
+ * The payees already here that go with what is being typed, most used first.
+ *
+ * It waits for a pause, a shorter one than a search's because nothing on screen
+ * is replaced by it. Each answer is worked out over every entry in the ledger,
+ * and a request at each letter asked for that eight times to read "Groceries".
+ */
+export function usePayeeSuggestions(typed: string, enabled = true) {
+  const search = useDebounced(typed.trim(), 150);
+  const suggestions = useQuery({
+    queryKey: ["payees", "suggestions", search.toLowerCase()],
+    queryFn: () => api<string[]>(`/api/v1/payees/suggestions?search=${encodeURIComponent(search)}`),
+    enabled,
+    placeholderData: (previous) => previous,
+  });
+  return suggestions.data ?? NO_PAYEES;
+}
+
 /**
  * The payee field, with the suggestions and the snap-to-existing-spelling
  * behavior that keeps a ledger from growing three spellings of one store. Its
@@ -350,16 +371,9 @@ export function PayeeInput({
   autoFocus?: boolean;
 }) {
   const listId = useId();
-  const payees = useQuery({
-    queryKey: ["payees", "suggestions", value.trim().toLowerCase()],
-    queryFn: () =>
-      api<string[]>(`/api/v1/payees/suggestions?search=${encodeURIComponent(value.trim())}`),
-    placeholderData: (previous) => previous,
-  });
+  const payees = usePayeeSuggestions(value);
   const matching = (candidate: string) =>
-    payees.data?.find(
-      (suggestion) => normalizeHumanName(suggestion) === normalizeHumanName(candidate),
-    );
+    payees.find((suggestion) => normalizeHumanName(suggestion) === normalizeHumanName(candidate));
   return (
     <>
       <Input
@@ -391,7 +405,7 @@ export function PayeeInput({
         placeholder="Merchant, employer, person…"
       />
       <datalist id={listId}>
-        {payees.data?.map((suggestion) => (
+        {payees.map((suggestion) => (
           <option key={suggestion} value={suggestion} />
         ))}
       </datalist>
@@ -1099,12 +1113,7 @@ function reminderSendDates(
   const dates: { occurrenceDate: string; postedDate: string | null }[] = [];
   let cursor = sent ?? addDays(rule.anchorDate, -1);
   try {
-    const owed = latestOccurrence(
-      repeating,
-      cursor,
-      today,
-      ({ postedDate }) => postedDate !== null && postedDate <= today,
-    );
+    const owed = latestOwed(repeating, sent, today, (sendDate) => sendDate <= today);
     if (owed) cursor = addDays(owed.occurrenceDate, -1);
     for (let attempts = 0; dates.length < 5 && attempts < 60; attempts += 1) {
       const next = nextOccurrenceAfter(repeating, cursor);

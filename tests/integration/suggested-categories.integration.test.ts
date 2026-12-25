@@ -23,6 +23,7 @@ import {
 import {
   createTransaction,
   setTransactionDeleted,
+  updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { scratchDatabase } from "./support/scratch-database.js";
@@ -343,6 +344,48 @@ integration("a category suggested from the payee's last", () => {
       await expect(
         commit([row], { ...request, suggestedCategories: { [row.id]: household } }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
+    /**
+     * The rows say no category, so the commit took the payee lock without the
+     * category one and then went back for it. An edit takes the two the other
+     * way around, and one of the pair was answered with a database error.
+     */
+    it("waits its turn beside an edit that names a category", { timeout: 60_000 }, async () => {
+      const card = await createAccount(actor, {
+        name: "Card",
+        type: "credit_card",
+        currency: "USD",
+        openingDate: "2026-01-01",
+        openingBalance: "0",
+      });
+      const spent = (notes: string) => ({
+        type: "withdrawal" as const,
+        date: "2026-01-02",
+        payee: "Green Grocer",
+        description: null,
+        fromAccountId: card.id,
+        amount: "5",
+        categoryId: groceries,
+        notes,
+      });
+      let edited = await createTransaction(actor, spent("0"), randomUUID());
+      for (let round = 1; round <= 8; round += 1) {
+        const rows = [];
+        for (let line = 0; line < 5; line += 1)
+          rows.push(await waiting(`Shop ${round} ${line}`, { date: "2026-01-03" }));
+        const [, after] = await Promise.all([
+          commit(rows, {
+            suggestedCategories: Object.fromEntries(rows.map(({ id }) => [id, groceries])),
+          }),
+          updateTransaction(actor, edited.id, {
+            expectedVersion: edited.version,
+            draft: spent(String(round)),
+          }),
+        ]);
+        edited = after;
+      }
+      expect((await listStages(actor, {})).totalCount).toBe(0);
     });
 
     it("refuses whole what a suggestion never does", async () => {

@@ -51,11 +51,8 @@ export type ConnectedApp = {
 
 const iso = (value: Date | null | undefined) => value?.toISOString() ?? null;
 
-export async function listConnectedApps(
-  actor: Actor,
-  transaction?: DbTransaction,
-): Promise<ConnectedApp[]> {
-  const runner = transaction ?? getDb();
+export async function listConnectedApps(actor: Actor): Promise<ConnectedApp[]> {
+  const runner = getDb();
   const now = new Date();
   const waiting = await waitingGrants(runner, actor.userId);
 
@@ -164,17 +161,19 @@ export async function grantedScopes(actor: Actor, clientId: string) {
 /**
  * What the client behind this call asked for and was not given, for `whoami`.
  *
- * Against what its token holds now rather than what its approval says, so an
- * agent that has since come back and been given more is not told it lacks it.
+ * Against its approval and against its token, because either can be the wider.
+ * A token from before the agent came back and was given more still holds what
+ * it held, and saying the rest was refused would stop it asking. An approval
+ * from 0.2.2's screen narrows nothing the agent already had.
  */
 export async function withheldScopes(actor: Actor, held: Iterable<string>) {
   if (!actor.clientId) return [];
   const [consent] = await getDb()
-    .select({ asked: oauthConsent.requestedScopes })
+    .select({ asked: oauthConsent.requestedScopes, granted: oauthConsent.scopes })
     .from(oauthConsent)
     .where(and(eq(oauthConsent.userId, actor.userId), eq(oauthConsent.clientId, actor.clientId)))
     .limit(1);
-  return withheldTiers(consent?.asked ?? [], [...held]);
+  return withheldTiers(consent?.asked ?? [], [...held, ...(consent?.granted ?? [])]);
 }
 
 /**
@@ -306,32 +305,36 @@ export async function revokeConnectedApp(
   clientId: string,
   transaction?: DbTransaction,
 ): Promise<RevokedConnectedApp> {
-  return oauthTransaction(async (tx) => {
-    const [client] = await tx
-      .select({ name: oauthClient.name })
-      .from(oauthClient)
-      .where(eq(oauthClient.clientId, clientId))
-      .limit(1);
-    const { clientIds, revokedTokenCount, revokedConsentCount } = await deleteGrants(
-      tx,
-      actor.userId,
-      clientId,
-    );
+  return oauthTransaction(
+    actor.userId,
+    async (tx) => {
+      const [client] = await tx
+        .select({ name: oauthClient.name })
+        .from(oauthClient)
+        .where(eq(oauthClient.clientId, clientId))
+        .limit(1);
+      const { clientIds, revokedTokenCount, revokedConsentCount } = await deleteGrants(
+        tx,
+        actor.userId,
+        clientId,
+      );
 
-    // Nothing of this person's was attached to that client. Saying so is a
-    // different answer from silently succeeding, and it keeps a client id
-    // belonging to somebody else from looking like it was ever theirs.
-    if (!clientIds.length) throw notFound("No access for that application was found");
+      // Nothing of this person's was attached to that client. Saying so is a
+      // different answer from silently succeeding, and it keeps a client id
+      // belonging to somebody else from looking like it was ever theirs.
+      if (!clientIds.length) throw notFound("No access for that application was found");
 
-    const name = client?.name ?? "Unnamed MCP client";
-    await writeAudit(tx, actor, {
-      entityType: "connected_app",
-      entityId: clientId,
-      operation: "revoke",
-      before: { clientId, name, revokedTokenCount, revokedConsentCount },
-    });
-    return { clientId, name, revokedTokenCount };
-  }, transaction);
+      const name = client?.name ?? "Unnamed MCP client";
+      await writeAudit(tx, actor, {
+        entityType: "connected_app",
+        entityId: clientId,
+        operation: "revoke",
+        before: { clientId, name, revokedTokenCount, revokedConsentCount },
+      });
+      return { clientId, name, revokedTokenCount };
+    },
+    transaction,
+  );
 }
 
 /**
@@ -347,27 +350,31 @@ export async function revokeConnectedApp(
  * emailed link with no session behind it.
  */
 export async function revokeAllConnectedApps(userId: string, transaction?: DbTransaction) {
-  return oauthTransaction(async (tx) => {
-    const { clientIds, revokedTokenCount, revokedConsentCount } = await deleteGrants(tx, userId);
-    if (clientIds.length) {
-      await writeAudit(
-        tx,
-        { userId, source: "web" },
-        {
-          entityType: "connected_app",
-          entityId: userId,
-          operation: "revoke",
-          before: {
-            reason: "password_changed",
-            clientIds,
-            revokedTokenCount,
-            revokedConsentCount,
+  return oauthTransaction(
+    userId,
+    async (tx) => {
+      const { clientIds, revokedTokenCount, revokedConsentCount } = await deleteGrants(tx, userId);
+      if (clientIds.length) {
+        await writeAudit(
+          tx,
+          { userId, source: "web" },
+          {
+            entityType: "connected_app",
+            entityId: userId,
+            operation: "revoke",
+            before: {
+              reason: "password_changed",
+              clientIds,
+              revokedTokenCount,
+              revokedConsentCount,
+            },
           },
-        },
-      );
-    }
-    return { revokedTokenCount, revokedConsentCount };
-  }, transaction);
+        );
+      }
+      return { revokedTokenCount, revokedConsentCount };
+    },
+    transaction,
+  );
 }
 
 /**
@@ -386,7 +393,7 @@ export async function registerOauthClient(input: {
 }) {
   const clientId = generateRandomString(32, "a-z", "A-Z");
   const issuedAt = new Date();
-  await oauthTransaction(async (tx) => {
+  await oauthTransaction(null, async (tx) => {
     const [client] = await tx
       .insert(oauthClient)
       .values({
@@ -511,7 +518,7 @@ const ABANDONED_CLIENT_AGE_MS = 24 * 60 * 60 * 1000;
 
 export async function pruneAbandonedClients(now = new Date()) {
   const cutoff = new Date(now.getTime() - ABANDONED_CLIENT_AGE_MS);
-  return oauthTransaction(async (tx) => {
+  return oauthTransaction(null, async (tx) => {
     const removed = await tx
       .delete(oauthClient)
       .where(

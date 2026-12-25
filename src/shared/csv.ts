@@ -1,4 +1,3 @@
-import Papa from "papaparse";
 import { z } from "zod";
 import {
   atMost,
@@ -497,18 +496,6 @@ export type CsvLeftOut = {
 export function csvFileLine(error: { type?: string; row?: number }, linesAbove = 0): number | null {
   if (typeof error.row !== "number") return null;
   return linesAbove + (error.type === "FieldMismatch" ? error.row + 2 : error.row + 1);
-}
-
-export function previewCsv(csv: string, limit = 25): CsvPreview {
-  const parsed = Papa.parse<Record<string, string>>(csv, {
-    header: true,
-    skipEmptyLines: "greedy",
-    transformHeader: (header) => header.trim(),
-    transform: (value) => value.trim(),
-    preview: limit,
-  });
-  const { data: rows, meta, errors } = parsed;
-  return describeCsv({ headers: meta.fields ?? [], delimiter: meta.delimiter, rows, errors });
 }
 
 export function describeCsv(read: {

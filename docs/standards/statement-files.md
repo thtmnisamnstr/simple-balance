@@ -18,7 +18,7 @@ page and the server both use it. `src/server/statement-worker.ts` finds the
 lines, `src/server/statement-rows.ts` says what they mean,
 `src/server/statement-write.ts` writes them, and
 `src/server/services/statement-file.ts` puts them in the queue and takes them
-out of the ledger. Three routes (`src/server/api.ts:2553-2581`) and the
+out of the ledger. Three routes (`src/server/api.ts:2556-2584`) and the
 `preview_statement_file`, `stage_statement_file` and `export_statement_file`
 tools are the ways in, and **Import/Export** is the page.
 
@@ -58,7 +58,7 @@ as `raw_data` the way the file had it.
 
 | Field | QIF | OFX and QFX | camt.053 |
 | --- | --- | --- | --- |
-| `account` | The `!Account` block's `N`, or the opening balance that names its own account | `ACCTID` | `Acct/Id`, the IBAN before any other |
+| `account` | The `!Account` block's `N`, or the opening balance that names its own account | `ACCTID`, told apart by `ACCTTYPE` and `BANKID` | `Acct/Id`, the IBAN before any other |
 | `currency` | None. The account's here | `CURDEF` | The account's `Ccy`, or the amount's |
 | `date` | `D` | `DTPOSTED`, its day as written | `BookgDt`, then `ValDt` |
 | `amount` | `T`, then `U` | `TRNAMT` | `Amt`, signed by `CdtDbtInd` |
@@ -98,10 +98,11 @@ statement in words, and a file of another kind").
 **House.** A QIF does not say whether `03/04/2026` is March or April, nor
 whether `1.234` is a thousand. Every value in the file is read each way, the
 ways that read the most of them are kept, and one that settles the rest —
-`25/12/2026` anywhere — settles the file. **What is left ambiguous is asked, with
-a value from the file as the example, and staging refuses until it is
-answered.** A dry run refuses as well, since every figure it gave would rest on
-the guess.
+`25/12/2026` anywhere — settles the file. **What is left ambiguous is asked,
+with a value from the file as the example, and staging refuses until it is
+answered.** Until then the preview shows each date as the file has it, because
+the first way it could be read looks like an answer. A dry run refuses as well,
+since every figure it gave would rest on the guess.
 
 The other three formats write dates one way, and refuse `dateFormat` rather than
 ignoring it.
@@ -153,11 +154,16 @@ same planner and in the same preview. Two things are added.
   this ledger's own.
 
 A name shared by two currencies is two accounts, each with its currency after
-it, because a bank may keep several under one number.
+it, because a bank may keep several under one number. So is one shared by a
+checking account and a savings account, which credit unions number by the
+member, or by two banks. Each is told apart by the first of the currency, the
+type and the bank that differ, and what is remembered for one is not offered for
+the other.
 
 *Checked by:* `tests/integration/statement-file.integration.test.ts` ("asks once
 about an account number, and remembers where its rows went", "opens an account
-with what the file says it held").
+with what the file says it held", "keeps a member's checking and savings apart
+under the one number they share").
 
 ## 6. The same line twice
 
@@ -167,6 +173,10 @@ account, the bank's reference, the day and the amount all agree.** Not the
 reference alone: some banks number each day's lines from one again. With no
 reference, the payee and the description stand in for it.
 
+- Where the file names no account, as a QIF may not, the account is the one
+  chosen for it. Two accounts' files can hold the same line and neither says
+  whose it is, so where the first went tells them apart. The same file brought
+  in a second time is the same file wherever it is sent.
 - It is compared with rows of earlier statement imports that are still waiting,
   or whose entry still stands. One somebody discarded, or deleted once
   committed, is not here any more and comes in again.
@@ -189,7 +199,8 @@ from two statements that share days", "counts two lines a bank gave one
 reference as two", "tells lines apart where the bank gives no reference, or gives
 one again", "brings back a line somebody discarded, or whose entry they
 deleted", "stages only the missing half of a transfer whose other half is
-here").
+here", "does not take one account's line for another's where the files name
+neither").
 
 ## 7. What we write
 

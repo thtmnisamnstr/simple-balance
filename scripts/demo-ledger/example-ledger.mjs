@@ -10,8 +10,8 @@
  * Days rather than dates, because the page shows it as the month that just
  * ended. The file dates nothing after the 28th, so every month has every day.
  */
-export const EXAMPLE_TRANSACTIONS = 12;
-export const EXAMPLE_WAITING = 5;
+const EXAMPLE_TRANSACTIONS = 12;
+const EXAMPLE_WAITING = 5;
 
 const day = (date) => Number(date.slice(8, 10));
 

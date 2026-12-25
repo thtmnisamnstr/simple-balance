@@ -116,7 +116,7 @@ import {
   type McpRpcMethod,
   type McpRpcOutcome,
 } from "./metrics.js";
-import { AppError, zodIssues, INTERNAL_ERROR_MESSAGE } from "./services/errors.js";
+import { AppError, asRefusal, zodIssues, INTERNAL_ERROR_MESSAGE } from "./services/errors.js";
 import {
   flushDeferredCounts,
   getIdempotent,
@@ -343,7 +343,8 @@ async function withoutUpgradeAdviceIn(fn: () => Promise<unknown>) {
 async function runTool(fn: () => Promise<unknown>) {
   try {
     return toolResult(await fn());
-  } catch (error) {
+  } catch (thrown) {
+    const error = asRefusal(thrown);
     if (!(error instanceof AppError) && !(error instanceof ZodError)) {
       log.failure("Unexpected MCP tool error", error);
       // The one branch that answers `INTERNAL_ERROR`, and the only place the

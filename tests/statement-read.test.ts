@@ -317,6 +317,25 @@ describe("reading a camt.053", () => {
     }
   });
 
+  it("keeps two accounts under one number apart, by their type or their bank", () => {
+    const lines = [{ date: "2026-03-02", amount: "1.00", id: "A" }];
+    const both = ofxFile([
+      { account: "123456", lines },
+      { account: "123456", lines },
+    ]);
+    const second = (written: string, instead: string) => {
+      const at = both.lastIndexOf(written);
+      return both.slice(0, at) + instead + both.slice(at + written.length);
+    };
+    const names = (text: string) => rowsOf(text).map(({ account }) => account);
+    expect(names(both)).toEqual(["123456", "123456"]);
+    expect(names(second("<ACCTTYPE>CHECKING", "<ACCTTYPE>SAVINGS"))).toEqual([
+      "123456 CHECKING",
+      "123456 SAVINGS",
+    ]);
+    expect(names(second("<BANKID>123", "<BANKID>456"))).toEqual(["123456 123", "123456 456"]);
+  });
+
   it("keeps two currencies under one number apart", () => {
     const one = (currency: string) =>
       camtFile("CH9300762011623852957", [{ date: "2026-03-02", amount: "1.00", name: "A" }], {

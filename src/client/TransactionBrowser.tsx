@@ -99,7 +99,13 @@ import {
   type BulkEditValues,
 } from "./bulk-edit.js";
 import { useDateRange } from "./date-range.js";
-import { RecurrenceForm, TemplateForm, TransactionForm, draftFromTransaction } from "./forms.js";
+import {
+  RecurrenceForm,
+  TemplateForm,
+  TransactionForm,
+  draftFromTransaction,
+  usePayeeSuggestions,
+} from "./forms.js";
 import { retainedIdempotencyKey } from "./idempotency.js";
 
 const typeMeta = {
@@ -362,15 +368,7 @@ export function TransactionBrowser({
     queryKey: ["categories", true],
     queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
-  const payeeSuggestions = useQuery({
-    queryKey: ["payees", "suggestions", bulkValues.payee.trim().toLowerCase()],
-    queryFn: () =>
-      api<string[]>(
-        `/api/v1/payees/suggestions?search=${encodeURIComponent(bulkValues.payee.trim())}`,
-      ),
-    enabled: bulkEditing && bulkEnabled.payee,
-    placeholderData: (previous) => previous,
-  });
+  const payeeSuggestions = usePayeeSuggestions(bulkValues.payee, bulkEditing && bulkEnabled.payee);
   const filterExcludedIds = selection.mode === "filter" ? [...selection.excludedIds].sort() : [];
   const filterSelectionPreview = useQuery({
     queryKey: ["transactions", "bulk-selection", bulkFilter, filterExcludedIds],
@@ -788,7 +786,7 @@ export function TransactionBrowser({
 
   useEffect(() => {
     if (!bulkEnabled.payee || !bulkValues.payee.trim()) return;
-    const exact = payeeSuggestions.data?.find(
+    const exact = payeeSuggestions.find(
       (candidate) => normalizeHumanName(candidate) === normalizeHumanName(bulkValues.payee),
     );
     if (exact && exact !== bulkValues.payee) {
@@ -802,7 +800,7 @@ export function TransactionBrowser({
       // oxlint-disable-next-line react/set-state-in-effect
       setBulkValues((current) => ({ ...current, payee: exact }));
     }
-  }, [bulkEnabled.payee, bulkValues.payee, payeeSuggestions.data]);
+  }, [bulkEnabled.payee, bulkValues.payee, payeeSuggestions]);
 
   const toggleLoadedSelection = (checked: boolean) => {
     if (selection.mode === "filter") discardBulkSelectionSnapshots();
@@ -1798,7 +1796,7 @@ export function TransactionBrowser({
               onEnabled={setBulkFieldEnabled}
               onValue={setBulkFieldValues}
               listId={payeeListId}
-              suggestions={payeeSuggestions.data ?? []}
+              suggestions={payeeSuggestions}
             />
 
             <BulkEditToggle

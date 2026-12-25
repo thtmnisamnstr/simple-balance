@@ -154,7 +154,8 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
   });
 
   const settled = async (proposal: string) => {
-    setReviewing(null);
+    // That one, and not another opened while it was being answered.
+    setReviewing((open) => (open?.id === proposal ? null : open));
     // Everything, because a proposal can be a change to any of it, but the
     // proposal itself, which is gone and would answer 404.
     await queryClient.invalidateQueries({ predicate: ({ queryKey }) => queryKey[1] !== proposal });

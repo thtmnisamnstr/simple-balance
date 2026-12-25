@@ -86,7 +86,9 @@ test("two halves are joined, committed and taken apart from the keyboard", async
   await expect(join).toBeVisible();
   await join.focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator(".alert", { hasText: "Done. Nothing else" })).toBeFocused();
+  await expect(
+    page.locator(".alert", { hasText: "are one transfer now. Nothing else in the queue" }),
+  ).toBeFocused();
 
   await page.goto("/staged");
   await page.getByRole("button", { name: /Commit Card Autopay/ }).click();

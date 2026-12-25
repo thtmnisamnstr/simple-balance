@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { LIKELY_DUPLICATE_DAYS, TRANSFER_MATCH_DAYS } from "../../shared/domain.js";
 import { stagedTransactions } from "../db/schema.js";
+import { foldedPayee } from "./payee-sql.js";
 
 /**
  * `decimalStringSchema`'s rule, written for PostgreSQL: at most 26 digits before
@@ -14,6 +15,42 @@ import { stagedTransactions } from "../db/schema.js";
  * which is where a draft the person still has to fix belongs anyway.
  */
 const DRAFT_DECIMAL = "^-?(0|[1-9][0-9]{0,25})(\\.[0-9]{1,18})?$";
+
+/** An amount in a draft, or null where it holds something that is not one. */
+export const draftAmount = (field: string, draft: SQL = sql`${stagedTransactions.draft}`) => sql`(
+  case
+    when ${draft} ->> ${field} ~ ${DRAFT_DECIMAL}
+      then (${draft} ->> ${field})::numeric
+  end
+)`;
+
+/** The account a draft that is not a transfer moves. */
+const accountOf = (draft: SQL) => sql`(
+  case ${draft} ->> 'type' when 'deposit' then ${draft} ->> 'toAccountId' else ${draft} ->> 'fromAccountId' end
+)`;
+
+/** Whether `half`, a row that went into a transfer, moves what this one does, on any day. */
+const movesWhatHalfDid = (half: SQL) => sql`(
+  ${half}.draft ->> 'type' = ${stagedTransactions.draft} ->> 'type'
+  and ${accountOf(sql`${half}.draft`)} = ${accountOf(sql`${stagedTransactions.draft}`)}
+  and ${draftAmount("amount", sql`${half}.draft`)} = ${draftAmount("amount")}
+)`;
+
+/**
+ * Whether this row says what `half` said, as `findDuplicate` asks it: under one
+ * reference, or the same money on the same day of the same payee. One bank's
+ * OFX and its CSV of one month give a line a reference and none, so the key
+ * alone finds a half only in the file it first came from.
+ */
+const repeatsHalf = (half: SQL) => sql`(
+  ${half}.duplicate_key = ${stagedTransactions.duplicateKey}
+  or (
+    ${half}.draft ->> 'date' = ${stagedTransactions.draft} ->> 'date'
+    and ${movesWhatHalfDid(half)}
+    and ${foldedPayee(sql`(${half}.draft ->> 'payee')`)}
+      = ${foldedPayee(sql`(${stagedTransactions.draft} ->> 'payee')`)}
+  )
+)`;
 
 /**
  * A row is a possible duplicate when it matches something already committed, or
@@ -40,24 +77,33 @@ const differentOrigins = (other: SQL) => sql`(
   and ${other} <> ${stagedTransactions.importOrigin}
 )`;
 
+const alikeInQueue = sql`
+  from staged_transaction other
+  where other.user_id = ${stagedTransactions.userId}
+    and other.status = 'staged'
+    and other.duplicate_key = ${stagedTransactions.duplicateKey}
+    and other.id <> ${stagedTransactions.id}
+    and not ${differentOrigins(sql`other.import_origin`)}
+`;
+
+const halfInQueue = sql`
+  from staged_transaction half
+  where half.user_id = ${stagedTransactions.userId}
+    and half.status = 'joined'
+    and half.committed_transaction_id is null
+    and half.joined_into_id <> ${stagedTransactions.id}
+    and ${repeatsHalf(sql`half`)}
+    and not ${differentOrigins(sql`half.import_origin`)}
+`;
+
 export const repeatsAnotherStagedRow = sql`(
-  ${stagedTransactions.duplicateKey} is not null
-  and exists (
-    select 1 from staged_transaction other
-    where other.user_id = ${stagedTransactions.userId}
-      and (
-        other.status = 'staged'
-        or (
-          other.status = 'joined'
-          and other.committed_transaction_id is null
-          and other.joined_into_id <> ${stagedTransactions.id}
-        )
-      )
-      and other.deleted_at is null
-      and other.duplicate_key = ${stagedTransactions.duplicateKey}
-      and other.id <> ${stagedTransactions.id}
-      and not ${differentOrigins(sql`other.import_origin`)}
-  )
+  exists (select 1 ${alikeInQueue}) or exists (select 1 ${halfInQueue})
+)`;
+
+/** The waiting row this one repeats: where that is a half, the transfer it went into. */
+export const stagedRowRepeated = sql`coalesce(
+  (select other.id ${alikeInQueue} order by other.created_at, other.id limit 1),
+  (select half.joined_into_id ${halfInQueue} order by half.created_at, half.id limit 1)
 )`;
 
 /** The row that went into this one when the two were made one transfer. */
@@ -89,13 +135,6 @@ export const joinedRowOf = sql`(
  * what still decides whether a commit is refused, because loosening that would
  * start turning down two genuine coffees bought on one card in one week.
  */
-export const draftAmount = (field: string) => sql`(
-  case
-    when ${stagedTransactions.draft} ->> ${field} ~ ${DRAFT_DECIMAL}
-      then (${stagedTransactions.draft} ->> ${field})::numeric
-  end
-)`;
-
 const likelyCommittedMatch = sql`(
   select candidate.id
   from ledger_transaction candidate
@@ -170,7 +209,7 @@ const likelyCommittedMatch = sql`(
  * reaches the date at all and files nothing against it; such a row would carry
  * a bad date and no date issue.
  */
-export const guardedByDate = (expression: SQL) => sql`(
+const guardedByDate = (expression: SQL) => sql`(
   case
     when ${stagedTransactions.draft} ->> 'date' ~ '^\\d{4}-\\d{2}-\\d{2}$'
       and ${stagedTransactions.draft} ->> 'type'
@@ -184,8 +223,37 @@ export const guardedByDate = (expression: SQL) => sql`(
   end
 )`;
 
-export const likelyDuplicateOfId = guardedByDate(likelyCommittedMatch);
-const repeatsCommittedRow = sql`${guardedByDate(sql`exists ${likelyCommittedMatch}`)} is true`;
+/**
+ * The same of a transfer somebody joined, by the half that went into it. The
+ * transfer says the other half's day, which may be too far from this one's to
+ * be found by. The days are compared as text, because a cast could meet a row
+ * that holds no day before the status rules it out.
+ */
+const likelyJoinedMatch = sql`(
+  select half.committed_transaction_id
+  from staged_transaction half
+  join ledger_transaction entry
+    on entry.user_id = half.user_id
+    and entry.id = half.committed_transaction_id
+    and entry.type = 'transfer'
+    and entry.deleted_at is null
+  where half.user_id = ${stagedTransactions.userId}
+    and half.status = 'joined'
+    and half.draft ->> 'date'
+      between to_char((${stagedTransactions.draft} ->> 'date')::date - ${LIKELY_DUPLICATE_DAYS}::int, 'YYYY-MM-DD')
+      and to_char((${stagedTransactions.draft} ->> 'date')::date + ${LIKELY_DUPLICATE_DAYS}::int, 'YYYY-MM-DD')
+    and ${movesWhatHalfDid(sql`half`)}
+    and not ${differentOrigins(sql`half.import_origin`)}
+  order by half.draft ->> 'date', half.id
+  limit 1
+)`;
+
+export const likelyDuplicateOfId = guardedByDate(
+  sql`coalesce(${likelyCommittedMatch}, ${likelyJoinedMatch})`,
+);
+const repeatsCommittedRow = sql`${guardedByDate(
+  sql`(exists ${likelyCommittedMatch} or exists ${likelyJoinedMatch})`,
+)} is true`;
 
 export const possiblyDuplicate = sql`(
   ${stagedTransactions.duplicateOfId} is not null
@@ -218,7 +286,7 @@ const settledElsewhere = sql`(
     select 1 from staged_transaction half
     where half.user_id = ${stagedTransactions.userId}
       and half.status = 'joined'
-      and half.duplicate_key = ${stagedTransactions.duplicateKey}
+        and ${repeatsHalf(sql`half`)}
       and not exists (
         select 1 from ledger_transaction gone
         where gone.user_id = half.user_id

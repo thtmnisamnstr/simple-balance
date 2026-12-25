@@ -104,7 +104,7 @@ import {
   writeAudit,
 } from "./helpers.js";
 import { cursorInstant, decodeCursor, encodeCursor, instantMarker } from "./cursor.js";
-import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
+import { cleanHumanName, cutText, normalizeHumanName } from "../../shared/names.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getPreferences } from "./preferences.js";
 import type { ProgressEvent } from "../../shared/progress.js";
@@ -1121,7 +1121,7 @@ function mappedReading(
       categoryName: feeCategory,
       // The row it was charged on has the reference itself, and two entries
       // with one between them are one entry seen twice.
-      ...(reference ? { externalId: `${reference.slice(0, 196)} fee` } : {}),
+      ...(reference ? { externalId: `${cutText(reference, 196)} fee` } : {}),
     };
     return read!.draft
       ? { ...read!, draft: { ...read!.draft, ...said } }

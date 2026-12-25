@@ -64,7 +64,8 @@ export function useReviewQueue({
     /**
      * Moves on from this row, past any other the same answer settled. Read
      * before a refetch, because the row is about to leave the queue and its
-     * neighbors are what say where to go next.
+     * neighbors are what say where to go next. Answers with the row it goes to,
+     * so a page can say there what it just did here.
      */
     settle: (from: string, settled: readonly string[] = [from]) => {
       const open = (row: string) => !settled.includes(row);
@@ -75,6 +76,7 @@ export function useReviewQueue({
           .filter(open)
           .at(-1);
       setHandled({ from, to: next ? `${path}/${next}` : "done" });
+      return next ?? null;
     },
   };
 }

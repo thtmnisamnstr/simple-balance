@@ -3,7 +3,8 @@ import { z } from "zod";
 import { atMost, enter, type Actor } from "../../shared/domain.js";
 import { getDb } from "../db/client.js";
 import { expectRows } from "../db/fair-share.js";
-import { oauthTransaction, retryingDeadlocks } from "../db/oauth-transaction.js";
+import { retryingDeadlocks } from "../db/deadlocks.js";
+import { oauthTransaction } from "../db/oauth-transaction.js";
 import {
   auditEvents,
   categories,
@@ -239,32 +240,36 @@ export async function deleteOwnAccount(
       for (const table of GROWS_WITH_USE) {
         await tx.delete(table).where(eq(table.userId, actor.userId));
       }
-      await oauthTransaction(async () => {
-        // No user column on this one, so the cascade cannot see it, and three
-        // different flows land here holding the id three different ways: a
-        // pending password reset stores it bare, while an abandoned account
-        // link and an unfinished OAuth authorization store JSON with the id
-        // inside — and the link payload carries the address as well. Matching
-        // only the bare form left somebody's email behind after they asked to
-        // be forgotten.
-        //
-        // The quoted form is what both JSON shapes have in common, so one
-        // `like` beside the equality catches them without parsing a column that
-        // is not always JSON.
-        await tx
-          .delete(verification)
-          .where(
-            and(
-              isNotNull(verification.value),
-              or(
-                eq(verification.value, actor.userId),
-                like(verification.value, `%"${actor.userId}"%`),
+      await oauthTransaction(
+        actor.userId,
+        async () => {
+          // No user column on this one, so the cascade cannot see it, and three
+          // different flows land here holding the id three different ways: a
+          // pending password reset stores it bare, while an abandoned account
+          // link and an unfinished OAuth authorization store JSON with the id
+          // inside — and the link payload carries the address as well. Matching
+          // only the bare form left somebody's email behind after they asked to
+          // be forgotten.
+          //
+          // The quoted form is what both JSON shapes have in common, so one
+          // `like` beside the equality catches them without parsing a column that
+          // is not always JSON.
+          await tx
+            .delete(verification)
+            .where(
+              and(
+                isNotNull(verification.value),
+                or(
+                  eq(verification.value, actor.userId),
+                  like(verification.value, `%"${actor.userId}"%`),
+                ),
               ),
-            ),
-          );
-        // Everything else goes with this row.
-        await tx.delete(user).where(eq(user.id, actor.userId));
-      }, tx);
+            );
+          // Everything else goes with this row.
+          await tx.delete(user).where(eq(user.id, actor.userId));
+        },
+        tx,
+      );
     }),
   );
 

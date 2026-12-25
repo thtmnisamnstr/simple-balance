@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1892`, `src/server/http-security.ts:536` and `:1009`),
+(`src/server/api.ts:1896`, `src/server/http-security.ts:537` and `:1014`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -105,7 +105,7 @@ judge the decision, only keep the evidence for it true.
 
 ### 1.4 `noUncheckedIndexedAccess` is declined, for now
 
-**Contested.** 743 errors, **64 of them in `src`** and the rest in `tests`. It
+**Contested.** 751 errors, **65 of them in `src`** and the rest in `tests`. It
 is the setting on this list most worth having, because indexing into an array or
 a record is exactly where an `undefined` arrives unannounced.
 
@@ -137,7 +137,7 @@ proposed changes, which insert a row, summarize it and hand the summary back,
 and that is four more reads of the same kind. The total went
 from 441 to 655 because the branch added tests, and a number that every new
 test file moves is one a check would teach people to bump without reading. So
-**64 is held by a test and 743 is a reading**, which is the same division `testing.md` makes about its own two
+**65 is held by a test and 751 is a reading**, which is the same division `testing.md` makes about its own two
 tables and for the same reason.
 
 `exactOptionalPropertyTypes` (110) and `noPropertyAccessFromIndexSignature`
@@ -196,7 +196,7 @@ lookup that a database constraint guarantees is honest, and the alternative is a
 branch that cannot be reached and cannot be tested.
 
 The one this section was written about is
-`src/server/services/accounts.ts:576`, building the row an archived account
+`src/server/services/accounts.ts:587`, building the row an archived account
 would have had so the caller sees the shape it expects; the alternative was
 making every field optional for one call site. The other three are a different
 thing wearing the same syntax, and 2.6 is their rule: each is confined to one
@@ -355,7 +355,7 @@ One use is worth recording as it went. `securityHeaderOptions` used
 a different key from an enforcing one — and a `satisfies` on a value that is one
 of two shapes narrows to whichever branch was written, so reading the other one
 stopped compiling for callers. It carries an explicit return type now
-(`src/server/http-security.ts:216`). That is the line where `satisfies` stops
+(`src/server/http-security.ts:217`). That is the line where `satisfies` stops
 being the better tool: it is for checking a literal without widening it, not for
 describing a value that has more than one shape.
 
@@ -399,7 +399,7 @@ names it. Both spellings confine the cast to one name, which is what the rule
 asks; neither widens anything else.
 
 That discipline is the rule, and it is what separates these from the fourth —
-`src/server/services/accounts.ts:576`, which assembles an internal row shape and
+`src/server/services/accounts.ts:587`, which assembles an internal row shape and
 which 2.2 already records. A cast confined to one property can be read, checked
 against the vendor's changelog, and deleted when the vendor catches up. A cast
 that asserts a whole shape cannot.
@@ -629,7 +629,7 @@ updateTransaction(actor, id, input, options?, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1268`, `:2719` and `:2861`.)
+(`src/server/services/transactions.ts:1273`, `:2759` and `:2905`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { CategoryKind } from "../shared/domain.js";
 import { api, ApiClientError, json, type Category, type Session } from "./api.js";
 import { Alert, Button, formatCount } from "./components.js";
@@ -52,6 +52,8 @@ export function StarterCategories() {
     queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
     enabled: unanswered,
   });
+  /** Over every press, since one that was cut short left some of them made. */
+  const added = useRef(0);
   const answer = useMutation({
     mutationFn: async (names: ReadonlySet<string>) => {
       // One at a time, so that a list cut short has made the first of them and
@@ -61,6 +63,7 @@ export function StarterCategories() {
         if (!names.has(name)) continue;
         try {
           await api("/api/v1/categories", json({ name, kind }));
+          added.current += 1;
         } catch (error) {
           if (!(error instanceof ApiClientError && error.code === "DUPLICATE")) throw error;
         }
@@ -82,7 +85,7 @@ export function StarterCategories() {
         ...json({ starterCategoriesAnswered: true }),
         method: "PUT",
       });
-      return names.size;
+      return { asked: names.size, added: added.current };
     },
     onSettled: () =>
       Promise.all([
@@ -93,9 +96,11 @@ export function StarterCategories() {
   if (answer.isSuccess) {
     return (
       <Alert kind="success" takeFocus>
-        {answer.data
-          ? `${formatCount(answer.data)} ${answer.data === 1 ? "category" : "categories"} added.`
-          : "Nothing was added. You can make your own on Categories whenever you like."}
+        {answer.data.added
+          ? `${formatCount(answer.data.added)} ${answer.data.added === 1 ? "category" : "categories"} added.`
+          : answer.data.asked
+            ? "You already have the categories you chose, so nothing was added."
+            : "Nothing was added. You can make your own on Categories whenever you like."}
       </Alert>
     );
   }

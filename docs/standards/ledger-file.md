@@ -25,7 +25,7 @@ check's sentences. `src/server/services/ledger-file.ts` reads a ledger and
 writes the file, adds a file to a ledger, and moves one into a ledger that
 holds nothing else. `GET /api/v1/ledger-file`,
 `POST /api/v1/ledger-file:preview`, `POST /api/v1/ledger-file:add` and
-`POST /api/v1/ledger-file:move` (`src/server/api.ts:2597-2648`), and the
+`POST /api/v1/ledger-file:move` (`src/server/api.ts:2600-2651`), and the
 `export_ledger_file`, `preview_ledger_file`, `add_ledger_file` and
 `move_ledger_file` tools, are the ways in, and the Import a Simple Balance file
 and Export sections of **Import/Export** are the page that uses them. A
@@ -287,7 +287,7 @@ by the copy it started in. A staged row is the same.
 **A row committed from the queue keeps the row's identity.** A staged row with
 no origin of its own is exported under its own id, and committing it gives the
 entry a new one. So an entry committed from such a row is exported under the
-row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:785-808`),
+row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:779-802`),
 and a file written while the row still waited is skipped once the row is in
 the books, whether or not the entry was deleted since. The id is worked out
 from the queue at export rather than stored in `import_origin`, because an
@@ -606,7 +606,7 @@ taken for the one here, is a guess: "Checking" in one ledger and "Checking" in
 another can be two banks, and a guess never overwrites a decision.
 
 **House. One planner, at both ends.** What decides every record is
-`planLedgerFileAdd` (`src/shared/ledger-file-import.ts:1643-3069`), pure, and
+`planLedgerFileAdd` (`src/shared/ledger-file-import.ts:1632-3061`), pure, and
 the page and the server both run it. The page runs it over the whole file each
 time somebody decides something; the server runs it again over each part, on
 what it reads under the locks its writes will hold, and refuses with the very
@@ -614,7 +614,7 @@ problems the preview listed: the first one's sentence as the message and its
 numbers as fields beside it, and every one, with its own numbers, in
 `details.issues`. A record here is compared with the file's in the form a file
 writes it: the destination is read by the exporter's own snapshot and assembly
-(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1624-1710`), so "the
+(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1618-1704`), so "the
 same record" means "would export to the same record". That is what makes a
 record an earlier part created read as the same one when the next part arrives,
 and a file added twice write nothing the second time, without anything keeping a
@@ -815,7 +815,7 @@ them. Every snapshot of an entry or a staged row goes through `auditedRow`
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,
-`src/server/services/ledger-file.ts:1446-1474`), so a commit landing between
+`src/server/services/ledger-file.ts:1440-1468`), so a commit landing between
 two lookups cannot slip an origin past both: an entry's own id, which is what a
 file re-imported into the ledger it left carries; an entry's `import_origin`,
 deleted entries included, because deleting an entry is a decision about it and
@@ -839,7 +839,7 @@ again. On a Citus cluster the index's name carries a shard
 suffix, so the violation is recognized by the name it starts with.
 
 **Different origins are never duplicates, and no origin is compared as it always
-was.** `importOriginsDiffer` (`src/shared/ledger-file-import.ts:3146-3151`) is
+was.** `importOriginsDiffer` (`src/shared/ledger-file-import.ts:3138-3143`) is
 true only when both rows carry an origin and the two differ: two coffees bought
 the same morning and committed apart are two entries, so nothing pairs them —
 not the check at stage or at commit, on an edit or a restore, in a mass edit, or
@@ -876,7 +876,7 @@ at most 10,000 rows, the cap `AGENTS.md` fixes for every bulk write, and at most
 10,000 records apart from its rows, because every part carries all of them and
 creates or matches each; a part
 over either is refused with `limit` and `count` before the ledger is read
-(`readPart`, `src/server/services/ledger-file.ts:1387-1416`). The splitter
+(`readPart`, `src/server/services/ledger-file.ts:1381-1410`). The splitter
 never cuts a part over the row cap, and refuses up front a file whose records
 alone are over the other. So the part that meets the row refusal is one nobody
 cut: a file made by hand, or the browser's download — up to 100,000 rows —
@@ -1003,7 +1003,9 @@ itself held to.
 - **A join does not travel, and what it made does.** A transfer made of two
   records arrives as that transfer with both banks' references, so either
   statement is found to be here. The record that went into it stays behind, so
-  it cannot be taken apart in the copy it arrives in.
+  it cannot be taken apart in the copy it arrives in. Where that record had no
+  reference, as a CSV's rarely do, nothing in the copy says its line has been
+  there, and the statement imported again brings it in as new.
 
 **Whether a move is offered instead is the preview's to say.**
 `move.qualifies` is true where every entry and waiting staged row in this

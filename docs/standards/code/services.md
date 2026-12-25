@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-709 top-level declarations across 38 modules, 281 of them exported functions.
+721 top-level declarations across 39 modules, 283 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 709 declarations — everything at the top level of the
+three rows count the same 721 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
 | `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 144 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 166 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 399 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 167 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 410 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 122 of the 144 are exported and
-66 of the 166 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 121 of the 144 are exported and
+66 of the 167 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -100,7 +100,7 @@ first half alone — which reads as a rule about a parameter rather than a rule
 about every query below it.
 
 **One named exception.** `revokeAllConnectedApps(userId: string, …)`
-(`src/server/services/connected-apps.ts:349`)
+(`src/server/services/connected-apps.ts:352`)
 takes a bare id because both its callers run where no `Actor` exists yet: one
 from a session (`identity.user.id`) and one from a password reset, which happens
 before anybody has signed in. Neither reads the id from the request, which is
@@ -273,14 +273,14 @@ it hands `inBatches` its own transaction, and more than `BATCH_ROWS` rows on one
 throws.
 
 `withTransaction` joins the caller's transaction when it is given one and opens
-its own when it is not
-(`src/server/db/client.ts:136`). 49 declarations here take that parameter. 45 of
-them are mutations, and every one of those 45 goes through the helper, which is
-the claim worth making and not the same one as the count of the parameter.
-The mass edit and delete reach it through `inBatches`.
-Two of the 45 go through `oauthTransaction` (`src/server/db/oauth-transaction.ts:103`)
-instead, which joins the caller's in the same way and is the only way to write
-the OAuth tables; `database.md` 4.4 says why those have one of their own.
+its own when it is not (`src/server/db/client.ts:136`). 49 declarations here
+take that parameter. 45 of them are mutations, and every one of those 45 goes
+through the helper, which is the claim worth making and not the same one as the
+count of the parameter. The mass edit and delete reach it through `inBatches`.
+Two of the 45 go through `oauthTransaction`
+(`src/server/db/oauth-transaction.ts:102`) instead, which joins the caller's in
+the same way and is the only way to write the OAuth tables; `database.md` 4.4
+says why those have one of their own.
 
 The other four are reads — `listAccounts`, `getEntitlement`,
 `userForStripeCustomer` and `listConnectedApps`
@@ -332,12 +332,11 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:384-417`, and every `runIdempotentMcpMutation` call under it)
-so that
-its idempotency record, the mutation and the audit events land on one connection
-and commit together. Take it away and an agent's write could record its
-idempotency key and then fail, leaving a key that answers for a transaction that
-does not exist.
+(`src/server/mcp.ts:385-418`, and every `runIdempotentMcpMutation` call under
+it) so that its idempotency record, the mutation and the audit events land on
+one connection and commit together. Take it away and an agent's write could
+record its idempotency key and then fail, leaving a key that answers for a
+transaction that does not exist.
 
 Two rules fall out, and they are the ones to follow:
 
@@ -362,7 +361,7 @@ numbers above are today's and the test is what keeps the rule.
 **Binding**, for a write that changes something somebody edited. The caller sends
 the version it read; the service compares, throws `staleVersion` if it moved,
 and bumps on success
-(`updateAccount`, `src/server/services/accounts.ts:1150`).
+(`updateAccount`, `src/server/services/accounts.ts:1161`).
 
 This said "everywhere, no exceptions" for a release, and that was false in both
 halves by the time it was written. `setActiveAccounts` takes no expected version
@@ -752,9 +751,9 @@ instances. The class is `human`: no program knows which paths are siblings.
 
 **Binding.** The largest guard added in 0.2.0 is the account freeze, and it is
 built the only way a guard over a plan can be: `accountFreeze(tx, actor)`
-(`src/server/services/accounts.ts:810`) reads the entitlement **on the caller's
+(`src/server/services/accounts.ts:821`) reads the entitlement **on the caller's
 transaction**, and `assertAccountsWritable(freeze, ids)`
-(`src/server/services/accounts.ts:864`) refuses against what that read said.
+(`src/server/services/accounts.ts:875`) refuses against what that read said.
 Fifteen declarations across five modules take the freeze, and ten of them call
 the assertion.
 
@@ -783,7 +782,7 @@ repairable instead of killing the batch it arrived in. It is also what archiving
 already throws, and a frozen account is the same kind of no.
 
 **The pool-side read is a second function, not an optional parameter.**
-`readAccountFreeze(actor)` (`src/server/services/accounts.ts:800`) exists for
+`readAccountFreeze(actor)` (`src/server/services/accounts.ts:811`) exists for
 `getAccount`, which holds no transaction. Giving `accountFreeze` an optional
 `tx` would have been one function instead of two, and it is exactly the shape
 2.1's second half forbids: a helper handed a transaction must never be able to
@@ -838,20 +837,20 @@ Nine update statements in this directory take it, in seven declarations, and
 every one argues it in a comment beside the write. They cross-cite each other,
 which is how you can tell it is one decision made once:
 
-- `setActiveAccounts` (`src/server/services/accounts.ts:937`) — "`active` is not
+- `setActiveAccounts` (`src/server/services/accounts.ts:948`) — "`active` is not
   part of `accountUpdateSchema` and nothing edits it through that path, so a
   bump here would invalidate the expected version in every form somebody had
   open for a reason that has nothing to do with what they were editing."
-- `markFittingAccountsActive` (`src/server/services/accounts.ts:892`) — the same
+- `markFittingAccountsActive` (`src/server/services/accounts.ts:903`) — the same
   column from the other direction, and it says "like `setActiveAccounts`".
 - `proposeDueOccurrences` (`src/server/services/recurrences.ts:318`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
-  (`src/server/services/categories.ts:1432`, `:1486`,
-  `src/server/services/payees.ts:485`) — "a merge relabels what a recurrence
+  (`src/server/services/categories.ts:1452`, `:1506`,
+  `src/server/services/payees.ts:470`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
-- `deleteCategoryGroup` (`src/server/services/category-groups.ts:287`) — and
+- `deleteCategoryGroup` (`src/server/services/category-groups.ts:273`) — and
   this one `AGENTS.md` states outright: the foreign key never bumped it, so
   bumping it would make a Citus cluster refuse an edit a single node accepts.
 
@@ -895,7 +894,7 @@ service counts through `countAfterCommit`
 (`src/server/services/helpers.ts:213`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:415`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:416`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own

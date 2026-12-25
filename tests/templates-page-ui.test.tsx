@@ -753,6 +753,33 @@ describe("the templates screen", () => {
     expect(listed(dialog)[0]).toBe("Jun 3, 2026");
   });
 
+  it("starts at the one that goes today for the weekend ahead", async () => {
+    // A Friday. The sweep sends Sunday's today, and never last Sunday's.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-19T12:00:00.000Z") });
+    const weekly: TransactionTemplate = {
+      ...rent,
+      notification: {
+        frequency: "weekly",
+        interval: 1,
+        anchorDate: "2026-01-04",
+        time: "09:00",
+        monthPolicy: "last_day",
+        weekendPolicy: "previous_business_day",
+        position: null,
+        repeats: true,
+        lastNotifiedDate: null,
+        nextNotificationDate: null,
+      },
+    };
+    stubApi([weekly]);
+    await renderPage([weekly]);
+    const dates = within(
+      (await openEditor("Rent")).getByText("Next five").parentElement!,
+    ).getAllByRole("listitem");
+    expect(dates[0]).toHaveTextContent(/^Jun 19, 2026/);
+    expect(dates[1]).toHaveTextContent(/^Jun 26, 2026/);
+  });
+
   it("explains what a reminder does beside the box that turns it on", async () => {
     stubApi([rent]);
     await renderPage([rent]);

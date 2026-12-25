@@ -122,18 +122,16 @@ export function SortMenu<Field extends string>({
   fields,
   sort,
   onSort,
-  label = "Sort by",
 }: {
   fields: readonly { field: Field; label: string; lean?: SortLean }[];
   sort: SortState<Field>;
   onSort: (next: SortState<Field>) => void;
-  label?: string;
 }) {
   const id = useId();
   const active = fields.find((entry) => entry.field === sort.field);
   return (
     <div className="sort-menu">
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id}>Sort by</label>
       <Select
         id={id}
         value={sort.field}
@@ -500,15 +498,7 @@ export function Form({
  * so the live region can mount empty and be populated later while the container
  * around it is what takes focus.
  */
-export function ErrorSummary({
-  error,
-  level = 3,
-  children,
-}: {
-  error: unknown;
-  level?: 2 | 3;
-  children?: ReactNode;
-}) {
+export function ErrorSummary({ error, children }: { error: unknown; children?: ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
   // The failure itself is the dependency, not the sentences it produced. Two
   // things rule the sentences out. A repeat of a refusal nobody has yet
@@ -559,11 +549,6 @@ export function ErrorSummary({
       issue.message
     );
   };
-  // Defaults to 3 rather than GOV.UK's fixed 2 because every call site is inside
-  // `Modal`, whose title is already an `<h2>` and is the dialog's accessible
-  // name; a second `<h2>` in the body reads as a peer section of the dialog
-  // rather than as content in it. Same reasoning as `EmptyState`.
-  const Heading = level === 2 ? "h2" : "h3";
   // Plain defense against a refusal carrying an unbounded list. No call site
   // reaches it today.
   const shown = issues.slice(0, 10);
@@ -571,7 +556,11 @@ export function ErrorSummary({
   return (
     <div ref={container} tabIndex={-1} className="alert alert-error error-summary">
       <div role="alert">
-        <Heading className="error-summary-title">There is a problem</Heading>
+        {/* An `<h3>` rather than GOV.UK's `<h2>`, because every call site is
+            inside `Modal`, whose title is already one and is the dialog's
+            accessible name: a second in the body reads as a peer section of
+            the dialog rather than as content in it. */}
+        <h3 className="error-summary-title">There is a problem</h3>
         {shown.length === 1 ? (
           <p>{line(shown[0]!)}</p>
         ) : (
@@ -1900,11 +1889,11 @@ export function Badge({
  * The bar is paired with words, always, and the words are the accessible name.
  * A picture of waiting is nothing at all to somebody who cannot see it.
  */
-export function ProgressBar({ label, value, max }: { label: string; value: number; max: number }) {
+export function ProgressBar({ label, value }: { label: string; value: number }) {
   const labelId = useId();
   return (
     <div className="progress-row">
-      <progress className="progress-meter" value={value} max={max} aria-labelledby={labelId} />
+      <progress className="progress-meter" value={value} max={1} aria-labelledby={labelId} />
       <span id={labelId}>{label}</span>
     </div>
   );

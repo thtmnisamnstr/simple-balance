@@ -153,6 +153,21 @@ integration("letting an agent in less far than it asked", () => {
     expect((await call(more.access_token, "whoami")).result).toMatchObject({ withheldScopes: [] });
   });
 
+  // It is about to be replaced, and until then nobody has refused it anything.
+  it("says nothing was held back to a token from before the agent was given more", async () => {
+    const { clientId, tokens } = await deployment.connect(
+      owner.cookie,
+      "openid ledger:read",
+      undefined,
+      "ledger:read",
+    );
+    await deployment.connect(owner.cookie, EVERYTHING, clientId, "ledger:write");
+    expect((await call(tokens.access_token, "whoami")).result).toMatchObject({
+      scopes: ["ledger:read", "openid"],
+      withheldScopes: [],
+    });
+  });
+
   // The page from before there was a choice sends none, and showed all of it.
   it("grants the request as it was made where nothing was chosen", async () => {
     const { tokens } = await deployment.connect(owner.cookie, "openid ledger:write");

@@ -355,10 +355,13 @@
   ledger file, and the same entry arriving twice — from two accounts' files, or
   back from the copy it moved to — is skipped rather than flagged. Two entries
   with different origins are never duplicates of each other: not at stage, at
-  commit, on an edit or a restore, or in a mass edit. A row without one, typed
-  or read from a CSV, is compared by what moved: the same type, or one account's
-  line and the transfer it is half of. An entry or a staged row is
-  skipped and counted wherever its origin is found here — as an entry's id, an
+  commit, on an edit or a restore, or in a mass edit. The one exception is a
+  transfer's `destinationExternalId`: it is the reference of the record that was
+  joined into it, whose origin the transfer does not have, so `originBehind`
+  compares it as though it had none. A row without one, typed or read from a
+  CSV, is compared by what moved: the same type, or one account's line and the
+  transfer it is half of. An entry or a staged row is skipped and counted
+  wherever its origin is found here — as an entry's id, an
   entry's `import_origin` deleted or not, a waiting staged row's id or
   `import_origin`, or the id of a row with no origin that has since been
   committed. That last is the origin its entry is exported under, worked out
@@ -622,14 +625,16 @@
 - An agent's sign-in is kept in two sets of tables for one release, and
   `src/server/services/oauth-legacy.ts` is what keeps them agreeing: what a
   0.2.2 replica issued is copied across the first time it is needed, and what is
-  issued here is written back for it. The release after 0.2.3 stops using the old
-  three and the one after that drops them, with every `legacy_id`; the steps are
-  under SB-031 in `docs/roadmap.md`. Everything that writes either
-  set goes through `oauthTransaction` (`src/server/db/oauth-transaction.ts`),
-  which makes an exchange one transaction and lets one writer through at a time:
-  on a cluster these are reference tables, and agents refreshing together
-  deadlock there without it. Every endpoint better-auth's OAuth provider
-  publishes that this product does not use answers 404, by prefix.
+  issued here is written back for it. The release after 0.2.3 stops using the
+  old three and the one after that drops them, with every `legacy_id`; the steps
+  are under SB-031 in `docs/roadmap.md`. Everything that writes either set goes
+  through `oauthTransaction` (`src/server/db/oauth-transaction.ts`), which makes
+  an exchange one transaction and lets one writer through at a time: on a
+  cluster these are reference tables, and agents refreshing together deadlock
+  there without it. It is told whose agent it is for, so that one person's burst
+  is one place in the line and nobody else waits for all of it. Every endpoint
+  better-auth's OAuth provider publishes that this product does not use answers
+  404, by prefix.
 - Startup must remain the only production migration path. Keep migrations safe
   under the advisory lock and fail readiness on migration failure.
 - Where a deployment provisions the database, nothing on the internet may reach

@@ -101,12 +101,41 @@ integration("the lock agents' sign-ins share", () => {
     expect((await from("203.0.113.41", held)).status).toBe(200);
   });
 
+  // Counted by network, as Better Auth counts everything else it answers: one
+  // household has more addresses than any limit has room for.
+  it("is not come at again from every address one network has", async () => {
+    const junk = { grant_type: "refresh_token", client_id: "nobody", refresh_token: "junk" };
+    const answers = await Promise.all(
+      Array.from({ length: 101 }, (_, host) => from(`2001:db8:4:4::${host.toString(16)}`, junk)),
+    );
+    expect(answers.filter(({ status }) => status === 429)).toHaveLength(1);
+    expect((await from("2001:db8:4:5::1", junk)).status).toBe(400);
+  });
+
+  it("goes to somebody else next, however many times one person has asked", async () => {
+    const { oauthTransaction } = await import("../../src/server/db/oauth-transaction.js");
+    const went: string[] = [];
+    const turn = (person: string | null, as = person ?? "nobody's") =>
+      oauthTransaction(person, async () => {
+        went.push(as);
+      });
+    await Promise.all([
+      ...Array.from({ length: 20 }, () => turn("one")),
+      turn("other"),
+      turn(null),
+      turn("other", "other again"),
+    ]);
+    expect(went.slice(0, 3).sort()).toEqual(["nobody's", "one", "other"]);
+    expect(went.indexOf("other again")).toBeLessThan(5);
+    expect(went).toHaveLength(23);
+  });
+
   it("is let go by a holder that has gone quiet, and only borrowed from the pool", async () => {
     const { getDb } = await import("../../src/server/db/client.js");
     const { oauthTransaction } = await import("../../src/server/db/oauth-transaction.js");
     const settings = sql`select current_setting('idle_in_transaction_session_timeout') as quiet,
       current_setting('lock_timeout') as wait`;
-    const inside = await oauthTransaction(async (tx) => (await tx.execute(settings)).rows[0]);
+    const inside = await oauthTransaction(null, async (tx) => (await tx.execute(settings)).rows[0]);
     expect(inside).toEqual({ quiet: "15s", wait: "30s" });
     const pooled = await Promise.all(Array.from({ length: 10 }, () => getDb().execute(settings)));
     for (const { rows } of pooled) expect(rows[0]).toEqual({ quiet: "0", wait: "0" });
@@ -119,14 +148,14 @@ integration("the lock agents' sign-ins share", () => {
   it("outlives a connection the server ends under it", async () => {
     const { getDb } = await import("../../src/server/db/client.js");
     const { oauthTransaction } = await import("../../src/server/db/oauth-transaction.js");
-    const ended = oauthTransaction(async (tx) => {
+    const ended = oauthTransaction(null, async (tx) => {
       const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
       await getDb().execute(sql`select pg_terminate_backend(${rows[0]!.pid})`);
       await new Promise((resolve) => setTimeout(resolve, 200));
       await tx.execute(sql`select 1`);
     });
     await expect(ended).rejects.toThrow();
-    expect(await oauthTransaction(async () => "next")).toBe("next");
+    expect(await oauthTransaction(null, async () => "next")).toBe("next");
   });
 
   it("is reached by the next in line when the one in front never ends", async () => {
@@ -135,7 +164,7 @@ integration("the lock agents' sign-ins share", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let pid = 0;
     let resume = () => {};
-    const hung = oauthTransaction(async (tx) => {
+    const hung = oauthTransaction(null, async (tx) => {
       const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
       pid = rows[0]!.pid;
       await new Promise<void>((resolve) => {
@@ -145,7 +174,7 @@ integration("the lock agents' sign-ins share", () => {
     });
     const over = expect(hung).rejects.toThrow();
     let ran = false;
-    const next = oauthTransaction(async () => {
+    const next = oauthTransaction(null, async () => {
       ran = true;
     });
     await vi.waitUntil(() => pid > 0);
@@ -166,7 +195,7 @@ integration("the lock agents' sign-ins share", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let started = 0;
     const line = Array.from({ length: 5 }, () =>
-      oauthTransaction(async () => {
+      oauthTransaction(null, async () => {
         started += 1;
         await new Promise((resolve) => setTimeout(resolve, 10_000));
       }),

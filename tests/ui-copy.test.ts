@@ -1151,7 +1151,7 @@ describe("a filtered list with nothing in it", () => {
       "no control narrows the queue",
     // One row's matches. The one control on them widens the search, and the
     // body says which search found nothing.
-    "src/client/pages/TransferMatchesPage.tsx#No other half here":
+    "src/client/pages/TransferMatchesPage.tsx#No other half to offer":
       "the body names which search it was, and the control only widens it",
     // One pair, not a list: it empties when the last spelling is kept or
     // dropped, which is a change to the set rather than a view of it.
@@ -1371,7 +1371,7 @@ describe("a filtered list with nothing in it", () => {
       "src/client/pages/DuplicateReviewPage.tsx#No duplicates left to review",
       "src/client/pages/DuplicateReviewPage.tsx#Nothing repeats this anymore",
       "src/client/pages/TransferMatchesPage.tsx#No transfers left to review",
-      "src/client/pages/TransferMatchesPage.tsx#No other half here",
+      "src/client/pages/TransferMatchesPage.tsx#No other half to offer",
       "src/client/pages/ImportPage.tsx#Every account is frozen",
       "src/client/pages/ImportPage.tsx#No file yet",
     ]);
@@ -1460,7 +1460,7 @@ describe("a list whose query failed", () => {
       /currency: Summary\["currencies"\]\[number\];/,
     ],
     [
-      "No other half here",
+      "No other half to offer",
       // Guarded at the head of the same chain, a card and a list above it.
       /matches\.error \? null :/,
     ],
@@ -1593,17 +1593,9 @@ describe("a read whose failure nothing on the page says", () => {
         "nothing is said about how many there are.",
     ],
     [
-      "src/client/TransactionBrowser.tsx TransactionBrowser payeeSuggestions",
-      "Suggestions under a text box. Without them the box takes what is typed, as it does for " +
-        "a payee nobody has used yet.",
-    ],
-    [
-      "src/client/forms.tsx PayeeInput payees",
-      "The same suggestions, in the transaction form's payee field.",
-    ],
-    [
-      "src/client/pages/StagingPage.tsx StagingPage payeeSuggestions",
-      "The same suggestions, in the queue's payee filter and its click-to-edit payee.",
+      "src/client/forms.tsx usePayeeSuggestions suggestions",
+      "Suggestions under every payee box. Without them the box takes what is typed, as it does " +
+        "for a payee nobody has used yet.",
     ],
     [
       "src/client/forms.tsx TransactionForm templates",

@@ -4,7 +4,7 @@ import {
   addDays,
   calendarDayIn,
   clockTimeIn,
-  latestOccurrence,
+  latestOwed,
   nextOccurrenceAfter,
   type RecurrenceMonthPolicy,
   type RecurrencePosition,
@@ -87,20 +87,13 @@ function nextNotificationAfter(
 }
 
 /**
- * The furthest a weekend policy sends a reminder ahead of the day it is for:
- * the Friday before a Sunday.
- */
-const SENT_AHEAD_DAYS = 2;
-
-/**
- * The most recent reminder that is due and has not been sent, which is the whole
- * backlog in one message.
+ * The one message a sweep sends for a template, `latestOwed` for a schedule.
  *
  * It was reached by stepping forward from the last one sent, fifty at a time, so
  * a monthly reminder started years back caught up over several sweeps and sent a
  * message for each.
  */
-function latestOwed(
+function owedNow(
   rule: NotificationRule,
   cursor: string | null,
   today: string,
@@ -110,12 +103,7 @@ function latestOwed(
     const only = nextNotificationAfter(rule, cursor);
     return only && isDue(only.sendDate) ? only : null;
   }
-  const found = latestOccurrence(
-    { ...rule, frequency: rule.frequency },
-    cursor ?? addDays(rule.anchorDate, -1),
-    addDays(today, SENT_AHEAD_DAYS),
-    ({ postedDate }) => postedDate !== null && isDue(postedDate),
-  );
+  const found = latestOwed({ ...rule, frequency: rule.frequency }, cursor, today, isDue);
   return found && { occurrenceDate: found.occurrenceDate, sendDate: found.postedDate! };
 }
 
@@ -363,7 +351,7 @@ async function claimDueNotification(
     if (!row) return null;
 
     const rule = notificationRuleOf(row.notification);
-    const owed = latestOwed(rule, row.notification.lastNotifiedDate, today, (sendDate) =>
+    const owed = owedNow(rule, row.notification.lastNotifiedDate, today, (sendDate) =>
       notificationIsDue(sendDate, row.notification.notifyAt, today, nowTime),
     );
     if (!owed) return null;

@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Client } from "pg";
 import { MIGRATION_LOCK } from "./advisory-locks.js";
 import { closeDb, directConnectionString } from "./client.js";
+import { retryingDeadlocks } from "./deadlocks.js";
 import { migrationDuration, migrationRuns } from "../metrics.js";
 import { log } from "../log.js";
 
@@ -81,7 +82,11 @@ export async function runMigrations() {
   try {
     await client.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
     locked = true;
-    await migrate(drizzle(client), { migrationsFolder: "drizzle" });
+    // Every migration there is to run goes in one transaction, which locks one
+    // table and then another while a replica of the release before this one is
+    // still writing to both. Where the two meet, PostgreSQL ends one of them,
+    // and a migration it ended has left nothing behind to run into again.
+    await retryingDeadlocks(() => migrate(drizzle(client), { migrationsFolder: "drizzle" }));
     migrationRuns.inc({ outcome: "ok" });
   } catch (error) {
     // Counted before it is rethrown. Readiness already fails on this, but a

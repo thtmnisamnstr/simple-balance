@@ -8,7 +8,7 @@ import {
 } from "../../shared/domain.js";
 import { validationError } from "./errors.js";
 import type { Executor } from "./helpers.js";
-import { foldedPayee } from "./payees.js";
+import { foldedPayee } from "./payee-sql.js";
 import { getPreferences } from "./preferences.js";
 import type { LedgerReferences } from "./transactions.js";
 

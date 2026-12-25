@@ -188,6 +188,7 @@ import {
   conflict,
   notFound,
   TransportError,
+  asRefusal,
   validationError,
   INTERNAL_ERROR_MESSAGE,
 } from "./services/errors.js";
@@ -433,7 +434,12 @@ app.use("*", async (c, next) => {
     // Built whether or not `debug` is on, because `log` takes the finished
     // string: one template literal against a request that has just been through
     // the database, which is not worth a predicate at two call sites.
-    const path = c.req.path.startsWith("/api/auth/") ? authRouteLabel(c.req.path) : c.req.path;
+    //
+    // As it was sent, percent signs and all: read, a path can hold the end of
+    // this line and the whole of another.
+    const path = c.req.path.startsWith("/api/auth/")
+      ? authRouteLabel(c.req.path)
+      : new URL(c.req.url).pathname;
     log.debug(`${c.req.method} ${path} ${c.res.status} in ${Date.now() - startedAt}ms`);
   };
   try {
@@ -599,9 +605,10 @@ app.use("*", async (context, next) => {
  * could not be told apart by anybody asking which kind of request is failing.
  */
 export function errorEnvelope(
-  error: unknown,
+  thrown: unknown,
   surface: Extract<InternalErrorSurface, "http" | "stream">,
 ): { envelope: ApiErrorEnvelope; status: number } {
+  const error = asRefusal(thrown);
   if (error instanceof TransportError) {
     return {
       envelope: { error: { code: error.code, message: error.message } },
@@ -915,24 +922,21 @@ const REGISTRATION_TEXT_LIMITS: Record<string, number> = {
 
 function boundedRegistration(body: Record<string, unknown>) {
   const bounded: Record<string, unknown> = { ...body };
+  // Without the one character PostgreSQL's text cannot hold.
+  const text = (entry: unknown, limit: number) =>
+    typeof entry === "string" ? entry.replaceAll("\0", "").slice(0, limit) : entry;
   for (const [field, limit] of Object.entries(REGISTRATION_TEXT_LIMITS)) {
     const value = bounded[field];
-    if (typeof value === "string" && value.length > limit) {
-      bounded[field] = value.slice(0, limit);
-    }
+    if (typeof value === "string") bounded[field] = text(value, limit);
     if (Array.isArray(value)) {
-      bounded[field] = value
-        .slice(0, 20)
-        .map((entry) => (typeof entry === "string" ? entry.slice(0, limit) : entry));
+      bounded[field] = value.slice(0, 20).map((entry) => text(entry, limit));
     }
   }
   // Each redirect is a URL a browser has to be able to reach, and twenty is
   // already more than any real client registers.
   const redirects = bounded.redirect_uris;
   if (Array.isArray(redirects)) {
-    bounded.redirect_uris = redirects
-      .slice(0, 20)
-      .map((entry) => (typeof entry === "string" ? entry.slice(0, 2_000) : entry));
+    bounded.redirect_uris = redirects.slice(0, 20).map((entry) => text(entry, 2_000));
   }
   if (
     bounded.metadata !== undefined &&
@@ -1987,8 +1991,7 @@ const jsonBody = async (c: Context<AppEnv>) => {
  * the operator as a stack trace in the log, for what was only ever a mistyped
  * URL. The same reasoning as the date parse in listAccounts.
  */
-const pathId = (c: Context<{ Variables: Variables }>, name = "id") =>
-  uuidPathSchema.parse(c.req.param(name));
+const pathId = (c: Context<{ Variables: Variables }>) => uuidPathSchema.parse(c.req.param("id"));
 const pathReport = (c: Context<{ Variables: Variables }>) =>
   reportNameSchema.parse(c.req.param("report"));
 const query = (c: Context<{ Variables: Variables }>) => c.req.query();
@@ -2749,11 +2752,17 @@ if (getConfig().isProduction && existsSync("./dist/client")) {
   // assets. Served with no directive at all, a browser is free to guess how
   // long it stays fresh, and a guess that outlives an upgrade leaves somebody
   // holding a page that asks for assets which are no longer there.
+  //
+  // One that is not here is a 404, as nginx answers in the other profile, and
+  // never the shell: during a rolling update a page from the new replica asks
+  // the old one for an asset it does not have, and the shell kept under that
+  // name for a year is an application that stays broken in that browser.
   app.use("/assets/*", async (c, next) => {
     await next();
-    c.res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    if (c.res.ok) c.res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
   });
   app.use("/assets/*", serveStatic({ root: "./dist/client" }));
+  app.get("/assets/*", (c) => c.notFound());
   app.use("*", async (c, next) => {
     await next();
     if (!c.res.headers.has("Cache-Control")) {

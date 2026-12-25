@@ -110,6 +110,61 @@ integration("answering an authorization", () => {
     expect(kept.rows).toHaveLength(2);
   });
 
+  // PostgreSQL's text has no such character. It failed there, which paged
+  // whoever runs the server, for anybody who cared to type one.
+  it("refuses a NUL as something wrong with the request", async () => {
+    const page = await deployment.request("/api/auth/mcp/authorize?client_id=%00&scope=openid");
+    expect(page.status).toBe(422);
+    const token = await deployment.form("/api/auth/mcp/token", {
+      grant_type: "refresh_token",
+      client_id: "a\0b",
+      refresh_token: "x",
+    });
+    expect(token.status).toBe(400);
+    const { cookie } = await deployment.person("nul");
+    for (const [method, path] of [
+      ["GET", "/api/auth/oauth2/consent-request?consent_code=%00"],
+      ["DELETE", "/api/v1/connected-apps/%00"],
+    ] as const) {
+      const response = await deployment.request(path, {
+        method,
+        cookie,
+        headers: { origin: BASE, "content-type": "application/json" },
+      });
+      expect([path, response.status]).toEqual([path, 422]);
+    }
+    expect(await deployment.register("Nul\0agent")).toMatch(/^[A-Za-z]{32}$/);
+    // Half of an emoji is refused the same way, from inside a waiting row.
+    const half = await deployment.request("/api/v1/staged-transactions", {
+      method: "POST",
+      cookie,
+      headers: {
+        origin: BASE,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        draft: { type: "withdrawal", payee: "a\ud83d" },
+        idempotencyKey: "half-of-an-emoji",
+      }),
+    });
+    expect([half.status, await half.text()]).toEqual([
+      422,
+      expect.stringContaining("half of an emoji"),
+    ]);
+  });
+
+  // What a browser makes of each is a script, whatever it looks like here.
+  it.each(["javascript:x", "java\tscript:x", "\u0001javascript:x", "javascript\t:x", " data:x"])(
+    "registers nobody to be sent to %j",
+    async (redirect) => {
+      const response = await deployment.json("/api/auth/mcp/register", {
+        client_name: "Disguised",
+        redirect_uris: [redirect],
+      });
+      expect(response.status).toBe(400);
+    },
+  );
+
   it("asks again for a client this person has already approved", async () => {
     await deployment.connect(owner.cookie, "openid ledger:read", clientId);
     const { page } = await deployment.askConsent(clientId, owner.cookie, "openid ledger:read");

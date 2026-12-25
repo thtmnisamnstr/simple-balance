@@ -49,11 +49,16 @@ a page with something a program did on it. The browser shows such an entry as
 **The fifth, `0032_transfer_joins.sql`, rewrites no row.** It adds three empty
 columns and two indexes over them to the staged rows and the transactions, two
 values to the kinds of thing they may be, and one empty table, distributed with
-the rest on a cluster. Building the indexes reads both tables once, and nobody
-can read or write either until it is done: about what `0026` cost on the way to
-0.2.2. A 0.2.2 server running beside this release ignores all of it. If it
-commits a transfer that somebody has joined and not yet committed, that is one
-transfer in the books, as it should be.
+the rest on a cluster. Building the indexes reads both tables once, about what
+`0026` cost on the way to 0.2.2. Nobody can read or write either table from then
+until the last of the eight is done, because all eight are one transaction. That
+was a third of a second with 400,000 transactions and 690,000 entries of
+history.
+
+This is also the one that can meet a 0.2.2 server's own writes the wrong way
+round, on a rolling update. PostgreSQL then ends one of the two. If it is the
+migration it is run again, up to three times, and if it is somebody's request
+they are told it failed and nothing of it was written.
 
 **The sixth, `0033_suggested_categories.sql`, rewrites no row.** It adds one
 column to each person's settings: whether waiting rows are offered a category.
@@ -74,6 +79,25 @@ column to the agents' approvals and an index over what agents did to the
 history. Building the index reads the history once, and nobody can write to it
 until it is done: 0.4 seconds for a million entries that were already in memory,
 and longer where they have to be read from disk.
+
+**Wait for the last 0.2.2 server to stop before importing a file or using what
+is new**, on a rolling update or after going back. Four things go wrong where a
+0.2.2 server answers instead, and only the third says so:
+
+- It does not know the new CSV choices and leaves them out without a word. A
+  file staged with **An amount without a minus is** money out has its purchases
+  waiting as deposits, and one with a column of account names has every row on a
+  single account. Nothing is in the books until you commit it, so look at the
+  rows, delete them if they are wrong and import the file again.
+- It cannot finish an import that stopped part-way here. Sent the same request,
+  it starts from the beginning, and the rows that were in are there twice.
+- It fails an agent's `get_staged_transaction` for a row that is half of a
+  joined transfer.
+- It can edit a transfer that somebody has joined and not yet committed until it
+  has one side, which loses the other. If it commits one, that is a single
+  transfer in the books, as it should be, but without the second bank's
+  reference: importing that statement again marks the line as a possible
+  duplicate where this release would refuse it.
 
 **The Overview no longer shows an empty Budget panel** to somebody who has never
 set a budget. Budgets is still in the sidebar, and the panel is there as soon as
@@ -144,11 +168,18 @@ wrote nothing, as before.
 **Some requests that were accepted are now refused, because what they did was
 wrong.** A mass edit of staged rows is refused when it would move a row to an
 account in another currency or make refunds of rows, as a mass edit of committed
-transactions already was. A commit is refused, unless `allowDuplicates` is set,
-when a row is one side of a transfer already in the books on the same day, for
-the same amount and payee. Each is refused before anything is written and says
-which rows are the reason. A mass edit that names a category no longer puts it
-on the transfers in the selection, and counts only the rows it changed.
+transactions already was. It says which rows are the reason, and nothing is
+written. A mass edit that names a category no longer puts it on the transfers in
+the selection, and counts only the rows it changed.
+
+**One side of a transfer that is already in the books is now a duplicate of
+it**: the same account, day, amount and payee, or the same bank reference. The
+two were never compared, so a script that records card payments could put one in
+twice. Adding, committing, editing or restoring one is refused with `409`, and
+so is adding the transfer where one of its sides is in the books. Send
+`allowDuplicate`, or `allowDuplicates` where the request is about several, to
+keep both, as for any other duplicate. An edit that moves no money is not
+affected.
 
 **An amount sent with a comma is read where it was refused.** `"8,40"` is taken
 as `8.40`, over the API and by an agent's tools. `"1,234"` could be either of
@@ -166,6 +197,11 @@ categories nobody budgeted.
 `roundtrip_text_json`. Every other column keeps its name and meaning, but a
 script that reads the file by position rather than by heading needs a look.
 Older exports still import, and 0.2.2 can import a file this release writes.
+
+**0.2.2 refuses a Simple Balance file with a joined transfer in it** where both
+of its records had a bank reference, because it does not know the field the
+second one is kept in. It says which field, and reads nothing. A copy you are
+moving to has to be on this release first.
 
 **Reading a large CSV takes memory for a moment.** It always did, and still does
 for one file at a time in each server: about 740 MB at the default 10 MB limit,

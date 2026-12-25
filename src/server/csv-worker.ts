@@ -30,6 +30,14 @@ export type CsvReading = {
 /** What Papa keeps the fields past the last heading under. */
 const EXTRA = "__parsed_extra";
 
+/**
+ * What ends a line, or nothing to have Papa work it out. Papa takes one ending
+ * for the whole file, and one whose headings end in a return and a newline and
+ * whose rows end in a newline came back as one long row. Read by the newline
+ * alone, a return before it is trimmed off the last cell.
+ */
+export const csvNewline = (csv: string) => (csv.includes("\r\n") ? "\n" : undefined);
+
 export function readCsv({ csv, maxRows, firstRows = 0, delimiter }: CsvReading): ParsedCsv {
   const { data, meta, errors } = Papa.parse<Record<string, string>>(csv, {
     header: true,
@@ -38,6 +46,7 @@ export function readCsv({ csv, maxRows, firstRows = 0, delimiter }: CsvReading):
     transform: (value) => value.trim(),
     preview: firstRows,
     delimiter,
+    newline: csvNewline(csv),
   });
   // Chase ends every row with a comma its headings do not have. A blank field
   // past the last heading is nothing at all, so it is neither kept on the row

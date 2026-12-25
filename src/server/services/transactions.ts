@@ -98,8 +98,10 @@ import {
 import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
 import { pruneOrphanedCategories, resolveDraftCategory } from "./categories.js";
 import { normalizeHumanName } from "../../shared/names.js";
-import { isPayee, resolveCanonicalPayee } from "./payees.js";
+import { isPayee } from "./payee-sql.js";
+import { resolveCanonicalPayee } from "./payees.js";
 import { ledgerWrites } from "../metrics.js";
+import { draftAmount } from "./staged-sql.js";
 import { auditedTransaction, legsByTransaction } from "./transaction-legs.js";
 
 /**
@@ -752,16 +754,20 @@ async function resyncLegs(
   actor: Actor,
   transactionId: string,
   desired: readonly LegSeed[],
+  /** The legs it has, for a caller that knows: an entry just made has none. */
+  known?: readonly (typeof transactionLegs.$inferSelect)[],
 ): Promise<(string | null)[]> {
-  const existing = await tx
-    .select()
-    .from(transactionLegs)
-    .where(
-      and(
-        eq(transactionLegs.userId, actor.userId),
-        eq(transactionLegs.transactionId, transactionId),
-      ),
-    );
+  const existing =
+    known ??
+    (await tx
+      .select()
+      .from(transactionLegs)
+      .where(
+        and(
+          eq(transactionLegs.userId, actor.userId),
+          eq(transactionLegs.transactionId, transactionId),
+        ),
+      ));
   const byId = new Map(existing.map((leg) => [leg.id, leg]));
 
   const named = new Set<string>();
@@ -1221,7 +1227,6 @@ export async function createTransactionWithinTx(
   // made for this draft by name is not among them, so such a draft is looked up
   // on its own.
   options: {
-    freeze?: AccountFreeze;
     references?: LedgerReferences;
     importOrigin?: string | null;
     allowArchived?: { accounts: ReadonlySet<string>; categories: ReadonlySet<string> };
@@ -1240,7 +1245,7 @@ export async function createTransactionWithinTx(
   const draft = await resolveDraftCategory(tx, actor, input);
   const named = input.categoryName ?? input.legs?.some((leg) => leg.categoryName);
   const prepared = await prepareTransaction(tx, actor, draft, {
-    freeze: options.freeze ?? options.references?.freeze,
+    freeze: options.references?.freeze,
     references: named ? undefined : options.references,
     allowedArchivedAccountIds: options.allowArchived?.accounts,
     allowedArchivedCategoryIds: options.allowArchived?.categories,
@@ -1251,7 +1256,7 @@ export async function createTransactionWithinTx(
     .insert(transactions)
     .values({ ...prepared.transaction, importOrigin })
     .returning();
-  const legIds = await resyncLegs(tx, actor, created.id, prepared.legs);
+  const legIds = await resyncLegs(tx, actor, created.id, prepared.legs, []);
   await tx.insert(postings).values(withLegIds(prepared.postings, legIds, created.id));
   await writeAudit(tx, actor, {
     entityType: "transaction",
@@ -1309,11 +1314,10 @@ export async function createTransaction(
   // The retry is counted separately, as `idempotency_replays_total`, which is
   // the question it actually answers.
   //
-  // A caller that supplied its own transaction — every MCP write does — has not
-  // committed by the time this returns: the transport still has an idempotency
-  // record to write and the commit itself to survive. So the count is deferred
-  // to whoever owns the transaction, keyed on the transaction object rather
-  // than queued in the module, which is what makes it safe under concurrency.
+  // A caller that supplied its own transaction has not committed by the time
+  // this returns. So the count is deferred to whoever owns it, keyed on the
+  // transaction object rather than queued in the module, which is what makes it
+  // safe under concurrency.
   if (!replayed) countAfterCommit(transaction, () => ledgerWrites.inc({ operation: "create" }));
   return written;
 }
@@ -2049,8 +2053,9 @@ type BulkEditClaims = {
   // The origin rides beside the id, so two entries a Simple Balance file
   // brought from two separate commits — which share a key exactly when they
   // look alike — are not refused as one entry twice (`findDuplicate`).
-  byKey: Map<string, { id: string; origin: string | null }>;
+  byKey: Map<string, BulkEditClaim>;
 };
+type BulkEditClaim = { id: string; origin: string | null; moved: boolean };
 
 async function assertBulkDuplicatesAllowed(
   tx: DbTransaction,
@@ -2059,37 +2064,44 @@ async function assertBulkDuplicatesAllowed(
   allowDuplicates: boolean,
   { selected: selectedIds, byKey: selectedByKey }: BulkEditClaims,
 ) {
-  for (const plan of plans) {
-    if (plan.before.deletedAt !== null) continue;
-    const { claims, repeats } = duplicateClaims(plan.draft);
+  const writtenDates = new Set<string>();
+  for (const { before, draft } of plans) {
+    if (before.deletedAt !== null) continue;
+    const { claims, repeats } = duplicateClaims(draft);
+    // Asked only of a row whose money or payee this changes, as an edit of one
+    // row asks it (`updateTransaction`). Two that were alike before are not
+    // made duplicates by a note on either.
+    const moved =
+      transactionDuplicateKeys(transactionToDraft(before)).join() !==
+      transactionDuplicateKeys(draft).join();
     const seen = repeats
       .map((key) => selectedByKey.get(key))
       .find(
-        (held) => held !== undefined && !importOriginsDiffer(held.origin, plan.before.importOrigin),
+        (held) =>
+          held !== undefined &&
+          (moved || held.moved) &&
+          !importOriginsDiffer(held.origin, before.importOrigin),
       );
     if (seen && !allowDuplicates) {
       throw duplicate("Two selected transactions appear to be duplicates", {
-        transactionId: plan.before.id,
+        transactionId: before.id,
         duplicateOfSelectedId: seen.id,
       });
     }
     for (const key of claims) {
-      if (!selectedByKey.has(key)) {
-        selectedByKey.set(key, { id: plan.before.id, origin: plan.before.importOrigin });
+      const held = selectedByKey.get(key);
+      if (!held || (moved && !held.moved)) {
+        selectedByKey.set(key, { id: before.id, origin: before.importOrigin, moved });
       }
     }
+    // Every duplicate key begins with the draft's own date, so a row on any
+    // other date cannot collide with any of these plans. Narrowing to the dates
+    // being written is therefore exact rather than a heuristic, and it turns a
+    // read of the whole ledger into an indexed read of the days it touches.
+    if (moved) writtenDates.add(draft.date);
   }
-  if (allowDuplicates || !selectedByKey.size) return;
+  if (allowDuplicates || !writtenDates.size) return;
 
-  // Every duplicate key begins with the draft's own date, so a row on any other
-  // date cannot collide with any of these plans. Narrowing to the dates being
-  // written is therefore exact rather than a heuristic, and it turns a read of
-  // the whole ledger into an indexed read of the days it touches.
-  const writtenDates = [
-    ...new Set(
-      plans.filter((plan) => plan.before.deletedAt === null).map((plan) => plan.draft.date),
-    ),
-  ];
   const activeRows = await tx
     .select()
     .from(transactions)
@@ -2097,24 +2109,56 @@ async function assertBulkDuplicatesAllowed(
       and(
         eq(transactions.userId, actor.userId),
         isNull(transactions.deletedAt),
-        inArray(transactions.date, writtenDates),
+        inArray(transactions.date, [...writtenDates]),
       ),
     )
     .orderBy(transactions.id);
-  for (const row of activeRows) {
-    if (selectedIds.has(row.id)) continue;
-    const collided = duplicateClaims(transactionToDraft(row))
-      .repeats.map((key) => selectedByKey.get(key))
-      .find(
-        (seen): seen is { id: string; origin: string | null } =>
-          seen !== undefined && !importOriginsDiffer(seen.origin, row.importOrigin),
-      );
+  const refuseAlike = (id: string, keys: readonly string[], origin: string | null) => {
+    const collided = keys
+      .map((key) => selectedByKey.get(key))
+      .find((seen) => seen?.moved && seen.id !== id && !importOriginsDiffer(seen.origin, origin));
     if (collided) {
       throw duplicate("A selected transaction matches another transaction", {
         transactionId: collided.id,
-        duplicateOfId: row.id,
+        duplicateOfId: id,
       });
     }
+  };
+  for (const row of activeRows) {
+    if (selectedIds.has(row.id)) continue;
+    refuseAlike(row.id, duplicateClaims(transactionToDraft(row)).repeats, row.importOrigin);
+  }
+  // And the halves that went into a transfer, which say a day and a payee that
+  // no entry does (`findDuplicate`). The transfer may be selected itself: an
+  // edit of it leaves the half as it was.
+  const halves = await tx
+    .select({ half: stagedTransactions, entry: transactions })
+    .from(stagedTransactions)
+    .innerJoin(
+      transactions,
+      and(
+        eq(transactions.userId, stagedTransactions.userId),
+        eq(transactions.id, stagedTransactions.committedTransactionId),
+      ),
+    )
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        inArray(sql`${stagedTransactions.draft} ->> 'date'`, [...writtenDates]),
+        eq(transactions.type, "transfer"),
+        isNull(transactions.deletedAt),
+      ),
+    )
+    .orderBy(stagedTransactions.id);
+  for (const { half, entry } of halves) {
+    const said = half.draft as TransactionDraft;
+    const whole = { ...transactionToDraft(entry), date: said.date, payee: said.payee };
+    refuseAlike(
+      entry.id,
+      [...transactionDuplicateKeys(said), transactionHeuristicDuplicateKey(whole)],
+      half.importOrigin,
+    );
   }
 }
 
@@ -2342,13 +2386,9 @@ async function planBulkEdits(
       unchanged: changesNothing(before, legs, prepared),
     });
   }
-  await assertBulkDuplicatesAllowed(
-    tx,
-    actor,
-    plans.filter((plan) => !plan.unchanged),
-    allowDuplicates,
-    claims,
-  );
+  // Every one, changed or not: a selected row is looked for here and not among
+  // the rest of the books, and one the patch leaves alone is still in them.
+  await assertBulkDuplicatesAllowed(tx, actor, plans, allowDuplicates, claims);
   return plans;
 }
 
@@ -2747,10 +2787,14 @@ export async function updateTransaction(
     // a move changes just as much.
     assertAccountsWritable(await accountFreeze(tx, actor), allowedArchivedAccountIds);
     const beforeLegs = (await legsByTransaction(tx, actor, [before.id])).get(before.id);
+    // An undone join goes back to the category it was filed under, archived since
+    // or not, as any other edit of an entry may keep the one it has.
     const allowedArchivedCategoryIds = new Set(
-      [before.categoryId, ...(beforeLegs ?? []).map((leg) => leg.categoryId)].filter(
-        (id): id is string => id !== null,
-      ),
+      [
+        before.categoryId,
+        apart ? draft.categoryId : null,
+        ...(beforeLegs ?? []).map((leg) => leg.categoryId),
+      ].filter((id): id is string => typeof id === "string"),
     );
     // Accounts before the category namespace, as in helpers.ts. The entry may
     // be moving between accounts, so both sides of the move are locked.
@@ -3048,6 +3092,18 @@ export async function findDuplicate(
       : or(isNull(transactions.importOrigin), eq(transactions.importOrigin, importOrigin))!;
   const references = referencesOf(draft);
   if (references.length) {
+    // A transfer's origin is one record's, and what the receiving bank called it
+    // was the other's before the two were joined (`originBehind`).
+    const arrival = arrivalReference(draft);
+    const samePair =
+      draft.type === "deposit"
+        ? and(
+            inArray(transactions.destinationExternalId, references),
+            sql`${transactions.externalId} is distinct from ${transactions.destinationExternalId}`,
+          )
+        : arrival
+          ? and(eq(transactions.type, "deposit"), eq(transactions.externalId, arrival))
+          : undefined;
     const [exact] = await tx
       .select({ id: transactions.id })
       .from(transactions)
@@ -3056,10 +3112,15 @@ export async function findDuplicate(
           eq(transactions.userId, actor.userId),
           isNull(transactions.deletedAt),
           exclusion,
-          sameOrigin,
           or(
-            inArray(transactions.externalId, references),
-            inArray(transactions.destinationExternalId, references),
+            and(
+              sameOrigin,
+              or(
+                inArray(transactions.externalId, references),
+                inArray(transactions.destinationExternalId, references),
+              ),
+            ),
+            samePair,
           ),
         ),
       )
@@ -3115,9 +3176,29 @@ export async function findDuplicate(
     .limit(1);
   if (match) return match.id;
   // The half of a transfer that went when somebody joined two records into it.
-  // Its own date and payee are on no entry, so its statement is recognized by
-  // the row it was. Only while the entry is still a transfer: one somebody has
-  // since made a withdrawal again no longer holds that half.
+  // Its own day and payee are on no entry, so its statement is recognized by
+  // the row it was, and by both of the ways an entry is: one bank's OFX gives a
+  // line a reference that its CSV of the same month does not. A transfer
+  // repeats it on the same terms as any other, when both sides agree. Only
+  // while the entry is still a transfer: one somebody has since made a
+  // withdrawal again no longer holds that half.
+  const halfMoved = (type: EntryType, account: string, amount: string) =>
+    and(
+      sql`${stagedTransactions.draft} ->> 'type' = ${type}`,
+      sql`${stagedTransactions.draft} ->> ${type === "deposit" ? "toAccountId" : "fromAccountId"} = ${account}`,
+      sql`${draftAmount("amount")} = ${canonicalDecimal(amount)}::numeric`,
+    );
+  const sameLine = and(
+    sql`${stagedTransactions.draft} ->> 'date' = ${draft.date}`,
+    isPayee(sql`(${stagedTransactions.draft} ->> 'payee')`, draft.payee),
+    draft.type === "transfer"
+      ? and(left(draft.fromAccountId, draft.sourceAmount), reached(draft.toAccountId, received!))
+      : halfMoved(
+          draft.type,
+          draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId,
+          draft.amount,
+        ),
+  );
   const [half] = await tx
     .select({ id: transactions.id })
     .from(stagedTransactions)
@@ -3132,11 +3213,18 @@ export async function findDuplicate(
       and(
         eq(stagedTransactions.userId, actor.userId),
         eq(stagedTransactions.status, "joined"),
-        eq(stagedTransactions.duplicateKey, stagedDuplicateKey(draft)),
+        references.length
+          ? or(inArray(stagedTransactions.duplicateKey, references.map(externalKey)), sameLine)
+          : sameLine,
         eq(transactions.type, "transfer"),
         isNull(transactions.deletedAt),
         exclusion,
-        sameOrigin,
+        importOrigin === null
+          ? undefined
+          : or(
+              isNull(stagedTransactions.importOrigin),
+              eq(stagedTransactions.importOrigin, importOrigin),
+            ),
       ),
     )
     .limit(1);
@@ -3246,6 +3334,29 @@ const referencesOf = (draft: {
     reference?.trim() ? [reference.trim()] : [],
   );
 
+/** What the bank a transfer reached calls it, where the bank it left calls it something else. */
+const arrivalReference = (draft: MovedMoney) => {
+  const reference = draft.type === "transfer" ? draft.destinationExternalId?.trim() : undefined;
+  return reference && reference !== draft.externalId?.trim() ? reference : undefined;
+};
+
+const externalKey = (reference: string) => `external:${reference}`;
+
+/**
+ * Whose origin a key was given under, or null where nothing says.
+ *
+ * Two entries of different origins are two entries, but a transfer made of two
+ * records carries the origin of one of them. Its second reference is the
+ * other's, so a deposit with that reference is compared with it as a row
+ * without an origin is. Taken apart where it was made, that deposit travels
+ * under an origin of its own, and a copy already holding the transfer counted
+ * its money twice.
+ */
+export function originBehind(draft: MovedMoney, key: string, origin: string | null) {
+  const arrival = arrivalReference(draft);
+  return arrival !== undefined && key === externalKey(arrival) ? null : origin;
+}
+
 /** What the keys below read, so a projection can ask them about an entry nobody has written. */
 export type MovedMoney = {
   date: string;
@@ -3322,7 +3433,7 @@ export function duplicateClaims(draft: MovedMoney) {
 
 export function transactionDuplicateKeys(draft: MovedMoney) {
   const keys = [transactionHeuristicDuplicateKey(draft)];
-  for (const reference of referencesOf(draft)) keys.push(`external:${reference}`);
+  for (const reference of referencesOf(draft)) keys.push(externalKey(reference));
   return [...new Set(keys)].sort();
 }
 
@@ -3340,9 +3451,7 @@ export function transactionDuplicateKeys(draft: MovedMoney) {
  */
 export function stagedDuplicateKey(draft: TransactionDraft): string {
   const [reference] = referencesOf(draft);
-  return reference === undefined
-    ? transactionHeuristicDuplicateKey(draft)
-    : `external:${reference}`;
+  return reference === undefined ? transactionHeuristicDuplicateKey(draft) : externalKey(reference);
 }
 
 /**

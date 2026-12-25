@@ -79,7 +79,7 @@ import {
   type LedgerFileTemplate,
   type LedgerRecordDetail,
 } from "./ledger-file.js";
-import { normalizeHumanName } from "./names.js";
+import { listed, normalizeHumanName } from "./names.js";
 
 /**
  * The kinds of record an import decides about, as a decision names them.
@@ -1453,17 +1453,6 @@ const KIND_WORDS: Record<CategoryKind, string> = {
 
 const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** "a, b or c", the way a sentence here names a short list. */
-function orList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
-}
-
-function andList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-
 const fold = (name: string) => normalizeHumanName(name);
 const foldOrNull = (name: string | null | undefined) =>
   name === null || name === undefined ? null : fold(name);
@@ -1858,7 +1847,10 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
   ): { decision: LedgerFileDecision; at: number } | null => {
     if (!record.choices.length) return null;
     const found = decisions.get(recordId(record.kind, record.key));
-    const offer = orList(record.choices.map((choice) => choiceWords(record.kind, choice)));
+    const offer = listed(
+      record.choices.map((choice) => choiceWords(record.kind, choice)),
+      "or",
+    );
     if (!found) {
       open(record);
       problem(
@@ -2283,7 +2275,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
         at.record as FullAccount,
       );
       const currency = (at.record as FullAccount).currency;
-      const differs = `There is already an account called "${at.name}" here, and it differs from the file's in ${andList(fields)}.`;
+      const differs = `There is already an account called "${at.name}" here, and it differs from the file's in ${listed(fields)}.`;
       if (!openingDiffers) return differs;
       const openings = `Here it opens on ${hereOpening.openingDate} at ${hereOpening.openingBalance} ${currency}, and the file's on ${opening.openingDate} at ${opening.openingBalance} ${currency}.`;
       if (moving) return `${differs} ${openings}`;

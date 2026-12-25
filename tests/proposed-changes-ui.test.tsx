@@ -283,6 +283,32 @@ describe("the changes an agent proposed", () => {
     );
   });
 
+  it("leaves another one open that was opened while the first was being committed", async () => {
+    show([editDetail, mergeDetail], () => ({
+      body: {
+        id: edit.id,
+        kind: edit.kind,
+        updatedTransactionCount: 1,
+        updatedStagedTransactionCount: 0,
+      },
+    }));
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST") await held;
+      return answered(input, init);
+    });
+    const dialog = await open("Edit transaction “Market”");
+    await within(dialog).findByText("Amount");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Commit change" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^(Cancel|Close)/ }));
+    await open("Merge payees into “Market”");
+    finish();
+    await screen.findByText("Proposed change committed. 1 transaction changed.");
+    expect(screen.getByRole("dialog", { name: "Merge payees into “Market”" })).toBeVisible();
+  });
+
   it("offers to commit a possible duplicate anyway, once it has been told", async () => {
     const { sent } = show([editDetail], (request) =>
       sent.length > 1

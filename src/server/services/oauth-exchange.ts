@@ -1,23 +1,23 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { oauthTransaction } from "../db/oauth-transaction.js";
-import { oauthAccessToken, oauthClient, oauthRefreshToken, verification } from "../db/schema.js";
+import { oauthAccessToken, oauthClient, oauthRefreshToken } from "../db/schema.js";
 import { getJwtPluginKeys } from "../mcp-token.js";
 import type { TokenFields } from "../oauth-requests.js";
 import { hashOauthToken } from "../oauth-token-hash.js";
 import { clientHoldsSecret, deleteExpiredTokens, markClientAuthorized } from "./connected-apps.js";
-import { codeStillApproved } from "./oauth-consent.js";
+import { codeStillApproved, readPendingCode } from "./oauth-consent.js";
 import {
   adoptClient,
   adoptRefreshToken,
   dropRevokedLegacyGrants,
-  isWaitingRefreshToken,
   lockPresented,
   settleTokens,
+  waitingRefreshToken,
 } from "./oauth-legacy.js";
 
 /** What Better Auth's token endpoint answers with, of which these are the fields used here. */
-export type IssuedTokens = {
+type IssuedTokens = {
   access_token: string;
   token_type: string;
   expires_in: number;
@@ -40,8 +40,13 @@ type Exchange =
  * code and no refresh token. `unknown` is a code or a token that no row here
  * answers to. A code already used still counts as known while a token it led to
  * is here, because using it again is what takes that token back.
+ *
+ * Otherwise it is whose it is and the client it was issued to, which is not
+ * always the client that sent it.
  */
-async function holding(fields: TokenFields): Promise<"nothing" | "unknown" | "known"> {
+async function holding(
+  fields: TokenFields,
+): Promise<"nothing" | "unknown" | { userId: string | null; clientId: string | null }> {
   const { client_id: clientId, code, refresh_token: refreshToken } = fields;
   const presented = fields.grant_type === "refresh_token" ? refreshToken : code;
   if (!clientId || !presented) return "nothing";
@@ -55,25 +60,21 @@ async function holding(fields: TokenFields): Promise<"nothing" | "unknown" | "kn
   const stored = hashOauthToken(presented);
   if (fields.grant_type === "refresh_token") {
     const [token] = await db
-      .select({ id: oauthRefreshToken.id })
+      .select({ userId: oauthRefreshToken.userId, clientId: oauthRefreshToken.clientId })
       .from(oauthRefreshToken)
       .where(eq(oauthRefreshToken.token, stored))
       .limit(1);
-    return token || (await isWaitingRefreshToken(presented)) ? "known" : "unknown";
+    return token ?? (await waitingRefreshToken(presented)) ?? "unknown";
   }
-  const [pending] = await db
-    .select({ id: verification.id })
-    .from(verification)
-    .where(eq(verification.identifier, stored))
-    .limit(1);
-  if (pending) return "known";
+  const pending = await readPendingCode(presented);
+  if (pending) return pending;
   for (const table of [oauthRefreshToken, oauthAccessToken]) {
     const [issued] = await db
-      .select({ id: table.id })
+      .select({ userId: table.userId, clientId: table.clientId })
       .from(table)
       .where(eq(table.authorizationCodeId, stored))
       .limit(1);
-    if (issued) return "known";
+    if (issued) return issued;
   }
   return "unknown";
 }
@@ -99,7 +100,7 @@ export async function exchangeTokens(
   // The library signs an id token with it. The first read in a process takes a
   // connection, and in there the transaction may be holding the only one.
   await getJwtPluginKeys();
-  return oauthTransaction(async (tx) => {
+  return oauthTransaction(held.userId, async (tx) => {
     if (presented) await adoptRefreshToken(presented);
     await lockPresented(tx, presented);
     if (fields.grant_type === "authorization_code" && fields.code) {
@@ -110,8 +111,11 @@ export async function exchangeTokens(
     const response = await answer(holdsSecret);
     if (!response.ok) {
       // A code or a refresh token used twice has just cost its client the
-      // tokens it led to, and 0.2.2 would go on honoring them.
-      if (response.status === 400 && clientId) await dropRevokedLegacyGrants(tx, clientId);
+      // tokens it led to, and 0.2.2 would go on honoring them. That client,
+      // whichever one sent it.
+      if (response.status === 400 && held.clientId) {
+        await dropRevokedLegacyGrants(tx, held.clientId);
+      }
       return { status: "refused", response };
     }
     const tokens = (await response.json()) as IssuedTokens;

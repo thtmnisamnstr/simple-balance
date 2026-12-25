@@ -110,11 +110,14 @@ by a test now (`docs/standards/code/database.md` §3.7).
 
 To run the tier that way, start one node of the image with
 `shared_preload_libraries=citus`, create the extension in `template1` so that
-every scratch database has it, and point `TEST_DATABASE_URL` at it. It takes
-about ten minutes. Eighteen files fail there on their own account: they put a
-trigger on a table to stop a write part-way, read the books with a query that
-names no owner, or look for a constraint by the name one node gives it. Read
-what is left.
+every scratch database has it, and point `TEST_DATABASE_URL` at a database on
+it. Citus's own daemon then stays connected to `template1`, and PostgreSQL makes
+no database from one that is in use, so end that connection with
+`pg_terminate_backend` first. It takes about ten minutes. Eighteen files fail
+there on their own account: they put a trigger on a table to stop a write
+part-way, read the books with a query that names no owner, or look for a
+constraint by the name one node gives it. Every failure should be on a line of
+the test's own. Read any that is not.
 
 **Twenty-five of twenty-five endpoints** now answer on a distributed schema,
 including every report, the trial balance, the CSV export, the budget report and

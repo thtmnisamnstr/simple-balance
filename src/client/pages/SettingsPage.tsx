@@ -7,6 +7,7 @@ import { api, json, type AuthPublicOptions, type Session } from "../api.js";
 import { authClient } from "../auth-client.js";
 import { ConnectedAgents } from "../ConnectedAgents.js";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../../shared/domain.js";
+import { listed } from "../../shared/names.js";
 import {
   Alert,
   Badge,
@@ -96,7 +97,11 @@ export default function SettingsPage({ session }: { session: Session }) {
       setCurrentPassword("");
       setNewPassword("");
       setPasswordConfirmation("");
-      await queryClient.invalidateQueries({ queryKey: ["session"] });
+      // Changing it signs every agent out, and the list of them is on this page.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["session"] }),
+        queryClient.invalidateQueries({ queryKey: ["connected-apps"] }),
+      ]);
     },
   });
   const googleLinkMutation = useMutation({
@@ -479,11 +484,7 @@ const plural = (count: number, one: string, many = `${one}s`) =>
   `${formatCount(count)} ${count === 1 ? one : many}`;
 
 /** "a, b and c", skipping the parts that do not apply to this account. */
-const readableList = (parts: (string | null)[]) => {
-  const present = parts.filter((part): part is string => Boolean(part));
-  if (present.length <= 1) return present.join("");
-  return `${present.slice(0, -1).join(", ")} and ${present[present.length - 1]}`;
-};
+const readableList = (parts: (string | null)[]) => listed(parts.filter((part) => part !== null));
 
 /**
  * Leaving, and taking everything with you.

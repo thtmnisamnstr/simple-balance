@@ -144,6 +144,9 @@ describe("reviewing the possible halves of a transfer", () => {
     press(await card("PAYMENT RECEIVED"), "Join as one transfer");
     // Past the other half as well, which is not half of anything now.
     await waitFor(() => expect(window.location.pathname).toBe("/staged/transfers/staged-4"));
+    expect(
+      await screen.findByText("CARD PAYMENT and PAYMENT RECEIVED are one transfer now."),
+    ).toBeVisible();
     expect(sent).toEqual([
       {
         path: "/api/v1/transfer-joins",
@@ -161,7 +164,9 @@ describe("reviewing the possible halves of a transfer", () => {
   it("says the run is finished when the last pair is joined", async () => {
     show([arrived()], { queue: ["staged-1", "staged-2"] });
     press(await card("PAYMENT RECEIVED"), "Join as one transfer");
-    const done = await screen.findByText(/Done\. Nothing else in the queue/);
+    const done = await screen.findByText(
+      /CARD PAYMENT and PAYMENT RECEIVED are one transfer now\. Nothing else in the queue/,
+    );
     expect(done.closest("[tabindex]")).toHaveFocus();
   });
 
@@ -174,6 +179,9 @@ describe("reviewing the possible halves of a transfer", () => {
       body: { stagedId: "staged-1", other: { kind: "staged", id: "staged-2" } },
     });
     expect(window.location.pathname).toBe("/staged/transfers/staged-1");
+    // The pair's own card goes, with the button that was pressed on it.
+    const kept = await screen.findByText("CARD PAYMENT and PAYMENT RECEIVED are kept separate.");
+    await waitFor(() => expect(kept.closest("[tabindex]")).toHaveFocus());
   });
 
   it("moves on when the only match is turned down", async () => {
@@ -212,13 +220,14 @@ describe("reviewing the possible halves of a transfer", () => {
         arrived({ id: "staged-5", payee: "NO", declined: true }),
       ],
     });
-    expect(await screen.findByText("No other half here")).toBeVisible();
+    expect(await screen.findByText("No other half to offer")).toBeVisible();
     fireEvent.click(
       screen.getByRole("button", { name: "Show other currencies and turned-down pairs" }),
     );
     expect(await card("PAYMENT RECEIVED")).toHaveTextContent(
       "It is in another currency, so only you can say whether the two belong together. Each keeps its own amount.",
     );
+    expect(screen.getByRole("group", { name: "Possible other halves" })).toHaveFocus();
     const turnedDown = await card("NO");
     expect(turnedDown).toHaveTextContent("You have said these two are not a transfer.");
     expect(within(turnedDown).queryByRole("button", { name: "Keep separate" })).toBeNull();

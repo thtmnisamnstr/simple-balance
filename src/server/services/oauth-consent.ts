@@ -7,12 +7,13 @@ import {
   type LedgerTier,
 } from "../../shared/agent-access.js";
 import type { Actor } from "../../shared/domain.js";
-import type { DbTransaction } from "../db/client.js";
+import { getDb, type DbTransaction } from "../db/client.js";
 import { oauthDb, oauthTransaction } from "../db/oauth-transaction.js";
 import { oauthConsent, verification } from "../db/schema.js";
 import { CONSENT_SECONDS } from "../oauth-limits.js";
 import { scopeList } from "../oauth-requests.js";
 import { hashOauthToken } from "../oauth-token-hash.js";
+import type { Executor } from "./helpers.js";
 import { deleteWiderGrants, lockGrants, markClientAuthorized } from "./connected-apps.js";
 import { mirrorConsent } from "./oauth-legacy.js";
 
@@ -126,7 +127,7 @@ export async function answerConsentRequest(
   tier: LedgerTier | undefined,
   answer: (granted: { signedQuery: string; scopes: string[] }) => Promise<Response>,
 ) {
-  return oauthTransaction(async (tx) => {
+  return oauthTransaction(actor.userId, async (tx) => {
     const found = await readConsentRequest(actor, code);
     if (found.status !== "pending") return found;
     const { clientId, signedQuery, scopes: asked } = found.request;
@@ -166,6 +167,25 @@ export async function answerConsentRequest(
   });
 }
 
+/** Whose a code is, what it was issued to, and what it would buy. */
+export async function readPendingCode(code: string, db: Executor = getDb()) {
+  const [pending] = await db
+    .select({ value: verification.value })
+    .from(verification)
+    .where(eq(verification.identifier, hashOauthToken(code)))
+    .limit(1);
+  if (!pending) return null;
+  const { userId, query } = JSON.parse(pending.value) as {
+    userId?: string;
+    query?: { client_id?: string; scope?: string };
+  };
+  return {
+    userId: userId ?? null,
+    clientId: query?.client_id ?? null,
+    scopes: scopeList(query?.scope ?? ""),
+  };
+}
+
 /**
  * Whether the approval a code came from still allows what the code would buy.
  *
@@ -177,21 +197,14 @@ export async function answerConsentRequest(
  * twice has to cost its client what it bought.
  */
 export async function codeStillApproved(tx: DbTransaction, code: string): Promise<boolean> {
-  const [pending] = await tx
-    .select({ value: verification.value })
-    .from(verification)
-    .where(eq(verification.identifier, hashOauthToken(code)))
-    .limit(1);
+  const pending = await readPendingCode(code, tx);
   if (!pending) return true;
-  const { userId, query } = JSON.parse(pending.value) as {
-    userId?: string;
-    query?: { client_id?: string; scope?: string };
-  };
-  if (!userId || !query?.client_id) return false;
+  const { userId, clientId, scopes } = pending;
+  if (!userId || !clientId) return false;
   const [approval] = await tx
     .select({ scopes: oauthConsent.scopes })
     .from(oauthConsent)
-    .where(and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, query.client_id)))
+    .where(and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, clientId)))
     .limit(1);
-  return !!approval && !withheldTiers(scopeList(query.scope ?? ""), approval.scopes).length;
+  return !!approval && !withheldTiers(scopes, approval.scopes).length;
 }

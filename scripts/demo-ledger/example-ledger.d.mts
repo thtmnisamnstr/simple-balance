@@ -34,8 +34,6 @@ export type ExampleLedger = {
   waiting: ExampleRow[];
 };
 
-export const EXAMPLE_TRANSACTIONS: number;
-export const EXAMPLE_WAITING: number;
 export function exampleFrom(answers: {
   summary: unknown;
   transactions: readonly unknown[];

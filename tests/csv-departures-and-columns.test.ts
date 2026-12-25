@@ -1,9 +1,9 @@
+import { previewCsvFile } from "../src/server/csv-parse.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   APP_CSV_ACCOUNT_COLUMN,
   APP_CSV_EXTERNAL_ID_COLUMN,
-  previewCsv,
   rowsToCsv,
 } from "../src/shared/csv.js";
 
@@ -30,8 +30,8 @@ import {
  * and plain `true` would not.
  */
 describe("a blank line in a CSV file", () => {
-  it("is dropped, trailing and interior alike", () => {
-    const preview = previewCsv("payee,amount\nShop,10\n\n , \nCafe,20\n\n");
+  it("is dropped, trailing and interior alike", async () => {
+    const preview = await previewCsvFile("payee,amount\nShop,10\n\n , \nCafe,20\n\n");
 
     expect(preview.rows).toEqual([
       { payee: "Shop", amount: "10" },
@@ -54,8 +54,8 @@ describe("a blank line in a CSV file", () => {
  * two columns a bank file calls `Amount` twice are usually debit and credit.
  */
 describe("two columns with the same header", () => {
-  it("arrive under distinct names rather than overwriting each other", () => {
-    const preview = previewCsv("Date,Amount,Amount\n2026-03-14,10,20\n");
+  it("arrive under distinct names rather than overwriting each other", async () => {
+    const preview = await previewCsvFile("Date,Amount,Amount\n2026-03-14,10,20\n");
 
     expect(preview.headers).toEqual(["Date", "Amount", "Amount_1"]);
     expect(preview.rows[0]).toEqual({ Date: "2026-03-14", Amount: "10", Amount_1: "20" });
@@ -84,8 +84,8 @@ describe("an empty value and a zero", () => {
     expect(csv).not.toContain("null");
   });
 
-  it("survive the round trip without becoming each other", () => {
-    const rows = previewCsv("category_name,amount\n,0\n").rows;
+  it("survive the round trip without becoming each other", async () => {
+    const rows = (await previewCsvFile("category_name,amount\n,0\n")).rows;
 
     expect(rows[0]!.amount, "a zero is a value").toBe("0");
     // Empty rather than missing: Papa fills every declared column, and the

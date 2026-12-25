@@ -156,27 +156,6 @@ export async function inBatches<Answer>(
   if (transaction && size > BATCH_ROWS) {
     throw new Error("A write in batches cannot join a transaction");
   }
-  if (size <= BATCH_ROWS) {
-    let opened: DbTransaction | undefined;
-    const done = await withTransaction(transaction, async (tx) => {
-      opened = tx;
-      const existing = keepsAnswer ? await claim(tx) : null;
-      if (existing) return { answer: existing, replayed: true };
-      const answer = await work({
-        divided: false,
-        read: (look) => look(tx),
-        covers: () => {},
-        plan: (settle) => settle((look) => look(tx)),
-        write: (_name, batch) => batch(tx, null),
-      });
-      if (keepsAnswer) await setIdempotent(tx, actor, operation, key, payload, answer);
-      return { answer, replayed: false };
-    });
-    // A caller's own transaction is counted by the caller, once it commits.
-    if (opened && !transaction) flushDeferredCounts(opened);
-    return done;
-  }
-
   const requestHash = idempotencyRequestHash(payload);
   const named = (name: string) =>
     and(
@@ -199,6 +178,31 @@ export async function inBatches<Answer>(
     }
     return record;
   };
+  if (size <= BATCH_ROWS) {
+    let opened: DbTransaction | undefined;
+    const done = await withTransaction(transaction, async (tx) => {
+      opened = tx;
+      const existing = keepsAnswer ? await claim(tx) : null;
+      if (existing) return { answer: existing, replayed: true };
+      // A large request that stopped part-way holds its key before it has an
+      // answer, and finishes under it. Taking the key left the rest of it to a
+      // request sent under another, which writes its first half twice.
+      if (keepsAnswer) await recorded(tx, PLAN);
+      const answer = await work({
+        divided: false,
+        read: (look) => look(tx),
+        covers: () => {},
+        plan: (settle) => settle((look) => look(tx)),
+        write: (_name, batch) => batch(tx, null),
+      });
+      if (keepsAnswer) await setIdempotent(tx, actor, operation, key, payload, answer);
+      return { answer, replayed: false };
+    });
+    // A caller's own transaction is counted by the caller, once it commits.
+    if (opened && !transaction) flushDeferredCounts(opened);
+    return done;
+  }
+
   const record = async (tx: DbTransaction, name: string, response: unknown) => {
     await tx
       .insert(idempotencyRecords)

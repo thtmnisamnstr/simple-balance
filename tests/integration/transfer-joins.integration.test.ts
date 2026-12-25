@@ -12,6 +12,7 @@ import {
 import {
   createCategory,
   mergeCategories,
+  setCategoryArchived,
   updateCategory,
 } from "../../src/server/services/categories.js";
 import { exportTransactionsCsv, stageCsv } from "../../src/server/services/import-export.js";
@@ -40,6 +41,7 @@ import {
   deleteTransactionTemplate,
 } from "../../src/server/services/transaction-templates.js";
 import {
+  bulkEditTransactions,
   createTransaction,
   getTransaction,
   listTransactions,
@@ -97,12 +99,12 @@ const stage = async (draft: Record<string, unknown>) =>
   (await createStage(actor, { idempotencyKey: key(), draft })) as unknown as Row;
 const enter = (draft: Parameters<typeof createTransaction>[1]) =>
   createTransaction(actor, draft, key(), true);
+const everyVersion = (rows: readonly Row[]) => ({
+  stagedIds: rows.map(({ id }) => id),
+  expectedVersions: Object.fromEntries(rows.map(({ id, version }) => [id, version])),
+});
 const commit = (...rows: Row[]) =>
-  commitStages(actor, {
-    stagedIds: rows.map(({ id }) => id),
-    expectedVersions: Object.fromEntries(rows.map(({ id, version }) => [id, version])),
-    idempotencyKey: key(),
-  });
+  commitStages(actor, { ...everyVersion(rows), idempotencyKey: key() });
 const offered = async (id: string, wider = false) => {
   const { matches } = await getTransferMatches(actor, id, { wider: wider ? "true" : undefined });
   return matches.map((match) => match.id);
@@ -462,6 +464,102 @@ integration("the two halves of a transfer", () => {
       });
     });
 
+    /**
+     * One bank's OFX file gives a line a reference and its CSV of the same month
+     * gives it none. The half was compared by its reference alone, so the line
+     * read as new and went in a second time beside the transfer that holds it.
+     */
+    describe.each([
+      ["had a reference and comes back without one", { externalId: "FIT-1" }, {}],
+      ["had none and comes back with one", {}, { externalId: "FIT-1" }],
+      ["comes back under another reference", { externalId: "FIT-1" }, { externalId: "CSV-9" }],
+    ])("that %s", (_name, before, after) => {
+      it.each(["staged", "committed"] as const)(
+        "is refused once joined to a %s row",
+        async (to) => {
+          const into = await stage(arrived("210", before));
+          if (to === "committed") {
+            await join(into, await enter(left("210")), "committed");
+          } else {
+            const { transfer } = await join(into, await stage(left("210")));
+            const early = await stage(arrived("210", { ...after, notes: "Early" }));
+            expect((await listed(early.id)).repeatsStagedRow).toBe(true);
+            const review = await getStagedDuplicateReview(actor, early.id);
+            expect(review.second?.staged?.id ?? review.first.staged?.id).toBe(transfer.id);
+            await deleteStages(actor, {
+              stagedIds: [early.id],
+              expectedVersions: { [early.id]: early.version },
+            });
+            await commit(transfer);
+          }
+          const [booked] = await entries();
+          const again = await stage(arrived("210", after));
+          expect(await listed(again.id)).toMatchObject({ duplicateOfId: booked!.id });
+          await expect(commit(again)).rejects.toMatchObject({ code: "DUPLICATE" });
+          await expect(
+            createTransaction(actor, arrived("210", after), key()),
+          ).rejects.toMatchObject({ code: "DUPLICATE" });
+          expect(await balances()).toMatchObject(once);
+        },
+      );
+    });
+
+    it("is refused as a transfer typed on the half's own day", async () => {
+      await join(await stage(arrived("210")), await enter(left("210")), "committed");
+      const typed = (from: string) => ({
+        type: "transfer" as const,
+        date: "2026-03-05",
+        payee: "Payment received",
+        description: null,
+        fromAccountId: from,
+        toAccountId: card,
+        sourceAmount: "210",
+      });
+      await expect(createTransaction(actor, typed(checking), key())).rejects.toMatchObject({
+        code: "DUPLICATE",
+      });
+      // Money from somewhere else is another payment, as it is beside any transfer.
+      await createTransaction(actor, typed(savings), key());
+    });
+
+    it("is refused when an edit of many would make a row into it", async () => {
+      await join(await stage(arrived("210")), await enter(left("210")), "committed");
+      const [later, whole] = [
+        await enter(arrived("210", { date: "2026-03-20" })),
+        await enter({
+          type: "transfer",
+          date: "2026-03-20",
+          payee: "Payment received",
+          description: null,
+          fromAccountId: checking,
+          toAccountId: card,
+          sourceAmount: "210",
+        }),
+      ];
+      const moved = ({ id, version }: Row, allowDuplicates: boolean) =>
+        bulkEditTransactions(actor, {
+          selection: { mode: "ids", items: [{ id, expectedVersion: version }] },
+          patch: { date: "2026-03-05" },
+          allowDuplicates,
+          idempotencyKey: key(),
+        });
+      await expect(moved(later, false)).rejects.toMatchObject({ code: "DUPLICATE" });
+      await expect(moved(whole, false)).rejects.toMatchObject({ code: "DUPLICATE" });
+      await moved(later, true);
+    });
+
+    /** Told apart from the transfer by six days, so nothing about it said so. */
+    it("marks a line a few days from the half, however far that is from the transfer", async () => {
+      const into = await stage(arrived("210", { date: "2026-03-09" }));
+      const booked = await enter(left("210"));
+      await join(into, booked, "committed");
+      const near = await stage(arrived("210", { date: "2026-03-10", payee: "Thank you" }));
+      const far = await stage(arrived("210", { date: "2026-03-13", payee: "Thank you" }));
+      expect(await listed(near.id)).toMatchObject({ likelyDuplicateOfId: booked.id });
+      expect(await listed(far.id)).toMatchObject({ likelyDuplicateOfId: null });
+      expect(await queued("duplicate")).toEqual([near.id]);
+    });
+
     it("is refused when a deleted transfer is restored over it", async () => {
       await commit(await joinedTransfer());
       const [booked] = await entries();
@@ -640,6 +738,30 @@ integration("the two halves of a transfer", () => {
       const { version } = await getTransaction(actor, booked.id);
       await undoTransferJoin(actor, made.id, version);
       expect((await getTransaction(actor, booked.id)).category?.name).toBe("Card bills");
+    });
+
+    /** Neither is on the transfer, so nothing about it said either was in use. */
+    it("goes back to a category archived since, whose kind it held meanwhile", async () => {
+      const payments = await createCategory(actor, { name: "Card payments", kind: "expense" });
+      // A template holds it, or the join would take it away with its last entry.
+      await createTransactionTemplate(actor, {
+        name: "Pay the card",
+        draft: { type: "withdrawal", categoryId: payments.id },
+      });
+      const booked = await enter(left("210", { categoryId: payments.id }));
+      const made = await join(await stage(arrived("210")), booked, "committed");
+      await expect(
+        updateCategory(actor, payments.id, { expectedVersion: payments.version, kind: "income" }),
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringContaining("undo the join"),
+      });
+      await setCategoryArchived(actor, payments.id, payments.version, true);
+      await undoTransferJoin(actor, made.id, made.transfer.version);
+      expect(await getTransaction(actor, booked.id)).toMatchObject({
+        type: "withdrawal",
+        categoryId: payments.id,
+      });
     });
 
     it("puts a refund back as a refund, and keeps a template deleted since", async () => {
@@ -917,6 +1039,52 @@ integration("the two halves of a transfer", () => {
       });
       const [again] = (await listStages(actor, { limit: 10 })).items;
       expect(again!.draft).toMatchObject({ destinationExternalId: "CARD-IN" });
+    });
+
+    /**
+     * Two origins are two entries, and the transfer carries one of its records'.
+     * Taken apart afterwards, the other one arrived as an entry nobody had seen.
+     */
+    it("is found by its bank's reference where the two were taken apart, or not yet joined", async () => {
+      const written = async () => {
+        const { ledgerFile } = await exportLedgerFile(
+          actor,
+          { kinds: ["accounts", "staged"] },
+          { maxRows: 100, maxContentBytes: 5_000_000 },
+        );
+        return ledgerFile;
+      };
+      const out = await stage(left("210", { externalId: "BANK-OUT" }));
+      const into = await stage(arrived("210", { externalId: "CARD-IN" }));
+      const apart = await written();
+      await join(out, into);
+      const whole = await written();
+      const add = (ledgerFile: string) =>
+        addLedgerFile(actor, { ledgerFile, fileName: "ledger.json", idempotencyKey: key() });
+      const waiting = async () =>
+        (await listStages(actor, {})).items.map((row) => ({
+          ...row,
+          type: (row.draft as { type: string }).type,
+        }));
+      for (const [first, second, type] of [
+        [whole, apart, "transfer"],
+        [apart, whole, "deposit"],
+      ] as const) {
+        for (const booked of [true, false]) {
+          actor = await person();
+          await add(first);
+          const [known] = (await waiting()).filter((row) => row.type === type);
+          const others = (await waiting()).filter((row) => row.type !== type);
+          if (others.length) await deleteStages(actor, everyVersion(others));
+          if (booked) await commit(known!);
+          await add(second);
+          const rows = await waiting();
+          expect(rows.map((row) => row.type).sort()).toEqual(
+            booked ? [type === "deposit" ? "transfer" : "deposit"] : ["deposit", "transfer"],
+          );
+          await expect(commit(...rows)).rejects.toMatchObject({ code: "DUPLICATE" });
+        }
+      }
     });
 
     it("survives an edit from a client that has never heard of it, and null clears it", async () => {

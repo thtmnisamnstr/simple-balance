@@ -44,7 +44,7 @@ import {
   ledgerMoveEntryRefusal,
   planLedgerFileMove,
 } from "../shared/ledger-file-move.js";
-import { normalizeHumanName } from "../shared/names.js";
+import { listed, normalizeHumanName } from "../shared/names.js";
 import { progressFraction, type ProgressEvent } from "../shared/progress.js";
 import {
   api,
@@ -256,12 +256,7 @@ const MODE_CHOICES: Record<LedgerFileImportMode, { title: string; description: s
 const FIGURES: LedgerFigures = { money: formatMoney, date: formatDate };
 
 /** Names in quotes, the way a sentence here lists a few: "a", "b" and "c". */
-function quotedList(names: readonly string[]): string {
-  const quoted = names.map((name) => `"${name}"`);
-  return quoted.length <= 1
-    ? quoted.join("")
-    : `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
-}
+const quotedList = (names: readonly string[]) => listed(names.map((name) => `"${name}"`));
 
 /** The words Settings gives each theme, so the two screens say one thing. */
 const themeLabel = (theme: string) =>
@@ -1127,7 +1122,6 @@ export function LedgerFileImport({ partLimits }: { partLimits?: LedgerFilePartLi
                     moving && progress.phase === "posting" ? "written" : undefined,
                   )}
                   value={fraction(progress)}
-                  max={1}
                 />
               ) : null}
             </div>
@@ -2487,7 +2481,7 @@ function MoveResult({
         ) : null}
         {skippedParts.length ? (
           <li>
-            {`${skippedParts.length === 1 ? `Part ${skippedParts[0]}` : `Parts ${skippedParts.slice(0, -1).join(", ")} and ${skippedParts.at(-1)}`} of ${formatCount(parts)} ${skippedParts.length === 1 ? "was" : "were"} in already, so ${skippedParts.length === 1 ? "it was" : "they were"} not sent again.`}
+            {`${skippedParts.length === 1 ? "Part" : "Parts"} ${listed(skippedParts.map(String))} of ${formatCount(parts)} ${skippedParts.length === 1 ? "was" : "were"} in already, so ${skippedParts.length === 1 ? "it was" : "they were"} not sent again.`}
           </li>
         ) : null}
         {kindSentences(records).map((sentence) => (

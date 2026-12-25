@@ -44,9 +44,12 @@ export const OWN_TAGS = {
 
 export type StatementReading = { text: string; format: StatementFormat; maxLines: number };
 
-export type ReadAccount = {
+type ReadAccount = {
   name: string;
   currency: string;
+  /** What else an OFX tells one account from another by: its type, then its bank. */
+  type: string;
+  bank: string;
   /** What it held before its first line, where the file says so outright. */
   opening: { date: string; amount: string } | null;
 };
@@ -109,12 +112,12 @@ class Findings {
     this.maxLines = maxLines;
   }
 
-  /** One place per name and currency, however many statements the file has of it. */
-  account(name: string, currency = ""): number {
-    const key = JSON.stringify([name, currency]);
+  /** One place per account, however many statements the file has of it. */
+  account(name: string, currency = "", type = "", bank = ""): number {
+    const key = JSON.stringify([name, currency, type, bank]);
     const known = this.byName.get(key);
     if (known !== undefined) return known;
-    this.accounts.push({ name, currency, opening: null });
+    this.accounts.push({ name, currency, type, bank, opening: null });
     this.byName.set(key, this.accounts.length - 1);
     return this.accounts.length - 1;
   }
@@ -305,7 +308,9 @@ const decodeEntities = (value: string) =>
     ? value.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(\w{2,4}));/gi, (whole, dec, hex, name) => {
         if (name) return entities[String(name).toLowerCase()] ?? whole;
         const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
-        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+        // Half of a character is none, and PostgreSQL stores no such thing.
+        const written = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+        return written ? String.fromCodePoint(code) : whole;
       })
     : value;
 
@@ -348,8 +353,9 @@ function walkMarkup(text: string, on: Markup) {
  * a value ends at the next tag whatever that is, which reads the newer one too.
  */
 function readOfx(text: string, found: Findings) {
+  const noAccount = { id: "", type: "", bank: "" };
   let currency = "";
-  let accountId = "";
+  let account = { ...noAccount };
   let accountFrom = false;
   let statement = false;
   let investment = false;
@@ -361,10 +367,13 @@ function readOfx(text: string, found: Findings) {
 
   // The number, then the name it was cut from where ours was too long for one.
   const isAccount = (name: string) => name === "ACCTID" || name === OWN_TAGS.account;
+  const place = () => found.account(account.id, currency, account.type, account.bank);
   const field = (name: string, content: string) => {
     if (name === "ORG" && content === STATEMENT_PRODUCER) found.own = true;
     else if (name === "CURDEF") currency = content.toUpperCase();
-    else if (accountFrom && isAccount(name)) accountId = content;
+    else if (accountFrom && isAccount(name)) account.id = content;
+    else if (accountFrom && name === "ACCTTYPE") account.type = content.toUpperCase();
+    else if (accountFrom && name === "BANKID") account.bank = content;
     else if (name === OWN_TAGS.openingDate) opening.date = content;
     else if (name === OWN_TAGS.opening) opening.amount = content;
     if (!line) return;
@@ -392,8 +401,8 @@ function readOfx(text: string, found: Findings) {
     if (found.own && payee && payee.length > 32 && memo?.startsWith(payee)) {
       line.memo = memo.slice(payee.length).replace(/^: /, "") || undefined;
     }
-    if (investment) found.leave("investment", accountId || null);
-    else found.line({ ...line, account: found.account(accountId, currency) });
+    if (investment) found.leave("investment", account.id || null);
+    else found.line({ ...line, account: place() });
     line = null;
     inside = "";
   };
@@ -408,19 +417,19 @@ function readOfx(text: string, found: Findings) {
       leaf = name;
       if (name === "STMTTRN" || name === "STMTTRNP") {
         finish();
-        if (name === "STMTTRNP") found.leave("pending", accountId || null);
+        if (name === "STMTTRNP") found.leave("pending", account.id || null);
         else line = { account: null };
       } else if (name === "STMTRS" || name === "CCSTMTRS" || name === "INVSTMTRS") {
         finish();
         statement = true;
         investment = name === "INVSTMTRS";
-        accountId = "";
+        account = { ...noAccount };
         currency = "";
         opening = { date: "", amount: "" };
       } else if (/^(?:BANK|CC|INV)ACCTFROM$/.test(name)) accountFrom = true;
       else if (/^(?:BANKACCTTO|CCACCTTO|CURRENCY|ORIGCURRENCY|PAYEE)$/.test(name)) inside = name;
       // A buy, a sale or a dividend, each named for what it is.
-      else if (investment && name === "INVTRAN") found.leave("investment", accountId || null);
+      else if (investment && name === "INVTRAN") found.leave("investment", account.id || null);
     },
     close: (raw) => {
       settle();
@@ -431,12 +440,12 @@ function readOfx(text: string, found: Findings) {
         // Named even where it has no lines, so an empty statement still says
         // whose it was.
         if (!statement) return;
-        if (!investment) found.account(accountId, currency);
-        else found.leave("investment", accountId || null, 0);
+        if (!investment) place();
+        else found.leave("investment", account.id || null, 0);
       } else if (name === inside) inside = "";
       else if (/^(?:CC|INV)?STMTRS$/.test(name)) {
         if (opening.amount && !investment) {
-          found.accounts[found.account(accountId, currency)]!.opening ??= opening;
+          found.accounts[place()]!.opening ??= opening;
         }
         statement = investment = false;
       }

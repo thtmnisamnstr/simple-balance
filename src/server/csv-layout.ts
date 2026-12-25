@@ -22,6 +22,7 @@ import {
   type CsvDateFormat,
 } from "../shared/csv-cells.js";
 import { currencyCodeSchema } from "../shared/domain.js";
+import { csvNewline } from "./csv-worker.js";
 import { validationError } from "./services/errors.js";
 
 /**
@@ -94,6 +95,7 @@ export function findCsvTable(csv: string, mapped: readonly string[] = []): CsvTa
     let start = 0;
     Papa.parse<string[]>(head, {
       delimiter,
+      newline: csvNewline(head),
       preview: HEADING_LINES,
       step: ({ data, meta }) => {
         lines.push({ cells: data.map((cell) => cell.trim()), start });
@@ -257,8 +259,16 @@ const hasMoved = (heading: string, value: string) =>
     ? !["true", "yes", "y", "1", "pending"].includes(value.trim().toLowerCase())
     : !notMoved.has(value.trim().toLowerCase());
 
+/**
+ * How many headings are guessed from. The most any program here writes is
+ * dozens, each guess is made against every one of them, and a file of nothing
+ * but commas had everybody else waiting while it was.
+ */
+const GUESSED_HEADINGS = 1000;
+
 /** A mapping guessed from the headings, then held to what the columns contain. */
-export function suggestCsvLayout(headers: readonly string[], rows: readonly CsvRow[]) {
+export function suggestCsvLayout(every: readonly string[], rows: readonly CsvRow[]) {
+  const headers = every.slice(0, GUESSED_HEADINGS);
   const program = csvProgramOf(headers);
   const mapping: Partial<CsvMapping> = { ...suggestCsvMapping(headers), ...program?.mapping };
   const spare = (headings: readonly string[]) =>

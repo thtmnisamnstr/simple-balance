@@ -1978,7 +1978,3 @@ export const billingWebhookEvents = pgTable(
   // deliveries a day accumulates a few megabytes a year. If that ever stops
   // being true, the sweep and the index arrive together.
 );
-
-export type BillingCustomerRow = typeof billingCustomers.$inferSelect;
-export type BillingSubscriptionRow = typeof billingSubscriptions.$inferSelect;
-export type BillingOverrideRow = typeof billingOverrides.$inferSelect;

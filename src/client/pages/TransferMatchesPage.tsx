@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftRight, CheckCheck, ChevronRight } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   TRANSFER_MATCH_DAYS,
   type TransferHalf,
@@ -88,6 +88,9 @@ export default function TransferMatchesPage() {
   const [widened, setWidened] = useState<string | null>(null);
   const wider = widened === id;
   const keys = useRef(new Map<string, string>());
+  /** What was last done, and the row it is said beside. */
+  const [said, setSaid] = useState<{ at: string; text: string } | null>(null);
+  const others = useRef<HTMLDivElement>(null);
 
   const matches = useQuery({
     queryKey: ["staged", id, "transfer-matches", wider],
@@ -99,6 +102,11 @@ export default function TransferMatchesPage() {
       ),
     enabled: Boolean(id),
   });
+  // The button that asked for more goes when they arrive, and focus with it.
+  const widerRead = wider && !matches.isPending;
+  useEffect(() => {
+    if (widerRead) others.current?.focus();
+  }, [widerRead]);
 
   const settled = () =>
     // Everything but this row's own answer, which would read as a missing row.
@@ -126,8 +134,10 @@ export default function TransferMatchesPage() {
         json({ ...request, idempotencyKey: retainedIdempotencyKey(keys.current, request) }),
       );
     },
+    onMutate: () => setSaid(null),
     onSuccess: (_joined, { half, match }) => {
-      queue.settle(half.id, [half.id, match.id]);
+      const at = queue.settle(half.id, [half.id, match.id]) ?? half.id;
+      setSaid({ at, text: `${half.payee} and ${match.payee} are one transfer now.` });
       return settled();
     },
     onError: () => queryClient.invalidateQueries({ queryKey: ["staged"] }),
@@ -138,10 +148,13 @@ export default function TransferMatchesPage() {
         "/api/v1/transfer-joins:decline",
         json({ stagedId: half.id, other: { kind: match.kind, id: match.id } }),
       ),
-    onSuccess: (_result, { half }) => {
+    onMutate: () => setSaid(null),
+    onSuccess: (_result, { half, match }) => {
       // The last thing it could have been, so the row needs nothing more here.
       // Not so of the record beside it, which may still go with something else.
-      if (matches.data?.matches.length === 1) queue.settle(half.id, [half.id]);
+      const last = matches.data?.matches.length === 1;
+      const at = (last ? queue.settle(half.id, [half.id]) : null) ?? half.id;
+      setSaid({ at, text: `${half.payee} and ${match.payee} are kept separate.` });
       return queryClient.invalidateQueries({ queryKey: ["staged"] });
     },
   });
@@ -184,7 +197,8 @@ export default function TransferMatchesPage() {
       <>
         {header}
         <Alert kind="success" takeFocus>
-          Done. Nothing else in the queue looks like half of a transfer.
+          {said?.at === id ? said.text : "Done."} Nothing else in the queue looks like half of a
+          transfer.
         </Alert>
         {caughtUp}
       </>
@@ -223,6 +237,12 @@ export default function TransferMatchesPage() {
   return (
     <>
       {header}
+      {/* The card that held the button is gone, or the row it was on is. */}
+      {said?.at === id ? (
+        <Alert kind="success" takeFocus>
+          {said.text}
+        </Alert>
+      ) : null}
       {failure ? <Alert takeFocus>{failure.message}</Alert> : null}
       {error ? <Alert>{error.message}</Alert> : null}
       {matches.error ? null : matches.isPending ? (
@@ -238,7 +258,13 @@ export default function TransferMatchesPage() {
               books yet.
             </Note>
           </HalfCard>
-          <div className="transfer-matches">
+          <div
+            className="transfer-matches"
+            ref={others}
+            role="group"
+            aria-label="Possible other halves"
+            tabIndex={-1}
+          >
             {matches.data!.matches.map((match) => (
               <HalfCard
                 key={match.id}
@@ -280,11 +306,11 @@ export default function TransferMatchesPage() {
             {matches.data!.matches.length === 0 ? (
               <EmptyState
                 icon={ArrowLeftRight}
-                title="No other half here"
+                title="No other half to offer"
                 body={
                   wider
                     ? `Nothing on another account went the other way within ${TRANSFER_MATCH_DAYS} days.`
-                    : `Nothing on another account moved the same amount the other way within ${TRANSFER_MATCH_DAYS} days. Its statement may not be here yet.`
+                    : `Nothing you have not turned down moved the same amount the other way on another account within ${TRANSFER_MATCH_DAYS} days. Its statement may not be here yet.`
                 }
                 action={
                   widen ??

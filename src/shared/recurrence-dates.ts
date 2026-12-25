@@ -371,7 +371,7 @@ export function scheduleCursor(row: { proposesFrom: string; lastOccurrenceDate: 
  * Looked for from the end, because what is being asked is where a schedule has
  * got to, and one started years ago has thousands of occurrences behind it.
  */
-export function latestOccurrence(
+function latestOccurrence(
   rule: RecurrenceRule,
   after: string,
   through: string,
@@ -384,6 +384,30 @@ export function latestOccurrence(
   }
   return null;
 }
+
+/** The furthest a weekend policy sends ahead of the day it is for: the Friday before a Sunday. */
+const SENT_AHEAD_DAYS = 2;
+
+/**
+ * The most recent reminder that is due and has not been sent, which is the whole
+ * backlog in one message.
+ *
+ * Shared because the form names the dates a reminder will go out on. Looked for
+ * by the day each is for and not by the day it goes, one for Sunday that had
+ * gone out on Friday was missing from the sweep and still in the preview.
+ */
+export const latestOwed = (
+  rule: RecurrenceRule,
+  sent: string | null,
+  today: string,
+  isDue: (sendDate: string) => boolean,
+) =>
+  latestOccurrence(
+    rule,
+    sent ?? addDays(rule.anchorDate, -1),
+    addDays(today, SENT_AHEAD_DAYS),
+    ({ postedDate }) => postedDate !== null && isDue(postedDate),
+  );
 
 /** The first occurrence strictly after `after`. A schedule has no end, so never null. */
 export function nextOccurrenceAfter(rule: RecurrenceRule, after: string): Occurrence {

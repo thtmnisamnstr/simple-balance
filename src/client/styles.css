@@ -3426,6 +3426,12 @@ input[type="radio"] {
   height: 31px;
 }
 
+/* An agent's note may be one long link, which held the page wider than a phone. */
+.record-name > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .record-name strong,
 .record-name small {
   display: block;
@@ -5081,7 +5087,7 @@ polyline.chart-line {
   gap: 24px;
 }
 
-.transfer-matches > .button {
+.transfer-matches > .button-with-reason > .button {
   justify-self: start;
 }
 

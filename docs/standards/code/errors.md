@@ -12,7 +12,7 @@ The wire format — RFC 9457, status codes, the envelope — is
 HTTP status, optional details, and an optional second message for an agent
 (see 2.2 and 2.4). Both transports render it: HTTP into a problem document, MCP
 into a tool error — and the MCP one puts `agentMessage` where the message would
-go wherever a throw site set one (`src/server/mcp.ts:367`), so the fifth field
+go wherever a throw site set one (`src/server/mcp.ts:368`), so the fifth field
 is wire-visible rather than a note to ourselves.
 
 The distinction is the question **is there something the caller could do
@@ -27,10 +27,10 @@ canonicalizer for payload shapes that cannot occur
 (`src/server/services/helpers.ts:244`, `:260` and `:266`); two for a reference
 count that came back non-numeric after being cast to one in SQL
 (`src/server/services/payees.ts:60` and
-`src/server/services/categories.ts:696`); three for an `insert().returning()`
+`src/server/services/categories.ts:716`); three for an `insert().returning()`
 that came back empty, which either throws or returns the row
 (`src/server/services/budgets.ts:592`, `:952` and
-`src/server/services/category-groups.ts:138`); and four in billing, each
+`src/server/services/category-groups.ts:124`); and four in billing, each
 doubting something established moments earlier — the route's own registration,
 the actor's user row, a customer row whose insert had just lost a conflict, and
 a subscription Stripe cannot return without a price
@@ -38,12 +38,12 @@ a subscription Stripe cannot return without a price
 Balance file brought two more. The exporter checks its own output against its
 own reader, and the add and the move read this ledger's records through that
 reader too, so a failure there is the exporter disagreeing with itself
-(`src/server/services/ledger-file.ts:323` and `:1637`); and an argument only a
+(`src/server/services/ledger-file.ts:323` and `:1631`); and an argument only a
 move passes — an archive instant, a deferred close — is refused when it arrives
-somewhere it cannot mean anything (`src/server/services/accounts.ts:1084`,
-`:1091` and `:1094`, `src/server/services/transactions.ts:2871`), as is a move's
+somewhere it cannot mean anything (`src/server/services/accounts.ts:1095`,
+`:1102` and `:1105`, `src/server/services/transactions.ts:2915`), as is a move's
 plan that left a transaction unresolved after the planner said it had resolved
-every one (`src/server/services/ledger-file.ts:2574`). Those are arguments,
+every one (`src/server/services/ledger-file.ts:2568`). Those are arguments,
 never fields, so no request can supply one. The last is a write larger than one
 batch handed a transaction to join, which would hold every row in it until the
 caller finished (`src/server/services/batches.ts:157`); the one caller that
@@ -78,8 +78,8 @@ use the constructor that names the situation.
 | `validationError` | 422 | The request is well-formed and asks for something impossible. |
 
 **The transport is the named exception, and it is two lines.**
-It constructs `AppError` directly at `src/server/api.ts:2110` and
-`src/server/api.ts:2124`, and both carry a code no service raises at all:
+It constructs `AppError` directly at `src/server/api.ts:2113` and
+`src/server/api.ts:2127`, and both carry a code no service raises at all:
 `FORBIDDEN` and `REAUTHENTICATION_REQUIRED` belong to the two operations that are
 reachable from a session and never from a token, which is exactly the pair
 `AGENTS.md` names as the boundary between the surfaces.
@@ -99,10 +99,10 @@ So the rule is scoped rather than absolute: a service uses the constructors, and
 the transport may name a status the service half has no word for. It was four
 lines rather than two, and shrinking it is what the other two paragraphs of this
 section used to be about. The already-configured-password site was byte-for-byte
-what `conflict()` produces and now calls it (`src/server/api.ts:2115`). The malformed-body guard
+what `conflict()` produces and now calls it (`src/server/api.ts:2118`). The malformed-body guard
 was a `VALIDATION_ERROR` **400** where the constructor is 422 by definition,
 which is why it could not use one — it is now a `TransportError`
-(`src/server/api.ts:1978`, the class at `src/server/services/errors.ts:13-23`),
+(`src/server/api.ts:1982`, the class at `src/server/services/errors.ts:13-23`),
 a separate enumeration for the refusals that are about the request rather than
 about the ledger, so `VALIDATION_ERROR` means one status again and the code an
 MCP tool can raise stays the service half alone.
@@ -132,7 +132,7 @@ falls out naturally: the row simply is not in the result.
 
 **One 403 says "not yours", and it is not about a record.** An MCP consent
 started in one account and answered in another is refused with
-`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1122-1129`).
+`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1126-1133`).
 The consent code is a single-use secret the authorization link carries, not an
 id anybody can enumerate, so the bit the 403 confirms is one the person holding
 the link already has. And the sentence is the move that works — sign in as the
@@ -232,7 +232,7 @@ details and tells an agent which call reads real ones.
 
 The two callers show the rule running in both directions, which is what makes it
 a rule rather than a workaround for billing. The account allowance
-(`src/server/services/accounts.ts:731`) tells a browser to archive or delete
+(`src/server/services/accounts.ts:742`) tells a browser to archive or delete
 an account or upgrade under Settings, and tells an agent the two of those it
 can do — by `archive_account` and `delete_account`, with the person's say-so —
 and nothing about a bigger plan: billing is session-only by `AGENTS.md`, so an
@@ -243,15 +243,15 @@ the plan in force. The limit and what frees a place are what it relays; `whoami`
 carries the plan and its ceiling for an agent asked why. It
 used to leave out the archive and the delete, so an agent reported that only
 paying would do when a free way existed. The active-account chooser
-(`src/server/services/accounts.ts:975`) goes the other way. This is a call an
+(`src/server/services/accounts.ts:986`) goes the other way. This is a call an
 agent *can* make, so its sentence names the call, says what a valid one looks
 like, and — where nothing is frozen — says that no list at all is valid, so the
 agent stops trying different ones instead of guessing.
 
 Seventeen throw sites carry one today and the shape recurs: the archive restore meets
 the same ceiling from the other side
-(`src/server/services/accounts.ts:1290`), the frozen-account refusal is the same
-argument under a 422 (`src/server/services/accounts.ts:869`), and the two in
+(`src/server/services/accounts.ts:1301`), the frozen-account refusal is the same
+argument under a 422 (`src/server/services/accounts.ts:880`), and the two in
 `closeBillingForDeletion` (`src/server/services/billing.ts:2021` and `:2028`)
 give a person the move each cause leaves them — whoever runs the server, where
 the keys cannot vouch for Stripe's answer, and a retry in a few minutes, where
@@ -265,22 +265,22 @@ more, and moving one brought two more again, `movedEntryRefusal` and
 `rowsLeftOut` in `src/server/services/batches.ts`: a bulk write that left out
 rows somebody changed while it ran, where the page reads its list again by
 itself and an agent is told which call does. A file bringing more accounts in use
-than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2193`)
+than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2187`)
 offers the browser choosing which arrive archived, or upgrading, and tells an
 agent the numbers and the field that takes the choice, and nothing about a
 bigger plan — the allowance's argument again. And the conflicts a part
-meets when the ledger moved after it was read (`:2233`, for an add and a
+meets when the ledger moved after it was read (`:2227`, for an add and a
 move alike), or when another import staged or wrote the same rows first
-(`:2163` and `:2465`), are the case running the other way round from billing:
+(`:2157` and `:2459`), are the case running the other way round from billing:
 the person's way back is a button, so their sentence names it in its own
 words, **Check file again**, and an agent has no button, so its sentence
 names `preview_ledger_file`. Both had told everyone to preview the file again,
 which was neither: no button says it, and no tool is called it. A move's own
 refusals hand an agent its own sentence through `planRefusal`'s `forAgent`
-(`moveRefusal`, `:2421`) for the four causes the page answers with something
+(`moveRefusal`, `:2415`) for the four causes the page answers with something
 an agent has not got — add the file instead, discard the rows waiting in
 Staged that did not come from a file, commit or discard the file's own waiting
-rows, upgrade — and a balance that would not come out (`:2803`) tells
+rows, upgrade — and a balance that would not come out (`:2797`) tells
 a person the causes they can act on from the page — a file for the days before
 this one to move first, an account here to rename, or adding the file instead —
 and never blames an earlier part, because the page sends them in order; an
@@ -429,7 +429,7 @@ are disabled on their own account, so the tab offers the grant's sentence only
 where `planChangeTakesEffect` says the press would have spent money, which is
 the same line the route draws with `sellsSomething`.
 `frozenAccountRefusal` (`src/shared/domain.ts:4493`) is thrown by
-`assertAccountsWritable` (`src/server/services/accounts.ts:864`) and is the
+`assertAccountsWritable` (`src/server/services/accounts.ts:875`) and is the
 reason an account card's **Edit**, **Archive** and **Delete** now carry, and a
 transaction row's **Edit**, **Delete** and **Restore** with them.
 

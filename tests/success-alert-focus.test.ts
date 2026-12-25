@@ -273,9 +273,9 @@ describe("every notice a press leaves", () => {
         ),
       );
       const onMutate = part("onMutate").split(/\n    on(?:Error|Settled|Success):/)[0]!;
-      const helper = /^onMutate:\s*(\w+),/.exec(onMutate)?.[1];
+      const helper = /^onMutate:\s*(?:\(\)(?:: void)? => )?(\w+)[,(]/.exec(onMutate)?.[1];
       const helperBody = helper
-        ? (new RegExp(`const ${helper} = [^;]*;`).exec(file.code)?.[0] ?? "")
+        ? (new RegExp(`\n  const ${helper} = [\\s\\S]*?;\n(?=  };|\n)`).exec(file.code)?.[0] ?? "")
         : "";
       const mutationFn = part("mutationFn").slice(0, 300);
       for (const setter of setters) {

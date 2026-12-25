@@ -106,7 +106,7 @@ import {
   type LedgerFileMoveResult,
   type WrittenReference,
 } from "../../shared/ledger-file-move.js";
-import { normalizeHumanName } from "../../shared/names.js";
+import { listed, normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import { addDays, startOfDayIn, todayIn } from "../../shared/recurrence-dates.js";
 import { APP_VERSION } from "../../shared/version.js";
@@ -625,12 +625,6 @@ function capWayOut(kinds: ReadonlySet<LedgerFileKind>): string {
   return kinds.has("staged")
     ? "Commit or discard some of the staged rows, then export again."
     : "Budget amounts have no date to narrow them by, so this export cannot carry this many.";
-}
-
-/** "a", "a and b", "a, b and c": the house's list, with no serial comma. */
-function listed(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
 /**

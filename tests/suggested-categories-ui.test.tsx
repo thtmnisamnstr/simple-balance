@@ -273,6 +273,38 @@ describe("a suggested category in the queue", () => {
     expect(commits(sent)[0]!.body).toMatchObject({ expectedVersions: { [shop.id]: 2 } });
   });
 
+  it("commits one row after another without waiting for the first to be checked", async () => {
+    const sent = await openQueue([shop, bakery]);
+    press("Commit Corner shop");
+    press("Commit Bakery");
+    // One question at a time, and neither row is dropped for the other's.
+    for (const payee of ["Corner shop", "Bakery"]) {
+      await waitFor(async () =>
+        expect(await question()).toHaveAccessibleDescription(
+          `${payee} has no category. It was filed under Groceries the last 3 times.`,
+        ),
+      );
+      fireEvent.click(within(await question()).getByRole("button", { name: "Use it and commit" }));
+    }
+    await waitFor(() => expect(commits(sent)).toHaveLength(2));
+    expect(commits(sent).map(({ body }) => body.suggestedCategories)).toEqual([
+      { [shop.id]: groceries.id },
+      { [bakery.id]: groceries.id },
+    ]);
+  });
+
+  it("reads the categories again, since the one it was filed under may be new", async () => {
+    await openQueue([shop, unknown]);
+    const read = () =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/v1/categories"))
+        .length;
+    for (const button of [/^Use Groceries for Corner shop/, "Commit Somebody new"]) {
+      const before = read();
+      press(button);
+      await waitFor(() => expect(read()).toBeGreaterThan(before));
+    }
+  });
+
   it("asks about a single row by name, after whether it is a repeat", async () => {
     const repeat = row(5, "Corner shop", groceries, { likelyDuplicateOfId: shop.id });
     const sent = await openQueue([repeat]);
@@ -304,6 +336,39 @@ describe("a suggested category in the queue", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Commit anyway" }));
     fireEvent.click(within(await question()).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(commit).toHaveFocus());
+  });
+
+  it("stops holding a ticked row back once it is no longer like another", async () => {
+    const repeat = row(5, "Corner shop", groceries, { likelyDuplicateOfId: shop.id });
+    const rows = [repeat];
+    const sent = await openQueue(rows);
+    tick("Corner shop");
+    expect(screen.getByRole("button", { name: "Commit selected" })).toBeDisabled();
+    // Fixed, and so out of the list, as it is where only duplicates are shown.
+    press(/^Use Groceries for Corner shop/);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    rows.length = 0;
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Commit selected" })).toBeEnabled(),
+    );
+  });
+
+  it("says one thing at a time, and never an old refusal beside a new success", async () => {
+    await openQueue([unknown, row(6, "Bus")]);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    let refuse = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      refuse && String(init?.body).includes('"dryRun":false')
+        ? Response.json({ error: { code: "CONFLICT", message: "Not this one." } }, { status: 409 })
+        : answered(input, init),
+    );
+    tick("Somebody new");
+    press("Commit selected");
+    await screen.findByText(/Not this one\./);
+    refuse = false;
+    press("Commit Bus");
+    await screen.findByText("Bus committed.");
+    expect(screen.queryByText(/Not this one\./)).toBeNull();
   });
 
   it("commits a ticked row as it was just changed here", async () => {

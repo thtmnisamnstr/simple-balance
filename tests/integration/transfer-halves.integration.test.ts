@@ -10,7 +10,11 @@ import {
   listStages,
   getStagedDuplicateReview,
 } from "../../src/server/services/staging.js";
-import { createTransaction, updateTransaction } from "../../src/server/services/transactions.js";
+import {
+  bulkEditTransactions,
+  createTransaction,
+  updateTransaction,
+} from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
 const integration = describe.skipIf(!process.env.TEST_DATABASE_URL);
@@ -160,6 +164,31 @@ integration("a statement's line and the transfer it was made into", () => {
         expectedVersion: elsewhere.version,
       }),
     ).rejects.toThrow(/appears to be a duplicate/);
+    // And the same of many at once, which was asked of every row it named.
+    const editAll = (rows: { id: string; version: number }[], patch: Record<string, unknown>) =>
+      bulkEditTransactions(actor, {
+        selection: {
+          mode: "ids",
+          items: rows.map(({ id, version }) => ({ id, expectedVersion: version })),
+        },
+        patch,
+        idempotencyKey: key(),
+      });
+    const [whole, half] = both.map(({ id }) => ({ id, version: 2 })) as [
+      { id: string; version: number },
+      { id: string; version: number },
+    ];
+    await expect(editAll([half], { notes: "Early" })).resolves.toMatchObject({ updatedCount: 1 });
+    half.version += 1;
+    await expect(editAll([whole, half], { notes: "Earlier" })).resolves.toMatchObject({
+      updatedCount: 2,
+    });
+    const now = [whole, half].map(({ id, version }) => ({ id, version: version + 1 }));
+    for (const rows of [[elsewhere], [elsewhere, ...now], [...now, elsewhere]]) {
+      await expect(editAll(rows, { date: "2026-03-05" })).rejects.toMatchObject({
+        code: "DUPLICATE",
+      });
+    }
   });
 
   it("is refused the other way round, a transfer over the line it was made from", async () => {

@@ -21,7 +21,7 @@ import { normalizeHumanName } from "../src/shared/names.js";
 const SPELLED_IN = [
   "src/server/db/schema.ts",
   "src/server/db/schema.ts",
-  "src/server/services/payees.ts",
+  "src/server/services/payee-sql.ts",
 ];
 
 const server = path.join(import.meta.dirname, "..", "src/server");

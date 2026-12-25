@@ -13,7 +13,7 @@ import {
   validDay,
 } from "../shared/csv-cells.js";
 import { MAX_TRANSACTION_LEGS } from "../shared/domain.js";
-import { cleanHumanName, normalizeHumanName } from "../shared/names.js";
+import { cleanHumanName, cutText, normalizeHumanName } from "../shared/names.js";
 import type { StatementFormat, StatementRow } from "../shared/statement-file.js";
 import {
   noReference,
@@ -27,10 +27,12 @@ import {
  * and which of them are the two halves of one transfer.
  */
 
-export type StatementProblem = { field: string; message: string };
+type StatementProblem = { field: string; message: string };
 export type InterpretedRow = {
   row: StatementRow;
   problems: StatementProblem[];
+  /** The day as the file has it, for while it can still be read two ways. */
+  written?: string;
   /** The line each account has of a transfer the file has twice. */
   halves?: [InterpretedRow, InterpretedRow];
 };
@@ -41,6 +43,8 @@ export type InterpretedStatement = {
   rows: InterpretedRow[];
   /** What each account held before its first line, by normalized name. */
   openings: Map<string, { date: string | null; amount: string }>;
+  /** What an OFX says each account is beside its number, by normalized name. */
+  kinds: Map<string, string>;
   dateFormats: CsvDateFormat[];
   decimalSeparators: CsvDecimalSeparator[];
   dateExample: string | null;
@@ -91,7 +95,7 @@ export function qifDate(raw: string, format: CsvDateFormat): string | null {
  * time. A single comma with three digits after it is read by the specification
  * as a decimal and by the banks that ignore it as thousands, so neither.
  */
-export function ofxAmount(raw: string): string | null {
+function ofxAmount(raw: string): string | null {
   const comma = raw.lastIndexOf(",");
   if (comma < 0) return statementAmount(raw, ".");
   if (raw.includes(".")) return statementAmount(raw, comma > raw.lastIndexOf(".") ? "," : ".");
@@ -117,7 +121,7 @@ function wordsOf(line: ReadLine, transfer: boolean) {
   const memo = line.memo?.trim();
   const check = /^0*[1-9]\d*$/.test(line.number ?? "") ? `Check ${line.number}` : undefined;
   const said = line.payee?.trim() || memo || (transfer ? "Transfer" : (check ?? ""));
-  const payee = said.slice(0, PAYEE_LIMIT).trim();
+  const payee = cutText(said, PAYEE_LIMIT).trim();
   const rest = memo && memo !== said ? memo : undefined;
   const notes = [
     line.through ? `Through ${line.through}` : undefined,
@@ -207,7 +211,7 @@ export function interpretStatement(
   chosen: { dateFormat?: CsvDateFormat; decimalSeparator?: CsvDecimalSeparator } = {},
 ): InterpretedStatement {
   const { lines, own } = read;
-  const { accounts, shared } = namedApart(read.accounts);
+  const { accounts, shared, kinds } = namedApart(read.accounts);
   const present = (values: (string | undefined)[]) =>
     values.filter((value): value is string => Boolean(value));
   const qif = format === "qif";
@@ -288,7 +292,7 @@ export function interpretStatement(
       bank_reference: noReference.test(line.reference ?? "") ? undefined : line.reference,
     };
     const add = ({ row, problems }: InterpretedRow, to: string | null) => {
-      const added = { row: kept(row), problems };
+      const added = { row: kept(row), problems, written: line.date };
       rows.push(added);
       if (to && place) halves.push({ added, from: place.name, to });
     };
@@ -317,6 +321,7 @@ export function interpretStatement(
   return {
     rows: rows.flatMap((row) => (dropped.has(row) ? [] : [sourceFirst(row, own)])),
     openings,
+    kinds,
     dateFormats: dates?.ways ?? [],
     decimalSeparators: amounts?.ways ?? [],
     dateExample: dates?.example ?? null,
@@ -325,24 +330,37 @@ export function interpretStatement(
 }
 
 /**
- * The accounts under names that tell them apart. A bank may keep several
- * currencies under one number, and a name here lands in one account.
+ * The accounts under names that tell them apart, and what each says it is.
+ *
+ * A name here lands in one account. A bank may keep several currencies under
+ * one number, and a credit union numbers a member rather than an account, so
+ * that somebody's checking and savings differ by their type alone.
  */
 function namedApart(accounts: ReadStatement["accounts"]) {
-  const currencies = new Map<string, Set<string>>();
-  for (const { name, currency } of accounts) {
-    if (!name || !currency) continue;
-    const known = currencies.get(name) ?? new Set();
-    currencies.set(name, known.add(currency));
+  const parts = ["currency", "type", "bank"] as const;
+  /** Every answer the accounts of one name give to each of those. */
+  const told = new Map<string, Set<string>>();
+  const answers = (name: string, part: string) => JSON.stringify([name, part]);
+  for (const account of accounts) {
+    for (const part of parts.filter((each) => account[each])) {
+      const key = answers(account.name, part);
+      told.set(key, (told.get(key) ?? new Set()).add(account[part]));
+    }
   }
   const shared = new Set<string>();
+  const kinds: InterpretedStatement["kinds"] = new Map();
   const named = accounts.map((account) => {
-    if ((currencies.get(account.name)?.size ?? 0) < 2 || !account.currency) return account;
-    const name = `${account.name} ${account.currency}`;
-    shared.add(name);
+    const apart = parts
+      .filter((part) => account.name && (told.get(answers(account.name, part))?.size ?? 0) > 1)
+      .map((part) => account[part])
+      .filter(Boolean);
+    const name = [account.name, ...apart].join(" ");
+    if (apart.length) shared.add(name);
+    const kind = [account.type, account.bank].filter(Boolean).join(" ");
+    if (kind) kinds.set(normalizeHumanName(name), kind);
     return { ...account, name };
   });
-  return { accounts: named, shared };
+  return { accounts: named, shared, kinds };
 }
 
 /**
@@ -409,7 +427,7 @@ function splitRows(
     const row = { ...common, amount: sumOf(group).toFixed() };
     if (group.length === 1) {
       row.category = first.category;
-      row.description = first.note.slice(0, DESCRIPTION_LIMIT) || common.description;
+      row.description = cutText(first.note, DESCRIPTION_LIMIT) || common.description;
     } else {
       row.split = JSON.stringify(
         group.map(({ category, amount, note }) => ({ category, amount, note })),
@@ -427,7 +445,7 @@ function splitRows(
     const row = {
       ...common,
       amount: part.amount,
-      description: part.note.slice(0, DESCRIPTION_LIMIT) || common.description,
+      description: cutText(part.note, DESCRIPTION_LIMIT) || common.description,
       other_account: part.other,
     };
     entries.push({ row, problems });

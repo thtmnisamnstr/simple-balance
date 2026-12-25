@@ -77,6 +77,12 @@ function server({
               { status: refusal.status },
             );
           }
+          if (state.categories.includes(body.name)) {
+            return Response.json(
+              { error: { code: "DUPLICATE", message: `${body.name} is here.` } },
+              { status: 409 },
+            );
+          }
           state.categories.push(body.name);
         }
         return Response.json(
@@ -280,7 +286,7 @@ describe("the starter categories", () => {
     expect(app.state.answered).toBe(true);
   });
 
-  it("counts one that is already here as made", async () => {
+  it("takes one that is already here for what was asked", async () => {
     const app = server({
       accounts: open,
       refuse: { Travel: { status: 409, code: "DUPLICATE" } },
@@ -288,7 +294,10 @@ describe("the starter categories", () => {
     show("/", app);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Travel" }));
     fireEvent.click(screen.getByRole("button", { name: /Add chosen categories/ }));
-    expect(await screen.findByText("1 category added.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("You already have the categories you chose, so nothing was added."),
+    ).toBeInTheDocument();
+    expect(app.state.answered).toBe(true);
   });
 
   it("is not offered to somebody who has a category, or who has answered", async () => {

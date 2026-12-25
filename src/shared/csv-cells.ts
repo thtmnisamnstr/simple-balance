@@ -303,5 +303,12 @@ export function dateReadings(
   if (first !== "YMD" || !others.length) return all;
   const span = (format: CsvDateFormat) => spanOf(values, (value) => read(value, format));
   const yearFirst = span("YMD");
-  return others.some((format) => span(format) <= yearFirst) ? readings(values, others, read) : all;
+  if (!others.some((format) => span(format) <= yearFirst)) return all;
+  // A file of one day is as short whichever way it is read. Statements are of
+  // late, so year first is still a question where it is the later of the two
+  // days and has come: `26/03/04` was taken for 2004 without a word.
+  const [day, other] = [first, others[0]!].map((way) => Date.parse(read(values[0]!, way) ?? ""));
+  return !yearFirst && others.length === 1 && day! > other! && day! <= Date.now()
+    ? all
+    : readings(values, others, read);
 }

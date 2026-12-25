@@ -89,8 +89,13 @@ export function authorizeRequest(request: Request, parameters: URLSearchParams) 
   return new Request(url, { method: "GET", headers });
 }
 
-/** A field from a form or a JSON body, where it was sent once and as text. */
-const textField = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+/**
+ * A field from a form or a JSON body, where it was sent once and as text. One
+ * holding a NUL is no field: PostgreSQL has no such character, so looking the
+ * client or the code up by it would be a failure rather than a refusal.
+ */
+const textField = (value: unknown) =>
+  typeof value === "string" && value && !value.includes("\0") ? value : undefined;
 
 function basicCredentials(authorization: string | null) {
   const encoded = /^basic +(\S+)$/i.exec(authorization ?? "")?.[1];

@@ -1,3 +1,4 @@
+import { getIP } from "better-auth/api";
 import type { Context, MiddlewareHandler } from "hono";
 import type { TransportErrorCode } from "../shared/domain.js";
 import { secureHeaders } from "hono/secure-headers";
@@ -681,14 +682,18 @@ export function withCountableClientAddress(
  * The same rule, so a limiter built on it cannot be talked out of counting by
  * a header the caller wrote. An address that cannot be established at all
  * shares one bucket, which is the strict reading rather than a free pass.
+ *
+ * Better Auth's own reading of an address, so its limiter and ours count alike.
+ * An IPv6 one is counted by its network: one household holds more of those than
+ * there are attempts to count.
  */
 export function countableClientAddress(request: Request, context: Context, trustProxy: boolean) {
-  if (trustProxy) {
-    const forwarded = request.headers.get("x-forwarded-for");
-    return forwarded?.split(",", 1)[0]?.trim() || "unknown";
-  }
   const bindings = context.env as NodeTransportBindings | undefined;
-  return bindings?.incoming?.socket?.remoteAddress ?? "unknown";
+  const address = trustProxy
+    ? request.headers.get("x-forwarded-for")?.split(",", 1)[0]?.trim()
+    : bindings?.incoming?.socket?.remoteAddress;
+  if (!address) return "unknown";
+  return getIP(new Headers({ "x-forwarded-for": address }), {}) ?? address;
 }
 
 /**

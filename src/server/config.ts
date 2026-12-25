@@ -701,7 +701,7 @@ const stripeInputs = [
 ] as const;
 
 /** Which Stripe environment a key belongs to, read from its prefix. */
-export const stripeKeyModes = ["live", "test"] as const;
+const stripeKeyModes = ["live", "test"] as const;
 
 /**
  * Which half of Stripe a key belongs to, when the key says so.

@@ -7,7 +7,7 @@ import {
   type CsvSampleRow,
 } from "../../shared/csv.js";
 import type { Actor } from "../../shared/domain.js";
-import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
+import { cleanHumanName, cutText, normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import {
   detectStatementFormat,
@@ -113,7 +113,12 @@ function assertAccountCount(plan: CsvAccountPlan) {
 /** How many statement imports back an account's own answer is looked for. */
 const REMEMBERED_IMPORTS = 50;
 
-type StatementMapping = { format: StatementFormat; accounts: { name: string; id: string }[] };
+type StatementMapping = {
+  format: StatementFormat;
+  accounts: { name: string; id: string; kind?: string }[];
+  /** Where the rows that named no account were put. */
+  unnamed?: string | null;
+};
 
 /**
  * Where each account a file names had its rows put last time.
@@ -121,7 +126,11 @@ type StatementMapping = { format: StatementFormat; accounts: { name: string; id:
  * A bank's file calls an account by its number, which nobody names one here, so
  * without this the same question would be asked every month.
  */
-async function rememberedAccounts(tx: DbTransaction, actor: Actor) {
+async function rememberedAccounts(
+  tx: DbTransaction,
+  actor: Actor,
+  kinds: ReadonlyMap<string, string>,
+) {
   const batches = await tx
     .select({ mapping: importBatches.mapping })
     .from(importBatches)
@@ -130,7 +139,11 @@ async function rememberedAccounts(tx: DbTransaction, actor: Actor) {
     .limit(REMEMBERED_IMPORTS);
   const known = new Map<string, string>();
   for (const { mapping } of batches.reverse()) {
-    for (const { name, id } of (mapping as StatementMapping).accounts) known.set(name, id);
+    for (const { name, id, kind } of (mapping as StatementMapping).accounts) {
+      // One number may be a member's, and last time's their other account.
+      const here = kinds.get(name);
+      if (!kind || !here || kind === here) known.set(name, id);
+    }
   }
   return known;
 }
@@ -142,21 +155,27 @@ export async function previewStatementFile(
 ): Promise<StatementPreview> {
   const { file } = statementPreviewInputSchema.parse(input);
   const { format, read } = await readFile(file);
-  const { rows, openings, ...questions } = interpretStatement(read, format);
+  const { rows, openings, kinds, ...questions } = interpretStatement(read, format);
   const named = rows.map(({ row }) => accountsNamed(row));
   const plan = await withTransaction(undefined, async (tx) =>
     planCsvAccounts(
       named,
       await accountsForCsv(tx, actor),
       [],
-      await rememberedAccounts(tx, actor),
+      await rememberedAccounts(tx, actor, kinds),
     ),
   );
   assertAccountCount(plan);
   return {
     format,
     rowCount: rows.length,
-    rows: rows.slice(0, 25).map(({ row }) => row),
+    // A day that reads two ways is shown as the file has it until somebody has
+    // said which, or the preview answers the question it is asking.
+    rows: rows
+      .slice(0, 25)
+      .map(({ row, written }) =>
+        written && questions.dateFormats.length > 1 ? { ...row, date: written } : row,
+      ),
     accounts: plan.accounts.map((account) => ({
       ...account,
       openingBalance: openings.get(normalizeHumanName(account.inputName)) ?? null,
@@ -166,6 +185,21 @@ export async function previewStatementFile(
     ...questions,
   };
 }
+
+/** Neither of them a name an account can have. */
+const [CHOSEN, ELSEWHERE] = ["\u0001chosen", "\u0001elsewhere"];
+
+/**
+ * A row with the account chosen for it where the file names none.
+ *
+ * Most QIF files say nothing of whose they are, and two accounts are charged the
+ * same fee on the same day. Compared as the files have them, the second one's
+ * was the first one's line again and was left out.
+ */
+const placed = (row: StatementRow, place = CHOSEN): StatementRow =>
+  isTransferRow(row) && row.account
+    ? { ...row, other_account: row.other_account || place }
+    : { ...row, account: row.account || place };
 
 /**
  * The lines an earlier import already brought, what is left of each, and the
@@ -181,6 +215,7 @@ async function linesHere(
   actor: Actor,
   rows: readonly InterpretedRow[],
   source: RowSource,
+  { chosen, fileHash }: { chosen: string | null; fileHash: string },
 ) {
   const left = new Map<number, StatementRow | null>();
   const present = (values: (string | undefined)[]) => [
@@ -190,7 +225,14 @@ async function linesHere(
   const dates = present(rows.map(({ row }) => row.date));
   const raw = stagedTransactions.rawData;
   const stored = await tx
-    .select({ raw, mapping: importBatches.mapping })
+    .select({
+      raw,
+      mapping: importBatches.mapping,
+      fileHash: importBatches.fileHash,
+      draft: stagedTransactions.draft,
+      source: transactions.sourceAccountId,
+      destination: transactions.destinationAccountId,
+    })
     .from(stagedTransactions)
     .innerJoin(
       importBatches,
@@ -231,9 +273,19 @@ async function linesHere(
     );
   const here = new Map<string, number>();
   const usedOn = new Map<string, Set<string>>();
-  for (const { raw, mapping } of stored) {
-    const row = raw as StatementRow;
-    const { format } = mapping as StatementMapping;
+  for (const { raw, mapping, draft, ...from } of stored) {
+    const { format, unnamed = null } = mapping as StatementMapping;
+    const { fromAccountId, toAccountId } = draft as Partial<Record<string, string>>;
+    const now = [from.source ?? fromAccountId, from.destination ?? toAccountId].filter(Boolean);
+    // Where it was put, or where somebody has moved it since. One still in no
+    // account may be any account's, and the same file is the same lines
+    // whatever is chosen for it the second time.
+    const same =
+      from.fileHash === fileHash ||
+      unnamed === chosen ||
+      !now.length ||
+      now.includes(chosen ?? undefined);
+    const row = placed(raw as StatementRow, same ? CHOSEN : ELSEWHERE);
     for (const key of lineKeys(row, { format, own: source.own })) {
       here.set(key, (here.get(key) ?? 0) + 1);
     }
@@ -246,8 +298,9 @@ async function linesHere(
     if (count) here.set(key, count - 1);
     return count > 0;
   };
-  const takeLine = (row: StatementRow) => lineKeysOf(row, source).some(take);
-  rows.forEach(({ row, halves }, index) => {
+  const takeLine = (row: StatementRow) => lineKeysOf(placed(row), source).some(take);
+  rows.forEach(({ row: read, halves }, index) => {
+    const row = placed(read);
     if (!halves || source.format === "qif") {
       const keys = isTransferRow(row) ? lineKeys(row, source).filter(take).length : takeLine(row);
       if (keys) left.set(index, null);
@@ -260,7 +313,7 @@ async function linesHere(
     source.own
       ? []
       : rows.flatMap(({ row }) =>
-          referencesOf(row).flatMap(([reference, use]) =>
+          referencesOf(placed(row)).flatMap(([reference, use]) =>
             [...(usedOn.get(reference) ?? [])].some((earlier) => earlier !== use)
               ? [reference]
               : [],
@@ -324,7 +377,7 @@ function statementDraft(
     date: row.date,
     payee: row.payee ?? "",
     description: row.description ?? null,
-    notes: row.notes?.slice(0, 4000) ?? null,
+    notes: row.notes ? cutText(row.notes, 4000) : null,
     externalId: reference ?? null,
   };
   let candidate: Record<string, unknown>;
@@ -361,7 +414,7 @@ function statementDraft(
       candidate.legs = (JSON.parse(row.split) as SplitPart[]).map((part) => ({
         amount: part.amount.replace(/^-/, ""),
         ...(part.category ? { categoryName: cleanHumanName(part.category) } : {}),
-        ...(part.note ? { note: part.note.slice(0, 240) } : {}),
+        ...(part.note ? { note: cutText(part.note, 240) } : {}),
       }));
     }
   }
@@ -437,16 +490,19 @@ export async function stageStatementFile(
       unnamedSides: true,
       dateOf: (row) => row.date ?? null,
       alreadyHere: async (tx) => {
-        const { left, reused } = await linesHere(tx, actor, statement.rows, {
-          format,
-          own: read.own,
-        });
+        const { left, reused } = await linesHere(
+          tx,
+          actor,
+          statement.rows,
+          { format, own: read.own },
+          { chosen: asked.defaultAccountId ?? (asked.newAccount ? "new" : null), fileHash },
+        );
         // Some banks give a charge the same reference every month. As an
         // external id it would call each one a duplicate of the last.
         for (const reference of reused) identifying.delete(reference);
         return left;
       },
-      known: (tx) => rememberedAccounts(tx, actor),
+      known: (tx) => rememberedAccounts(tx, actor, statement.kinds),
       openings: statement.openings,
       checkAccounts: assertAccountCount,
       drafts: (rows, accountsOf) =>
@@ -465,9 +521,14 @@ export async function stageStatementFile(
       delimiter: "",
       mapping: (accounts: readonly CsvFileAccount[]): StatementMapping => ({
         format,
-        accounts: accounts.flatMap(({ inputName, accountId }) =>
-          accountId && inputName ? [{ name: normalizeHumanName(inputName), id: accountId }] : [],
-        ),
+        accounts: accounts.flatMap(({ inputName, accountId }) => {
+          const name = normalizeHumanName(inputName);
+          return accountId && name
+            ? [{ name, id: accountId, kind: statement.kinds.get(name) }]
+            : [];
+        }),
+        unnamed:
+          asked.defaultAccountId ?? accounts.find((account) => !account.inputName)?.accountId,
       }),
     },
     { mayMutateCategories: options.mayMutateCategories ?? true, onProgress: options.onProgress },
