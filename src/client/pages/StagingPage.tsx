@@ -14,7 +14,13 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { isoDateSchema, type EntryType, type ProposalSummary } from "../../shared/domain.js";
+import {
+  isoDateSchema,
+  type CategoryKind,
+  type EntryType,
+  type ProposalSummary,
+} from "../../shared/domain.js";
+import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import {
   api,
   ApiClientError,
@@ -63,6 +69,7 @@ import {
 import { formatDate, formatMoney, formatTimestamp, moneyLabel, movementSign } from "../money.js";
 import { useTimezone } from "../timezone.js";
 import {
+  CategoryKindQuestion,
   CategoryPicker,
   PayeeInput,
   RecurrenceForm,
@@ -74,9 +81,11 @@ import {
   PROGRESS_STREAM_MIN_ROWS,
   type StageSortField,
 } from "../../shared/domain.js";
+import { MoneyInput } from "../MoneyInput.js";
 import { progressFraction, type ProgressEvent } from "../../shared/progress.js";
 import { useDateRange } from "../date-range.js";
 import {
+  asCategoryKind,
   draftForTransactionForm,
   largestStagedLeg,
   recurrenceShapeFromDraft,
@@ -377,6 +386,7 @@ export default function StagingPage() {
       setAllowDuplicates(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["staged"] }),
+        queryClient.invalidateQueries({ queryKey: ["import-batches"] }),
         queryClient.invalidateQueries({ queryKey: ["transactions"] }),
         queryClient.invalidateQueries({ queryKey: ["accounts"] }),
         queryClient.invalidateQueries({ queryKey: ["summary"] }),
@@ -385,9 +395,14 @@ export default function StagingPage() {
       ]);
     },
     // What is left is in the queue as it is now, and choosing it again is what
-    // the next attempt needs.
-    onError: (error) => {
-      if (leftRowsOut(error)) setSelected(new Map());
+    // the next attempt needs. The same goes for a row somebody changed since it
+    // was ticked: the selection holds the row it was ticked as, so every press
+    // after the first sent the version that had just been refused.
+    onError: async (error) => {
+      const stale = error instanceof ApiClientError && error.code === "STALE_VERSION";
+      if (!stale && !leftRowsOut(error)) return;
+      setSelected(new Map());
+      await queryClient.invalidateQueries({ queryKey: ["staged"] });
     },
     onSettled: () => setCommitProgress(null),
   });
@@ -404,7 +419,22 @@ export default function StagingPage() {
     (stage) => !isOneSided(stage) && draftType(stage) !== "transfer",
   ).length;
   const accountNeedsType = selectedUntypedCount > 0 && !bulkEnabled.type;
-  const accountChangeUnavailable = selectionContainsTransfers;
+  // A row that names no account has no currency to keep, and an account is
+  // exactly what such a row is waiting for.
+  const selectedCurrencies = [
+    ...new Set(
+      selectedRows.flatMap(({ draft }) =>
+        (accounts.data ?? [])
+          .filter(({ id }) => id === draft.fromAccountId || id === draft.toAccountId)
+          .map(({ currency }) => currency),
+      ),
+    ),
+  ];
+  const mixedCurrencies = selectedCurrencies.length > 1;
+  const accountChangeUnavailable = selectionContainsTransfers || mixedCurrencies;
+  const accountUnavailableBecause = selectionContainsTransfers
+    ? "Account cannot be edited across the selection while a transfer is in it."
+    : "Account cannot be edited across a selection in more than one currency.";
   const categoryChangeUnavailable = selectionContainsSplits;
   const categoryChangeBlocked = bulkEnabled.categoryId && categoryChangeUnavailable;
   const accountChangeBlocked =
@@ -438,13 +468,11 @@ export default function StagingPage() {
           : bulkEnabled.payee && !bulkValues.payee.trim()
             ? "Give the payee a name."
             : accountChangeBlocked
-              ? // Each cause its own sentence. This read "These rows are in more
-                // than one currency", copied from the register, and a staged
-                // edit refuses for none of the register's currency reasons: it
-                // was false on the ordinary path of turning the field on
-                // before choosing an account.
+              ? // Each cause its own sentence. One about currency, copied from the
+                // register, was false on the ordinary path of turning the field
+                // on before choosing an account.
                 accountChangeUnavailable
-                ? "Account cannot be edited across the selection while a transfer is in it."
+                ? accountUnavailableBecause
                 : accountNeedsType
                   ? "Some selected rows have no type yet. Turn on Change type to set an account on them."
                   : "Choose an account."
@@ -637,12 +665,16 @@ export default function StagingPage() {
     field: InlineField;
     value: string;
     categoryName: string;
+    /** What kind to make a category that is not here yet, as `CategoryKindQuestion` asks. */
+    categoryKind: CategoryKind | "";
   } | null>(null);
   const [inlineError, setInlineError] = useState("");
   // A ref, not isPending: Enter commits, and the blur that follows a click
   // away can run before the render that would set isPending — two identical
   // PUTs, the second refused as stale by the version the first just bumped.
-  const inlineInFlight = useRef(false);
+  // The id of the row being saved, for the same reason: a commit pressed on the
+  // way out of a cell asks before that render too.
+  const inlineInFlight = useRef<string | null>(null);
   // Escape's other half: removing a focused editor fires a browser blur, and
   // the blur handler's closure still holds the pre-Escape state — so without
   // this, canceling could commit. Set before the state change, read first.
@@ -671,7 +703,7 @@ export default function StagingPage() {
         method: "PUT",
       }),
     onSuccess: async (_result, variables) => {
-      inlineInFlight.current = false;
+      inlineInFlight.current = null;
       // Only the editor this write belongs to — the cell, not the row. A
       // second editor opened while the PUT was in flight is somebody already
       // doing the next thing, and closing it under them threw their
@@ -693,7 +725,7 @@ export default function StagingPage() {
     // take, and the list refetches so the row shows what the server really
     // holds — a version conflict means somebody else moved it.
     onError: async (cause: Error, variables) => {
-      inlineInFlight.current = false;
+      inlineInFlight.current = null;
       setInline((current) =>
         current && current.id === variables.stage.id && current.field === variables.field
           ? null
@@ -704,6 +736,20 @@ export default function StagingPage() {
       await queryClient.invalidateQueries({ queryKey: ["staged"] });
     },
   });
+  /**
+   * The kind the category cell's name would be created as, and null when it
+   * would create nothing: the answer given under the cell, or the row's own
+   * direction, which is the answer that starts out chosen.
+   */
+  const newCategoryKindOf = (
+    stage: StagedTransaction,
+    cell: { value: string; categoryName: string; categoryKind: CategoryKind | "" },
+  ): CategoryKind | null => {
+    const name = normalizeHumanName(cell.categoryName);
+    const known = categories.data?.some((category) => normalizeHumanName(category.name) === name);
+    if (cell.value || !name || known || !isOneSided(stage)) return null;
+    return cell.categoryKind || (draftType(stage) === "deposit" ? "income" : "expense");
+  };
   const commitInline = (
     stage: StagedTransaction,
     override?: { value?: string; categoryName?: string },
@@ -729,15 +775,17 @@ export default function StagingPage() {
       // Both keys are settled here so the draft never carries two answers.
       draft.categoryId = value || null;
       draft.categoryName = value ? null : categoryName.trim() || null;
-      // The stored categoryKind goes ONLY when the category really changed:
-      // it was somebody's answer about the old name, and riding along with a
-      // new one it would file a brand-new category on a side nobody chose
-      // here. On an untouched blur it stays — nulling it unconditionally
-      // stripped a deferred import's kind from a row nobody edited.
+      // The stored categoryKind goes ONLY when the category really changed, or
+      // when the question under it was answered: it was somebody's answer about
+      // the old name, and riding along with a new one it would file a brand-new
+      // category on a side nobody chose here. On an untouched blur it stays —
+      // nulling it unconditionally stripped a deferred import's kind from a row
+      // nobody edited.
       const changed =
         (draft.categoryId ?? null) !== (source.categoryId ?? null) ||
-        (draft.categoryName ?? null) !== (source.categoryName ?? null);
-      if (changed) draft.categoryKind = null;
+        (draft.categoryName ?? null) !== (source.categoryName ?? null) ||
+        inline.categoryKind !== asCategoryKind(source.categoryKind);
+      if (changed) draft.categoryKind = newCategoryKindOf(stage, inline);
     }
     // Nothing moved, nothing written: a same-value blur must not bump the
     // version, invalidate a bulk selection's fingerprint, or add an audit
@@ -755,8 +803,40 @@ export default function StagingPage() {
       cancelInline();
       return;
     }
-    inlineInFlight.current = true;
+    inlineInFlight.current = stage.id;
     inlineMutation.mutate({ stage, draft, field: inline.field });
+  };
+  /**
+   * The amount cell's own way out. There is no form around it to refuse one that
+   * cannot be read, and saving it left the row with a new problem and the text
+   * gone from the screen, so it stays open and says what is wrong instead.
+   */
+  const openAmount = useRef<HTMLSpanElement>(null);
+  /** Whether the open amount is still a question, going back to it if it is. */
+  const returnToOpenAmount = () => {
+    const input = openAmount.current?.querySelector("input");
+    if (!input || input.checkValidity()) return false;
+    input.focus();
+    return true;
+  };
+  /**
+   * Whether a row about to be committed has a cell open or still being saved.
+   *
+   * A commit sends the row as it is stored. An amount that reads two ways keeps
+   * its cell open until it is answered, and Commit is the next thing after it:
+   * "1,250" over sixty dollars, Tab and Enter, and sixty dollars was posted.
+   */
+  const stillEditing = (ids: readonly string[]) => {
+    const id = inlineInFlight.current ?? inline?.id;
+    if (!id || !ids.includes(id)) return false;
+    const asking = returnToOpenAmount();
+    const payee = stages.find((stage) => stage.id === id)?.draft.payee || "that row";
+    setInlineError(
+      asking
+        ? `Settle the amount of ${payee} first. Nothing was committed.`
+        : `The change to ${payee} is still being saved. Nothing was committed, so commit again once it is.`,
+    );
+    return true;
   };
   const openInline = (
     stage: StagedTransaction,
@@ -764,14 +844,24 @@ export default function StagingPage() {
     value: string,
     categoryName = "",
   ) => {
+    // One cell is open at a time, and opening this one would drop the text of
+    // an amount nobody has answered for.
+    if (returnToOpenAmount()) return;
     setInlineError("");
     inlineCanceled.current = false;
-    setInline({ id: stage.id, field, value, categoryName });
+    setInline({
+      id: stage.id,
+      field,
+      value,
+      categoryName,
+      categoryKind: asCategoryKind(stage.draft.categoryKind),
+    });
   };
   const cancelInline = () => {
     inlineCanceled.current = true;
     if (inline) focusAfterInline.current = { id: inline.id, field: inline.field };
     setInline(null);
+    setInlineError("");
   };
   const inlineFor = (stage: StagedTransaction, field: InlineField) =>
     inline && inline.id === stage.id && inline.field === field ? inline : null;
@@ -821,6 +911,7 @@ export default function StagingPage() {
       rowCommitKeys.current.clear();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["staged"] }),
+        queryClient.invalidateQueries({ queryKey: ["import-batches"] }),
         queryClient.invalidateQueries({ queryKey: ["transactions"] }),
         queryClient.invalidateQueries({ queryKey: ["accounts"] }),
         queryClient.invalidateQueries({ queryKey: ["summary"] }),
@@ -927,6 +1018,16 @@ export default function StagingPage() {
           onChange={(event) => setImportBatchId(event.target.value)}
         >
           <option value="">All batches</option>
+          {/* The one a link asked for, when nothing of it is left to list. The
+              select fell back to "All batches" over a queue still filtered to
+              it, so an empty screen said it was showing everything. */}
+          {importBatchId && !batches.some(({ id }) => id === importBatchId) ? (
+            <option value={importBatchId}>
+              {batchPages.isSuccess && !batchPages.hasNextPage
+                ? "A batch with nothing left in the queue"
+                : "The batch you opened"}
+            </option>
+          ) : null}
           {batches.map((batch) => (
             // When it arrived and how much of it is still here, because the
             // file name alone is the same every month: two "checking.csv"
@@ -1006,7 +1107,9 @@ export default function StagingPage() {
                     : "Some selected rows look like duplicates. Check the box to commit them anyway."
               }
               loading={bulkMutation.isPending && bulkMutation.variables === "commit"}
-              onClick={() => bulkMutation.mutate("commit")}
+              onClick={() => {
+                if (!stillEditing([...selected.keys()])) bulkMutation.mutate("commit");
+              }}
             >
               <CheckCheck size={16} /> Commit selected
             </Button>
@@ -1342,9 +1445,38 @@ export default function StagingPage() {
                               ariaLabel={`Category of ${payee}`}
                               autoFocus
                               onChange={(nextId: string, nextName: string) =>
-                                setInline({ ...inline!, value: nextId, categoryName: nextName })
+                                setInline({
+                                  ...inline!,
+                                  value: nextId,
+                                  categoryName: nextName,
+                                  // An answer was about the name it was given
+                                  // for, and spacing or case is the same name.
+                                  categoryKind:
+                                    normalizeHumanName(nextName) ===
+                                    normalizeHumanName(inline!.categoryName)
+                                      ? inline!.categoryKind
+                                      : "",
+                                })
                               }
                             />
+                            {newCategoryKindOf(stage, inline!) ? (
+                              <div
+                                // Safari gives a clicked radio no focus, so the
+                                // input's blur would read as leaving the cell and
+                                // save it before the answer arrived.
+                                role="presentation"
+                                onMouseDown={(event) => event.preventDefault()}
+                              >
+                                <CategoryKindQuestion
+                                  names={[cleanHumanName(inline!.categoryName)]}
+                                  type={type as EntryType}
+                                  kind={newCategoryKindOf(stage, inline!)!}
+                                  onChange={(categoryKind) =>
+                                    setInline({ ...inline!, categoryKind })
+                                  }
+                                />
+                              </div>
+                            ) : null}
                           </span>
                         ) : (
                           <button
@@ -1401,21 +1533,35 @@ export default function StagingPage() {
                         className={`align-right money ${movementSign(draftType(stage)).className}`}
                       >
                         {inlineFor(stage, "amount") ? (
-                          <Input
-                            inputMode="decimal"
-                            autoFocus
-                            aria-label={moneyLabel(`Amount of ${payee}`, summary.currency)}
-                            pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
-                            value={inline!.value}
-                            onChange={(event) =>
-                              setInline({ ...inline!, value: event.target.value })
-                            }
-                            onBlur={() => commitInline(stage)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") commitInline(stage);
-                              if (event.key === "Escape") cancelInline();
+                          <span
+                            // The amount, and the question under it when what
+                            // was typed reads two ways.
+                            role="presentation"
+                            ref={openAmount}
+                            // Read rather than checked: a check asks the
+                            // question at once, and what was pressed to leave
+                            // the field would move from under the press.
+                            onBlur={() => {
+                              if (openAmount.current?.querySelector("input")?.validity.valid)
+                                commitInline(stage);
                             }}
-                          />
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") cancelInline();
+                              if (
+                                event.key === "Enter" &&
+                                event.target instanceof HTMLInputElement &&
+                                !returnToOpenAmount()
+                              )
+                                commitInline(stage);
+                            }}
+                          >
+                            <MoneyInput
+                              autoFocus
+                              aria-label={moneyLabel(`Amount of ${payee}`, summary.currency)}
+                              value={inline!.value}
+                              onChange={(value) => setInline({ ...inline!, value })}
+                            />
+                          </span>
                         ) : (type === "deposit" || type === "withdrawal") &&
                           !stagedLegs(draft.legs).length ? (
                           // A split's total is its legs' business and a
@@ -1449,6 +1595,7 @@ export default function StagingPage() {
                               : undefined
                           }
                           onClick={() => {
+                            if (stillEditing([stage.id])) return;
                             // Only a possible repeat needs asking about.
                             if (isPossibleDuplicate(stage)) {
                               duplicate.ask(stage, () =>
@@ -1672,7 +1819,9 @@ export default function StagingPage() {
               hint={
                 categoryChangeUnavailable
                   ? "Category cannot be edited across the selection while a split row is in it, because a split already files its money by category."
-                  : undefined
+                  : bulkEnabled.categoryId && selectionContainsTransfers
+                    ? "A transfer is filed under no category, so the transfers selected here are left without one."
+                    : undefined
               }
             >
               <Select
@@ -1702,10 +1851,12 @@ export default function StagingPage() {
               onToggle={(on) => setBulkEnabled((current) => ({ ...current, accountId: on }))}
               hint={
                 accountChangeUnavailable
-                  ? "Account cannot be edited across the selection while a transfer is in it."
+                  ? accountUnavailableBecause
                   : bulkEnabled.accountId && accountNeedsType
                     ? "Some selected rows have no type yet. Turn on Change type to set an account on them."
-                    : undefined
+                    : bulkEnabled.accountId && selectedCurrencies.length
+                      ? `Only accounts using ${selectedCurrencies[0]} are available. Amounts and currencies are preserved; no FX conversion is performed.`
+                      : undefined
               }
             >
               <Select
@@ -1728,7 +1879,13 @@ export default function StagingPage() {
                 {(accounts.data ?? [])
                   .filter((account) => !account.archivedAt && !account.frozen)
                   .map((account) => (
-                    <option key={account.id} value={account.id}>
+                    <option
+                      key={account.id}
+                      value={account.id}
+                      disabled={
+                        selectedCurrencies.length > 0 && account.currency !== selectedCurrencies[0]
+                      }
+                    >
                       {account.name} ({account.currency})
                     </option>
                   ))}

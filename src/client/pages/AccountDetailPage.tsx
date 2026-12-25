@@ -275,7 +275,12 @@ export default function AccountDetailPage() {
                 {formatDate(register.data.asOf)}.
               </Note>
               {register.data.entries.length ? (
-                <div className="table-wrap" tabIndex={0} role="region" aria-label="Register">
+                <div
+                  className="table-wrap stacked-rows"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Register"
+                >
                   <table className="data-table">
                     <caption className="sr-only">
                       Postings on {register.data.accountName} in date order
@@ -332,14 +337,17 @@ export default function AccountDetailPage() {
                             )}
                           </td>
                           <td
-                            className={`align-right${isNegativeMoney(entry.amount) ? " money-negative" : ""}`}
+                            className={`align-right nowrap row-amount${isNegativeMoney(entry.amount) ? " money-negative" : ""}`}
                           >
                             {formatMoney(entry.amount, register.data.currency)}
                           </td>
-                          <td className="align-right">
+                          {/* The row before already ends on this figure, so a
+                              phone's stacked row keeps it for a screen reader
+                              alone. */}
+                          <td className="align-right nowrap row-implied">
                             {formatMoney(entry.balanceBefore, register.data.currency)}
                           </td>
-                          <td className="align-right">
+                          <td className="align-right nowrap" data-label="After">
                             {formatMoney(entry.balanceAfter, register.data.currency)}
                           </td>
                         </tr>

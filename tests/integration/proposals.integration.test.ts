@@ -5,7 +5,11 @@ import { MAX_PROPOSAL_ROWS, MAX_PROPOSALS, type Actor } from "../../src/shared/d
 import { getDb } from "../../src/server/db/client.js";
 import { user } from "../../src/server/db/schema.js";
 import { createAccount } from "../../src/server/services/accounts.js";
-import { createCategory, listCategories } from "../../src/server/services/categories.js";
+import {
+  createCategory,
+  listCategories,
+  updateCategory,
+} from "../../src/server/services/categories.js";
 import {
   commitProposal,
   createProposal,
@@ -527,6 +531,42 @@ integration("a change proposed for somebody to decide", () => {
       destinationAmount: { before: [], after: [{ amount: "30", currency: "USD" }] },
       category: { before: [{ text: "Food" }], after: [] },
       countsAs: { before: [{ text: "spending" }], after: [] },
+    });
+  });
+
+  it("describes a refund by the side it is on, not by a category that allows both", async () => {
+    const kept = await createCategory(owner, { name: "Returns", kind: "expense" });
+    const refund = await createTransaction(
+      owner,
+      {
+        type: "deposit",
+        date: "2026-03-02",
+        payee: "Shop",
+        description: null,
+        toAccountId: checking,
+        amount: "12",
+        categoryId: kept.id,
+      },
+      randomUUID(),
+    );
+    await updateCategory(owner, kept.id, { kind: "both", expectedVersion: kept.version });
+    const other = await createCategory(owner, { name: "Either way", kind: "both" });
+    const seen = async (categoryId: string) => {
+      const proposal = await propose({
+        kind: "bulk_edit_transactions",
+        selection: {
+          mode: "ids",
+          items: [{ id: refund.id, expectedVersion: refund.version }],
+        },
+        patch: { categoryId },
+      });
+      const { changes } = (await getProposal(owner, proposal.id)).transactions[0]!;
+      return changes.find(({ field }) => field === "countsAs");
+    };
+    // To another that allows both, nothing says it is a refund any longer.
+    expect(await seen(other.id)).toMatchObject({
+      before: [{ text: "a refund of spending" }],
+      after: [{ text: "income" }],
     });
   });
 

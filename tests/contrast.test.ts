@@ -258,6 +258,8 @@ describe("contrast, from the tokens", () => {
       "Where the dimmer over the struck-out ad in that drawing starts: a shape fading in over a shape, with no text under either.",
     "@keyframes house-ad-pop from":
       "Where the logo badge in that drawing starts as it pops in. A glyph on a tile, and no text.",
+    ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child)::before":
+      "The shadow a row's pinned actions cast on the figure under them, gone when nothing is under them. A gradient, and no text.",
     ".sort-header svg":
       "The sort arrow beside a column heading: a glyph, whose words are the heading itself and are not faded.",
     ".sort-header:hover svg, .sort-header:focus-visible svg": "The same arrow, while pointed at.",

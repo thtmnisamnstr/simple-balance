@@ -364,6 +364,27 @@ export function scheduleCursor(row: { proposesFrom: string; lastOccurrenceDate: 
   return row.lastOccurrenceDate ? laterOf(row.lastOccurrenceDate, floor) : floor;
 }
 
+/**
+ * The latest occurrence after `after`, and no later than `through`, that `wanted`
+ * accepts.
+ *
+ * Looked for from the end, because what is being asked is where a schedule has
+ * got to, and one started years ago has thousands of occurrences behind it.
+ */
+export function latestOccurrence(
+  rule: RecurrenceRule,
+  after: string,
+  through: string,
+  wanted: (occurrence: Occurrence) => boolean,
+): Occurrence | null {
+  const first = firstIndexAfter(rule, after);
+  for (let n = firstIndexAfter(rule, through) - 1; n >= first; n -= 1) {
+    const occurrence = occurrenceAt(rule, n);
+    if (wanted(occurrence)) return occurrence;
+  }
+  return null;
+}
+
 /** The first occurrence strictly after `after`. A schedule has no end, so never null. */
 export function nextOccurrenceAfter(rule: RecurrenceRule, after: string): Occurrence {
   return occurrenceAt(rule, firstIndexAfter(rule, after));

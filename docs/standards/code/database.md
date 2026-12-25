@@ -315,7 +315,7 @@ A stored `periodStart` is therefore a **name for a period**, not a boundary to
 compare dates against.
 
 The read side widens spending to whole periods at **both** ends
-(`src/server/services/budgets.ts:1194`):
+(`src/server/services/budgets.ts:1205`):
 
 ```sql
 and p.date >= date_trunc(${unit}, ${queryStart}::date)::date
@@ -431,9 +431,9 @@ all. `user_id` is on both sides of every join, though the `WHERE` already fixes 
 
 It has been left out three times. The forecast's was found before a cluster ran
 in production. The reminder sweep's was not: `claimDueNotification`
-(`src/server/services/notifications.ts:324`) joined a reminder to its template on the id, so
-on the `ha` profile no reminder was ever sent, from 0.2.0 until this was
-written, and the log said so once per reminder while nothing else did.
+(`src/server/services/notifications.ts:355`) joined a reminder to its template
+on the id, so on the `ha` profile no reminder was ever sent, from 0.2.0 until
+this was written, and the log said so once per reminder while nothing else did.
 
 Two more things a cluster refuses are not this rule and cannot be read off the
 text: a subquery correlated on the owner, where a join would do, and a function

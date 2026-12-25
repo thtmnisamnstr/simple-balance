@@ -196,19 +196,22 @@ nothing pointing at it can be deleted where an archived account cannot.
 `list_transactions`, `get_transaction`, `create_transaction`,
 `update_transaction`, `set_transaction_deleted`, and the two bulk tools below.
 
-A transaction can name its category instead of citing an id. Send
-`categoryName` and the server matches it against the categories you already
-have, ignoring case and surrounding space, and creates one only when nothing
-matches; `categoryId` wins if you send both. `categoryKind` says which kind to
-create it as when the name is genuinely new, which is how a refund into a
-spending category nobody has created yet is expressed: without it a deposit
-makes an income category and the refund credits that instead of lowering the
-spending. It is ignored when the category already exists. A category naming the
-opposite side is kept as it is, because that is what a refund looks like: "Groceries" on a
-deposit lowers grocery spending rather than turning Groceries into a category
-that covers both. One already covering both sides stays that way, and an
-archived one named again comes back. This is the same rule a CSV import follows, so an
-agent writing "groceries" cannot start a second spelling of "Groceries".
+A transaction can name its category instead of citing an id. Send `categoryName`
+and the server matches it against the categories you already have, ignoring case
+and surrounding space, and creates one only when nothing matches; `categoryId`
+wins if you send both. `categoryKind` says which kind to create it as when the
+name is genuinely new, which is how a refund into a spending category nobody has
+created yet is expressed: without it a deposit makes an income category and the
+refund credits that instead of lowering the spending. Rows leaving the queue
+settle it together: what the rows being committed say, then what one left
+waiting says against its own direction, and otherwise the way most of them run.
+It is ignored when the category already exists. A category naming the
+opposite side is kept as it is, because that is what a refund looks like:
+"Groceries" on a deposit lowers grocery spending rather than turning Groceries
+into a category that covers both. One already covering both sides stays that
+way, and an archived one named again comes back. This is the same rule a CSV
+import follows, so an agent writing "groceries" cannot start a second spelling
+of "Groceries".
 
 Deleting posts the reversal rather than erasing anything, which is why the tool
 is `set_transaction_deleted` and takes a boolean: the same call restores it. A
@@ -234,7 +237,9 @@ so a copied identifier fails loudly instead of quietly rewriting the entry.
 Mass edits refuse to set a category or a type on a split rather than flattening
 it, and the refusal fails the whole call rather than skipping the row.
 `preview_bulk_transaction_selection` reports `splitCount`, so an agent can know
-before it asks.
+before it asks. A transfer in the selection is left without a category, and a
+category or type that would make refunds of rows nobody looked at is refused, in
+the queue as in the books.
 
 ## Changing many rows at once
 
@@ -517,21 +522,24 @@ Windows for one category, or one group, may not overlap: raising a budget means
 ending the old plan and starting another from the next period, which is also
 what keeps last March answering with what last March intended.
 
-`get_forecast` projects the balances forward from the recurrences that already
-have dates and amounts. Nothing it returns is a balance: money dated in the
+`get_forecast` projects the balances forward from the entries already in the
+books and dated after today, and from the recurrences that have dates and
+amounts. An occurrence an entry already stands for is counted once, a transfer
+for the payment that is half of it included, and `datedEntries` says how many
+entries each period holds. Nothing it returns is a balance: money dated in the
 future has not moved, and a projection reported as a balance would make the
 ledger claim something happened because somebody expected it to. Say
-"projected". The projection uses recurrences alone unless `basis` asks for more:
-`recurring_and_budgets` adds the part of each budget no recurrence covers, and
-`recurring_and_history` instead adds what recent finished periods actually did —
-per category for spending, in total for income, less whatever a recurrence
-already accounts for, over the window `lookback` names. The current period is
-never part of its own average. Whichever basis is asked for, `typicalSpending`
-and `typicalIncome` report the history term on its own, so an inferred figure
-can always be told from a scheduled one; both are zero under the other two
-bases, which means the basis did not ask rather than that the ledger does
-nothing. A recurrence with no amount comes back in `unprojectable` rather than
-being counted as nothing.
+"projected". The projection uses those two alone unless `basis` asks for more:
+`recurring_and_budgets` adds the part of each budget, a category's or a group's,
+that neither covers, and `recurring_and_history` instead adds what recent
+finished periods actually did — per category for spending, in total for income,
+less whatever is already accounted for, over the window `lookback` names. The
+current period is never part of its own average. Whichever basis is asked for,
+`typicalSpending` and `typicalIncome` report the part of the total that came
+from history, so an inferred figure can always be told from a scheduled one;
+both are zero under the other two bases, which means the basis did not ask
+rather than that the ledger does nothing. A recurrence with no amount comes back
+in `unprojectable` rather than being counted as nothing.
 
 `list_budget_entries`, `set_budget_entry` and `delete_budget_entry` handle a
 single period, of a category or of a group that holds a budget of its own.
@@ -544,14 +552,15 @@ category was allowed and what it spent, period by period. A group's budget, and
 the sum a `sum_of_children` group adds up to, come back in each period's
 `groups`, beside the category rows rather than among them; a group's figure is
 never added to its members', because it already is them or stands instead of
-them. Spending is signed, so
-a refund is negative and lowers the category it came back to. A category
-budgeted at two hundred and spent nothing on still appears, because the report
-joins from the budget to the spending rather than the other way. Figures stop at
-today where this person lives whatever end date is asked for, and `asOf` reports
-the day used. A period appears once per currency, and there is no total across
-currencies because this ledger holds no exchange rate that is not one some
-transfer actually got.
+them. Spending is signed, so a refund is negative and lowers the category it
+came back to. A category budgeted at two hundred and spent nothing on still
+appears, because the report joins from the budget to the spending rather than
+the other way. Whether a whole period is over or under is in its
+`againstBudget`, which counts a group once and leaves out what nobody budgeted;
+`spent` beside it counts everything. Figures stop at today where this person
+lives whatever end date is asked for, and `asOf` reports the day used. A period
+appears once per currency, and there is no total across currencies because this
+ledger holds no exchange rate that is not one some transfer actually got.
 
 `includeArchived` is on by default here and off everywhere else. A budget's
 limit was never scoped to an account, so spending that ran through a card since

@@ -66,14 +66,22 @@ import {
 } from "./helpers.js";
 import { type SortPlan, keysetAfter, ordered } from "./sorting.js";
 import { ledgerWrites, stagedRowsCommitted } from "../metrics.js";
+import { plainAmount } from "../../shared/amounts.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
 import { normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
-import { categoryKindsNamed, pruneOrphanedCategories } from "./categories.js";
-import { canonicalizeStagedDraftPayee } from "./payees.js";
 import {
+  categoryKindsHere,
+  categoryKindsNamed,
+  pruneOrphanedCategories,
+  settleNewCategoryKinds,
+} from "./categories.js";
+import { canonicalizeStagedDraftPayee, isPayee } from "./payees.js";
+import {
+  assertNoneBecomeRefunds,
   createTransactionWithinTx,
+  duplicateClaims,
   findDuplicate,
   getTransaction,
   type LedgerReferences,
@@ -81,7 +89,6 @@ import {
   lockTransactionDuplicateKeys,
   stagedDuplicateKey,
   prepareTransaction,
-  transactionDuplicateKeys,
 } from "./transactions.js";
 
 export type StageView = ReturnType<typeof stageView>;
@@ -279,7 +286,7 @@ export async function createStage(actor: Actor, input: unknown, transaction?: Db
     );
     if (existing) return existing;
     await lockStagedDraftReferences(tx, actor, [parsed.draft]);
-    const canonicalDraft = await canonicalizeStagedDraftPayee(tx, actor, parsed.draft);
+    const canonicalDraft = await storedStagedDraft(tx, actor, parsed.draft);
     const validation = await validateDraft(tx, actor, canonicalDraft);
     const [created] = await tx
       .insert(stagedTransactions)
@@ -335,6 +342,40 @@ async function referencesForBatch(tx: DbTransaction, actor: Actor, drafts: reado
   return loadLedgerReferences(tx, actor);
 }
 
+/** Every field of a draft that is an amount of money, a leg's own aside. */
+const DRAFT_AMOUNTS = ["amount", "sourceAmount", "destinationAmount"] as const;
+
+const withPlainAmount = (holder: Record<string, unknown>, field: string) =>
+  typeof holder[field] === "string" ? { [field]: plainAmount(holder[field]) } : {};
+
+/**
+ * A proposed draft in the form the queue keeps it: the payee as this ledger
+ * already spells it, and each amount as a plain decimal string.
+ *
+ * A draft may say anything, so "8,40" would otherwise wait here as it was typed.
+ * It would commit, because the commit reads it the same way, but the queue sorts
+ * it as no amount at all and the browser cannot add it up. What reads two ways
+ * is left as it came, with the issue that asks about it.
+ */
+async function storedStagedDraft(tx: DbTransaction, actor: Actor, input: unknown) {
+  const draft = await canonicalizeStagedDraftPayee(tx, actor, input);
+  if (!draft || typeof draft !== "object" || Array.isArray(draft)) return draft;
+  const said = draft as Record<string, unknown>;
+  return {
+    ...said,
+    ...Object.assign({}, ...DRAFT_AMOUNTS.map((field) => withPlainAmount(said, field))),
+    ...(Array.isArray(said.legs)
+      ? {
+          legs: said.legs.map((leg: unknown) =>
+            leg && typeof leg === "object" && !Array.isArray(leg)
+              ? { ...leg, ...withPlainAmount(leg as Record<string, unknown>, "amount") }
+              : leg,
+          ),
+        }
+      : {}),
+  };
+}
+
 /** Everything a staged row needs decided, with nothing written yet. */
 async function prepareGeneratedStage(
   tx: DbTransaction,
@@ -343,7 +384,7 @@ async function prepareGeneratedStage(
   references: LedgerReferences,
 ) {
   await lockStagedDraftReferences(tx, actor, [input.draft]);
-  const canonicalDraft = await canonicalizeStagedDraftPayee(tx, actor, input.draft);
+  const canonicalDraft = await storedStagedDraft(tx, actor, input.draft);
   const importOrigin = input.importOrigin ?? null;
   const draftValidation = await validateDraft(tx, actor, canonicalDraft, {
     references,
@@ -628,6 +669,10 @@ const repeatsAnotherStagedRow = sql`(
  * same size apart and a few days of latitude on the date. Payee and category are
  * ignored on purpose, being the two fields most likely to differ.
  *
+ * A one-sided row is compared with transfers too, on the side it names. The
+ * bank goes on writing a payment to a card as money that left, whatever
+ * somebody turned that line into the first time it was imported.
+ *
  * Advisory only. It badges the queue and opens the review; the strict guard is
  * what still decides whether a commit is refused, because loosening that would
  * start turning down two genuine coffees bought on one card in one week.
@@ -645,25 +690,42 @@ const likelyCommittedMatch = sql`(
   where candidate.user_id = ${stagedTransactions.userId}
     and candidate.deleted_at is null
     and not ${differentOrigins(sql`candidate.import_origin`)}
-    and candidate.type::text = ${stagedTransactions.draft} ->> 'type'
     and abs(
       candidate.date - (${stagedTransactions.draft} ->> 'date')::date
     ) <= ${LIKELY_DUPLICATE_DAYS}
     and (
       (
-        candidate.type = 'deposit'
+        candidate.type in ('deposit', 'transfer')
+        and ${stagedTransactions.draft} ->> 'type' = 'deposit'
         and candidate.destination_account_id::text
           = ${stagedTransactions.draft} ->> 'toAccountId'
         and candidate.destination_amount = ${draftAmount("amount")}
       )
       or (
-        candidate.type = 'withdrawal'
+        candidate.type in ('withdrawal', 'transfer')
+        and ${stagedTransactions.draft} ->> 'type' = 'withdrawal'
         and candidate.source_account_id::text
           = ${stagedTransactions.draft} ->> 'fromAccountId'
         and candidate.source_amount = ${draftAmount("amount")}
       )
       or (
-        candidate.type = 'transfer'
+        ${stagedTransactions.draft} ->> 'type' = 'transfer'
+        and candidate.type = 'withdrawal'
+        and candidate.source_account_id::text
+          = ${stagedTransactions.draft} ->> 'fromAccountId'
+        and candidate.source_amount = ${draftAmount("sourceAmount")}
+      )
+      or (
+        ${stagedTransactions.draft} ->> 'type' = 'transfer'
+        and candidate.type = 'deposit'
+        and candidate.destination_account_id::text
+          = ${stagedTransactions.draft} ->> 'toAccountId'
+        and candidate.destination_amount
+          = coalesce(${draftAmount("destinationAmount")}, ${draftAmount("sourceAmount")})
+      )
+      or (
+        ${stagedTransactions.draft} ->> 'type' = 'transfer'
+        and candidate.type = 'transfer'
         and candidate.source_account_id::text
           = ${stagedTransactions.draft} ->> 'fromAccountId'
         and candidate.destination_account_id::text
@@ -673,6 +735,7 @@ const likelyCommittedMatch = sql`(
     )
   order by
     abs(candidate.date - (${stagedTransactions.draft} ->> 'date')::date),
+    (candidate.type::text = ${stagedTransactions.draft} ->> 'type') desc,
     candidate.date desc,
     candidate.id
   limit 1
@@ -802,15 +865,7 @@ export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
     conditions.push(sql`${stagedTransactions.draft}->>'templateId' = ${query.templateId}`);
   }
   if (query.payee) {
-    // The same rule as everywhere else, which this did not quite have: it
-    // trimmed, collapsed whitespace and lowered, and did not apply NFKC. The
-    // value it compares against does — `normalizeHumanName` normalizes first —
-    // so a payee holding anything NFKC folds, a ligature or a full-width letter,
-    // never matched and the filter returned nothing at all rather than saying
-    // why.
-    conditions.push(
-      sql`lower(regexp_replace(trim(normalize(${stagedTransactions.draft}->>'payee', NFKC)), '\\s+', ' ', 'g')) = ${normalizeHumanName(query.payee)}`,
-    );
+    conditions.push(isPayee(sql`${stagedTransactions.draft} ->> 'payee'`, query.payee));
   }
   if (query.start) {
     conditions.push(sql`${stagedTransactions.draft}->>'date' >= ${query.start}`);
@@ -1045,7 +1100,7 @@ export async function updateStage(
       .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
       .limit(1);
     await lockStagedDraftReferences(tx, actor, prior ? [draft, prior.draft] : [draft]);
-    const canonicalDraft = await canonicalizeStagedDraftPayee(tx, actor, draft);
+    const canonicalDraft = await storedStagedDraft(tx, actor, draft);
     const [before] = await tx
       .select()
       .from(stagedTransactions)
@@ -1352,12 +1407,12 @@ async function readyToCommit(
     actor,
     rows.map((row) => row.draft),
   );
-  const ready: StageToCommit[] = [];
+  const checked: StageToCommit[] = [];
   for (const row of rows) {
     if (expectedVersions[row.id] !== row.version) {
       throw staleVersion({ id: row.id, currentVersion: row.version });
     }
-    const canonicalStagedDraft = await canonicalizeStagedDraftPayee(tx, actor, row.draft);
+    const canonicalStagedDraft = await storedStagedDraft(tx, actor, row.draft);
     // Validity only. Whether this row duplicates a committed one is asked by
     // `assertNoneRepeats`, once the duplicate lock is held and the answer can
     // be acted on.
@@ -1371,9 +1426,18 @@ async function readyToCommit(
         issues: result.issues,
       });
     }
-    ready.push({ row, draft: result.draft, canonicalStagedDraft });
+    checked.push({ row, draft: result.draft, canonicalStagedDraft });
     onChecked();
   }
+  // Every id of the commit, which is what the versions are keyed by, so each
+  // batch of it reaches the same answer about a category none has made yet.
+  const settled = await settleNewCategoryKinds(
+    tx,
+    actor,
+    checked.map(({ draft }) => draft),
+    new Set(Object.keys(expectedVersions)),
+  );
+  const ready = checked.map((entry) => ({ ...entry, draft: settled(entry.draft) }));
   return { ready, references };
 }
 
@@ -1411,8 +1475,8 @@ async function assertNoneRepeats(
         duplicateOfId,
       });
     }
-    const keys = transactionDuplicateKeys(draft);
-    const duplicateOfStagedId = keys
+    const { claims, repeats } = duplicateClaims(draft);
+    const duplicateOfStagedId = repeats
       .map((key) => claimed.get(key))
       .find(
         (seen) => seen !== undefined && !importOriginsDiffer(seen.origin, row.importOrigin),
@@ -1423,7 +1487,7 @@ async function assertNoneRepeats(
         duplicateOfStagedId,
       });
     }
-    for (const key of keys) {
+    for (const key of claims) {
       if (!claimed.has(key)) claimed.set(key, { id: row.id, origin: row.importOrigin });
     }
     onCompared();
@@ -1725,7 +1789,18 @@ function patchedStageDraft(draft: Record<string, unknown>, patch: BulkStagePatch
   const next: Record<string, unknown> = { ...draft };
   if (patch.date !== undefined) next.date = patch.date;
   if (patch.payee !== undefined) next.payee = patch.payee;
-  if (patch.categoryId !== undefined) next.categoryId = patch.categoryId;
+  // A transfer has no category and its form shows none, so one set here would
+  // be neither seen nor taken off. The rest of the selection still gets it.
+  if (patch.categoryId === null || (patch.categoryId && draft.type !== "transfer")) {
+    if ((draft.categoryId ?? null) !== patch.categoryId) next.categoryId = patch.categoryId;
+    // The name a row carried was the other way of saying which category, and an
+    // id beats it. Kept under a cleared id, it brought back at commit the very
+    // category somebody had just cleared. Only where there was one: written onto
+    // a row that had neither, two nulls read as a change and bumped the version
+    // of a row already on the category it was given.
+    if (draft.categoryName != null) next.categoryName = null;
+    if (draft.categoryKind != null) next.categoryKind = null;
+  }
   if (patch.description !== undefined) next.description = patch.description;
   if (patch.notes !== undefined) next.notes = patch.notes;
 
@@ -1755,6 +1830,67 @@ function patchedStageDraft(draft: Record<string, unknown>, patch: BulkStagePatch
     }
   }
   return next;
+}
+
+/**
+ * The two things a mass edit of the books refuses, refused in the queue as well.
+ *
+ * A category or a direction that would make rows into refunds, and an account in
+ * another currency than the one a row is in, which leaves the number and changes
+ * what it is a number of. Neither puts an issue on the row, so the queue wrote
+ * both and committed them, and a hundred dollars went into the books as a
+ * hundred euros. A row that names no account yet has no currency to keep.
+ */
+async function assertEditKeepsMeaning(
+  tx: DbTransaction,
+  actor: Actor,
+  rows: readonly StagedTransactionRow[],
+  patch: BulkStagePatch,
+) {
+  const kinds = await categoryKindsHere(tx, actor);
+  assertNoneBecomeRefunds(
+    rows.flatMap((row) => {
+      const draft = patchedStageDraft(row.draft as Record<string, unknown>, patch);
+      const { type, categoryId, categoryName, categoryKind } = draft;
+      if (type !== "deposit" && type !== "withdrawal") return [];
+      // A name nothing here has yet, with nobody's answer about it, is made to
+      // suit the rows and so runs against none of them.
+      const kind =
+        typeof categoryId === "string"
+          ? kinds.byId.get(categoryId)
+          : typeof categoryName === "string"
+            ? (kinds.byName.get(normalizeHumanName(categoryName)) ?? (categoryKind as CategoryKind))
+            : undefined;
+      return [{ type, kinds: kind ? [kind] : [] }];
+    }),
+    patch,
+    "staged rows",
+  );
+
+  if (patch.accountId === undefined) return;
+  const { accounts } = await loadLedgerReferences(tx, actor);
+  const target = accounts.get(patch.accountId);
+  // An account that is not here at all is an issue on each row, as it is on one.
+  if (!target) return;
+  const moved = rows.flatMap((row) => {
+    const { fromAccountId, toAccountId } = row.draft as Record<string, unknown>;
+    const held = [fromAccountId, toAccountId]
+      .map((id) => (typeof id === "string" ? accounts.get(id) : undefined))
+      .find((account) => account !== undefined);
+    return held && held.currency !== target.currency ? [{ id: row.id, held }] : [];
+  });
+  if (moved.length) {
+    throw validationError(
+      `${moved.length} of these staged rows ${moved.length === 1 ? "is" : "are"} in ${moved[0]!.held.currency}, and that account is in ${target.currency}. Choose an account in the same currency, or change those rows one at a time.`,
+      {
+        fields: ["accountId"],
+        transactionIds: moved.map(({ id }) => id),
+        movedCount: moved.length,
+        previousCurrency: moved[0]!.held.currency,
+        targetCurrency: target.currency,
+      },
+    );
+  }
 }
 
 type StagedEditRow = { id: string; version: number };
@@ -1823,6 +1959,9 @@ async function selectStagesToEdit(
   }
   // For its refusal of a split, which reads the draft and nothing else.
   for (const row of rows) patchedStageDraft(row.draft as Record<string, unknown>, patch);
+  if (patch.accountId !== undefined || patch.categoryId || patch.type !== undefined) {
+    await assertEditKeepsMeaning(tx, actor, rows, patch);
+  }
   return rows.map(({ id, version }) => ({ id, version }));
 }
 
@@ -1861,7 +2000,7 @@ async function planStageEdits(
   const references = await loadLedgerReferences(tx, actor);
   const planned = [];
   for (const [index, row] of rows.entries()) {
-    const draft = await canonicalizeStagedDraftPayee(tx, actor, drafts[index]);
+    const draft = await storedStagedDraft(tx, actor, drafts[index]);
     const { issues, duplicateOfId, duplicateKey } = await validateDraft(tx, actor, draft, {
       references,
       importOrigin: row.importOrigin,

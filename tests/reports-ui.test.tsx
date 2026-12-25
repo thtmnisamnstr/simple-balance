@@ -265,6 +265,29 @@ describe("the reports page", () => {
   });
 
   /**
+   * The figure under "Jan 1" was the balance on the 31st, so somebody checking a
+   * statement read the wrong day.
+   */
+  it("dates a balance by the day it is the balance on", async () => {
+    stub({
+      ...report,
+      bucket: "week",
+      buckets: [
+        { start: "2026-01-05", end: "2026-01-11" },
+        { start: "2026-01-12", end: "2026-01-18" },
+        { start: "2026-01-19", end: "2026-01-22" },
+      ],
+    });
+    renderReports();
+    await screen.findByRole("rowheader", { name: "Checking" });
+    const headed = screen.getAllByRole("columnheader").map((cell) => cell.textContent);
+    expect(headed).toEqual(["Account", "Jan 11, 2026", "Jan 18, 2026", "Jan 22, 2026", "Closing"]);
+    expect(
+      [...document.querySelectorAll(".chart-axis-x span")].map((node) => node.textContent),
+    ).toEqual(["Jan 11", "Jan 18", "Jan 22"]);
+  });
+
+  /**
    * Positioned by percentage against the drawing's own box, so a label lands on
    * the line it names at every width. Read off the style rather than trusted,
    * because getting this wrong puts "$0.00" beside a gridline that is not zero.

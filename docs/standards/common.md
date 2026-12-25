@@ -24,6 +24,15 @@ floating-point numbers. Use validated decimal strings and PostgreSQL
   processor to the screen; §**Money that is not a ledger amount** below is the
   whole of that carve-out, and a reviewer who applies this bullet to a
   subscription price without reading it files working code as a violation.
+- **What somebody typed is read by one function.** `readTypedAmount`
+  (`src/shared/amounts.ts`) takes a decimal comma, thousands separators and
+  stray spaces, in either order, and answers with the plain string. The
+  browser's money fields call it as somebody types and the schemas call it on
+  what arrives, so what a form accepts is what the server accepts. A single mark
+  with three digits after it, `1,234`, is a thousand and some to one person and
+  one and a bit to another: the form asks, everything else refuses it naming
+  both readings, and neither guesses. The published pattern is still the plain
+  form, because that is the one to send.
 - **Arithmetic goes through the one place that does it.** `decimal()` and
   `canonicalDecimal()` in `src/server/services/helpers.ts` on the server;
   `moneyUnits`, `sumMoney` and `compareMoney` in `src/client/money.ts` in the
@@ -310,7 +319,7 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Statement file** | A QIF, OFX, QFX or camt.053 file, which states its own fields so nothing is mapped. A *bank file* on the page that imports one, and each called by its own name where one is exported; `statement_file` in paths and tool names. [`statement-files.md`](statement-files.md) says what is read from each. | A CSV, whose columns somebody maps, or a Simple Balance file. Nor a *statement* a bank prints: a PDF is refused. |
 | **Origin** | The id an entry was first written under, which it keeps in every Simple Balance file and every copy it moves to, so the same entry arriving twice is recognized and skipped. `import_origin` once it has arrived from a file. | A duplicate check, a primary key, or provenance anybody is shown. Two entries with different origins are never duplicates of each other; an entry without one is compared as it always was. |
 | **Plan** | What a sign-in is entitled to and billed for: free or paid. `plus` on the wire, **Premium** on screen. | A budget plan, which is always written out in full. |
-| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:3869`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
+| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:3895`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
 | **Frozen** | A live account a plan's limit leaves closed to every change to what it holds: fully readable, counted in every balance, summary and report, and still free to be archived, or deleted while nothing is on it. | Archived. An archived account already refuses writes, is outside the limit, and uses up no place. |
 | **Place** | One of the accounts a plan keeps usable; the product's word for the slot. | An account. A place opens up only when an account in use is archived or deleted. |
 
@@ -364,13 +373,13 @@ commit subject and a comment: plain, declarative, specific.
   a glyph rather than punctuation.
 - **Numbers a person reads are formatted.** Money through `formatMoney`, dates
   through `formatDate`, and a count shown as a figure through `formatCount`
-  (`src/client/components.tsx:1495`), which groups its thousands. It was the
+  (`src/client/components.tsx:1546`), which groups its thousands. It was the
   selection bars' helper and only they asked it, so the bar read "4,318" while
   the dialog it opened, the notice after it, the pages under the list and an
   import's result counts all read "4318". A count written as a literal in a
   sentence is spelled out below ten. A count that arrives as a *value* cannot be
   spelled out by writing the sentence differently, so it is spelled out by
-  `countInWords` (`src/client/components.tsx:1514`) where the sentence reads as
+  `countInWords` (`src/client/components.tsx:1565`) where the sentence reads as
   a sentence — it falls back to digits past the end of its list, which "reads
   worse and is still true" — and left as a digit where it reads as a figure
   beside others. The plan and freezing copy is all of the second kind and none
@@ -509,12 +518,12 @@ exception to.
 
 **House.** §Naming says a name is the same word on every surface, and names no
 exception. Six closed sets already read against that sentence:
-`accountTypeLabels` (`src/shared/domain.ts:53`), `PLAN_LABELS`
-(`src/shared/domain.ts:3783`), `categoryKindLabels`
+`accountTypeLabels` (`src/shared/domain.ts:54`), `PLAN_LABELS`
+(`src/shared/domain.ts:3809`), `categoryKindLabels`
 (`src/client/select-options.ts:113`, which both category pages read),
 `transactionTypeLabels`
-(`src/client/pages/TemplatesPage.tsx:77`), and `ORDINAL_LABELS` and
-`FREQUENCY_LABELS` (`src/client/forms.tsx:2608`, `:2636`) for the two schedule
+(`src/client/pages/TemplatesPage.tsx:78`), and `ORDINAL_LABELS` and
+`FREQUENCY_LABELS` (`src/client/forms.tsx:2741`, `:2769`) for the two schedule
 pickers. In four of the six the label is a different *word* rather than the same
 word capitalized: `credit_card` reads "Credit card", `plus` reads Premium, `both`
 reads "Income or expense", and the ordinal `-1` reads Last.

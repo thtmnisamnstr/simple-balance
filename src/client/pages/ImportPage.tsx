@@ -1115,12 +1115,16 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                       <tr>
                         <th scope="col">Date</th>
                         <th scope="col">Payee</th>
-                        <th scope="col">Account</th>
-                        <th scope="col">Category</th>
+                        {/* Before the account and category, unlike the queue:
+                            this table is in a column a third of the page wide,
+                            and what somebody checks before staging was past its
+                            edge. */}
                         <th scope="col" className="align-right">
                           Amount
                         </th>
                         <th scope="col">Status</th>
+                        <th scope="col">Account</th>
+                        <th scope="col">Category</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1151,22 +1155,6 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                             <th scope="row">
                               {stagedString(draft.payee).trim() || "Incomplete row"}
                             </th>
-                            <td>{summary.account}</td>
-                            <td>
-                              {legs.length ? (
-                                <div className="cell-with-badge">
-                                  <span>
-                                    {categoryLabel(largest?.categoryId, largest?.categoryName)}
-                                  </span>
-                                  <Badge tone="blue">Split · {formatCount(legs.length)}</Badge>
-                                </div>
-                              ) : (
-                                categoryLabel(
-                                  stagedString(draft.categoryId),
-                                  stagedString(draft.categoryName),
-                                )
-                              )}
-                            </td>
                             <td className={`align-right money ${className}`}>
                               {/* A decimal string throughout, never through
                                 `Number`. A row missing either half has no figure
@@ -1183,6 +1171,22 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                                 </>
                               ) : (
                                 <Badge tone="green">Ready</Badge>
+                              )}
+                            </td>
+                            <td>{summary.account}</td>
+                            <td>
+                              {legs.length ? (
+                                <div className="cell-with-badge">
+                                  <span>
+                                    {categoryLabel(largest?.categoryId, largest?.categoryName)}
+                                  </span>
+                                  <Badge tone="blue">Split · {formatCount(legs.length)}</Badge>
+                                </div>
+                              ) : (
+                                categoryLabel(
+                                  stagedString(draft.categoryId),
+                                  stagedString(draft.categoryName),
+                                )
                               )}
                             </td>
                           </tr>

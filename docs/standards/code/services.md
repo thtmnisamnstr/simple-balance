@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-611 top-level declarations across 34 modules, 253 of them exported functions.
+634 top-level declarations across 35 modules, 261 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,25 +19,24 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 611 declarations — everything at the top level of the
+three rows count the same 634 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
 | `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 136 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 143 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 332 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 149 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 349 |
 
 The three add up because they are one population read one way. Splitting them
 by export tells you something the totals hide: 115 of the 136 are exported and
-56 of the 143 are, which is the shape working. An entry point is reachable and a
+59 of the 149 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
 of it touches no database at all, and 24 declarations do, counted by hand on
-2026-12-23. Most of those are the
-second row under another name:
+2026-12-24. Most of those are the second row under another name:
 `selectBulkFilterRows(executor: Database | DbTransaction, …)` and
 `legsByTransaction(db, …)` are helpers whose first parameter is spelled to admit
 the pool as well. The rest are entry points with no actor to take, either
@@ -45,10 +44,10 @@ because no request made them run or because of the exception below. Seventeen of
 the 24 are exported and the table below is exactly those; the other seven are
 module-private. Six — `storeSubscriptionGone`, `deferSubscriptionRead`,
 `isWebhookEventClaimed`, `recipientOf`, `claimDueNotification` and
-`earliestPostingDate` — are reached only from an entry point in that table, each
-with a `userId` its caller had already derived from an actor. The seventh is
-`adoptToken`, which finds an agent's grant by the token it presented and reads
-whose it is off that row.
+`earliestActivityDate` — are reached only from an entry point in that table,
+each with a `userId` its caller had already derived from an actor. The seventh
+is `adoptToken`, which finds an agent's grant by the token it presented and
+reads whose it is off that row.
 
 Naming the seventeen in a sentence was how this paragraph fell behind twice. It
 once named four, and `pruneIdempotencyRecords` arrived as the fifth after the
@@ -766,7 +765,7 @@ at a moment no code observes, and a deployment that stops selling answers
 written on the way down would go on saying what it said then, and that last case
 would lock paying customers out of their own books. `ledger_account.active` is
 the person's choice and nothing else; `frozenAccountIds`
-(`src/shared/domain.ts:4005`) combines it with the entitlement at read time.
+(`src/shared/domain.ts:4031`) combines it with the entitlement at read time.
 
 The obvious alternative is to resolve the entitlement once at the edge — in the
 route, or in a middleware — and pass the answer down. It is wrong for the reason
@@ -848,8 +847,8 @@ which is how you can tell it is one decision made once:
 - `proposeDueOccurrences` (`src/server/services/recurrences.ts:318`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
-  (`src/server/services/categories.ts:1217`, `:1271`,
-  `src/server/services/payees.ts:457`) — "a merge relabels what a recurrence
+  (`src/server/services/categories.ts:1414`, `:1468`,
+  `src/server/services/payees.ts:466`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
 - `deleteCategoryGroup` (`src/server/services/category-groups.ts:287`) — and
@@ -1004,7 +1003,7 @@ the same new category end up on one category rather than two: the second
 lookup sees what the first created.
 ```
 
-(`src/server/services/categories.ts:185-187`, the docstring on
+(`src/server/services/categories.ts:205-207`, the docstring on
 `resolveDraftCategory` rather than the signature under it.)
 
 Run those in parallel and a split naming "Groceries" twice creates two
@@ -1051,21 +1050,35 @@ to be added to the list, and that is the honest limit of a source read.
 **Binding**, because it is the rule most recently got wrong.
 
 Resolving a category by name never widens the category it finds
-(`src/server/services/categories.ts:145`).
+(`src/server/services/categories.ts:165`).
 Widening to `both` was correct while an entry could only name a category of its
 own direction. It stopped being correct when a category running against the
 direction became a refund, and it stopped quietly: `both` agrees with whichever
 direction it is handed, so every later refund into that category credits income
 instead of lowering the spending.
 
-Where the direction genuinely cannot decide — a name with nothing behind it
-yet — the caller says so with `categoryKind`
-(`src/server/services/categories.ts:200`),
-and that field is ignored when the category already exists, because that one has
-an answer already.
+Where the direction genuinely cannot decide — a name with nothing behind it yet
+— the caller says so with `categoryKind`
+(`src/server/services/categories.ts:220`), and that field is ignored when the
+category already exists, because that one has an answer already. Rows leaving
+the queue settle it before the first is written (`settleNewCategoryKinds`): what
+the rows being committed say, then what a row left waiting says against its own
+direction, then the way most of them run. A waiting row that says what its
+direction already implies has said nothing, because a form sends that when
+nobody touched the question. They commit in the order of their ids, which are
+random, so the first to go used to decide for the rest.
+
+Where an entry already has postings the direction does not decide either. A
+category widened to `both` says nothing about what was filed under it, so an
+edit that names no category and no type keeps the side the postings are on. A
+deleted entry's postings net to nothing, so its audit history says whether it
+has been relabeled since (`relabeledSinceDeleted`).
 
 *Checked by:* `tests/integration/category-by-name.integration.test.ts`, whose
-last eight cases are exactly this, and
+last eight cases are exactly this,
+`tests/integration/new-category-kind.integration.test.ts` for the queue,
+`tests/integration/refund-side.integration.test.ts` for the side an entry
+keeps, and
 `tests/integration/budgets.integration.test.ts` for the money proof — a refund
 into a spending category it created itself has to move a budget.
 

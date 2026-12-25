@@ -145,7 +145,8 @@ two selection shapes, resolved through the same filter predicates the queue
 listing uses, so a selection can only ever cover rows that were on screen. It
 writes drafts rather than postings, and revalidates each row it writes, so the
 queue's verdict on a row is current the moment the edit lands. A row it cannot
-give exactly one account to, a transfer or a row with no type yet, is refused
+give exactly one account to, a transfer or a row with no type yet, or one that
+would change currency or become a refund, is refused
 rather than skipped: skipping would report a number of rows changed that does
 not match the selection.
 

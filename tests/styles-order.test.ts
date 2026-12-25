@@ -89,9 +89,12 @@ describe("the order of the stylesheet", () => {
         .map((inner) => `${outer.selector} ${inner.selector}`),
     );
     expect(nested, "web.md 15 names each condition nested in a block").toEqual([
-      // A window narrow and short at once: the house ad stops being pinned,
-      // because there it stacked with the mobile header over the ledger.
+      // A window narrow and short at once: the house ad and the merge panel
+      // stop being pinned, because there each stacked with the mobile header
+      // over the ledger.
       "@media (max-width: 780px) @media (max-height: 480px)",
+      // Not a width at all: the sheet a report asks for, on its side.
+      "@media print @page figures",
     ]);
   });
 

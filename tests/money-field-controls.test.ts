@@ -68,14 +68,14 @@ type Control = { file: string; line: number; tag: string; element: string };
  * Every control in the client, as the whole of its opening tag.
  *
  * `<Input`, `<Select` and `<Textarea` are the three shared components
- * `tests/field-contract.test.tsx` holds every control to, and the bare HTML
- * spellings are here too so that dropping out of the shared component is not a
- * way out of this rule.
+ * `tests/field-contract.test.tsx` holds every control to, `<MoneyInput` is the
+ * one an amount is typed into, and the bare HTML spellings are here too so that
+ * dropping out of a shared component is not a way out of this rule.
  */
 const controls: Control[] = files.flatMap((file) => {
   const found: Control[] = [];
   for (const match of file.code.matchAll(
-    /<(Input|Select|Textarea|input|select|textarea)(?=[\s/>])/g,
+    /<(MoneyInput|Input|Select|Textarea|input|select|textarea)(?=[\s/>])/g,
   )) {
     const end = tagEnd(file.code, match.index);
     if (end === -1) continue;
@@ -190,7 +190,7 @@ const labelOf = (control: Control): string | null => {
  * Every way the source says a control holds money, as reasons a failure can
  * print.
  *
- * Five, and independent on purpose, because each one misses a control the
+ * Six, and independent on purpose, because each one misses a control the
  * others find. The binding's name misses a shared editor (`inline!.value`, and
  * the template mass edit's `values[field.key]`); what the change handler
  * writes catches the same thing from the other end, an amount held under a
@@ -213,10 +213,11 @@ const moneySignals = (control: Control): string[] => {
   // pickers call `forgetEchoedReceivedAmount()` on change, which mentions an
   // amount without writing the picker's value into one.
   const onChange = attribute(control.element, "onChange") ?? "";
-  for (const write of onChange.matchAll(/([\w$]+)\s*(?:\(|:)\s*event\.target\.value/g)) {
+  for (const write of onChange.matchAll(/([\w$]+)\s*(?:\(|:)\s*(?:event\.target\.value|next)\b/g)) {
     if (isMoney(write[1]!.toLowerCase())) signals.push(`writes ${write[1]}`);
   }
   if (takesDecimals(control.element)) signals.push("decimal input mode");
+  if (control.tag === "MoneyInput") signals.push("the shared amount field");
   const pattern = attribute(control.element, "pattern");
   if (pattern !== null && LEDGER_SCALE.test(pattern)) signals.push("ledger-scale pattern");
   if (/moneyLabel\(/.test(labelOf(control) ?? "")) signals.push("labelled by moneyLabel");
@@ -243,6 +244,9 @@ const money = controls.filter(
     moneySignals(control).length > 0 &&
     !NOT_MONEY.some((entry) => entry.binding === boundTo(control.element)),
 );
+
+/** The field every amount is typed into, which holds the one bare input they share. */
+const AMOUNT_FIELD = "src/client/MoneyInput.tsx";
 
 const where = (control: Control) =>
   `${control.file}:${control.line} binds ${boundTo(control.element) ?? "nothing"}`;
@@ -334,8 +338,8 @@ describe("controls bound to money", () => {
    * before `onChange`, so the binding would still be found and the verdict
    * would still be green while `type` on the far side went unread. That is the
    * sliced-too-early failure `web.md` §17.2 opens by warning about, and nothing
-   * above notices it. So: the split-leg amount, whose `pattern` sits past its
-   * arrow, has to come back entire.
+   * above notices it. So: the split-leg amount, whose `onChange` is an arrow,
+   * has to come back entire.
    */
   it("reads each control past its onChange", () => {
     const whole = controls.filter((control) => {
@@ -347,7 +351,7 @@ describe("controls bound to money", () => {
     });
     expect(whole.length).toBeGreaterThanOrEqual(15);
     const leg = controls.find((control) => boundTo(control.element) === "leg.amount");
-    expect(leg?.element).toContain("pattern=");
+    expect(leg?.element).toContain("=>");
     expect(leg?.element.trimEnd().endsWith("/>")).toBe(true);
   });
 
@@ -357,24 +361,23 @@ describe("controls bound to money", () => {
   });
 
   /**
-   * §8.5's positive half: a money field is a text input in decimal mode. The
-   * spinner test above only says what it must not be, and a `Select`, a
-   * `type="tel"` or a text box with no input mode all pass that while giving a
-   * phone keyboard no decimal point. Nothing asked this before; the rule was
-   * stated and the check held only its negation.
+   * §8.5's positive half: a money field is the shared one, which is a text input
+   * in decimal mode that reads what was typed the way the server does. Six
+   * fields had a `pattern` that refused a decimal comma and eight had none and
+   * let anything through to be refused later, so the same amount was taken in
+   * one form and not in the next.
    */
-  it("takes every one of them as decimal text", () => {
+  it("types every one of them into the shared amount field", () => {
     const wrong = money
-      .filter((control) => {
-        const type = attribute(control.element, "type");
-        return (
-          !/^(Input|input)$/.test(control.tag) ||
-          (type !== null && type !== '"text"') ||
-          !takesDecimals(control.element)
-        );
-      })
+      .filter((control) => control.tag !== "MoneyInput")
+      .filter((control) => control.file !== AMOUNT_FIELD)
       .map((control) => `${where(control)} (${moneySignals(control).join(", ")})`);
     expect(wrong).toEqual([]);
+    const own = money.filter((control) => control.file === AMOUNT_FIELD);
+    expect(own).toHaveLength(1);
+    expect(own[0]!.tag).toBe("Input");
+    expect(attribute(own[0]!.element, "type")).toBeNull();
+    expect(takesDecimals(own[0]!.element)).toBe(true);
   });
 
   /**
@@ -439,8 +442,10 @@ describe("controls bound to money", () => {
   it("labels every one of them with its currency", () => {
     // The floor is the population above: a label reader that found nothing
     // would otherwise pass every control.
-    expect(money.filter((control) => labelOf(control) !== null).length).toBe(money.length);
-    const unlabelled = money
+    // The field's own input is labelled by whoever renders it, so it is not one.
+    const placed = money.filter((control) => control.file !== AMOUNT_FIELD);
+    expect(placed.filter((control) => labelOf(control) !== null).length).toBe(placed.length);
+    const unlabelled = placed
       .filter((control) => !labelledByMoneyLabel(control) && !reported(control, "label"))
       .map(where);
     expect(unlabelled).toEqual([]);

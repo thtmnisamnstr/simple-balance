@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Actor, PayeeMergeResult, PayeeSummary } from "../../shared/domain.js";
 import {
   payeeDuplicateGroupSchema,
@@ -71,6 +72,21 @@ export async function payeeSummaries(executor: Executor, actor: Actor) {
 }
 
 /**
+ * Whether the payee in this column is the one named.
+ *
+ * The database lowercases both sides. The key used to arrive lowercased by
+ * JavaScript, and the two do not agree about every letter: "İstanbul Kebap" had
+ * an empty page, an empty filter, and a second spelling the duplicate check did
+ * not see. The left side is the expression both payee indexes are built on, so
+ * it may not be respelled.
+ */
+export const isPayee = (column: SQL | PgColumn, name: string) => {
+  const folded = (value: SQL) =>
+    sql`lower(regexp_replace(trim(normalize(${value}, NFKC)), '\\s+', ' ', 'g'))`;
+  return sql`${folded(sql`${column}`)} = ${folded(sql`${cleanHumanName(name)}::text`)}`;
+};
+
+/**
  * The one logical payee a name belongs to, rather than all of them.
  *
  * The normalization is spelled out in SQL here and in JavaScript everywhere
@@ -78,18 +94,12 @@ export async function payeeSummaries(executor: Executor, actor: Actor) {
  * already uses on the same column, so the two spellings are checked against
  * each other in tests rather than trusted.
  */
-export async function payeeSummariesMatching(
-  executor: Executor,
-  actor: Actor,
-  normalizedName: string,
-) {
-  const normalize = (column: SQL) =>
-    sql`lower(regexp_replace(trim(normalize(${column}, NFKC)), '\\s+', ' ', 'g')) = ${normalizedName}`;
+export async function payeeSummariesMatching(executor: Executor, actor: Actor, name: string) {
   const rows = await summariesWhere(
     executor,
     actor,
-    normalize(sql`payee`),
-    normalize(sql`draft ->> 'payee'`),
+    isPayee(sql`payee`, name),
+    isPayee(sql`draft ->> 'payee'`, name),
   );
   // Re-checked with the JavaScript rule before anything groups by it. The SQL
   // spelling exists for the expression indexes and matches it for every name
@@ -97,9 +107,8 @@ export async function payeeSummariesMatching(
   // character-for-character toLowerCase() and \s — Turkish İ and the NEL
   // control differ — and the dangerous direction is SQL matching MORE than
   // JavaScript would: a group would then hold a spelling the merge's own rule
-  // says is a different payee. The filter closes that direction; a spelling
-  // SQL misses stays missed, which costs a duplicate-group entry rather than
-  // a wrong merge.
+  // says is a different payee. The filter closes that direction.
+  const normalizedName = normalizeHumanName(name);
   return rows.filter((row) => normalizeHumanName(row.name) === normalizedName);
 }
 
@@ -269,7 +278,7 @@ export async function resolveCanonicalPayee(tx: DbTransaction, actor: Actor, inp
   // one name in hand is asked about directly: this runs on every single
   // transaction write, and grouping the tenant's whole ledger to answer for one
   // payee is a scan per saved entry.
-  const matches = cache.complete ? [] : await payeeSummariesMatching(tx, actor, normalizedName);
+  const matches = cache.complete ? [] : await payeeSummariesMatching(tx, actor, cleaned);
   const resolved = matches.length ? cleanHumanName(preferredPayee(matches)!.name) : cleaned;
   cache.names.set(normalizedName, resolved);
   return resolved;

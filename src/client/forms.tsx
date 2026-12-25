@@ -20,6 +20,7 @@ import {
   resolveEntrySide,
   templateNotificationSchema,
   type CategoryKind,
+  type EntryType,
   type RecurrenceFrequencyName,
   type RecurrenceOrdinal,
   type RecurrenceSchedule,
@@ -31,6 +32,7 @@ import {
 } from "../shared/domain.js";
 import {
   addDays,
+  latestOccurrence,
   nextOccurrenceAfter,
   proposalFloorSwallows,
   scheduleCursor,
@@ -62,11 +64,13 @@ import {
   Textarea,
   useFieldDescribedBy,
 } from "./components.js";
+import { MoneyInput } from "./MoneyInput.js";
 import {
   amountForInput,
   compareMoney,
   formatDate,
   formatTime,
+  isMoney,
   isNegativeMoney,
   isPositiveMoney,
   isZeroMoney,
@@ -129,15 +133,18 @@ export function AccountForm({
   const [inBudget, setInBudget] = useState(account?.inBudget ?? true);
 
   const changeAccountType = (nextType: UserAccountType) => {
+    // Text that is still a question keeps its sign and goes on being asked
+    // about. Taking the minus off "-1,234" left "1,234" with nothing said of it.
+    const settled = isMoney(openingBalance);
     const wasLiability = liabilityAccountTypes.has(type);
     const willBeLiability = liabilityAccountTypes.has(nextType);
 
-    if (wasLiability && !willBeLiability) {
+    if (settled && wasLiability && !willBeLiability) {
       const magnitude = openingBalance.replace(/^-/, "");
       setOpeningBalance(
         liabilityBalanceKind === "owed" && isPositiveMoney(magnitude) ? `-${magnitude}` : magnitude,
       );
-    } else if (!wasLiability && willBeLiability) {
+    } else if (settled && !wasLiability && willBeLiability) {
       if (isNegativeMoney(openingBalance)) {
         setLiabilityBalanceKind("owed");
       } else if (isPositiveMoney(openingBalance)) {
@@ -269,16 +276,11 @@ export function AccountForm({
           )}
           name="openingBalance"
         >
-          <Input
-            inputMode="decimal"
+          <MoneyInput
             required
+            signed={!liabilityAccountTypes.has(type)}
             value={openingBalance}
-            onChange={(event) => setOpeningBalance(event.target.value)}
-            pattern={
-              liabilityAccountTypes.has(type)
-                ? "(0|[1-9][0-9]{0,25})(\\.[0-9]{1,18})?"
-                : "-?(0|[1-9][0-9]{0,25})(\\.[0-9]{1,18})?"
-            }
+            onChange={setOpeningBalance}
           />
         </Field>
       </div>
@@ -366,7 +368,11 @@ export function PayeeInput({
         aria-label={ariaLabel}
         list={listId}
         value={value}
-        onChange={(event) => onChange(matching(event.target.value) ?? event.target.value)}
+        // As typed, whatever it matches on the way. Two names are one here once
+        // case and spacing are set aside, so "Gas " is the "Gas" already in the
+        // ledger, and putting that spelling in at the keystroke took away the
+        // space somebody was typing "Gas Station" through.
+        onChange={(event) => onChange(event.target.value)}
         onBlur={() => {
           const snapped = matching(value) ?? value.trim().replace(/\s+/gu, " ");
           onChange(snapped);
@@ -420,6 +426,9 @@ export function draftFromTransaction(transaction: Transaction): TransactionDraft
       : {}),
     notes: transaction.notes,
     externalId: transaction.externalId,
+    // Not shown and not edited, and sent back all the same: the save replaces
+    // the entry whole, so one it left out was one the edit took off.
+    templateId: transaction.templateId,
   };
   if (transaction.type === "deposit") {
     return {
@@ -498,6 +507,37 @@ function selectableAccounts(accounts: Account[], ...referenced: (string | undefi
   return accounts.filter(
     (account) => (!account.archivedAt && !account.frozen) || kept.has(account.id),
   );
+}
+
+/**
+ * The accounts a form goes on naming when its type changes.
+ *
+ * A deposit and a withdrawal show one account each and hold two, so changing the
+ * type swapped the one on screen for the one behind it — on a stored entry,
+ * whichever account happened to be first in the list. The account on screen is
+ * the one somebody chose, and it moves to the side the new type reads.
+ *
+ * `other` answers for the second account of a transfer that has only been given
+ * one: a suggestion on a new entry, and blank on anything already stored, where
+ * filling it in would be a choice nobody made.
+ */
+function carryAccounts(
+  from: TransactionType | "",
+  to: TransactionType | "",
+  held: { fromAccountId: string; toAccountId: string },
+  other: (chosen: string) => string = () => "",
+) {
+  if (from === to || !from || !to) return held;
+  const chosen = from === "deposit" ? held.toAccountId : held.fromAccountId;
+  if (to === "withdrawal") return { ...held, fromAccountId: chosen };
+  if (to === "deposit") {
+    return { ...held, toAccountId: from === "transfer" ? held.toAccountId : chosen };
+  }
+  const second = from === "deposit" ? held.fromAccountId : held.toAccountId;
+  const paired = second && second !== chosen ? second : other(chosen);
+  return from === "deposit"
+    ? { fromAccountId: paired, toAccountId: chosen }
+    : { fromAccountId: chosen, toAccountId: paired };
 }
 
 /**
@@ -652,6 +692,14 @@ export function CategoryPicker({
   );
 
   const normalized = normalizeHumanName(categoryName);
+  // Live categories only: an archived one's id is refused by a create, while
+  // its NAME revives it by design — so a typed name that only an archived
+  // category answers to must travel as the name.
+  const matching = (name: string) =>
+    categories.find(
+      (category) =>
+        !category.archivedAt && normalizeHumanName(category.name) === normalizeHumanName(name),
+    );
   // What the server will actually store. The hint below is a preview of the
   // result, so it has to be the server's own function rather than a
   // hand-rolled near-match: without the NFKC step this previewed a ligature
@@ -685,17 +733,16 @@ export function CategoryPicker({
         value={categoryName}
         onChange={(event) => {
           const next = event.target.value;
-          // Matching by name keeps the spelling already in the ledger, so the
-          // field shows what the entry will actually be filed under. Live
-          // categories only: an archived one's id is refused by a create,
-          // while its NAME revives it by design — so a typed name that only
-          // an archived category answers to must travel as the name.
-          const match = categories.find(
-            (category) =>
-              !category.archivedAt &&
-              normalizeHumanName(category.name) === normalizeHumanName(next),
-          );
-          onChange(match?.id ?? "", match?.name ?? next);
+          // The id as soon as the name matches and the text as it was typed,
+          // for the reason `PayeeInput` gives: a match on the way to a longer
+          // name is not the end of the typing.
+          onChange(matching(next)?.id ?? "", next);
+        }}
+        onBlur={() => {
+          // The spelling already in the ledger once the field is left, so it
+          // shows what the entry will actually be filed under.
+          const match = matching(categoryName);
+          if (match && match.name !== categoryName) onChange(match.id, match.name);
         }}
         placeholder="Type to search or add"
       />
@@ -708,6 +755,78 @@ export function CategoryPicker({
     </div>
   );
 }
+
+/**
+ * Which kind a category that does not exist yet is created as.
+ *
+ * Asked wherever one can be named, in the same words, because the direction of
+ * the entry naming it only guesses: a refund into a spending category nobody has
+ * made yet runs the other way.
+ */
+export function CategoryKindQuestion({
+  names,
+  type,
+  kind,
+  onChange,
+}: {
+  names: string[];
+  type: EntryType;
+  /** Undefined where the names hold different answers, which leaves neither chosen. */
+  kind: CategoryKind | undefined;
+  onChange: (kind: CategoryKind) => void;
+}) {
+  const group = useId();
+  const answers: [CategoryKind, string][] =
+    type === "deposit"
+      ? [
+          ["income", "Money you earned"],
+          ["expense", "A refund of money you spent"],
+        ]
+      : [
+          ["expense", "Money you spent"],
+          ["income", "Paying back money you earned"],
+        ];
+  return (
+    <>
+      {/* The question on screen, and the group named by it. It was only an
+          `aria-label`, so a sighted person met two radio buttons under the
+          category with nothing saying what they were choosing between. */}
+      <span className="radio-question" id={`${group}-question`}>
+        {names.length === 1
+          ? `What kind of category is “${names[0]}”?`
+          : "What kind of categories are these?"}
+      </span>
+      <div className="radio-row" role="radiogroup" aria-labelledby={`${group}-question`}>
+        {answers.map(([answer, label]) => (
+          <label className="check-label" key={answer}>
+            <input
+              type="radio"
+              name={group}
+              checked={kind === answer}
+              onChange={() => onChange(answer)}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
+ * The answer that question shows for a set of new names: theirs, where they agree.
+ *
+ * A leg can hold an answer of its own, which an import or an agent gave it, and
+ * the server takes that over the entry's. Shown the entry's alone, the question
+ * said "Money you spent" over legs about to be made as income, and answering it
+ * changed neither.
+ */
+const sharedKind = (named: readonly { kind: CategoryKind | undefined }[]) =>
+  new Set(named.map(({ kind }) => kind)).size === 1 ? named[0]!.kind : undefined;
+
+/** Legs as they are once the question over all of them has been answered. */
+const withoutOwnKinds = (legs: TransactionFormLeg[]) =>
+  legs.some((leg) => leg.categoryKind) ? legs.map((leg) => ({ ...leg, categoryKind: "" })) : legs;
 
 /**
  * The category side of the form: one picker, or one row per share of a split.
@@ -786,8 +905,11 @@ function CategoryLegs({
             // whole amount, so splitting starts from what is on screen rather
             // than from nothing.
             onCategoryChange("", "");
+            // A total nobody has settled yet stays the total's question: the
+            // leg would show the text as an amount and not ask about it.
+            const amount = isMoney(total) ? total : "";
             onLegsChange([
-              { id: "", formKey: nextLegKey(), categoryId, categoryName, amount: total, note: "" },
+              { id: "", formKey: nextLegKey(), categoryId, categoryName, amount, note: "" },
               blank(),
             ]);
           }}
@@ -821,15 +943,20 @@ function CategoryLegs({
             categoryName={leg.categoryName}
             ariaLabel={`Category ${index + 1}`}
             onChange={(nextId, nextName) =>
-              replace(index, { categoryId: nextId, categoryName: nextName })
+              replace(index, {
+                categoryId: nextId,
+                categoryName: nextName,
+                // An answer was about the name it was given for.
+                ...(normalizeHumanName(nextName) === normalizeHumanName(leg.categoryName)
+                  ? {}
+                  : { categoryKind: "" }),
+              })
             }
           />
-          <Input
-            inputMode="decimal"
+          <MoneyInput
             value={leg.amount}
-            onChange={(event) => replace(index, { amount: event.target.value })}
+            onChange={(next) => replace(index, { amount: next })}
             placeholder="0.00"
-            pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
             aria-label={moneyLabel(`Amount for category ${index + 1}`, currency)}
             // The line saying what is left to assign is about every amount
             // here, and was pointed at by none of them.
@@ -918,23 +1045,45 @@ function useNotificationsAvailable() {
   return options.data ? options.data.notificationsAvailable : undefined;
 }
 
+/** Whether saving this reminder leaves the stored one's schedule as it is. */
+function keepsSchedule(
+  stored: NonNullable<TransactionTemplate["notification"]>,
+  next: TemplateNotification,
+) {
+  return (
+    stored.frequency === next.frequency &&
+    stored.anchorDate === next.anchorDate &&
+    stored.time === next.time &&
+    // The rest says how it repeats, and a one-time reminder leaves it out.
+    (next.frequency === null ||
+      (stored.interval === (next.interval ?? 1) &&
+        stored.monthPolicy === (next.monthPolicy ?? "last_day") &&
+        stored.weekendPolicy === (next.weekendPolicy ?? "allow") &&
+        stored.position?.ordinal === next.position?.ordinal &&
+        stored.position?.weekday === next.position?.weekday))
+  );
+}
+
 /**
  * The dates a reminder will actually send on, the way the schedule section of a
  * recurrence previews its own.
  *
- * Seeded from the day before the anchor, which is what the scheduler does, so
- * the anchor itself is the first thing owed and the list starts where somebody
- * expects. Unlike a recurrence there is no floor: a reminder anchored in the
- * past is somebody asking to be told about something they have already missed,
- * and the sweep collapses that backlog into one message.
+ * Seeded from the last one sent, or from the day before the anchor when none
+ * has been, which is what the scheduler does. Unlike a recurrence there is no
+ * floor: a reminder anchored in the past is somebody asking to be told about
+ * something they have already missed. The sweep collapses that backlog into one
+ * message about the most recent, so the list starts there rather than at an
+ * anchor years behind it that no message will ever name.
  */
 function reminderSendDates(
   rule: TemplateNotification,
+  sent: string | null,
+  today: string,
 ): { occurrenceDate: string; postedDate: string | null }[] {
   // A one-time reminder owes exactly one, on its anchor, and refuses the
   // policies that could move it.
   if (rule.frequency === null) {
-    return [{ occurrenceDate: rule.anchorDate, postedDate: rule.anchorDate }];
+    return sent ? [] : [{ occurrenceDate: rule.anchorDate, postedDate: rule.anchorDate }];
   }
   // Built out rather than spread: the contract leaves these optional, and the
   // defaults here are the ones the stored row carries, so the preview walks
@@ -948,8 +1097,15 @@ function reminderSendDates(
     position: rule.position ?? null,
   };
   const dates: { occurrenceDate: string; postedDate: string | null }[] = [];
-  let cursor = addDays(rule.anchorDate, -1);
+  let cursor = sent ?? addDays(rule.anchorDate, -1);
   try {
+    const owed = latestOccurrence(
+      repeating,
+      cursor,
+      today,
+      ({ postedDate }) => postedDate !== null && postedDate <= today,
+    );
+    if (owed) cursor = addDays(owed.occurrenceDate, -1);
     for (let attempts = 0; dates.length < 5 && attempts < 60; attempts += 1) {
       const next = nextOccurrenceAfter(repeating, cursor);
       cursor = next.occurrenceDate;
@@ -995,6 +1151,7 @@ export function TemplateForm({
   // other.
   const repeatGroup = useId();
   const monthDayGroup = useId();
+  const today = useToday(timezone);
   const source = template?.draft ?? initialDraft ?? {};
   const reminder = template?.notification ?? null;
   const [name, setName] = useState(template?.name ?? "");
@@ -1122,7 +1279,15 @@ export function TemplateForm({
   // stringifying the parsed rule, which costs more than the five dates it was
   // saving. Keying on the fields instead is the alternative that looks cheaper
   // and is not: it is what the recurrence preview did, and it went stale.
-  const reminderPreview = parsedReminder?.success ? reminderSendDates(parsedReminder.data) : [];
+  const reminderPreview = parsedReminder?.success
+    ? reminderSendDates(
+        parsedReminder.data,
+        // What was sent counts only for the schedule it was sent on: a save that
+        // changes the schedule starts it afresh.
+        reminder && keepsSchedule(reminder, parsedReminder.data) ? reminder.lastNotifiedDate : null,
+        today,
+      )
+    : [];
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -1209,7 +1374,16 @@ export function TemplateForm({
 
       {/* Clicking the chosen one again unsaves it, which is how a template holds
           no type at all — so these are toggles, not radios. */}
-      <TransactionTypeChoice allowNone value={type} onChange={setType} />
+      <TransactionTypeChoice
+        allowNone
+        value={type}
+        onChange={(next) => {
+          setType(next);
+          const held = carryAccounts(type, next, { fromAccountId, toAccountId });
+          setFromAccountId(held.fromAccountId);
+          setToAccountId(held.toAccountId);
+        }}
+      />
       {type ? (
         <Note>Chosen again to leave the type out, so it is picked each time.</Note>
       ) : (
@@ -1255,13 +1429,7 @@ export function TemplateForm({
         hint="Leave blank when it differs every time."
         name="draft.amount"
       >
-        <Input
-          inputMode="decimal"
-          value={amount}
-          onChange={(event) => setAmount(event.target.value)}
-          placeholder="0.00"
-          pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
-        />
+        <MoneyInput value={amount} onChange={setAmount} placeholder="0.00" />
       </Field>
 
       {type === "transfer" ? (
@@ -1270,12 +1438,10 @@ export function TemplateForm({
           label={moneyLabel("Amount received", currencyOf(toAccountId))}
           hint="For a transfer between currencies: what arrives on the other side. Leave blank when both accounts share a currency, or to fill it in each time."
         >
-          <Input
-            inputMode="decimal"
+          <MoneyInput
             value={destinationAmount}
-            onChange={(event) => setDestinationAmount(event.target.value)}
+            onChange={setDestinationAmount}
             placeholder="0.00"
-            pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
           />
         </Field>
       ) : null}
@@ -1688,8 +1854,17 @@ export function TransactionForm({
           : primaryAccountId,
     };
   };
+  // The second side of a transfer somebody has only given one account.
+  const otherAccountId = (chosen: string) =>
+    initial ? "" : (selectableAccounts(accounts).find(({ id }) => id !== chosen)?.id ?? "");
   const initialFormType = initial?.type ?? createType;
-  const initialAccountIds = defaultAccountIds(initialFormType);
+  // Only a new entry is started on an account. One already written says which it
+  // is on, and one that says nothing is a row waiting for somebody to choose:
+  // filled in here, it was saved onto the first account in the list by anybody
+  // who opened it to correct something else.
+  const initialAccountIds = initial
+    ? { fromAccountId: initial.fromAccountId ?? "", toAccountId: initial.toAccountId ?? "" }
+    : defaultAccountIds(initialFormType);
   const [type, setType] = useState<TransactionType>(initialFormType);
   const [date, setDate] = useState(
     () => initial?.date ?? calendarDateInTimezone(new Date(), timezone),
@@ -1719,12 +1894,8 @@ export function TransactionForm({
     })),
   );
   const [notes, setNotes] = useState(initial?.notes ?? "");
-  const [fromAccountId, setFromAccountId] = useState(
-    initial?.fromAccountId || initialAccountIds.fromAccountId,
-  );
-  const [toAccountId, setToAccountId] = useState(
-    initial?.toAccountId || initialAccountIds.toAccountId,
-  );
+  const [fromAccountId, setFromAccountId] = useState(initialAccountIds.fromAccountId);
+  const [toAccountId, setToAccountId] = useState(initialAccountIds.toAccountId);
   const [amount, setAmount] = useState(initial?.amount ?? "");
   const [destinationAmount, setDestinationAmount] = useState(initial?.destinationAmount ?? "");
   const [mode, setMode] = useState<SaveMode>(initialMode);
@@ -1748,7 +1919,6 @@ export function TransactionForm({
   const [categoryKind, setCategoryKind] = useState<CategoryKind | "">(() =>
     asCategoryKind(initial?.categoryKind),
   );
-  const categoryKindGroup = useId();
   const [repeatNotice, setRepeatNotice] = useState("");
 
   const modeGroup = useId();
@@ -1778,8 +1948,7 @@ export function TransactionForm({
       )?.name ??
       initial?.categoryName ??
       "",
-    fromAccountId: initial?.fromAccountId || initialAccountIds.fromAccountId,
-    toAccountId: initial?.toAccountId || initialAccountIds.toAccountId,
+    ...initialAccountIds,
     amount: initial?.amount ?? "",
     destinationAmount: initial?.destinationAmount ?? "",
   });
@@ -1793,17 +1962,20 @@ export function TransactionForm({
     queryFn: () => api<TransactionTemplate[]>("/api/v1/transaction-templates"),
   });
   const firstWritable = selectableAccounts(accounts)[0];
-  // Seeding state from a query that had not resolved at mount, which is the one
-  // copy `docs/standards/code/client.md` §1.1 allows. The defaults above read
-  // the first writable account while the list is still empty, so without this
-  // the form opens on a fresh session with no account chosen and the select
-  // showing nothing. Only ever fills a blank, and only from the same writable
-  // accounts: from here the field is the person's to change.
+  // Never on an entry that is already written, where a blank is what it says.
+  const writtenAlready = initial !== null;
   useEffect(() => {
+    if (writtenAlready) return;
+    // Seeding state from a query that had not resolved at mount, which is the
+    // one copy `docs/standards/code/client.md` §1.1 allows. The defaults above
+    // read the first writable account while the list is still empty, so without
+    // this the form opens on a fresh session with no account chosen and the
+    // select showing nothing. Only ever fills a blank, and only from the same
+    // writable accounts: from here the field is the person's to change.
     // oxlint-disable-next-line react/set-state-in-effect
     if (!fromAccountId && firstWritable) setFromAccountId(firstWritable.id);
     if (!toAccountId && firstWritable) setToAccountId(firstWritable.id);
-  }, [firstWritable, fromAccountId, toAccountId]);
+  }, [firstWritable, fromAccountId, toAccountId, writtenAlready]);
 
   // Only a transfer clears the category, because only a transfer files under
   // none. Against-the-direction is a refund, not a mismatch.
@@ -1838,6 +2010,7 @@ export function TransactionForm({
     // which is what stops it being derived.
     // oxlint-disable-next-line react/set-state-in-effect
     setCategoryKind("");
+    setLegs(withoutOwnKinds);
   }, [type]);
 
   /**
@@ -1846,11 +2019,12 @@ export function TransactionForm({
    *
    * Worked out during render rather than copied into the state behind the field,
    * because an id and a name are not two facts to keep in step: while an id is
-   * set the category list decides the name, and typing clears the id in the same
-   * change, so the typed text takes over the moment there is no id. As state it
-   * was a copy that lagged the categories query by a render, and the effect that
-   * kept it up to date could not name the state it read without re-running on
-   * every keystroke.
+   * set the category list decides the name, and typing a different one clears the
+   * id in the same change, so the typed text takes over the moment there is no
+   * id. The text also stands while it is only another way of writing the same
+   * name, which is what typing past it goes through. As state it was a copy that
+   * lagged the categories query by a render, and the effect that kept it up to
+   * date could not name the state it read without re-running on every keystroke.
    *
    * Only the field needs it, and everywhere else the two already agree. The
    * submit sends a name only when `categoryId` is empty. `namedKinds` below
@@ -1858,9 +2032,12 @@ export function TransactionForm({
    * back to the name when the id names nothing this list has - which is the
    * same case this derivation falls back in.
    */
+  const chosenCategoryName = categories.find((category) => category.id === categoryId)?.name;
   const shownCategoryName =
-    (categoryId ? categories.find((category) => category.id === categoryId)?.name : undefined) ??
-    categoryName;
+    chosenCategoryName !== undefined &&
+    normalizeHumanName(chosenCategoryName) !== normalizeHumanName(categoryName)
+      ? chosenCategoryName
+      : categoryName;
 
   const source = accounts.find((account) => account.id === fromAccountId);
   const destination = accounts.find((account) => account.id === toAccountId);
@@ -1894,8 +2071,13 @@ export function TransactionForm({
    * split still count toward the preview below.
    */
   const namedCategories = splitting
-    ? legs.map((leg) => ({ id: leg.categoryId, name: leg.categoryName }))
-    : [{ id: categoryId, name: categoryName }];
+    ? legs.map((leg) => ({ id: leg.categoryId, name: leg.categoryName, own: leg.categoryKind }))
+    : [{ id: categoryId, name: categoryName, own: "" }];
+
+  // The kind a name with nothing behind it will be created as: what was chosen
+  // if anything was, and the entry's own direction otherwise, which is what the
+  // server falls back to.
+  const newCategoryKind: CategoryKind = categoryKind || (type === "deposit" ? "income" : "expense");
 
   /**
    * What each of those is, as far as the form can tell.
@@ -1905,7 +2087,7 @@ export function TransactionForm({
    * Matching on id alone read a staged draft's category name — which arrives
    * without one — as a category about to be created.
    */
-  const namedKinds = namedCategories.map(({ id, name }) => {
+  const namedKinds = namedCategories.map(({ id, name, own }) => {
     const known =
       categories.find((category) => category.id === id) ??
       (name.trim()
@@ -1914,20 +2096,16 @@ export function TransactionForm({
           )
         : undefined);
     if (known) return { kind: known.kind, existing: true, name };
-    if (name.trim()) return { kind: undefined, existing: false, name };
+    // A name with no category behind it yet will be created by the server under
+    // its leg's own answer, or under the entry's.
+    if (name.trim()) return { kind: asCategoryKind(own) || newCategoryKind, existing: false, name };
     return { kind: undefined, existing: true, name };
   });
 
   // Names with no category behind them yet, which is the only case where the
   // choice below has anything to decide.
-  const newCategoryNames = namedKinds
-    .filter((entry) => !entry.existing)
-    .map((entry) => entry.name.trim());
-
-  // The kind a name with nothing behind it will be created as: what was chosen
-  // if anything was, and the entry's own direction otherwise, which is what the
-  // server falls back to.
-  const newCategoryKind: CategoryKind = categoryKind || (type === "deposit" ? "income" : "expense");
+  const newCategories = namedKinds.filter((entry) => !entry.existing);
+  const newCategoryNames = newCategories.map((entry) => entry.name.trim());
 
   /**
    * The side of the books this entry will land on, previewed.
@@ -1944,12 +2122,11 @@ export function TransactionForm({
       : resolveEntrySide(
           type,
           namedKinds
-            // A name with no category behind it yet will be created by the
-            // server under the kind chosen below, so it counts as that kind.
-            // Leaving it out made the form approve a split naming an existing
-            // income category and a new one, which the server then refused with
-            // a 422 the screen had not predicted.
-            .map((entry) => entry.kind ?? (entry.existing ? undefined : newCategoryKind))
+            // One about to be created counts as the kind it will be. Leaving
+            // it out made the form approve a split naming an existing income
+            // category and a new one, which the server then refused with a 422
+            // the screen had not predicted.
+            .map((entry) => entry.kind)
             .filter((kind): kind is CategoryKind => Boolean(kind)),
         );
   const entrySideError = entrySide && !entrySide.ok ? entrySide.message : "";
@@ -2031,7 +2208,8 @@ export function TransactionForm({
     };
 
     const nextType = draft.type ?? (previous.has("type") ? base.type : type);
-    const accountIds = defaultAccountIds(nextType);
+    const held = carryAccounts(type, nextType, { fromAccountId, toAccountId }, otherAccountId);
+    const before = carryAccounts(base.type, nextType, base, otherAccountId);
 
     setType(nextType);
     take("date", draft.date, base.date, setDate);
@@ -2060,11 +2238,8 @@ export function TransactionForm({
     };
     for (const side of ["fromAccountId", "toAccountId"] as const) {
       const set = side === "fromAccountId" ? setFromAccountId : setToAccountId;
-      const current = side === "fromAccountId" ? fromAccountId : toAccountId;
-      const restore = base[side] || accountIds[side];
-      if (draft[side] !== undefined) set(resolveAccount(draft[side], restore));
-      else if (previous.has(side)) set(restore);
-      else if (!current) set(accountIds[side]);
+      if (draft[side] !== undefined) set(resolveAccount(draft[side], before[side]));
+      else set(previous.has(side) ? before[side] : held[side]);
     }
 
     // A split template replaces the whole category side, because legs and a
@@ -2161,11 +2336,13 @@ export function TransactionForm({
             : initial?.categoryId
               ? null
               : initial?.categoryName || null,
-        // Only ever about a name with nothing behind it, so it is sent only
-        // when one is in play and somebody chose against the direction. The
-        // server ignores it otherwise, but sending it regardless would put a
-        // field in the audit trail that decided nothing.
-        ...(categoryKind && newCategoryNames.length > 0 ? { categoryKind } : {}),
+        // Only ever about a name with nothing behind it. Sent as the form shows
+        // it, whether or not anybody moved it: a row in the queue that says
+        // nothing is settled by what the other rows naming the category do, and
+        // this one was on screen as "Money you spent".
+        ...(newCategoryNames.length > 0 && (type !== "transfer" || categoryKind)
+          ? { categoryKind: newCategoryKind }
+          : {}),
         ...(splitting
           ? {
               legs: legs.map((leg) => {
@@ -2326,17 +2503,9 @@ export function TransactionForm({
         value={type}
         onChange={(next) => {
           setType(next);
-          if (transaction || staged || !next) return;
-          const { fromAccountId: primaryAccountId, toAccountId: nextToAccountId } =
-            defaultAccountIds(next);
-          if (next === "withdrawal") {
-            setFromAccountId(primaryAccountId);
-          } else if (next === "deposit") {
-            setToAccountId(primaryAccountId);
-          } else {
-            setFromAccountId(primaryAccountId);
-            setToAccountId(nextToAccountId);
-          }
+          const held = carryAccounts(type, next, { fromAccountId, toAccountId }, otherAccountId);
+          setFromAccountId(held.fromAccountId);
+          setToAccountId(held.toAccountId);
         }}
       />
       <div className="two-columns">
@@ -2402,14 +2571,7 @@ export function TransactionForm({
               : moneyLabel("Amount", (type === "deposit" ? destination : source)?.currency)
           }
         >
-          <Input
-            required
-            inputMode="decimal"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            placeholder="0.00"
-            pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
-          />
+          <MoneyInput required value={amount} onChange={setAmount} placeholder="0.00" />
         </Field>
         {crossCurrency ? (
           <Field
@@ -2417,13 +2579,11 @@ export function TransactionForm({
             label={moneyLabel("Amount received", destination?.currency)}
             hint="The implied rate is saved with the transfer"
           >
-            <Input
+            <MoneyInput
               required
-              inputMode="decimal"
               value={destinationAmount}
-              onChange={(event) => setDestinationAmount(event.target.value)}
+              onChange={setDestinationAmount}
               placeholder="0.00"
-              pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
             />
           </Field>
         ) : null}
@@ -2466,42 +2626,15 @@ export function TransactionForm({
             currency={(type === "deposit" ? destination : source)?.currency}
           />
           {newCategoryNames.length > 0 ? (
-            <>
-              {/* The question on screen, and the group named by it. It was only an
-                `aria-label`, so a sighted person met two radio buttons under the
-                category with nothing saying what they were choosing between. */}
-              <span className="radio-question" id={`${categoryKindGroup}-question`}>
-                {newCategoryNames.length === 1
-                  ? `What kind of category is “${newCategoryNames[0]}”?`
-                  : "What kind of categories are these?"}
-              </span>
-              <div
-                className="radio-row"
-                role="radiogroup"
-                aria-labelledby={`${categoryKindGroup}-question`}
-              >
-                <label className="check-label">
-                  <input
-                    type="radio"
-                    name={categoryKindGroup}
-                    checked={newCategoryKind === (type === "deposit" ? "income" : "expense")}
-                    onChange={() => setCategoryKind("")}
-                  />
-                  {type === "deposit" ? "Money you earned" : "Money you spent"}
-                </label>
-                <label className="check-label">
-                  <input
-                    type="radio"
-                    name={categoryKindGroup}
-                    checked={newCategoryKind === (type === "deposit" ? "expense" : "income")}
-                    onChange={() => setCategoryKind(type === "deposit" ? "expense" : "income")}
-                  />
-                  {type === "deposit"
-                    ? "A refund of money you spent"
-                    : "Paying back money you earned"}
-                </label>
-              </div>
-            </>
+            <CategoryKindQuestion
+              names={newCategoryNames}
+              type={type}
+              kind={sharedKind(newCategories)}
+              onChange={(answer) => {
+                setCategoryKind(answer);
+                setLegs(withoutOwnKinds);
+              }}
+            />
           ) : null}
         </Field>
       )}
@@ -2758,7 +2891,6 @@ export function RecurrenceForm({
   const [categoryKind, setCategoryKind] = useState<CategoryKind | "">(() =>
     asCategoryKind(shape && "categoryKind" in shape ? shape.categoryKind : undefined),
   );
-  const categoryKindGroup = useId();
   // A stored shape may name its category rather than cite one, the way a CSV
   // import or an agent leaves it. Seeding from the id alone dropped the name on
   // the floor, and saving then wrote the recurrence back with no category.
@@ -2886,6 +3018,22 @@ export function RecurrenceForm({
     if (keptLegs.some((leg, index) => leg !== legs[index])) setLegs(keptLegs);
   }, [categories, categoryId, legs, type]);
 
+  // What the effect above emptied, for as long as the field it was in is empty:
+  // a blank Category on a schedule that has one says nothing about why.
+  const categoryLeftBlank =
+    legs.length > 0
+      ? legs.some((leg) => !leg.categoryId && !leg.categoryName.trim())
+      : !categoryId && !categoryName.trim();
+  const archivedName = categoryLeftBlank
+    ? categories.find(
+        (category) =>
+          category.archivedAt &&
+          [shape?.categoryId, ...(shape?.legs ?? []).map((leg) => leg.categoryId)].includes(
+            category.id,
+          ),
+      )?.name
+    : undefined;
+
   // The watermark the scheduler will seek from, not one derived from the anchor.
   // A positioned rule's first occurrence can fall earlier in the anchor's month,
   // so seeding from the anchor previewed a first date the scheduler would skip
@@ -2945,7 +3093,10 @@ export function RecurrenceForm({
           ...(trimmed(notes) ? { notes: trimmed(notes) } : {}),
           // Only where it decides something: a name that already exists keeps
           // the kind it has, so sending one there would be noise.
-          ...(categoryKind && newCategoryNames.length > 0 ? { categoryKind } : {}),
+          // Sent as the form shows it, for the reason the transaction form does.
+          ...(newCategoryNames.length > 0 && (type !== "transfer" || categoryKind)
+            ? { categoryKind: newCategoryKind }
+            : {}),
         },
         schedule: parsedSchedule.data,
         notifyOnCreate,
@@ -2992,21 +3143,25 @@ export function RecurrenceForm({
    * has carried `categoryKind` since the refund work; only this form did not
    * ask, so an agent could set it and a person could not.
    */
-  const namedForKind = splitting
-    ? legs.map((leg) => ({ id: leg.categoryId, name: leg.categoryName }))
-    : [{ id: categoryId, name: categoryName }];
-  const newCategoryNames = namedForKind
-    .filter(({ id, name }) => {
-      if (!name.trim()) return false;
-      const known =
-        categories.find((category) => category.id === id) ??
-        categories.find(
-          (category) => normalizeHumanName(category.name) === normalizeHumanName(name),
-        );
-      return !known;
-    })
-    .map(({ name }) => name.trim());
   const newCategoryKind: CategoryKind = categoryKind || (type === "deposit" ? "income" : "expense");
+  const namedForKind = (
+    splitting
+      ? legs.map((leg) => ({ id: leg.categoryId, name: leg.categoryName, own: leg.categoryKind }))
+      : [{ id: categoryId, name: categoryName, own: "" }]
+  ).map(({ id, name, own }) => {
+    const known =
+      categories.find((category) => category.id === id) ??
+      (name.trim()
+        ? categories.find(
+            (category) => normalizeHumanName(category.name) === normalizeHumanName(name),
+          )
+        : undefined);
+    const isNew = !known && name.trim() !== "";
+    const kind = known?.kind ?? (isNew ? asCategoryKind(own) || newCategoryKind : undefined);
+    return { name, kind, isNew };
+  });
+  const newCategories = namedForKind.filter(({ isNew }) => isNew);
+  const newCategoryNames = newCategories.map(({ name }) => name.trim());
   // The same rule TransactionForm previews, for a harsher reason: a one-time
   // mixed split is refused once at the moment somebody is looking, while a
   // recurrence that saved cleanly proposes an uncommittable row every
@@ -3018,17 +3173,7 @@ export function RecurrenceForm({
       : resolveEntrySide(
           type,
           namedForKind
-            .map(({ id, name }) => {
-              const known =
-                categories.find((category) => category.id === id) ??
-                (name.trim()
-                  ? categories.find(
-                      (category) => normalizeHumanName(category.name) === normalizeHumanName(name),
-                    )
-                  : undefined);
-              if (known) return known.kind;
-              return name.trim() ? newCategoryKind : undefined;
-            })
+            .map(({ kind }) => kind)
             .filter((kind): kind is CategoryKind => Boolean(kind)),
         );
   const entrySideError = entrySide && !entrySide.ok ? entrySide.message : "";
@@ -3078,7 +3223,15 @@ export function RecurrenceForm({
         />
       </Field>
 
-      <TransactionTypeChoice value={type} onChange={setType} />
+      <TransactionTypeChoice
+        value={type}
+        onChange={(next) => {
+          setType(next);
+          const held = carryAccounts(type, next, { fromAccountId, toAccountId });
+          setFromAccountId(held.fromAccountId);
+          setToAccountId(held.toAccountId);
+        }}
+      />
 
       {/* Required, as the shared schema says ("Payee is required") and as the
           transaction form's payee already was: a field neither marked optional
@@ -3134,13 +3287,7 @@ export function RecurrenceForm({
           }
           hint="Leave blank when it differs every time. Each proposal then waits on Staged transactions for a number."
         >
-          <Input
-            inputMode="decimal"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            placeholder="0.00"
-            pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
-          />
+          <MoneyInput value={amount} onChange={setAmount} placeholder="0.00" />
         </Field>
         {crossCurrency ? (
           <Field
@@ -3149,12 +3296,10 @@ export function RecurrenceForm({
             optional
             hint="Leave blank unless the rate is agreed in advance."
           >
-            <Input
-              inputMode="decimal"
+            <MoneyInput
               value={destinationAmount}
-              onChange={(event) => setDestinationAmount(event.target.value)}
+              onChange={setDestinationAmount}
               placeholder="0.00"
-              pattern="(0|[1-9][0-9]{0,25})(\.[0-9]{1,18})?"
             />
           </Field>
         ) : null}
@@ -3170,6 +3315,11 @@ export function RecurrenceForm({
           // Category group never said it was wrong and nothing pointed at the
           // sentence (`web.md` 8.1).
           error={entrySideError || undefined}
+          hint={
+            archivedName
+              ? `“${archivedName}” is archived. Choose another category, or type its name to bring it back.`
+              : undefined
+          }
           name={["shape.categoryId", "shape.categoryName", "shape.categoryKind", "shape.legs"]}
         >
           <CategoryLegs
@@ -3186,42 +3336,15 @@ export function RecurrenceForm({
             currency={(type === "deposit" ? receivingAccount : sendingAccount)?.currency}
           />
           {newCategoryNames.length > 0 ? (
-            <>
-              {/* The question on screen, and the group named by it. It was only an
-                `aria-label`, so a sighted person met two radio buttons under the
-                category with nothing saying what they were choosing between. */}
-              <span className="radio-question" id={`${categoryKindGroup}-question`}>
-                {newCategoryNames.length === 1
-                  ? `What kind of category is “${newCategoryNames[0]}”?`
-                  : "What kind of categories are these?"}
-              </span>
-              <div
-                className="radio-row"
-                role="radiogroup"
-                aria-labelledby={`${categoryKindGroup}-question`}
-              >
-                <label className="check-label">
-                  <input
-                    type="radio"
-                    name={categoryKindGroup}
-                    checked={newCategoryKind === (type === "deposit" ? "income" : "expense")}
-                    onChange={() => setCategoryKind("")}
-                  />
-                  {type === "deposit" ? "Money you earned" : "Money you spent"}
-                </label>
-                <label className="check-label">
-                  <input
-                    type="radio"
-                    name={categoryKindGroup}
-                    checked={newCategoryKind === (type === "deposit" ? "expense" : "income")}
-                    onChange={() => setCategoryKind(type === "deposit" ? "expense" : "income")}
-                  />
-                  {type === "deposit"
-                    ? "A refund of money you spent"
-                    : "Paying back money you earned"}
-                </label>
-              </div>
-            </>
+            <CategoryKindQuestion
+              names={newCategoryNames}
+              type={type}
+              kind={sharedKind(newCategories)}
+              onChange={(answer) => {
+                setCategoryKind(answer);
+                setLegs(withoutOwnKinds);
+              }}
+            />
           ) : null}
         </Field>
       )}

@@ -353,7 +353,9 @@ export function LineChart({ buckets, series, currency, title, bucket }: ChartPro
   // whole stride whenever thinning stopped short of the final bucket.
   const timeLabels = labeledBuckets(buckets.length, labelBudget(plot.width)).map((index) => ({
     key: buckets[index]!.start,
-    text: bucketLabel(buckets[index]!.start, bucket),
+    // The day the point is the balance on. A month, a quarter or a year is named
+    // the same from either end; a week is not.
+    text: bucketLabel(buckets[index]!.end, bucket),
     at: (columnCenter(index, buckets.length) / VIEW.width) * 100,
     edge: index === 0 ? ("start" as const) : index === buckets.length - 1 ? ("end" as const) : null,
   }));

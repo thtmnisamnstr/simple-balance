@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { chooseByKeyboard } from "./support/ledger-file-import.js";
 
@@ -16,7 +17,7 @@ const person = {
   name: "CSV Accounts",
 };
 
-async function signUp(page: Page) {
+async function signUp(page: Page, email = person.email) {
   await page.goto("/");
   const toggle = page.getByRole("button", { name: "Sign up" });
   const heading = page.getByRole("heading", { name: "Create your account" });
@@ -24,7 +25,7 @@ async function signUp(page: Page) {
   if (await toggle.isVisible()) await toggle.click();
   await expect(heading).toBeVisible();
   await page.getByLabel("Your name").fill(person.name);
-  await page.getByLabel("Email address").fill(person.email);
+  await page.getByLabel("Email address").fill(email);
   await page.getByLabel(/^Password/).fill(person.password);
   await page.getByLabel(/^Confirm password/).fill(person.password);
   await page.getByRole("button", { name: "Create account" }).click();
@@ -78,4 +79,60 @@ test("a file naming two accounts is imported from the keyboard", async ({ page }
   await page.goto("/accounts");
   await expect(page.getByRole("link", { name: "Everyday" }).first()).toBeVisible();
   await expect(page.getByText("Visa")).toHaveCount(0);
+});
+
+/**
+ * The words say to drop a file in, and one dropped opened in the tab instead: the
+ * input that takes it was one pixel wide. A drag sent through the browser rather
+ * than an event made in the page, because what is being asked is which element a
+ * real drop lands on.
+ */
+test("a file is taken wherever it is dropped, and shows how it will be read", async ({
+  page,
+}, testInfo) => {
+  await signUp(page, `csv-drop-${Date.now()}@example.com`);
+  await page.goto("/import");
+  const path = testInfo.outputPath("dropped.csv");
+  await writeFile(path, file);
+  const devtools = await page.context().newCDPSession(page);
+  const zones = page.locator(".file-drop");
+  await expect(zones).toHaveCount(2);
+  for (const index of [1, 0]) {
+    const zone = zones.nth(index);
+    await zone.scrollIntoViewIfNeeded();
+    const box = (await zone.boundingBox())!;
+    for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+      await devtools.send("Input.dispatchDragEvent", {
+        type,
+        x: box.x + 12,
+        y: box.y + box.height - 12,
+        data: { items: [], files: [path], dragOperationsMask: 1 },
+      });
+    }
+    // The second zone takes Simple Balance files and says this is not one, which
+    // is an answer from the same place.
+    await expect(
+      index === 0 ? page.getByLabel("Account column") : page.getByRole("alert").first(),
+    ).toBeVisible();
+  }
+  await expect(page.getByLabel("Account column")).toHaveValue("Account");
+  await expect(page).toHaveURL(/\/import$/);
+
+  // And what is checked before staging is on screen beside it: the amount and
+  // the verdict were past the edge of a card a third of the page wide.
+  for (const name of ["Everyday", "Visa"]) {
+    await page.getByLabel(`"${name}" goes to`).selectOption("leave_staged");
+  }
+  await page.getByRole("button", { name: "Dry run" }).click();
+  await expect(page.getByRole("heading", { name: "As it will be read" })).toBeVisible();
+  const cutOff = await page.locator(".import-preview .preview-table-wrap").evaluate((frame) => {
+    const edge = frame.getBoundingClientRect().right;
+    return ["Date", "Payee", "Amount", "Status"].filter((name) => {
+      const heading = [...frame.querySelectorAll("thead th")].find(
+        (cell) => cell.textContent === name,
+      );
+      return !heading || heading.getBoundingClientRect().right > edge;
+    });
+  });
+  expect(cutOff).toEqual([]);
 });

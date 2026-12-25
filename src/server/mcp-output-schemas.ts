@@ -1331,8 +1331,16 @@ export const budgetReportResultSchema = z.object({
           "True while the period is still running, so its spending is a total so far rather than a finished one. Do not report a partial period as under budget.",
         ),
       currency: z.string(),
-      budgeted: z.string().describe("Sum of the limits, as a decimal string."),
-      spent: z.string().describe("Sum of the actuals, as a decimal string."),
+      budgeted: z
+        .string()
+        .describe(
+          "Sum of the category rows' limits, as a decimal string. Leaves out a group's own budget.",
+        ),
+      spent: z
+        .string()
+        .describe(
+          "Sum of the category rows' actuals, as a decimal string, unbudgeted ones included. Not what was spent against the budgets; againstBudget is.",
+        ),
       carriedIn: z
         .string()
         .describe(
@@ -1341,6 +1349,16 @@ export const budgetReportResultSchema = z.object({
       available: z
         .string()
         .describe("Sum of budgeted and carriedIn, which is what there was to spend."),
+      againstBudget: z
+        .object({
+          budgeted: z.string(),
+          available: z.string().describe("budgeted with anything carried in."),
+          spent: z.string(),
+        })
+        .nullable()
+        .describe(
+          "What the period's budgets allow and what was spent on what they cover: the figures to use when saying whether a whole period is over or under. A group holding its own budget counts once, with everything its categories spent, and allows the larger of its own figure and its categories' together. Null when nothing in the period is budgeted.",
+        ),
       income: z
         .string()
         .describe(
@@ -1450,7 +1468,7 @@ export const forecastResultSchema = z.object({
   basis: z
     .enum(forecastBases)
     .describe(
-      "What the projected balance was worked out from. Recurrences alone, or recurrences plus the part of each category's budget they do not already cover.",
+      "What the projected balance was worked out from: entries dated ahead and recurrences alone, or those plus the part of each budget or of the recent average they do not already cover.",
     ),
   unprojectable: z
     .array(
@@ -1480,28 +1498,49 @@ export const forecastResultSchema = z.object({
           start: isoDateSchema,
           end: isoDateSchema,
           openingBalance: z.string().describe("What this period is projected to start with."),
-          expectedIncome: z.string(),
-          expectedSpending: z.string(),
+          expectedIncome: z
+            .string()
+            .describe(
+              "What this period is projected to bring in: entries already dated in it and after today, recurrences, and typicalIncome where the basis asks for it.",
+            ),
+          expectedSpending: z
+            .string()
+            .describe(
+              "What this period is projected to cost: entries already dated in it and after today, recurrences, and uncoveredBudget or typicalSpending where the basis asks for one.",
+            ),
           budgetedSpending: z
             .string()
             .describe(
-              "What the budgets intend for this period, reported whether or not the basis uses it: a period whose budgets dwarf its recurrences is one where the projected balance is optimistic, and only this says so. It counts the budgets whose amount is the number on them — a trailing average, a share of income and a sinking fund work theirs out from periods that have not happened, and are listed in unprojectable instead — and it counts categories rather than groups, so it will not always equal the budget report's own total for the same month.",
+              "What the budgets intend for this period, reported whether or not the basis uses it: a period whose budgets dwarf its recurrences is one where the projected balance is optimistic, and only this says so. It counts the budgets whose amount is the number on them — a trailing average, a share of income and a sinking fund work theirs out from periods that have not happened, and are listed in unprojectable instead. A group's own budget adds only what it allows beyond the budgets of its categories, so nothing is intended twice; the budget report's budgeted counts the category rows alone, so the two differ for a ledger that budgets by group.",
             ),
           uncoveredBudget: z
             .string()
-            .describe("The part of budgetedSpending no recurrence in the same category covers."),
+            .describe(
+              "The part of budgetedSpending nothing else in the period covers: no recurrence, no entry dated ahead, and in the first period nothing already spent.",
+            ),
           typicalSpending: z
             .string()
             .describe(
-              'What this ledger has typically spent in a period like this one, averaged over recent finished periods. Zero under any basis but "recurring_and_history", which does not mean the ledger spends nothing — it means the basis did not ask.',
+              'The part of expectedSpending that came from history: what this ledger typically spends in a period like this one, averaged over recent finished periods, less whatever the period already holds. Never more than expectedSpending. Zero under any basis but "recurring_and_history", which does not mean the ledger spends nothing — it means the basis did not ask.',
             ),
           typicalIncome: z
             .string()
             .describe(
-              'What this ledger has typically received in a period like this one, on the same average. Zero under any basis but "recurring_and_history".',
+              'The part of expectedIncome that came from history, on the same average and with the same subtraction. Never more than expectedIncome. Zero under any basis but "recurring_and_history".',
             ),
           projectedBalance: z.string(),
-          occurrences: z.number().int(),
+          occurrences: z
+            .number()
+            .int()
+            .describe(
+              "How many recurrence occurrences fall in this period and are not already an entry.",
+            ),
+          datedEntries: z
+            .number()
+            .int()
+            .describe(
+              "How many entries already in the books, dated in this period and after today, the expected figures count.",
+            ),
         }),
       ),
     }),

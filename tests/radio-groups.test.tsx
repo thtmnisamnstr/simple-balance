@@ -5,7 +5,12 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, Category, Session } from "../src/client/api.js";
-import { RecurrenceForm, TemplateForm, TransactionForm } from "../src/client/forms.js";
+import {
+  CategoryKindQuestion,
+  RecurrenceForm,
+  TemplateForm,
+  TransactionForm,
+} from "../src/client/forms.js";
 import { LedgerFileExport } from "../src/client/pages/ImportPage.js";
 import SettingsPage from "../src/client/pages/SettingsPage.js";
 import { BrowserRouter } from "../src/client/router.js";
@@ -403,6 +408,17 @@ describe("radio groups", () => {
         accounts={accounts}
         categories={categories}
         onDone={() => {}}
+      />,
+    ],
+    [
+      "CategoryKindQuestion",
+      "a category nobody has made yet",
+      <CategoryKindQuestion
+        key="CategoryKindQuestion"
+        names={["Gadgets"]}
+        type="deposit"
+        kind="income"
+        onChange={() => {}}
       />,
     ],
     ["SettingsPage", "the settings page", <SettingsPage key="SettingsPage" session={session} />],

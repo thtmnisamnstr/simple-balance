@@ -1,28 +1,34 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { normalizeHumanName } from "../src/shared/names.js";
 
 /**
- * One rule for comparing payee names, spelled in SQL in five places.
+ * One rule for comparing payee names, spelled in SQL in three places: the
+ * function every query calls, and the two indexes built on it.
  *
  * It is the same rule every time — NFKC, trim, collapse whitespace, lower — and
- * it has to be, because the value it is compared against is normalized in
- * JavaScript by `normalizeHumanName`. A spelling that differs does not raise: it
- * silently fails to match. One of the five had dropped the NFKC and read
- * "Match the same way payees are compared elsewhere" directly above, so
- * filtering the queue by a payee holding a ligature returned nothing at all.
+ * a spelling that differs does not raise: it silently fails to match. It was in
+ * five places, and one had dropped the NFKC and read "Match the same way payees
+ * are compared elsewhere" directly above, so filtering the queue by a payee
+ * holding a ligature returned nothing at all. Three of the five are `isPayee`
+ * now, and a query that spells its own is what this looks for.
  *
- * Two of the five are index expressions. Those have to match exactly or the
+ * The other two are index expressions. Those have to match exactly or the
  * planner will not use the index for the query it was created for — it is not
  * wrong, just quietly useless.
  */
-const FILES = [
-  "src/server/services/payees.ts",
-  "src/server/services/transactions.ts",
-  "src/server/services/staging.ts",
+const SPELLED_IN = [
   "src/server/db/schema.ts",
+  "src/server/db/schema.ts",
+  "src/server/services/payees.ts",
 ];
+
+const server = path.join(import.meta.dirname, "..", "src/server");
+const FILES = readdirSync(server, { recursive: true, encoding: "utf8" })
+  .filter((file) => file.endsWith(".ts"))
+  .map((file) => `src/server/${file}`)
+  .sort();
 
 const read = (file: string) => readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
 
@@ -53,7 +59,7 @@ describe("comparing payee names", () => {
   const all = FILES.flatMap((file) => spellings(read(file)).map((shape) => ({ file, shape })));
 
   it("is spelled the same way everywhere it is spelled in SQL", () => {
-    expect(all.length, "the expressions were found at all").toBeGreaterThan(4);
+    expect(all.map((one) => one.file)).toEqual(SPELLED_IN);
     const distinct = [...new Set(all.map((one) => one.shape))];
     expect(
       distinct,

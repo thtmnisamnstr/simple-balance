@@ -222,6 +222,17 @@ type BudgetPeriodView = {
   /** Sum of `available`, which is `budgeted` plus `carriedIn`. */
   available: string;
   /**
+   * The one comparison of a whole period with its budgets that is fair: what
+   * they allow, and what was spent on what they cover.
+   *
+   * The four totals above cannot answer it. They add up the category rows, so
+   * `spent` holds money nobody budgeted for and `budgeted` leaves out every
+   * group that holds a budget of its own, and dividing one by the other called
+   * a month over budget for its uncategorized spending. Null when the period
+   * budgets nothing, which is not the same as budgeting zero.
+   */
+  againstBudget: { budgeted: string; available: string; spent: string } | null;
+  /**
    * What arrived in this period, in this currency, from the income side.
    *
    * A fact rather than a budget, and reported whether or not anything uses it:
@@ -1329,6 +1340,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
         spent: ZERO,
         carriedIn: ZERO,
         available: ZERO,
+        againstBudget: null,
         income: ZERO,
         unfunded: null,
         toAssign: null,
@@ -1543,6 +1555,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
       }
       period.spent = canonicalDecimal(decimal(period.spent).plus(row.actual));
     }
+    period.againstBudget = againstBudget(period, membership);
   }
 
   return {
@@ -1558,6 +1571,60 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
     // reporting a fold to a ledger with no envelopes in it would be answering a
     // question nobody asked.
     rollover: carrying.some((plan) => plan.rollover) ? { from: queryStart, clipped } : null,
+  };
+}
+
+/**
+ * What this period's budgets allow against what was spent on what they cover,
+ * with nothing counted twice and nothing counted that no budget is about.
+ *
+ * A `standalone` group with a budget covers every category in it, budgeted or
+ * not, so its spending goes in whole and once, and it allows the larger of its
+ * own figure and its categories' added up. Those are two plans over one set of
+ * spending rather than twice the money, which is how `toAssign` and the
+ * forecast read a group beside its members too. Every other budgeted category
+ * stands for itself, a `sum_of_children` group's included: that group's figure
+ * is its categories' and adding it would be the double.
+ *
+ * Asked after the fold and after the unbudgeted rows are dropped, and the same
+ * whether they were: a group row already holds what all of its categories
+ * spent, so a caller who asked for the budgeted rows alone gets this figure
+ * and not a smaller one.
+ */
+function againstBudget(
+  period: BudgetPeriodView,
+  membership: ReadonlyMap<string, string>,
+): BudgetPeriodView["againstBudget"] {
+  const holding = period.groups.filter(
+    (group) => group.policy === "standalone" && group.limit !== null,
+  );
+  const held = new Set(holding.map((group) => group.groupId));
+  const budgeted = period.rows.filter((row) => row.limit !== null);
+  const groupOf = (row: BudgetPeriodRow) =>
+    row.categoryId === null ? undefined : membership.get(row.categoryId);
+  const alone = budgeted.filter((row) => !held.has(groupOf(row) ?? ""));
+  if (holding.length === 0 && alone.length === 0) return null;
+
+  const sumOf = (rows: readonly BudgetPeriodRow[], of: (row: BudgetPeriodRow) => string | null) =>
+    rows.reduce((total, row) => total.plus(of(row) ?? ZERO), decimal(ZERO));
+  const limitOf = (row: { limit: string | null }) => row.limit;
+  const availableOf = (row: { limit: string | null; available: string | null }) =>
+    row.available ?? row.limit;
+  let limit = sumOf(alone, limitOf);
+  let available = sumOf(alone, availableOf);
+  let spent = sumOf(alone, (row) => row.actual);
+  for (const group of holding) {
+    const members = budgeted.filter((row) => groupOf(row) === group.groupId);
+    const larger = (own: string | null, theirs: ReturnType<typeof decimal>) =>
+      theirs.cmp(own ?? ZERO) > 0 ? theirs : decimal(own ?? ZERO);
+    limit = limit.plus(larger(limitOf(group), sumOf(members, limitOf)));
+    available = available.plus(larger(availableOf(group), sumOf(members, availableOf)));
+    spent = spent.plus(group.actual);
+  }
+  return {
+    budgeted: canonicalDecimal(limit),
+    available: canonicalDecimal(available),
+    spent: canonicalDecimal(spent),
   };
 }
 

@@ -627,7 +627,12 @@ export default function CategoriesPage() {
             body="Group related categories so one budget can cover all of them at once."
           />
         ) : (
-          <div className="table-wrap" tabIndex={0} role="region" aria-label="Category groups">
+          <div
+            className="table-wrap stacked-rows"
+            tabIndex={0}
+            role="region"
+            aria-label="Category groups"
+          >
             <table className="data-table">
               <caption className="sr-only">Category groups</caption>
               <thead>
@@ -689,7 +694,9 @@ export default function CategoriesPage() {
                         <option value="sum_of_children">Adds up its categories' budgets</option>
                       </Select>
                     </td>
-                    <td className="align-right">{formatCount(group.categoryCount)}</td>
+                    <td className="align-right" data-label="Categories">
+                      {formatCount(group.categoryCount)}
+                    </td>
                     {/* A trash icon in `.row-actions`, like every other
                         per-row delete in the product. It was a full-width ghost
                         button reading "Delete Fixed costs" in a row whose first

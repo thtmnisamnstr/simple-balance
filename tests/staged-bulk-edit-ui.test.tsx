@@ -41,6 +41,13 @@ const archivedAccount: Account = {
   archivedAt: "2026-01-01T00:00:00.000Z",
 };
 
+const euros: Account = {
+  ...checking,
+  id: "88888888-8888-4888-8888-888888888888",
+  name: "Euro account",
+  currency: "EUR",
+};
+
 const groceries: Category = {
   id: "33333333-3333-4333-8333-333333333333",
   name: "Groceries",
@@ -133,6 +140,7 @@ const bulkResult = (updatedCount: number): StagedBulkEditResult => ({
 function stubQueue(
   rows: StagedTransaction[],
   onBulkEdit: () => Response = () => jsonResponse(bulkResult(rows.length)),
+  onCommit: () => Response = () => new Response("Not found", { status: 404 }),
 ) {
   const bulkBodies: Record<string, unknown>[] = [];
   vi.stubGlobal(
@@ -151,6 +159,7 @@ function stubQueue(
         };
         return jsonResponse(page);
       }
+      if (url.pathname === "/api/v1/staged-transactions/commit") return onCommit();
       if (url.pathname === "/api/v1/staged-transactions/bulk-edit") {
         bulkBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
         return onBulkEdit();
@@ -159,7 +168,7 @@ function stubQueue(
         return jsonResponse({ items: [], nextCursor: null });
       }
       if (url.pathname === "/api/v1/accounts") {
-        return jsonResponse([checking, savings, archivedAccount]);
+        return jsonResponse([checking, savings, euros, archivedAccount]);
       }
       if (url.pathname === "/api/v1/categories") return jsonResponse([groceries]);
       if (url.pathname === "/api/v1/payees/suggestions") return jsonResponse([]);
@@ -169,8 +178,8 @@ function stubQueue(
   return bulkBodies;
 }
 
-function renderStaging() {
-  window.history.replaceState(null, "", "/staged?start=2026-07-01&end=2026-07-31");
+function renderStaging(filter = "") {
+  window.history.replaceState(null, "", `/staged?start=2026-07-01&end=2026-07-31${filter}`);
   render(
     <QueryClientProvider client={queryClient()}>
       <TimezoneProvider timezone="UTC">
@@ -266,6 +275,45 @@ describe("editing staged rows in bulk", () => {
     expect(within(dialog).getByRole("checkbox", { name: "Change payee" })).toBeEnabled();
   });
 
+  it("says a new category is left off the transfers", async () => {
+    stubQueue([withdrawal, transfer]);
+    renderStaging();
+    expect(await screen.findByText("To savings")).toBeInTheDocument();
+    select("Market");
+    select("To savings");
+    const dialog = await openEditor();
+    expect(within(dialog).queryByText(/filed under no category/)).toBeNull();
+    fireEvent.click(within(dialog).getByText("Change category"));
+    expect(within(dialog).getByText(/A transfer is filed under no category/)).toBeInTheDocument();
+  });
+
+  // 200 euros moved to a dollar account was 200 dollars, with nothing said.
+  it("offers only accounts in the rows' own currency", async () => {
+    stubQueue([withdrawal]);
+    renderStaging();
+    expect(await screen.findByText("Market")).toBeInTheDocument();
+    select("Market");
+    const dialog = await openEditor();
+    fireEvent.click(within(dialog).getByText("Change account"));
+    expect(within(dialog).getByRole("option", { name: /Savings/ })).toBeEnabled();
+    expect(within(dialog).getByRole("option", { name: /Euro account/ })).toBeDisabled();
+    expect(within(dialog).getByText(/Only accounts using USD are available/)).toBeInTheDocument();
+  });
+
+  it("changes no account across two currencies", async () => {
+    stubQueue([
+      withdrawal,
+      { ...deposit, draft: { ...deposit.draft, toAccountId: euros.id } } as StagedTransaction,
+    ]);
+    renderStaging();
+    expect(await screen.findByText("Market")).toBeInTheDocument();
+    select("Market");
+    select("Employer");
+    const dialog = await openEditor();
+    expect(within(dialog).getByRole("checkbox", { name: "Change account" })).toBeDisabled();
+    expect(within(dialog).getByText(/in more than one currency/)).toBeInTheDocument();
+  });
+
   it("will not set an account on a row that has no type until the type is set too", async () => {
     const bulkBodies = stubQueue([untyped]);
     renderStaging();
@@ -280,8 +328,8 @@ describe("editing staged rows in bulk", () => {
 
     const apply = within(dialog).getByRole("button", { name: "Apply changes" });
     expect(apply).toBeDisabled();
-    // The cause that applies, not the register's sentence about currencies,
-    // which a staged edit never refuses for.
+    // The cause that applies, not the sentence about currencies: a row that
+    // names no account has none.
     expect(apply).toHaveAccessibleDescription(
       "Some selected rows have no type yet. Turn on Change type to set an account on them.",
     );
@@ -336,6 +384,7 @@ describe("editing staged rows in bulk", () => {
       "Choose an account",
       "Checking (USD)",
       "Savings (USD)",
+      "Euro account (EUR)",
     ]);
   });
 
@@ -401,4 +450,43 @@ describe("editing staged rows in bulk", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("1 staged transaction selected")).not.toBeInTheDocument();
   });
+});
+
+describe("committing staged rows in bulk", () => {
+  /**
+   * The selection holds each row as it was ticked, so after one refusal every
+   * press and every new tick sent the version that had just been refused.
+   */
+  it("lets go of a selection that changed underneath, and reads the queue again", async () => {
+    const changed = "A staged row changed since you selected it";
+    stubQueue([withdrawal], undefined, () =>
+      jsonResponse({ error: { code: "STALE_VERSION", message: changed } }, 409),
+    );
+    renderStaging();
+    expect(await screen.findByText("Market")).toBeInTheDocument();
+    select("Market");
+    const reads = () =>
+      vi
+        .mocked(globalThis.fetch)
+        .mock.calls.filter(([input]) => String(input).includes("/staged-transactions?")).length;
+    const before = reads();
+    fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
+    expect(await screen.findByText(new RegExp(changed))).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Select Market" })).not.toBeChecked(),
+    );
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+});
+
+/**
+ * A link can name a batch with nothing left to review. The filter showed "All
+ * batches" over a queue it had narrowed to nothing.
+ */
+it("shows the batch a link asked for when the list has no such batch", async () => {
+  stubQueue([]);
+  renderStaging("&importBatchId=99999999-9999-4999-8999-999999999999");
+  const filter = await screen.findByLabelText("Filter by import batch");
+  expect(filter).toHaveValue("99999999-9999-4999-8999-999999999999");
+  await waitFor(() => expect(filter).toHaveDisplayValue("A batch with nothing left in the queue"));
 });

@@ -1,6 +1,8 @@
 import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import type {
   Actor,
+  CounterKind,
+  EntryType,
   ProposalChangeField,
   ProposalCommitResult,
   ProposalCreateInput,
@@ -55,11 +57,13 @@ import {
   applyBulkPatch,
   bulkDeleteTransactions,
   bulkEditTransactions,
-  legsByTransaction,
+  heldSides,
+  sameLabels,
   selectBulkSnapshot,
   transactionToDraft,
   updateTransaction,
 } from "./transactions.js";
+import { legsByTransaction } from "./transaction-legs.js";
 
 /**
  * Changes somebody has asked for and nobody has decided.
@@ -355,7 +359,12 @@ type Side = Record<ProposalChangeField, ProposalValue[]>;
  * and one amount, and a transfer two of each, so where either side of a change
  * is a transfer both are described as one.
  */
-function sideOf(draft: TransactionDraft, names: Names, asTransfer: boolean): Side {
+function sideOf(
+  draft: TransactionDraft,
+  names: Names,
+  asTransfer: boolean,
+  held: CounterKind | undefined,
+): Side {
   const text = (value: string | null | undefined): ProposalValue[] =>
     value ? [{ text: value }] : [];
   const name = (from: ReadonlyMap<string, string>, id: string | null | undefined) =>
@@ -382,8 +391,18 @@ function sideOf(draft: TransactionDraft, names: Names, asTransfer: boolean): Sid
   const sent = draft.type === "transfer" ? draft.sourceAmount : draft.amount;
   const received =
     draft.type === "transfer" ? (draft.destinationAmount ?? draft.sourceAmount) : draft.amount;
-  const side =
-    draft.type === "transfer" ? null : resolveEntrySide(draft.type, names.kindsNamed(draft));
+  // The side it is on already, wherever its categories leave that open, as the
+  // write itself decides it (`prepareTransaction`). Read from the categories
+  // alone, a refund under one that has been widened since was described as
+  // income, and moving it to another such category said nothing would change.
+  const countsAs = (type: EntryType) => {
+    const kinds = names.kindsNamed(draft);
+    const side = resolveEntrySide(
+      type,
+      held && kinds.every((kind) => kind === "both") ? [held] : kinds,
+    );
+    return side.ok ? text(countsAsWords[type][side.counterKind]) : [];
+  };
 
   return {
     type: text(draft.type),
@@ -401,10 +420,7 @@ function sideOf(draft: TransactionDraft, names: Names, asTransfer: boolean): Sid
       const label = [filed.text, leg.note].filter(Boolean).join(": ");
       return { ...filed, ...(label ? { text: label } : {}), ...money(leg.amount, from ?? to)[0] };
     }),
-    countsAs:
-      side?.ok && draft.type !== "transfer"
-        ? text(countsAsWords[draft.type][side.counterKind])
-        : [],
+    countsAs: draft.type === "transfer" ? [] : countsAs(draft.type),
     description: text(draft.description),
     notes: text(draft.notes),
     reference: text(draft.externalId),
@@ -416,10 +432,17 @@ function changesBetween(
   before: TransactionDraft,
   after: TransactionDraft,
   names: Names,
+  held: CounterKind | undefined,
 ): ProposalFieldChange[] {
   const asTransfer = before.type === "transfer" || after.type === "transfer";
-  const from = sideOf(before, names, asTransfer);
-  const to = sideOf(after, names, asTransfer);
+  const from = sideOf(before, names, asTransfer, held);
+  // One still named in words is new here, or put away: a proposal is stored
+  // with the id of any other (`withKnownCategories`).
+  const renamed = [after, ...(after.legs ?? [])].some(
+    (named) => !named.categoryId && named.categoryName,
+  );
+  const kept = !renamed && sameLabels(before, after);
+  const to = sideOf(after, names, asTransfer, kept ? held : undefined);
   return proposalChangeFields
     .filter((field) => JSON.stringify(from[field]) !== JSON.stringify(to[field]))
     .map((field) => ({ field, before: from[field], after: to[field] }));
@@ -455,6 +478,11 @@ async function proposedTransactions(
     shown.filter((row) => row.legCount > 0).map((row) => row.id),
   );
   const names = await namesHere(tx, actor);
+  const held = await heldSides(
+    tx,
+    actor,
+    shown.map((row) => row.id),
+  );
   const isStale = (row: { id: string; version: number }) => expected.get(row.id) !== row.version;
   const described = shown.map((row): ProposedTransaction => {
     const before = transactionToDraft(row, legs.get(row.id));
@@ -475,7 +503,7 @@ async function proposedTransactions(
       amount: canonicalDecimal(row.sourceAmount ?? row.destinationAmount!),
       currency: row.sourceCurrency ?? row.destinationCurrency!,
       stale,
-      changes: changesBetween(before, after, names),
+      changes: changesBetween(before, after, names, held.get(row.id)),
     };
   });
   // One at least, however long its notes.

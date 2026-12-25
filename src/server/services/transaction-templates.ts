@@ -356,6 +356,13 @@ function applyTemplateBulkPatch(
     if (drop) delete next[drop];
     if (patch.type !== "transfer") delete next.destinationAmount;
   }
+  // A category is named by id or by name, and either one in the patch replaces
+  // both: clearing the id of a template that says "Groceries" cleared nothing
+  // and reported nothing changed.
+  if (patch.categoryId !== undefined || patch.categoryName !== undefined) {
+    if (patch.categoryId === undefined) delete next.categoryId;
+    if (patch.categoryName === undefined) delete next.categoryName;
+  }
   // Legs and a single category cannot both be stored, so asking for legs is
   // also asking for the single category to go. Nothing is lost the other way
   // round: a split is only ever taken away by naming it, with `legs: null`.

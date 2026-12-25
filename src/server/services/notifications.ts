@@ -4,16 +4,14 @@ import {
   addDays,
   calendarDayIn,
   clockTimeIn,
+  latestOccurrence,
   nextOccurrenceAfter,
   type RecurrenceMonthPolicy,
   type RecurrencePosition,
   type RecurrenceWeekendPolicy,
 } from "../../shared/recurrence-dates.js";
 import { getConfig } from "../config.js";
-import {
-  configuredRecurrenceCatchUpLimit,
-  configuredRecurrenceClaimLimit,
-} from "../config-limits.js";
+import { configuredRecurrenceClaimLimit } from "../config-limits.js";
 import { getDb } from "../db/client.js";
 import { templateNotifications, transactionTemplates, user } from "../db/schema.js";
 import { log } from "../log.js";
@@ -86,6 +84,39 @@ function nextNotificationAfter(
     after = occurrence.occurrenceDate;
   }
   return null;
+}
+
+/**
+ * The furthest a weekend policy sends a reminder ahead of the day it is for:
+ * the Friday before a Sunday.
+ */
+const SENT_AHEAD_DAYS = 2;
+
+/**
+ * The most recent reminder that is due and has not been sent, which is the whole
+ * backlog in one message.
+ *
+ * It was reached by stepping forward from the last one sent, fifty at a time, so
+ * a monthly reminder started years back caught up over several sweeps and sent a
+ * message for each.
+ */
+function latestOwed(
+  rule: NotificationRule,
+  cursor: string | null,
+  today: string,
+  isDue: (sendDate: string) => boolean,
+): NotificationOccurrence | null {
+  if (rule.frequency === null) {
+    const only = nextNotificationAfter(rule, cursor);
+    return only && isDue(only.sendDate) ? only : null;
+  }
+  const found = latestOccurrence(
+    { ...rule, frequency: rule.frequency },
+    cursor ?? addDays(rule.anchorDate, -1),
+    addDays(today, SENT_AHEAD_DAYS),
+    ({ postedDate }) => postedDate !== null && isDue(postedDate),
+  );
+  return found && { occurrenceDate: found.occurrenceDate, sendDate: found.postedDate! };
 }
 
 export const notificationRuleOf = (row: {
@@ -332,21 +363,12 @@ async function claimDueNotification(
     if (!row) return null;
 
     const rule = notificationRuleOf(row.notification);
-    const limit = configuredRecurrenceCatchUpLimit();
-    let cursor = row.notification.lastNotifiedDate;
-    let owed: NotificationOccurrence | null = null;
-    for (let step = 0; step < limit; step += 1) {
-      const next = nextNotificationAfter(rule, cursor);
-      if (!next) break;
-      if (!notificationIsDue(next.sendDate, row.notification.notifyAt, today, nowTime)) {
-        break;
-      }
-      owed = next;
-      cursor = next.occurrenceDate;
-    }
+    const owed = latestOwed(rule, row.notification.lastNotifiedDate, today, (sendDate) =>
+      notificationIsDue(sendDate, row.notification.notifyAt, today, nowTime),
+    );
     if (!owed) return null;
 
-    const following = nextNotificationAfter(rule, cursor);
+    const following = nextNotificationAfter(rule, owed.occurrenceDate);
     await tx
       .update(templateNotifications)
       .set({

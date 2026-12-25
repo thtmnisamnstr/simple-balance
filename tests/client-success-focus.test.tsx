@@ -259,7 +259,7 @@ describe("the duplicate queue, whose last drop removes the page it was on", () =
         </TimezoneProvider>
       </QueryClientProvider>,
     );
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
 
     fireEvent.click(screen.getByRole("button", { name: /delete this staged row/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" }));

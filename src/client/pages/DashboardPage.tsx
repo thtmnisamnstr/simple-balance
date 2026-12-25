@@ -37,7 +37,6 @@ import {
 } from "../components.js";
 import { emptyScreen, noAccountReason, waysOut } from "../list-filters.js";
 import {
-  compareMoney,
   formatDate,
   formatMoney,
   isNegativeMoney,
@@ -120,19 +119,18 @@ export default function DashboardPage() {
   // A period with nothing budgeted in it is not a budget to report on, so a
   // ledger that has never set one gets no panel rather than a row of zeroes.
   //
-  // "Nothing budgeted" has to mean the groups too. `period.budgeted` sums
-  // category limits alone — `budgets.ts:1520-1533` iterates `rows`, and a
-  // group's own budget is pushed to `groups` and skipped — so a ledger
-  // budgeted entirely at the group level had a period of zero and was filtered
-  // out, taking its group rows with it. It said nothing was budgeted while the
-  // budgets page showed the group, and one unrelated $1 category budget was
-  // enough to make the whole thing appear.
+  // `againstBudget` is null where no category and no group holds a budget, and
+  // otherwise it is what the budgets allow beside what was spent on what they
+  // cover, which is the one comparison this panel makes. `budgeted`, `spent` and
+  // `available` add up the category rows, so `spent` holds money no budget is
+  // about and the other two leave out every group's own budget: this panel
+  // called a month over for its uncategorized spending, and a ledger budgeted
+  // by group had no figure at all.
   const budgetPeriodsFor = (currency: string) =>
-    (budgets.data?.periods ?? []).filter(
-      (period) =>
-        period.currency === currency &&
-        (compareMoney(period.budgeted, "0") > 0 ||
-          period.groups.some((group) => group.limit !== null)),
+    (budgets.data?.periods ?? []).flatMap((period) =>
+      period.currency === currency && period.againstBudget
+        ? [{ ...period, againstBudget: period.againstBudget }]
+        : [],
     );
 
   return (
@@ -411,7 +409,8 @@ export default function DashboardPage() {
                   />
                 ) : null}
                 {budgetPeriodsFor(currency.currency).map((period, index, all) => {
-                  const state = periodState(period);
+                  const whole = period.againstBudget;
+                  const state = periodState({ ...whole, partial: period.partial });
                   // Only the period the range ends in is broken down. A range
                   // of a year is twelve monthly periods, and this list is
                   // uncapped, so expanding all of them would put every budget
@@ -442,71 +441,54 @@ export default function DashboardPage() {
                       className="budget-period-group"
                       key={`${period.periodStart}:${period.currency}`}
                     >
-                      {/* The period line totals the CATEGORY budgets, so a
-                          period budgeted only at the group level has nothing
-                          for it to measure: `available` is zero, which
-                          `periodState` reads as over and `fillPercent` draws as
-                          a full bar. It would say "$500.00 of $0.00, Over"
-                          directly above a group row reading "$500.00 of
-                          $800.00, So far". The name alone is honest; the group
-                          rows beneath carry the figures. Folding group limits
-                          into the total is the other tempting answer and is
-                          refused in the service for the same reason
-                          (`budgets.ts:1495-1510`): a group budget and its
-                          categories' budgets are two plans over one set of
-                          spending, and adding them counts it twice. */}
-                      {compareMoney(period.available, "0") > 0 ? (
-                        <div className="spending-row">
-                          <div>
-                            <span>
-                              {periodName(budgets.data!.periodUnit, period.periodStart)}
-                              {period.partial ? " (so far)" : ""}
-                            </span>
-                            {/* `available`, like the bar at the end of this row
+                      {/* Every budget in the period, each counted once, a
+                          group's own among them and the spending nobody
+                          budgeted left out. It is worked out in the service
+                          (`againstBudget` in `budgets.ts`), because a group's
+                          budget and its categories' are two plans over one set
+                          of spending and adding the rows below would count it
+                          twice. */}
+                      <div className="spending-row">
+                        <div>
+                          <span>
+                            {periodName(budgets.data!.periodUnit, period.periodStart)}
+                            {period.partial ? " (so far)" : ""}
+                          </span>
+                          {/* `available`, like the bar at the end of this row
                               and the badge beside it. It printed `budgeted`, so
                               a period carrying money forward read "$450.00 of
                               $100.00" next to a bar at 90% and a "Nearly there"
                               badge — the disagreement the category rows below
                               were written to end, left in the line above them. */}
-                            <strong>
-                              {formatMoney(period.spent, currency.currency)} of{" "}
-                              {formatMoney(period.available, currency.currency)}
-                            </strong>
-                          </div>
-                          <div className="budget-progress">
-                            <div
-                              className="budget-bar"
-                              data-state={state}
-                              role="img"
-                              aria-label={`${stateLabel[state]}, ${formatMoney(
-                                period.spent,
-                                currency.currency,
-                              )} of ${formatMoney(period.available, currency.currency)}`}
-                            >
-                              {/* Against `available`, not `budgeted`. `rowState`
+                          <strong>
+                            {formatMoney(whole.spent, currency.currency)} of{" "}
+                            {formatMoney(whole.available, currency.currency)}
+                          </strong>
+                        </div>
+                        <div className="budget-progress">
+                          <div
+                            className="budget-bar"
+                            data-state={state}
+                            role="img"
+                            aria-label={`${stateLabel[state]}, ${formatMoney(
+                              whole.spent,
+                              currency.currency,
+                            )} of ${formatMoney(whole.available, currency.currency)}`}
+                          >
+                            {/* Against `available`, not `budgeted`. `rowState`
                                 decides the badge beside this from the same
                                 figure, and a bar drawn against the bare limit
                                 said "nearly there" beside a badge saying most
                                 of the money was still there — a period that
                                 carried something forward has more to spend than
                                 its limit. */}
-                              <span
-                                style={{ width: `${fillPercent(period.available, period.spent)}%` }}
-                              />
-                            </div>
-                            <Badge tone={stateTone[state]}>{stateLabel[state]}</Badge>
+                            <span
+                              style={{ width: `${fillPercent(whole.available, whole.spent)}%` }}
+                            />
                           </div>
+                          <Badge tone={stateTone[state]}>{stateLabel[state]}</Badge>
                         </div>
-                      ) : (
-                        <div className="spending-row">
-                          <div>
-                            <span>
-                              {periodName(budgets.data!.periodUnit, period.periodStart)}
-                              {period.partial ? " (so far)" : ""}
-                            </span>
-                          </div>
-                        </div>
-                      )}
+                      </div>
                       {/* Groups first, as on the budgets page, and badged the
                           same way. A group budgeted as the sum of its
                           categories shows beside them rather than instead of

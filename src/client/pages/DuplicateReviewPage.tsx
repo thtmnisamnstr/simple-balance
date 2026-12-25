@@ -24,10 +24,44 @@ import {
   Skeleton,
   useConfirm,
 } from "../components.js";
-import { formatDate, formatMoney, movementSign } from "../money.js";
+import { formatDate, formatMoney, formatTimestamp, movementSign } from "../money.js";
+import { useTimezone } from "../timezone.js";
 import { TransactionForm } from "../forms.js";
 import { summarizeStagedDraft } from "../staged-draft.js";
 import { Link, Navigate, useParams } from "../router.js";
+
+/**
+ * Which of the two a staged row is: the sentence its panel opens with, and the
+ * name a screen reader gives the panel.
+ *
+ * Worked out from the rows and never from the side they are on. Two lines of
+ * one file arrive in the same instant, so neither of those is the new one, and
+ * what is left to say is which of them was opened.
+ */
+function placeInPair(
+  staged: StagedTransaction,
+  other: StagedTransaction | null,
+  openedId: string | undefined,
+) {
+  if (!other) return { name: "The new staged row", says: "The new one, not in the books yet." };
+  const opened = staged.id === openedId;
+  if (staged.createdAt === other.createdAt) {
+    return opened
+      ? {
+          name: "The staged row you opened",
+          says: "The row you opened. The other one arrived with it.",
+        }
+      : {
+          name: "The other staged row",
+          says: "The other row. It arrived with the one you opened.",
+        };
+  }
+  const age = staged.createdAt > other.createdAt ? "newer" : "older";
+  return {
+    name: `The ${age} staged row`,
+    says: `The ${age} of the two${opened ? ", and the row you opened" : ""}.`,
+  };
+}
 
 /**
  * Two records of what might be one payment, open for editing side by side.
@@ -40,6 +74,7 @@ import { Link, Navigate, useParams } from "../router.js";
  */
 export default function DuplicateReviewPage() {
   const { id } = useParams<{ id: string }>();
+  const timezone = useTimezone();
   const queryClient = useQueryClient();
   const drop = useConfirm<string>();
 
@@ -114,7 +149,9 @@ export default function DuplicateReviewPage() {
       return staged.id;
     },
     onSuccess: async (deletedId) => {
-      const wasSubject = review.data?.first.staged?.id === deletedId;
+      // The row the address names, which is on either side: the newer of two
+      // staged rows is shown first whichever one was opened.
+      const wasSubject = deletedId === id;
       // Read before the refetch, because the row is about to leave the queue and
       // its neighbors are what say where to go next.
       if (wasSubject && id) {
@@ -315,17 +352,13 @@ export default function DuplicateReviewPage() {
             const staged = side.staged;
             const committed = side.committed;
             const summary = staged ? summarizeStagedDraft(staged.draft, accounts.data!) : null;
+            const other = index === 0 ? review.data!.second : review.data!.first;
+            const place = staged ? placeInPair(staged, other?.staged ?? null, id) : null;
             return (
               <section
                 className="panel duplicate-side"
                 key={staged?.id ?? committed?.id ?? index}
-                aria-label={
-                  side.kind === "committed"
-                    ? "Committed transaction"
-                    : index === 0
-                      ? "Staged row under review"
-                      : "The older staged row"
-                }
+                aria-label={place?.name ?? "Committed transaction"}
               >
                 <div className="panel-header">
                   <h2>
@@ -355,6 +388,12 @@ export default function DuplicateReviewPage() {
                         : formatDate(String(staged?.draft.date ?? ""))}
                   </span>
                 </div>
+
+                <Note>
+                  {staged && place
+                    ? `${place.says} Added ${formatTimestamp(staged.createdAt, timezone)}.`
+                    : "In the books already, and counted in your balances."}
+                </Note>
 
                 <TransactionForm
                   accounts={accounts.data!}

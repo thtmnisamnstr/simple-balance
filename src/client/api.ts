@@ -715,6 +715,8 @@ export type Transaction = {
   category?: Category | null;
   notes?: string | null;
   externalId?: string | null;
+  /** The template it was started from, which an edit has to send back to keep. */
+  templateId?: string | null;
   sourceAccountId?: string | null;
   destinationAccountId?: string | null;
   sourceAccount?: Pick<Account, "id" | "name" | "currency"> | null;
@@ -1176,11 +1178,13 @@ export type Forecast = {
       expectedSpending: string;
       budgetedSpending: string;
       uncoveredBudget: string;
-      /** Both zero unless the basis is `recurring_and_history`. */
+      /** Parts of the two expected figures, zero unless the basis is `recurring_and_history`. */
       typicalSpending: string;
       typicalIncome: string;
       projectedBalance: string;
       occurrences: number;
+      /** Entries already in the books and dated after today that the figures count. */
+      datedEntries: number;
     }[];
   }[];
 };
@@ -1217,6 +1221,8 @@ export type BudgetReport = {
     spent: string;
     carriedIn: string;
     available: string;
+    /** What the budgets allow and what was spent on what they cover, or null for none. */
+    againstBudget: { budgeted: string; available: string; spent: string } | null;
     income: string;
     unfunded: string | null;
     toAssign: string | null;

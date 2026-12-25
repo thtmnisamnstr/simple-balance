@@ -572,11 +572,15 @@ changed. **Counting** decides what it reads:
   months where no recurrence already covers it, and the same for income. This is
   the only one that says anything at all before you have set up a recurrence.
   The month you are in is never part of its own average.
-- **Recurring transactions only** — schedules and nothing else. Empty until you
-  have some, and honest about it.
+- **Recurring transactions** — schedules and nothing more. Empty until you have
+  some, and honest about it.
 - **Recurring plus what budgets intend** — the pessimistic reading: it adds the
-  part of each budget no recurrence already covers, so the rent is never counted
-  twice.
+  part of each budget, a category's or a group's, that nothing scheduled already
+  covers, so the rent is never counted twice.
+
+Transactions you have already entered with a later date count under all three,
+and the panel says how many are in each month. One that a recurring transaction
+also expects is counted once.
 
 A recurring transaction with no amount cannot be projected, and the panel names
 it rather than quietly flattering every month.

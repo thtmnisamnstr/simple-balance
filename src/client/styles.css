@@ -351,6 +351,8 @@ a {
      2  a header sticking inside its own scroller (a modal header, the auth card)
      5  a bar pinned to the window's foot (the house ad), under every popover
      10 a popover over the page (the row menu)
+     11 the pinned cell a row menu opened from, which has to lift its popover
+        over the pinned cells of the rows below it
      20 a bar sticking over a list (the merge panel)
      25 the mobile nav scrim, which covers everything above except the drawer
      30 the sidebar itself
@@ -367,6 +369,14 @@ a {
   border-right: 1px solid var(--line);
   background: var(--chrome);
   backdrop-filter: blur(18px);
+  /* The links and the account under them are about 720px tall and this box is
+     the window's height, so on a phone on its side, a short laptop window or
+     any screen zoomed far enough, Activity, Settings and Sign out were past
+     the bottom edge with nothing that could bring them back: a fixed box does
+     not move with the page. It scrolls itself, and hands nothing on to the
+     page behind when it reaches an end. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .brand {
@@ -708,7 +718,7 @@ a {
 .button-with-reason:has(> .button-reason) {
   display: inline-flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   gap: 4px;
 }
 
@@ -716,6 +726,29 @@ a {
   color: var(--muted);
   font-size: 11px;
   text-align: center;
+}
+
+/* The button keeps its own size and the sentence wraps under it. It was the
+   other way round: a flex column is as wide as its widest child, which is the
+   sentence, and `align-items: stretch` pulled the button out to match — "New
+   account" 650px wide at the free plan's cap, and "Add transaction" the width
+   of the page with every account frozen. A cap rather than a width, so that in
+   a row with no room the pair still shrinks to what a phone has. */
+.button-with-reason > .button-reason {
+  max-width: 240px;
+}
+
+/* These rows are laid out from the right, so the last button in one keeps the
+   edge everything above it is on rather than sitting in from it by half of
+   what its sentence is wider. */
+:is(.form-actions, .page-actions, .modal-footer) > .button-with-reason:last-child {
+  align-items: flex-end;
+}
+
+:is(.form-actions, .page-actions, .modal-footer)
+  > .button-with-reason:last-child
+  > .button-reason {
+  text-align: right;
 }
 
 /* In a wrapping toolbar the reason is a line of its own, not a caption under
@@ -775,6 +808,7 @@ a {
    captioned button — the count beside Save on Accounts — gives that text a
    button's height, centered in it, so it keeps the line it had. */
 .form-actions:has(> .button-with-reason > .button-reason),
+.page-actions:has(> .button-with-reason > .button-reason),
 .modal-footer:has(> .button-with-reason > .button-reason) {
   align-items: flex-start;
 }
@@ -2241,6 +2275,84 @@ input[type="radio"] {
   border-bottom: 0;
 }
 
+/* What names a row, held at the left while the columns beside it scroll, and
+   what can be done to the row, held at the right. A table of figures wider than
+   its frame scrolled its own labels away: on a phone a report's December stood
+   alone, with nothing on screen to say whose it was, and a budget's override
+   button was five swipes past the category it belonged to.
+
+   Only a table whose first column is its row header, which is every report and
+   every budget table: a list opens on a checkbox and a date, and pinning those
+   would hold the two cells nobody is looking for. And not one that stacks
+   (`.stacked-rows`), which has nothing left to scroll.
+
+   A pinned cell is drawn over the ones passing under it, so it has to be
+   opaque, and the row's own color has to show through it or a hovered row
+   would have two holes in it. So the row is painted and the cell inherits.
+   `:where()` throughout, because `.row-staged` paints the row too and has to
+   go on winning, and because a phone's list and a printed page unpin these. */
+:where(.table-wrap:not(.stacked-rows) :is(tbody, tfoot)) tr {
+  background: var(--surface);
+}
+
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:first-child:not(.checkbox-cell)) {
+  position: sticky;
+  left: 0;
+}
+
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child),
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:last-child:has(> .sr-only)) {
+  position: sticky;
+  right: 0;
+}
+
+/* What marks a figure as going under that column, in every window: a table with
+   an actions column can be wider than its frame at 1280px, and "$300.00" cut
+   clean at a button's edge read as "$30". An element of its own because a cell
+   of a collapsed table can cast nothing, and no wider than a cell's padding, so
+   a figure that is all there is never in it. */
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 8px;
+  border-right: 1px solid var(--line);
+  pointer-events: none;
+}
+
+/* Only while something is under it, and then with a shadow, where the browser
+   can say so: the scroll of the frame drives it, and a frame with nothing to
+   scroll has none. One that cannot say draws the rule alone, always. */
+@supports (animation-timeline: scroll()) {
+  :where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child)::before {
+    background: linear-gradient(to left, var(--shadow-overlay), transparent);
+    opacity: 0;
+    animation: covering linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+}
+
+@keyframes covering {
+  0%,
+  99% {
+    opacity: 1;
+  }
+}
+
+.table-wrap:not(.stacked-rows) :is(tbody, tfoot) :is(th:first-child, .row-actions:last-child) {
+  background: inherit;
+}
+
+/* A pinned cell is a layer of its own, and the row menu's popover is inside
+   it: whatever the popover's own `z-index` says, it stacks with its cell. The
+   pinned cells of the rows below come later and painted straight over an open
+   menu. Lifted only while its menu is open. */
+.data-table .row-actions:has(> .menu[open]) {
+  z-index: 11;
+}
+
 .data-table tbody tr:hover {
   background: var(--surface-soft);
 }
@@ -2299,6 +2411,12 @@ input[type="radio"] {
   color: var(--ink);
   font-weight: 650;
   white-space: nowrap;
+}
+
+/* Two figures in one cell, which may part between them: on one line they were
+   190px, more than a phone has beside the name of the row. */
+.money-pair {
+  white-space: normal;
 }
 
 .money.deposit { color: var(--green); }
@@ -2727,7 +2845,7 @@ input[type="radio"] {
    `.content`'s own gap, which is what those collapsed columns then match. */
 .import-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(300px, 0.7fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
   gap: 24px;
   align-items: start;
 }
@@ -2768,6 +2886,7 @@ input[type="radio"] {
 }
 
 .file-drop {
+  position: relative;
   display: grid;
   min-height: 145px;
   place-items: center;
@@ -2798,12 +2917,16 @@ input[type="radio"] {
   font-size: 11px;
 }
 
+/* Over the whole zone rather than a pixel of it, because a browser gives a
+   dropped file to the input it lands on and nothing else here takes one. The
+   words say "Drop in a file", and dropping one used to open it in the tab. */
 .file-drop input {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
+  cursor: pointer;
 }
 
 /* The card decides the distance under its header, rather than the table
@@ -2993,14 +3116,32 @@ input[type="radio"] {
   grid-template-columns: minmax(120px, 1fr) minmax(160px, max-content) auto;
 }
 
-.category-picker {
+.category-picker,
+.money-input {
   display: grid;
   gap: 5px;
 }
 
-.category-picker > small {
+.category-picker > small,
+.money-input > small {
   color: var(--muted);
   font-size: 12px;
+}
+
+.money-input > small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+/* In the queue's amount cell. The cell keeps a figure on one line, so the
+   question under the field ran on one line too, and widened the column until
+   every other row's amount was under the pinned buttons beside it. */
+.data-table .money-input {
+  width: 148px;
+  margin-left: auto;
 }
 
 .category-legs {
@@ -3218,7 +3359,9 @@ input[type="radio"] {
   align-items: center;
   gap: 10px;
   /* Selecting rows to merge means scrolling a long list, so the controls stay
-     in view instead of being left behind at the top. */
+     in view instead of being left behind at the top. `MergePanel` measures the
+     panel and sets the document's `scroll-padding-top` past it, so a row
+     tabbed to is scrolled clear of it. */
   position: sticky;
   top: 12px;
   z-index: 20;
@@ -4651,7 +4794,6 @@ polyline.chart-line {
 
 .report-table th[scope="row"] {
   text-align: left;
-  background: transparent;
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
@@ -4663,6 +4805,24 @@ polyline.chart-line {
 .report-table td,
 .report-table tfoot th {
   font-variant-numeric: tabular-nums;
+}
+
+/* A rule down the pinned names' edge, which is what says a figure is going
+   under it: without one, "$5,100.00" half scrolled away read as "0.00" beside
+   the name it belongs to. Here for a report of ten columns or more, which
+   scrolls in any window, and in the 1050px block for every table that pins a
+   name, because there they nearly all scroll; a short table with room to
+   spare is left without a line that would mean nothing. A shadow rather than
+   a border, because the borders of a collapsed table belong to the table and
+   scroll with it. */
+.report-table:has(th:nth-child(10)) tr > th:first-child {
+  box-shadow: inset -1px 0 0 var(--line);
+}
+
+/* Whole, like `.money`: a line may break after a hyphen, so a narrow column
+   put the minus sign on one line and the figure on the next. */
+.report-table td {
+  white-space: nowrap;
 }
 
 /* The categories report's menu column, as narrow as its button. A short table
@@ -4887,8 +5047,7 @@ polyline.chart-line {
    name out of somebody's file — a question's heading, a note, a link under
    "Still to decide", a checkbox's words — and an account called
    "JointHouseholdEverydayChecking…" made the document 474px wide at 320 until
-   it could (SC 1.4.10). A table cell breaking too costs nothing: the tables
-   here hold their 760px inside a scroller either way. */
+   it could (SC 1.4.10). The tables are the exception, below. */
 .ledger-import,
 .ledger-import-preview {
   display: grid;
@@ -5139,6 +5298,156 @@ polyline.chart-line {
   .import-preview {
     position: static;
   }
+  /* The 760px a table holds is for a window with room for it. Here the frame
+     is 450 to 720px, and holding it pushed the last figures off the edge while
+     the columns before them stood in gaps as wide as their words. Each column
+     at its content's width and tighter padding instead. Not the import's
+     record list, whose last column is a
+     sentence and goes to a word a line without a width to hold. */
+  .data-table:not(.ledger-import-records) {
+    min-width: 0;
+  }
+  .data-table :is(td, th[scope]),
+  .sort-header {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+  .data-table tr > th:first-child:not(.checkbox-cell) {
+    box-shadow: inset -1px 0 0 var(--line);
+  }
+  /* A list of records stacks: when it was, what it is called and what it came
+     to on one line, then the rest and what can be done to it on the next. As
+     columns the amount and the actions were off the right edge, and scrolled
+     to them the names were off the left. This step rather than the phone's,
+     because the sidebar is still up here: an 820px tablet has 490px for a list
+     that needs 710.
+
+     Flex over the table's own markup, so a screen reader still has the table,
+     its rows and its headers, and nothing is written twice. The order on
+     screen is the order in the markup with one move: the amount comes up
+     beside the name.
+
+     The four lists (`.table-card`), and any other table that asks for it with
+     `.stacked-rows` on its scroller. */
+  :is(.table-card, .stacked-rows) .data-table,
+  :is(.table-card, .stacked-rows) .data-table > :is(thead, tbody) {
+    display: block;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr > :is(td, th) {
+    display: block;
+    position: static;
+    order: 2;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  /* In the margin the row leaves for it, so every line of the row starts under
+     the first and none starts under the box. Its margins take back its width
+     and the gap after it, so to the line it is on it is not there. */
+  :is(.table-card, .stacked-rows) .data-table tr:has(> .checkbox-cell) {
+    padding-left: 42px;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr > .checkbox-cell {
+    width: 42px;
+    flex: none;
+    order: 0;
+    margin: 0 -12px 0 -42px;
+  }
+  /* The cell between the box and the name is the row's date. */
+  :is(.table-card, .stacked-rows) .data-table tbody td:not(.checkbox-cell):has(+ th) {
+    flex: none;
+    order: 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody th[scope="row"] {
+    flex: 1 1 6rem;
+    order: 0;
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody :is(.money, .row-amount) {
+    flex: none;
+    order: 1;
+    margin-left: auto;
+  }
+  /* Ends the line the amount is on, whatever room is left in it. */
+  :is(.table-card, .stacked-rows) .data-table tbody tr::after {
+    flex: 0 0 100%;
+    order: 1;
+    content: "";
+  }
+  /* Nothing is pinned here, so nothing goes under it. */
+  :is(.table-card, .stacked-rows) .data-table tr > .row-actions::before {
+    content: none;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr > .row-actions {
+    order: 3;
+    margin-left: auto;
+  }
+  /* Staged's press-to-edit cells are a line of text tall. In columns there was
+     room around each; stacked, the date is 3px above the payee, so each is the
+     24px a target has to be. */
+  .table-card .data-table .inline-edit {
+    min-width: 24px;
+    min-height: 24px;
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody tr > th[scope="row"] {
+    box-shadow: none;
+  }
+  .transaction-cell {
+    min-width: 0;
+  }
+  /* A value that needs its column's heading to be read — a count, a bare
+     date — carries the heading, since the headings are no longer over it. The
+     empty alternative text keeps a screen reader, which reads the real header
+     with the cell, from hearing it twice. */
+  .data-table td[data-label]::before {
+    color: var(--muted);
+    content: attr(data-label) " ";
+    content: attr(data-label) " " / "";
+  }
+  .data-table td[data-label] > .cell-with-badge {
+    display: inline-flex;
+  }
+  /* `!important` to answer `.align-right`'s own: there is no column here for a
+     count to line up in. */
+  .data-table td[data-label] {
+    text-align: left !important;
+  }
+  /* What a stacked row has no line for, kept for a screen reader so that every
+     row still has every column: a field nobody filled in, a column the row
+     before already answers, and headings with no sort on them. */
+  :is(.table-card, .stacked-rows) .data-table td:not(.money):has(> .template-blank),
+  .stacked-rows .data-table :is(thead, .row-implied) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* The headings are how a list is sorted, so they stay, as a row of buttons
+     that wraps. */
+  .table-card .data-table thead tr {
+    gap: 0 12px;
+    padding-top: 0;
+    padding-bottom: 0;
+    background: var(--surface-soft);
+  }
+  .table-card .data-table .sort-header {
+    padding: 9px 0;
+  }
   /* The house ad, where the sidebar is up and the window is not wide. The
      title a size down, so its two halves are 140px of words at a 781 window
      and leave the strip room for the badge's tile, with the eyebrow still
@@ -5296,6 +5605,18 @@ polyline.chart-line {
   .section-title:has(> .page-actions) > .page-actions .button {
     flex: 1;
   }
+  /* A button with its reason under it takes the same share as one without, so
+     it does not change size here when it becomes usable. */
+  .page-actions > .button-with-reason {
+    flex: 1;
+  }
+  .page-actions > .button-with-reason:has(> .button-reason) > .button {
+    align-self: stretch;
+  }
+  .page-actions > .button-with-reason:last-child > .button-reason {
+    align-self: center;
+    text-align: center;
+  }
   /* `minmax(0, 1fr)`, not `1fr`: a bare `1fr` cannot go below its content's
      narrowest width, so a twenty-six digit balance in the accounts panel
      widened the column past the screen and both panels with it. */
@@ -5308,6 +5629,28 @@ polyline.chart-line {
   }
   .auth-card {
     padding: 32px 10px;
+  }
+  /* Below the sticky header rather than under or over it. */
+  .merge-panel {
+    top: 69px;
+  }
+  /* A table of figures keeps its columns and scrolls, and the name of each row
+     stays beside whichever figure is on screen. The names wrap here, because a
+     pinned column takes its width off every figure: at 320px a panel has 240px
+     inside it, and "Health insurance" on one line left room for no figure. */
+  .data-table:not(:is(.table-card, .stacked-rows) *) tr > th:first-child {
+    min-width: 84px;
+    max-width: 34vw;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+  .table-wrap:not(.stacked-rows) .data-table tr > .row-actions {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+  .data-table th[scope="row"] .badge {
+    border-radius: 9px;
+    white-space: normal;
   }
   /* The house ad's box is the page's, in `.content`'s narrower gutter. */
   .house-ad-bar {
@@ -5323,6 +5666,11 @@ polyline.chart-line {
      pinned there it covers a sixth of the window, not three quarters. */
   @media (max-height: 480px) {
     .ad-slot:has(> .house-ad) {
+      position: static;
+    }
+    /* The same stack from the other end: under the header, the merge panel
+       left a phone on its side 150px of the list it is choosing from. */
+    .merge-panel {
       position: static;
     }
   }
@@ -5449,9 +5797,32 @@ polyline.chart-line {
   .inline-form {
     grid-template-columns: 1fr;
   }
+  /* The date takes a line of its own, where a phone has none to spare beside a
+     name and a figure. */
+  :is(.table-card, .stacked-rows) .data-table tbody td:not(.checkbox-cell):has(+ th) {
+    flex: 0 0 100%;
+  }
+  /* The question, the picker, then both buttons on a line. As a column of five
+     it was 260px of a phone's window for as long as rows were being chosen.
+     The sentence about staged rows goes: the dialog Merge opens says it
+     again, where the decision is made. */
   .merge-panel {
-    align-items: stretch;
-    flex-direction: column;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 14px;
+  }
+  .merge-panel > :is(div:first-child, .select-wrap) {
+    flex: 0 0 100%;
+  }
+  .merge-panel > div:first-child > small {
+    display: none;
+  }
+  .merge-panel > .button-with-reason,
+  .merge-panel > .button-with-reason > .button {
+    flex: 1;
+  }
+  .merge-panel > .button-with-reason:has(> .button-reason) > .button {
+    align-self: stretch;
   }
   .record-list-card .record-row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -5529,10 +5900,61 @@ polyline.chart-line {
    as a PDF is a record they may keep for years and hand to somebody else, and
    an advertisement embedded in one is not a thing this product does.
 
+   And a report prints whole. A sheet of paper does not scroll, so a table in a
+   scroller printed the columns that were on screen and cut the rest off at
+   the scroller's edge — a year's report ended in the spring. The scrollers
+   open, nothing is pinned, and the figures come down to a size a year of them
+   fits at. A page with a report on it asks for its sheets on their side; the
+   rest of the application keeps whatever the person's print dialog says.
+
+   The navigation goes too. It is fixed to the window, which on paper means
+   drawn on every page, over a column of nothing. So do the buttons at the end
+   of each row, which nothing on paper can press. And a table's totals print
+   once, at its end: a `tfoot` repeats at the foot of every page, so a report
+   that ran to two gave its grand total under half of its rows.
+
    Last in the file, after the responsive blocks, because `tests/styles-order.test.ts`
    requires media queries at the end and this is one. */
 @media print {
-  .ad-slot {
+  @page figures {
+    size: landscape;
+  }
+  .ad-slot,
+  .sidebar,
+  .mobile-header,
+  .skip-link,
+  .data-table tbody tr > td.row-actions,
+  .data-table thead tr > th:last-child:has(> .sr-only),
+  .data-table tfoot td:empty {
     display: none;
+  }
+  .data-table tfoot {
+    display: table-row-group;
+  }
+  .main-column {
+    margin-left: 0;
+  }
+  .content {
+    padding: 0;
+  }
+  body:has(.report-table) {
+    page: figures;
+  }
+  .table-card,
+  .table-wrap {
+    overflow: visible;
+  }
+  .data-table {
+    min-width: 0;
+  }
+  .data-table tr > :is(td, th) {
+    position: static;
+  }
+  .data-table tr {
+    break-inside: avoid;
+  }
+  .report-table :is(td, th[scope]) {
+    padding: 4px;
+    font-size: 8px;
   }
 }

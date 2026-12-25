@@ -21,11 +21,11 @@ import {
   csvFileLine,
   neutralizeSpreadsheetFormula,
   normalizeCsvRows,
-  parseLocalizedAmount,
   previewCsv,
   restoreNeutralizedCell,
   rowsToCsv,
 } from "../src/shared/csv.js";
+import { parseLocalizedAmount } from "../src/shared/amounts.js";
 import { rangeForPreset } from "../src/client/date-range.js";
 import {
   currencyOptionLabel,

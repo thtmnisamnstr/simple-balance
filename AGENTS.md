@@ -36,6 +36,11 @@
   really is a ledger amount. `docs/standards/common.md` §Money that is not a
   ledger amount owns the four-clause membership test, and `web.md` and
   `code/client.md` cite it rather than keeping a second copy.
+- An amount somebody typed is read by one function, `readTypedAmount` in
+  `src/shared/amounts.ts`: every money field in the browser is a `MoneyInput`,
+  which calls it, and so does every decimal the schemas take. One that reads two
+  ways, `1,234`, is asked about in the browser and refused with both readings
+  elsewhere, and is never guessed.
 - Never accept a public `userId`. Derive it from the authenticated `Actor`, and
   scope every finance read/write by that ID.
 - Keep `AUTH_MODE=local` as the default. Google credentials are required only for
@@ -89,7 +94,14 @@
   exist yet is the case the direction alone gets wrong, so `categoryKind` says
   which kind to create; the form asks for it in the same words
   (`tests/new-category-kind-ui.test.tsx`), and it is ignored when the category
-  already exists, because that one has an answer already.
+  already exists, because that one has an answer already. Rows leaving the queue
+  settle it over the whole queue before the first is written
+  (`settleNewCategoryKinds`), because they commit in the order of random ids and
+  the first one is nobody's answer.
+- An entry stays on the side it was posted on until its category or its type
+  changes. Widening a category to hold both kinds says nothing about the entries
+  already in it, so an edit to the notes of a refund reads the side from its
+  postings and does not work it out again.
 - A split is the counter-account side of one entry cut into legs, not a second
   record of the money. Each leg has its own postings, so "the legs add up to the
   total" is the zero-sum check that was already there and needs no rule of its
@@ -304,7 +316,8 @@
   back from the copy it moved to — is skipped rather than flagged. Two entries
   with different origins are never duplicates of each other: not at stage, at
   commit, on an edit or a restore, or in a mass edit. A row without one, typed
-  or read from a CSV, is compared as it always was. An entry or a staged row is
+  or read from a CSV, is compared by what moved: the same type, or one account's
+  line and the transfer it is half of. An entry or a staged row is
   skipped and counted wherever its origin is found here — as an entry's id, an
   entry's `import_origin` deleted or not, a waiting staged row's id or
   `import_origin`, or the id of a row with no origin that has since been
@@ -337,7 +350,11 @@
   the same divergence one step along. This is the shape every such difference
   must take: where a profile cannot enforce something in the schema, the service
   enforces it everywhere rather than the behavior depending on where it runs.
-- A forecast is a projection and never a balance. Money dated in the future has
+- A forecast is a projection and never a balance. It counts the entries already
+  in the books and dated after today beside the occurrences nobody has entered,
+  and one that stands for the other is counted once: by the recurrence and
+  occurrence its staged row carried, and otherwise by the rule that would call
+  the two duplicates. Money dated in the future has
   not moved, so no figure `src/server/services/forecast.ts` produces may reach a
   balance, a report total, or the trial balance, nothing but the two transports
   may import it, and it writes nothing at all.
@@ -352,9 +369,12 @@
   before the first batch, and each batch checks its own rows' versions again.
   Explicit rows carry expected versions; all-filtered selections carry a
   server-issued count and `id:version` fingerprint. Never silently move a
-  transaction into a different currency, collapse a transfer into a
-  single-account transaction, or flatten a split into one category in bulk. A staged mass edit revalidates every row
-  it writes, and refuses rather than skips a row it cannot give one account to.
+  transaction into a different currency, make a refund of a row nobody looked
+  at, collapse a transfer into a single-account transaction, or flatten a split
+  into one category in bulk, in the queue or in the books. A transfer is filed
+  under nothing, so a new category leaves the transfers in a selection as they
+  are and does not count them. A staged mass edit revalidates every row it
+  writes, and refuses rather than skips a row it cannot give one account to.
 - A transaction's `templateId` is provenance and carries no foreign key, so a
   deleted template leaves the transactions made from it untouched. Ownership is
   checked when an id is written, since nothing else constrains it, and not

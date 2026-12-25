@@ -572,6 +572,40 @@ describe("narrowing the list by type", () => {
 });
 
 /**
+ * The page asked for live categories only, so the form could not tell that the
+ * one a schedule names had been archived: Category opened blank with nothing
+ * said, and saving put the archived one back for every proposal to be refused.
+ */
+describe("a recurring transaction filed under an archived category", () => {
+  it("says so, and stops naming it once saved", async () => {
+    const archived = { ...groceries, archivedAt: "2026-08-02T00:00:00.000Z" };
+    const filed = { ...rent, shape: { ...rent.shape, categoryId: groceries.id } } as Recurrence;
+    const writes = stubApi([filed]);
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), window.location.origin);
+        if (url.pathname !== "/api/v1/categories") return answer(input, init);
+        return Response.json(url.searchParams.get("includeArchived") === "true" ? [archived] : []);
+      }),
+    );
+    await renderPage([filed], writes);
+    fireEvent.click(screen.getByRole("button", { name: `Actions for ${filed.name}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const category = dialog.getByRole("group", { name: /^Category/ });
+    expect(within(category).getByRole("combobox")).toHaveValue("");
+    expect(category).toHaveAccessibleDescription(
+      `Optional. “${groceries.name}” is archived. Choose another category, or type its name to bring it back.`,
+    );
+    fireEvent.click(dialog.getByRole("button", { name: /^Save/ }));
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).not.toMatchObject({ shape: { categoryId: groceries.id } });
+  });
+});
+
+/**
  * `web.md` 12.1: a failure is shown rather than read as there being nothing.
  * The form's category picker is built from this read, and a failed one left it
  * empty with nothing on the page to say why.

@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StagedDuplicateReview } from "../src/client/api.js";
 import DuplicateReviewPage from "../src/client/pages/DuplicateReviewPage.js";
@@ -143,7 +143,7 @@ describe("reviewing two records of one payment", () => {
   it("opens both sides for editing", async () => {
     stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
     expect(screen.getByLabelText("Committed transaction")).toBeInTheDocument();
     // Each side carries its own form, so each saves on its own.
     expect(screen.getAllByRole("button", { name: /save changes/i })).toHaveLength(2);
@@ -160,7 +160,7 @@ describe("reviewing two records of one payment", () => {
       second: { ...committedSide, committed: { ...committedSide.committed, type: "deposit" } },
     } as StagedDuplicateReview);
     renderReview();
-    const staged = await screen.findByLabelText("Staged row under review");
+    const staged = await screen.findByLabelText("The new staged row");
     expect(staged).toHaveTextContent("−$42.50");
     expect(screen.getByLabelText("Committed transaction")).toHaveTextContent("+$42.50");
   });
@@ -173,7 +173,7 @@ describe("reviewing two records of one payment", () => {
   it("offers a drop on the staged side only", async () => {
     stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
     expect(screen.getAllByRole("button", { name: /delete this staged row/i })).toHaveLength(1);
     expect(screen.getByLabelText("Committed transaction").textContent).toMatch(
       /not deleted from here/i,
@@ -187,8 +187,80 @@ describe("reviewing two records of one payment", () => {
     };
     stub({ first: stagedSide, second: older } as StagedDuplicateReview);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The staged row you opened");
     expect(screen.getAllByRole("button", { name: /delete this staged row/i })).toHaveLength(2);
+  });
+
+  /**
+   * The server puts the newer of two staged rows first whichever one was asked
+   * about, and this page called the first one the row under review. Opened from
+   * the older row, each panel had the other's name.
+   */
+  describe("when both are staged and one came first", () => {
+    const newer = {
+      ...stagedSide,
+      staged: { ...stagedSide.staged, id: "staged-2", createdAt: "2026-07-31T09:00:00.000Z" },
+    };
+    const older = {
+      ...stagedSide,
+      staged: { ...stagedSide.staged, id: "staged-1", createdAt: "2026-07-01T09:00:00.000Z" },
+    };
+    const pair = { first: newer, second: older } as StagedDuplicateReview;
+
+    it.each([
+      ["the older row", "/staged/duplicates/staged-1", "The older staged row"],
+      ["the newer row", "/staged/duplicates/staged-2", "The newer staged row"],
+    ])("says which is new, opened from %s", async (_which, path, opened) => {
+      stub(pair, ["staged-1", "staged-2"]);
+      renderReview(path);
+      expect(await screen.findByLabelText("The newer staged row")).toHaveTextContent(
+        "Added Jul 31, 2026",
+      );
+      expect(screen.getByLabelText("The older staged row")).toHaveTextContent("Added Jul 1, 2026");
+      expect(screen.getByLabelText(opened)).toHaveTextContent("the row you opened");
+      expect(screen.getAllByText(/the row you opened/)).toHaveLength(1);
+    });
+
+    it("says neither is newer when both arrived together", async () => {
+      const together = {
+        ...older,
+        staged: { ...older.staged, createdAt: newer.staged.createdAt },
+      };
+      stub({ first: newer, second: together } as StagedDuplicateReview);
+      renderReview();
+      expect(await screen.findByLabelText("The staged row you opened")).toHaveTextContent(
+        "The other one arrived with it.",
+      );
+      expect(screen.queryByText(/newer|older/)).toBeNull();
+    });
+
+    // Judged from the first panel, dropping the opened row stayed on the page
+    // and asked for a review of a row that had gone.
+    it("moves on when the older row, the one opened, is dropped", async () => {
+      stub(pair, ["staged-1", "staged-3"]);
+      renderReview("/staged/duplicates/staged-1");
+      const mine = await screen.findByLabelText("The older staged row");
+      fireEvent.click(within(mine).getByRole("button", { name: /delete this staged row/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" }));
+      await vi.waitFor(() => expect(window.location.pathname).toBe("/staged/duplicates/staged-3"));
+    });
+
+    it("stays when the other row is dropped", async () => {
+      stub(pair, ["staged-1", "staged-3"]);
+      renderReview("/staged/duplicates/staged-1");
+      const other = await screen.findByLabelText("The newer staged row");
+      fireEvent.click(within(other).getByRole("button", { name: /delete this staged row/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" }));
+      await vi.waitFor(() =>
+        expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(true),
+      );
+      await vi.waitFor(() =>
+        expect(
+          vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/duplicate")).length,
+        ).toBeGreaterThan(1),
+      );
+      expect(window.location.pathname).toBe("/staged/duplicates/staged-1");
+    });
   });
 
   /**
@@ -204,7 +276,7 @@ describe("reviewing two records of one payment", () => {
       "staged-3",
     ]);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
 
     fireEvent.click(screen.getByRole("button", { name: /delete this staged row/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" }));
@@ -215,14 +287,14 @@ describe("reviewing two records of one payment", () => {
     // blank page through: the instruction to move on was held as a bare path, so
     // on arriving it was still set and sent the page to the same place again,
     // rendering nothing at all.
-    expect(await screen.findByLabelText("Staged row under review")).toBeInTheDocument();
+    expect(await screen.findByLabelText("The new staged row")).toBeInTheDocument();
     expect(await screen.findByText(/possible duplicate 2 of 3/i)).toBeInTheDocument();
   });
 
   it("says the run is finished when the last one is dropped", async () => {
     stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
 
     fireEvent.click(screen.getByRole("button", { name: /delete this staged row/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" }));
@@ -254,7 +326,7 @@ describe("reviewing two records of one payment", () => {
       "staged-2",
     ]);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
 
     fireEvent.click(screen.getByRole("link", { name: /next/i }));
     await vi.waitFor(() => expect(window.location.pathname).toBe("/staged/duplicates/staged-2"));
@@ -266,7 +338,7 @@ describe("reviewing two records of one payment", () => {
   it("stops offering a step past either end", async () => {
     stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
 
     // The only one in the queue, so neither step exists. Rendered disabled
     // rather than as a link to nowhere, which would still take focus.
@@ -314,10 +386,10 @@ describe("reviewing two records of one payment", () => {
   it("shows each side's own figures rather than a diff", async () => {
     stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview);
     renderReview();
-    await screen.findByLabelText("Staged row under review");
+    await screen.findByLabelText("The new staged row");
     expect(screen.getByDisplayValue("Blue Bottle Coffee")).toBeInTheDocument();
     expect(screen.getByDisplayValue("SQ *BLUE BOTTLE")).toBeInTheDocument();
-    expect(screen.getByLabelText("Staged row under review").textContent).toMatch(
+    expect(screen.getByLabelText("The new staged row").textContent).toMatch(
       /waiting in the queue/i,
     );
     expect(screen.getByLabelText("Committed transaction").textContent).toMatch(/already recorded/i);

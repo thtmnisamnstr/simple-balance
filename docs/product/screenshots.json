@@ -37,7 +37,7 @@
       "file": "activity-dark.webp",
       "route": "/activity",
       "theme": "dark",
-      "kb": 71
+      "kb": 70
     },
     {
       "file": "activity-light.webp",
@@ -61,7 +61,7 @@
       "file": "categories-dark.webp",
       "route": "/categories",
       "theme": "dark",
-      "kb": 52
+      "kb": 51
     },
     {
       "file": "categories-light.webp",
@@ -73,7 +73,7 @@
       "file": "dashboard-dark.webp",
       "route": "/",
       "theme": "dark",
-      "kb": 48
+      "kb": 49
     },
     {
       "file": "dashboard-light.webp",
@@ -91,7 +91,7 @@
       "file": "import-light.webp",
       "route": "/import",
       "theme": "light",
-      "kb": 66
+      "kb": 65
     },
     {
       "file": "payees-dark.webp",

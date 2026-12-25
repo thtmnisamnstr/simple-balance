@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { plainAmount, readTypedAmount } from "./amounts.js";
 
 /**
  * A UUID, published as a format and not also as a 166-character regex.
@@ -296,9 +297,30 @@ const DECIMAL_DIGITS_MESSAGE =
 const DECIMAL_DESCRIPTION =
   'Money as a decimal STRING, for example "1234.56". Never a JSON number: binary floating point cannot hold these values exactly. Up to 26 digits before the point and 18 after.';
 
-export const decimalStringSchema = z
-  .string()
-  .regex(new RegExp(`^-?${DECIMAL_DIGITS}$`), DECIMAL_DIGITS_MESSAGE)
+/**
+ * What is wrong with an amount, said about the amount.
+ *
+ * One that reads two ways gets both readings rather than a rule about digits,
+ * because the only way on is for whoever wrote it to say which they meant.
+ */
+const decimalDigitsMessage = ({ input }: { input?: unknown }) => {
+  const read = typeof input === "string" ? readTypedAmount(input) : undefined;
+  return read?.kind === "ambiguous"
+    ? `"${input}" can be read as ${read.readings[0]} or as ${read.readings[1]}. Send the one that is meant, with a point for the decimal and no thousands separator.`
+    : DECIMAL_DIGITS_MESSAGE;
+};
+
+/**
+ * A decimal comma, thousands separators and stray spaces are put into the plain
+ * form before the digits are checked, by the function the browser's amount
+ * fields use, so what a form accepts is what this accepts. An overwrite rather
+ * than a transform, which `z.toJSONSchema` cannot publish: `tools/list` goes on
+ * stating the plain form, and that is the one to write.
+ */
+const decimalText = () => z.string().overwrite(plainAmount);
+
+export const decimalStringSchema = decimalText()
+  .regex(new RegExp(`^-?${DECIMAL_DIGITS}$`), { error: decimalDigitsMessage })
   .describe(DECIMAL_DESCRIPTION);
 
 /**
@@ -314,10 +336,9 @@ export const decimalStringSchema = z
  * and a complaint about its digits.
  */
 const unsignedDecimalString = (signMessage: string) =>
-  z
-    .string()
+  decimalText()
     .refine((value) => !value.startsWith("-"), { message: signMessage, abort: true })
-    .regex(new RegExp(`^${DECIMAL_DIGITS}$`), DECIMAL_DIGITS_MESSAGE);
+    .regex(new RegExp(`^${DECIMAL_DIGITS}$`), { error: decimalDigitsMessage });
 
 export const positiveDecimalStringSchema = unsignedDecimalString("Amount must be greater than zero")
   .refine((value) => value !== "0" && !/^0\.0+$/.test(value), "Amount must be greater than zero")
@@ -763,7 +784,7 @@ const stagedDraftSchema = z
       .unknown()
       .optional()
       .describe(
-        'Which kind to create the category as when categoryName names one that does not exist yet: "income", "expense" or "both". Left out, a deposit creates an income category and a withdrawal an expense one, which is the case direction alone gets wrong — set it to "expense" on a deposit to stage a refund into a new spending category. Ignored when the category already exists or categoryId is set. A split carries its own answer on each leg instead.',
+        'Which kind to create the category as when categoryName names one that does not exist yet: "income", "expense" or "both". Left out, the category takes what another waiting row naming it says, or else the way most of them run: income for deposits, expense for withdrawals. Set it to "expense" on a deposit to stage a refund into a new spending category. Ignored when the category already exists or categoryId is set. A split carries its own answer on each leg instead.',
       ),
     notes: z.unknown().optional().describe("Anything longer that should stay with the entry."),
     externalId: z
@@ -1161,7 +1182,7 @@ export const accountCreateSchema = z.object({
     ),
   currency: currencyCodeSchema,
   openingDate: isoDateSchema.describe(
-    "The day this account's history starts. The opening balance is recorded on this date, and transactions before it are not counted in a balance as of a later day.",
+    "The day this account's history starts. It dates the opening balance and nothing else: an entry dated before it is kept and still counts toward every balance.",
   ),
   openingBalance: decimalStringSchema.describe(
     'What the account held on its opening date, as a signed decimal string. Positive for money you hold. NEGATIVE for money you owe, so a credit card with 500 outstanding opens at "-500". Use "0" to start from nothing.',
@@ -2110,8 +2131,13 @@ const MAX_FORECAST_LOOKBACK = 12;
  * A recurrence is a dated intention with an amount, so it projects directly. A
  * budget is what a period intends to spend, which overlaps whatever recurrences
  * already cover it — projecting both would spend the rent twice. So the default
- * is the recurrences alone, and the other basis adds only the part of each
- * category's budget its recurrences do not already account for.
+ * is the recurrences, and the other bases add only the part of a budget or of an
+ * average that nothing dated already accounts for.
+ *
+ * Entries already in the books and dated after today are counted under every
+ * one of these rather than being a basis of their own: they are commitments
+ * somebody has written down, and there is no reading of "what the balances do
+ * next" in which they do not happen.
  */
 export const forecastBases = [
   "recurring",
@@ -2141,7 +2167,7 @@ export const forecastQuerySchema = z
       .enum(forecastBases)
       .default("recurring")
       .describe(
-        'What the projected balance is worked out from. "recurring" uses the dated recurrences alone. "recurring_and_budgets" also adds the part of each category\'s budget that its recurrences do not already cover, which is the pessimistic reading and the more useful one for a month with a lot of discretionary spending. "recurring_and_history" instead adds what this ledger typically does — the average of recent finished periods, per category for spending and in total for income, less whatever a recurrence already accounts for — which is the only basis that says anything at all about a ledger with no recurrences and no budgets. Budgeted figures are reported either way.',
+        'What the projected balance is worked out from. Every basis counts the entries already in the books and dated after today. "recurring" adds the dated recurrences and nothing else. "recurring_and_budgets" also adds the part of each budget, a category\'s or a group\'s, that neither of those already covers, which is the pessimistic reading and the more useful one for a month with a lot of discretionary spending. "recurring_and_history" instead adds what this ledger typically does — the average of recent finished periods, per category for spending and in total for income, less whatever the period already holds — which is the only basis that says anything at all about a ledger with nothing dated ahead and no budgets. Budgeted figures are reported either way.',
       ),
     lookback: z.coerce
       .number()
@@ -2150,7 +2176,7 @@ export const forecastQuerySchema = z
       .max(MAX_FORECAST_LOOKBACK)
       .default(3)
       .describe(
-        'How many finished periods "recurring_and_history" averages over. The current period is never one of them: a period is not part of its own average, or the figure would chase the spending it is meant to be predicting. Ignored by the other two bases.',
+        'How many finished periods "recurring_and_history" averages over, or as many as this ledger has existed for when that is fewer. A period in which nothing was spent counts as one. The current period is never one of them: a period is not part of its own average, or the figure would chase the spending it is meant to be predicting. Ignored by the other two bases.',
       ),
   })
   .strict();
@@ -2436,7 +2462,7 @@ const bulkTransactionPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "Files every selected entry under this category, or under none when null. A selection holding a split is refused, and so is a category whose kind runs against an entry's direction: that would make those entries refunds for rows nobody looked at.",
+        "Files every selected entry under this category, or under none when null. A transfer is filed under nothing and is left as it is. A selection holding a split is refused, and so is a category whose kind runs against an entry's direction: that would make those entries refunds for rows nobody looked at.",
       ),
     accountId: uuid()
       .optional()
@@ -2905,12 +2931,12 @@ const bulkStagePatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "Files every selected draft under this category, or under none when null. A selection holding a split is refused, and with ledger:write, moving the last row off a category also removes that category when nothing else refers to it.",
+        "Files every selected draft under this category, or under none when null. A transfer is filed under nothing and is left as it is. A selection holding a split is refused, and so is a category whose kind runs against a draft's direction: that would make those rows refunds nobody looked at. With ledger:write, moving the last row off a category also removes that category when nothing else refers to it.",
       ),
     accountId: uuid()
       .optional()
       .describe(
-        "Sets the account on every selected draft, on the side its type reads. A selection holding a transfer is refused, and so is a row that does not yet say which way the money went unless you set type in the same patch.",
+        "Sets the account on every selected draft, on the side its type reads. A selection holding a transfer is refused, and so is an account in another currency, and a row that does not yet say which way the money went unless you set type in the same patch.",
       ),
     description: freeText(z.string().trim().max(240, atMost("A description", 240)))
       .nullable()

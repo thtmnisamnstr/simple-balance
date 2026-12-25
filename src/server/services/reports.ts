@@ -132,9 +132,22 @@ function clip(
   });
 }
 
-async function earliestPostingDate(userId: string, fallback: string) {
+/**
+ * The first day anything in these books still stands on.
+ *
+ * Read from what the postings came from rather than from the postings. Those are
+ * append-only, so an entry dated 0201 by mistake leaves its pair in the year 201
+ * for good, netting to zero, and every report over all time then needed eighteen
+ * hundred years of columns and was refused.
+ */
+async function earliestActivityDate(userId: string, fallback: string) {
   const result = await getDb().execute(sql`
-    select min(p.date)::text as first from posting p where p.user_id = ${userId}
+    select least(
+      (select min(t.date) from ledger_transaction t
+        where t.user_id = ${userId} and t.deleted_at is null),
+      (select min(a.opening_date) from ledger_account a
+        where a.user_id = ${userId} and a.opening_balance <> 0)
+    )::text as first
   `);
   const first = result.rows[0]?.first;
   return first ? String(first) : fallback;
@@ -178,7 +191,7 @@ export async function getReport(actor: Actor, input: unknown, includeArchived = 
   // An unbounded start is the beginning of this ledger, not the beginning of
   // the calendar. Left at 0001-01-01 a monthly series would run to twenty-four
   // thousand columns before reaching anything anybody posted.
-  const start = query.start ?? (await earliestPostingDate(actor.userId, asOf));
+  const start = query.start ?? (await earliestActivityDate(actor.userId, asOf));
 
   // A range that begins after today has not happened. Clamping its start down
   // to today instead would report today's figures under next month's heading.
@@ -200,7 +213,7 @@ export async function getReport(actor: Actor, input: unknown, includeArchived = 
   );
   if (gridRows.rows.length > MAX_REPORT_BUCKETS) {
     throw validationError(
-      `That range needs more than ${MAX_REPORT_BUCKETS} ${bucket} columns, which is the most a report will draw. Ask for a coarser bucket or a shorter range.`,
+      `That range needs more than ${MAX_REPORT_BUCKETS} ${bucket} columns, which is the most a report will draw. Ask for a coarser bucket, one column for the whole range, or a shorter range.`,
       { limit: MAX_REPORT_BUCKETS },
     );
   }

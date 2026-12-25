@@ -78,7 +78,7 @@ import { getPreferences } from "./preferences.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import { payeeSummaries, preferredPayee, seedCanonicalPayeeCache } from "./payees.js";
 import { chunksOf, inBatches, rehearse } from "./batches.js";
-import { preferredCategory } from "./categories.js";
+import { kindOfMost, preferredCategory } from "./categories.js";
 import { insertImportedStages } from "./staging.js";
 import { ACCOUNT_UNAVAILABLE, listAllTransactions } from "./transactions.js";
 import { csvRowsStaged, statementRowsStaged } from "../metrics.js";
@@ -666,12 +666,7 @@ async function resolveImportedCategories(
       // construction.
       if (kind === "income") existing.deposits += 1;
       if (kind === "expense") existing.withdrawals += 1;
-      existing.kind =
-        existing.deposits === 0 && existing.withdrawals === 0
-          ? undefined
-          : existing.withdrawals >= existing.deposits
-            ? "expense"
-            : "income";
+      existing.kind = kindOfMost(existing);
       return existing;
     }
     const created = {

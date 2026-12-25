@@ -64,8 +64,11 @@ export default function RecurrencesPage() {
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
   const categories = useQuery({
-    queryKey: ["categories"],
-    queryFn: () => api<Category[]>("/api/v1/categories"),
+    // Archived ones included, so a recurring transaction filed under one says
+    // so when it is opened. Without them its form opened on a blank category
+    // with nothing to fix, and saved the archived one again.
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
 
   const deletion = useMutation({
@@ -291,7 +294,7 @@ export default function RecurrencesPage() {
                         <span className="template-blank">each time</span>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Next">
                       <div className="cell-with-badge">
                         <span className="nowrap">
                           {formatDate(recurrence.nextOccurrence.occurrenceDate)}
@@ -308,7 +311,7 @@ export default function RecurrencesPage() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="align-right">
+                    <td className="align-right" data-label="Proposed">
                       {recurrence.proposedCount ? (
                         <Link
                           to={{
@@ -341,7 +344,7 @@ export default function RecurrencesPage() {
                         </span>
                       ) : null}
                     </td>
-                    <td>
+                    <td data-label="Notifies">
                       {recurrence.notifyOnCreate ? (
                         <Badge tone="blue">Email</Badge>
                       ) : (

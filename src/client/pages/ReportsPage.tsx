@@ -190,12 +190,14 @@ export default function ReportsPage() {
   const noAccounts = accounts.data?.length === 0;
   const plotted = data ? data.buckets.length > 1 : false;
 
-  // A balance is as of a day; a period's movement is between two. Heading a
-  // single wide column with only its first day reads as a report about that
-  // day rather than about everything up to now.
+  // A balance is as of a day, the last of its period; a period's movement is
+  // between two. Headed with the first, a January column of closing balances
+  // said "Jan 1" over the figure for the 31st. Heading a single wide column of
+  // movement with only its first day reads as a report about that day rather
+  // than about everything up to now.
   const columnHeading = (entry: { start: string; end: string }) => {
-    if (plotted) return formatDate(entry.start);
     if (data?.accumulation === "historical") return formatDate(entry.end);
+    if (plotted) return formatDate(entry.start);
     return `${formatDate(entry.start)} – ${formatDate(entry.end)}`;
   };
 

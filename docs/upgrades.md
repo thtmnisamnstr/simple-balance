@@ -55,8 +55,7 @@ the browser app works as it did.
 
 **An `ha` cluster starts sending reminders.** It never had, because of a defect
 this release fixes. The first sweep after upgrading sends one message for each
-template reminder that was missed, about the most recent day, and a daily one
-missed for months sends one for every fifty days.
+template reminder that was missed, about the most recent day it missed.
 
 **Agents are offered more tools.** Three are for bank files, and an MCP client
 loads their descriptions with the rest, about 2,100 tokens at `ledger:read` and
@@ -77,6 +76,27 @@ or somebody changing one of the rows while it runs. A script that sends these
 needs one change: where a refusal has `written` in its `details`, send the same
 request again with the same `idempotencyKey` to finish it. A refusal without it
 wrote nothing, as before.
+
+**Some requests that were accepted are now refused, because what they did was
+wrong.** A mass edit of staged rows is refused when it would move a row to an
+account in another currency or make refunds of rows, as a mass edit of committed
+transactions already was. A commit is refused, unless `allowDuplicates` is set,
+when a row is one side of a transfer already in the books on the same day, for
+the same amount and payee. Each is refused before anything is written and says
+which rows are the reason. A mass edit that names a category no longer puts it
+on the transfers in the selection, and counts only the rows it changed.
+
+**An amount sent with a comma is read where it was refused.** `"8,40"` is taken
+as `8.40`, over the API and by an agent's tools. `"1,234"` could be either of
+two amounts and is still refused, now with both of them in the message. A plain
+`1234.56` is what to send, and means what it always did.
+
+**Some forecast and budget figures change, with the books as they were.** The
+forecast now counts transactions already dated ahead and budgets set on a group,
+and its "typical" figures are the part they add rather than the whole average. A
+period in the budget report has a new figure, `againstBudget`, which is what to
+use for whether the period is over: `spent` beside it has always counted
+categories nobody budgeted.
 
 **An exported CSV has one more column, `account_name`.** It comes after
 `roundtrip_text_json`. Every other column keeps its name and meaning, but a

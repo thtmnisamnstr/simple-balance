@@ -1,3 +1,4 @@
+import type { BudgetPeriodUnitName } from "./api.js";
 import { useSearchParams } from "./router.js";
 import { calendarDateInTimezone, useTimezone, useToday } from "./timezone.js";
 
@@ -90,6 +91,27 @@ export function useDateRange() {
   const setPreset = (next: DatePreset) =>
     setRange({ ...rangeForPreset(next, new Date(), timezone), preset: next });
   return { start, end, preset, setRange, setPreset };
+}
+
+/**
+ * A day in the first of the last `count` periods, counting the one `day` is in.
+ *
+ * Some day in it rather than its first, because the server truncates whatever
+ * it is handed and the start of an ISO week is not a rule to write down twice.
+ */
+export function periodsBack(unit: BudgetPeriodUnitName, day: string, count: number) {
+  const [year, month, date] = day.split("-").map(Number) as [number, number, number];
+  const back = count - 1;
+  switch (unit) {
+    case "week":
+      return dateOnlyUtc(addDays(new Date(Date.UTC(year, month - 1, date)), -7 * back));
+    case "month":
+      return dateOnlyUtc(new Date(Date.UTC(year, month - 1 - back, 1)));
+    case "quarter":
+      return dateOnlyUtc(new Date(Date.UTC(year, month - 1 - 3 * back, 1)));
+    case "year":
+      return dateOnlyUtc(new Date(Date.UTC(year - back, 0, 1)));
+  }
 }
 
 /**

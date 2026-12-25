@@ -158,7 +158,9 @@ describe("choosing what a new category is", () => {
   // Nothing was decided, so nothing is said. Sending the direction's own guess
   // back to the server would put a field in the audit trail that changed
   // nothing about the outcome.
-  it("says nothing when the direction's own guess is left alone", async () => {
+  // The answer on screen, said even when nobody touched it: a queue holding the
+  // same new name twice otherwise takes the kind from whichever row went first.
+  it("sends the answer that starts out chosen", async () => {
     const bodies: Record<string, unknown>[] = [];
     captureRequests(bodies);
     renderForm();
@@ -175,8 +177,7 @@ describe("choosing what a new category is", () => {
 
     await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(0));
     const draft = bodies.at(-1)!.draft as Record<string, unknown>;
-    expect(draft.categoryName).toBe("Salary");
-    expect(draft).not.toHaveProperty("categoryKind");
+    expect(draft).toMatchObject({ categoryName: "Salary", categoryKind: "income" });
   });
 
   /**
@@ -208,7 +209,7 @@ describe("choosing what a new category is", () => {
 
     await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(0));
     const draft = bodies.at(-1)!.draft as Record<string, unknown>;
-    expect(draft).not.toHaveProperty("categoryKind");
+    expect(draft.categoryKind).toBe("expense");
   });
 
   // Every leg is a share of one movement, so there is one question, not one per
@@ -363,6 +364,52 @@ describe("a stored category kind, opened in a form and saved", () => {
     await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(0));
     const legs = (bodies.at(-1)!.draft as { legs: Record<string, unknown>[] }).legs;
     expect(legs.map((leg) => leg.categoryKind)).toEqual(["expense", "expense"]);
+  });
+
+  it("shows what the legs were given, and answers for all of them at once", async () => {
+    const answers = () =>
+      screen
+        .getAllByRole<HTMLInputElement>("radio")
+        .filter((radio) => radio.closest(".radio-row") && radio.checked)
+        .map((radio) => radio.closest("label")!.textContent);
+    const opened = (kinds: [string, string]) => {
+      const bodies: Record<string, unknown>[] = [];
+      captureRequests(bodies);
+      renderWith(
+        <TransactionForm
+          accounts={[checking]}
+          categories={[groceries]}
+          staged={stagedRow({
+            legs: [
+              { categoryName: "Gadgets", categoryKind: kinds[0], amount: "20.00" },
+              { categoryName: "Toys", categoryKind: kinds[1], amount: "10.00" },
+            ],
+          })}
+          onDone={vi.fn()}
+        />,
+      );
+      return bodies;
+    };
+    // A deposit's own answer is "Money you earned", and neither leg says that.
+    const bodies = opened(["expense", "expense"]);
+    expect(answers()).toContain("A refund of money you spent");
+    fireEvent.click(screen.getByLabelText("Money you earned"));
+    expect(answers()).toContain("Money you earned");
+    fireEvent.submit(document.querySelector("form")!);
+    await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+    const draft = bodies.at(-1)!.draft as {
+      categoryKind?: string;
+      legs: { categoryKind?: string }[];
+    };
+    expect(draft.categoryKind).toBe("income");
+    // The server takes a leg's own over the entry's, so none may be left.
+    expect(draft.legs.map((leg) => leg.categoryKind)).toEqual([undefined, undefined]);
+    cleanup();
+
+    // Two different answers have no one answer to show.
+    opened(["expense", "income"]);
+    expect(answers()).not.toContain("A refund of money you spent");
+    expect(answers()).not.toContain("Money you earned");
   });
 
   it("keeps a recurring refund's kind", async () => {

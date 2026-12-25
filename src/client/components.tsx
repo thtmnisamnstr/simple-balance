@@ -880,6 +880,9 @@ export function SearchBox({
 /** The space between a row menu's trigger and its popover, and the popover and the edge. */
 const MENU_GAP = 5;
 
+/** Room left between a control scrolled into view and the merge panel, for its focus ring. */
+const FOCUS_CLEARANCE = 16;
+
 /**
  * The overflow menu on a row, as a native disclosure.
  *
@@ -935,13 +938,22 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
           : 0;
       const roomBelow = window.innerHeight - rect.bottom - 2 * MENU_GAP;
       const roomAbove = rect.top - ceiling - 2 * MENU_GAP;
+      // Anchored by its right edge to the trigger's, and never past the
+      // window's left one: a trigger near the left of a phone put a menu wider
+      // than the room beside it off the edge, with the start of every label —
+      // "chive D-Groceries" — where nothing could scroll to it.
+      const width = popover.current?.offsetWidth ?? 0;
+      const right = Math.min(
+        window.innerWidth - rect.right,
+        Math.max(MENU_GAP, window.innerWidth - width - MENU_GAP),
+      );
       const below = height <= roomBelow || roomBelow >= roomAbove;
       const room = Math.max(0, below ? roomBelow : roomAbove);
       setAnchor({
         ...(below
           ? { top: rect.bottom + MENU_GAP }
           : { bottom: window.innerHeight - rect.top + MENU_GAP }),
-        right: window.innerWidth - rect.right,
+        right,
         ...(height > room ? { maxHeight: room, overflowY: "auto" } : {}),
       });
     };
@@ -1378,6 +1390,45 @@ export function useFocusHomeOnUnmount<T extends HTMLElement>() {
  */
 export function MergePanel({ children }: PropsWithChildren) {
   const panel = useFocusHomeOnUnmount<HTMLElement>();
+
+  /*
+   * SC 2.4.11: a row tabbed to is scrolled clear of the panel rather than under
+   * it. The document's `scroll-padding-top` is what the browser leaves free
+   * when it scrolls something into view, and the stylesheet's 80px is the
+   * sticky header's; the panel is taller than that on a phone and stacks below
+   * the header there, so the checkbox somebody tabbed back to was behind it.
+   *
+   * Measured, for the reason `HouseAd` measures its bar: the height turns on
+   * the width, on whether Merge is saying why it is disabled, and on how a
+   * reader spaces text. The offset is read from the panel too, so the
+   * stylesheet stays the one place that says where it sticks, and a window too
+   * short for it to stick at all leaves the padding as it was. Taken off again
+   * when the panel goes.
+   */
+  useEffect(() => {
+    const element = panel.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const measure = () => {
+      const { position, top } = getComputedStyle(element);
+      if (position !== "sticky") {
+        root.style.removeProperty("scroll-padding-top");
+        return;
+      }
+      const foot = Number.parseFloat(top) + element.getBoundingClientRect().height;
+      root.style.scrollPaddingTop = `${Math.ceil(foot) + FOCUS_CLEARANCE}px`;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    // A window that only gets shorter changes no size here and may unstick it.
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      root.style.removeProperty("scroll-padding-top");
+    };
+  }, [panel]);
+
   return (
     <section className="panel merge-panel" ref={panel}>
       {children}

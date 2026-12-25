@@ -170,6 +170,18 @@ twice. A row somebody changed while it ran is left as it is and named. An agent
 or a script sends the same request again with the same `idempotencyKey`;
 `details.written` in the refusal is what says there is something to finish.
 
+**An amount can be typed with a decimal comma.** `8,40`, `1.234,56` and
+`1,234.56` are each read as what they say, in every amount field and by the
+tools and the HTTP API. A comma used to be refused, or in the Staged list saved
+as a problem. One that reads two ways, such as `1,234`, is asked about in the
+browser and refused with both readings elsewhere. It is never guessed. A CSV
+import still asks once for the whole file.
+
+**A mass edit of staged rows is held to the rules a mass edit of transactions
+is.** It would move a row to an account in another currency, turning 200 euros
+into 200 dollars, or give a category that made refunds of rows nobody had looked
+at. Both are refused now, before anything is written.
+
 **The demo ledger runs from January 2025 into the middle of 2027.** All seven
 accounts are in use every month, and what is written down for later is in it
 too: committed entries and waiting rows in each of the six months after its last
@@ -178,6 +190,95 @@ recurring transactions cover weekly schedules, weekdays of the month and moves
 off a weekend.
 
 ### Fixed
+
+**Saving an entry no longer changes what you did not touch.** Opening a staged
+row that had no account filled in the first one in the list, and saving put the
+row there. Changing an entry's type swapped the account you had chosen for
+another. Both now leave the account alone. An edit keeps the template an entry
+was made from, which it used to take off. Correcting the notes of a transaction
+you kept beside one like it no longer asks whether it is a duplicate.
+
+**A refund stays a refund.** Letting a category hold income as well as spending,
+and then correcting the notes on a refund filed under it, turned the refund into
+income. So did deleting one and restoring it. An entry's side now changes only
+when its category or its type does.
+
+**A new category is the kind you meant.** A category named in Staged that did
+not exist yet was made for income or for spending by whichever row happened to
+commit first, so a refund could settle it for every purchase beside it. The
+Staged list now asks, as the full form did, and where nobody answered it goes by
+what most of the waiting rows are. On a split that came from a file or an agent
+the question now shows what its parts say, and your answer changes them.
+
+**A transfer is never given a category by a mass edit.** It was given one that
+nothing on screen showed. Transfers in the selection are left as they are.
+
+**Importing a statement again recognizes a line you have made into a transfer.**
+The line came back as a new transaction, because a withdrawal and a transfer
+were never compared. They are now, from either account's statement, and it is
+marked as a possible duplicate.
+
+**Duplicate review says which row is the new one**, and when each was added. The
+two were laid out alike with nothing to tell them apart.
+
+**A payee or category can be typed to the end.** With "Gas" in the ledger,
+typing "Gas Station" lost its space, because the field replaced what you had
+typed with the match as soon as there was one. It now waits until you leave the
+field.
+
+**The forecast counts what you have already entered.** Transactions dated ahead
+were left out of it, and so were budgets set on a category group. Both count,
+each period says how many dated transactions are in it, and one that a recurring
+transaction also expects is counted once. "Typical" spending and income are
+never more than the total they are part of, and a month with nothing in it
+counts toward the average. Whatever cannot be projected now says why.
+
+**Overview compares your budgets with what you budgeted.** It set all of your
+spending against them, so a month could read as over when every budget was
+under. Budgets set on a group are in the comparison too.
+
+**"All time" on Budgets starts at your first budget.** It showed the current
+period and nothing before it.
+
+**A category's page keeps income and spending apart**, says which day its
+figures go up to, and follows a change made on the same page. One total held
+both, so a refund and a purchase canceled out in it. It counts what you filed on
+an account you have since archived, as the list under it does.
+
+**Reports over all time open again after a mistyped year.** An entry dated 0201
+and then corrected or deleted left every such report trying to draw eighteen
+hundred years, and refused, with nothing left to fix.
+
+**A reminder that has fallen behind sends one message, however far behind it
+is.** It caught up fifty days at a time and sent a message for each fifty. The
+form's list of dates now starts at the next one that will really be sent.
+
+**On a phone, a row shows its name, its amount and its buttons together.** The
+amount was past the right edge of every list, and scrolling to it took the name
+away. Lists now stack each row, on a tablet as well. Reports and budgets keep
+their columns and hold the names at the left as the figures scroll.
+
+**The menu scrolls.** On a phone on its side, a short window or a screen zoomed
+in, Settings and Sign out were past the bottom with no way to reach them.
+
+**A report prints whole.** It was cut off at the edge of the page, so a year
+ended in the spring. It now prints on its side, without the menu and the
+buttons.
+
+**A file can be dropped where it says to drop one.** On Import/Export the
+browser opened the file instead.
+
+**Smaller ones.** Clearing the category of several templates also clears one a
+template only names. A recurring transaction filed under an archived category
+says so when you edit it. A payee whose capitals a database lowercases in its
+own way, such as İstanbul, is found by its own page and by the duplicate check.
+Amounts in a four-letter currency such as USDT are written like any other. The
+Staged list lets go of a selection that has changed since it was made, where it
+refused every further attempt. A button that says why it cannot be used keeps
+its own size. On a phone, a row's menu opens inside the screen, and the panel
+that merges payees or categories no longer covers the way to the menu or the row
+you are on. A net worth column is headed with the day its balance is from. The
+import preview shows the amount and the status without scrolling.
 
 **Merging two categories works on an `ha` cluster.** It failed there with an
 internal error, every time, in every release that has had the profile. Nothing

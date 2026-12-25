@@ -238,7 +238,7 @@ export const categoryKinds = ["income", "expense", "both"] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
 ```
 
-(`src/shared/domain.ts:120-121`.)
+(`src/shared/domain.ts:121-122`.)
 
 The array is the single source: Zod validates from it, the database enum is
 generated from it (`src/server/db/schema.ts:385`),
@@ -263,7 +263,7 @@ compares against tuples reads unions alone, so the one spelling between them
 passes both. There is one: the direction in a move's report of transactions
 whose other half lands on another side here, `driftSchema`
 (`src/shared/ledger-file-import.ts:742-743`), spells `"deposit"` and
-`"withdrawal"` where `entryTypes` in `src/shared/domain.ts:126` already holds
+`"withdrawal"` where `entryTypes` in `src/shared/domain.ts:127` already holds
 them, unexported. Found by the release audit of October 2026 and left open,
 because closing it is an export and a third comparison in that test rather
 than a sentence here.
@@ -332,7 +332,7 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1522`.)
+(`src/shared/domain.ts:1543`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
@@ -340,7 +340,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:3783-3786`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:3809-3812`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
@@ -368,7 +368,7 @@ a total: another arriving does not falsify a sentence here.
 ### 2.5 Discriminated unions carry the discriminant in the name
 
 **House.** A transaction draft is a union on `type`, and each member declares it
-as a literal (`src/shared/domain.ts:653`). Every
+as a literal (`src/shared/domain.ts:674`). Every
 function that takes one either handles all three or narrows first. This is why
 `noFallthroughCasesInSwitch` was free: there was nothing to find.
 
@@ -390,7 +390,7 @@ fact the published types are missing:
 | --- | --- | --- |
 | `src/server/stripe.ts:403` | `current_period_end` | Stripe moved the period boundary onto the subscription's items; an account on an older API version still sends it on the subscription. |
 | `src/client/ads.tsx:115` | `requestNonPersonalizedAds` | Google's tag takes the flag on the queue array itself, which is typed as an array. |
-| `src/shared/domain.ts:24` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
+| `src/shared/domain.ts:25` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
 
 The single property is in the asserted type for the first two — `subscription`
 and `queue` are the library's own values, and the cast adds a field to each. It
@@ -502,8 +502,8 @@ floating-point numbers."
 
 The server uses `decimal.js` through one wrapper
 (`src/server/services/helpers.ts:22`).
-The client uses scaled `bigint` (`src/client/money.ts:229`,
-`src/client/money.ts:244`),
+The client uses scaled `bigint` (`src/client/money.ts:254`,
+`src/client/money.ts:269`),
 because the browser bundle should not carry a decimal library to render a table.
 
 Two implementations of one rule is a risk worth naming: they must agree. What
@@ -631,7 +631,7 @@ updateTransaction(actor, id, input, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1206`, `:2605` and `:2721`.)
+(`src/server/services/transactions.ts:1261`, `:2682` and `:2817`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance
@@ -669,7 +669,7 @@ counts the actor-first half.
   improve on it. Everything in `src/server/services` does this.
 - **Return a result** when the caller is going to render the failure rather than
   propagate it. `resolveEntrySide` returns `{ ok: false, message }`
-  (`src/shared/domain.ts:174`) precisely so the
+  (`src/shared/domain.ts:175`) precisely so the
   browser can preview the refusal without provoking it.
 
 That second shape exists because of a real defect: the form used to let somebody

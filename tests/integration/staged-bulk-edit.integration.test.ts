@@ -708,6 +708,153 @@ integration("changing many staged rows at once", () => {
     });
   });
 
+  /**
+   * What the same edit refuses once a row is in the books. Neither leaves an
+   * issue on the row, so here they were written and then committed.
+   */
+  describe("what it refuses that a mass edit of the books refuses", () => {
+    const paid = (extra: Record<string, unknown> = {}) =>
+      stage({
+        type: "withdrawal",
+        date: "2026-02-11",
+        payee: `Refused ${(keySeed += 1)}`,
+        amount: "9.00",
+        fromAccountId: accountId,
+        ...extra,
+      });
+    const received = (extra: Record<string, unknown> = {}) =>
+      paid({ type: "deposit", fromAccountId: undefined, toAccountId: accountId, ...extra });
+    const edit = (rows: { id: string; version: number }[], patch: Record<string, unknown>) =>
+      bulkEditStages(actor, {
+        selection: idSelection(rows),
+        patch,
+        idempotencyKey: nextKey(),
+      });
+
+    it("writes nothing on a row that is already what the patch says", async () => {
+      const rows = [await paid({ categoryId }), await paid(), await paid({ categoryId: null })];
+      expect(await edit([rows[0]!], { categoryId })).toMatchObject({ updatedCount: 0 });
+      expect(await edit([rows[1]!, rows[2]!], { categoryId: null })).toMatchObject({
+        updatedCount: 0,
+      });
+      const after = await rowsById();
+      expect(rows.map((row) => after.get(row.id)?.version)).toEqual(rows.map((row) => row.version));
+    });
+
+    it("will not make rows refunds by their category", async () => {
+      const rows = [await paid(), await received()];
+      await expect(edit(rows, { categoryId })).rejects.toThrow(
+        /1 of these staged rows, which would make each one a refund/,
+      );
+      const after = await rowsById();
+      expect(rows.map((row) => after.get(row.id)?.version)).toEqual(rows.map((row) => row.version));
+    });
+
+    it("will not make rows refunds by their direction, whichever way they name a category", async () => {
+      await expect(edit([await paid({ categoryId })], { type: "deposit" })).rejects.toThrow(
+        /would make each one a refund/,
+      );
+      await expect(
+        edit([await paid({ categoryName: " groceries" })], { type: "deposit" }),
+      ).rejects.toThrow(/would make each one a refund/);
+      await expect(
+        edit([await paid({ categoryName: "Not here yet", categoryKind: "expense" })], {
+          type: "deposit",
+        }),
+      ).rejects.toThrow(/would make each one a refund/);
+    });
+
+    it("lets a direction change where nothing says which way the category runs", async () => {
+      const rows = [
+        await paid({ categoryName: "Nobody has said" }),
+        await received({ categoryName: "Nobody has said" }),
+        await paid(),
+      ];
+      await expect(edit(rows, { type: "deposit" })).resolves.toMatchObject({ dryRun: false });
+    });
+
+    it("will not move a row to an account in another currency", async () => {
+      const euros = await createAccount(actor, {
+        name: `Euros ${(keySeed += 1)}`,
+        type: "checking",
+        currency: "EUR",
+        openingDate: "2026-01-01",
+        openingBalance: "0",
+      });
+      const row = await paid();
+      await expect(edit([row, await received()], { accountId: euros.id })).rejects.toThrow(
+        /2 of these staged rows are in USD, and that account is in EUR/,
+      );
+      expect((await rowsById()).get(row.id)?.draft).toMatchObject({ fromAccountId: accountId });
+      // One that names no account has no currency to keep, and this is how it gets one.
+      const blank = await paid({ fromAccountId: undefined });
+      await edit([blank], { accountId: euros.id });
+      expect((await rowsById()).get(blank.id)?.draft).toMatchObject({ fromAccountId: euros.id });
+    });
+
+    it("leaves a transfer without a category and gives the others theirs", async () => {
+      const transfer = await stage({
+        type: "transfer",
+        date: "2026-02-12",
+        payee: "Between accounts",
+        sourceAmount: "15.00",
+        fromAccountId: accountId,
+        toAccountId: otherAccountId,
+      });
+      const row = await paid();
+      const result = await edit([transfer, row], { categoryId });
+      expect(result.updatedCount).toBe(1);
+      const after = await rowsById();
+      expect(after.get(transfer.id)).toMatchObject({ version: transfer.version });
+      expect(after.get(transfer.id)?.draft).not.toHaveProperty("categoryId");
+      expect(after.get(row.id)?.draft).toMatchObject({ categoryId });
+    });
+
+    it("clears a category a row only named, so the commit does not make it", async () => {
+      const row = await paid({ categoryName: "Never wanted", categoryKind: "expense" });
+      await edit([row], { categoryId: null });
+      const draft = (await rowsById()).get(row.id)?.draft as Record<string, unknown>;
+      expect(draft.categoryId ?? null).toBeNull();
+      expect(draft).toMatchObject({ categoryName: null, categoryKind: null });
+    });
+  });
+
+  /**
+   * A row is kept as it arrived, and an amount written with a comma was kept
+   * with it: the queue drew nothing for it, sorted it last and could not say
+   * what it was worth, while the commit read it without trouble.
+   */
+  it("keeps an amount in the one form every reader here takes", async () => {
+    const plain = async (draft: Record<string, unknown>) => {
+      const { id } = await stage({
+        type: "withdrawal",
+        date: "2026-08-01",
+        fromAccountId: accountId,
+        ...draft,
+      });
+      return (await rowsById()).get(id)!;
+    };
+    expect((await plain({ payee: "Comma", amount: "1.234,56" })).draft).toMatchObject({
+      amount: "1234.56",
+    });
+    const split = await plain({
+      payee: "Comma split",
+      amount: "10,50",
+      legs: [
+        { categoryId, amount: "8,40" },
+        { categoryName: "Household", amount: "2,10" },
+      ],
+    });
+    expect(split.draft).toMatchObject({
+      amount: "10.50",
+      legs: [{ amount: "8.40" }, { amount: "2.10" }],
+    });
+    // Left as it arrived, with a problem naming it, for somebody to answer.
+    const asked = await plain({ payee: "Two ways", amount: "1,234" });
+    expect(asked.draft).toMatchObject({ amount: "1,234" });
+    expect(asked.validationIssues).toMatchObject([{ field: "amount" }]);
+  });
+
   it("leaves the queue readable afterwards", async () => {
     const page = await listStages(actor, { limit: 100 });
     expect(page.items.length).toBeGreaterThan(0);

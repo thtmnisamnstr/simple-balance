@@ -13,6 +13,7 @@ import {
   type EntryType,
   type TransactionDraft,
 } from "./domain.js";
+import { decimalSeparators, parseLocalizedAmount, type DecimalSeparator } from "./amounts.js";
 
 export const APP_CSV_FORMAT = "simple-balance-csv-1";
 
@@ -128,8 +129,8 @@ export function parseExportedLegs(value: string | undefined) {
  */
 export const csvDateFormats = ["YMD", "MDY", "DMY"] as const;
 export type CsvDateFormat = (typeof csvDateFormats)[number];
-export const csvDecimalSeparators = [".", ","] as const;
-export type CsvDecimalSeparator = (typeof csvDecimalSeparators)[number];
+export const csvDecimalSeparators = decimalSeparators;
+export type CsvDecimalSeparator = DecimalSeparator;
 
 /**
  * How an import matched a name in the file: to a category that exists, one
@@ -367,49 +368,6 @@ export function describeCsv(read: {
     simpleBalanceExport,
     suggestedMapping: simpleBalanceExport ? {} : suggestCsvMapping(headers),
   };
-}
-
-export function parseLocalizedAmount(
-  value: string,
-  decimalSeparator: CsvDecimalSeparator,
-): string | null {
-  let unsigned = value.trim().replace(/[\u00a0\u202f]/g, " ");
-  if (!unsigned) return null;
-  let negative = false;
-  const parenthesized = /^\((.*)\)$/.exec(unsigned);
-  if (parenthesized) {
-    negative = true;
-    unsigned = parenthesized[1]!;
-  } else if (unsigned.startsWith("-")) {
-    negative = true;
-    unsigned = unsigned.slice(1);
-  }
-  if (!unsigned || unsigned.startsWith("+") || unsigned.includes("-")) {
-    return null;
-  }
-
-  const groupingSeparator = decimalSeparator === "." ? "," : ".";
-  const decimalParts = unsigned.split(decimalSeparator);
-  if (decimalParts.length > 2) return null;
-  const [integerPart, fraction] = decimalParts;
-  if (!integerPart || (fraction !== undefined && !/^\d+$/.test(fraction))) {
-    return null;
-  }
-
-  const usesConfiguredGrouping = integerPart.includes(groupingSeparator);
-  const usesSpaceGrouping = integerPart.includes(" ");
-  if (usesConfiguredGrouping && usesSpaceGrouping) return null;
-  const grouping = usesConfiguredGrouping ? groupingSeparator : usesSpaceGrouping ? " " : null;
-  if (grouping && !new RegExp(`^\\d{1,3}(?:\\${grouping}\\d{3})+$`).test(integerPart)) {
-    return null;
-  }
-  const normalizedInteger = grouping ? integerPart.replaceAll(grouping, "") : integerPart;
-  if (!/^(?:0|[1-9]\d*)$/.test(normalizedInteger)) return null;
-
-  const normalized = `${negative ? "-" : ""}${normalizedInteger}${
-    fraction === undefined ? "" : `.${fraction}`
-  }`;
-  return normalized;
 }
 
 function parseCsvDate(value: string, dateFormat: CsvDateFormat): string | null {

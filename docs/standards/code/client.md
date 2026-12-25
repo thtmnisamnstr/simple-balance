@@ -19,7 +19,7 @@ stale one.
 
 The exception is a form editing something loaded: the query result seeds the
 initial state and then the state is the truth until the save. That is a
-deliberate copy with a defined end, and `src/client/forms.tsx:1797` is the site
+deliberate copy with a defined end, and `src/client/forms.tsx:1970` is the site
 that cites this sentence for it.
 
 *Checked by:* nothing, and §4 says why — the two shapes are the same three
@@ -39,7 +39,7 @@ exactly this and are correct. What a key must not carry is anything that does
 not survive `JSON.stringify` — a function, a class instance, a `Map` — because
 structural hashing flattens those and two different questions become one entry.
 An earlier version of this sentence banned objects outright, which would have
-flagged all three — `:306`, `:334` and `:370` — and
+flagged all three — `:308`, `:336` and `:376` — and
 `tests/query-keys.test.ts:16-24` records why the check declines to.
 
 **That three is a hand count, and nothing holds it.** It was written in two
@@ -65,7 +65,7 @@ invalidation written by hand, and no test will remind you.
 **Binding, mostly.** If it can be worked out from what is already in state, work
 it out during render. `splitting`, `showsCategoryPicker`, `splitSettled` and
 `entrySide` in `TransactionForm` are all plain `const`s
-(`src/client/forms.tsx:1871-1885` and `:1941`), and every one of them would be
+(`src/client/forms.tsx:2048-2062` and `:2119`), and every one of them would be
 a synchronization bug as state.
 
 `react/set-state-in-effect` found thirteen sites and every one has been
@@ -84,7 +84,7 @@ what the person typed.
 The other thing that is not a derived value: an answer a handler needs before
 the next render can deliver it. The staged list's inline editors keep
 `inlineInFlight`, `inlineCanceled` and `focusAfterInline` in refs
-(`src/client/pages/StagingPage.tsx:642-653`) even though the first shadows
+(`src/client/pages/StagingPage.tsx:672-685`) even though the first shadows
 `isPending`, because the deciding read happens in the same event burst as the
 write: Enter commits, and the blur that follows a click away runs before the
 render that would have set `isPending`, so the state version double-submits —
@@ -94,7 +94,7 @@ does, it is state hiding in a ref, which is the same bug from the other side. Do
 not "fix" these to `isPending` — that is the obvious edit and the wrong one, and
 the comments at the three sites say so.
 
-That citation named `:631-642` for a release, which is the two `useState` calls
+That citation named `:663-671` for a release, which is the two `useState` calls
 immediately above — the opposite of what the sentence says, in the sentence
 that says it. `tests/standards-citations.test.ts` cannot catch that kind, because
 the lines it pointed at exist and have something on them. The habit that avoids
@@ -137,7 +137,7 @@ it. `react/use-memo` wants a dependency list of simple expressions, and the
 reminder preview's was `JSON.stringify(parsedReminder?.data ?? null)` — a memo
 keyed on a value rebuilt every render, stringified so it would compare equal at
 a cost larger than the five dates it was saving. It is computed during render
-now (`src/client/forms.tsx:1119-1125`), which is the same fix as 1.3's and why
+now (`src/client/forms.tsx:1276-1282`), which is the same fix as 1.3's and why
 the rule sits in this section rather than in one of its own: both findings were
 a dependency array admitting that the thing above it was not worth memoizing.
 The obvious alternative was to key the memo on the raw fields instead, which
@@ -160,7 +160,7 @@ to exactly one group and that two forms on one page stay separate.
 ### 2.1 The client has its own exact money, and uses it for decisions
 
 **Binding.** `src/client/money.ts` works in scaled `bigint`, through
-`moneyUnits` (`src/client/money.ts:229`). Use
+`moneyUnits` (`src/client/money.ts:254`). Use
 `compareMoney`, `isNegativeMoney` and `sumMoney` for anything that decides
 something.
 
@@ -352,9 +352,9 @@ What is left for this guide is the code-side half: where in `src/client` the
 field has to become reachable. A request type in `api.ts` that carries the
 field is not reachability — it makes the field settable by code and by nobody
 at a screen. The control is what closes it, and the shape has recurred three
-times: a body field (`src/client/forms.tsx:2986-2993`), a creation field
+times: a body field (`src/client/forms.tsx:3137-3144`), a creation field
 (`src/client/pages/CategoriesPage.tsx:315-318`) and a list filter
-(`src/client/pages/StagingPage.tsx:887-891`), each site carrying the same note
+(`src/client/pages/StagingPage.tsx:978-982`), each site carrying the same note
 about the one before it. Three instances is a pattern rather than a scar: when
 a shared schema gains a field, the form gains a control in the same change.
 

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type {
   Actor,
   BudgetPeriodUnit,
@@ -12,7 +12,14 @@ import {
   resolveEntrySide,
 } from "../../shared/domain.js";
 import { normalizeHumanName } from "../../shared/names.js";
-import { occurrencesBetween, todayIn } from "../../shared/recurrence-dates.js";
+import type { Occurrence } from "../../shared/recurrence-dates.js";
+import {
+  addDays,
+  occurrencesBetween,
+  proposalFloorSwallows,
+  scheduleCursor,
+  todayIn,
+} from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import {
   budgetPlans,
@@ -20,6 +27,8 @@ import {
   categoryGroups,
   ledgerAccounts,
   recurrences,
+  stagedTransactions,
+  transactions,
 } from "../db/schema.js";
 import { otherUnits, periodsBetween } from "./budgets.js";
 import { preferredCategory } from "./categories.js";
@@ -27,6 +36,7 @@ import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { ruleOf } from "./recurrences.js";
 import { gridQuery, PERIOD_UNITS } from "./report-sql.js";
+import { duplicateClaims, type MovedMoney } from "./transactions.js";
 
 /**
  * What the balances do next, if nothing changes.
@@ -40,13 +50,16 @@ import { gridQuery, PERIOD_UNITS } from "./report-sql.js";
  * `expected`, `openingBalance` — and `tests/forecast-boundary.test.ts` holds
  * the boundary rather than a paragraph asking nicely.
  *
- * Two sources, and they are kept apart on purpose. A recurrence is a dated
- * intention with an amount, so it projects directly. A budget is what a period
- * intends to spend, which overlaps whatever recurrences already cover —
- * counting both would spend the rent twice. So the projection uses recurrences,
- * and the budgets are reported beside them; `basis: "recurring_and_budgets"`
- * adds only the part of each category's budget that its recurrences do not
- * already account for.
+ * Three sources, and they are kept apart on purpose. An entry already in the
+ * books and dated after today is the surest of them, and no basis leaves it
+ * out: it is not in today's balance, so a projection that ignored it was wrong
+ * by exactly the rent somebody had already typed in. A recurrence is a dated
+ * intention with an amount, so it projects directly, unless an entry already
+ * stands for that occurrence. A budget is what a period intends to spend, which
+ * overlaps whatever the other two already cover — counting both would spend the
+ * rent twice. So the projection uses the entries and the recurrences, and the
+ * budgets are reported beside them; `basis: "recurring_and_budgets"` adds only
+ * the part of each budget the other two do not already account for.
  */
 
 type ForecastPeriod = {
@@ -65,16 +78,24 @@ type ForecastPeriod = {
    * projected balance is optimistic, and only this figure says so.
    */
   budgetedSpending: string;
-  /** The part of `budgetedSpending` no recurrence in the same category covers. */
+  /**
+   * The part of `budgetedSpending` that nothing else in the period covers: not
+   * a recurrence, not an entry dated ahead, and in the period already running
+   * not what has been spent.
+   */
   uncoveredBudget: string;
   /**
-   * What this ledger has typically spent and received in a period like this
-   * one, averaged over recent finished periods.
+   * The part of the two expected figures that history inferred: what this
+   * ledger typically spends and receives in a period like this one, averaged
+   * over recent finished periods, less whatever the period already holds.
+   *
+   * A part, never the whole average, and never more than the figure it is a
+   * part of. It used to be the average itself while the total added only what
+   * a schedule had not covered, so a month whose rent was scheduled read
+   * "$1,900 expected, of that $3,600 typical".
    *
    * Zero under the two schedule-derived bases, which is not the same claim as
-   * "this ledger spends nothing" — it is "this basis did not ask". Reported
-   * separately from `expectedSpending` so a reader can always decompose the
-   * total into the part a schedule dated and the part history inferred.
+   * "this ledger spends nothing" — it is "this basis did not ask".
    */
   typicalSpending: string;
   typicalIncome: string;
@@ -82,6 +103,13 @@ type ForecastPeriod = {
   projectedBalance: string;
   /** How many recurrence occurrences fall in this period. */
   occurrences: number;
+  /**
+   * How many entries already in the books, dated in this period and after
+   * today, the two expected figures count. Beside `occurrences` for the reason
+   * that field exists: projected money with nothing to explain it is a figure
+   * nobody can check.
+   */
+  datedEntries: number;
 };
 
 type ForecastCurrency = {
@@ -119,6 +147,48 @@ export type ForecastView = {
 };
 
 const ZERO = "0";
+type Decimal = ReturnType<typeof decimal>;
+const atLeastZero = (value: Decimal) => (value.cmp(0) > 0 ? value : decimal(ZERO));
+
+/**
+ * How far a weekend policy can move a posted date from its occurrence, rounded
+ * up to a whole week so that neither end of the window has to know the policy.
+ */
+const POLICY_REACH_DAYS = 7;
+
+/**
+ * An entry, or what an occurrence will become, as the ledger's own duplicate
+ * check reads it.
+ *
+ * For the function the commit uses rather than a second description of "the
+ * same money", because that is the question: when this occurrence comes due and
+ * is proposed, would the queue say it is already in the books. So a transfer
+ * stands for the payment that is half of it, as it does there.
+ */
+function movedMoney(entry: {
+  type: RecurrenceShape["type"];
+  date: string;
+  payee: string;
+  from: string | null | undefined;
+  to: string | null | undefined;
+  amount: string;
+  arrives: string;
+}): MovedMoney {
+  const common = {
+    date: entry.date,
+    payee: entry.payee,
+    fromAccountId: entry.from,
+    toAccountId: entry.to,
+  };
+  return entry.type === "transfer"
+    ? {
+        ...common,
+        type: entry.type,
+        sourceAmount: entry.amount,
+        destinationAmount: entry.arrives,
+      }
+    : { ...common, type: entry.type, amount: entry.amount };
+}
 
 /** The amount one occurrence moves, or null when the schedule does not say. */
 function amountOf(shape: RecurrenceShape): string | null {
@@ -179,6 +249,10 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   // again would count the shopping that has already happened twice, and the
   // first period is the one every reader looks at.
   const spentThisPeriod = new Map<string, string>();
+  // And what it has already received, by currency, for the income average: a
+  // salary paid on the first is in today's balance, so adding a typical month's
+  // pay on top of it paid somebody twice in the one period they look at first.
+  const receivedThisPeriod = new Map<string, string>();
   const firstPeriod = periods[0];
   if (firstPeriod) {
     const rows = await getDb().execute(sql`
@@ -200,6 +274,19 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     for (const row of rows.rows) {
       if (row.category_id === null) continue;
       spentThisPeriod.set(`${String(row.currency)}:${String(row.category_id)}`, String(row.spent));
+    }
+    const received = await getDb().execute(sql`
+      select p.currency as currency, sum(-p.amount)::text as received
+      from posting p
+      join ledger_account a
+        on a.user_id = p.user_id and a.id = p.account_id and a.system_kind = 'income'
+      where p.user_id = ${actor.userId}
+        and p.date >= ${firstPeriod.start}::date
+        and p.date <= ${from}::date
+      group by 1
+    `);
+    for (const row of received.rows) {
+      receivedThisPeriod.set(String(row.currency), String(row.received));
     }
   }
 
@@ -227,11 +314,34 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         - ((${parsed.lookback * multiple} || ' ${sql.raw(interval)}')::interval))::date as start
     `);
     const historyFrom = String(lookbackStart.rows[0]?.start ?? firstPeriod.start);
+    // What every average below is divided by: the finished periods in the window
+    // that this ledger existed for. One number for the whole ledger, because a
+    // period in which nothing was spent is a period of spending nothing. It was
+    // counted per category, over the periods that category appeared in, and one
+    // $1,200 trip in three months came out as $1,200 a month from now on.
+    //
+    // Not the lookback alone either, or a ledger two months old would be told
+    // it spends two thirds of what it does. Its age is read from its first
+    // entry that still stands, and that is a date used to count periods with:
+    // the money above and below the division is postings on both sides.
+    const [first] = await getDb()
+      .select({ date: sql<string | null>`min(${transactions.date})::text` })
+      .from(transactions)
+      .where(and(eq(transactions.userId, actor.userId), isNull(transactions.deletedAt)));
+    const countedFrom = first?.date && first.date > historyFrom ? first.date : historyFrom;
+    const periodsCounted = Math.max(
+      1,
+      (
+        await getDb().execute(sql`
+          select count(*)::int as periods
+          from (${gridQuery(parsed.periodUnit, countedFrom, addDays(firstPeriod.start, -1))}) as g
+        `)
+      ).rows.map((row) => Number(row.periods))[0] ?? 1,
+    );
     const spendingRows = await getDb().execute(sql`
       select
         case when p.leg_id is not null then l.category_id else t.category_id end as category_id,
         p.currency as currency,
-        count(distinct date_trunc(${unit}, p.date))::int as periods,
         sum(p.amount)::text as spent
       from posting p
       join ledger_account a
@@ -246,12 +356,9 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     `);
     for (const row of spendingRows.rows) {
       if (row.category_id === null) continue;
-      // Divided by the periods that exist rather than the periods asked for, so
-      // a ledger two months old is not told it spends a third of what it does.
       // Floored at zero because spending is signed and a period with more
       // refunds than purchases in it can come out negative.
-      const periodsSeen = Number(row.periods) || 1;
-      const average = decimal(String(row.spent)).div(periodsSeen);
+      const average = decimal(String(row.spent)).div(periodsCounted);
       if (average.cmp(0) <= 0) continue;
       typicalSpendingByCategory.set(
         `${String(row.currency)}:${String(row.category_id)}`,
@@ -264,7 +371,6 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     const incomeRows = await getDb().execute(sql`
       select
         p.currency as currency,
-        count(distinct date_trunc(${unit}, p.date))::int as periods,
         sum(-p.amount)::text as received
       from posting p
       join ledger_account a
@@ -275,8 +381,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       group by 1
     `);
     for (const row of incomeRows.rows) {
-      const periodsSeen = Number(row.periods) || 1;
-      const average = decimal(String(row.received)).div(periodsSeen);
+      const average = decimal(String(row.received)).div(periodsCounted);
       if (average.cmp(0) <= 0) continue;
       typicalIncomeByCurrency.set(String(row.currency), canonicalDecimal(average));
     }
@@ -306,6 +411,8 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       weekendPolicy: recurrences.weekendPolicy,
       positionOrdinal: recurrences.positionOrdinal,
       positionWeekday: recurrences.positionWeekday,
+      proposesFrom: recurrences.proposesFrom,
+      lastOccurrenceDate: recurrences.lastOccurrenceDate,
     })
     .from(recurrences)
     // Every recurrence this person has. A recurrence in this product runs until
@@ -332,6 +439,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       id: categories.id,
       name: categories.name,
       kind: categories.kind,
+      groupId: categories.groupId,
       archivedAt: categories.archivedAt,
     })
     .from(categories)
@@ -366,12 +474,28 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     return { categoryId: id, kind };
   };
 
-  type Bucket = { income: string; spending: string; occurrences: number };
+  // `earned` is the part of `income` that is income rather than money arriving
+  // from another currency or an account opened later. Only that part is what an
+  // income average could already include, so only that part is taken off one.
+  type Bucket = {
+    income: string;
+    earned: string;
+    spending: string;
+    occurrences: number;
+    datedEntries: number;
+  };
+  const emptyBucket = (): Bucket => ({
+    income: ZERO,
+    earned: ZERO,
+    spending: ZERO,
+    occurrences: 0,
+    datedEntries: 0,
+  });
   const byCurrency = new Map<string, Map<string, Bucket>>();
   const bucketFor = (currency: string, periodStart: string) => {
     const periodsOf = byCurrency.get(currency) ?? new Map<string, Bucket>();
     byCurrency.set(currency, periodsOf);
-    const bucket = periodsOf.get(periodStart) ?? { income: ZERO, spending: ZERO, occurrences: 0 };
+    const bucket = periodsOf.get(periodStart) ?? emptyBucket();
     periodsOf.set(periodStart, bucket);
     return bucket;
   };
@@ -380,6 +504,168 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
 
   const unprojectable: ForecastView["unprojectable"] = [];
   const spendingByCategory = new Map<string, string>();
+  const spendFrom = (key: string, share: string | Decimal) =>
+    spendingByCategory.set(
+      key,
+      canonicalDecimal(decimal(spendingByCategory.get(key) ?? ZERO).plus(share)),
+    );
+
+  // What is already in the books and dated after today. It is in no balance,
+  // because money dated in the future has not moved, and that is exactly why it
+  // belongs here: these are the entries that will move on a day this projection
+  // covers, and until they were read it opened on a balance that left them out
+  // and never mentioned them again.
+  //
+  // Read from the counter-accounts, whose half of each entry is what every
+  // other figure here is measured by, so a period closes on what the accounts
+  // will hold. Netted per entry first: a voided entry and the old half of a
+  // corrected one each come to nothing on their own date, and only what is left
+  // counts as an entry. A conversion's halves are on the exchange account and
+  // an account opened from a later day is on the equity one; neither is income
+  // or spending, so the sign says which way it went, the way a scheduled
+  // conversion is counted below. A transfer inside one currency has no
+  // counter-account half and changes no total, so it is counted nowhere.
+  //
+  // An archived account is closed on the equity one as each thing on it moves,
+  // so a deposit dated ahead on one came in as income and went out again as
+  // money sent: both totals were wrong by it and only the balance was right. It
+  // is read as the account's own, where the two halves meet and leave nothing.
+  // What a live account sends to an archived one is still money that leaves.
+  const dated = await getDb().execute(sql`
+    with entry as (
+      select
+        date_trunc(${unit}, p.date)::date as period_start,
+        p.currency as currency,
+        case when archived.id is null then a.system_kind::text else 'equity' end as kind,
+        case
+          when archived.id is not null then null
+          when p.leg_id is not null then l.category_id
+          else t.category_id
+        end as category_id,
+        coalesce(
+          archived.id, p.transaction_id, p.opening_account_id, p.closing_account_id
+        ) as entry_id,
+        sum(p.amount) as amount
+      from posting p
+      join ledger_account a
+        on a.user_id = p.user_id and a.id = p.account_id and a.system_kind is not null
+      left join transaction_leg l on l.user_id = p.user_id and l.id = p.leg_id
+      left join ledger_transaction t on t.user_id = p.user_id and t.id = p.transaction_id
+      left join ledger_account archived
+        on archived.user_id = p.user_id
+        and archived.id = coalesce(t.source_account_id, t.destination_account_id)
+        and archived.archived_at is not null
+        and t.type <> 'transfer'
+      where p.user_id = ${actor.userId}
+        and p.date > ${from}::date
+        and p.date <= ${through}::date
+      group by 1, 2, 3, 4, 5
+      having sum(p.amount) <> 0
+    )
+    select
+      period_start::text as period_start,
+      currency,
+      category_id,
+      grouping(category_id) = 1 as whole,
+      coalesce(sum(-amount) filter (where kind = 'income'), 0)::text as earned,
+      coalesce(sum(-amount) filter (where kind in ('exchange', 'equity') and amount < 0), 0)::text
+        as arrived,
+      coalesce(sum(amount) filter (where kind = 'expense'), 0)::text as spent,
+      coalesce(sum(amount) filter (where kind in ('exchange', 'equity') and amount > 0), 0)::text
+        as sent,
+      count(distinct entry_id)::int as entries
+    from entry
+    group by grouping sets ((period_start, currency), (period_start, currency, category_id))
+  `);
+  for (const row of dated.rows) {
+    const currency = String(row.currency);
+    const periodStart = String(row.period_start);
+    if (!row.whole) {
+      // By category as well, so a budget or an average the entry already pays
+      // is covered by it, as one a recurrence pays is.
+      if (row.category_id !== null) {
+        spendFrom(`${currency}:${periodStart}:${String(row.category_id)}`, String(row.spent));
+      }
+      continue;
+    }
+    const bucket = bucketFor(currency, periodStart);
+    bucket.earned = canonicalDecimal(String(row.earned));
+    bucket.income = canonicalDecimal(decimal(String(row.earned)).plus(String(row.arrived)));
+    bucket.spending = canonicalDecimal(decimal(String(row.spent)).plus(String(row.sent)));
+    bucket.datedEntries = Number(row.entries);
+  }
+
+  // Which occurrences an entry already stands for, so none is counted twice.
+  //
+  // Two ways to know, and the schedule's own record is asked first. Every row a
+  // recurrence proposes names it and the occurrence, so where there is a row
+  // there is an answer: committed, it is a posting, counted above or already in
+  // today's balance; dismissed, somebody said it is not happening; waiting, it
+  // is money nobody has decided about, so the schedule goes on counting it and
+  // the row itself, which touches no figure anywhere, does not.
+  const windowStart = addDays(from, -POLICY_REACH_DAYS);
+  const windowEnd = addDays(through, POLICY_REACH_DAYS);
+  const decided = new Map<string, string>();
+  // The other way is an entry nobody linked: next month's rent typed in by hand
+  // beside the recurrence that will propose it. An entry that has stood for an
+  // occurrence is spoken for, so it answers for one and not for every schedule
+  // that happens to share its date, payee, account and amount.
+  const typedAhead = new Map<string, { spoken: boolean }[]>();
+  if (active.length > 0) {
+    const rows = await getDb()
+      .select({
+        recurrenceId: stagedTransactions.recurrenceId,
+        occurrenceDate: stagedTransactions.occurrenceDate,
+        status: stagedTransactions.status,
+        entryId: stagedTransactions.committedTransactionId,
+      })
+      .from(stagedTransactions)
+      .where(
+        and(
+          eq(stagedTransactions.userId, actor.userId),
+          isNotNull(stagedTransactions.recurrenceId),
+          gte(stagedTransactions.occurrenceDate, windowStart),
+          lte(stagedTransactions.occurrenceDate, windowEnd),
+        ),
+      );
+    for (const row of rows) decided.set(`${row.recurrenceId}:${row.occurrenceDate}`, row.status);
+    // One that came out of a schedule's own row has stood for that occurrence
+    // already, and may not stand for another schedule's as well.
+    const linked = new Set(rows.map((row) => row.entryId));
+
+    const entries = await getDb()
+      .select({
+        id: transactions.id,
+        type: transactions.type,
+        date: transactions.date,
+        payee: transactions.payee,
+        from: transactions.sourceAccountId,
+        to: transactions.destinationAccountId,
+        sourceAmount: transactions.sourceAmount,
+        destinationAmount: transactions.destinationAmount,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, actor.userId),
+          isNull(transactions.deletedAt),
+          gte(transactions.date, windowStart),
+          lte(transactions.date, windowEnd),
+        ),
+      );
+    for (const entry of entries) {
+      const left = entry.sourceAmount ?? entry.destinationAmount;
+      const arrived = entry.destinationAmount ?? entry.sourceAmount;
+      if (left === null || arrived === null || linked.has(entry.id)) continue;
+      const typed = { spoken: false };
+      for (const key of duplicateClaims(movedMoney({ ...entry, amount: left, arrives: arrived }))
+        .claims) {
+        const alike = typedAhead.get(key);
+        if (alike) alike.push(typed);
+        else typedAhead.set(key, [typed]);
+      }
+    }
+  }
   for (const row of active) {
     const shape = row.shape as RecurrenceShape;
     const amount = amountOf(shape);
@@ -391,24 +677,41 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       });
       continue;
     }
-    // Never before today: a forecast is about what has not happened yet, and
-    // what has is in the postings already.
     // A ceiling on how many occurrences one recurrence contributes. Daily over
     // two years of months is 730, so the bound is generous — and a schedule
     // that hits it is reported rather than quietly cut short, because a
     // projection missing its last months looks exactly like one with nothing
     // scheduled in them.
     const ceiling = MAX_FORECAST_PERIODS * 40;
-    const occurrences = occurrencesBetween(
+    const scheduled = occurrencesBetween(
       // `ruleOf` reads the six schedule columns and nothing else, so the narrow
       // row this query selects is all it needs. The cast says that rather than
       // widening the query to columns no projection reads.
       ruleOf(row as Parameters<typeof ruleOf>[0]),
-      from,
-      through,
+      // Wider than the window at both ends, because the two dates an occurrence
+      // has are not always the same one. A Saturday moved to the Monday after
+      // is due today and still to be paid; one moved back to the Friday before
+      // falls inside a window its own date is outside of.
+      windowStart,
+      windowEnd,
       ceiling,
     );
-    if (occurrences.length === ceiling) {
+    const cursor = scheduleCursor(row);
+    const stillToCome = ({ occurrenceDate, postedDate }: Occurrence) => {
+      if (postedDate === null) return false;
+      const status = decided.get(`${row.id}:${occurrenceDate}`);
+      if (status !== undefined && status !== "staged") return false;
+      // Behind the watermark with no row waiting, the scheduler will never
+      // propose it: it was settled somewhere else, which is what a recurrence
+      // that arrived with a moved ledger looks like.
+      if (status === undefined && occurrenceDate <= cursor) return false;
+      if (proposalFloorSwallows(postedDate, row.proposesFrom)) return false;
+      // Due already and dated today or before: a row in the queue about the
+      // past, which is not a thing a projection is about.
+      return occurrenceDate > from || postedDate > from;
+    };
+    const occurrences = scheduled.filter(stillToCome);
+    if (scheduled.length === ceiling) {
       unprojectable.push({
         id: row.id,
         name: row.name,
@@ -434,15 +737,37 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       continue;
     }
     const reversal = side?.reversal ?? false;
+    const source = (shape as { fromAccountId?: string }).fromAccountId;
+    const destination = (shape as { toAccountId?: string }).toAccountId;
     for (const occurrence of occurrences) {
       // A weekend policy can push a posted date to null — "skip" means this
       // occurrence does not happen at all — and a projection of a date that is
       // not there would be a figure nobody expects.
       if (occurrence.postedDate === null) continue;
-      const periodStart = periodOf(occurrence.postedDate);
+      // One still to come that a weekend policy dates into a period already
+      // over is still to be paid, and is in no balance, so it is counted where
+      // the projection starts.
+      const starts = periods[0]!.start;
+      const periodStart = periodOf(occurrence.postedDate < starts ? starts : occurrence.postedDate);
       if (periodStart === undefined) continue;
-      const source = (shape as { fromAccountId?: string }).fromAccountId;
-      const destination = (shape as { toAccountId?: string }).toAccountId;
+      const { repeats } = duplicateClaims(
+        movedMoney({
+          type: shape.type,
+          date: occurrence.postedDate,
+          payee: shape.payee,
+          from: source,
+          to: destination,
+          amount,
+          arrives: (shape as { destinationAmount?: string }).destinationAmount ?? amount,
+        }),
+      );
+      const standing = repeats
+        .flatMap((key) => typedAhead.get(key) ?? [])
+        .find((entry) => !entry.spoken);
+      if (standing) {
+        standing.spoken = true;
+        continue;
+      }
       if (shape.type === "deposit" || shape.type === "withdrawal") {
         const accountId = shape.type === "deposit" ? destination : source;
         const currency = accountId ? accountCurrency.get(accountId) : undefined;
@@ -455,6 +780,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         const signed = shape.type === "withdrawal" ? decimal(amount) : decimal(amount).negated();
         if (!spends) {
           bucket.income = canonicalDecimal(decimal(bucket.income).minus(signed));
+          bucket.earned = canonicalDecimal(decimal(bucket.earned).minus(signed));
           continue;
         }
         bucket.spending = canonicalDecimal(decimal(bucket.spending).plus(signed));
@@ -465,14 +791,11 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         // share back off the category it returns to.
         for (const attribution of attributions) {
           if (!attribution.categoryId) continue;
-          const key = `${currency}:${periodStart}:${attribution.categoryId}`;
-          const share =
+          spendFrom(
+            `${currency}:${periodStart}:${attribution.categoryId}`,
             shape.type === "withdrawal"
               ? decimal(attribution.amount)
-              : decimal(attribution.amount).negated();
-          spendingByCategory.set(
-            key,
-            canonicalDecimal(decimal(spendingByCategory.get(key) ?? ZERO).plus(share)),
+              : decimal(attribution.amount).negated(),
           );
         }
       } else if (shape.type === "transfer" && source && destination) {
@@ -521,8 +844,10 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     .select({
       id: budgetPlans.id,
       categoryId: budgetPlans.categoryId,
+      groupId: budgetPlans.groupId,
       categoryName: categories.name,
       groupName: categoryGroups.name,
+      groupPolicy: categoryGroups.policy,
       currency: budgetPlans.currency,
       amount: budgetPlans.amount,
       amountRule: budgetPlans.amountRule,
@@ -566,6 +891,15 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     });
   }
 
+  // Which categories each group holds, whatever they are budgeted: a group's
+  // budget is over all of its categories' spending, so an unbudgeted member's
+  // rent covers it as surely as a budgeted one's.
+  const membersOf = new Map<string, string[]>();
+  for (const row of categoryRows) {
+    if (row.groupId === null) continue;
+    membersOf.set(row.groupId, [...(membersOf.get(row.groupId) ?? []), row.id]);
+  }
+
   const currencies = new Set<string>([
     ...balances.rows.map((row) => String(row.currency)),
     ...byCurrency.keys(),
@@ -580,87 +914,108 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     let running = decimal(opening);
     const rows: ForecastPeriod[] = [];
     for (const period of periods) {
-      const bucket = byCurrency.get(currency)?.get(period.start) ?? {
-        income: ZERO,
-        spending: ZERO,
-        occurrences: 0,
-      };
-      let budgeted = decimal(ZERO);
-      let uncovered = decimal(ZERO);
-      for (const plan of plans) {
-        if (plan.currency !== currency) continue;
-        if (plan.amountRule !== "fixed" && plan.amountRule !== "incremental") continue;
-        // A group's budget is a second plan over its categories' spending, and
-        // the budget report reports it beside them rather than among them for
-        // the same reason: adding both would intend the same money twice.
-        if (plan.categoryId === null) continue;
-        if (plan.activeFrom > period.start) continue;
-        if (plan.activeTo !== null && plan.activeTo < period.start) continue;
+      const bucket = byCurrency.get(currency)?.get(period.start) ?? emptyBucket();
+      // What this period already accounts for in one category: a recurrence, an
+      // entry dated ahead, and — in the period that has already started — what
+      // has been spent, which today's balance has already been reduced by.
+      const coveredIn = (categoryId: string) =>
+        decimal(spendingByCategory.get(`${currency}:${period.start}:${categoryId}`) ?? ZERO).plus(
+          period.start === firstPeriod?.start
+            ? (spentThisPeriod.get(`${currency}:${categoryId}`) ?? ZERO)
+            : ZERO,
+        );
+      const intendedBy = (plan: (typeof plans)[number]) => {
+        if (plan.currency !== currency) return null;
+        if (plan.amountRule !== "fixed" && plan.amountRule !== "incremental") return null;
+        if (plan.activeFrom > period.start) return null;
+        if (plan.activeTo !== null && plan.activeTo < period.start) return null;
         // An incremental plan's stored amount is only its first period's; the
         // report compounds the step from there, so the projection has to
         // compound it the same way or the two surfaces answer one month with
         // two figures — and the projection's error grows every period. No
         // override chain exists out here in the future, so the closed form
         // over the period count is exactly the report's fold.
-        const intended =
-          plan.amountRule === "incremental"
-            ? decimal(plan.amount).times(
-                decimal("1")
-                  .plus(decimal(plan.rulePercent ?? ZERO).div(100))
-                  .pow(periodsBetween(parsed.periodUnit, plan.activeFrom, period.start)),
-              )
-            : decimal(plan.amount);
+        return plan.amountRule === "incremental"
+          ? decimal(plan.amount).times(
+              decimal("1")
+                .plus(decimal(plan.rulePercent ?? ZERO).div(100))
+                .pow(periodsBetween(parsed.periodUnit, plan.activeFrom, period.start)),
+            )
+          : decimal(plan.amount);
+      };
+      let budgeted = decimal(ZERO);
+      let uncovered = decimal(ZERO);
+      // The categories first, and what each one intends and leaves uncovered
+      // kept, because a group's budget counts only for what they do not.
+      const byCategory = new Map<string, { intended: Decimal; gap: Decimal }>();
+      for (const plan of plans) {
+        if (plan.categoryId === null) continue;
+        const intended = intendedBy(plan);
+        if (!intended) continue;
+        const gap = atLeastZero(intended.minus(coveredIn(plan.categoryId)));
+        byCategory.set(plan.categoryId, { intended, gap });
         budgeted = budgeted.plus(intended);
-        // What a recurrence already accounts for, plus — in the period that
-        // has already started — what this category has already spent out of
-        // its budget, which today's balance has already been reduced by.
-        const covered = decimal(
-          spendingByCategory.get(`${currency}:${period.start}:${plan.categoryId}`) ?? ZERO,
-        ).plus(
-          period.start === firstPeriod?.start
-            ? (spentThisPeriod.get(`${currency}:${plan.categoryId}`) ?? ZERO)
-            : ZERO,
-        );
-        const gap = intended.minus(covered);
-        if (gap.cmp(0) > 0) uncovered = uncovered.plus(gap);
+        uncovered = uncovered.plus(gap);
       }
-      // What history says this period would cost, less whatever a recurrence
-      // already puts in it. Same shape as the budget arm above and for the same
-      // reason: a category covered by a dated recurrence is already counted,
-      // and adding its average on top would spend the rent twice.
+      for (const plan of plans) {
+        // A group that is the sum of its categories holds no plan of its own;
+        // one left over from before it became one would count them twice.
+        if (plan.groupId === null || plan.groupPolicy === "sum_of_children") continue;
+        const intended = intendedBy(plan);
+        if (!intended) continue;
+        // A group's budget is a second plan over its categories' spending, so
+        // adding both would intend the same money twice, and leaving it out,
+        // which is what this did, projected a household that budgets only by
+        // group as intending to spend nothing at all. What it adds is whatever
+        // its own categories have not said already — the reading `toAssign` takes
+        // of a group's envelope in `budgets.ts`.
+        const members = membersOf.get(plan.groupId) ?? [];
+        const sumOver = (of: (categoryId: string) => Decimal) =>
+          members.reduce((total, member) => total.plus(of(member)), decimal(ZERO));
+        const planned = sumOver((member) => byCategory.get(member)?.intended ?? decimal(ZERO));
+        const gaps = sumOver((member) => byCategory.get(member)?.gap ?? decimal(ZERO));
+        budgeted = budgeted.plus(atLeastZero(intended.minus(planned)));
+        uncovered = uncovered.plus(
+          atLeastZero(atLeastZero(intended.minus(sumOver(coveredIn))).minus(gaps)),
+        );
+      }
+      // What history says this period would cost, less whatever is already in
+      // it. Same shape as the budget arm above and for the same reason: a
+      // category covered by a dated recurrence is already counted, and adding
+      // its average on top would spend the rent twice.
       let uncoveredHistory = decimal(ZERO);
-      let typicalSpending = decimal(ZERO);
+      let uncoveredIncome = decimal(ZERO);
       if (parsed.basis === "recurring_and_history") {
         for (const [key, amount] of typicalSpendingByCategory) {
           const [keyCurrency, categoryId] = key.split(":");
           if (keyCurrency !== currency || !categoryId) continue;
-          typicalSpending = typicalSpending.plus(amount);
-          const covered = decimal(
-            spendingByCategory.get(`${currency}:${period.start}:${categoryId}`) ?? ZERO,
-          ).plus(
-            period.start === firstPeriod?.start
-              ? (spentThisPeriod.get(`${currency}:${categoryId}`) ?? ZERO)
-              : ZERO,
+          uncoveredHistory = uncoveredHistory.plus(
+            atLeastZero(decimal(amount).minus(coveredIn(categoryId))),
           );
-          const gap = decimal(amount).minus(covered);
-          if (gap.cmp(0) > 0) uncoveredHistory = uncoveredHistory.plus(gap);
         }
+        // The same subtraction on the income side: a salary that a recurrence
+        // schedules, an entry dates ahead, or this period has already been paid
+        // is counted, so only the part history saw and none of those has is
+        // added.
+        uncoveredIncome = atLeastZero(
+          decimal(typicalIncomeByCurrency.get(currency) ?? ZERO)
+            .minus(bucket.earned)
+            .minus(
+              period.start === firstPeriod?.start
+                ? (receivedThisPeriod.get(currency) ?? ZERO)
+                : ZERO,
+            ),
+        );
       }
-      const typicalIncome =
-        parsed.basis === "recurring_and_history"
-          ? decimal(typicalIncomeByCurrency.get(currency) ?? ZERO)
-          : decimal(ZERO);
-      // The same subtraction on the income side: a salary that a recurrence
-      // already schedules is in `bucket.income`, so only the part history saw
-      // and the schedule does not is added.
-      const uncoveredIncome = (() => {
-        const gap = typicalIncome.minus(bucket.income);
-        return gap.cmp(0) > 0 ? gap : decimal(ZERO);
-      })();
       const spending = decimal(bucket.spending)
         .plus(parsed.basis === "recurring_and_budgets" ? uncovered : decimal(ZERO))
         .plus(uncoveredHistory);
       const income = decimal(bucket.income).plus(uncoveredIncome);
+      // What history put into each total, held to the total. A refund dated in
+      // the period can leave the rest of it below zero, and then the average is
+      // larger than the figure it is printed as a part of.
+      const partOf = (part: Decimal, whole: Decimal) =>
+        canonicalDecimal(part.cmp(whole) > 0 ? atLeastZero(whole) : part);
       const openingBalance = canonicalDecimal(running);
       running = running.plus(income).minus(spending);
       rows.push({
@@ -670,12 +1025,13 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         openingBalance,
         expectedIncome: canonicalDecimal(income),
         expectedSpending: canonicalDecimal(spending),
-        typicalSpending: canonicalDecimal(typicalSpending),
-        typicalIncome: canonicalDecimal(typicalIncome),
+        typicalSpending: partOf(uncoveredHistory, spending),
+        typicalIncome: partOf(uncoveredIncome, income),
         budgetedSpending: canonicalDecimal(budgeted),
         uncoveredBudget: canonicalDecimal(uncovered),
         projectedBalance: canonicalDecimal(running),
         occurrences: bucket.occurrences,
+        datedEntries: bucket.datedEntries,
       });
     }
     result.push({ currency, openingBalance: canonicalDecimal(opening), periods: rows });

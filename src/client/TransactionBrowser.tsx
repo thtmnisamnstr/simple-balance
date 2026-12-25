@@ -1739,7 +1739,8 @@ export function TransactionBrowser({
             <Alert kind="info">
               This selection contains {formatCount(selectedTransferCount)} transfer
               {selectedTransferCount === 1 ? "" : "s"}. You can change common details, but Account
-              and Type are unavailable for transfers.
+              and Type are unavailable for transfers, and a new category is left off them because a
+              transfer is filed under none.
             </Alert>
           ) : null}
 

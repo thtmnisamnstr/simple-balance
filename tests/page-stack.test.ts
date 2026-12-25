@@ -353,9 +353,11 @@ describe("a scrolling table", () => {
       // could not reach, because the pattern only knew two class names.
       // `.table-card` left the alternation when it stopped scrolling: it is
       // the frame around a list's table and pager now, and the `.table-wrap`
-      // inside it is the scroller that takes the tab stop.
+      // inside it is the scroller that takes the tab stop. A class after the
+      // scroller's own is let through — `stacked-rows` is one — because it is
+      // the same scroller and a pattern closed on the quote stopped seeing it.
       for (const match of source.matchAll(
-        /<div\s[^>]*?className="(?:table-wrap|preview-table-wrap)"[^>]*>/g,
+        /<div\s[^>]*?className="(?:table-wrap|preview-table-wrap)(?: [\w -]+)?"[^>]*>/g,
       )) {
         checked += 1;
         const tag = match[0];
@@ -416,7 +418,7 @@ describe("focus and the sticky layers", () => {
    */
   const CLEARED_BY: Record<
     string,
-    { by: "html" | ".modal-card" | "ads.tsx" | "nothing"; why: string }
+    { by: "html" | ".modal-card" | "ads.tsx" | "components.tsx" | "nothing"; why: string }
   > = {
     ".sidebar": {
       by: "nothing",
@@ -429,7 +431,24 @@ describe("focus and the sticky layers", () => {
     ".modal": { by: "nothing", why: "In the top layer, with the page behind it inert." },
     ".modal-header": { by: ".modal-card", why: "Sticks to the top of the modal's own scroller." },
     ".import-preview": { by: "html", why: "Sticks 20px from the top of the document." },
-    ".merge-panel": { by: "html", why: "Sticks 12px from the top of the document." },
+    ".merge-panel": {
+      by: "components.tsx",
+      why: "Sticks to the top of the document, under the mobile header where there is one, at a height that changes with width, with the reason under Merge and with text spacing, so the top padding is measured rather than written.",
+    },
+    ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:first-child:not(.checkbox-cell))":
+      {
+        by: "nothing",
+        why: "The name of a row, at the left of a table that scrolls sideways. What passes under it is figures, and none of them takes focus.",
+      },
+    ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child)": {
+      by: "nothing",
+      why: "The buttons at a row's end, held at the right of the same table over the same figures.",
+    },
+    ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:last-child:has(> .sr-only))":
+      {
+        by: "nothing",
+        why: "The heading over those buttons, which holds nothing but its hidden name.",
+      },
     ".skip-link": { by: "nothing", why: "Shown only while it is the focused control itself." },
     ".nav-scrim": { by: "nothing", why: "Over the page only while the drawer makes it inert." },
     ".mobile-header": { by: "html", why: "Sticks to the top of the document below 780px." },
@@ -460,6 +479,7 @@ describe("focus and the sticky layers", () => {
       .filter((rule) => /scroll-padding/.test(rule.body))
       .flatMap((rule) => selectorsOf(rule.selector));
     const ads = readFileSync(path.join(repoRoot, "src/client/ads.tsx"), "utf8");
+    const components = readFileSync(path.join(repoRoot, "src/client/components.tsx"), "utf8");
     for (const [region, { by }] of Object.entries(CLEARED_BY)) {
       if (by === "html" || by === ".modal-card") {
         expect(padded, `${region} is cleared by ${by}'s scroll-padding`).toContain(by);
@@ -467,6 +487,11 @@ describe("focus and the sticky layers", () => {
       if (by === "ads.tsx") {
         expect(ads, `${region} is cleared by the padding ads.tsx measures`).toMatch(
           /scrollPaddingBottom\s*=/,
+        );
+      }
+      if (by === "components.tsx") {
+        expect(components, `${region} is cleared by the padding components.tsx measures`).toMatch(
+          /scrollPaddingTop\s*=/,
         );
       }
     }

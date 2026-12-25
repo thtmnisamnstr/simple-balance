@@ -83,7 +83,7 @@ holds the cookie's origin check with a token beside it that does not verify.
 
 **Binding.** `AGENTS.md`: "Never accept a public `userId`. Derive it from the
 authenticated `Actor`, and scope every finance read/write by that ID."
-`docs/architecture.md:213-214`: "An id belonging to someone else comes back as
+`docs/architecture.md:214-215`: "An id belonging to someone else comes back as
 not found, not as forbidden."
 
 [`common.md`](common.md#errors) settles the rule. What HTTP adds is the
@@ -698,10 +698,10 @@ left open honestly rather than closed by a test that would pass forever.
   unknown body fields are an error. A program is always refused over one
   (`refuseUnknown` in `src/server/api.ts`). For a browser, newer schemas are
   `.strict()` and the older core ones are not.
-  `listQuerySchema` (`src/shared/domain.ts:2224-2291`) accepts anything, so
+  `listQuerySchema` (`src/shared/domain.ts:2250-2317`) accepts anything, so
   `?sortt=date` returns page one in the default order with a 200, which is the
   wrong answer delivered confidently. The bulk filter schema derived from it
-  **is** strict (`src/shared/domain.ts:2299-2301`), so the two disagree about
+  **is** strict (`src/shared/domain.ts:2325-2327`), so the two disagree about
   the same parameter set. Make `listQuerySchema` strict. The two staged
   selection schemas were the same disagreement between callers rather than
   between schemas, and are strict now; see [the bulk selection
@@ -727,7 +727,7 @@ left open honestly rather than closed by a test that would pass forever.
   **on**, so `?includeArchived=1` turned them off without saying so, and on that
   report off means every penny spent through a closed account leaves the
   figures. The only thing that differed was the default, so `queryBoolean` takes
-  one (`src/shared/domain.ts:1647-1655`) and the route hands the schema the raw
+  one (`src/shared/domain.ts:1668-1676`) and the route hands the schema the raw
   query. `tests/domain.test.ts` holds both halves: the two spellings that work,
   and that `1`, `yes`, `TRUE`, `on` and an empty value are refused rather than
   read as off.
@@ -809,18 +809,18 @@ only for template mass edits.
   and reading it as "clear this" turns a mis-click into a data loss.
 
 The budgeting schemas already follow it: `activeTo` present and null ends a
-plan, absent leaves it alone (`src/shared/domain.ts:1972-2003`). So does the
+plan, absent leaves it alone (`src/shared/domain.ts:1993-2024`). So does the
 template mass edit, whose schema comment says why blank and absent have to stay
 different: "blank and absent being different is the whole of what a stored draft
-records" (`src/shared/domain.ts:982-988`).
+records" (`src/shared/domain.ts:1003-1009`).
 
 **Where the code disagrees.** Three patch schemas answer this question and two
 of them read `""` as a clear rather than refusing it. The transaction bulk patch
 carries `.transform((value) => (value === "" ? null : value))` on `description`
-and `notes` (`src/shared/domain.ts:2446-2459`), pinned by
+and `notes` (`src/shared/domain.ts:2472-2485`), pinned by
 `tests/domain.test.ts:144-185`, and the staged bulk patch carries the identical
-transform on the same two fields (`src/shared/domain.ts:2915-2928`). The
-template mass edit (`:1056-1069`) is the only one of the three that refuses the
+transform on the same two fields (`src/shared/domain.ts:2941-2954`). The
+template mass edit (`:1077-1090`) is the only one of the three that refuses the
 empty string. So fixing only the transaction path leaves the same defect on the
 staged one. There is an argument for the
 transform, that a transaction description has no "unset" state distinct from
@@ -893,10 +893,10 @@ deprecation rather than a fix.
   that no longer exists fails too, so the register cannot drift the way the
   shapes did.
 - **House.** Two list envelopes:
-  - `Page<T>`: `{items, nextCursor}` (`src/shared/domain.ts:3067-3071`), where
+  - `Page<T>`: `{items, nextCursor}` (`src/shared/domain.ts:3093-3097`), where
     callers only stream forward.
   - `PaginatedPage<T>`: `Page<T>` plus `{page, pageSize, totalCount,
-    totalPages, cursorAvailable}` (`src/shared/domain.ts:3073-3087`), where
+    totalPages, cursorAvailable}` (`src/shared/domain.ts:3099-3113`), where
     `cursorAvailable` says whether this ordering can be resumed with a cursor.
 - **House.** `201 Created` on a create that mints a row, `200 OK` on everything
   else that succeeds. **No `/api/v1` route returns `204`**; every response there
@@ -1031,7 +1031,7 @@ code.
 - **House, and a gap.** A missing `expectedVersion` should be `428 Precondition
   Required` (RFC 6585), which says exactly what happened and which Zalando rates
   `use`. Today it is a Zod failure and a 422
-  (`src/shared/domain.ts:1329-1344`, `src/server/api.ts:586-609`).
+  (`src/shared/domain.ts:1350-1365`, `src/server/api.ts:586-609`).
 - **House, and a mismatch.** A path id that is not a UUID can never name a row,
   so the answer is 404, for the same reason a stranger's id is 404: what the
   caller asked for is not there. Today `pathId` raises a Zod failure
@@ -1128,7 +1128,7 @@ derives by reading the `(code, status)` pair off every `AppError` and
 ### Rules that hold either way
 
 - **House.** The published enumeration is frozen contract, and it is complete.
-  `apiErrorCodes` (`src/shared/domain.ts:3039`) is the sum of two lists
+  `apiErrorCodes` (`src/shared/domain.ts:3065`) is the sum of two lists
   held apart on purpose: `serviceErrorCodes`, the nine an `AppError` can carry,
   and `transportErrorCodes`, the six the transport refuses with before a service
   runs — `CROSS_ORIGIN_REQUEST` (`src/server/http-security.ts:546`, `:615`),
@@ -1300,7 +1300,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   ordering a keyset cannot resume, such as one that sorts by a name reached from
   another table (`src/server/services/sorting.ts:4-11`).
 - **House.** When both `cursor` and `page` are sent, the cursor wins and `page`
-  is reported as 1 (`src/server/services/transactions.ts:1553-1555`).
+  is reported as 1 (`src/server/services/transactions.ts:1608-1610`).
 - **House, following AIP-158.** `nextCursor: null` is the end signal, and the
   only one. The Azure guidelines forbid exactly that spelling; AIP-158 permits
   it. Keep the null, because the field's presence is contractual: Zod output
@@ -1310,7 +1310,7 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   things: the collection has ended, and this ordering issues no cursors at all.
   A client could not tell them apart, so the envelope now says which:
   `cursorAvailable` rides on every paginated page from both listings
-  (`src/shared/domain.ts:3073-3087`), and a null beside `cursorAvailable: true`
+  (`src/shared/domain.ts:3099-3113`), and a null beside `cursorAvailable: true`
   is an ended collection rather than a guess. [`mcp.md`](mcp.md) records the
   same field on the tool side.
 - **Binding.** A cursor binds the ordering it was issued for and is refused
@@ -1420,8 +1420,8 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   exists to be cheap.
   **The code disagrees with that bound today**, on both cursor lists.
   `listTransactions` runs its `count()` unconditionally, before it looks at
-  whether a cursor was sent (`src/server/services/transactions.ts:1546-1551`),
-  and `listStages` does the same (`src/server/services/staging.ts:874-879`),
+  whether a cursor was sent (`src/server/services/transactions.ts:1601-1606`),
+  and `listStages` does the same (`src/server/services/staging.ts:929-934`),
   so a cursor page pays for a full count it does not use. The fix is not simply
   to skip it: `totalCount` is a field every client of those two lists reads,
   and a cursor page that stopped carrying it, or carried a null, is a narrowing
@@ -1465,21 +1465,20 @@ That invariant is why this API has both mechanisms, and it is not indecision.
      `instantMarker` in `src/server/services/cursor.ts` and resume with a row
      comparison, as pitfall 3 asks.
 - **House.** `limit` is optional, defaults to 50 and is capped at 200
-  (`src/shared/domain.ts:2257`). A server may return fewer rows than asked for.
-  **One list differs and keeps it:** `GET /api/v1/import-batches` defaults to
-  25 and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:850-868`),
+  (`src/shared/domain.ts:2283`). A server may return fewer rows than asked for.
+  **One list differs and keeps it:** `GET /api/v1/import-batches` defaults to 25
+  and caps at 100 (`importBatchListQuerySchema`, `src/shared/csv.ts:808-826`),
   because each row on it is a count over that batch's staged rows, worked out
   when the page is read, so a page costs a grouped join where another list's
-  costs an index read. Raising its cap would be additive;
-  changing its default would hand every client that relied on it a page twice
-  the size, so it stays.
+  costs an index read. Raising its cap would be additive; changing its default
+  would hand every client that relied on it a page twice the size, so it stays.
 - **House.** Every list contract on this surface is a published Zod schema, and
   `GET /api/v1/audit-events` was the one that was not. It read `cursor` and
   `limit` out of the query string by hand and handed `Number(...)` to the
   service, so `?limit=x` arrived as `NaN` and the service grew a guard against
   it — the right defense in the wrong place, and one the MCP tool's own inline
   shape said nothing about. Both transports now parse `auditListQuerySchema`
-  (`src/shared/domain.ts:2204-2222`), which lives with the others, is coerced so
+  (`src/shared/domain.ts:2230-2248`), which lives with the others, is coerced so
   that a query string's `"50"` and a tool call's `50` are one contract, and is
   *not* `.strict()`: both transports have always ignored an unknown query
   parameter and refusing one now is a narrowing a release may not make. The
@@ -1504,13 +1503,13 @@ That invariant is why this API has both mechanisms, and it is not indecision.
   list query, the bulk filter selection and the MCP tool, and adding one changes
   what a fingerprint covers.
 - **House.** Sorting is `sort` plus `direction`, with `direction` one of `asc`
-  or `desc` (`src/shared/domain.ts:2230-2239`). If multi-key sorting ever
+  or `desc` (`src/shared/domain.ts:2256-2265`). If multi-key sorting ever
   arrives it becomes `sort=-date,payee`, following JSON:API and Zalando rule
   137, rather than a second parameter, because a second parameter cannot express
   precedence.
 - **Binding.** Order is presentation and never scopes a write. `sort`,
   `direction`, `cursor`, `page` and `limit` are omitted from every bulk filter
-  schema (`src/shared/domain.ts:2299-2301`), so two requests selecting the same
+  schema (`src/shared/domain.ts:2325-2327`), so two requests selecting the same
   rows in different orders are the same selection.
 
 *Checked by:* the bulk filter schemas being `.strict()` in `src/shared/domain.ts`,
@@ -1524,7 +1523,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
 
 - **House, and the reason is the standing test.** The version travels in the
   body as `expectedVersion`, never as `If-Match`
-  (`src/shared/domain.ts:1329-1344`). A mismatch is `409 STALE_VERSION` with
+  (`src/shared/domain.ts:1350-1365`). A mismatch is `409 STALE_VERSION` with
   `{currentVersion}` in the details. Google AIP-154 sanctions a body-carried
   token with an abort on mismatch, and Zalando's appendix rates a payload
   version number as "perfect optimistic locking", so this is a published pattern
@@ -1552,7 +1551,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
   whose schema declares an `idempotencyKey` are protected, and **no ledger
   update or delete does**: `transactionUpdateSchema` and
   `versionedMutationSchema` carry a version and nothing else
-  (`src/shared/domain.ts:1329-1344`). So an HTTP update to the books whose
+  (`src/shared/domain.ts:1350-1365`). So an HTTP update to the books whose
   response is lost genuinely cannot be retried, and the browser hides it by
   refetching. That is the gap, and it is the same gap as the missing keys on
   five creates below.
@@ -1560,7 +1559,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
   **Two updates outside the ledger already take one**, which is why the claim is
   scoped rather than general. `PUT /api/v1/billing/subscription` and
   `PUT …/subscription/cancellation` each carry an `idempotencyKey`
-  (`src/shared/domain.ts:4339-4351`), as the billing section above states. They
+  (`src/shared/domain.ts:4365-4377`), as the billing section above states. They
   are the proof the shape works on an update and not an exception to the rule:
   each spends money at a third party, where a lost response and a retry is a
   second charge rather than a second refetch. What the ledger updates are
@@ -1568,7 +1567,7 @@ a misspelled `sort` key still answers 200 with page one in the default order.
 - **House, one named exception.** `PUT /api/v1/budget-entries` is an upsert and
   its `expectedVersion` is optional: absent on the first set for a period,
   required to change one that is already there
-  (`src/shared/domain.ts:2006-2015`).
+  (`src/shared/domain.ts:2027-2036`).
 - **Binding.** `AGENTS.md`: "Any write that changes a leg must bump the parent
   transaction's `version` in the same transaction." A version that does not move when a leg moves would
   let a bulk selection fingerprint describe a row that has changed underneath
@@ -1610,7 +1609,7 @@ so a second submit fails rather than duplicating."
   October 2025 and is expired and archived, with no intended RFC status. Stripe
   is the de facto reference and it uses a header, which this API cannot.
 - **House.** A key is 8 to 200 characters, trimmed, and a UUID is the suggested
-  form (`src/shared/domain.ts:344-351`).
+  form (`src/shared/domain.ts:365-372`).
 - **House, matching Zalando rule 230 point for point.** The key is scoped to
   `(user, operation, key)`, stored with a hash of the canonical request and the
   response, replayed on repeat, and refused with a 409 when the same key arrives
@@ -1682,15 +1681,15 @@ so a second submit fails rather than duplicating."
   creates that write postings require idempotency, and this guide extends that
   to every create, because a public client retrying a `POST` after a timeout
   should not get two rows. `POST /transactions` and `POST /staged-transactions`
-  take a key (`src/shared/domain.ts:1316` and `:1360`) and `POST /accounts`,
+  take a key (`src/shared/domain.ts:1337` and `:1381`) and `POST /accounts`,
   `POST /categories`, `POST /recurrences` and `POST /transaction-templates` do
-  not (`src/shared/domain.ts:1153`, `:1193`, `:3678`, `:3638`) — those four are
+  not (`src/shared/domain.ts:1174`, `:1214`, `:3704`, `:3664`) — those four are
   protected by a unique name, which is the `AGENTS.md` carve-out, and the reason
   the gap is narrower than it looks.
   `POST /categories/merge` was protected by nothing while the sister route
-  `POST /payees/merge` demanded a key (`src/shared/domain.ts:1287-1301`), so two
+  `POST /payees/merge` demanded a key (`src/shared/domain.ts:1308-1322`), so two
   merges disagreed about the same question. It takes one now
-  (`src/shared/domain.ts:1248-1252`), and the browser sends it. **Optional, not
+  (`src/shared/domain.ts:1269-1273`), and the browser sends it. **Optional, not
   required**, which is the only way to add it in a release a 0.1.5 client has to
   survive: that client merges without sending anything, and a required field
   would refuse a request that worked yesterday. Narrowing it belongs in a later
@@ -1743,7 +1742,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
 
 - **House, scoped to what the invariant above covers: transaction and staged
   mass edits.** Two selection shapes and no third for those
-  (`src/shared/domain.ts:2382-2385`):
+  (`src/shared/domain.ts:2408-2411`):
   - `{"mode": "ids", "items": [{"id", "expectedVersion"}]}` for rows the caller
     can see.
   - `{"mode": "filter", "filter", "excludedIds", "expectedCount",
@@ -1751,20 +1750,21 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
     the fingerprint were issued by a preview call.
 - **House, and three routes outside that scope encode a selection their own
   way. Each records why, and that is the answer rather than a deferral.**
-  `transactionTemplateBulkSelectionSchema` (`src/shared/domain.ts:951-980`) is
+  `transactionTemplateBulkSelectionSchema` (`src/shared/domain.ts:972-1001`) is
   `{items: [{id, expectedVersion}]}` with no `mode` discriminator, and stays
   that way because `AGENTS.md` already settled it: a template mass edit "has no
   filtered selection, because the list is capped and the browser holds all of
   it". A discriminated union with one member is ceremony, and `mode` would be a
   required new request field bought for nothing. The schema's own comment
-  (`src/shared/domain.ts:943-950`) argued this before this guide asked.
+  (`src/shared/domain.ts:964-971`) argued this before this guide asked.
 
-  `commitStageSchema` (`src/shared/domain.ts:1411-1437`) and `bulkDeleteStageSchema` (`src/shared/domain.ts:1450-1472`) are
-  `{stagedIds: uuid[], expectedVersions: Record<string, number>}`, a parallel
-  map rather than a list of pairs. That is the older spelling and it stays.
-  Moving it changes the wire on the one route that puts money in the books, and
-  the request shape is what the recorded idempotency payload is hashed from
-  (`src/server/services/staging.ts:1601-1606`), so a commit retried across the
+  `commitStageSchema` (`src/shared/domain.ts:1432-1458`) and
+  `bulkDeleteStageSchema` (`src/shared/domain.ts:1471-1493`) are `{stagedIds:
+  uuid[], expectedVersions: Record<string, number>}`, a parallel map rather than
+  a list of pairs. That is the older spelling and it stays. Moving it changes
+  the wire on the one route that puts money in the books, and the request shape
+  is what the recorded idempotency payload is hashed from
+  (`src/server/services/staging.ts:1665-1670`), so a commit retried across the
   deploy would come back `CONFLICT` instead of replaying — a self-inflicted
   failure on the write that can least afford one, in exchange for no behavior a
   caller can observe. A missing map entry already refused rather than wrote.
@@ -1775,8 +1775,8 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   fault named: nothing went stale, the request arrived incomplete, and an agent
   told to read the row again and retry sends the same payload back. Both
   services now refuse it by name with the offending id in the details
-  (`src/server/services/staging.ts:1151-1169`), the way `mergeCategories`
-  (`src/server/services/categories.ts:996-1002`) already did with the identical
+  (`src/server/services/staging.ts:1206-1224`), the way `mergeCategories`
+  (`src/server/services/categories.ts:1186-1192`) already did with the identical
   encoding, and a repeated id is refused as a duplicate rather than reported as
   a missing row. A superset map is still accepted: naming a version the caller
   did not select harms nothing, and refusing it would break a working request to
@@ -1839,8 +1839,8 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   per-row reporting. A caller that wants to know what will happen asks first,
   rather than being told afterwards which rows failed. Six of the seven had it;
   `bulkDeleteStageSchema`, behind `POST /api/v1/staged-transactions/bulk-delete`
-  (`src/shared/domain.ts:1450-1472`), did not, which made the one bulk write that
-  removes rows the one nobody could ask about first. It validates the whole
+  (`src/shared/domain.ts:1471-1493`), did not, which made the one bulk write
+  that removes rows the one nobody could ask about first. It validates the whole
   request — every row present, every row still staged, every version current —
   and returns the ids it would have deleted with `dryRun: true`, stopping before
   the write.
@@ -1854,11 +1854,11 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   the body limit derived from that cap rather than guessed.
   **The two operations that outgrow this are the two exports.** CSV export
   buffers up to 100,000 transactions in memory
-  (`src/server/services/import-export.ts:1451`) against very carefully specified
+  (`src/server/services/import-export.ts:1446`) against very carefully specified
   request limits. The bound it needed is now stated and enforced:
   `CSV_EXPORT_MAX_ROWS` (`src/server/config-limits.ts:31`) refuses a larger
   export with the remedy named — narrow the date range and export one range at
-  a time (`src/server/services/transactions.ts:1504-1510`). The Simple Balance
+  a time (`src/server/services/transactions.ts:1559-1565`). The Simple Balance
   file is held to the same number, counted before anything large is read rather
   than discovered partway through the walk, and refused with both numbers and
   a remedy built from what was asked for, a date range first
@@ -1882,16 +1882,16 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   finishes inside the request that asked for it, still capped at ten thousand
   rows. See [Streaming a response](#streaming-a-response).
 
-*Checked by:* `tests/bulk-row-cap.test.ts`, `tests/http-security.test.ts:413-494`
-for the derived limits, and
+*Checked by:* `tests/bulk-row-cap.test.ts`,
+`tests/http-security.test.ts:413-494` for the derived limits, and
 `tests/integration/bulk-batches.integration.test.ts` for every bulk write
 stopped part-way and finished by the same request, rows left out and named, and
 no transaction touching more than 500 rows; and
 `tests/integration/bulk-transactions.integration.test.ts` for a refusal, which
 covers the stale selection writing nothing
-(`tests/integration/bulk-transactions.integration.test.ts:170`), the cross-tenant
-explicit selection refused without partial updates (`:825`), and the exact filter
-fingerprint (`:611`).
+(`tests/integration/bulk-transactions.integration.test.ts:170`), the
+cross-tenant explicit selection refused without partial updates (`:827`), and
+the exact filter fingerprint (`:613`).
 
 ## Streaming a response
 

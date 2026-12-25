@@ -35,6 +35,7 @@ import {
   movementSign,
 } from "../money.js";
 import { TemplateForm } from "../forms.js";
+import { MoneyInput } from "../MoneyInput.js";
 import { Link, useLocation } from "../router.js";
 import { allTimeSearch } from "../date-range.js";
 import { newIdempotencyKey } from "../idempotency.js";
@@ -672,7 +673,7 @@ export default function TemplatesPage() {
                           <span className="template-blank">blank</span>
                         )}
                       </td>
-                      <td className="align-right">
+                      <td className="align-right" data-label="Used">
                         {/* This link's whole text is an all-time count, so
                             11.7 applies to it as plainly as it does to the
                             post-import review link: it has to open on the rows
@@ -697,7 +698,7 @@ export default function TemplatesPage() {
                           </span>
                         ) : null}
                       </td>
-                      <td>
+                      <td data-label="Reminder">
                         {template.notification ? (
                           <div className="cell-with-badge">
                             <Badge tone={template.notification.repeats ? "blue" : undefined}>
@@ -917,14 +918,17 @@ export default function TemplatesPage() {
                         setValues((current) => ({ ...current, notes: event.target.value }))
                       }
                     />
+                  ) : field.key === "amount" ? (
+                    <MoneyInput
+                      aria-label={moneyLabel("New amount", selectionCurrency)}
+                      value={values.amount}
+                      disabled={action !== "set"}
+                      required={action === "set"}
+                      onChange={(amount) => setValues((current) => ({ ...current, amount }))}
+                    />
                   ) : (
                     <Input
-                      aria-label={
-                        field.key === "amount"
-                          ? moneyLabel("New amount", selectionCurrency)
-                          : `New ${field.label.toLowerCase()}`
-                      }
-                      inputMode={field.key === "amount" ? "decimal" : undefined}
+                      aria-label={`New ${field.label.toLowerCase()}`}
                       value={values[field.key]}
                       disabled={action !== "set"}
                       required={action === "set"}

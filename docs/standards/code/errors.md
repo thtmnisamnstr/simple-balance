@@ -21,34 +21,34 @@ throw a bare `Error` or `TypeError` and become a 500 — because a 500 is what
 "this should be impossible" means, and dressing it as a 422 would tell the
 caller to fix something they did not do.
 
-Twenty throws in `src/server/services` are that second kind, and all
-twenty are correct. They come in seven shapes: three `TypeError`s in the idempotency
+Twenty throws in `src/server/services` are that second kind, and all twenty are
+correct. They come in seven shapes: three `TypeError`s in the idempotency
 canonicalizer for payload shapes that cannot occur
 (`src/server/services/helpers.ts:244`, `:260` and `:266`); two for a reference
 count that came back non-numeric after being cast to one in SQL
-(`src/server/services/payees.ts:59` and `src/server/services/categories.ts:506`);
-three for an `insert().returning()` that came back empty, which either throws or
-returns the row (`src/server/services/budgets.ts:581`, `:941` and
+(`src/server/services/payees.ts:60` and
+`src/server/services/categories.ts:696`); three for an `insert().returning()`
+that came back empty, which either throws or returns the row
+(`src/server/services/budgets.ts:592`, `:952` and
 `src/server/services/category-groups.ts:138`); and four in billing, each
 doubting something established moments earlier — the route's own registration,
 the actor's user row, a customer row whose insert had just lost a conflict, and
 a subscription Stripe cannot return without a price
-(`src/server/services/billing.ts:686`, `:1000`, `:1029` and `:1616`). The
-Simple Balance file brought two more. The exporter checks its own output
-against its own reader, and the add and the move read this ledger's records
-through that reader too, so a failure there is the exporter disagreeing with
-itself (`src/server/services/ledger-file.ts:318` and `:1625`); and an argument
-only a move passes — an archive instant, a deferred close — is refused when
-it arrives somewhere it cannot mean anything
-(`src/server/services/accounts.ts:1084`, `:1091` and `:1094`,
-`src/server/services/transactions.ts:2731`), as is a move's plan that left a
-transaction unresolved after the planner said it had resolved every one
-(`src/server/services/ledger-file.ts:2561`). Those are arguments, never fields,
-so no request can supply one. The last is a write larger than one batch handed
-a transaction to join, which would hold every row in it until the caller
-finished (`src/server/services/batches.ts:157`); the one caller that passes a
-transaction, a proposal, is held to a batch long before. The reason each cannot happen is written beside
-it in the test rather than copied here.
+(`src/server/services/billing.ts:686`, `:1000`, `:1029` and `:1616`). The Simple
+Balance file brought two more. The exporter checks its own output against its
+own reader, and the add and the move read this ledger's records through that
+reader too, so a failure there is the exporter disagreeing with itself
+(`src/server/services/ledger-file.ts:318` and `:1625`); and an argument only a
+move passes — an archive instant, a deferred close — is refused when it arrives
+somewhere it cannot mean anything (`src/server/services/accounts.ts:1084`,
+`:1091` and `:1094`, `src/server/services/transactions.ts:2827`), as is a move's
+plan that left a transaction unresolved after the planner said it had resolved
+every one (`src/server/services/ledger-file.ts:2561`). Those are arguments,
+never fields, so no request can supply one. The last is a write larger than one
+batch handed a transaction to join, which would hold every row in it until the
+caller finished (`src/server/services/batches.ts:157`); the one caller that
+passes a transaction, a proposal, is held to a batch long before. The reason
+each cannot happen is written beside it in the test rather than copied here.
 
 So the rule is not "never throw a bare `Error` here". It is "never throw one for
 something the caller could have got right".
@@ -85,10 +85,10 @@ reachable from a session and never from a token, which is exactly the pair
 `AGENTS.md` names as the boundary between the surfaces.
 
 **The type is not what keeps them out, and believing it is would mislead.**
-Both are in `serviceErrorCodes` already (`src/shared/domain.ts:2997-3007`),
+Both are in `serviceErrorCodes` already (`src/shared/domain.ts:3023-3033`),
 which is why `new AppError("FORBIDDEN", …)` type-checks anywhere at all; what
 `ServiceErrorCode` narrows against is the transport list beside it
-(`src/shared/domain.ts:3019-3036`), and neither of these is in that. So the
+(`src/shared/domain.ts:3045-3062`), and neither of these is in that. So the
 reason there is no sixth constructor is an argument rather than a compiler
 error, and it has to be made rather than assumed: a constructor is an
 invitation, and what it would invite is a service raising
@@ -395,7 +395,7 @@ and `human` on the phrasing, which is the half a source check cannot judge.
 **House.** Some rules the browser has to know before it submits, or the person
 gets a 422 the screen never hinted at. Those live in `src/shared` as a function
 returning a result rather than throwing
-(`src/shared/domain.ts:174`):
+(`src/shared/domain.ts:175`):
 
 ```ts
 {
@@ -406,7 +406,7 @@ returning a result rather than throwing
 
 A withdrawal gets its twin — "either spending or income coming back" — because
 3.2 asks a refusal to name the specific case, and here the direction *is* the
-case (`src/shared/domain.ts:183-184`).
+case (`src/shared/domain.ts:184-185`).
 
 The service calls it and throws the message; the form calls it and renders the
 message. One sentence, one source, and the screen can never disagree with the
@@ -428,7 +428,7 @@ has to be told *when* to blame it: a plan already held and a plan set to end
 are disabled on their own account, so the tab offers the grant's sentence only
 where `planChangeTakesEffect` says the press would have spent money, which is
 the same line the route draws with `sellsSomething`.
-`frozenAccountRefusal` (`src/shared/domain.ts:4304`) is thrown by
+`frozenAccountRefusal` (`src/shared/domain.ts:4330`) is thrown by
 `assertAccountsWritable` (`src/server/services/accounts.ts:864`) and is the
 reason an account card's **Edit**, **Archive** and **Delete** now carry, and a
 transaction row's **Edit**, **Delete** and **Restore** with them.
@@ -504,7 +504,7 @@ unusable (missing keys, wrong types), never what makes a row ugly: ugliness is
 the row's own issue list's job.
 
 *Checked by:* `human`. The instance is pinned where it bit
-(`src/shared/domain.ts:1269-1274`, the comment on `payeeSummarySchema.name`).
+(`src/shared/domain.ts:1290-1295`, the comment on `payeeSummarySchema.name`).
 
 ## 5. What is not enforced
 

@@ -102,7 +102,7 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 | Is leaving another product | Files that map badly, and transfers that arrive as two entries | SB-037, SB-038 |
 | Pays a card, a loan or a mortgage | A payment the bank shows as one line and the books need as two entries | SB-037, SB-045 |
 | Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
-| Works for themselves, or answers for somebody else's money | No report for chosen accounts, and none that prints whole | SB-043, SB-047 |
+| Works for themselves, or answers for somebody else's money | No report for chosen accounts, and none that can be downloaded | SB-043, SB-047 |
 | Shares some money and not all of it | One set of books to a login | SB-047, SB-022 |
 | Works through an assistant | Settings never gives the address to connect to | SB-042 |
 | Runs it at home | A plain address on a home network is refused | SB-041, SB-048 |
@@ -116,82 +116,32 @@ advertising differ between them (`docs/monetization.md`).
 
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
-| 1 | SB-036 | Fix what is already known to be wrong | M | Six high findings, most of them small |
-| 2 | SB-037 | Match the two halves of a transfer | M | Two statements between them count a card payment as income and as spending |
-| 3 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
-| 4 | SB-039 | Suggest a category from the payee's last | S | The same |
-| 5 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 6 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
-| 7 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 8 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
-| 9 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
-| 10 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 11 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 12 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 13 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 14 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 15 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 16 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 17 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 18 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 19 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 20 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 1 | SB-037 | Match the two halves of a transfer | M | Two statements between them count a card payment as income and as spending |
+| 2 | SB-038 | Files that come in right the first time | M | Upkeep is what makes people stop |
+| 3 | SB-039 | Suggest a category from the payee's last | S | The same |
+| 4 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
+| 5 | SB-040 | A first screen with somewhere to go | S | Most people who start do so on the first day |
+| 6 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 7 | SB-042 | Connecting an agent, from the product itself | S | The best thing here is not mentioned where people would find it |
+| 8 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 9 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 10 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 11 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
+| 12 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
+| 13 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 14 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
+| 15 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 16 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 17 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 18 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 19 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
-last and is now fifth. Bank sync was second and is eighteenth, because items 1
-to 5 are what a sync would need anyway. And transfers that arrive as two
+last and is now fourth. Bank sync was second and is seventeenth, because items 1
+to 4 are what a sync would need anyway. And transfers that arrive as two
 entries, and files that need fixing by hand, each have a story of their own near
 the top, because the same two complaints turned up in every field that was read.
-
-## SB-036 — Fix what is already known to be wrong
-
-**Priority 205. Depends on nothing.**
-
-A smoke test of 0.2.1 on a hosted deployment left 249 findings. In December the
-code behind the 6 high and 48 medium ones was read again: three have been fixed
-since, and the cause of the rest is still there. They come before new features
-because four of them shut whole groups of people out, and because several put
-the wrong thing in somebody's books.
-
-**Acceptance criteria**
-
-*Wrong things in the books, first:*
-
-- Opening a staged row with no account leaves the account empty, and changing an
-  entry's type keeps the account already chosen
-- A staged mass edit refuses to turn rows into refunds, and to move one to an
-  account in another currency, as a committed one already does
-- A category created from the queue asks whether it is for income or spending,
-  and the first row to be committed no longer decides
-- Editing an entry keeps the template it came from
-- Widening a category and then editing an entry's notes leaves a refund a refund
-- A mass category change puts none on a transfer
-- Duplicate review says which of the two rows is the new one
-- Importing the same statement again recognizes a line that has since been made
-  a transfer
-
-*Then what shuts people out:*
-
-- An amount typed with a decimal comma is read as one, in every amount field, by
-  one function the browser and the server share; an amount that reads two ways,
-  such as `1,234`, is asked about and never guessed
-- The menu scrolls when it is taller than the screen
-- On a phone, a row's label and its amount are on screen together
-- A payee or a category can be typed to the end without being replaced part-way
-  through
-
-*Then figures that mislead, with the books right:*
-
-- The forecast counts entries already dated ahead and budgets set on a group,
-  and "typical" is never more than the total it is part of
-- "All time" on Budgets starts at the first budgeted period
-- Overview compares spending with a budget only for what is budgeted
-- A category's figures say they stop at today, keep income and spending apart,
-  and follow an edit made on the same page
-
-Each fix carries a test that fails without it. What is left of the low findings
-is worked through as the page they are on is next opened.
 
 ## SB-037 — Match the two halves of a transfer
 
@@ -532,17 +482,16 @@ than either.
 
 **Priority 216. Depends on SB-018 and SB-036.**
 
-A report covers every account or none. It cannot be downloaded, and printed it
-is cut off at the edge of the page. Somebody who works for themselves needs the
-business accounts alone, a couple the joint one, an executor something to hand
-to a lawyer, and all of them are held up by the same three things.
+A report covers every account or none, and it cannot be downloaded. It prints
+whole since SB-036. Somebody who works for themselves needs the business
+accounts alone, a couple the joint one, an executor something to hand to a
+lawyer, and all of them are held up by the same two things.
 
 **Acceptance criteria**
 
 - Every report takes a set of accounts, in the browser, over MCP and in the
   address, and the figures for the parts add up to the figures for the whole
-- Every report downloads as a CSV holding exactly what is on screen, and prints
-  whole
+- Every report downloads as a CSV holding exactly what is on screen
 - An account statement for two dates prints as opening balance, money in, money
   out and closing balance, with the entries between
 - A year sets beside the year before it, as its own columns
@@ -794,7 +743,10 @@ touches the same page.
 | | Why |
 | --- | --- |
 | Group and order accounts, one level, with a subtotal | [152 votes at Actual][actual-groups], 207 at Simplifi |
-| An entry's history, on the entry | Monarch shipped it as a headline in July; the audit log already holds it |
+| An entry's history, on the entry, and Activity by record | Monarch shipped the first as a headline in July. An agent can read what an edit changed and a person cannot |
+| Filters, sort and page in the address | Going back to a list loses them, and a link cannot open one account's entries |
+| What a downgrade tells people | Nothing says a paid plan ended, the choice of accounts to keep saves on one press, and a refusal never mentions the choice |
+| The queue after a downgrade | A waiting row keeps the verdict it was staged with, so one that reads Ready can fail to commit |
 | Skip one occurrence of an expected bill | 209 votes, first on Lunch Money's recurring board. Makes the forecast honest |
 | What people owe you, as a list | Small and steady in Sure and Actual; a view over SB-044 |
 | Hide amounts | Monarch and YNAB both shipped it this year |
@@ -804,6 +756,8 @@ touches the same page.
 | A weekly or monthly email | Three rivals send one. No vote counts found |
 | A plain page on who can read what | Whether a bank password is needed, who sees the books, how to leave |
 | A feed of what is coming, for a calendar | [2 votes at Actual][actual-calendar], against 67 for a calendar inside the app |
+| Amounts typed the way a page here writes them in India, Switzerland and in Arabic digits | `12,34,567.89` and `1'234.56` are refused, never misread, beside the same figure shown that way |
+| The last cramped places on a small window | A chart's dates run together at 320px, category names have little room between 561 and 780px, and the import preview's status needs a swipe between about 1050 and 1200 |
 | A stated screen reader promise, tested | Blind users choose on it, and no rival read makes one |
 
 ## Deliberately not planned
@@ -855,8 +809,8 @@ more than half of what a subscriber brings in.
 service from using its interface. Under five hundred homes run Home Assistant
 with any finance product at all.
 
-**Native phone apps.** The pages work on a phone once SB-036 is done, and SB-048
-puts them on the home screen. What only a native app gets is Apple's own feed of
+**Native phone apps.** The pages work on a phone since SB-036, and SB-048 puts
+them on the home screen. What only a native app gets is Apple's own feed of
 transactions, which needs Apple's approval.
 
 **OpenTelemetry inside the application.** Metrics reach New Relic, or any
@@ -917,9 +871,74 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first six are written, tested and waiting for the
-next one. Each says how it was met, and what was relaxed on the way, because
+**done** is in a release. The first seven are written, tested and waiting for
+the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-036 — Fix what is already known to be wrong
+
+**Priority 205. Done, unreleased, no migration. Depends on nothing.**
+
+A smoke test of 0.2.1 on a hosted deployment left 249 findings. In December the
+code behind the 6 high and 48 medium ones was read again: three had been fixed
+since, and the cause of the rest was still there. They came before new features
+because four of them shut whole groups of people out, and because several put
+the wrong thing in somebody's books. All six high ones are fixed, and 37 of the
+medium.
+
+**What was built**
+
+*Wrong things in the books:*
+
+- A staged row with no account opens with the account empty, and changing an
+  entry's type keeps the account already chosen.
+- A staged mass edit refuses to turn rows into refunds, and to move one to an
+  account in another currency, as a committed one already did.
+- A category named in the queue asks whether it is for income or spending. The
+  answer is settled over every waiting row that names it before the first is
+  written, where the first row committed used to decide.
+- An edit keeps the template an entry came from, and the side of the books it
+  was posted on, until its category or its type changes.
+- A mass category change leaves the transfers in a selection as they are.
+- Duplicate review says which of the two rows is the new one, and a statement
+  imported again recognizes a line that has since been made a transfer.
+
+*What shut people out:*
+
+- Every amount is read by one function, `readTypedAmount`. A decimal comma is
+  read as one, and `1,234` is asked about in the browser and refused with both
+  readings everywhere else.
+- The menu scrolls. On a phone a list stacks its rows, so a name, its amount and
+  what can be done to it are on screen together, and a table of figures holds
+  its names at the left.
+- A payee or a category can be typed to the end. The field settles on a match
+  when somebody leaves it and not while they type.
+- A file can be dropped where the page says to drop one.
+- An amount still being asked about keeps its row from being committed, and
+  stays on screen whatever is pressed next.
+
+*Figures that misled, with the books right:*
+
+- The forecast counts entries dated ahead and budgets set on a group, and
+  "typical" is a part of the total it is printed under. An entry dated ahead
+  that stands for a scheduled occurrence is counted once, a transfer for the
+  payment that is half of it included.
+- "All time" on Budgets starts at the first budgeted period, and Overview
+  compares the budgets with what was spent on what they cover.
+- A category's figures say the day they stop at, keep income and spending apart,
+  and follow an edit made on the same page.
+- A net worth column is headed with the day its balance is from, one entry with
+  a mistyped year no longer breaks every all-time report, and a report prints
+  whole.
+
+**What is left**
+
+Eight medium findings, on purpose. Seven are in the list of smaller things
+above, because each is something to add rather than something to mend. The
+eighth is a choice: an agent may still register an address that is not
+encrypted on another machine, because refusing one would disconnect agents that
+work today, and the consent screen names the address. What is left of the 188
+low findings is worked through as the page they are on is next opened.
 
 ## SB-030 — Programmatic HTTP access
 

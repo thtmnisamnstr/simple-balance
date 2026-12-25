@@ -61,6 +61,7 @@ const WORDS: Record<number, string> = {
   9: "nine",
   10: "ten",
   11: "eleven",
+  12: "twelve",
   13: "thirteen",
   14: "fourteen",
   16: "sixteen",
@@ -313,12 +314,22 @@ describe("web.md's stylesheet censuses", () => {
 
     const print = constructs.at(-1)!;
     const rules = topLevel(print.body);
-    expect(
-      rules.map((one) => one.selector),
-      "the print block hides the ad slot",
-    ).toEqual([".ad-slot"]);
-    expect(rules[0]!.body).toMatch(/display:\s*none/);
-    expect(guide(), "15 says what the print block holds").toContain("holds one rule");
+    // What a sheet of paper leaves out, whole: the ad is a promise
+    // (`docs/monetization.md`), and the rest is what paper cannot use.
+    // `tests/browser/narrow-screens.spec.ts` prints a report and measures it.
+    const hidden = rules
+      .filter((one) => /display:\s*none/.test(one.body))
+      .flatMap((one) => one.selector.split(",").map((selector) => selector.trim()));
+    expect(hidden, "what the print block hides").toEqual([
+      ".ad-slot",
+      ".sidebar",
+      ".mobile-header",
+      ".skip-link",
+      ".data-table tbody tr > td.row-actions",
+      ".data-table thead tr > th:last-child:has(> .sr-only)",
+      ".data-table tfoot td:empty",
+    ]);
+    expect(guide(), "15 says what the print block is for").toContain("a report prints whole");
   });
 });
 

@@ -1,8 +1,8 @@
 import { Decimal } from "decimal.js";
+import { parseLocalizedAmount } from "../shared/amounts.js";
 import {
   csvDateFormats,
   csvDecimalSeparators,
-  parseLocalizedAmount,
   type CsvDateFormat,
   type CsvDecimalSeparator,
 } from "../shared/csv.js";

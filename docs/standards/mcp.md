@@ -259,7 +259,7 @@ parts, in order:
 4. **The refusals, named.** A transfer cannot be split. A daily schedule of one
    or two days cannot use a business-day policy. An entry-level category, by id
    or by name, cannot be sent alongside `legs`: `checkLegs`
-   (`src/shared/domain.ts:527-534`) refuses it with "Send either a category or
+   (`src/shared/domain.ts:548-555`) refuses it with "Send either a category or
    legs, not both".
 5. **What a person must be asked first, and what cannot be undone.** A
    description tells an agent what it cannot perceive. The model sentence on the
@@ -269,12 +269,17 @@ parts, in order:
 Further rules:
 
 - **House.** A floor of three to four sentences. Measured today: 95
-  descriptions, 44,269 characters, median 379, range 33 to 1,984, and **7 under
+  descriptions, 44,711 characters, median 379, range 33 to 1,999, and **7 under
   100 characters**. The distribution is bimodal, but the terse half does not
   cover the dangerous tools: `commit_staged_transactions` is 431 characters and
   tells the agent to confirm with the person first and what `DUPLICATE` means,
   `merge_categories` is 508 and `merge_payees` 615, and each says there is no
   undo.
+
+  There is a ceiling as well, of 2,048. Claude Code cut a description there
+  until its version 2.1.296, and what it cut was the end, so `get_budget_report`
+  at 2,285 would have lost the sentence saying which of its figures to answer
+  with.
 
   `list_transactions` was the one under-100 description that mattered — 54
   characters on the entry point to the ledger's largest collection, mentioning
@@ -386,12 +391,12 @@ seventeenth "this person" needs no edit and a third "this user's" fails. And
 `length > 30`. All 95 pass, including the 7 under a hundred characters. The same
 file also holds the set of descriptions allowed to name a scope at all
 (`:627-640`), which is the narrowed rule above, and pins the naming and title
-rules (`:594-615`). *Also checked by:* `tests/mcp-measurements.test.ts:180-190`
+rules (`:594-615`). *Also checked by:* `tests/mcp-measurements.test.ts:183-193`
 for the warning word on a destructive tool, which is the sentence above read
 back off the surface: it holds both of that sentence's numbers, so a destructive
 tool added without a confirm-or-undo word leaves the first alone, moves the
 second off zero, and fails. *Also checked by:*
-`tests/mcp-measurements.test.ts:368-391`, which reads every `snake_case` word in
+`tests/mcp-measurements.test.ts:371-394`, which reads every `snake_case` word in
 a description as a claim about a tool and fails on one that is not registered.
 Twenty-two descriptions name a tool, and the failure it catches is a renamed
 tool leaving the sentences that named it behind: the agent that follows one
@@ -508,8 +513,8 @@ unrepresentable, so the model's own sampling cannot produce it.
 - **Ids are `format: "uuid"`.** See the budget section for why the pattern
   beside the format is a defect rather than a second safeguard.
 - **A name beside an id, where the server can resolve it.** `categoryName`
-  (`src/shared/domain.ts:593-601` for the entry-level field,
-  `:460-467` for the leg-level one, which defers to it) lets an agent send the
+  (`src/shared/domain.ts:614-622` for the entry-level field,
+  `:481-488` for the leg-level one, which defers to it) lets an agent send the
   human word: it is "matched case-insensitively against your existing categories
   and created only if it is genuinely new", and `categoryId` wins if both are
   sent. It is on 10 tools. The creation half is why `stage_csv` reports the
@@ -573,11 +578,11 @@ unrepresentable, so the model's own sampling cannot produce it.
   parameter fails the suite.
 - **House, and the half a count cannot see: a shared description has to be true
   everywhere it is published.** `currencyCodeSchema`
-  (`src/shared/domain.ts:260-265`) ends "An account's currency is fixed once it
+  (`src/shared/domain.ts:261-266`) ends "An account's currency is fixed once it
   is in use", which is what somebody opening an account needs and is not what
   the parameter does on a listing. `currency` filters entries rather than
   accounts: it matches a row either of whose sides carries that code
-  (`src/server/services/transactions.ts:1643-1650`), so a conversion comes back
+  (`src/server/services/transactions.ts:1696-1703`), so a conversion comes back
   under both of its currencies and a filtered page is not a page in one
   currency, which is the thing an agent totaling it has to know. It used to
   read that way at five published positions — on `list_transactions` and
@@ -585,17 +590,17 @@ unrepresentable, so the model's own sampling cannot produce it.
   `preview_bulk_transaction_selection`, `bulk_edit_transactions` and
   `bulk_delete_transactions`. **Done**, and in one edit rather than five:
   `listQuerySchema.currency` now carries a filter sentence of its own
-  (`src/shared/domain.ts:2278-2282`), and the other four derive from it through
+  (`src/shared/domain.ts:2304-2308`), and the other four derive from it through
   `bulkTransactionFilterSchema`, which keeps the field and drops only paging and
-  ordering (`:2299-2301`). **Five, and exactly five.** A sixth position was
-  claimed here for a while, on `stageListQuerySchema` at `:2731-2732` — and
+  ordering (`:2325-2327`). **Five, and exactly five.** A sixth position was
+  claimed here for a while, on `stageListQuerySchema` at `:2757-2758` — and
   those two lines are the `.omit()` that *removes* `currency`, because a draft
   carries no currency of its own. The claim was the opposite of what the code
   does, which is the worse kind of wrong in a sentence whose job is to say how
   many copies have to be kept in step. The shared sentence is untouched, because
   it is right where an account is being opened. `set_preferences`'s `defaultCurrency` was the same
   sentence in a third context and now says what a default is
-  (`src/shared/domain.ts:4759-4761`).
+  (`src/shared/domain.ts:4785-4787`).
 - **House.** Where a mutual exclusion cannot be expressed in a schema that stays
   strict-compatible, state it in the parameter description and refuse it with a
   teaching error. The two bulk selection shapes and the leg-versus-category
@@ -604,9 +609,9 @@ unrepresentable, so the model's own sampling cannot produce it.
   "MUST NOT automatically dereference `$ref` values that resolve to a network
   URI" and SHOULD bound schema depth and subschema count as a denial-of-service
   defense, so heavy `oneOf`/`anyOf` composition is both a strict-sampling risk
-  and a thing clients are told to refuse. Measured: 542 `anyOf` and 14 `oneOf`
-  across the surface. 435 of the 542 are two-member nullable pairs, 185 of them
-  on inputs; 193 of all the `anyOf` are on inputs and 349 on outputs. The 14
+  and a thing clients are told to refuse. Measured: 543 `anyOf` and 14 `oneOf`
+  across the surface. 436 of the 543 are two-member nullable pairs, 185 of them
+  on inputs; 193 of all the `anyOf` are on inputs and 350 on outputs. The 14
   `oneOf` are all on inputs, and each is a union a word tells apart: five are an
   entry's draft by its type, five are a selection by its mode, two are what
   `stage_csv` and `stage_statement_file` do with an account a file names, and
@@ -619,8 +624,8 @@ the schema their service actually parses, `list_transactions`,
 `list_staged_transactions` and `list_import_batches`, because "a tool declaring
 a wider schema than its service parses is worse than a missing filter".
 `list_audit_events` is the fourth cursor-taking listing and is not pinned.
-*Also checked by:* `tests/mcp-measurements.test.ts:498-505` for the closed
-objects and `:522-553` for the described fields, both against the counts above,
+*Also checked by:* `tests/mcp-measurements.test.ts:501-508` for the closed
+objects and `:525-556` for the described fields, both against the counts above,
 so an open schema or an undescribed field fails the suite rather than the
 sentence. *Also checked by:* `tests/mcp-money-arguments.test.ts` for the one
 this section used to list as not checked, that no money argument is a number: it
@@ -643,14 +648,14 @@ them more often.
 | Token holds | Tools | `tools/list` characters | Approx tokens |
 | --- | --- | --- | --- |
 | no ledger scope | 0 | `tools/list` is not offered at all | 0 |
-| `ledger:read` | 45 | 238,851 | ~60,000 |
-| `ledger:stage` | 57 | 347,156 | ~87,000 |
-| `ledger:write` | 95 | 682,877 | ~171,000 |
+| `ledger:read` | 45 | 241,180 | ~60,000 |
+| `ledger:stage` | 57 | 349,939 | ~87,000 |
+| `ledger:write` | 95 | 685,744 | ~171,000 |
 
-Composition at the write tier: names 1,794, titles 2,388, descriptions 44,269,
-input schemas 286,124, output schemas 324,422. **Descriptions are 6.5% of what
+Composition at the write tier: names 1,794, titles 2,388, descriptions 44,711,
+input schemas 286,692, output schemas 326,279. **Descriptions are 6.5% of what
 an agent loads; names, titles and descriptions together are 7.1%.** Output
-schemas are 47.5%. Each title is counted once here and is sent twice since
+schemas are 47.6%. Each title is counted once here and is sent twice since
 0.2.2, as `Tool.title` and as `annotations.title`, which is about 2,400
 characters of the write tier's total.
 
@@ -719,6 +724,13 @@ sentences that point at them. The stage tool is under three quarters of
 `stage_csv`'s, because a file that names its own fields has no mapping to
 describe.
 
+Fixing what the 0.2.1 smoke test found (SB-036) cost 2,329 characters at
+`ledger:read`, 2,783 at `ledger:stage` and 2,867 at `ledger:write`, measured on
+2026-12-24 against the commit before it. Most is two reads saying what they now
+count: `datedEntries` and the entries behind it on `get_forecast`, and
+`againstBudget` on `get_budget_report`. The rest is the mass edits saying what
+they refuse.
+
 Proposing a change to what is already in the books cost 8,004 characters at
 `ledger:read`, 58,328 at `ledger:stage` and 60,751 at `ledger:write`, measured
 on 2026-12-24 as a tier with and without the nine tools. It is the most any one
@@ -739,7 +751,7 @@ the format — and a client that cannot read `format: "uuid"` cannot use this AP
 anyway, since every id it will ever hold came from a list or a create.
 
 They are gone, and it was one shared schema: `uuid()`
-(`src/shared/domain.ts:17-24`), which is `z.string().uuid()` with
+(`src/shared/domain.ts:18-25`), which is `z.string().uuid()` with
 `.meta({ pattern: undefined })`. The metadata lands in the JSON Schema output,
 where an undefined value removes the key Zod would otherwise have written; the
 check itself is untouched, so a value that is not a UUID is still refused. The
@@ -830,7 +842,7 @@ The rules:
   property except by named exception, and the walk leaves a `userId` inside
   each of the three maps alone. Nothing finds a fourth map before it ships.
 - **House.** Describe an output field whose meaning its name does not give — and
-  only those. Measured: **2,499 output properties, 789 with a description**,
+  only those. Measured: **2,504 output properties, 795 with a description**,
   having been 52, and having gone up by forty-eight when the input fields were
   described — a schema shared between a draft and the row it becomes carries its
   sentences both ways. `decimalSchema` and `timestampSchema` were bare `z.string()`,
@@ -912,7 +924,7 @@ The rules:
   does not reach it.** `get_learn_article` returns the copy smpl.money publishes
   of a guide as `markdown`, byte for byte, inside the envelope, beside
   `inSimpleBalance`, the structured half
-  (`src/server/mcp-output-schemas.ts:1529`).
+  (`src/server/mcp-output-schemas.ts:1568`).
   The JSON-only rule exists because a ledger figure rendered into prose is one a
   model may reformat, round or add across currencies. A guide's dollar figures
   were never ledger amounts: they are invented examples, the copy says so under
@@ -934,13 +946,13 @@ rather than `{}`, and `:55-85`, which pins eight output schemas and one input
 schema to a distinguishing substring. The same file walks every published schema
 for the two output rules above: that no schema declares a `userId` outside a
 named exception, and that every copy of the closed list of misleading field
-names carries a description. *Also checked by:* `tests/mcp-measurements.test.ts:117-122` for the payload
-budget, which is the one `JSON.stringify` and comparison this footer spent a
-release calling the highest-value MCP test not yet written. It is written, it is
-stricter than a ceiling — each tier's exact character count is parsed out of the
-table above and compared against the live surface — and two other places in this
-guide already said so. A reader of this footer went and wrote a test that
-already existed.
+names carries a description. *Also checked by:*
+`tests/mcp-measurements.test.ts:120-125` for the payload budget, which is the
+one `JSON.stringify` and comparison this footer spent a release calling the
+highest-value MCP test not yet written. It is written, it is stricter than a
+ceiling — each tier's exact character count is parsed out of the table above and
+compared against the live surface — and two other places in this guide already
+said so. A reader of this footer went and wrote a test that already existed.
 
 ### A reply fits the context it lands in
 
@@ -990,7 +1002,7 @@ same size.
   `list_staged_transactions`, `list_import_batches`, `list_audit_events`.
 - **House.** `nextCursor: null` means two things, end of list and ordering not
   keyset-resumable, and the envelope says which: `cursorAvailable` is on every
-  page of both listings (`src/server/services/transactions.ts:1598`), and
+  page of both listings (`src/server/services/transactions.ts:1653`), and
   `nextCursor`'s own description says that null means either "last page" or
   "this ordering cannot be resumed" and points at the flag. Before it, an agent
   walking a ledger under `sort: "account"` got one page, a null cursor, and no
@@ -1038,7 +1050,7 @@ envelope and the worked sentences.
   `tests/mcp-output.test.ts` pins the shape of that refusal and holds
   `docs/mcp.md` to naming it.
 - **House.** The code list is closed and published. `serviceErrorCodes`
-  (`src/shared/domain.ts:2997-3007`) is a `const` array rather than a bare
+  (`src/shared/domain.ts:3023-3033`) is a `const` array rather than a bare
   TypeScript union precisely so `toolErrorSchema` can publish it as an enum
   (`src/server/mcp-output-schemas.ts:116-122`): a closed list exists so a caller
   can branch — `STALE_VERSION` means read it again, `DUPLICATE` may mean it
@@ -1089,7 +1101,7 @@ envelope and the worked sentences.
 - **House, and the worked rule's second case, met late.** The frozen-account
   refusal is the most common new refusal on this surface and it broke the rule
   above in the same way `staleVersion` had: browser copy, reaching an agent
-  unchanged. `frozenAccountRefusal` (`src/shared/domain.ts:4304-4313`) ended "so
+  unchanged. `frozenAccountRefusal` (`src/shared/domain.ts:4330-4339`) ended "so
   its entries and details cannot change until you make it one of the active ones
   or upgrade",
   and both of those are moves an agent cannot make — and the first was not a
@@ -1765,7 +1777,7 @@ the way `:1082-1088` polices the listings' register.
   Somebody adding a mutating tool reads this bullet, believes a key is mandatory, and
   does not find the exemption, which is the one thing a cross-reference has to
   get right. One schema and one description
-  (`src/shared/domain.ts:344-351`), so the convention reads identically on every
+  (`src/shared/domain.ts:365-372`), so the convention reads identically on every
   tool that takes it. An agent retrying a timed-out call is the normal case
   here, not the exceptional one.
 - **Binding.** Every id an agent holds is a state handle, and the specification's
@@ -1791,7 +1803,7 @@ the way `:1082-1088` polices the listings' register.
   and a staged create is not.
 
 *Checked by:* the idempotency and version behavior at the service layer, and
-`tests/mcp-measurements.test.ts:646-684` on this surface, which is what keeps
+`tests/mcp-measurements.test.ts:649-687` on this surface, which is what keeps
 `idempotentHint` from becoming a lie: it counts the mutating tools from the
 annotations and the keys from the schemas, so a tool added without one moves one
 number and not the other rather than moving both and agreeing with itself, and
@@ -1975,20 +1987,20 @@ which is an evaluation rather than a test.
 | A description is longer than thirty characters | `tests/mcp-parity.test.ts:559-577` |
 | A tool name is well formed and no title claims another tier's verb | `tests/mcp-parity.test.ts` |
 | The `tools/list` payload stays under its ceiling | `tests/mcp-measurements.test.ts`, and more strictly than a ceiling: each of the three tiers' exact character cost is pinned to the number this guide publishes, so a payload that grows fails whether or not it has passed a threshold |
-| A destructive tool's description warns | `tests/mcp-measurements.test.ts:180-190` |
+| A destructive tool's description warns | `tests/mcp-measurements.test.ts:183-193` |
 | A tool whose behavior changes with scope names it, and no other tool does | `tests/mcp-parity.test.ts` |
 | An under-scoped call is a 403 naming the scope, and a misspelled name is not | `tests/mcp-scope-challenge.test.ts` |
 | Both discovery documents still advertise every tier a client already had | `tests/mcp-discovery-scopes.test.ts` |
 | `TOOL_SCOPES` still agrees with the three registration blocks | `tests/mcp-measurements.test.ts` |
 | No output schema declares a `userId`, outside a named exception | `tests/mcp-output.test.ts` |
 | Every published copy of a misleading output field carries a description | `tests/mcp-output.test.ts` |
-| A tool named in a description exists | `tests/mcp-measurements.test.ts:368-391`, which reads every `snake_case` word in a description as a claim about a tool |
+| A tool named in a description exists | `tests/mcp-measurements.test.ts:371-394`, which reads every `snake_case` word in a description as a claim about a tool |
 | A tool named in a *field* description exists | `tests/mcp-guide.test.ts`, the same reading one level down, with a word the tool publishes as an enum value read as a value rather than as a tool |
 | A refusal a whole tier of tools can return is named in `instructions` | `tests/mcp-guide.test.ts`, which proves the premise from the services before it checks the sentence |
 | A tool whose first call is a one-way door is annotated destructive, and says so | `tests/active-accounts-mcp.test.ts` |
 | A tool that cannot be undone says so, and a recoverable one says how to get back | `tests/mcp-measurements.test.ts` |
 | One spelling per concept across every description | `tests/mcp-measurements.test.ts` |
-| A mutating tool takes an idempotency key | `tests/mcp-measurements.test.ts:646-684` |
+| A mutating tool takes an idempotency key | `tests/mcp-measurements.test.ts:649-687` |
 | `readOnlyHint` is true only where nothing the handler calls writes, and a read-only token sees nothing else | `tests/mcp-parity.test.ts:470-478` and `:495-523`, both substantive directions |
 | A tool annotated `readOnlyHint: true` is registered behind a write scope | `tests/mcp-protocol-surface.test.ts`, off `TOOL_SCOPES`. Empty today: all 45 read-only tools are in the read block. It would waste a tier's tool list rather than lie about one, which is why it is the residue rather than the rule — and why the failure that matters is the agent's: a `ledger:read` token asking for a report it is entitled to is told the tool is absent, and `instructions` gives it nothing else to go on |
 | Tool order is deterministic | `tests/mcp-protocol-surface.test.ts`, which pins the whole 95-name order and that each tier's list is that order filtered. Registration order is the de facto order and is met by construction; what the check buys is that a silent reorder costs a prompt-cache miss on the write tier's half-million characters and is indistinguishable in a diff from a tool being added |
@@ -1997,7 +2009,7 @@ which is an evaluation rather than a test.
 | The server instructions name the grant, the two error envelopes and untrusted text | `tests/mcp-instructions.test.ts`, fourteen rules by substance, the grant per tier, and a 2,400-character ceiling |
 | The named revision is the one the SDK negotiates | `tests/mcp-protocol-surface.test.ts` |
 | Every parameter carries a description | `tests/mcp-measurements.test.ts`, held at zero |
-| Every input schema is closed | `tests/mcp-measurements.test.ts:498-505` |
+| Every input schema is closed | `tests/mcp-measurements.test.ts:501-508` |
 | A tool whose input schema asks for an `expectedVersion` anywhere is annotated destructive, because a version is asked for only where there is a row to replace | `tests/mcp-destructive-annotations.test.ts`, over a real connection so it reads what an agent is told in `tools/list` rather than what the registration source says. It carries an anti-vacuity guard naming four tools and requiring more than twenty hits, and it caught `set_budget_entry` calling itself additive while overwriting a budget figure |
 | No money argument is declared as a `number` or an `integer`, anywhere in any input schema | `tests/mcp-money-arguments.test.ts`, carrying the introducing property name down through `items`, `anyOf`, `oneOf` and `allOf`, with one register entry — `stage_csv.mapping`, which names column headings rather than values |
 | Every key a staged draft really carries is declared with a description, rather than riding the catchall | `tests/staged-draft-contract.test.ts`, deriving the population from `transactionDraftSchema` and from the keys `StagingPage` writes. It found `categoryName`, `categoryKind` and then `templateId` undeclared, which is `AGENTS.md`'s parity rule one level down and invisible to any route-by-route comparison |

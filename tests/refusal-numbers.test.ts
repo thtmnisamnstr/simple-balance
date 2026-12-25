@@ -52,6 +52,7 @@ const NOT_A_NUMBER: Record<string, string> = {
   "either(file.currencies)": "The currency codes the file states for an account, joined.",
   label: "What a statement file's format is called.",
   "statement.dateExample": "A date as the caller's file writes it.",
+  what: "What a mass edit's rows are called: transactions or staged rows.",
   diagnosis: "The browser's sentence, which `COMPOSED` holds to its numbers.",
   "words.agent": "Which call an agent makes next, in words.",
   "statement.amountExample": "An amount as the caller's file writes it, not one read from it.",

@@ -5,10 +5,10 @@ keeping.
 
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
-| Unit (node) | 240 | `npm test` | nothing |
-| Unit (jsdom) | 70 | `npm test` | nothing |
-| Integration | 108 | `npm test` **or** `npm run test:integration` | PostgreSQL |
-| Browser | 13 | `npm run test:browser` | PostgreSQL, Chromium |
+| Unit (node) | 241 | `npm test` | nothing |
+| Unit (jsdom) | 71 | `npm test` | nothing |
+| Integration | 112 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Browser | 14 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
 worth stating plainly. `vitest.config.ts:21` excludes four things and only two
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 312 pass, 106 skip | **3,947 pass, 1,189 skip** |
-| `npm test`, database set | 418 pass | **5,136 pass** |
-| `npm run test:integration` | 108 pass | 1,192 pass |
+| `npm test`, no database | 314 pass, 110 skip | **4,032 pass, 1,250 skip** |
+| `npm test`, database set | 424 pass | **5,282 pass** |
+| `npm run test:integration` | 112 pass | 1,253 pass |
 
-The integration tier reports 1,192 tests on its own and 1,189 skips inside a
+The integration tier reports 1,253 tests on its own and 1,250 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 3,947 rather than among the skips, which is why the two rows add up
-to 5,136 both times.
+among the 4,032 rather than among the skips, which is why the two rows add up
+to 5,282 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -42,7 +42,7 @@ question about the router rather than about a ledger. All three run on every
 `npm test`, database or not, and that file therefore counts as passing rather
 than skipped in the first row.
 
-The first row is what CI and `npm run verify` see, and 3,947 is the number that
+The first row is what CI and `npm run verify` see, and 4,032 is the number that
 actually gates a change by default. The second is what a developer with a local
 PostgreSQL sees, and it is strictly better. Reporting the second as though it
 were the first overstates what the gate covers, which is a mistake worth naming
@@ -99,55 +99,63 @@ two assumptions with nothing watching.
 
 ### 1.2 The browser tier is small on purpose
 
-**House.** Thirteen files, one worker, against a real API and a real PostgreSQL.
+**House.** Fourteen files, one worker, against a real API and a real PostgreSQL.
 `budgets.spec.ts` is the one that drives flows — twenty-three tests of a person
-getting through the budgets page — and the other twelve are each here rather than
-in jsdom for the reason 1.1 gives: what they assert is something only a layout,
-paint or focus engine computes. `plan-buttons.spec.ts` measures an offset
-between two buttons, `progress-paint.spec.ts` reads a progress bar's pixels,
-`reflow.spec.ts` and `target-size.spec.ts` measure the document and every
-target, `selection-bar.spec.ts` measures one bar in each state its controls can
-take, and `smoke-test-fixes.spec.ts` holds what a smoke test of a 0.2.0
-deployment found — where focus lands after a dialog closes, whether a
+getting through the budgets page — and the other thirteen are each here rather
+than in jsdom for the reason 1.1 gives: what they assert is something only a
+layout, paint or focus engine computes. `plan-buttons.spec.ts` measures an
+offset between two buttons, `progress-paint.spec.ts` reads a progress bar's
+pixels, `reflow.spec.ts` and `target-size.spec.ts` measure the document and
+every target, `selection-bar.spec.ts` measures one bar in each state its
+controls can take, and `smoke-test-fixes.spec.ts` holds what a smoke test of a
+0.2.0 deployment found — where focus lands after a dialog closes, whether a
 transitioned drawer can take focus, whether a long figure pushes the page
-sideways. `house-ad.spec.ts` holds the one thing in the product that sticks to
-the window's foot and moves: where the bar sits mid-scroll, at a page's end and
-under a short page, whether Tab ever leaves a control under it, whether its
-entrance plays once and stays finished, and the pixels of its drawing at every
-width it narrows through, decoded from screenshots — none of which a page
-without layout, scrolling or animations can see. `consent-screen.spec.ts`
-measures the MCP consent screen naming the longest things it names — a client,
-an email address and a host, each one unbroken word to a browser — and fails if
-the page or the card widens at phone width or above the sidebar breakpoint,
-which a long reviewer address once did. `ledger-file-export.spec.ts`
-holds what the export form is only once a browser runs its markup: the arrow
-keys choosing inside a radio group and Tab leaving it, Enter in a date field
-submitting the one form, and a real download saved under the name the response
-gave — and the exact query string each of those sends, because the route that
-reads it is a half of the stack the page cannot see. `ledger-file-import.spec.ts`
-holds the import beside it the same way: a real file chosen through the drop
-zone's input from the keyboard, the arrows moving inside each question's radio
-group, Enter in a copy's name submitting the add, a streamed reply read as
-frames with focus landing on the sentence saying what was done, and a file over
-ten thousand rows cut by the splitter's real limits into two parts, each with
-its own key from one attempt. `ledger-file-move.spec.ts` holds the move the
-same way: the way in chosen from the keyboard with neither picked, the arrows
-passing over a refused radio, and a bar drawn from a frame read as it arrives
-— the first part is sent on to a server of the spec's own that writes one
-frame at a time, because a reply the route fulfils arrives whole and its bar is
-gone before anything can see it — before two real parts end on the summary;
-and Enter in a copy's name sending a part that stops, which leaves focus on
-the button it submitted through rather than on a control the stop disabled.
-`csv-import-accounts.spec.ts` imports a CSV naming two accounts into a ledger
-with none: a file chosen from the keyboard, each native select answered by
-typing, Tab going on into the fields an answer opened, and the account and rows
-there afterward.
-The tier is slow and it is
-the only one that proves the whole stack works, so it covers a path per
-capability rather than a case per branch. `tests/testing-guide-counts.test.ts` holds the
-first of those numbers to the file it counts, because it sat at eleven while the
-file grew to eighteen and nothing noticed; the others are held by nothing finer
-than the tier table above.
+sideways — and, from a later one, whether a press that leaves an unsettled
+amount still lands on what it was aimed at. `house-ad.spec.ts` holds the one
+thing in the product that sticks to the window's foot and moves: where the bar
+sits mid-scroll, at a page's end and under a short page, whether Tab ever leaves
+a control under it, whether its entrance plays once and stays finished, and the
+pixels of its drawing at every width it narrows through, decoded from
+screenshots — none of which a page without layout, scrolling or animations can
+see. `consent-screen.spec.ts` measures the MCP consent screen naming the longest
+things it names — a client, an email address and a host, each one unbroken word
+to a browser — and fails if the page or the card widens at phone width or above
+the sidebar breakpoint, which a long reviewer address once did.
+`ledger-file-export.spec.ts` holds what the export form is only once a browser
+runs its markup: the arrow keys choosing inside a radio group and Tab leaving
+it, Enter in a date field submitting the one form, and a real download saved
+under the name the response gave — and the exact query string each of those
+sends, because the route that reads it is a half of the stack the page cannot
+see. `ledger-file-import.spec.ts` holds the import beside it the same way: a
+real file chosen through the drop zone's input from the keyboard, the arrows
+moving inside each question's radio group, Enter in a copy's name submitting the
+add, a streamed reply read as frames with focus landing on the sentence saying
+what was done, and a file over ten thousand rows cut by the splitter's real
+limits into two parts, each with its own key from one attempt.
+`ledger-file-move.spec.ts` holds the move the same way: the way in chosen from
+the keyboard with neither picked, the arrows passing over a refused radio, and a
+bar drawn from a frame read as it arrives — the first part is sent on to a
+server of the spec's own that writes one frame at a time, because a reply the
+route fulfils arrives whole and its bar is gone before anything can see it —
+before two real parts end on the summary; and Enter in a copy's name sending a
+part that stops, which leaves focus on the button it submitted through rather
+than on a control the stop disabled. `csv-import-accounts.spec.ts` imports a CSV
+naming two accounts into a ledger with none: a file chosen from the keyboard,
+each native select answered by typing, Tab going on into the fields an answer
+opened, and the account and rows there afterward. It also drops a file on both
+zones that ask for one, with a drag sent through the browser, because the
+question is which element a real drop lands on, and asks for the four columns of
+the dry run's preview to be in view. `narrow-screens.spec.ts` reads the demo
+ledger at a phone's width and a tablet's: whether a row's name, amount and
+actions are on screen together, whether they still are at a desktop's width with
+a question open under an amount, whether a pinned cell marks a figure it cuts,
+whether the menu scrolls to its last link, where a row's menu opens, whether the
+panel over a list ever hides what has focus, and whether a printed report holds
+its last month. The tier is slow and it is the only one that proves the whole
+stack works, so it covers a path per capability rather than a case per branch.
+`tests/testing-guide-counts.test.ts` holds the first of those numbers to the
+file it counts, because it sat at eleven while the file grew to eighteen and
+nothing noticed; the others are held by nothing finer than the tier table above.
 
 Everything it asserts that a cheaper tier could assert is a test in the wrong
 place.
@@ -327,7 +335,7 @@ read a figure that is true of what it created and is also a property of
 something larger:
 
 - `rollover.from` is the earliest `activeFrom` across *every* plan the actor
-  holds (`src/server/services/budgets.ts:1109`). The forecast tests anchor one
+  holds (`src/server/services/budgets.ts:1120`). The forecast tests anchor one
   in 2020 to give a stepped chain a base, so shuffled ahead of it the carry
   origin answered 2020.
 - `period.unfunded` is null when nobody anywhere set a funding order, which the
@@ -581,7 +589,7 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 71 of the 108 files
+creates, migrates and registers the drop in one call, and 75 of the 112 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
@@ -694,9 +702,9 @@ The guides cite the code three ways:
 
 | Shape | Example |
 | --- | --- |
-| Full path | `` `src/client/forms.tsx:354` `` |
-| Bare filename | `` `forms.tsx:357` `` — resolved by basename |
-| Continuation | `` `:655` `` — inherits the last file the prose named |
+| Full path | `` `src/client/forms.tsx:356` `` |
+| Bare filename | `` `forms.tsx:359` `` — resolved by basename |
+| Continuation | `` `:703` `` — inherits the last file the prose named |
 
 The full-path example used to name line 342, where that file opens a return
 with a bare `<>`. 6.2 calls a citation that has landed on a fragment a cheap
