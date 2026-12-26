@@ -403,6 +403,132 @@ describe("migration baseline", () => {
   });
 
   /**
+   * A 0.2.2 replica goes on reading and writing the old three OAuth tables
+   * while a rollout moves, so 0028 may add to them and take nothing away: no
+   * column, no row, no rename. And a table it creates has to be handed to Citus
+   * by it, because 0023 will never run again.
+   */
+  it("adds the new OAuth tables beside the ones the last release reads", async () => {
+    const sql = await readFile(
+      path.join(migrationDirectory, "0028_oauth_provider_tables.sql"),
+      "utf8",
+    );
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    const created = [...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1]);
+
+    expect(created.sort()).toEqual([
+      "auth_agent_access",
+      "auth_agent_client",
+      "auth_agent_consent",
+      "auth_agent_refresh",
+    ]);
+    expect(statements).not.toMatch(/\bDROP\b|\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b/i);
+    expect(statements.match(/ADD COLUMN[^;]*/gi)).toEqual([
+      `ADD COLUMN "adopted_at" timestamp with time zone`,
+      `ADD COLUMN "adopted_at" timestamp with time zone`,
+    ]);
+    const replicated = [...statements.matchAll(/create_reference_table\('([a-z_]+)'/g)];
+    expect(replicated.map((match) => match[1]).sort()).toEqual(created);
+  });
+
+  /**
+   * PostgreSQL refuses to use an enum's new value in the transaction that adds
+   * it, and every pending file runs in one. So a statement here, or in a later
+   * file, that writes the value would stop an upgrade that starts below it.
+   */
+  it.each([
+    ["statement", "0029_statement_import_kind.sql", "import_batch_kind"],
+    ["http", "0031_http_actor_source.sql", "actor_source"],
+  ])("adds the value %s and writes nothing with it", async (value, file, type) => {
+    const files = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql"));
+    const using = [];
+    for (const name of files) {
+      const statements = (await readFile(path.join(migrationDirectory, name), "utf8"))
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n");
+      if (statements.includes(`'${value}'`)) using.push([name, statements.trim()]);
+    }
+    expect(using).toEqual([[file, `ALTER TYPE "public"."${type}" ADD VALUE '${value}';`]]);
+  });
+
+  /**
+   * A 0.2.2 replica runs beside this while a rollout moves, so 0030 may only
+   * add. It has to distribute its own table, for 0028's reason, and before the
+   * foreign key: a plain table holding one cannot be distributed at all.
+   */
+  it("adds proposed changes as one new table, and distributes it itself", async () => {
+    const sql = await readFile(path.join(migrationDirectory, "0030_change_proposals.sql"), "utf8");
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    expect([...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1])).toEqual([
+      "change_proposal",
+    ]);
+    const altered = [...statements.matchAll(/ALTER TABLE "?([a-z_]+)"?/gi)].map(
+      (match) => match[1],
+    );
+    expect(new Set(altered)).toEqual(new Set(["change_proposal"]));
+    expect(statements).not.toMatch(/\bDROP (?!constraint change_proposal_pkey)\b/i);
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+    expect(
+      statements.indexOf("create_distributed_table('change_proposal', 'user_id'"),
+    ).toBeLessThan(statements.indexOf(`ADD CONSTRAINT "change_proposal_user_id_auth_user_id_fk"`));
+    expect(statements).toContain("ON DELETE cascade");
+  });
+
+  /**
+   * Links, tags and saved filters only add: columns with no default, which
+   * rewrite no row and which a 0.2.2 replica writes entries without, and new
+   * tables, each distributed in its own file as `0030`'s is.
+   */
+  it.each([
+    ["0036_entry_links.sql", [], [`"ledger_transaction" ADD COLUMN "links" text[]`]],
+    [
+      "0037_tags.sql",
+      ["tag"],
+      [
+        `"transaction_leg" ADD COLUMN "tag_ids" uuid[]`,
+        `"ledger_transaction" ADD COLUMN "tag_ids" uuid[]`,
+      ],
+    ],
+    ["0038_saved_filters.sql", ["saved_filter"], []],
+  ])("adds what %s adds and rewrites nothing", async (file, tables, columns) => {
+    const statements = (await readFile(path.join(migrationDirectory, file), "utf8"))
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    expect([...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1])).toEqual(
+      tables,
+    );
+    expect(
+      [...statements.matchAll(/ALTER TABLE ("[a-z_]+" ADD COLUMN [^;]*);/g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual(columns);
+    expect(statements).not.toMatch(/\bDROP\b(?! constraint (tag|saved_filter)_pkey)/i);
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+    for (const table of tables) {
+      expect(statements).toContain(
+        `create_distributed_table('${table}', 'user_id', colocate_with => 'user_preferences')`,
+      );
+      expect(statements.indexOf(`create_distributed_table('${table}'`)).toBeLessThan(
+        statements.indexOf(`ADD CONSTRAINT "${table}_user_id_auth_user_id_fk"`),
+      );
+      expect(statements).toContain("ON DELETE cascade");
+    }
+    for (const [index] of statements.matchAll(/CREATE INDEX [^;]*;/g)) {
+      expect(index).toMatch(/WHERE "\w+"\."tag_ids" is not null;$/);
+    }
+  });
+
+  /**
    * 0026 is written and unreleased, so it can still be regenerated, and a
    * regeneration is where its two promises break without anybody meaning
    * them to. The columns are metadata-only: two nullable origins and a kind

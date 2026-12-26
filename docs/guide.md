@@ -74,42 +74,86 @@ queue in front of the books: nothing on it has been posted and nothing on it
 counts. Simple
 Balance reads the CSV, works out the format, maps the columns, parses whatever
 date and number conventions your bank uses, and creates categories and payees as
-it goes. You look at the result before any of it counts, and committing a batch
-is all or nothing.
+it goes. You look at the result before any of it counts, and every row you
+commit is checked before the first one is written.
+
+It asks only what the file leaves open, such as whether 03/04 is March or April
+where every date in it could be either. A line that says the money has not moved
+yet is left out and counted, and one in another currency than its account waits
+for you. The columns you settle on are used again for the next file with the
+same headings. Exports from Firefly III, Actual Budget, YNAB, Monarch and Sure
+are recognized, and [the how-to](how-to.md#come-from-another-finance-program)
+says which file to ask each for and what does not come across.
+
+A bank that offers **OFX, QFX, QIF** or **camt.053** saves you the mapping:
+those say what each field is, and usually which account they are for. A statement
+that overlaps the last one brings in only the lines that are new. Where a QIF
+leaves it open whether 03/04 is March or April, you are asked, because a wrong
+guess would put every transaction in the wrong month.
 
 A file of a few thousand rows takes a minute or so to stage, and the same again
 to commit. Both say how far along they are while they work, row by row, so a
-long wait looks like a long wait rather than like nothing happening. Because a
-commit is all or nothing, a bar that stops on a refusal means nothing was
-written, and the message beside it says so. If the connection goes instead, the
+long wait looks like a long wait rather than like nothing happening. When a
+commit is refused, nothing was written, and the message says so. More than 500
+rows are written 500 at a time, so if one stops after it has started, the message
+says how many are in, and pressing the button again finishes the rest. If the
+connection goes instead, the
 message says that too and asks you to reload — the work is never canceled
 because a browser went away, so it may well have finished.
 
+A row that arrives without a category is offered the one you last used for that
+payee: **Use Groceries**, with how many times you filed it there. It appears when
+the last transactions you categorized for the payee, up to three, all have the
+same category, and not when they differ. Press it to use it, or set another as usual. When you
+commit rows that still have one, you are asked once for all of them whether to
+use the suggestions or leave the rows uncategorized. It works the same for a
+row from a file, a recurring transaction or an agent, and there are no rules to
+write or look after. **Suggested categories** in Settings turns it off.
+
 Staged transactions flags a row that repeats something you already have. The
 check anchors on the amount, with the account and the direction to keep two
-unrelated spends of the same size apart, and three days of latitude on the
-date — because a bank posts when a purchase settles and names the merchant its
-own way, so the same day and the same payee is a test a real import fails. Payee
-and category are ignored for exactly that reason.
+unrelated spends of the same size apart, and three days of latitude on the date
+— because a bank posts when a purchase settles and names the merchant its own
+way, so the same day and the same payee is a test a real import fails. Payee and
+category are ignored for exactly that reason. A line you have since made into a
+transfer is recognized from either of its accounts.
 
-A flagged row opens beside the entry it resembles, both editable, and you drop
-whichever copy is the spare. Press **Review N possible duplicates** at the top of
-Staged transactions to work through all of them in one run: each comparison has
-Previous and Next, and dropping a copy lands you on the next pair rather than back
-at the list. The badge on any single row still opens that pair directly, for when
-you only care about one.
+A flagged row opens beside the entry it resembles, both editable, each saying
+which it is and when it was added, and you drop whichever copy is the spare.
+Press **Review N possible duplicates** at the top of Staged transactions to work
+through all of them in one run: each comparison has Previous and Next, and
+dropping a copy lands you on the next pair rather than back at the list. The
+badge on any single row still opens that pair directly, for when you only care
+about one.
 
-One of Simple Balance's own exports needs no mapping at all: pick the account and
-stage it. The account is that choice and nothing else, so a file exported from one
-ledger imports into another, or into somebody else's, or into a fresh install. A
-transfer names a second account, which is a choice the import screen cannot make,
-so those rows arrive in the queue asking for it.
+A card payment is on two statements, the account's and the card's, so importing
+both leaves a withdrawal and a deposit that are one transfer. Such a row is
+marked **Possible transfer** when something on another of your accounts, within
+ten days, moved the same amount the other way. Press **Review N possible
+transfers** to go through them. Every record that fits is shown and none is
+picked, because two payments of one amount in one week look the same from here.
+**Join as one transfer** makes them one, and **Keep separate** stops the pair
+being offered again. The menu on a joined transfer takes it apart, in Staged or
+on Transactions, and both records go back to what they were. Take it apart
+before turning it back into a deposit or a withdrawal, because otherwise one of
+the two records would be nowhere.
 
-A CSV carries transactions and nothing else — no accounts, budgets, templates or
-recurring transactions — so it was never a way to move a ledger, only its
-entries. **Import/Export** also makes a **Simple Balance file**: one file
-holding everything you wrote, accounts and their opening balances, categories
-and groups, every transaction with its splits and both sides of every
+One of Simple Balance's own exports needs no mapping at all. It says which
+account each row belongs to, and so can a file from a bank or another app: every
+account it names is listed before anything is staged, matched to yours by name,
+and one that matches nothing is yours to match, create or leave for review. So a
+file exported from one ledger imports into another, or into somebody else's, or
+into a fresh install, and a transfer arrives with both of its accounts. A file
+that names no account goes into the one you pick.
+
+The same four formats can be written, for a finance program that opens nothing
+else. Each leaves something out, and the form says what.
+
+A CSV carries transactions and nothing else — no opening balances, budgets,
+templates or recurring transactions — so it was never a way to move a ledger,
+only its entries. **Import/Export** also makes a **Simple Balance file**: one
+file holding everything you wrote, accounts and their opening balances,
+categories and groups, every transaction with its splits and both sides of every
 transfer, templates with their reminders, recurring transactions, budgets, rows
 still waiting in Staged transactions, and your regional defaults and theme once
 you have chosen them. Records name each other by name rather than by an id that
@@ -150,8 +194,8 @@ look alike, two coffees on the same morning, are never taken for each other.
 Deleted transactions are not added, and an account that was archived arrives
 archived, put away today rather than on the day it was; moving a file, below,
 brings both as they were. A file of more than
-10,000 transactions goes in parts, each all or nothing, and choosing the file
-again after one stopped picks up where it left off. On the free plan, which
+10,000 transactions goes in parts, each checked before any of it is written, and
+choosing the file again after one stopped picks up where it left off. On the free plan, which
 keeps three accounts in use, you choose which of the file's new accounts arrive
 archived; their transactions wait in Staged until there is room to restore them.
 Your regional defaults and theme come from the file only where this copy has
@@ -270,8 +314,9 @@ a week of downtime brings one reminder, not seven.
 
 ## Changing many rows at once
 
-You can change or delete up to 10,000 rows in one request that either wholly
-succeeds or wholly does not, from any view, after seeing what it will touch.
+You can change or delete up to 10,000 rows at once, from any view, after seeing
+what it will touch. Everything that could refuse the change is checked before the
+first row is written, and more than 500 rows are written in batches of that many.
 
 That works on the queue as well as on committed rows, which is how you fix a file
 whose account or category column meant nothing to the importer: one edit over the
@@ -289,10 +334,21 @@ transaction off a category removes that category, unless something still names
 it — a recurrence, a template, or a budget — or unless it was made ahead of
 time and is standing empty on purpose.
 
+## Changes an agent asked for
+
+An agent you allowed only to propose cannot change your books, so it asks. What
+it asks for waits under **Proposed changes** at the top of Staged transactions:
+an edit to one transaction, a mass edit or delete of up to 500, or a merge of
+categories or payees, with a note of why. **Review change** shows each
+transaction before and after, or what a merge would fold in. Committing makes
+that change whole or not at all, and discarding it changes nothing. If something
+it names has changed since it was asked for, it says so and can only be
+discarded.
+
 ## Reading it back
 
-**Overview** covers balances, cash flow, spending by category and where
-your budget stands, over any date range, and the range is in the URL, so you can
+**Overview** covers balances, cash flow, spending by category and, once you have
+set one, where your budget stands, over any date range, and the range is in the URL, so you can
 link to it. It stops at today whatever range you pick, because money dated next
 month is not money you have. Each category in the spending panel links to its own
 page, carrying the range with it.
@@ -302,6 +358,27 @@ income against expense and categories for what moved, a cash flow statement for
 where the money you can spend came from and went to, and a trial balance that
 totals zero when the books are whole. Group by week, month, quarter or year, or
 not at all.
+
+Any of them can be about some of your accounts instead of all of them, and the
+figures for the parts add up to the figures for the whole. The trial balance
+still comes to zero then, with a row for what moved between the accounts you
+chose and the rest. What was earned and spent can be counted by tag as well,
+without a total: an entry with two tags is counted under both. Any report but a
+weekly one can stand beside the year before, in columns of its own, and any of
+them downloads as a CSV of exactly what is on the screen.
+
+A figure on income and expense, categories or tags lists the entries it is made
+of, from its row's menu. The **year summary** does that for a whole year at once:
+income and spending by category between any two dates, a tax year among them,
+with the entries under each figure if you want them, to print or hand over. It is
+not tax advice. It adds up what you filed, and knows nothing about what is
+taxable. The **account statement** is one account between two dates the way a
+bank would write it, and prints.
+
+What you have a report or the transactions list narrowed to can be saved under a
+name and opened again from the menu or a bookmark. The address holds the filter's
+id and nothing it says, so a name you searched for is never in one. A range such
+as **This month** is kept by name and moves on with the calendar.
 
 Every figure is per currency and none is ever added across them, because there are
 no exchange rates here to add them with.
@@ -327,9 +404,10 @@ register**; it is fetched only when you ask, because most visits do not need it.
 **Lists**: the transactions list, Staged transactions and the templates list sort
 by any column they show and page by number. The recurring list sorts but does not
 page, because it shows every recurrence you have — there are never enough of them
-for a second page. Activity shows the hundred most recent events and neither sorts
-nor pages. Everything the
-browser or an agent did is in the audit log.
+for a second page. Activity is newest first and does not sort. It shows a
+hundred at a time, back to the first, and names the agent that did each thing.
+**View history** in a transaction's menu shows what happened to that one, from
+the staged row it came from.
 
 ## Budgets
 
@@ -510,9 +588,9 @@ the deployment's Stripe account has turned on, and the card is always there.
 in use are frozen. Each stays on the Accounts page with a **Frozen** badge, is
 readable in full, and counts toward every balance and report: nothing is hidden
 and nothing is deleted. What it refuses is change. No new entry, no edit to or
-deletion of an entry it holds, no rename, and it cannot be archived or deleted
-either; a payee or category merge that would rewrite one of its entries is
-refused whole rather than done in part. Upgrading makes every account usable
+deletion of an entry it holds, and no rename; a payee or category merge that
+would rewrite one of its entries is refused whole rather than done in part. It
+can still be put away: archived, or deleted while nothing is on it. Upgrading makes every account usable
 again.
 
 **Which accounts stay usable is chosen once.** When a plan starts limiting you,
@@ -550,8 +628,17 @@ One deployment can hold any number of people, each with their own separate books
 and `ALLOWED_EMAILS` decides who may join. Two people on one deployment cannot
 see each other's accounts, transactions, categories, payees, or totals.
 
-The MCP server runs over OAuth with separate read, stage, and write scopes. What
-an agent can and cannot do is in [MCP](mcp.md).
+An agent signs in as you and does only what you let it. It asks for a level and
+you choose one, up to what it asked for: read only, read and propose, or read,
+propose and write. Proposing is the place to start, because everything it does
+then waits for you. An agent given less than it asked for is told so. It stays
+signed in until ninety days go by without it being used, and its page under
+**Settings > Connected agents** shows what it is waiting on, what it did, and
+the button that ends its access.
+[How to connect one](how-to.md#connect-an-assistant) has the steps, and
+[MCP](mcp.md) says what an agent can and cannot do. A program you write signs in
+the same way and is held to the same levels; [the HTTP API](http-api.md) says
+how.
 
 Leaving is yours to do. Settings deletes the account and everything in it, after
 counting what that is and asking you to type your address. Nothing is kept, and

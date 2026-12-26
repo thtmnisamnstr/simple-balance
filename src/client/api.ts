@@ -4,7 +4,11 @@ import {
   type ProgressEvent,
   type ProgressFrame,
 } from "../shared/progress.js";
-import type { CsvPreview as SharedCsvPreview } from "../shared/csv.js";
+import type {
+  CsvAccountsPreview,
+  CsvLayoutPreview,
+  CsvPreview as SharedCsvPreview,
+} from "../shared/csv.js";
 import type {
   ActorSource,
   BillingInterval,
@@ -18,8 +22,11 @@ import type {
   RecurrenceFrequencyName,
   RecurrenceSchedule,
   RecurrenceShape,
+  FlowReportName,
   ReportBucket,
   ReportName,
+  SavedFilterFields,
+  SavedFilterPage,
   AuthMode,
   BudgetPeriodUnit,
   StagedDraft,
@@ -201,18 +208,38 @@ export const errorIssues = (error: unknown): { path: string | null; message: str
 const STREAM_TRUNCATED = "HTTP_STREAM_TRUNCATED";
 
 /**
+ * Whether a bulk write stopped with some of it written, which it says by
+ * counting what is in. Its own sentence says how to finish.
+ */
+export const wroteInPart = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  typeof (error.details as { written?: unknown } | undefined)?.written === "number";
+
+export const namesMissingTag = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  Array.isArray((error.details as { tagIds?: unknown } | undefined)?.tagIds);
+
+/**
+ * Whether it wrote all it could and named the rows it left, so that sending the
+ * same selection again would only be told the same.
+ */
+export const leftRowsOut = (error: unknown): boolean =>
+  wroteInPart(error) &&
+  Array.isArray(((error as ApiClientError).details as { refused?: unknown }).refused);
+
+/**
  * Whether a failure means the write did not happen.
  *
- * Only true when the server answered — a refusal has a code and a sentence, and
- * an atomic write that was refused wrote nothing. A connection that died says
- * nothing about the outcome: the transaction is not canceled when a browser
- * goes away, so a commit that vanished on the way back may well be in the
- * books, which is what the retained idempotency key exists for. Telling
- * somebody "nothing was committed" there is a guess, and the wrong one more
- * often than not.
+ * Only true when the server answered and did not count anything written — a
+ * refusal has a code and a sentence, and a write refused before its first batch
+ * wrote nothing. A connection that died says nothing about the outcome: the
+ * transaction is not canceled when a browser goes away, so a commit that
+ * vanished on the way back may well be in the books, which is what the retained
+ * idempotency key exists for. Telling somebody "nothing was committed" there is
+ * a guess, and the wrong one more often than not.
  */
 export const writeDidNotHappen = (error: unknown) =>
-  error instanceof ApiClientError && error.code !== STREAM_TRUNCATED;
+  error instanceof ApiClientError && error.code !== STREAM_TRUNCATED && !wroteInPart(error);
 
 export const json = (value: unknown): RequestInit => ({
   method: "POST",
@@ -222,9 +249,8 @@ export const json = (value: unknown): RequestInit => ({
 /**
  * The same call, watched rather than waited on.
  *
- * Two routes will report their own progress if asked, on the response that is
- * doing the work — there is nowhere else it could come from, because the work
- * is one transaction and nothing inside it is visible until it commits. Asking
+ * Some routes will report their own progress if asked, on the response that is
+ * doing the work (`src/shared/progress.ts` says why nowhere else). Asking
  * costs a request header and nothing else: the request body, the work and the
  * final payload are identical either way.
  *
@@ -511,11 +537,11 @@ export type AuthPublicOptions = {
   /** Whether this deployment sells a plan, and whether it serves ads. */
   billingAvailable: boolean;
   /**
-   * `adsAvailable` is read by nothing in the browser, deliberately. Whether a
-   * slot renders is decided by whether the session carried an `AdPlacement` at
-   * all, and `ads.tsx` argues at length why a second gate written here would be
-   * the wrong shape: it would have to be the right way round AND wait for an
-   * entitlement that lands after first paint.
+   * Read by the sign-in screen, which says so where there is none, and never by
+   * a slot. Whether a slot renders is decided by whether the session carried an
+   * `AdPlacement` at all, and `ads.tsx` argues at length why a second gate
+   * written there would be the wrong shape: it would have to be the right way
+   * round AND wait for an entitlement that lands after first paint.
    */
   adsAvailable: boolean;
   /**
@@ -543,6 +569,7 @@ import type {
   BudgetGroupLimitSource,
   BudgetLimitSource,
   StripeInterval,
+  SuggestedCategory,
 } from "../shared/domain.js";
 export type { Theme } from "../shared/domain.js";
 
@@ -562,6 +589,10 @@ export type Preferences = {
    * stores the answer.
    */
   theme: Theme;
+  /** Whether waiting rows with no category are offered one. */
+  suggestCategories: boolean;
+  /** Whether the starter categories have been taken or turned down. */
+  starterCategoriesAnswered: boolean;
   /** False until somebody has actually picked these, rather than been given them. */
   chosen: boolean;
 };
@@ -688,6 +719,28 @@ export type TransactionLeg = {
   category: Category | null;
   amount: string;
   note: string | null;
+  /** Missing from a 0.2.2 server, which can answer while a release rolls out. */
+  tags?: TagReference[];
+};
+
+export type TagReference = { id: string; name: string };
+export type Tag = TagReference & { version: number };
+export type TagSummary = Tag & {
+  transactionCount: number;
+  stagedTransactionCount: number;
+  totalCount: number;
+};
+
+export type TagMergeResult = {
+  targetTag: Tag;
+  mergedSourceTagIds: string[];
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
+};
+
+export type TagDeleteResult = {
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
 };
 
 export type Transaction = {
@@ -700,6 +753,10 @@ export type Transaction = {
   category?: Category | null;
   notes?: string | null;
   externalId?: string | null;
+  tags?: TagReference[];
+  links?: string[];
+  /** The template it was started from, which an edit has to send back to keep. */
+  templateId?: string | null;
   sourceAccountId?: string | null;
   destinationAccountId?: string | null;
   sourceAccount?: Pick<Account, "id" | "name" | "currency"> | null;
@@ -715,6 +772,8 @@ export type Transaction = {
    * quotient would read as a rate somebody chose rather than one derived.
    */
   effectiveRate?: string | null;
+  /** Set on a transfer made of two records, for taking it apart again. */
+  joinId?: string | null;
   deletedAt?: string | null;
   /**
    * `legCount` is for a caller that asked for rows without their legs. Every
@@ -732,6 +791,8 @@ export type TransactionBulkEditFilter = {
   search?: string;
   type?: TransactionType;
   accountId?: string;
+  accountIds?: readonly string[];
+  tagIds?: readonly string[];
   categoryId?: string;
   payee?: string;
   includeDeleted: boolean;
@@ -759,6 +820,9 @@ export type TransactionBulkEditPatch = {
   description?: string | null;
   notes?: string | null;
   type?: EntryType;
+  addTagIds?: string[];
+  addTagNames?: string[];
+  removeTagIds?: string[];
 };
 
 export type StagedTransaction = {
@@ -768,12 +832,21 @@ export type StagedTransaction = {
   duplicateOfId?: string | null;
   /** Another row still waiting in the queue carries the same fingerprint. */
   repeatsStagedRow?: boolean;
+  /** Its other half, on another account, is waiting here or in the books. */
+  possibleTransfer?: boolean;
+  /** Set on a transfer made of two records, for taking it apart again. */
+  joinId?: string | null;
   /**
    * A committed transaction that looks like the same money: same account, same
    * direction, same amount, within a few days. Payee and category are ignored,
    * being the two most likely to differ between two records of one purchase.
    */
   likelyDuplicateOfId?: string | null;
+  /**
+   * For a row with no category, the one its payee's latest entries agree on.
+   * Not in the draft, and nothing files the row under it until somebody says.
+   */
+  suggestedCategory?: SuggestedCategory | null;
   importBatchId?: string | null;
   recurrenceId?: string | null;
   occurrenceDate?: string | null;
@@ -821,6 +894,9 @@ export type StagedBulkEditPatch = {
   description?: string | null;
   notes?: string | null;
   type?: EntryType;
+  addTagIds?: string[];
+  addTagNames?: string[];
+  removeTagIds?: string[];
 };
 
 /**
@@ -976,6 +1052,8 @@ export type Report = {
   accumulation: ReportAccumulation;
   includesArchived: boolean;
   buckets: { start: string; end: string }[];
+  /** The same columns a year before, where the report was asked to compare. */
+  previousBuckets?: { start: string; end: string }[];
   currencies: {
     currency: string;
     rows: {
@@ -986,9 +1064,81 @@ export type Report = {
       archived: boolean;
       values: string[];
       total: string;
+      previousValues?: string[];
+      previousTotal?: string;
     }[];
+    /** Empty on the tags report, whose rows overlap and so have no sum. */
     totals: string[];
+    previousTotals?: string[];
   }[];
+};
+
+/** What is behind a figure on a report of income and spending, oldest first. */
+export type ReportEntries = {
+  report: FlowReportName;
+  range: { start: string | null; end: string | null };
+  asOf: string;
+  includesArchived: boolean;
+  entries: ReportEntry[];
+};
+
+export type ReportEntry = {
+  transactionId: string;
+  legId: string | null;
+  date: string;
+  payee: string;
+  description: string | null;
+  accountId: string;
+  accountName: string;
+  /** The report row the amount is in, by the key and the name it has there. */
+  row: string;
+  rowLabel: string;
+  currency: string;
+  amount: string;
+};
+
+export type AccountStatement = {
+  accountId: string;
+  accountName: string;
+  type: UserAccountType;
+  currency: string;
+  archivedAt: string | null;
+  range: { start: string | null; end: string | null };
+  asOf: string;
+  openingBalance: string;
+  /** What the account was opened with, where it was opened inside the dates. */
+  openedWith: string;
+  moneyIn: string;
+  moneyOut: string;
+  /** What archiving moved out of it, where that happened inside the dates. */
+  closedOut: string;
+  closingBalance: string;
+  entries: {
+    transactionId: string | null;
+    origin: PostingOrigin;
+    date: string;
+    payee: string | null;
+    description: string | null;
+    categories: string[];
+    otherAccount: string | null;
+    amount: string;
+    balance: string;
+  }[];
+};
+
+/** An entry, or one of the two postings an account has of its own. */
+export type PostingOrigin = "transaction" | "opening" | "closing";
+
+export type SavedFilter = {
+  id: string;
+  page: SavedFilterPage;
+  name: string;
+  filters: SavedFilterFields;
+  /** Its days as they fall today, null at an end it leaves open. */
+  range: { start: string | null; end: string | null };
+  /** What it narrows by that is no longer here. */
+  missing: { accountIds: string[]; tagIds: string[] };
+  version: number;
 };
 
 export type AccountRegister = {
@@ -1008,7 +1158,7 @@ export type AccountRegister = {
     amount: string;
     balanceBefore: string;
     balanceAfter: string;
-    origin: "opening" | "closing" | "transaction";
+    origin: PostingOrigin;
   }[];
 };
 
@@ -1030,10 +1180,24 @@ export type DuplicateReviewSide = {
   committed: Transaction | null;
 };
 
+/** An agent somebody let into their books, as Settings and the agent's own page read one. */
+export type ConnectedApp = {
+  clientId: string;
+  name: string;
+  scopes: string[];
+  authorizedAt: string | null;
+  lastIssuedAt: string | null;
+  expiresAt: string | null;
+  activeTokenCount: number;
+  hasLiveAccess: boolean;
+};
+
 export type AuditEvent = {
   id: string;
   actorSource: ActorSource;
+  /** Which agent, and the name it goes by. Null for a person and the schedule. */
   clientId?: string | null;
+  clientName?: string | null;
   entityType: string;
   /**
    * `entityId` is not shown and is not a link. The log writes a sentence naming
@@ -1061,10 +1225,16 @@ export type { CsvSampleRow } from "../shared/csv.js";
  * serves this bundle against a server from before the preview carried them,
  * and the import page then works them out from `headers` with the same shared
  * functions the server calls. Derived rather than restated, so a field the
- * parser adds is a field this type has.
+ * parser adds is a field this type has. The accounts it names are optional for
+ * the same reason, and there is no working those out here: without them the page
+ * offers no way to read accounts from the file, since that server cannot.
+ *
+ * `usedAt`, on each remembered layout, is not shown: the page offers one, the
+ * account's own, and an agent choosing between several is who the day is for.
  */
 export type CsvPreview = Omit<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping"> &
-  Partial<Pick<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping">>;
+  Partial<Pick<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping">> &
+  Partial<CsvAccountsPreview & CsvLayoutPreview>;
 
 /**
  * `cursorAvailable` is never read in the browser. Both lists that carry it draw
@@ -1158,11 +1328,13 @@ export type Forecast = {
       expectedSpending: string;
       budgetedSpending: string;
       uncoveredBudget: string;
-      /** Both zero unless the basis is `recurring_and_history`. */
+      /** Parts of the two expected figures, zero unless the basis is `recurring_and_history`. */
       typicalSpending: string;
       typicalIncome: string;
       projectedBalance: string;
       occurrences: number;
+      /** Entries already in the books and dated after today that the figures count. */
+      datedEntries: number;
     }[];
   }[];
 };
@@ -1199,6 +1371,8 @@ export type BudgetReport = {
     spent: string;
     carriedIn: string;
     available: string;
+    /** What the budgets allow and what was spent on what they cover, or null for none. */
+    againstBudget: { budgeted: string; available: string; spent: string } | null;
     income: string;
     unfunded: string | null;
     toAssign: string | null;

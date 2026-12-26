@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { queryString } from "../src/client/api.js";
 import { DateRangeBar } from "../src/client/components.js";
-import { rangeForPreset, useDateRange } from "../src/client/date-range.js";
+import { periodsBack, rangeForPreset, useDateRange } from "../src/client/date-range.js";
 import { BrowserRouter } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 
@@ -107,6 +107,20 @@ describe("visible date range", () => {
     expect(screen.getByTestId("preset")).toHaveTextContent("this-month");
     expect(startInput()).toHaveValue(expected.start);
     expect(endInput()).toHaveValue(expected.end);
+  });
+});
+
+describe("the first of the last few periods", () => {
+  it("counts the period the day is in, and lands inside the one it names", () => {
+    // From the 31st, because a month counted back from it by moving the date
+    // alone lands in the month after the one meant, in every shorter one.
+    expect(periodsBack("month", "2026-03-31", 1)).toBe("2026-03-01");
+    expect(periodsBack("month", "2026-03-31", 2)).toBe("2026-02-01");
+    expect(periodsBack("month", "2026-03-31", 15)).toBe("2025-01-01");
+    expect(periodsBack("week", "2026-03-31", 3)).toBe("2026-03-17");
+    // Some day in the quarter, which the report truncates to its first.
+    expect(periodsBack("quarter", "2026-03-31", 2)).toBe("2025-12-01");
+    expect(periodsBack("year", "2026-03-31", 4)).toBe("2023-01-01");
   });
 });
 

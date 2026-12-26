@@ -112,14 +112,18 @@ export const staleVersion = (details?: unknown) =>
     "STALE_VERSION",
     carries(details, "currentFingerprint")
       ? "The rows this was about have changed. Preview the selection again and retry with the count and fingerprint it returns."
-      : "This changed while you were editing it. Reload to see the current version.",
+      : carries(details, "proposalId")
+        ? "What this proposal would change has changed since it was made, so nothing was written. Discard it, and ask for it again if you still want it."
+        : "This changed while you were editing it. Reload to see the current version.",
     409,
     details,
     carries(details, "currentFingerprint")
       ? "The selected set has changed since it was previewed. Preview the selection again and send the count and fingerprint it returns."
-      : carries(details, "currentVersion")
-        ? "This changed since you read it. Read it again and retry with the version in details.currentVersion."
-        : "This changed since you read it. Read it again and retry with the version it reports.",
+      : carries(details, "proposalId")
+        ? "What this proposal would change has changed since it was made, so nothing was written. Discard it, read the records again, and propose the change from what they say now if it is still wanted."
+        : carries(details, "currentVersion")
+          ? "This changed since you read it. Read it again and retry with the version in details.currentVersion."
+          : "This changed since you read it. Read it again and retry with the version it reports.",
   );
 
 export const duplicate = (message: string, details?: unknown) =>
@@ -169,6 +173,31 @@ export function retold(
     details,
     error.agentMessage === undefined ? undefined : retell(error.agentMessage),
   );
+}
+
+/**
+ * What a failed write says about the request rather than about the server.
+ *
+ * PostgreSQL has no NUL in its text and no half of a character in its JSON. A
+ * string holding either passes every check here and is refused at the far end,
+ * a NUL with 22021 as a parameter and 22P05 inside JSON. It would be the
+ * server's failure to anybody watching, and anyone at all can send one.
+ */
+export function asRefusal(error: unknown): unknown {
+  for (let each = error; each; each = (each as { cause?: unknown }).cause) {
+    const { code, detail } = each as { code?: unknown; detail?: unknown };
+    if (code === "22021" || code === "22P05") {
+      return validationError(
+        "Something in this request holds a NUL character, which cannot be stored. Take it out and try again.",
+      );
+    }
+    if (code === "22P02" && /surrogate/.test(String(detail))) {
+      return validationError(
+        "Something in this request holds half of an emoji, which cannot be stored. Take it out and try again.",
+      );
+    }
+  }
+  return error;
 }
 
 /**

@@ -112,8 +112,8 @@ function stubQueue({
           { status: 500, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (init?.method === "PUT") {
-        puts.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+      if (init?.method === "PUT" || url.pathname.endsWith("/commit")) {
+        puts.push({ path: url.pathname, body: JSON.parse(String(init!.body)) });
         return json({});
       }
       if (
@@ -142,6 +142,7 @@ function stubQueue({
         } satisfies PaginatedPage<StagedTransaction>);
       }
       if (url.pathname === "/api/v1/import-batches") return json({ items: [], nextCursor: null });
+      if (url.pathname === "/api/v1/proposals") return json({ items: [], nextCursor: null });
       if (url.pathname === "/api/v1/accounts") return json([checkingAccount]);
       if (url.pathname === "/api/v1/categories") return json([groceries]);
       if (url.pathname === "/api/v1/payees/suggestions") return json([]);
@@ -280,6 +281,198 @@ describe("editing staged fields in place", () => {
     });
   });
 
+  /**
+   * The amount cell has no form around it, so nothing refused a value it could
+   * not read: it was saved, the row gained a problem, and the text was gone.
+   */
+  it("reads an amount typed with a comma, and asks about one that reads two ways", async () => {
+    const puts = stubQueue();
+    renderStaging();
+    const open = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /edit the amount of Corner shop$/i }),
+      );
+      return screen.getByLabelText("Amount of Corner shop (USD)");
+    };
+    const editor = await open();
+    fireEvent.change(editor, { target: { value: "8,40" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]!.body).toMatchObject({ draft: { amount: "8.40" } });
+
+    const again = await open();
+    fireEvent.change(again, { target: { value: "1,234" } });
+    fireEvent.blur(again);
+    expect(screen.getByLabelText("Amount of Corner shop (USD)")).toHaveValue("1,234");
+    expect(puts).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Use 1234.00" }));
+    fireEvent.blur(screen.getByLabelText("Amount of Corner shop (USD)"));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]!.body).toMatchObject({ draft: { amount: "1234" } });
+  });
+
+  /**
+   * A commit sends the row as it is stored, and an amount with a question under
+   * it is still only on screen: "1,250" over ten dollars, Commit, and ten
+   * dollars was in the books.
+   */
+  describe("an amount nobody has settled yet", () => {
+    const other = {
+      ...plainRow,
+      id: "55555555-5555-4555-8555-555555555555",
+      draft: { ...(plainRow.draft as object), payee: "Bakery" },
+    } as unknown as StagedTransaction;
+    const leaveHalfTyped = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /edit the amount of Corner shop$/i }),
+      );
+      const editor = screen.getByLabelText("Amount of Corner shop (USD)");
+      fireEvent.change(editor, { target: { value: "1,250" } });
+      fireEvent.blur(editor);
+    };
+    const stillAsking = () => {
+      const editor = screen.getByLabelText("Amount of Corner shop (USD)");
+      expect(editor).toHaveValue("1,250");
+      expect(editor).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Use 1250.00" })).toBeInTheDocument();
+    };
+
+    it("keeps its row from being committed, alone or in a selection", async () => {
+      const sent = stubQueue({ rows: [plainRow, other] });
+      renderStaging();
+      await leaveHalfTyped();
+      fireEvent.click(screen.getByRole("button", { name: "Commit Corner shop" }));
+      stillAsking();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Settle the amount of Corner shop first. Nothing was committed.",
+      );
+      fireEvent.click(screen.getByLabelText("Select Corner shop"));
+      fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
+      stillAsking();
+      expect(sent).toEqual([]);
+      // The rest of the queue has no question over it.
+      fireEvent.click(screen.getByRole("button", { name: "Commit Bakery" }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]!.body).toMatchObject({ stagedIds: [other.id] });
+    });
+
+    it("is not dropped by opening another cell, and Escape lets it go", async () => {
+      const sent = stubQueue({ rows: [plainRow, other] });
+      renderStaging();
+      await leaveHalfTyped();
+      fireEvent.click(screen.getByRole("button", { name: /edit the payee of Bakery$/i }));
+      stillAsking();
+      fireEvent.keyDown(screen.getByLabelText("Amount of Corner shop (USD)"), { key: "Escape" });
+      expect(screen.queryByLabelText("Amount of Corner shop (USD)")).not.toBeInTheDocument();
+      expect(sent).toEqual([]);
+    });
+
+    it("keeps its row from being committed while the answer is being saved", async () => {
+      const sent = stubQueue();
+      renderStaging();
+      await leaveHalfTyped();
+      fireEvent.click(screen.getByRole("button", { name: "Use 1250.00" }));
+      fireEvent.blur(screen.getByLabelText("Amount of Corner shop (USD)"));
+      fireEvent.click(screen.getByRole("button", { name: "Commit Corner shop" }));
+      expect(screen.getByRole("alert")).toHaveTextContent(/still being saved/);
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]!.body).toMatchObject({ draft: { amount: "1250" } });
+    });
+  });
+
+  /**
+   * The full form asks what a new category is and this cell did not, so the kind
+   * came from whichever row of the commit went first.
+   */
+  describe("naming a category nobody has made yet", () => {
+    const refund = {
+      ...plainRow,
+      draft: {
+        ...(plainRow.draft as object),
+        type: "deposit",
+        fromAccountId: null,
+        toAccountId: checkingAccount.id,
+      },
+    } as unknown as StagedTransaction;
+    const openCategory = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /edit the category of Corner shop$/i }),
+      );
+      return screen.getByLabelText("Category of Corner shop");
+    };
+
+    it("asks for its kind and sends the answer", async () => {
+      const puts = stubQueue({ rows: [refund] });
+      renderStaging();
+      const editor = await openCategory();
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      fireEvent.change(editor, { target: { value: "Gadgets" } });
+      const question = screen.getByRole("radiogroup", {
+        name: "What kind of category is “Gadgets”?",
+      });
+      expect(within(question).getByLabelText("Money you earned")).toBeChecked();
+      const answer = within(question).getByLabelText("A refund of money you spent");
+      // The press must not blur the cell before the answer lands: a browser that
+      // gives a clicked radio no focus would save it as it was.
+      expect(fireEvent.mouseDown(answer)).toBe(false);
+      fireEvent.click(answer);
+      fireEvent.blur(editor);
+      await waitFor(() => expect(puts).toHaveLength(1));
+      expect(puts[0]!.body).toMatchObject({
+        draft: { categoryId: null, categoryName: "Gadgets", categoryKind: "expense" },
+      });
+    });
+
+    it("sends the answer that starts out chosen", async () => {
+      const puts = stubQueue({ rows: [refund] });
+      renderStaging();
+      const editor = await openCategory();
+      fireEvent.change(editor, { target: { value: "Salary" } });
+      fireEvent.blur(editor);
+      await waitFor(() => expect(puts).toHaveLength(1));
+      expect(puts[0]!.body).toMatchObject({
+        draft: { categoryName: "Salary", categoryKind: "income" },
+      });
+    });
+
+    it("forgets the answer when the name becomes another one", async () => {
+      stubQueue({ rows: [refund] });
+      renderStaging();
+      const editor = await openCategory();
+      fireEvent.change(editor, { target: { value: "Gadgets" } });
+      fireEvent.click(screen.getByLabelText("A refund of money you spent"));
+      fireEvent.change(editor, { target: { value: "Gadgets " } });
+      expect(screen.getByLabelText("A refund of money you spent")).toBeChecked();
+      fireEvent.change(editor, { target: { value: "Gadgets & repairs" } });
+      expect(screen.getByLabelText("Money you earned")).toBeChecked();
+    });
+
+    it("shows and changes the answer a row arrived with", async () => {
+      const puts = stubQueue({
+        rows: [
+          {
+            ...refund,
+            draft: { ...refund.draft, categoryName: "Gadgets", categoryKind: "expense" },
+          },
+        ],
+      });
+      renderStaging();
+      const editor = await openCategory();
+      expect(screen.getByLabelText("A refund of money you spent")).toBeChecked();
+      // Looked at and left, it is not a change.
+      fireEvent.blur(editor);
+      await screen.findByRole("button", { name: /edit the category of Corner shop$/i });
+      expect(puts).toHaveLength(0);
+      const reopened = await openCategory();
+      fireEvent.click(screen.getByLabelText("Money you earned"));
+      fireEvent.blur(reopened);
+      await waitFor(() => expect(puts).toHaveLength(1));
+      expect(puts[0]!.body).toMatchObject({
+        draft: { categoryName: "Gadgets", categoryKind: "income" },
+      });
+    });
+  });
+
   it("writes nothing when the value did not change", async () => {
     const puts = stubQueue();
     renderStaging();
@@ -391,6 +584,7 @@ describe("a lookup the queue could not read", () => {
     const outage = "This could not be finished because of a problem on the server.";
     stubQueue({
       failing: [
+        "/api/v1/proposals",
         "/api/v1/staged-transactions",
         "/api/v1/import-batches",
         "/api/v1/accounts",
@@ -400,7 +594,7 @@ describe("a lookup the queue could not read", () => {
     });
     renderStaging();
     const said = await screen.findByText(
-      `Your staged rows, import batches, accounts, and categories did not load. ${outage}`,
+      `Your proposed changes, staged rows, import batches, accounts, and categories did not load. ${outage}`,
     );
     expect(screen.getAllByRole("alert")).toEqual([said.closest("[role=alert]")]);
   });

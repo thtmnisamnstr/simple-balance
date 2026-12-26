@@ -400,6 +400,12 @@ describe("the metrics endpoint", () => {
    * reads `/api/..\metrics` as an /api path and proxies it; the adapter read
    * the backslash as a slash, resolved the `..`, and answered with every
    * number this process keeps — from the internet, with no token set.
+   *
+   * Which refusal comes back is the adapter's to choose. From
+   * `@hono/node-server` 2.1.13 it answers 400 itself to a backslash or an
+   * encoded dot segment, before this application sees the request, and leaves a
+   * plain `..` to resolve and meet the guard here, which says 404. Both are
+   * asserted, so a release that stops refusing one is noticed.
    */
   it("answers only a request line that asked for /metrics itself", async () => {
     process.env.METRICS_ENABLED = "true";
@@ -419,14 +425,14 @@ describe("the metrics endpoint", () => {
         socket.on("error", reject);
       });
     try {
-      for (const target of [
-        "/api/..\\metrics",
-        "/health/..\\metrics",
-        "/api/../metrics",
-        "/api/%2e%2e/metrics",
-      ]) {
+      for (const [target, status] of [
+        ["/api/..\\metrics", 400],
+        ["/health/..\\metrics", 400],
+        ["/api/%2e%2e/metrics", 400],
+        ["/api/../metrics", 404],
+      ] as const) {
         const answer = await ask(target);
-        expect(answer, target).toMatch(/^HTTP\/1\.1 404 /);
+        expect(answer.startsWith(`HTTP/1.1 ${status} `), `${target}: ${answer}`).toBe(true);
         expect(answer, target).not.toContain("simple_balance_");
       }
       for (const target of ["/metrics", "/metrics?scrape=1"]) {

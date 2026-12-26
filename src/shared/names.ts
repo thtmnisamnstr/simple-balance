@@ -8,6 +8,17 @@ export function cleanHumanName(value: string) {
   return value.normalize("NFKC").trim().replace(/\s+/gu, " ");
 }
 
+/**
+ * The start of a text, never ending in half of a character. An emoji is two of
+ * JavaScript's, and PostgreSQL refuses a whole import over one half of one.
+ */
+export const cutText = (value: string, limit: number) =>
+  value.length > limit ? value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "") : value;
+
+/** "a", "a and b", "a, b and c": the house's list, with no serial comma. */
+export const listed = (items: readonly string[], word: "and" | "or" = "and") =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} ${word} ${items.at(-1)}` : items.join("");
+
 /** Locale-independent comparison key for human-facing names. */
 export function normalizeHumanName(value: string) {
   return cleanHumanName(value).toLowerCase();

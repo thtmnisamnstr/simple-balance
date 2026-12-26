@@ -353,9 +353,11 @@ describe("a scrolling table", () => {
       // could not reach, because the pattern only knew two class names.
       // `.table-card` left the alternation when it stopped scrolling: it is
       // the frame around a list's table and pager now, and the `.table-wrap`
-      // inside it is the scroller that takes the tab stop.
+      // inside it is the scroller that takes the tab stop. A class after the
+      // scroller's own is let through — `stacked-rows` is one — because it is
+      // the same scroller and a pattern closed on the quote stopped seeing it.
       for (const match of source.matchAll(
-        /<div\s[^>]*?className="(?:table-wrap|preview-table-wrap)"[^>]*>/g,
+        /<div\s[^>]*?className="(?:table-wrap|preview-table-wrap)(?: [\w -]+)?"[^>]*>/g,
       )) {
         checked += 1;
         const tag = match[0];
@@ -372,7 +374,9 @@ describe("a scrolling table", () => {
     // pattern has to be a decision rather than something that slips in.
     // Sixteen with the Simple Balance file's preview, which draws two tables:
     // what happens to each kind of record, and every record on request.
-    expect(checked).toBe(16);
+    // Seventeen with the example ledger's one table, drawn twice. Twenty with
+    // the year summary, a statement's entries, and the entries behind a figure.
+    expect(checked).toBe(20);
   });
 });
 
@@ -416,7 +420,7 @@ describe("focus and the sticky layers", () => {
    */
   const CLEARED_BY: Record<
     string,
-    { by: "html" | ".modal-card" | "ads.tsx" | "nothing"; why: string }
+    { by: "html" | ".modal-card" | "ads.tsx" | "components.tsx" | "nothing"; why: string }
   > = {
     ".sidebar": {
       by: "nothing",
@@ -429,7 +433,24 @@ describe("focus and the sticky layers", () => {
     ".modal": { by: "nothing", why: "In the top layer, with the page behind it inert." },
     ".modal-header": { by: ".modal-card", why: "Sticks to the top of the modal's own scroller." },
     ".import-preview": { by: "html", why: "Sticks 20px from the top of the document." },
-    ".merge-panel": { by: "html", why: "Sticks 12px from the top of the document." },
+    ".merge-panel": {
+      by: "components.tsx",
+      why: "Sticks to the top of the document, under the mobile header where there is one, at a height that changes with width, with the reason under Merge and with text spacing, so the top padding is measured rather than written.",
+    },
+    ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:first-child:not(.checkbox-cell))":
+      {
+        by: "nothing",
+        why: "The name of a row, at the left of a table that scrolls sideways. What passes under it is figures, and none of them takes focus.",
+      },
+    ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child)": {
+      by: "nothing",
+      why: "The buttons at a row's end, held at the right of the same table over the same figures.",
+    },
+    ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:last-child:has(> .sr-only))":
+      {
+        by: "nothing",
+        why: "The heading over those buttons, which holds nothing but its hidden name.",
+      },
     ".skip-link": { by: "nothing", why: "Shown only while it is the focused control itself." },
     ".nav-scrim": { by: "nothing", why: "Over the page only while the drawer makes it inert." },
     ".mobile-header": { by: "html", why: "Sticks to the top of the document below 780px." },
@@ -460,6 +481,7 @@ describe("focus and the sticky layers", () => {
       .filter((rule) => /scroll-padding/.test(rule.body))
       .flatMap((rule) => selectorsOf(rule.selector));
     const ads = readFileSync(path.join(repoRoot, "src/client/ads.tsx"), "utf8");
+    const components = readFileSync(path.join(repoRoot, "src/client/components.tsx"), "utf8");
     for (const [region, { by }] of Object.entries(CLEARED_BY)) {
       if (by === "html" || by === ".modal-card") {
         expect(padded, `${region} is cleared by ${by}'s scroll-padding`).toContain(by);
@@ -467,6 +489,11 @@ describe("focus and the sticky layers", () => {
       if (by === "ads.tsx") {
         expect(ads, `${region} is cleared by the padding ads.tsx measures`).toMatch(
           /scrollPaddingBottom\s*=/,
+        );
+      }
+      if (by === "components.tsx") {
+        expect(components, `${region} is cleared by the padding components.tsx measures`).toMatch(
+          /scrollPaddingTop\s*=/,
         );
       }
     }
@@ -660,21 +687,36 @@ describe("a page-scoped class", () => {
     ["import-batches", "The import-batch list, read by the staged queue as well"],
     ["template-blank", "A template's unfilled field, shown wherever one is applied"],
     ["account-mini-list", "The dashboard's compact account list"],
+    [
+      "dashboard-detail-grid",
+      "The two panels under one currency's figures, in the part the Overview and the example share",
+    ],
     ["account-mini-group", "One type's accounts inside it"],
     ["account-mini-heading", "Same list"],
     ["account-mini-row", "Same list"],
+    [
+      "activity-list",
+      "The history of a ledger, an agent or one transaction, which three places draw through `ActivityList`",
+    ],
+    ["activity-row", "One entry of it"],
+    ["activity-icon", "Who made that entry, drawn"],
     ["account-register", "The register of one account's entries, on its detail page"],
     ["account-transactions", "Same register, and the category detail page shows one too"],
     ["recurrence-preview", "A schedule's next few dates, previewed in the form as well"],
     ["recurrence-preview-label", "Same preview"],
+    ["report-tabs", "The way between the reports, on all three pages that draw one"],
+    ["report-tab", "One of them"],
+    ["report-row-link", "A link inside a report's row name, on each page with such a row"],
     ["transaction-cell", "A cell in the transaction register, wherever the register appears"],
     ["transaction-icon", "Same register"],
     [
       "category-picker",
       "The half-typed-category control, in every form that files an entry (6.1 lists it)",
     ],
+    ["tags-input", "The box a tag is typed in, in every form and mass edit that takes one"],
     ["category-legs", "A split entry's legs, in the transaction and template forms"],
     ["category-leg", "One of those legs"],
+    ["category-leg-tags", "The tags on one leg, under it in the same form"],
     ["category-legs-footer", "The legs' total line"],
     ["category-legs-remainder", "What is left to allocate across them"],
     ["transaction-type", "The deposit/withdrawal/transfer choice, in every form that asks"],
@@ -758,7 +800,11 @@ describe("a page-scoped class", () => {
     const stale = [...COMPONENTS.keys()].filter((name) => !everything.includes(name));
     expect(stale, "these are excused and unused").toEqual([]);
     // And 6.3 states its size, which said twenty-one through ten additions.
-    const WORDS: Record<number, string> = { 29: "twenty-nine", 30: "thirty", 31: "thirty-one" };
+    const WORDS: Record<number, string> = {
+      30: "thirty",
+      33: "thirty-three",
+      34: "thirty-four",
+    };
     const guide = readFileSync("docs/standards/web.md", "utf8").replaceAll(/\s+/g, " ");
     expect(guide).toContain(
       `register of the ${WORDS[COMPONENTS.size] ?? COMPONENTS.size} that are components`,

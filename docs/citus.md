@@ -25,7 +25,10 @@ change is everything below, and only to *distribute* it.
 
 `drizzle/0023_citus_distribution.sql` is the procedure, and it applies as one
 atomic transaction. After it: **17 distributed tables, 14 reference tables, all 46
-foreign keys restored.**
+foreign keys restored.** `0028_oauth_provider_tables.sql` adds four more
+reference tables, and hands them to Citus itself. `0030_change_proposals.sql`,
+`0032_transfer_joins.sql`, `0037_tags.sql` and `0038_saved_filters.sql` each add
+one more distributed table and do the same.
 
 ## The shape
 
@@ -64,9 +67,19 @@ across every node. Replicating it makes that lookup local.
 becomes `(user_id, template_id)`, which narrows nothing — a template id was
 already unique — and costs nothing.
 
-**The OAuth trio** — `auth_oauth_application`, `auth_oauth_access_token`,
-`auth_oauth_consent` — are reference tables because their `user_id` is nullable
-and a distribution column cannot be null.
+**The OAuth tables** — `auth_oauth_application`, `auth_oauth_access_token` and
+`auth_oauth_consent`, and since 0.2.3 `auth_agent_client`, `auth_agent_refresh`,
+`auth_agent_access` and `auth_agent_consent` — are reference tables because a
+registration's `user_id` is nullable and a distribution column cannot be null,
+and because a token is looked up by the token, before anybody knows whose it is.
+
+A write to a reference table locks the whole of it on every node, and then every
+reference table it has a foreign key to. Agents refreshing at the same moment
+deadlock on that even when they belong to different people, so everything that
+writes these tables takes one lock first and they go one at a time
+(`src/server/db/oauth-transaction.ts`). On a three-node cluster, twenty-four
+agents refreshing together ten times over all succeeded; before that lock,
+twenty-two of the twenty-four were signed out.
 
 ## What it costs
 
@@ -85,6 +98,26 @@ on the category id alone, with no owner, while every equivalent query in
 `budgets.ts` carried `user_id` on both sides. On a cluster the owner *is* the
 distribution column, so a join that omits it is a join across every tenant's
 shard and Citus refused it. Scoping the join fixed both problems at once.
+
+**Two more were found in December 2026**, by running the integration tier
+against a cluster rather than the endpoints alone, and both had been in every
+release that could run on one. Merging two categories failed: the merge rewrote
+the drafts and recurrences that name a category with `jsonb_agg` inside a `CASE`,
+and Citus refuses a function there that is not immutable. It is `regexp_replace`
+now, which is. And no reminder was sent, because the sweep joined a reminder to
+its template without the owner, the forecast's mistake again. That one is held
+by a test now (`docs/standards/code/database.md` §3.7).
+
+To run the tier that way, start one node of the image with
+`shared_preload_libraries=citus`, create the extension in `template1` so that
+every scratch database has it, and point `TEST_DATABASE_URL` at a database on
+it. Citus's own daemon then stays connected to `template1`, and PostgreSQL makes
+no database from one that is in use, so end that connection with
+`pg_terminate_backend` first. It takes about ten minutes. Eighteen files fail
+there on their own account: they put a trigger on a table to stop a write
+part-way, read the books with a query that names no owner, or look for a
+constraint by the name one node gives it. Every failure should be on a line of
+the test's own. Read any that is not.
 
 **Twenty-five of twenty-five endpoints** now answer on a distributed schema,
 including every report, the trial balance, the CSV export, the budget report and
@@ -134,7 +167,7 @@ Two further reasons to build rather than adopt. The published PG16 image carries
 **PostgreSQL 16.14** and the PG17 one carries **17.10**, while CVE-2026-15741 is
 a PostgreSQL core defect fixed in 16.15, 17.11 and 18.0 — so neither published
 image is patched and the base has to be pinned forward regardless. `postgres:18`
-carries 18.6 today, which is what the other profile runs. And it must be a glibc
+carries 18.7 today, which is what the other profile runs. And it must be a glibc
 base rather than musl: this application compares normalized names with the
 database's collation, and `docs/deployment-sizing.md` has the measurement showing
 Alpine sorts every category and payee list byte-wise whatever collation it

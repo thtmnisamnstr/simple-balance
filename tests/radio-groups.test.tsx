@@ -5,10 +5,17 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, Category, Session } from "../src/client/api.js";
-import { RecurrenceForm, TemplateForm, TransactionForm } from "../src/client/forms.js";
+import { AccessChoice } from "../src/client/App.js";
+import {
+  CategoryKindQuestion,
+  RecurrenceForm,
+  TemplateForm,
+  TransactionForm,
+} from "../src/client/forms.js";
 import { LedgerFileExport } from "../src/client/pages/ImportPage.js";
 import SettingsPage from "../src/client/pages/SettingsPage.js";
 import { BrowserRouter } from "../src/client/router.js";
+import { StatementFileExport } from "../src/client/StatementFileExport.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import "./support/dialog.js";
 import { sourceFiles, type SourceFile } from "./support/source.js";
@@ -66,7 +73,7 @@ function mount(node: React.ReactNode) {
   );
 }
 
-/** A group's name, from `aria-label` or the visible words `aria-labelledby` names. */
+/** A group's name: `aria-label`, the visible words `aria-labelledby` names, or its legend. */
 function groupName(group: Element) {
   const labelledBy = group.getAttribute("aria-labelledby");
   const named = labelledBy
@@ -76,12 +83,20 @@ function groupName(group: Element) {
         .join(" ")
         .trim()
     : "";
-  return group.getAttribute("aria-label")?.trim() || named;
+  const legend = [...group.children].find((child) => child.tagName === "LEGEND");
+  return group.getAttribute("aria-label")?.trim() || named || (legend?.textContent?.trim() ?? "");
 }
 
-/** Every radio, with the group it claims to belong to. */
+/** Every radio, with the group it claims to belong to: a `fieldset` is one when it holds them itself. */
 function radioGroups(container: HTMLElement) {
-  return [...container.querySelectorAll('[role="radiogroup"]')].map((group) => ({
+  const groups = [...container.querySelectorAll('[role="radiogroup"], fieldset')].filter(
+    (group) =>
+      group.tagName !== "FIELDSET" ||
+      [...group.querySelectorAll('input[type="radio"]')].some(
+        (radio) => radio.closest('[role="radiogroup"], fieldset') === group,
+      ),
+  );
+  return groups.map((group) => ({
     label: groupName(group) || "(unlabeled)",
     named: Boolean(groupName(group)),
     native: [...group.querySelectorAll('input[type="radio"]')] as HTMLInputElement[],
@@ -404,11 +419,37 @@ describe("radio groups", () => {
         onDone={() => {}}
       />,
     ],
+    [
+      "CategoryKindQuestion",
+      "a category nobody has made yet",
+      <CategoryKindQuestion
+        key="CategoryKindQuestion"
+        names={["Gadgets"]}
+        type="deposit"
+        kind="income"
+        onChange={() => {}}
+      />,
+    ],
+    [
+      "AccessChoice",
+      "the screen that lets an agent in",
+      <AccessChoice
+        key="AccessChoice"
+        levels={["ledger:read", "ledger:stage", "ledger:write"]}
+        chosen="ledger:stage"
+        onChoose={() => {}}
+      />,
+    ],
     ["SettingsPage", "the settings page", <SettingsPage key="SettingsPage" session={session} />],
     // Rendered as it opens, on Everything. The third group is under Some
     // accounts; the source sweep above holds it, and
     // `tests/import-export-page.test.tsx` names it by its question.
     ["LedgerFileExport", "the export form", <LedgerFileExport key="LedgerFileExport" />],
+    [
+      "StatementFileExport",
+      "the form that exports for another program",
+      <StatementFileExport key="StatementFileExport" />,
+    ],
   ] as const;
 
   /**

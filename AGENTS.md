@@ -36,6 +36,11 @@
   really is a ledger amount. `docs/standards/common.md` §Money that is not a
   ledger amount owns the four-clause membership test, and `web.md` and
   `code/client.md` cite it rather than keeping a second copy.
+- An amount somebody typed is read by one function, `readTypedAmount` in
+  `src/shared/amounts.ts`: every money field in the browser is a `MoneyInput`,
+  which calls it, and so does every decimal the schemas take. One that reads two
+  ways, `1,234`, is asked about in the browser and refused with both readings
+  elsewhere, and is never guessed.
 - Never accept a public `userId`. Derive it from the authenticated `Actor`, and
   scope every finance read/write by that ID.
 - Keep `AUTH_MODE=local` as the default. Google credentials are required only for
@@ -89,7 +94,14 @@
   exist yet is the case the direction alone gets wrong, so `categoryKind` says
   which kind to create; the form asks for it in the same words
   (`tests/new-category-kind-ui.test.tsx`), and it is ignored when the category
-  already exists, because that one has an answer already.
+  already exists, because that one has an answer already. Rows leaving the queue
+  settle it over the whole queue before the first is written
+  (`settleNewCategoryKinds`), because they commit in the order of random ids and
+  the first one is nobody's answer.
+- An entry stays on the side it was posted on until its category or its type
+  changes. Widening a category to hold both kinds says nothing about the entries
+  already in it, so an edit to the notes of a refund reads the side from its
+  postings and does not work it out again.
 - A split is the counter-account side of one entry cut into legs, not a second
   record of the money. Each leg has its own postings, so "the legs add up to the
   total" is the zero-sum check that was already there and needs no rule of its
@@ -127,12 +139,27 @@
   `on delete cascade`, because deleting an account is one delete of that row and
   nothing enumerates tables. Add the cascade with the table; without it the
   deletion fails rather than silently leaving data, which is the right failure
-  but still a bug. `billing_webhook_event` is the one table that carries no
+  but still a bug. The tables that grow with use are emptied first, in the same
+  transaction, so that nobody else waits for the size of the ledger; one left
+  off that list is slow and still deleted. `billing_webhook_event` is the one table that carries no
   `user_id` and cascades from nobody, and it is not an exception to this rule
   but a case outside it: it records which deliveries Stripe has already been
   answered for, which is the deployment's fact rather than any person's. Letting
   it cascade would drop that record with the account and let Stripe's next retry
   — it retries for up to 72 hours — be handled a second time as new.
+- One person's work never makes another person wait. A lock or a table the
+  whole deployment shares is held for the length of one row's work and never for
+  the length of somebody's ledger. One person's requests hold at most a third of
+  a replica's database connections, and writes of more than five hundred rows at
+  most half between everybody, one per person (`src/server/db/fair-share.ts`),
+  its place given back between batches so the next one waits for a batch and not
+  for the whole of it;
+  what is over waits its turn and none is refused. A service that writes as many
+  rows as it is asked to says how many with `expectRows` before it opens its
+  transaction.
+  `tests/integration/nobody-waits.integration.test.ts` stops one person's
+  request part-way and asks for something as somebody else; a new kind of large
+  write belongs in it.
 - The MCP surface has feature parity with the web app, and `tests/mcp-parity.test.ts`
   compares them route by route. A new `/api/v1` route needs a tool in the same
   change, or a named exception carrying its reason. It runs the other way too:
@@ -149,7 +176,7 @@
   from the form, so the browser silently filed refunds as income.
 - Three exceptions, all account management rather than bookkeeping: deleting an
   account, setting a sign-in password, and the billing routes are reachable from
-  a session and never from an MCP token. Billing is the one that has to be
+  a session and never from a token, over MCP or HTTP. Billing is the one that has to be
   argued rather than asserted, because a plan does bear on what an agent can do.
   Starting, switching or stopping a paid subscription spends somebody's money,
   and an MCP token is a credential handed to a program — a different class of
@@ -157,6 +184,23 @@
   equivalent. What an agent needs in order to explain a refusal it meets is the
   plan, its ceiling and how much of it is used, and `whoami` carries all three.
   That is parity on the thing the agent is affected by; the purchase is not.
+- `/api/v1` takes the token an agent gets, on the scope of the tool that does the
+  same thing. `ROUTE_SCOPES` in `src/server/http-scopes.ts` says which, and a
+  route missing from it answers a browser and nobody else, so one added without a
+  line there is closed to programs rather than open to them. A handler whose
+  service does more for `ledger:write` than for `ledger:stage` passes what the
+  caller holds, never full power. The same-origin check is waived only for a
+  request whose token was verified: a header that merely looks like one, beside
+  a session cookie, is a browser's request and is held to it.
+- What an agent may do is the person's answer and never the client's request. The
+  consent screen offers every level up to the one asked for, `scopesAt` in
+  `src/shared/agent-access.ts` works out what is granted, and nothing grants
+  more than was asked. The level chosen is the whole of what that client may do:
+  every token it already holds beyond it goes in the same transaction, from both
+  sets of tables, and a code it has not traded buys nothing the approval standing
+  now does not allow (`codeStillApproved`). An answer that names no level is from
+  a page that offered none. It grants what was asked and takes nothing back, as
+  0.2.2 did.
 - A tool whose result does not satisfy its declared output schema fails the
   call with an `Output validation error` naming the offending path, so a wrong
   schema breaks the tool rather than trimming its reply. Exercise new tools over
@@ -172,10 +216,49 @@
 - Per-account FX stores distinct source/destination native amounts and an implied
   audit rate only. Do not add global rates or revaluation.
 - Staged transactions never affect balances or reports.
+- A suggested category is not a decision. `suggestCategories`
+  (`src/server/services/category-suggestions.ts`) works one out whenever a
+  waiting row with no category is read, from the last three entries with that
+  payee that somebody filed, and keeps it on no record: not in the draft, not on
+  the row, not in the audit entry. A create sent again under its key repeats the
+  one it answered with, and that is the only copy. So one function answers for a row from a file, a
+  schedule, an agent and a form, and it follows the books. A commit files a row
+  under one only where the request names it, and a commit that names none leaves
+  the row uncategorized, which is what the clients from before it send. It is
+  never a split, an archived category, or one that would make a refund, and what
+  a commit sends is held to that too, because nothing says where the id came
+  from.
+- A tag is a label and never a second category. It has no kind and no budget, it
+  writes no posting, and it appears in no total beside a category: the report by
+  tag has no total at all, because an entry with two is counted under both.
+  `tagIds` and `tagNames` together are the whole list an entry carries. An edit
+  that says neither keeps the ones there (`withWhatItKeeps`), because a client
+  from before tags has never heard of them, and an empty list takes them off. A
+  mass edit adds and removes and never sets. A name becomes a tag only when an
+  entry is written to the books, so `ledger:stage` makes none. Renaming a tag
+  touches no entry. Merging or deleting one rewrites everything that names it —
+  entries and their legs, waiting drafts, templates, recurrences and saved
+  filters — or refuses whole, and a new thing that can name one belongs in that
+  list and in `tagsCarried`, which is what stops an edit deleting a tag from
+  under it.
+- A link on an entry is an address and never a file. The server never opens one,
+  it is `http` or `https` with no name or password in it, and `entryLinkSchema`
+  says so both where one is written and where one is drawn. A receipt is for one
+  purchase, so a template and a recurrence hold none and a clone drops them.
+- A report narrowed to some accounts is a part of the whole. The figures for any
+  way of dividing the accounts add up to it, and the trial balance carries what
+  moved to the other accounts as a row of its own rather than failing to come to
+  zero. An account or a tag that is not here is refused by a report and matches
+  nothing in a list, and is never left out: leaving it out would widen the answer
+  under the name of the narrower one. A saved filter keeps to the same rule. It
+  is about how somebody looks at a ledger, so it writes no posting and travels in
+  no Simple Balance file, and an id in it that no longer resolves stays in it and
+  is said to have gone.
 - Updates/deletes require an expected version. Commits, and creates that write
   postings, require idempotency; a record somebody names is protected by its own
   name being unique, so a second submit fails rather than duplicating. Bulk
-  commits are explicit-ID, validate-first, and atomic. The active-account choice
+  commits are explicit-ID and validate-first, and written in batches as the next
+  bullet says. The active-account choice
   is the one update to a ledger record that carries neither, and the reason is in its shape: it
   states the whole set that stays active, so sending it a second time leaves
   exactly the state the first call left, and what serializes it is
@@ -190,16 +273,59 @@
   which writes only the fields it names; revoking an agent, where revoking twice
   is revoking; and deleting the account, which leaves nothing for a stale
   version to protect.
+- No transaction a bulk write opens touches more than five hundred rows
+  (`BATCH_ROWS`), because it holds its locks and its row versions on a database
+  every tenant shares. Five hundred or fewer is one transaction, all or nothing.
+  More goes through `inBatches` (`src/server/services/batches.ts`): **everything
+  that can refuse the action refuses it before anything is written**, then each
+  batch is atomic on its own and leaves a record of itself under the caller's
+  key, and the same request sent again finishes what is left and writes nothing
+  twice. A row that changed after the check is left out and named, never
+  overwritten, and the rest go in. A check that can only be made by writing is
+  worked out beforehand or made by writing and rolling back; one left for after
+  the first batch is a half-done action with nothing to undo it.
 - Ten thousand rows is the cap, and it is the same number everywhere: a mass
   edit, a mass delete, a commit, a CSV import, and a ledger-file part. An import
   that stages more than one action can clear is a cap doing damage. A part's
   records are held to the same number apart from its rows, because every part
-  carries all of them and its one transaction creates or matches each. A
-  filtered selection is bounded in SQL, not after the rows have been read.
-- `ledger:stage` proposes and never decides. Creating a category, bringing an
-  archived one back, or widening what kind of entry it may carry are changes to
-  the ledger's own records and need `ledger:write`, wherever they are reached
-  from, including a CSV import.
+  carries all of them and creates or matches each. A filtered selection is
+  bounded in SQL, not after the rows have been read.
+- `ledger:stage` proposes and never decides. Creating an account or a category,
+  bringing an archived category back, or widening what kind of entry it may carry
+  are changes to the ledger's own records and need `ledger:write`, wherever they
+  are reached from, including a CSV import. An import reads accounts from a file
+  only when it is asked to, and opens or picks one for a name that matches
+  nothing, or for rows that name none, only when somebody says so.
+- A proposed change is a direct write's own request, kept in `change_proposal`
+  until a person or an agent with `ledger:write` commits it. It is never a
+  posting, and nothing it says reaches a balance, a report, or a Simple Balance
+  file. Committing it makes the same service call the direct change makes
+  (`src/server/services/proposals.ts`), so no rule about what a valid change is
+  may be written there a second time; proposing makes that call too and takes it
+  back, so every refusal arrives while whoever asked can answer it. It names the
+  versions it was read at, and one whose target has moved is refused whole and
+  still waits, never applied to what is there now. It is all of itself or none
+  in one transaction, so it holds at most `BATCH_ROWS` rows. Nobody can edit
+  one: a different change is a different proposal.
+- Two records are one transfer when somebody says they are, and never before.
+  The queue offers a waiting row beside the other side of the same money, all of
+  them and none picked, and a pair turned down is remembered. Joining keeps one
+  record and makes it the transfer: an entry through the edit a person would
+  make (`updateTransaction`), so that no rule about it is written twice, and
+  otherwise the withdrawal's row. The other stays as a `joined` staged row
+  carrying what the first one said, which is how undoing gives both back and how
+  its statement, imported again, is found to be here. So a `joined` row is a
+  record of money that is here: anything that asks whether a line has arrived
+  counts it, and nothing that asks what is waiting does. The transfer says one
+  half's day and payee and the other's are nowhere on it, so whatever refuses a
+  duplicate compares both halves as well (`joinedHalvesOf`), or the half that
+  went goes in a second time. And no edit may leave that half on no record: one
+  that would make the transfer one-sided, or move it off the account the half
+  was on, is refused and points at undoing the join. A transfer keeps both
+  banks' references, `externalId` for the account it left and
+  `destinationExternalId` for the one it reached, and an edit that says nothing
+  of the second leaves it alone, because a client from before it had never heard
+  of it.
 - Outside data reaches the books through the review queue. A Simple Balance
   file's transactions stage like any import — complete where every reference
   resolves, with both sides of a transfer filled in — and its deleted entries
@@ -231,8 +357,9 @@
   on a limited plan, archived now, and one archived here that the file's
   transactions name — archived categories alike — take the file's transactions
   for the length of the call, the one write into an archived record outside a
-  restore, and each such account is closed by `postClosingBalance` once, at the
-  end of the part, before it commits. A frozen account is never let through.
+  restore, and each such account is closed by `postClosingBalance` once in each
+  transaction that wrote to it, before that commits, so no reader ever finds one
+  holding money. A frozen account is never let through.
   Every transaction is written or the part is refused: a choice that would leave
   one without its account or category is not offered, nor one that would write
   it into an account here whose balance could never come out as the file says;
@@ -240,9 +367,11 @@
   come in new while some of its transactions are already here on another, or a
   category whose kind here would make a transaction both income and spending
   refuses the part before anything is written. Each part is at most ten thousand
-  rows, atomic, idempotent by key and by origin; the part carrying the file's
-  balances is refused when an account comes out different from them, closing
-  pairs left out on this side; recurring transactions are created by the last
+  rows, written in batches, idempotent by key and by origin; the part carrying
+  the file's balances is refused when an account would come out different from
+  them, closing pairs left out on this side, which is worked out from the
+  postings its entries would make and settled before the first is written;
+  recurring transactions are created by the last
   part, so nothing proposes a row nobody imported while a move is under way. The
   archive instant, the deferred close and the archived accounts and categories
   allowed for the call are arguments, never fields, and only
@@ -252,9 +381,13 @@
   ledger file, and the same entry arriving twice — from two accounts' files, or
   back from the copy it moved to — is skipped rather than flagged. Two entries
   with different origins are never duplicates of each other: not at stage, at
-  commit, on an edit or a restore, or in a mass edit. A row without one, typed
-  or read from a CSV, is compared as it always was. An entry or a staged row is
-  skipped and counted wherever its origin is found here — as an entry's id, an
+  commit, on an edit or a restore, or in a mass edit. The one exception is a
+  transfer's `destinationExternalId`: it is the reference of the record that was
+  joined into it, whose origin the transfer does not have, so `originBehind`
+  compares it as though it had none. A row without one, typed or read from a
+  CSV, is compared by what moved: the same type, or one account's line and the
+  transfer it is half of. An entry or a staged row is skipped and counted
+  wherever its origin is found here — as an entry's id, an
   entry's `import_origin` deleted or not, a waiting staged row's id or
   `import_origin`, or the id of a row with no origin that has since been
   committed. That last is the origin its entry is exported under, worked out
@@ -286,7 +419,11 @@
   the same divergence one step along. This is the shape every such difference
   must take: where a profile cannot enforce something in the schema, the service
   enforces it everywhere rather than the behavior depending on where it runs.
-- A forecast is a projection and never a balance. Money dated in the future has
+- A forecast is a projection and never a balance. It counts the entries already
+  in the books and dated after today beside the occurrences nobody has entered,
+  and one that stands for the other is counted once: by the recurrence and
+  occurrence its staged row carried, and otherwise by the rule that would call
+  the two duplicates. Money dated in the future has
   not moved, so no figure `src/server/services/forecast.ts` produces may reach a
   balance, a report total, or the trial balance, nothing but the two transports
   may import it, and it writes nothing at all.
@@ -297,12 +434,19 @@
   do the writing. A page decides it against the session it loaded with, which
   another tab may already have made stale. It is not part of the MCP contract:
   an agent has no browser locale and nothing to be tentative about.
-- Transaction and staged mass edits are atomic and share one selection contract.
+  `starterCategoriesAnswered` on the same request is outside it too: it records
+  that somebody answered a panel on a page, and an agent that wants a category
+  creates one.
+- Transaction and staged mass edits share one selection contract, checked whole
+  before the first batch, and each batch checks its own rows' versions again.
   Explicit rows carry expected versions; all-filtered selections carry a
   server-issued count and `id:version` fingerprint. Never silently move a
-  transaction into a different currency, collapse a transfer into a
-  single-account transaction, or flatten a split into one category in bulk. A staged mass edit revalidates every row
-  it writes, and refuses rather than skips a row it cannot give one account to.
+  transaction into a different currency, make a refund of a row nobody looked
+  at, collapse a transfer into a single-account transaction, or flatten a split
+  into one category in bulk, in the queue or in the books. A transfer is filed
+  under nothing, so a new category leaves the transfers in a selection as they
+  are and does not count them. A staged mass edit revalidates every row it
+  writes, and refuses rather than skips a row it cannot give one account to.
 - A transaction's `templateId` is provenance and carries no foreign key, so a
   deleted template leaves the transactions made from it untouched. Ownership is
   checked when an id is written, since nothing else constrains it, and not
@@ -429,8 +573,13 @@
   `0022_plans_and_billing.sql`, `0023_citus_distribution.sql`,
   `0024_active_accounts.sql` and `0025_subscription_cancel_at.sql` in 0.2.0,
   and `0026_ledger_file_origins.sql` and
-  `0027_oauth_client_first_authorized.sql` in 0.2.2. None is written and
-  unreleased; the next schema change starts at `0028`.
+  `0027_oauth_client_first_authorized.sql` in 0.2.2.
+  `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
+  `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
+  `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
+  `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
+  `0036_entry_links.sql`, `0037_tags.sql` and `0038_saved_filters.sql` are written
+  and unreleased; the next schema change after them starts at `0039`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -453,15 +602,34 @@
   column with no default to `auth_oauth_application` and backfills it from the
   consent and token rows, which touches one row per OAuth client and nothing of
   anybody's ledger; all three OAuth tables are reference tables on a cluster.
+  `0028` adds better-auth 1.7's four OAuth tables and copies every live grant
+  into them, hashing its tokens; the old three stay, because a 0.2.2 replica
+  reads them by name while a rollout moves, and it makes the new ones reference
+  tables itself where `0023` has distributed the database. `0029` adds one value
+  to an enum, which reads no row and which Citus carries to every worker.
+  `0030` adds one empty table, of proposed changes, and distributes it itself on
+  a cluster for the reason `0028` replicates its own: `0023` has already run.
+  `0031` adds one value to an enum, as `0029` does. `0032` adds two more, three
+  nullable columns, two partial indexes on columns that are empty when it runs,
+  and one empty table, of transfers somebody turned down, distributed as
+  `0030`'s is. It replaces a check, and names the check's columns bare: Citus
+  adds a check to every shard, and a table name in one is no shard's. `0033` adds
+  one column with a constant default to `user_preferences`, on `0024`'s terms, and
+  `0034` another. `0035` adds a nullable column to `auth_agent_consent` and one
+  partial index to `audit_event`, whose cost its header measures. `0036` adds one
+  nullable column. `0037` adds one empty table, of tags, one nullable column to
+  the entries and one to their legs, and an index on each that is partial on it;
+  `0038` adds one empty table, of saved filters. Both tables are distributed as
+  `0030`'s is.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
   the Citus extension being installed, so the `single` profile — whose database
   machine runs a plain PostgreSQL 18 — records it as run and keeps the schema it
   had, and so does any deployment pointed at a database of its own. That gate is
-  what let the profile grow a database of its own with no migration at all. It
-  is also the only place the cluster's
-  schema is written down, which is why `deploy/citus/` no longer holds a second
+  what let the profile grow a database of its own with no migration at all. But
+  for the tables `0028`, `0030`, `0032`, `0037` and `0038` add, it is also the only
+  place the cluster's schema is written down, which is why `deploy/citus/` no longer holds a second
   copy — `docs/citus-runbook.md` points an operator at the migration itself for
   the by-hand path. Two references
   break the composite-key habit on a single node, and the schema says why for
@@ -485,6 +653,19 @@
   `Deprecation` and `Sunset` headers. A capability a client had does not narrow.
   Removing any of those is a later release's job, after the deprecation has been
   in the field. `docs/standards/writing.md` has the reasoning.
+- An agent's sign-in is kept in two sets of tables for one release, and
+  `src/server/services/oauth-legacy.ts` is what keeps them agreeing: what a
+  0.2.2 replica issued is copied across the first time it is needed, and what is
+  issued here is written back for it. The release after 0.2.3 stops using the
+  old three and the one after that drops them, with every `legacy_id`; the steps
+  are under SB-031 in `docs/roadmap.md`. Everything that writes either set goes
+  through `oauthTransaction` (`src/server/db/oauth-transaction.ts`), which makes
+  an exchange one transaction and lets one writer through at a time: on a
+  cluster these are reference tables, and agents refreshing together deadlock
+  there without it. It is told whose agent it is for, so that one person's burst
+  is one place in the line and nobody else waits for all of it. Every endpoint
+  better-auth's OAuth provider publishes that this product does not use answers
+  404, by prefix.
 - Startup must remain the only production migration path. Keep migrations safe
   under the advisory lock and fail readiness on migration failure.
 - Where a deployment provisions the database, nothing on the internet may reach
@@ -548,7 +729,7 @@ disagreement rather than quietly losing it.
 Two habits from those guides are worth knowing before the first edit, because
 both look like mistakes:
 
-- **Comments are dense on purpose** — 27.8% of non-blank lines in `src`. They
+- **Comments are dense on purpose** — 24.7% of non-blank lines in `src`. They
   carry why the obvious alternative is wrong. Do not tidy them away.
   (`docs/standards/code/comments.md`.)
 - **Some loops must not be parallelized.** Legs resolve one at a time so two

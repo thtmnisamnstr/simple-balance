@@ -13,7 +13,9 @@ any file to, and checks every account's balance after writing.
 
 ## What's in it
 
-Alex Rivera's books, two years of them, February 2025 through January 2027:
+Alex Rivera's books: everything from January 2025 to the end of January 2027,
+which is the file's last finished month, and what Alex has already written down
+for the six months after it, February through July 2027.
 
 - **Accounts:** seven, in two currencies. In USD there's everyday checking,
   savings, a credit card, a brokerage account, cash and a car loan; the
@@ -22,21 +24,32 @@ Alex Rivera's books, two years of them, February 2025 through January 2027:
 - **Categories:** twenty-eight, five of them income. Three groups: *Essentials*
   and *Getting around* are budgeted as the sum of their categories, and
   *Lifestyle* holds a budget of its own. *Coworking* is archived.
-- **Transactions:** about 1,080. Each month has a salary, rent, bills, weekly
-  groceries, dining out, fuel, a car loan payment with its interest, savings
-  and brokerage transfers, a card payment, savings interest and euro-account
-  spending. Beyond that pattern there are:
+- **Transactions:** about 1,420, with entries on all seven accounts in every
+  finished month. Each has a salary, rent, bills, weekly groceries, dining out,
+  fuel, a car loan payment with its interest, savings and brokerage transfers,
+  a card payment, interest, Italian lessons and other euro-account spending.
+  Beyond that pattern there are:
   - a raise and a rent increase in March 2026, and a year-end bonus each
     December
-  - freelance invoices in both currencies, and quarterly estimated taxes
+  - freelance invoices in both currencies, and quarterly estimated taxes, set
+    aside in savings each month and moved back when they are due
   - a trip to Italy each June, paid in euros
   - thirteen splits, including the December paychecks
-  - four conversions between euros and dollars
+  - six conversions between euros and dollars
   - refunds into spending categories, and one returned overpayment out of
     an income category
   - three deleted entries
-  - about three hundred entries made from templates
-- **Budgets:** twenty-nine monthly plans across both currencies, with fourteen
+  - about three hundred and fifty entries made from templates
+  - sixty-one entries dated ahead, about ten in each of the six months after
+    the last finished one: booked trips, invoices that are due, transfers
+    already arranged. None is something a recurring transaction proposes.
+- **Tags:** seven, on eighty-six entries. Three trips to Italy, what goes on the
+  tax return, what a health account pays back, the holidays, and what friends
+  owe Alex. Two entries have two tags, two splits have one on a single part, and
+  a template, two recurring transactions and four rows in Staged have one too.
+- **Links:** on seven entries, to a booking, a receipt or a document. Every one is
+  under `example.com`, which nobody can register.
+- **Budgets:** thirty monthly plans across both currencies, with eighteen
   single-month amounts for holidays and travel. The plans use every way of
   working out an amount: fixed, a trailing average, a monthly taper, a share
   of income and a sinking fund. Some carry what's left over, with and without
@@ -44,10 +57,15 @@ Alex Rivera's books, two years of them, February 2025 through January 2027:
   through.
 - **Other records:**
   - fifteen templates, one of them a split and one with a reminder
-  - nineteen recurring transactions: monthly, quarterly, twice a year and
-    yearly
-  - eight rows waiting in Staged in the last month, one of which is a refund
-    into a spending category
+  - thirty-two recurring transactions: weekly, every two and every six weeks,
+    monthly, quarterly, twice a year and yearly. Some land on a weekday of the
+    month (the first Tuesday, the last Friday), some move off a weekend, two
+    have no amount because the figure changes, one is a split, and two send an
+    email when they come up.
+  - thirty-four rows waiting in Staged. Ten are in the last finished month,
+    one of them a refund into a spending category, and two of them the halves
+    of one card payment. Four more are in each of the six months after it, some
+    with an account or a category still to choose.
 
 `tests/demo-ledger.test.ts` fails if a screen the product kit photographs
 would come out empty.
@@ -80,13 +98,17 @@ result the same way.
 **The dates move.** The file was exported on one day and is read on another.
 Every page opens on this month, so a three-month-old ledger would look empty.
 To prevent that, `rebaseLedgerFile` moves every date by the same whole number
-of months, so the month of the last entry becomes the current month.
+of months, so the file's last finished month becomes the current month. That
+month is the one its `throughDate` is the last day of. What Alex has written
+down for later moves with it and stays ahead: the month after this one, and the
+five after that.
 
-Any entry that lands after today is dated today instead. That's because the
-app doesn't count money dated in the future, so leaving those entries ahead
-would make the current month come out short. Schedules and budgets aren't
-clamped, so every recurring transaction is anchored next month and none shows
-as past due. `rebase.mjs` has the reasoning.
+An entry of the last finished month that lands after today is dated today
+instead. That's because the app doesn't count money dated in the future, so
+leaving those entries ahead would make the current month come out short. Nothing
+after that month is touched, and neither are schedules and budgets, so every
+recurring transaction is anchored next month and none shows as past due. A
+weekly one keeps its weekday. `rebase.mjs` has the reasoning.
 
 **Reloading:**
 
@@ -112,25 +134,43 @@ npx tsx scripts/demo-ledger/save.mjs
 git diff scripts/demo-ledger/demo-ledger.json
 ```
 
-**Load with `--months-back 1`.** This puts the last month wholly in the past,
-so no entry gets clamped to today. If you save a copy loaded at the current
-month, every entry after today ends up dated today, permanently. `save.mjs`
-refuses to save such a copy.
+**Load with `--months-back 1`.** This puts the last finished month wholly in
+the past, so no entry gets clamped to today. If you save a copy loaded at the
+current month, every entry after today ends up dated today, permanently.
+`save.mjs` refuses to save such a copy.
 
-**Keep new entries in the past.** `rebaseLedgerFile` refuses a file holding an
-entry dated after its own balance checks. `save.mjs` also refuses a file whose
-last month isn't wholly past.
+**Run the application with `RECURRENCE_SCHEDULER=false`.** A month back, some
+of the recurring transactions are already due, and the scheduler would add the
+rows they propose to Staged, and to the file.
 
-`save.mjs` makes the diff show only what changed in two ways:
+**Date nothing after the 28th.** A month too short to hold a day moves it to
+its last one, and moving back can't tell that it did.
+
+`save.mjs` makes the diff show only what changed, and keeps the file loadable,
+in three ways:
 
 - **It moves the dates back.** It finds an entry that's in both files and
   shifts every date by however many months that entry moved.
+- **It reads the balances at the end of the last finished month,** from a
+  second export that stops there. By the time you save, some of what was dated
+  ahead has come due in the copy you changed.
 - **It keeps the committed order.** Records already in the file stay where they
   were. Without this, a move creates each kind of record in a single
   transaction, so the export would list them in a different order.
 
 After an unchanged round trip, the diff is just `exportedAt`. Read the diff
 before committing.
+
+**Record the example page again.** `src/client/example-ledger.json` is the last
+finished month of this file as the application reads it, and is what a new
+account sees under **See example**. It's a recording, so it goes stale when the
+file changes, and `tests/integration/example-ledger.integration.test.ts` fails
+until it's taken again:
+
+```sh
+# the application running against a fresh database, loaded as above
+npx tsx scripts/demo-ledger/record-example.mjs
+```
 
 **When to change it:**
 

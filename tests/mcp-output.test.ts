@@ -263,6 +263,7 @@ describe("every actor source an audit row can carry", () => {
         userId: "u1",
         actorSource: source,
         clientId: null,
+        clientName: null,
         entityType: "transaction",
         entityId: "22222222-2222-4222-8222-222222222222",
         operation: "create",
@@ -407,6 +408,7 @@ describe("the owner id no agent can use", () => {
       source: "mcp",
       notificationsAvailable: false,
       scopes: ["ledger:read"],
+      withheldScopes: [],
       plan: null,
       accountLimit: null,
       accountsUsed: null,
@@ -458,6 +460,52 @@ describe("whoami's plan", () => {
         `${wire} as ${PLAN_LABELS[wire]}`,
       );
     }
+  });
+});
+
+/**
+ * A write sent again is answered with what was stored the first time, for as
+ * long as its key is kept, and an upgrade can come between the two. The reply is
+ * then the older release's, and a field it never had is one the schema may not
+ * require: the call would fail after the write it is reporting had gone in.
+ *
+ * Named here is what each keyed tool's reply has gained since 0.2.2. A field
+ * added to one belongs on the list, and off the schema's `required`.
+ */
+describe("a write sent again after an upgrade", () => {
+  const GAINED: Record<string, readonly string[]> = {
+    create_transaction: ["destinationExternalId", "joinId"],
+    update_transaction: ["destinationExternalId", "joinId"],
+    set_transaction_deleted: ["destinationExternalId", "joinId"],
+    create_staged_transaction: ["possibleTransfer", "suggestedCategory", "joinId"],
+    update_staged_transaction: ["possibleTransfer", "suggestedCategory", "joinId"],
+    set_preferences: ["suggestCategories"],
+    stage_csv: ["skippedCount", "leftOut", "accounts"],
+  };
+
+  it("requires nothing of the reply that the release before did not send", async () => {
+    const tools = await publishedTools();
+    const required: string[] = [];
+    const sent = new Set<string>();
+    for (const tool of tools.filter(({ name }) => name in GAINED)) {
+      walkSchema(tool.outputSchema, (node) => {
+        for (const field of GAINED[tool.name]!) {
+          if (field in ((node["properties"] as object | undefined) ?? {})) {
+            sent.add(`${tool.name}.${field}`);
+          }
+          if ((node["required"] as string[] | undefined)?.includes(field)) {
+            required.push(`${tool.name}.${field}`);
+          }
+        }
+      });
+    }
+    // Every name still means something, so a renamed field cannot pass unseen.
+    expect([...sent].sort()).toEqual(
+      Object.entries(GAINED)
+        .flatMap(([name, fields]) => fields.map((field) => `${name}.${field}`))
+        .sort(),
+    );
+    expect(required, "may be missing from a reply stored before it existed").toEqual([]);
   });
 });
 

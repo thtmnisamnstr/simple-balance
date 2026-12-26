@@ -88,7 +88,9 @@ a {
  * merged: one asks what the machine wants and the other asks what the person
  * chose, and either can be true without the other. The media one excludes an
  * explicit light choice so a light choice on a dark machine still wins, and the
- * attribute one is written last so it wins on the way back.
+ * attribute one is written last so it wins on the way back. Both are for a
+ * screen alone: a browser prints no background, and what is left of a dark page
+ * on white paper is gray text at under 3:1.
  */
 :root {
   color-scheme: light;
@@ -160,7 +162,7 @@ a {
   --series-9: #374b6c;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     /* Native surfaces the browser paints itself — scrollbars, the spinners on a
        number input, a date picker — read this and nothing else. Without it they
@@ -229,68 +231,70 @@ a {
   }
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --ground: #0e1613;
-  --surface: #18211d;
-  --surface-soft: #131b17;
-  --fill-subtle: #242f29;
-  --track: #0a100d;
-  --field: #18211d;
-  --field-line: #6f7d76;
-  --field-disabled: #242f29;
-  --chrome: rgb(21 29 25 / 88%);
-  --ink: #e7ede9;
-  --ink-soft: #b6c2bb;
-  --muted: #9caaa3;
-  --on-accent: #ffffff;
-  --line: #2c3934;
-  --line-soft: #232e29;
-  --line-strong: #6f7d76;
-  --green: #58c795;
-  --green-fill: #1c7c58;
-  --green-fill-hover: #1f8459;
-  --green-dark: #86dab2;
-  --green-soft: #17402e;
-  --green-wash: #163225;
-  --green-line: #2f5f47;
-  --green-line-strong: #4aa37e;
-  --red: #f0857c;
-  --red-fill: #b23f39;
-  --red-soft: #3d1c1a;
-  --red-line: #5c2b27;
-  --amber: #dda94a;
-  --amber-soft: #3c2d11;
-  --blue: #85b3ea;
-  --blue-soft: #17293d;
-  --shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 40%), 0 14px 32px rgb(0 0 0 / 32%);
-  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 7%), 0 16px 40px rgb(0 0 0 / 55%);
-  --shadow-overlay: rgb(0 0 0 / 62%);
-  --accent-glow: rgb(28 124 88 / 34%);
-  --focus-ring: #7ad9ae;
-  --focus-inner: rgb(122 217 174 / 30%);
-  --scrim: rgb(2 5 4 / 68%);
-  --ambient: rgb(31 122 87 / 20%);
-  --brand-from: #2b8060;
-  --brand-to: #12563c;
-  --fill-deep: #357556;
-  --art-base: #123e2d;
-  --art-glow-a: #508f72;
-  --art-glow-b: #1d6d4c;
-  --on-art-muted: rgb(255 255 255 / 68%);
-  --art-hairline: rgb(255 255 255 / 16%);
-  --art-veil: rgb(255 255 255 / 10%);
-  --art-bar: #86ceb0;
-  --series-0: #37a66e;
-  --series-1: #d6625c;
-  --series-2: #9cc4fa;
-  --series-3: #ab812b;
-  --series-4: #be96e1;
-  --series-5: #50a1a5;
-  --series-6: #e49465;
-  --series-7: #c06b8f;
-  --series-8: #86a145;
-  --series-9: #6689c5;
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0e1613;
+    --surface: #18211d;
+    --surface-soft: #131b17;
+    --fill-subtle: #242f29;
+    --track: #0a100d;
+    --field: #18211d;
+    --field-line: #6f7d76;
+    --field-disabled: #242f29;
+    --chrome: rgb(21 29 25 / 88%);
+    --ink: #e7ede9;
+    --ink-soft: #b6c2bb;
+    --muted: #9caaa3;
+    --on-accent: #ffffff;
+    --line: #2c3934;
+    --line-soft: #232e29;
+    --line-strong: #6f7d76;
+    --green: #58c795;
+    --green-fill: #1c7c58;
+    --green-fill-hover: #1f8459;
+    --green-dark: #86dab2;
+    --green-soft: #17402e;
+    --green-wash: #163225;
+    --green-line: #2f5f47;
+    --green-line-strong: #4aa37e;
+    --red: #f0857c;
+    --red-fill: #b23f39;
+    --red-soft: #3d1c1a;
+    --red-line: #5c2b27;
+    --amber: #dda94a;
+    --amber-soft: #3c2d11;
+    --blue: #85b3ea;
+    --blue-soft: #17293d;
+    --shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 40%), 0 14px 32px rgb(0 0 0 / 32%);
+    --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 7%), 0 16px 40px rgb(0 0 0 / 55%);
+    --shadow-overlay: rgb(0 0 0 / 62%);
+    --accent-glow: rgb(28 124 88 / 34%);
+    --focus-ring: #7ad9ae;
+    --focus-inner: rgb(122 217 174 / 30%);
+    --scrim: rgb(2 5 4 / 68%);
+    --ambient: rgb(31 122 87 / 20%);
+    --brand-from: #2b8060;
+    --brand-to: #12563c;
+    --fill-deep: #357556;
+    --art-base: #123e2d;
+    --art-glow-a: #508f72;
+    --art-glow-b: #1d6d4c;
+    --on-art-muted: rgb(255 255 255 / 68%);
+    --art-hairline: rgb(255 255 255 / 16%);
+    --art-veil: rgb(255 255 255 / 10%);
+    --art-bar: #86ceb0;
+    --series-0: #37a66e;
+    --series-1: #d6625c;
+    --series-2: #9cc4fa;
+    --series-3: #ab812b;
+    --series-4: #be96e1;
+    --series-5: #50a1a5;
+    --series-6: #e49465;
+    --series-7: #c06b8f;
+    --series-8: #86a145;
+    --series-9: #6689c5;
+  }
 }
 
 /*
@@ -351,6 +355,9 @@ a {
      2  a header sticking inside its own scroller (a modal header, the auth card)
      5  a bar pinned to the window's foot (the house ad), under every popover
      10 a popover over the page (the row menu)
+     11 the pinned cell a row menu opened from, which has to lift its popover
+        over the pinned cells of the rows below it
+     12 a popover from the bar over a list, whose rows it falls across
      20 a bar sticking over a list (the merge panel)
      25 the mobile nav scrim, which covers everything above except the drawer
      30 the sidebar itself
@@ -367,6 +374,14 @@ a {
   border-right: 1px solid var(--line);
   background: var(--chrome);
   backdrop-filter: blur(18px);
+  /* The links and the account under them are about 720px tall and this box is
+     the window's height, so on a phone on its side, a short laptop window or
+     any screen zoomed far enough, Activity, Settings and Sign out were past
+     the bottom edge with nothing that could bring them back: a fixed box does
+     not move with the page. It scrolls itself, and hands nothing on to the
+     page behind when it reaches an end. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .brand {
@@ -606,6 +621,7 @@ a {
 }
 
 .page-header h1 {
+  overflow-wrap: anywhere;
   margin: 6px 0 6px;
   font-size: clamp(28px, 3.2vw, 40px);
   font-weight: 720;
@@ -632,11 +648,13 @@ a {
 /* Beside the title while both fit, and on a row of their own, still at the
    right edge, once they do not. Without the wrap a long set of actions held
    its width and pushed the page sideways: Staged with duplicates waiting was
-   59px wider than an 820px window, with its title squeezed onto two lines. */
+   59px wider than an 820px window, with its title squeezed onto two lines.
+   And never wider than the page, so three of them wrap among themselves. */
 .page-actions {
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 9px;
   margin-left: auto;
@@ -708,7 +726,7 @@ a {
 .button-with-reason:has(> .button-reason) {
   display: inline-flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   gap: 4px;
 }
 
@@ -716,6 +734,29 @@ a {
   color: var(--muted);
   font-size: 11px;
   text-align: center;
+}
+
+/* The button keeps its own size and the sentence wraps under it. It was the
+   other way round: a flex column is as wide as its widest child, which is the
+   sentence, and `align-items: stretch` pulled the button out to match — "New
+   account" 650px wide at the free plan's cap, and "Add transaction" the width
+   of the page with every account frozen. A cap rather than a width, so that in
+   a row with no room the pair still shrinks to what a phone has. */
+.button-with-reason > .button-reason {
+  max-width: 240px;
+}
+
+/* These rows are laid out from the right, so the last button in one keeps the
+   edge everything above it is on rather than sitting in from it by half of
+   what its sentence is wider. */
+:is(.form-actions, .page-actions, .modal-footer) > .button-with-reason:last-child {
+  align-items: flex-end;
+}
+
+:is(.form-actions, .page-actions, .modal-footer)
+  > .button-with-reason:last-child
+  > .button-reason {
+  text-align: right;
 }
 
 /* In a wrapping toolbar the reason is a line of its own, not a caption under
@@ -775,6 +816,7 @@ a {
    captioned button — the count beside Save on Accounts — gives that text a
    button's height, centered in it, so it keeps the line it had. */
 .form-actions:has(> .button-with-reason > .button-reason),
+.page-actions:has(> .button-with-reason > .button-reason),
 .modal-footer:has(> .button-with-reason > .button-reason) {
   align-items: flex-start;
 }
@@ -1078,8 +1120,12 @@ a {
   appearance: none;
 }
 
+/* `align-content`, because a field beside a taller one is stretched to its
+   height, and a grid shares what is left over between its rows: the control
+   drifted from its label, and a `Select`'s arrow from the control. */
 .field {
   display: grid;
+  align-content: start;
   gap: 6px;
 }
 
@@ -1269,6 +1315,107 @@ input[type="radio"] {
   gap: 7px;
 }
 
+/* Tags on a row, and in the field that gives them. Not badges: a badge says a
+   state the row is in, and these are what somebody typed. A name is broken
+   rather than cut short, because two that start alike are told apart by the
+   end. */
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 400;
+  list-style: none;
+}
+
+.tag-list > li {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+}
+
+:is(td, th) .tag-list {
+  margin-top: 5px;
+}
+
+/* The link is the whole chip, so it is as tall as what somebody aims at. */
+.tag > a,
+.tag:not(:has(> :is(a, button))) {
+  padding: 3px 7px;
+}
+
+.tag > a {
+  color: inherit;
+}
+
+.tag:has(> button) {
+  padding-left: 7px;
+}
+
+.tag-remove {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.tag-remove:hover {
+  color: var(--ink);
+  background: var(--fill-subtle);
+}
+
+.entry-link {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 4px;
+}
+
+.tags-input,
+.links-input {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+
+.tags-input > small,
+.links-input-footer > small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.links-input-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
 .empty-state {
   display: grid;
   min-height: 250px;
@@ -1326,6 +1473,70 @@ input[type="radio"] {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.55;
+}
+
+.guide-link {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.empty-state .guide-link {
+  margin: 14px 0 0;
+}
+
+/* The three ways on from a ledger with nothing in it. The track is what decides
+   how many stand beside each other, so the sidebar coming and going needs no
+   breakpoint of its own. */
+.first-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.first-steps h2 {
+  margin-bottom: 6px;
+  font-size: 17px;
+}
+
+.first-steps p {
+  max-width: 680px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.first-steps ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.first-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.first-steps h3 {
+  margin-bottom: 6px;
+  font-size: 15px;
+}
+
+/* Takes the slack, so three buttons under three lengths of sentence line up. */
+.first-steps li p {
+  flex: 1;
+  margin-bottom: 16px;
+}
+
+.starter-category-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
 }
 
 .currency-sections {
@@ -1923,7 +2134,8 @@ input[type="radio"] {
   right: auto;
 }
 
-.menu-popover button {
+.menu-popover button,
+.menu-popover a {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1941,7 +2153,8 @@ input[type="radio"] {
 /* Narrowed rather than answered by a later rule repainting the hover fill: two
    rules fighting leaves both spellings live, and the next hover state added
    here would have to remember the second one. */
-.menu-popover button:hover:not(:disabled) {
+.menu-popover button:hover:not(:disabled),
+.menu-popover a:hover {
   background: var(--fill-subtle);
 }
 
@@ -1984,15 +2197,127 @@ input[type="radio"] {
   flex-wrap: wrap;
 }
 
-/* A native select is as wide as its widest option, and two bars carry options
-   nobody wrote: Staged's batches are a file name, a timestamp and the counts —
-   717px for a Simple Balance file — and the register's account filter is any
-   account name, up to 120 characters. Uncapped, Staged's fifth control dropped
-   to a line of its own at 1440 as a 450px box showing eleven characters. The
-   open list still shows each whole label; a closed native select cannot
-   ellipsize its value in Chromium, so the cap alone keeps the box small. */
+/* A native select is as wide as its widest option, and Staged's batches are
+   options nobody wrote: a file name, a timestamp and the counts, 717px for a
+   Simple Balance file. Uncapped, that one dropped to a line of its own at 1440
+   as a 450px box showing eleven characters. The open list still shows each
+   whole label; a closed native select cannot ellipsize its value in Chromium,
+   so the cap alone keeps the box small. */
 .filter-bar > .select-wrap {
-  max-width: 240px;
+  max-width: 160px;
+}
+
+/* A control drawn as a select that opens onto a list of boxes or links. The
+   popover is as wide as its trigger, and the trigger is a set width, so the
+   popover fits wherever the trigger does and names wrap inside it: one sized
+   to its longest account name ran off the right edge of a tablet. The width
+   leaves room at 1440 for the fullest bar there is, Staged's six controls, on
+   one line in a wider font than ours. */
+.filter-menu {
+  width: 160px;
+}
+
+.filter-menu-trigger {
+  display: block;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.option-bar .filter-menu-trigger {
+  min-height: 33px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.filter-menu-popover {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink-soft);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+}
+
+.filter-menu-popover p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.filter-menu-popover > .link-button {
+  justify-self: start;
+}
+
+.filter-menu-choices {
+  display: grid;
+  max-height: 260px;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.filter-menu-choices .check-label {
+  align-items: flex-start;
+  min-height: 24px;
+  padding: 3px 0;
+}
+
+.filter-menu-choices .check-label > input {
+  flex: none;
+  margin-top: 1px;
+}
+
+.filter-menu-choices :is(a, .check-label) {
+  overflow-wrap: anywhere;
+}
+
+.filter-menu-choices a,
+.filter-menu-actions button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.filter-menu-choices a:hover,
+.filter-menu-actions button:hover {
+  background: var(--fill-subtle);
+}
+
+.filter-menu-choices a[aria-current] {
+  color: var(--green-dark);
+  background: var(--green-soft);
+  font-weight: 620;
+}
+
+.filter-menu-actions {
+  display: grid;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.filter-menu-actions button.danger {
+  color: var(--red);
 }
 
 .search-box {
@@ -2241,6 +2566,84 @@ input[type="radio"] {
   border-bottom: 0;
 }
 
+/* What names a row, held at the left while the columns beside it scroll, and
+   what can be done to the row, held at the right. A table of figures wider than
+   its frame scrolled its own labels away: on a phone a report's December stood
+   alone, with nothing on screen to say whose it was, and a budget's override
+   button was five swipes past the category it belonged to.
+
+   Only a table whose first column is its row header, which is every report and
+   every budget table: a list opens on a checkbox and a date, and pinning those
+   would hold the two cells nobody is looking for. And not one that stacks
+   (`.stacked-rows`), which has nothing left to scroll.
+
+   A pinned cell is drawn over the ones passing under it, so it has to be
+   opaque, and the row's own color has to show through it or a hovered row
+   would have two holes in it. So the row is painted and the cell inherits.
+   `:where()` throughout, because `.row-staged` paints the row too and has to
+   go on winning, and because a phone's list and a printed page unpin these. */
+:where(.table-wrap:not(.stacked-rows) :is(tbody, tfoot)) tr {
+  background: var(--surface);
+}
+
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:first-child:not(.checkbox-cell)) {
+  position: sticky;
+  left: 0;
+}
+
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child),
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:last-child:has(> .sr-only)) {
+  position: sticky;
+  right: 0;
+}
+
+/* What marks a figure as going under that column, in every window: a table with
+   an actions column can be wider than its frame at 1280px, and "$300.00" cut
+   clean at a button's edge read as "$30". An element of its own because a cell
+   of a collapsed table can cast nothing, and no wider than a cell's padding, so
+   a figure that is all there is never in it. */
+:where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 8px;
+  border-right: 1px solid var(--line);
+  pointer-events: none;
+}
+
+/* Only while something is under it, and then with a shadow, where the browser
+   can say so: the scroll of the frame drives it, and a frame with nothing to
+   scroll has none. One that cannot say draws the rule alone, always. */
+@supports (animation-timeline: scroll()) {
+  :where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > .row-actions:last-child)::before {
+    background: linear-gradient(to left, var(--shadow-overlay), transparent);
+    opacity: 0;
+    animation: covering linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+}
+
+@keyframes covering {
+  0%,
+  99% {
+    opacity: 1;
+  }
+}
+
+.table-wrap:not(.stacked-rows) :is(tbody, tfoot) :is(th:first-child, .row-actions:last-child) {
+  background: inherit;
+}
+
+/* A pinned cell is a layer of its own, and the row menu's popover is inside
+   it: whatever the popover's own `z-index` says, it stacks with its cell. The
+   pinned cells of the rows below come later and painted straight over an open
+   menu. Lifted only while its menu is open. */
+.data-table .row-actions:has(> .menu[open]) {
+  z-index: 11;
+}
+
 .data-table tbody tr:hover {
   background: var(--surface-soft);
 }
@@ -2299,6 +2702,12 @@ input[type="radio"] {
   color: var(--ink);
   font-weight: 650;
   white-space: nowrap;
+}
+
+/* Two figures in one cell, which may part between them: on one line they were
+   190px, more than a phone has beside the name of the row. */
+.money-pair {
+  white-space: normal;
 }
 
 .money.deposit { color: var(--green); }
@@ -2505,6 +2914,49 @@ input[type="radio"] {
   font-size: 11px;
 }
 
+/* What a row with no category is offered, under the cell that says it has none. */
+.suggested-category {
+  margin-top: 5px;
+  font-size: 11px;
+}
+
+/* Tall enough to be a target of its own, and far enough from the category above
+   it, which is not, for that one to pass on its spacing. */
+.suggested-category .link-button {
+  min-height: 24px;
+}
+
+.suggested-category > span {
+  display: block;
+  color: var(--muted);
+}
+
+.suggested-category-list {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.suggested-category-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.suggested-category-list li > :last-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.suggested-category-list small {
+  display: block;
+  color: var(--muted);
+}
+
 .transaction-type-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2604,6 +3056,23 @@ input[type="radio"] {
   margin-top: 2px;
   color: var(--muted);
   font-size: 11px;
+}
+
+/* What an agent is given and for how long, in the one gap a stack of fields has.
+   Its choices go one to a row: the card is narrow, and three sentences side by
+   side are read across rather than compared. */
+.consent-terms {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0;
+}
+
+.consent-terms .commit-choice {
+  grid-template-columns: 1fr;
+}
+
+.consent-terms .scope-list {
+  margin: 0;
 }
 
 .repeat-entry-options {
@@ -2727,7 +3196,7 @@ input[type="radio"] {
    `.content`'s own gap, which is what those collapsed columns then match. */
 .import-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(300px, 0.7fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
   gap: 24px;
   align-items: start;
 }
@@ -2768,6 +3237,7 @@ input[type="radio"] {
 }
 
 .file-drop {
+  position: relative;
   display: grid;
   min-height: 145px;
   place-items: center;
@@ -2798,12 +3268,53 @@ input[type="radio"] {
   font-size: 11px;
 }
 
+/* Over the whole zone rather than a pixel of it, because a browser gives a
+   dropped file to the input it lands on and nothing else here takes one. The
+   words say "Drop in a file", and dropping one used to open it in the tab. */
 .file-drop input {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
+  cursor: pointer;
+}
+
+/* What a bank wrote before its headings, in its own line breaks. Wrapped, so a
+   disclaimer a hundred words long makes the box taller and never the page
+   wider. */
+.lines-above {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.lines-above p,
+.lines-above pre {
+  margin: 0;
+}
+
+.lines-above pre {
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  font-family: inherit;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.layout-remembered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* The card decides the distance under its header, rather than the table
@@ -2993,19 +3504,37 @@ input[type="radio"] {
   grid-template-columns: minmax(120px, 1fr) minmax(160px, max-content) auto;
 }
 
-.category-picker {
+.category-picker,
+.money-input {
   display: grid;
   gap: 5px;
 }
 
-.category-picker > small {
+.category-picker > small,
+.money-input > small {
   color: var(--muted);
   font-size: 12px;
 }
 
+.money-input > small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+/* In the queue's amount cell. The cell keeps a figure on one line, so the
+   question under the field ran on one line too, and widened the column until
+   every other row's amount was under the pinned buttons beside it. */
+.data-table .money-input {
+  width: 124px;
+  margin-left: auto;
+}
+
 .category-legs {
   display: grid;
-  gap: 8px;
+  gap: 12px;
 }
 
 /* Category, amount, note, remove. The category takes the slack because it is
@@ -3013,8 +3542,12 @@ input[type="radio"] {
 .category-leg {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.5fr) auto;
-  gap: 8px;
+  gap: 6px 8px;
   align-items: start;
+}
+
+.category-leg-tags {
+  grid-column: 1 / -1;
 }
 
 .category-legs-footer {
@@ -3085,6 +3618,10 @@ input[type="radio"] {
    Counted rather than named, and `:where()` so the count costs no specificity:
    at its natural weight this would outrank the 560px override below and leave
    a phone with four tracks. */
+/* A name and a figure, with no control for the third column to hold. */
+.record-list-card .record-row:has(> :nth-child(2):last-child) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .record-list-card .record-row:has(> :where(:nth-child(4))) {
   grid-template-columns: minmax(0, 1fr) auto 160px auto;
 }
@@ -3101,9 +3638,20 @@ input[type="radio"] {
   cursor: pointer;
 }
 
+/* Nothing in these rows is pressed: what waits is decided in Staged. */
+.agent-section .record-name {
+  cursor: default;
+}
+
 .record-name .record-icon {
   width: 31px;
   height: 31px;
+}
+
+/* An agent's note may be one long link, which held the page wider than a phone. */
+.record-name > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .record-name strong,
@@ -3117,7 +3665,8 @@ input[type="radio"] {
   font-size: 11px;
 }
 
-.duplicate-groups {
+.duplicate-groups,
+.agent-section {
   display: grid;
   gap: 8px;
 }
@@ -3158,12 +3707,75 @@ input[type="radio"] {
   overflow-wrap: anywhere;
 }
 
+.proposed-review,
+.proposed-changes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.proposed-review p,
+.proposed-changes,
+.fact-list,
+.fact-list dd {
+  margin: 0;
+}
+
+.proposed-changes {
+  padding: 0;
+  list-style: none;
+}
+
+.proposed-changes > li {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--ink-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.proposed-review > .proposed-changes:first-child > li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.fact-list {
+  color: var(--ink-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.fact-list > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.fact-list dt {
+  color: var(--muted);
+}
+
+.fact-list dd > svg {
+  display: inline-block;
+  margin: 0 7px;
+  vertical-align: middle;
+}
+
+/* What it was is as much of the answer as what it becomes, so it is quieter
+   and no smaller. */
+.fact-list dd > .subtle {
+  font-size: inherit;
+}
+
 .merge-panel {
   display: flex;
   align-items: center;
   gap: 10px;
   /* Selecting rows to merge means scrolling a long list, so the controls stay
-     in view instead of being left behind at the top. */
+     in view instead of being left behind at the top. `MergePanel` measures the
+     panel and sets the document's `scroll-padding-top` past it, so a row
+     tabbed to is scrolled clear of it. */
   position: sticky;
   top: 12px;
   z-index: 20;
@@ -3187,6 +3799,11 @@ input[type="radio"] {
   padding: 0 18px;
 }
 
+/* In a dialog, which already insets what it holds. */
+.activity-list:not(.panel) {
+  padding-inline: 0;
+}
+
 .activity-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
@@ -3200,6 +3817,7 @@ input[type="radio"] {
 /* A staged row's original cells, read-only under the form that edits the draft
    read from them. Two columns so a heading and its cell read as one line, and
    the cell wraps anywhere because a bank's reference is one unbroken word. */
+.access-levels h3,
 .arrived-as h3 {
   margin: 0 0 6px;
   font-size: 13px;
@@ -3248,7 +3866,8 @@ input[type="radio"] {
   background: var(--fill-subtle);
 }
 
-.activity-icon.mcp {
+.activity-icon.mcp,
+.activity-icon.http {
   color: var(--blue);
   background: var(--blue-soft);
 }
@@ -3272,6 +3891,7 @@ input[type="radio"] {
 }
 
 .activity-row small {
+  overflow-wrap: anywhere;
   margin-top: 3px;
   color: var(--muted);
   font-size: 11px;
@@ -3309,6 +3929,12 @@ input[type="radio"] {
   color: var(--muted);
   font-size: 14px;
   line-height: 1.65;
+}
+
+.auth-card > .auth-promise {
+  margin-top: 12px;
+  color: var(--ink);
+  font-weight: 700;
 }
 
 /* A client's name, an email address and a host are each one unbroken word as
@@ -3421,6 +4047,7 @@ input[type="radio"] {
   background: none;
   color: var(--green);
   font: inherit;
+  text-align: inherit;
   cursor: pointer;
   text-decoration: underline;
 }
@@ -3500,6 +4127,26 @@ input[type="radio"] {
 .danger-zone .section-title > span {
   color: var(--red);
   background: var(--red-soft);
+}
+
+/* A field and the button that takes what is in it. The button sits level with
+   the input rather than with the label or the hint, and wraps under it where
+   the two do not fit. */
+.copy-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.copy-field > [role="status"] {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+}
+
+.copy-field > [role="status"]:empty {
+  display: none;
 }
 
 .connected-app {
@@ -4595,7 +5242,6 @@ polyline.chart-line {
 
 .report-table th[scope="row"] {
   text-align: left;
-  background: transparent;
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
@@ -4607,6 +5253,24 @@ polyline.chart-line {
 .report-table td,
 .report-table tfoot th {
   font-variant-numeric: tabular-nums;
+}
+
+/* A rule down the pinned names' edge, which is what says a figure is going
+   under it: without one, "$5,100.00" half scrolled away read as "0.00" beside
+   the name it belongs to. Here for a report of ten columns or more, which
+   scrolls in any window, and in the 1050px block for every table that pins a
+   name, because there they nearly all scroll; a short table with room to
+   spare is left without a line that would mean nothing. A shadow rather than
+   a border, because the borders of a collapsed table belong to the table and
+   scroll with it. */
+.report-table:has(th:nth-child(10)) tr > th:first-child {
+  box-shadow: inset -1px 0 0 var(--line);
+}
+
+/* Whole, like `.money`: a line may break after a hyphen, so a narrow column
+   put the minus sign on one line and the figure on the next. */
+.report-table td {
+  white-space: nowrap;
 }
 
 /* The categories report's menu column, as narrow as its button. A short table
@@ -4621,6 +5285,76 @@ polyline.chart-line {
 .report-table tfoot th,
 .report-table tfoot td {
   border-top: 1px solid var(--line);
+}
+
+/* The comparison, set back from the figure it sits beside. */
+.data-table .year-before {
+  color: var(--muted);
+}
+
+/* A year summary is two lists with a sum under each, and the entries listed
+   under a figure are what it is made of, so they are stepped in from it. */
+.summary-table .summary-side th {
+  padding: 18px 14px 6px;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+
+.data-table.summary-table .summary-side > th:first-child {
+  box-shadow: none;
+}
+
+.summary-table tr:not(.summary-entry) > th[scope="row"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.summary-table .summary-entry th {
+  padding-left: 28px;
+  font-weight: 400;
+  /* A bank's reference can be a hundred characters without a space, and one
+     that will not break puts the amounts off the edge of the paper. */
+  overflow-wrap: anywhere;
+}
+
+.summary-table .summary-entry :is(th, td) {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.summary-table :is(.summary-total, tfoot tr) :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+
+:is(.summary-table, .statement-table, .entries-table) td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The shared floor is for a table as wide as a page. These two are in a dialog
+   and on paper, where it hid the amounts past the right edge. */
+:is(.entries-table, .statement-table, .summary-table) {
+  min-width: 0;
+}
+
+.statement-sums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  padding: 16px 0 18px;
+  margin: 0;
+}
+
+.statement-sums dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.statement-sums dd {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
 }
 
 /* Two records of one payment, side by side on a desktop and stacked on a
@@ -4639,6 +5373,16 @@ polyline.chart-line {
   gap: 14px;
 }
 
+.transfer-matches {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+.transfer-matches > .button-with-reason > .button {
+  justify-self: start;
+}
+
 /* A badge sits beside the words in this one. The size and the margin come
    from the shared panel-header rule now, so only the row is left here. */
 .duplicate-side .panel-header h2 {
@@ -4649,6 +5393,8 @@ polyline.chart-line {
 
 .duplicate-side-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: flex-end;
   border-top: 1px solid var(--line);
   padding-top: 14px;
@@ -4831,8 +5577,7 @@ polyline.chart-line {
    name out of somebody's file — a question's heading, a note, a link under
    "Still to decide", a checkbox's words — and an account called
    "JointHouseholdEverydayChecking…" made the document 474px wide at 320 until
-   it could (SC 1.4.10). A table cell breaking too costs nothing: the tables
-   here hold their 760px inside a scroller either way. */
+   it could (SC 1.4.10). The tables are the exception, below. */
 .ledger-import,
 .ledger-import-preview {
   display: grid;
@@ -4923,7 +5668,8 @@ polyline.chart-line {
 
 /* One record that needs a choice. Framed, because each holds a question, the
    sentence saying why, its radios and sometimes a field, and without an edge
-   the radios of one read as the next one's. */
+   the radios of one read as the next one's. The CSV import's accounts are the
+   same list, and wear it too. */
 .ledger-import-decision {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -5082,6 +5828,156 @@ polyline.chart-line {
   .import-preview {
     position: static;
   }
+  /* The 760px a table holds is for a window with room for it. Here the frame
+     is 450 to 720px, and holding it pushed the last figures off the edge while
+     the columns before them stood in gaps as wide as their words. Each column
+     at its content's width and tighter padding instead. Not the import's
+     record list, whose last column is a
+     sentence and goes to a word a line without a width to hold. */
+  .data-table:not(.ledger-import-records) {
+    min-width: 0;
+  }
+  .data-table :is(td, th[scope]),
+  .sort-header {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+  .data-table tr > th:first-child:not(.checkbox-cell) {
+    box-shadow: inset -1px 0 0 var(--line);
+  }
+  /* A list of records stacks: when it was, what it is called and what it came
+     to on one line, then the rest and what can be done to it on the next. As
+     columns the amount and the actions were off the right edge, and scrolled
+     to them the names were off the left. This step rather than the phone's,
+     because the sidebar is still up here: an 820px tablet has 490px for a list
+     that needs 710.
+
+     Flex over the table's own markup, so a screen reader still has the table,
+     its rows and its headers, and nothing is written twice. The order on
+     screen is the order in the markup with one move: the amount comes up
+     beside the name.
+
+     The four lists (`.table-card`), and any other table that asks for it with
+     `.stacked-rows` on its scroller. */
+  :is(.table-card, .stacked-rows) .data-table,
+  :is(.table-card, .stacked-rows) .data-table > :is(thead, tbody) {
+    display: block;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr > :is(td, th) {
+    display: block;
+    position: static;
+    order: 2;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  /* In the margin the row leaves for it, so every line of the row starts under
+     the first and none starts under the box. Its margins take back its width
+     and the gap after it, so to the line it is on it is not there. */
+  :is(.table-card, .stacked-rows) .data-table tr:has(> .checkbox-cell) {
+    padding-left: 42px;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr > .checkbox-cell {
+    width: 42px;
+    flex: none;
+    order: 0;
+    margin: 0 -12px 0 -42px;
+  }
+  /* The cell between the box and the name is the row's date. */
+  :is(.table-card, .stacked-rows) .data-table tbody td:not(.checkbox-cell):has(+ th) {
+    flex: none;
+    order: 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody th[scope="row"] {
+    flex: 1 1 6rem;
+    order: 0;
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody :is(.money, .row-amount) {
+    flex: none;
+    order: 1;
+    margin-left: auto;
+  }
+  /* Ends the line the amount is on, whatever room is left in it. */
+  :is(.table-card, .stacked-rows) .data-table tbody tr::after {
+    flex: 0 0 100%;
+    order: 1;
+    content: "";
+  }
+  /* Nothing is pinned here, so nothing goes under it. */
+  :is(.table-card, .stacked-rows) .data-table tr > .row-actions::before {
+    content: none;
+  }
+  :is(.table-card, .stacked-rows) .data-table tr > .row-actions {
+    order: 3;
+    margin-left: auto;
+  }
+  /* Staged's press-to-edit cells are a line of text tall. In columns there was
+     room around each; stacked, the date is 3px above the payee, so each is the
+     24px a target has to be. */
+  .table-card .data-table .inline-edit {
+    min-width: 24px;
+    min-height: 24px;
+  }
+  :is(.table-card, .stacked-rows) .data-table tbody tr > th[scope="row"] {
+    box-shadow: none;
+  }
+  .transaction-cell {
+    min-width: 0;
+  }
+  /* A value that needs its column's heading to be read — a count, a bare
+     date — carries the heading, since the headings are no longer over it. The
+     empty alternative text keeps a screen reader, which reads the real header
+     with the cell, from hearing it twice. */
+  .data-table td[data-label]::before {
+    color: var(--muted);
+    content: attr(data-label) " ";
+    content: attr(data-label) " " / "";
+  }
+  .data-table td[data-label] > .cell-with-badge {
+    display: inline-flex;
+  }
+  /* `!important` to answer `.align-right`'s own: there is no column here for a
+     count to line up in. */
+  .data-table td[data-label] {
+    text-align: left !important;
+  }
+  /* What a stacked row has no line for, kept for a screen reader so that every
+     row still has every column: a field nobody filled in, a column the row
+     before already answers, and headings with no sort on them. */
+  :is(.table-card, .stacked-rows) .data-table td:not(.money):has(> .template-blank),
+  .stacked-rows .data-table :is(thead, .row-implied) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* The headings are how a list is sorted, so they stay, as a row of buttons
+     that wraps. */
+  .table-card .data-table thead tr {
+    gap: 0 12px;
+    padding-top: 0;
+    padding-bottom: 0;
+    background: var(--surface-soft);
+  }
+  .table-card .data-table .sort-header {
+    padding: 9px 0;
+  }
   /* The house ad, where the sidebar is up and the window is not wide. The
      title a size down, so its two halves are 140px of words at a 781 window
      and leave the strip room for the badge's tile, with the eyebrow still
@@ -5239,6 +6135,18 @@ polyline.chart-line {
   .section-title:has(> .page-actions) > .page-actions .button {
     flex: 1;
   }
+  /* A button with its reason under it takes the same share as one without, so
+     it does not change size here when it becomes usable. */
+  .page-actions > .button-with-reason {
+    flex: 1;
+  }
+  .page-actions > .button-with-reason:has(> .button-reason) > .button {
+    align-self: stretch;
+  }
+  .page-actions > .button-with-reason:last-child > .button-reason {
+    align-self: center;
+    text-align: center;
+  }
   /* `minmax(0, 1fr)`, not `1fr`: a bare `1fr` cannot go below its content's
      narrowest width, so a twenty-six digit balance in the accounts panel
      widened the column past the screen and both panels with it. */
@@ -5251,6 +6159,28 @@ polyline.chart-line {
   }
   .auth-card {
     padding: 32px 10px;
+  }
+  /* Below the sticky header rather than under or over it. */
+  .merge-panel {
+    top: 69px;
+  }
+  /* A table of figures keeps its columns and scrolls, and the name of each row
+     stays beside whichever figure is on screen. The names wrap here, because a
+     pinned column takes its width off every figure: at 320px a panel has 240px
+     inside it, and "Health insurance" on one line left room for no figure. */
+  .data-table:not(:is(.table-card, .stacked-rows) *) tr > th:first-child {
+    min-width: 84px;
+    max-width: 34vw;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+  .table-wrap:not(.stacked-rows) .data-table tr > .row-actions {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+  .data-table th[scope="row"] .badge {
+    border-radius: 9px;
+    white-space: normal;
   }
   /* The house ad's box is the page's, in `.content`'s narrower gutter. */
   .house-ad-bar {
@@ -5266,6 +6196,11 @@ polyline.chart-line {
      pinned there it covers a sixth of the window, not three quarters. */
   @media (max-height: 480px) {
     .ad-slot:has(> .house-ad) {
+      position: static;
+    }
+    /* The same stack from the other end: under the header, the merge panel
+       left a phone on its side 150px of the list it is choosing from. */
+    .merge-panel {
       position: static;
     }
   }
@@ -5327,7 +6262,8 @@ polyline.chart-line {
   .two-columns,
   .three-columns,
   .transaction-type-grid,
-  .commit-choice {
+  .commit-choice,
+  .copy-field {
     grid-template-columns: 1fr;
   }
   /* A four-field row does not fit a phone, so each leg stacks and the rows
@@ -5338,7 +6274,7 @@ polyline.chart-line {
     border-bottom: 1px solid var(--line);
   }
   /* Alone on a phone row a select fills it; the base cap would stop it at
-     240px with a gap beside it. */
+     160px with a gap beside it. */
   .filter-bar > .select-wrap {
     flex: 1;
     max-width: none;
@@ -5392,9 +6328,32 @@ polyline.chart-line {
   .inline-form {
     grid-template-columns: 1fr;
   }
+  /* The date takes a line of its own, where a phone has none to spare beside a
+     name and a figure. */
+  :is(.table-card, .stacked-rows) .data-table tbody td:not(.checkbox-cell):has(+ th) {
+    flex: 0 0 100%;
+  }
+  /* The question, the picker, then both buttons on a line. As a column of five
+     it was 260px of a phone's window for as long as rows were being chosen.
+     The sentence about staged rows goes: the dialog Merge opens says it
+     again, where the decision is made. */
   .merge-panel {
-    align-items: stretch;
-    flex-direction: column;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 14px;
+  }
+  .merge-panel > :is(div:first-child, .select-wrap) {
+    flex: 0 0 100%;
+  }
+  .merge-panel > div:first-child > small {
+    display: none;
+  }
+  .merge-panel > .button-with-reason,
+  .merge-panel > .button-with-reason > .button {
+    flex: 1;
+  }
+  .merge-panel > .button-with-reason:has(> .button-reason) > .button {
+    align-self: stretch;
   }
   .record-list-card .record-row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -5472,10 +6431,109 @@ polyline.chart-line {
    as a PDF is a record they may keep for years and hand to somebody else, and
    an advertisement embedded in one is not a thing this product does.
 
+   And a report prints whole. A sheet of paper does not scroll, so a table in a
+   scroller printed the columns that were on screen and cut the rest off at
+   the scroller's edge — a year's report ended in the spring. The scrollers
+   open, nothing is pinned, and the figures come down to a size a year of them
+   fits at. A page with a report on it asks for its sheets on their side; the
+   rest of the application keeps whatever the person's print dialog says.
+
+   The navigation goes too. It is fixed to the window, which on paper means
+   drawn on every page, over a column of nothing. So do the buttons at the end
+   of each row, which nothing on paper can press. And a table's totals print
+   once, at its end: a `tfoot` repeats at the foot of every page, so a report
+   that ran to two gave its grand total under half of its rows.
+
    Last in the file, after the responsive blocks, because `tests/styles-order.test.ts`
    requires media queries at the end and this is one. */
 @media print {
-  .ad-slot {
+  @page figures {
+    size: landscape;
+  }
+  .ad-slot,
+  .sidebar,
+  .mobile-header,
+  .skip-link,
+  .data-table tbody tr > td.row-actions,
+  .data-table thead tr > th:last-child:has(> .sr-only),
+  .data-table tfoot td:empty {
     display: none;
+  }
+  .data-table tfoot {
+    display: table-row-group;
+  }
+  .main-column {
+    margin-left: 0;
+  }
+  .content {
+    padding: 0;
+  }
+  body:has(.report-table) {
+    page: figures;
+  }
+  /* A year summary and a statement are handed to somebody, and each says its
+     own days and account in words, so the bars that chose them stay behind. */
+  body:has(.print-alone) .report-tabs,
+  body:has(.print-alone) .option-bar,
+  body:has(.print-alone) .page-actions {
+    display: none;
+  }
+  .table-card,
+  .table-wrap {
+    overflow: visible;
+  }
+  .data-table {
+    min-width: 0;
+  }
+  .data-table tr > :is(td, th) {
+    position: static;
+  }
+  /* The rule beside a pinned column says figures pass under it, and on paper
+     none do. */
+  .data-table tr > th:first-child:not(.checkbox-cell) {
+    box-shadow: none;
+  }
+  /* A sheet is narrower than the step a list stacks at, and a statement is read
+     down its last column, so on paper it goes back to being a table. */
+  .stacked-rows .data-table.statement-table {
+    display: table;
+  }
+  .stacked-rows .data-table.statement-table > thead {
+    display: table-header-group;
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .stacked-rows .data-table.statement-table > tbody {
+    display: table-row-group;
+  }
+  .stacked-rows .data-table.statement-table tr {
+    display: table-row;
+  }
+  .stacked-rows .data-table.statement-table tr > :is(td, th) {
+    display: table-cell;
+    padding: 8px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  /* The payee alone may break inside a word. Beside a long one, a column that
+     could break anywhere was drawn a few letters wide. */
+  .stacked-rows .data-table.statement-table tr > td {
+    overflow-wrap: break-word;
+  }
+  .stacked-rows .data-table.statement-table tbody tr::after,
+  .stacked-rows .data-table.statement-table td[data-label]::before {
+    content: none;
+  }
+  .stacked-rows .data-table.statement-table td[data-label] {
+    text-align: right !important;
+  }
+  .data-table tr {
+    break-inside: avoid;
+  }
+  .report-table :is(td, th[scope]) {
+    padding: 4px;
+    font-size: 8px;
   }
 }

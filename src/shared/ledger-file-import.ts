@@ -47,6 +47,7 @@ import {
   categoryGroupCreateSchema,
   counterKinds,
   enter,
+  entryTypes,
   idempotencyKeySchema,
   isoDateSchema,
   MAX_RECURRENCES,
@@ -78,7 +79,7 @@ import {
   type LedgerFileTemplate,
   type LedgerRecordDetail,
 } from "./ledger-file.js";
-import { normalizeHumanName } from "./names.js";
+import { listed, normalizeHumanName } from "./names.js";
 
 /**
  * The kinds of record an import decides about, as a decision names them.
@@ -370,7 +371,7 @@ export const ledgerFileAddInputSchema = z
       })
       .default({ index: 1, count: 1 })
       .describe(
-        "Which part of the file this is. Left out, the file is one part. Each part is applied on its own and all at once; the file as a whole is not.",
+        "Which part of the file this is. Left out, the file is one part. Each part is checked and applied on its own.",
       ),
     decisions: z
       .array(ledgerFileDecisionSchema)
@@ -390,7 +391,7 @@ export const ledgerFileAddInputSchema = z
       .enum(ledgerPreferencesChoices)
       .optional()
       .describe(
-        "file or keep. Needed only when this copy has chosen its own regional settings and the file's differ. file replaces the timezone, default currency and theme chosen here, and the timezone decides what today means, so confirm it with the person; keep leaves them alone. Where nothing was chosen here the file's are used, and otherwise this is passed over.",
+        "file or keep. Needed only when this copy has chosen its own settings and the file's differ. file replaces the timezone, default currency, theme and category suggestions chosen here, and the timezone decides what today means, so confirm it with the person; keep leaves them alone. Where nothing was chosen here the file's are used, and otherwise this is passed over.",
       ),
   })
   .strict();
@@ -436,6 +437,12 @@ export const ledgerFileHereSchema = z
         timezone: z.string(),
         defaultCurrency: z.string(),
         theme: z.enum(themes),
+        suggestCategories: z
+          .boolean()
+          .optional()
+          .describe(
+            "False where suggested categories are turned off, and absent where they are on.",
+          ),
       })
       .strict(),
   })
@@ -739,9 +746,7 @@ export type LedgerBalanceCheck = z.infer<typeof balanceCheckSchema>;
 const driftSchema = z
   .object({
     currency: z.string(),
-    type: z
-      .enum(["deposit", "withdrawal"])
-      .describe("The direction the transactions were entered in."),
+    type: z.enum(entryTypes).describe("The direction the transactions were entered in."),
     from: z
       .enum(counterKinds)
       .describe("The side the transactions posted to where they came from."),
@@ -1323,6 +1328,8 @@ export function ledgerEntryDraft(
     ...present("description", entry.description),
     ...present("notes", entry.notes),
     ...present("externalId", entry.externalId),
+    ...present("tagNames", entry.tagNames),
+    ...present("links", entry.links),
     ...present(
       "templateId",
       entry.template === undefined ? undefined : idOf(ref("template", entry.template)),
@@ -1335,6 +1342,7 @@ export function ledgerEntryDraft(
       ...present("toAccountId", accountId(ref, entry.to)),
       sourceAmount: entry.sourceAmount,
       destinationAmount: entry.destinationAmount,
+      ...present("destinationExternalId", entry.destinationExternalId),
       ...categoryFields(entry.category, ref, true, false),
     };
   }
@@ -1354,6 +1362,7 @@ export function ledgerEntryDraft(
               : categoryFields(leg.category, ref, true, false)),
             amount: leg.amount,
             ...present("note", leg.note),
+            ...present("tagNames", leg.tagNames),
           })),
         }),
   };
@@ -1447,17 +1456,6 @@ const KIND_WORDS: Record<CategoryKind, string> = {
 
 const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** "a, b or c", the way a sentence here names a short list. */
-function orList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
-}
-
-function andList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-
 const fold = (name: string) => normalizeHumanName(name);
 const foldOrNull = (name: string | null | undefined) =>
   name === null || name === undefined ? null : fold(name);
@@ -1523,6 +1521,8 @@ function portable(node: Record<string, unknown>, names: Names): Record<string, u
       out[field] = typeof value === "string" ? foldOrNull(names.account(value)) : null;
     } else if (field === "category") {
       out[field] = typeof value === "string" ? foldOrNull(names.category(value)) : null;
+    } else if (field === "tagNames" && Array.isArray(value)) {
+      out[field] = value.length ? [...new Set(value.map(fold))].sort() : null;
     } else if (field === "legs" && Array.isArray(value)) {
       out[field] = value.map((leg) => portable(leg as Record<string, unknown>, names));
     } else if (MONEY_FIELDS.has(field) && typeof value === "string") {
@@ -1852,7 +1852,10 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
   ): { decision: LedgerFileDecision; at: number } | null => {
     if (!record.choices.length) return null;
     const found = decisions.get(recordId(record.kind, record.key));
-    const offer = orList(record.choices.map((choice) => choiceWords(record.kind, choice)));
+    const offer = listed(
+      record.choices.map((choice) => choiceWords(record.kind, choice)),
+      "or",
+    );
     if (!found) {
       open(record);
       problem(
@@ -2277,7 +2280,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
         at.record as FullAccount,
       );
       const currency = (at.record as FullAccount).currency;
-      const differs = `There is already an account called "${at.name}" here, and it differs from the file's in ${andList(fields)}.`;
+      const differs = `There is already an account called "${at.name}" here, and it differs from the file's in ${listed(fields)}.`;
       if (!openingDiffers) return differs;
       const openings = `Here it opens on ${hereOpening.openingDate} at ${hereOpening.openingBalance} ${currency}, and the file's on ${opening.openingDate} at ${opening.openingBalance} ${currency}.`;
       if (moving) return `${differs} ${openings}`;
@@ -2730,7 +2733,10 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     ours !== null &&
     (ours.timezone !== theirs.timezone ||
       ours.defaultCurrency !== theirs.defaultCurrency ||
-      ours.theme !== theirs.theme);
+      ours.theme !== theirs.theme ||
+      // A file that says nothing may be from before there was anything to say.
+      (ours.suggestCategories ?? theirs.suggestCategories ?? true) !==
+        (theirs.suggestCategories ?? true));
   let preferences: LedgerFilePlan["preferences"]["action"] = "none";
   if (ours !== null && !theirs.chosen) preferences = "apply";
   else if (differs && input.preferences === "file") preferences = "apply";

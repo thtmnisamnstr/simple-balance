@@ -120,7 +120,7 @@ a refusal is explainable rather than surprising.
 
 | Limit | Value | What hits it |
 | --- | --- | --- |
-| Rows in one mass edit or mass delete | 10,000 | A selection larger than this is refused rather than truncated. Split the work across calls; each one stands or falls on its own. |
+| Rows in one mass edit or mass delete | 10,000 | A selection larger than this is refused rather than truncated. Split the work across calls. Past 500 rows a call is written 500 at a time, and one that stops part-way is finished by sending it again. |
 | Category legs on one transaction | 50 | Far past a receipt anybody itemizes by hand. A split is the whole counter-side of the entry rewritten, so the cost is paid on every read of it. |
 | Recurring transactions per person | 200 | Each one is a standing rule that proposes rows on every tick, so an uncapped list is a way to flood Staged transactions with nothing but `ledger:write`. |
 | Transaction templates per person | 200 | A template is read into the form's dropdown on every visit, so the list is loaded whole rather than paged. |
@@ -1558,22 +1558,24 @@ FROM Metric SELECT sum(simple_balance_internal_errors_total) * 100
 #### Latency
 
 From the histogram's buckets, leaving out the probes, the scrape, the shell
-page, and the two streamed writes — a commit and a CSV stage, which take as long
-as the rows they carry and would otherwise be the 95th percentile on their own.
+page, and the three streamed writes people make most — a commit, a CSV stage and
+a bank file's stage, which take as long as the rows they carry and would
+otherwise be the 95th percentile on their own.
 The capacity run answered its busiest hour at 130 ms.
 
 ```promql
 histogram_quantile(0.95,
   sum without (component, instance, pod, method, route) (
     rate(simple_balance_http_request_duration_seconds_bucket{
-      route!~"/health/.*|/metrics|spa_shell|/api/v1/staged-transactions/commit|/api/v1/csv/stage"}[5m])))
+      route!~"/health/.*|/metrics|spa_shell|/api/v1/staged-transactions/commit|/api/v1/csv/stage|/api/v1/statement-file:stage"}[5m])))
 > 1
 ```
 
 ```sql
 FROM Metric SELECT percentile(simple_balance_http_request_duration_seconds, 95)
 WHERE route NOT LIKE '/health/%'
-  AND route NOT IN ('/metrics', 'spa_shell', '/api/v1/staged-transactions/commit', '/api/v1/csv/stage')
+  AND route NOT IN ('/metrics', 'spa_shell', '/api/v1/staged-transactions/commit', '/api/v1/csv/stage',
+    '/api/v1/statement-file:stage')
   -- above 1 for 10 minutes
 ```
 

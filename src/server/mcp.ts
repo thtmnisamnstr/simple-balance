@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z, ZodError } from "zod";
+import { ledgerTiers, type LedgerTier } from "../shared/agent-access.js";
 import type { Actor } from "../shared/domain.js";
 import { APP_VERSION } from "../shared/version.js";
 import {
@@ -23,20 +24,35 @@ import {
   bulkTransactionFilterSelectionRequestSchema,
   categoryCreateSchema,
   categoryMergeSchema,
+  tagMergeSchema,
+  tagUpdateSchema,
   categoryUpdateSchema,
   commitStageSchema,
   dateRangeSchema,
+  declineTransferSchema,
   directTransactionCreateSchema,
   expectedVersionSchema,
   idempotencyKeySchema,
   isoDateSchema,
+  joinTransferSchema,
   listQuerySchema,
   MAX_BULK_SELECTION_ENTRIES,
   payeeListQuerySchema,
   payeeMergeSchema,
+  proposalCommitSchema,
+  proposeBulkDeleteSchema,
+  proposeBulkEditSchema,
+  proposeCategoryMergeSchema,
+  proposePayeeMergeSchema,
+  proposeTransferJoinSchema,
+  proposeTransactionUpdateSchema,
   recurrenceCreateSchema,
   recurrenceUpdateSchema,
+  reportEntriesQuerySchema,
   reportQuerySchema,
+  savedFilterCreateSchema,
+  savedFilterListQuerySchema,
+  savedFilterUpdateSchema,
   stageCreateSchema,
   stageListQuerySchema,
   stageUpdateSchema,
@@ -46,6 +62,7 @@ import {
   transactionTemplateCreateSchema,
   transactionTemplateUpdateSchema,
   transactionUpdateSchema,
+  transferMatchQuerySchema,
   uuid,
 } from "../shared/domain.js";
 import { getConfig } from "./config.js";
@@ -53,6 +70,9 @@ import {
   MCP_CSV_EXPORT_MAX_CHARACTERS,
   MCP_CSV_EXPORT_MAX_ROWS,
   MCP_LEDGER_FILE_CONTENT_MAX_BYTES,
+  MCP_NAMED_ENTRIES_MAX,
+  MCP_PROPOSAL_MAX_CHARACTERS,
+  MCP_PROPOSAL_MAX_TRANSACTIONS,
   MCP_REGISTER_MAX_ENTRIES,
 } from "./config-limits.js";
 import { apiRequestBodyLimit } from "./http-security.js";
@@ -86,6 +106,13 @@ import {
   mergePayees,
 } from "./services/payees.js";
 import {
+  deleteTag,
+  expectTagged,
+  listTagSummaries,
+  mergeTags,
+  updateTag,
+} from "./services/tags.js";
+import {
   createTransactionTemplate,
   bulkDeleteTransactionTemplates,
   bulkEditTransactionTemplates,
@@ -103,7 +130,7 @@ import {
   type McpRpcMethod,
   type McpRpcOutcome,
 } from "./metrics.js";
-import { AppError, zodIssues, INTERNAL_ERROR_MESSAGE } from "./services/errors.js";
+import { AppError, asRefusal, zodIssues, INTERNAL_ERROR_MESSAGE } from "./services/errors.js";
 import {
   flushDeferredCounts,
   getIdempotent,
@@ -113,7 +140,7 @@ import {
 } from "./services/helpers.js";
 import {
   exportTransactionsCsv,
-  getCsvPreview,
+  previewCsvAccounts,
   listActiveImportBatches,
   stageCsv,
 } from "./services/import-export.js";
@@ -139,6 +166,16 @@ import {
   csvStageInputSchema,
   importBatchListQuerySchema,
 } from "../shared/csv.js";
+import {
+  statementExportSelectionSchema,
+  statementPreviewInputSchema,
+  statementStageInputSchema,
+} from "../shared/statement-file.js";
+import {
+  exportStatementFile,
+  previewStatementFile,
+  stageStatementFile,
+} from "./services/statement-file.js";
 import { getPlanSummary } from "./services/billing.js";
 import { getPreferences, preferencePatchSchema, setPreferences } from "./services/preferences.js";
 import { summarizeOwnData } from "./services/account-deletion.js";
@@ -154,8 +191,27 @@ import {
   previewBulkStageSelection,
   updateStage,
 } from "./services/staging.js";
-import { listConnectedApps, revokeConnectedApp } from "./services/connected-apps.js";
+import {
+  listConnectedApps,
+  revokeConnectedApp,
+  withheldScopes,
+} from "./services/connected-apps.js";
+import {
+  commitProposal,
+  createProposal,
+  discardProposal,
+  getProposal,
+  listProposals,
+} from "./services/proposals.js";
+import { getAccountStatement } from "./services/account-statement.js";
+import { getReportEntries } from "./services/report-entries.js";
 import { getAccountRegister, getReport } from "./services/reports.js";
+import {
+  createSavedFilter,
+  deleteSavedFilter,
+  listSavedFilters,
+  updateSavedFilter,
+} from "./services/saved-filters.js";
 import { getSummary } from "./services/summary.js";
 import {
   createBudgetPlan,
@@ -194,6 +250,13 @@ import {
   updateTransaction,
 } from "./services/transactions.js";
 import {
+  declineTransfer,
+  getTransferJoin,
+  getTransferMatches,
+  joinTransfer,
+  undoTransferJoin,
+} from "./services/transfer-matches.js";
+import {
   accountBalancesResultSchema,
   accountResultSchema,
   auditEventResultSchema,
@@ -215,7 +278,11 @@ import {
   duplicateCategoriesResultSchema,
   duplicatePayeesResultSchema,
   mcpOutputSchema,
+  deletedTagResultSchema,
   mergedCategoriesResultSchema,
+  mergedTagsResultSchema,
+  tagResultSchema,
+  tagSummaryResultSchema,
   mergedPayeesResultSchema,
   payeeResultSchema,
   cursorPageResultSchema,
@@ -225,12 +292,19 @@ import {
   connectedAppListSchema,
   revokedConnectedAppSchema,
   csvFilePreviewResultSchema,
+  statementExportResultSchema,
+  statementPreviewResultSchema,
+  statementStageResultSchema,
   identityResultSchema,
   importBatchResultSchema,
   ownDataSummaryResultSchema,
   preferencesResultSchema,
   accountRegisterResultSchema,
+  accountStatementResultSchema,
+  deletedSavedFilterResultSchema,
+  reportEntriesResultSchema,
   reportResultSchema,
+  savedFilterResultSchema,
   summaryResultSchema,
   transactionResultSchema,
   transactionTemplateBulkMcpResultSchema,
@@ -245,6 +319,14 @@ import {
   recurrenceResultSchema,
   recurrenceViewResultSchema,
   transactionTemplateResultSchema,
+  committedProposalResultSchema,
+  declinedTransferResultSchema,
+  discardedProposalResultSchema,
+  proposalResultSchema,
+  proposalSummaryResultSchema,
+  transferJoinResultSchema,
+  transferMatchesResultSchema,
+  undoneTransferJoinResultSchema,
 } from "./mcp-output-schemas.js";
 
 const toolResult = (result: unknown) => {
@@ -291,7 +373,8 @@ async function withoutUpgradeAdviceIn(fn: () => Promise<unknown>) {
 async function runTool(fn: () => Promise<unknown>) {
   try {
     return toolResult(await fn());
-  } catch (error) {
+  } catch (thrown) {
+    const error = asRefusal(thrown);
     if (!(error instanceof AppError) && !(error instanceof ZodError)) {
       log.failure("Unexpected MCP tool error", error);
       // The one branch that answers `INTERNAL_ERROR`, and the only place the
@@ -420,19 +503,6 @@ const destructiveAnnotations = {
 const unrecoverableAnnotations = destructiveAnnotations;
 
 /**
- * The three tiers a tool can be registered behind, in widening order.
- *
- * A tuple with the type derived from it (`typescript.md` 2.3), because the
- * instructions read the set at run time to say which of them a connection
- * holds. It was a bare union beside a plain array spelling the same three, so
- * a tier renamed in the type left the array filtering the old name and the
- * compiler saw nothing: the array widened to `string[]`, and a connection
- * holding the renamed tier was told it held no ledger scope at all.
- */
-const ledgerTiers = ["ledger:read", "ledger:stage", "ledger:write"] as const;
-export type LedgerTier = (typeof ledgerTiers)[number];
-
-/**
  * Which block each tool is registered in, written out a second time.
  *
  * It is a deliberate copy of the three `if` blocks below, and it exists so an
@@ -460,11 +530,13 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["preview_bulk_transaction_selection", "ledger:read"],
   ["get_account", "ledger:read"],
   ["get_category", "ledger:read"],
+  ["list_tags", "ledger:read"],
   ["whoami", "ledger:read"],
   ["get_preferences", "ledger:read"],
   ["list_payee_suggestions", "ledger:read"],
   ["list_import_batches", "ledger:read"],
   ["preview_csv", "ledger:read"],
+  ["preview_statement_file", "ledger:read"],
   ["summarize_own_data", "ledger:read"],
   ["list_recurrences", "ledger:read"],
   ["get_recurrence", "ledger:read"],
@@ -473,11 +545,19 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["preview_bulk_staged_selection", "ledger:read"],
   ["list_staged_transactions", "ledger:read"],
   ["get_staged_transaction", "ledger:read"],
+  ["list_proposals", "ledger:read"],
+  ["get_proposal", "ledger:read"],
   ["get_financial_summary", "ledger:read"],
   ["get_staged_duplicate", "ledger:read"],
+  ["get_transfer_matches", "ledger:read"],
+  ["get_transfer_join", "ledger:read"],
   ["get_report", "ledger:read"],
   ["get_account_register", "ledger:read"],
+  ["get_report_entries", "ledger:read"],
+  ["get_account_statement", "ledger:read"],
+  ["list_saved_filters", "ledger:read"],
   ["export_transactions_csv", "ledger:read"],
+  ["export_statement_file", "ledger:read"],
   ["export_ledger_file", "ledger:read"],
   ["preview_ledger_file", "ledger:read"],
   ["list_audit_events", "ledger:read"],
@@ -495,6 +575,17 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["delete_staged_transactions", "ledger:stage"],
   ["bulk_edit_staged_transactions", "ledger:stage"],
   ["stage_csv", "ledger:stage"],
+  ["stage_statement_file", "ledger:stage"],
+  ["propose_transaction_update", "ledger:stage"],
+  ["propose_bulk_edit", "ledger:stage"],
+  ["propose_bulk_delete", "ledger:stage"],
+  ["propose_category_merge", "ledger:stage"],
+  ["propose_payee_merge", "ledger:stage"],
+  ["propose_transfer_join", "ledger:stage"],
+  ["discard_proposal", "ledger:stage"],
+  ["create_saved_filter", "ledger:write"],
+  ["update_saved_filter", "ledger:write"],
+  ["delete_saved_filter", "ledger:write"],
   ["create_category_group", "ledger:write"],
   ["update_category_group", "ledger:write"],
   ["delete_category_group", "ledger:write"],
@@ -523,6 +614,9 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["bulk_delete_transaction_templates", "ledger:write"],
   ["delete_category", "ledger:write"],
   ["merge_categories", "ledger:write"],
+  ["update_tag", "ledger:write"],
+  ["delete_tag", "ledger:write"],
+  ["merge_tags", "ledger:write"],
   ["merge_payees", "ledger:write"],
   ["create_transaction", "ledger:write"],
   ["update_transaction", "ledger:write"],
@@ -530,6 +624,10 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["bulk_edit_transactions", "ledger:write"],
   ["set_transaction_deleted", "ledger:write"],
   ["commit_staged_transactions", "ledger:write"],
+  ["commit_proposal", "ledger:write"],
+  ["join_transfer", "ledger:write"],
+  ["decline_transfer_match", "ledger:write"],
+  ["undo_transfer_join", "ledger:write"],
   ["add_ledger_file", "ledger:write"],
   ["move_ledger_file", "ledger:write"],
 ]);
@@ -615,7 +713,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         "",
         "Reading is free. Writing is not: a tool that creates something takes an idempotencyKey you choose, and a tool that changes or deletes a versioned record takes the expectedVersion you last read; each tool's schema says which of the two it needs. If a write fails with STALE_VERSION, read the record again — do not retry with the old version.",
         "",
-        "Prefer staging to committing when a person has not asked for something specific. `ledger:stage` proposes a row for them to review; `ledger:write` changes the books. Deleting a transaction posts its reversal and can be undone; every other delete is permanent.",
+        "Prefer staging to committing when a person has not asked for something specific. `ledger:stage` proposes rows and changes for them to review; `ledger:write` changes the books. Deleting a transaction posts its reversal and can be undone; every other delete is permanent.",
         "",
         "Amounts are always positive. Which way money moved is the transaction's type, not the sign. A deposit into a spending category is a refund and lowers that category's spending rather than counting as income.",
         "",
@@ -632,7 +730,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // refused at the call. Said here because every connection reads this
         // string whatever it holds, and a sentence on a gated tool's own
         // description is read only by the caller that already holds the scope.
-        `This connection holds ${heldLedgerScopes.join(" ") || "no ledger scope"}. Scope decides what is in the tool list: a tool outside this grant is absent rather than refused, so a name you cannot find may be one this grant does not reach. Ask to reconnect with a wider scope.`,
+        `This connection holds ${heldLedgerScopes.join(" ") || "no ledger scope"}. A tool outside that grant is absent rather than refused, so a name you cannot find may be outside it. Ask for a wider scope, except one \`whoami\` lists under withheldScopes: the person declined it.`,
         "",
         // Two error envelopes, and only one of them is this project's. An agent
         // that reads structuredContent unconditionally breaks on its first typo.
@@ -861,11 +959,23 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       ({ id }) => runTool(() => getCategory(actor, id)),
     );
     server.registerTool(
+      "list_tags",
+      {
+        title: "List tags",
+        description:
+          "List tags with how many committed and staged transactions carry each. A tag marks entries across categories, such as a trip or money somebody owes, and an entry can have several. There is no tool to make one: name it in `tagNames` on an entry, and reuse one from here rather than spelling it a second way.",
+        inputSchema: toolInput({}),
+        outputSchema: mcpOutputSchema(cursorPageResultSchema(tagSummaryResultSchema)),
+        annotations: readAnnotations,
+      },
+      () => runTool(() => listTagSummaries(actor)),
+    );
+    server.registerTool(
       "whoami",
       {
         title: "Who this ledger belongs to",
         description:
-          "The name and email of the person whose books these are, each only where the person granted it (the profile and email scopes; null otherwise), and the client id this call is authorized under, which is how you tell yourself apart in `list_connected_agents`. It reports nothing about how they sign in. plan, accountLimit and accountsUsed say what these books are allowed and how much of it is gone, and activeChoicePending whether the one-time choice of accounts in use is open; plan is null where nothing is sold, and the two counts wherever no limit is in force, the paid plan included. notificationsAvailable says whether this deployment can send mail at all, which decides whether a recurrence set to email on proposal, or a template reminder, will ever arrive. scopes is what this token may do; a call needing more comes back as a 403 naming the scope, so you can say which one you are short of rather than guess.",
+          "The name and email of the person whose books these are, each only where the person granted it (the profile and email scopes; null otherwise), and the client id this call is authorized under, which is how you tell yourself apart in `list_connected_agents`. It reports nothing about how they sign in. plan, accountLimit and accountsUsed say what these books are allowed and how much of it is gone, and activeChoicePending whether the one-time choice of accounts in use is open; plan is null where nothing is sold, and the two counts wherever no limit is in force, the paid plan included. notificationsAvailable says whether this deployment can send mail at all, which decides whether a recurrence set to email on proposal, or a template reminder, will ever arrive. scopes is what this token may do; a call needing more comes back as a 403 naming the scope, so you can say which one you are short of rather than guess. withheldScopes is what you asked for and the person chose not to give.",
         inputSchema: toolInput({}),
         outputSchema: mcpOutputSchema(identityResultSchema),
         annotations: readAnnotations,
@@ -888,6 +998,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             email: scopes.has("email") ? email : null,
             ...identity,
             scopes: [...scopes].sort(),
+            withheldScopes: await withheldScopes(actor, scopes),
             // All three null on a deployment that sells nothing, which is the
             // default: an agent should be able to tell "no limit here" from
             // "limited, and you are near it" without a second call. The count
@@ -910,7 +1021,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Get preferences",
         description:
-          "This person's timezone, default currency and color theme. Read it before dating anything: what counts as today is decided by their timezone, not the server's, and a transaction dated by the wrong one lands on the wrong day. `theme` is `system`, `light` or `dark`, where `system` means they follow whatever their own machine is set to; it affects nothing but what their screen looks like. `chosen` is false until somebody has actually picked these rather than been given them.",
+          "This person's timezone, default currency and color theme. Read it before dating anything: what counts as today is decided by their timezone, not the server's, and a transaction dated by the wrong one lands on the wrong day. `theme` is `system`, `light` or `dark`, where `system` means they follow whatever their own machine is set to; it affects nothing but what their screen looks like. `suggestCategories` is whether waiting rows are offered a category. `chosen` is false until somebody has actually picked these rather than been given them.",
         inputSchema: toolInput({}),
         outputSchema: mcpOutputSchema(preferencesResultSchema),
         annotations: readAnnotations,
@@ -941,7 +1052,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List import batches",
         description:
-          "Imports — a CSV, or a Simple Balance file, as kind says — that still have rows waiting on Staged transactions. The id is what scopes a staged listing or a bulk edit to one file, which is how a whole import is corrected at once.",
+          "Imports — a CSV, a bank's statement file or a Simple Balance file, as kind says — that still have rows waiting on Staged transactions. The id is what scopes a staged listing or a bulk edit to one file, which is how a whole import is corrected at once.",
         inputSchema: importBatchListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(importBatchResultSchema)),
         annotations: readAnnotations,
@@ -953,12 +1064,24 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Preview CSV columns",
         description:
-          "Read the delimiter, headers, and first rows of a CSV without staging anything or touching the ledger. Use it before calling `stage_csv`: simpleBalanceExport says whether the file needs a column mapping at all, and suggestedMapping is the import page's own guess at one, to check against the rows.",
+          "Read a CSV's headings, its first rows, and how the whole file is laid out, without staging anything or changing the ledger. Use it before calling `stage_csv`. A file with simpleBalanceExport or readsItself true needs no column mapping. For any other, start from the remembered entry for the account the rows go to, or from suggestedMapping, and check it against the rows. Ask the person what the file leaves open: dates that read two ways, amounts with no sign, a column of fees, and each undecided account.",
         inputSchema: csvPreviewInputSchema.strict(),
         outputSchema: mcpOutputSchema(csvFilePreviewResultSchema),
         annotations: readAnnotations,
       },
-      ({ csv }) => runTool(async () => getCsvPreview(csv)),
+      (input) => runTool(() => previewCsvAccounts(actor, input)),
+    );
+    server.registerTool(
+      "preview_statement_file",
+      {
+        title: "Preview a bank statement file",
+        description:
+          "Read a QIF, OFX, QFX or camt.053 file without staging anything: its first rows, every account it names with the account here each lands in, and what it holds that an import leaves out. These formats state their own fields, so nothing is mapped. Use it before `stage_statement_file`, and ask the person about each undecided account, and about the dates when dateFormats lists more than one. For a CSV use `preview_csv`.",
+        inputSchema: statementPreviewInputSchema.strict(),
+        outputSchema: mcpOutputSchema(statementPreviewResultSchema),
+        annotations: readAnnotations,
+      },
+      (input) => runTool(() => previewStatementFile(actor, input)),
     );
     server.registerTool(
       "summarize_own_data",
@@ -1056,6 +1179,35 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       ({ id }) => runTool(() => getStage(actor, id)),
     );
     server.registerTool(
+      "list_proposals",
+      {
+        title: "List proposed changes",
+        description:
+          "List the changes that are waiting for the person to decide, oldest first: an edit, a mass edit or delete, a category or payee merge, two records to be made one transfer. None of them affects a balance until it is committed. New entries waiting for review are `list_staged_transactions`.",
+        inputSchema: toolInput({}),
+        outputSchema: mcpOutputSchema(cursorPageResultSchema(proposalSummaryResultSchema)),
+        annotations: readAnnotations,
+      },
+      () => runTool(() => listProposals(actor)),
+    );
+    server.registerTool(
+      "get_proposal",
+      {
+        title: "Get a proposed change",
+        description: `Read one proposed change as it would land now: every transaction it names with what would be different, before and after, or what a merge would fold together, and whether something has changed since that would refuse it. At most ${MCP_PROPOSAL_MAX_TRANSACTIONS} transactions are listed.`,
+        inputSchema: toolInput({ id: recordIdSchema }),
+        outputSchema: mcpOutputSchema(proposalResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id }) =>
+        runTool(() =>
+          getProposal(actor, id, {
+            maxTransactions: MCP_PROPOSAL_MAX_TRANSACTIONS,
+            maxCharacters: MCP_PROPOSAL_MAX_CHARACTERS,
+          }),
+        ),
+    );
+    server.registerTool(
       "get_financial_summary",
       {
         title: "Get financial summary",
@@ -1098,18 +1250,45 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       ({ id }) => runTool(() => getStagedDuplicateReview(actor, id)),
     );
     server.registerTool(
+      "get_transfer_matches",
+      {
+        title: "Find the other half of a transfer",
+        description:
+          "List the records that could be the other half of a transfer one waiting deposit or withdrawal is half of: the same amount the other way, on another account, within ten days, waiting or in the books. Both accounts' statements carry it, so until the two are one it counts as income and as spending. Nothing is picked: with several, ask the person which. With wider it adds records in another currency, which only the person can say belong together.",
+        inputSchema: toolInput({
+          id: recordIdSchema.describe("The waiting row to find the other half of."),
+          wider: transferMatchQuerySchema.shape.wider,
+        }),
+        outputSchema: mcpOutputSchema(transferMatchesResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id, ...input }) => runTool(() => getTransferMatches(actor, id, input)),
+    );
+    server.registerTool(
+      "get_transfer_join",
+      {
+        title: "Read what a transfer was made of",
+        description:
+          "Read the two records that were made one transfer, each as it was before, and the version undoing it takes. A staged row and a transaction name their join in joinId.",
+        inputSchema: toolInput({ id: recordIdSchema.describe("The joinId.") }),
+        outputSchema: mcpOutputSchema(transferJoinResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id }) => runTool(() => getTransferJoin(actor, id)),
+    );
+    server.registerTool(
       "get_report",
       {
         title: "Run a financial report",
         description:
-          "Run one of six reports over a date range, returned as a matrix of rows by time bucket, separately per currency and never mixed across them. net-worth and balance-sheet are what the accounts hold at the end of each bucket; income-expense, categories and cash-flow are what moved during it; trial-balance lists every account including the server's own counter-accounts and totals zero when the books are whole. Nothing dated after today is counted whatever end you ask for, and asOf says which day the figures are really as of. A range needing more than 600 columns at the bucket asked for is refused; ask for a coarser bucket or a shorter range.",
+          "Run one of seven reports over a date range, returned as a matrix of rows by time bucket, separately per currency and never mixed across them. net-worth and balance-sheet are what the accounts hold at the end of each bucket; income-expense, categories, tags and cash-flow are what moved during it; trial-balance lists every account including the server's own counter-accounts and totals zero when the books are whole. accountIds narrows any of them to some accounts, and there trial-balance gains a row for transfers with the rest; tagIds narrows income-expense, categories and tags. tags has no totals, because an entry with two tags is counted under both. `get_report_entries` lists what is behind a figure. Nothing dated after today is counted whatever end you ask for, and asOf says which day the figures are really as of. A range needing more than 600 columns at the bucket asked for is refused; ask for a coarser bucket, none for one column, or a shorter range.",
         inputSchema: reportQuerySchema
           .extend({
             includeArchived: z
               .boolean()
               .optional()
               .describe(
-                "Show rows for archived accounts. What it does depends on the report. On income-expense, categories and cash-flow it decides whether an archived account's activity is counted at all. On net-worth, balance-sheet and trial-balance it never changes a figure: an archived account held what it held for every bucket before it closed, and archiving posts that balance out to equity so it reads zero from the day it closed. There the flag only decides whether a row that is flat at zero across the whole window is listed. Each row says whether its account is archived.",
+                "Show rows for archived accounts. What it does depends on the report. On income-expense, categories, tags and cash-flow it decides whether an archived account's activity is counted at all. On net-worth, balance-sheet and trial-balance it never changes a figure: an archived account held what it held for every bucket before it closed, and archiving posts that balance out to equity so it reads zero from the day it closed. There the flag only decides whether a row that is flat at zero across the whole window is listed. Each row says whether its account is archived.",
               ),
           })
           .strict(),
@@ -1131,6 +1310,53 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       },
       ({ id, start, end }) =>
         runTool(() => getAccountRegister(actor, id, { start, end }, MCP_REGISTER_MAX_ENTRIES)),
+    );
+    server.registerTool(
+      "get_report_entries",
+      {
+        title: "List the entries behind a report figure",
+        description:
+          "List the entries that make up a figure on income-expense, categories or tags: ask with the report's own dates, accounts and tags, the row's key and the currency, and their amounts add up to it exactly. A split is listed as the part of it on that row. For one column, ask for that column's start and end. More than 150 entries is refused with the count; ask for a shorter range or one row. With the categories report between any two dates this is a year summary with the entries behind each figure; it is not tax advice, and say so if you hand it over as one.",
+        inputSchema: reportEntriesQuerySchema
+          .extend({
+            includeArchived: z
+              .boolean()
+              .optional()
+              .describe("Count archived accounts' entries, as on the report."),
+          })
+          .strict(),
+        outputSchema: mcpOutputSchema(reportEntriesResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ includeArchived, ...input }) =>
+        runTool(() =>
+          getReportEntries(actor, input, includeArchived ?? false, MCP_NAMED_ENTRIES_MAX),
+        ),
+    );
+    server.registerTool(
+      "get_account_statement",
+      {
+        title: "Read one account's statement",
+        description:
+          "Read one account between two dates as a bank would write it out: opening balance, money in, money out, closing balance, and each entry between with the balance after it. A corrected entry is one line at what it says now, and a deleted one is not there. Use `get_account_register` instead to find where a balance went wrong. More than 150 entries is refused with the count; ask for a shorter range. The person's own statement in the browser prints up to 10,000.",
+        inputSchema: dateRangeSchema.extend({ id: recordIdSchema }).strict(),
+        outputSchema: mcpOutputSchema(accountStatementResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id, start, end }) =>
+        runTool(() => getAccountStatement(actor, id, { start, end }, MCP_NAMED_ENTRIES_MAX)),
+    );
+    server.registerTool(
+      "list_saved_filters",
+      {
+        title: "List saved filters",
+        description:
+          "List the filters the person named to come back to, on transactions and on reports. To use one, pass what is in `filters` to `list_transactions` or `get_report` in the same names, but `start` and `end` from `range` in place of `preset`: a filter kept as this-month covers whichever month it is. One listing anything in `missing` no longer means what its name says, so say so rather than running the rest of it. `year-summary` is `get_report` with `categories` and one column, and `account-statement` is `get_account_statement`, with the one account as `id`.",
+        inputSchema: savedFilterListQuerySchema.strict(),
+        outputSchema: mcpOutputSchema(cursorPageResultSchema(savedFilterResultSchema)),
+        annotations: readAnnotations,
+      },
+      (input) => runTool(() => listSavedFilters(actor, input)),
     );
     server.registerTool(
       "export_transactions_csv",
@@ -1158,6 +1384,25 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         runTool(() =>
           exportTransactionsCsv(actor, input, {
             maxRows: MCP_CSV_EXPORT_MAX_ROWS,
+            maxCharacters: MCP_CSV_EXPORT_MAX_CHARACTERS,
+          }),
+        ),
+    );
+    server.registerTool(
+      "export_statement_file",
+      {
+        title: "Export accounts as a statement file",
+        description:
+          "Export the ledger, or some of its accounts, as QIF, OFX, QFX or camt.053, the files other finance programs import. Each account becomes a statement: what it held at the start, its transactions, and what it came to. Only a QIF carries categories and splits; the others leave them out, and no format carries notes or template links, so to move to another copy of Simple Balance use `export_ledger_file`. One call exports at most 100 transactions and 60,000 characters; more is refused with the limit rather than cut short, so export a range of dates at a time. The person's download from Import/Export in the browser carries up to 100,000. Deleted transactions and any dated after today are left out.",
+        inputSchema: statementExportSelectionSchema,
+        outputSchema: mcpOutputSchema(statementExportResultSchema),
+        annotations: readAnnotations,
+      },
+      (input) =>
+        runTool(() =>
+          exportStatementFile(actor, input, {
+            maxRows: MCP_CSV_EXPORT_MAX_ROWS,
+            maxContentBytes: MCP_LEDGER_FILE_CONTENT_MAX_BYTES,
             maxCharacters: MCP_CSV_EXPORT_MAX_CHARACTERS,
           }),
         ),
@@ -1208,7 +1453,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List activity history",
         description:
-          "List append-only ledger activity: every write, whether it came from the browser, an agent, or the recurrence scheduler. actorSource says which.",
+          "List append-only ledger activity: every write, whether it came from the browser (web), an agent over MCP (mcp), a program over HTTP (http), or the recurrence scheduler (schedule). actorSource says which, and clientName names the agent. Narrow it to one agent with clientId, or to one transaction's history with transactionId.",
         inputSchema: auditListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(auditEventResultSchema)),
         annotations: readAnnotations,
@@ -1281,7 +1526,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Project balances forward",
         description:
-          'What the balances do next if nothing changes, projected from the recurrences that already have dates and amounts. Nothing here is a balance or a report figure: money dated in the future has not moved, and no projection may be reported as though it had. Say "projected" when you pass one on. The projection uses recurrences alone by default. Basis recurring_and_budgets also subtracts the part of each category\'s budget its recurrences do not already cover, which is the pessimistic reading; recurring_and_history instead adds what this ledger usually does, averaged over recent finished periods, which is what the browser shows and the only basis that says anything about a ledger with no recurrences or budgets. Budgeted figures come back either way, so a period whose budgets dwarf its recurrences can be seen for what it is. Recurrences with no amount, and budgets whose amount is worked out from periods that have not happened, are listed in unprojectable rather than counted as nothing — mention them if the figures matter, because the projection is short by whatever they are worth.',
+          "What the balances do next if nothing changes, projected from the entries already in the books and dated after today and from the recurrences that have dates and amounts. An occurrence an entry already stands for is counted once: one that was proposed and committed, or one the duplicate check would call the same as an entry typed in ahead. Nothing here is a balance or a report figure: money dated in the future has not moved, and no projection may be reported as though it had. Say \"projected\" when you pass one on. By default it uses those two alone. Basis recurring_and_budgets also subtracts the part of each budget, a category's or a group's, they do not already cover, which is the pessimistic reading; recurring_and_history instead adds what this ledger usually does, averaged over recent finished periods, which is what the browser shows and the only basis that says anything about a ledger with nothing dated ahead and no budgets. Budgeted figures come back either way, so a period whose budgets dwarf its recurrences can be seen for what it is. Recurrences with no amount, and budgets whose amount is worked out from periods that have not happened, are listed in unprojectable rather than counted as nothing — mention them if the figures matter, because the projection is short by whatever they are worth.",
         inputSchema: forecastQuerySchema.strict(),
         outputSchema: mcpOutputSchema(forecastResultSchema),
         annotations: readAnnotations,
@@ -1293,7 +1538,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Get budget against actual",
         description:
-          "What each budgeted category was allowed and what it actually spent, period by period. Group budgets, and the sums of sum_of_children groups, are in each period's groups beside the category rows; never add a group's figure to its members'. A budget belongs to a period unit, and this reports one unit at a time, defaulting to month: a weekly budget will not appear in a monthly report and its category will read limit: null, so check otherPeriodUnits in the reply before telling anybody a category is unbudgeted. Spending is signed, so a refund is negative and lowers the category it came back to. Figures stop at today where this person lives, whatever end date is asked for, and asOf reports the day used. Amounts never span currencies: a period appears once per currency and there is no converted total, because this ledger holds no exchange rate. Set includeUnbudgeted to false to see only categories that have a budget. includeArchived counts spending that ran through accounts since closed and is on by default, unlike every other report: a budget's limit was never scoped to an account, so leaving that spending out makes a budget spent to the penny read as underspent. Set it false to ask the other question. Every period also reports the perimeter — what the accounts the budget is about held at the end of it — and, where anything rolls over, toAssign: the money inside that perimeter no envelope has claimed. Where a budget rolls over, each row also carries what earlier periods handed it (carriedIn), what there was to spend (available) and what it hands on (carriedOut), and the reply's rollover field says which period the carry was folded from and whether that fold hit its bound. A budget whose amount is worked out from a rule reports the worked-out figure as its limit; the standing budget's own amount is not it. Every period reports the income that arrived in it, and where any budget names a priority, each row also reports how much of its limit that income funds.",
+          "What each budgeted category was allowed and what it actually spent, period by period. Group budgets, and the sums of sum_of_children groups, are in each period's groups beside the category rows; never add a group's figure to its members'. To say whether a whole period is over or under, use againstBudget: what the budgets allow, a group's own among them, and what was spent on what they cover, with nothing counted twice. A period's budgeted, available and spent add up the category rows alone, unbudgeted spending included. A budget belongs to a period unit, and this reports one at a time, defaulting to month: a weekly budget is not in a monthly report and its category reads limit: null, so check otherPeriodUnits before telling anybody a category is unbudgeted. Spending is signed, so a refund is negative and lowers the category it came back to. Figures stop at today where this person lives, whatever end date is asked for, and asOf is the day used. A period appears once per currency and there is no converted total, because this ledger holds no exchange rate. Set includeUnbudgeted to false for only the categories that have a budget. includeArchived counts spending through accounts since closed and is on by default, unlike every other report, because a budget's limit was never scoped to an account; set it false to ask the other question. Every period reports the income that arrived in it and the perimeter, which is what the accounts the budget is about held at its end, and, where anything rolls over, toAssign: the money inside that perimeter no envelope has claimed. A row that rolls over also carries what earlier periods handed it (carriedIn), what there was to spend (available) and what it hands on (carriedOut), and rollover says which period the carry was folded from and whether the fold hit its bound. A budget worked out from a rule reports the worked-out figure as its limit. Where any budget names a priority, each row also says how much of its limit that income funds.",
         inputSchema: budgetReportQuerySchema.strict(),
         outputSchema: mcpOutputSchema(budgetReportResultSchema),
         annotations: readAnnotations,
@@ -1378,7 +1623,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: toolInput({
           id: recordIdSchema,
           input: stageUpdateSchema.describe(
-            "The staged row's replacement draft, whole. Fields you leave out are cleared, not kept.",
+            "The staged row's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags and links.",
           ),
           idempotencyKey: idempotencyKeySchema,
         }),
@@ -1420,9 +1665,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // then do it" flow the description asks for.
         if (selection.dryRun) return runTool(() => deleteStages(actor, selection));
         return runTool(() =>
-          runIdempotentMcpMutation(actor, "stage.delete", idempotencyKey, input, (tx) =>
-            deleteStages(actor, selection, tx),
-          ),
+          deleteStages(actor, selection, { key: idempotencyKey, payload: input }),
         );
       },
     );
@@ -1431,7 +1674,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Bulk edit staged transactions",
         description:
-          "Atomically edit explicit versioned staged transactions or a previewed all-matching selection. Every row is validated again afterward, so filling in a missing account or category clears the issues that were blocking a commit. Account and type are refused on transfers, and dryRun validates without writing. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. The patch names categories by id only. With ledger:write, moving the last row off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget; with ledger:stage alone it is left standing, because removing one of the ledger's own records is a decision rather than a proposal.",
+          "Edit explicit versioned staged transactions or a previewed all-matching selection. Every row is validated again afterward, so filling in a missing account or category clears the issues that were blocking a commit. Account and type are refused on transfers, and dryRun validates without writing. A new category is left off transfers. An account in another currency is refused, and so is a category or type that would turn rows into refunds. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. The patch names categories by id only. With ledger:write, moving the last row off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget; with ledger:stage alone it is left standing, because removing one of the ledger's own records is a decision rather than a proposal.",
         inputSchema: bulkStageEditSchema.strict(),
         outputSchema: mcpOutputSchema(bulkStageEditMcpResultSchema),
         annotations: destructiveAnnotations,
@@ -1448,7 +1691,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Stage CSV transactions",
         description:
-          "Parse CSV text, preview it with dryRun, or place all rows in the staging queue. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
+          "Parse CSV text, preview it with dryRun, or place its rows in the staging queue. Rows whose status says the money has not moved are left out, and leftOut counts them. Every row goes to defaultAccountId or to the account newAccount opens, or with accountColumn to the account here of the name in that column; a name that matches none needs a decision first, and opening any account needs ledger:write. Categories named in the file are matched to ones that already exist. Creating a category or bringing an archived one back are ledger:write changes, so with only ledger:stage the row is staged under the category's name and the resolution is reported as deferred; committing it, which needs ledger:write, is what makes the category.",
         inputSchema: csvStageInputSchema.strict(),
         outputSchema: mcpOutputSchema(csvStageResultSchema),
         annotations: additiveAnnotations,
@@ -1456,14 +1699,190 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       (input) => {
         const options = {
           mayMutateCategories: scopes.has("ledger:write"),
+          mayCreateAccounts: scopes.has("ledger:write"),
         };
         // Both branches now, because stageCsv honors the key itself.
         return runTool(() => stageCsv(actor, input, options));
       },
     );
+    server.registerTool(
+      "stage_statement_file",
+      {
+        title: "Stage a bank statement file",
+        description:
+          "Place every line of a QIF, OFX, QFX or camt.053 file in the staging queue, or preview that with dryRun. Each row goes to the account the file names, or where it names none to defaultAccountId or the account newAccount opens. A line an earlier statement already brought is left out and counted in skippedCount, so overlapping statements are safe to stage. Opening an account needs ledger:write, and so does making a category a QIF names: with only ledger:stage the row carries the category's name, and committing it makes the category.",
+        inputSchema: statementStageInputSchema.strict(),
+        outputSchema: mcpOutputSchema(statementStageResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) =>
+        runTool(() =>
+          stageStatementFile(actor, input, {
+            mayMutateCategories: scopes.has("ledger:write"),
+            mayCreateAccounts: scopes.has("ledger:write"),
+          }),
+        ),
+    );
+    server.registerTool(
+      "propose_transaction_update",
+      {
+        title: "Propose a change to a transaction",
+        description:
+          "Ask for a change to a transaction that is already in the books, for the person to commit or discard. Nothing changes until they do. It is checked now as `update_transaction` would check it, so a change that could not be made is refused here, and one that would leave everything as it is, too. Replaces the draft rather than patching it, so read the transaction first and send it back changed.",
+        inputSchema: proposeTransactionUpdateSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "update_transaction" })),
+    );
+    server.registerTool(
+      "propose_bulk_edit",
+      {
+        title: "Propose a mass edit",
+        description:
+          "Ask for the same change to many committed transactions at once, for the person to commit or discard as one. It follows the rules of `bulk_edit_transactions`: no account or type change over a transfer, no category or type change over a split, and none that would turn entries into refunds.",
+        inputSchema: proposeBulkEditSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "bulk_edit_transactions" })),
+    );
+    server.registerTool(
+      "propose_bulk_delete",
+      {
+        title: "Propose deleting transactions",
+        description:
+          "Ask for one committed transaction or many to be deleted, for the person to commit or discard as one. Say in the note why each should go, such as which entry it repeats. A committed delete posts a reversal, so the person can still restore what it deleted.",
+        inputSchema: proposeBulkDeleteSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) =>
+        runTool(() => createProposal(actor, { ...input, kind: "bulk_delete_transactions" })),
+    );
+    server.registerTool(
+      "propose_category_merge",
+      {
+        title: "Propose a category merge",
+        description:
+          "Ask for categories that mean the same thing to be made one, for the person to commit or discard. `list_duplicate_categories` finds the ones spelled alike. Committed, it does what `merge_categories` does and the sources are gone, so say in the note why they are the same.",
+        inputSchema: proposeCategoryMergeSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "merge_categories" })),
+    );
+    server.registerTool(
+      "propose_payee_merge",
+      {
+        title: "Propose a payee merge",
+        description:
+          "Ask for several spellings of one payee to be made one, for the person to commit or discard. `list_duplicate_payees` finds the ones spelled alike; it takes judgment to see that two others are the same shop, so say in the note why they are.",
+        inputSchema: proposePayeeMergeSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "merge_payees" })),
+    );
+    server.registerTool(
+      "propose_transfer_join",
+      {
+        title: "Propose joining two halves of a transfer",
+        description:
+          "Ask for two records to be made one transfer, for the person to commit or discard. `get_transfer_matches` finds what a waiting row could be joined to. Where several fit, propose none and ask the person. Committed, it does what `join_transfer` does.",
+        inputSchema: proposeTransferJoinSchema,
+        outputSchema: mcpOutputSchema(proposalSummaryResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createProposal(actor, { ...input, kind: "join_transfer" })),
+    );
+    server.registerTool(
+      "discard_proposal",
+      {
+        title: "Discard a proposed change",
+        description:
+          "Drop a proposed change without making it. The books stay as they are, and the history keeps what was proposed. There is no undo, so confirm it with the person first unless the proposal is your own and you are replacing it.",
+        inputSchema: toolInput({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema }),
+        outputSchema: mcpOutputSchema(discardedProposalResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      ({ id, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "proposal.discard", idempotencyKey, { id }, (tx) =>
+            discardProposal(actor, id, tx),
+          ),
+        ),
+    );
   }
 
   if (scopes.has("ledger:write")) {
+    server.registerTool(
+      "create_saved_filter",
+      {
+        title: "Save a filter",
+        description:
+          "Save a set of filters under a name, to open on Transactions or Reports in the browser or to read back with `list_saved_filters`. It narrows a view and changes nothing in the books. Name a range such as this-month to have it move with the calendar, or give start and end to have it stay. One person keeps at most 100.",
+        inputSchema: savedFilterCreateSchema
+          .extend({ idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(savedFilterResultSchema),
+        annotations: additiveAnnotations,
+      },
+      ({ idempotencyKey, ...input }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "savedFilter.create", idempotencyKey, input, (tx) =>
+            createSavedFilter(actor, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "update_saved_filter",
+      {
+        title: "Rename a saved filter or change what it narrows by",
+        description:
+          "Change a saved filter's name or its filters, using the expected record version. Sending filters replaces them whole. The page it is on cannot change. Confirm it with the person when they did not ask for this exact change.",
+        inputSchema: savedFilterUpdateSchema
+          .extend({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(savedFilterResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, idempotencyKey, ...input }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(
+            actor,
+            "savedFilter.update",
+            idempotencyKey,
+            { id, ...input },
+            (tx) => updateSavedFilter(actor, id, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "delete_saved_filter",
+      {
+        title: "Delete a saved filter",
+        description:
+          "Delete a saved filter. Nothing it showed is touched. There is no undo, so confirm it with the person first. Needs the current version.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(deletedSavedFilterResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(
+            actor,
+            "savedFilter.delete",
+            idempotencyKey,
+            { id, expectedVersion },
+            (tx) => deleteSavedFilter(actor, id, expectedVersion, tx),
+          ),
+        ),
+    );
     server.registerTool(
       "create_category_group",
       {
@@ -1949,7 +2368,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Set preferences",
         description:
-          'Set the timezone, the default currency, or the color theme. What you leave out keeps its current value. The timezone decides what today means everywhere a date is worked out, so changing it changes which day an open-ended range stops at and which day an entry dated "today" lands on. Confirm it with the person before changing it; there is no version to check and no undo beyond setting it back. The theme is `system`, `light` or `dark`, where `system` follows whatever the person\'s own machine is set to and is the only one of the three that keeps following it when they change it. Set the theme only when asked to: it is what their screen looks like, and you cannot see it.',
+          'Set the timezone, the default currency, the color theme, or whether waiting rows are offered a category. What you leave out keeps its current value. The timezone decides what today means everywhere a date is worked out, so changing it changes which day an open-ended range stops at and which day an entry dated "today" lands on. Confirm it with the person before changing it; there is no version to check and no undo beyond setting it back. The theme is `system`, `light` or `dark`, where `system` follows whatever the person\'s own machine is set to and is the only one of the three that keeps following it when they change it. Set the theme only when asked to: it is what their screen looks like, and you cannot see it.',
         // Every field of the patch is optional, so without this an agent is
         // told `{ idempotencyKey }` alone is a valid call and finds out
         // otherwise from a runtime refusal. The service checks it too; this is
@@ -1957,10 +2376,8 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: preferencePatchSchema
           .extend({ idempotencyKey: idempotencyKeySchema })
           .refine(
-            (patch) =>
-              patch.timezone !== undefined ||
-              patch.defaultCurrency !== undefined ||
-              patch.theme !== undefined,
+            ({ idempotencyKey: _key, ...patch }) =>
+              Object.values(patch).some((value) => value !== undefined),
             { message: "Choose at least one preference to change" },
           )
           .strict(),
@@ -2004,7 +2421,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Update transaction template",
         description:
-          "Rename a template or replace what it remembers, using the expected record version. Sending a draft replaces it whole rather than merging, so a field left out of the new draft is dropped from the template. Confirm it with the person when they did not ask for this exact change. Transactions already made from it are untouched.",
+          "Rename a template or replace what it remembers, using the expected record version. Sending a draft replaces it whole rather than merging, so a field left out of the new draft is dropped from the template, but for its tags. Confirm it with the person when they did not ask for this exact change. Transactions already made from it are untouched.",
         inputSchema: toolInput({
           id: recordIdSchema,
           input: transactionTemplateUpdateSchema.describe("The template's new definition."),
@@ -2120,6 +2537,65 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         ),
     );
     server.registerTool(
+      "update_tag",
+      {
+        title: "Rename tag",
+        description:
+          "Rename a tag everywhere it is used, once the person has confirmed the new name. No entry changes. Refused where another tag has the name already: `merge_tags` makes the two one.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          input: tagUpdateSchema.describe("The tag's new name."),
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(tagResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, input, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "tag.update", idempotencyKey, { id, input }, (tx) =>
+            updateTag(actor, id, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "delete_tag",
+      {
+        title: "Delete tag",
+        description:
+          "Permanently delete a tag and take it off every transaction, staged row, template, recurrence and saved filter that has it. They otherwise stay as they are, and no money moves. Refused where one of the transactions is on a frozen account. There is no undo, so confirm it with the person first.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(deletedTagResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(async () => {
+          await expectTagged(actor, [id]);
+          return runIdempotentMcpMutation(
+            actor,
+            "tag.delete",
+            idempotencyKey,
+            { id, expectedVersion },
+            (tx) => deleteTag(actor, id, expectedVersion, tx),
+          );
+        }),
+    );
+    server.registerTool(
+      "merge_tags",
+      {
+        title: "Merge tags",
+        description:
+          "Put one tag in place of the others on every transaction, staged row, template, recurrence and saved filter, and remove the others. Refused where one of the transactions is on a frozen account. Confirm it with the person first: the source tags are gone afterward and there is no undo.",
+        inputSchema: tagMergeSchema.strict(),
+        outputSchema: mcpOutputSchema(mergedTagsResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      (input) => runTool(() => mergeTags(actor, input)),
+    );
+    server.registerTool(
       "merge_payees",
       {
         title: "Merge payees",
@@ -2158,7 +2634,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: toolInput({
           id: recordIdSchema,
           input: transactionUpdateSchema.describe(
-            "The transaction's replacement draft, whole. Fields you leave out are cleared, not kept, so read the transaction first and send it back changed.",
+            "The transaction's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags and links, so read the transaction first and send it back changed.",
           ),
           idempotencyKey: idempotencyKeySchema,
         }),
@@ -2172,7 +2648,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             "transaction.update",
             idempotencyKey,
             { id, input },
-            (tx) => updateTransaction(actor, id, input, tx),
+            (tx) => updateTransaction(actor, id, input, {}, tx),
           ),
         ),
     );
@@ -2181,7 +2657,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Bulk delete committed transactions",
         description:
-          "Atomically soft-delete explicit versioned transactions or a previewed all-matching selection. Rows already deleted are left alone, deleted rows stop affecting balances and reports, and dryRun validates without writing. Confirm it with the person first, and use dryRun to show them the count. Deleting posts a reversal rather than erasing, so it can be undone with `set_transaction_deleted`.",
+          "Soft-delete explicit versioned transactions or a previewed all-matching selection. Rows already deleted are left alone, deleted rows stop affecting balances and reports, and dryRun validates without writing. Confirm it with the person first, and use dryRun to show them the count. Deleting posts a reversal rather than erasing, so it can be undone with `set_transaction_deleted`.",
         inputSchema: bulkTransactionDeleteSchema.strict(),
         outputSchema: mcpOutputSchema(bulkTransactionEditMcpResultSchema),
         annotations: destructiveAnnotations,
@@ -2193,7 +2669,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Bulk edit committed transactions",
         description:
-          "Atomically edit explicit versioned transactions or a previewed all-matching selection. Transfers only accept common-field edits, account changes must preserve native currency, and dryRun validates without writing. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. Moving the last entry off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget.",
+          "Edit explicit versioned transactions or a previewed all-matching selection. Transfers only accept common-field edits and are left without a category, account changes must preserve native currency, and dryRun validates without writing. A selection holding even one split refuses a category or type change outright rather than flattening the split, so the whole call fails: leave splits out of the selection, or edit their legs one entry at a time. Confirm it with the person first, and use dryRun to show them the count before writing. Moving the last entry off a category also removes that category when nothing else refers to it — no transaction, staged row, template, recurrence or budget.",
         inputSchema: bulkTransactionEditSchema.strict(),
         outputSchema: mcpOutputSchema(bulkTransactionEditMcpResultSchema),
         annotations: destructiveAnnotations,
@@ -2232,7 +2708,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Commit staged transactions",
         description:
-          "Validate and atomically commit explicit staged transaction IDs; supports dry-run. Committing records them as transactions in the person's ledger — bookkeeping entries that move no real money — and they leave the review queue for good, so confirm it with the person first unless they asked for exactly this. Use dryRun to show them what would happen. A row that repeats something already in the ledger, or another row in the same call, refuses the whole call with DUPLICATE; send allowDuplicates only once the person has said the repeat is intended.",
+          "Validate and commit explicit staged transaction IDs; supports dry-run. Committing records them as transactions in the person's ledger — bookkeeping entries that move no real money — and they leave the review queue for good, so confirm it with the person first unless they asked for exactly this. Use dryRun to show them what would happen. A row that repeats something already in the ledger, or another row in the same call, refuses the whole call with DUPLICATE; send allowDuplicates only once the person has said the repeat is intended. Where rows were listed with a suggestedCategory, ask once whether to use them, and send the ones to use as suggestedCategories.",
         inputSchema: commitStageSchema.strict(),
         outputSchema: mcpOutputSchema(committedStagesResultSchema),
         annotations: destructiveAnnotations,
@@ -2240,11 +2716,79 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       (input) => runTool(() => commitStages(actor, input)),
     );
     server.registerTool(
+      "commit_proposal",
+      {
+        title: "Commit a proposed change",
+        description:
+          "Make a change that was proposed, whole or not at all, under the same checks as making it directly. A proposal whose records have changed since is refused and stays where it is. Read it with `get_proposal` and confirm it with the person first: a merge cannot be undone.",
+        inputSchema: proposalCommitSchema,
+        outputSchema: mcpOutputSchema(committedProposalResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      (input) => runTool(() => commitProposal(actor, input)),
+    );
+    server.registerTool(
+      "join_transfer",
+      {
+        title: "Join two halves of a transfer",
+        description:
+          "Make a waiting row and its other half one transfer, once the person has said they are. Two waiting rows become one waiting transfer. Where the other half is in the books, that transaction becomes the transfer, under everything `update_transaction` checks. Each keeps its own amount, and the transfer keeps both banks' references, so neither statement brings its half again. It can be undone with `undo_transfer_join`.",
+        inputSchema: joinTransferSchema.strict(),
+        outputSchema: mcpOutputSchema(transferJoinResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      (input) => runTool(() => joinTransfer(actor, input)),
+    );
+    server.registerTool(
+      "decline_transfer_match",
+      {
+        title: "Say two records are not one transfer",
+        description:
+          "Remember that the person has said these two are not one transfer, so that they are not offered as one again. It changes neither record, and joining them later is still possible.",
+        inputSchema: declineTransferSchema
+          .extend({ idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(declinedTransferResultSchema),
+        annotations: additiveAnnotations,
+      },
+      ({ idempotencyKey, ...input }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "transfer.decline", idempotencyKey, input, (tx) =>
+            declineTransfer(actor, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "undo_transfer_join",
+      {
+        title: "Undo a joined transfer",
+        description:
+          "Give back the two records a transfer was made of. The one that was taken in waits in the queue again. The other says what it said before the join, and stays in the books if it was in them, so a change made to the transfer since is lost: if there is one, confirm this with the person first. Read it with `get_transfer_join` first, and send the version it reports.",
+        inputSchema: toolInput({
+          id: recordIdSchema.describe("The joinId."),
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(undoneTransferJoinResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(
+            actor,
+            "transfer.undo",
+            idempotencyKey,
+            { id, expectedVersion },
+            (tx) => undoTransferJoin(actor, id, expectedVersion, tx),
+          ),
+        ),
+    );
+    server.registerTool(
       "add_ledger_file",
       {
         title: "Add a Simple Balance file to this ledger",
         description:
-          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; a part is all or nothing, and sending a part again with its key returns what it did. With preferences file it replaces the timezone, default currency and theme this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
+          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. With preferences file it replaces the settings this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
         inputSchema: ledgerFileAddInputSchema,
         outputSchema: mcpOutputSchema(ledgerFileAddResultSchema),
         // Destructive, not additive: `preferences: "file"` overwrites settings
@@ -2261,7 +2805,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Move a Simple Balance file into this ledger",
         description:
-          "Move a Simple Balance file, or one part of one, straight into this ledger's books. Only while every transaction and waiting staged row here came from a Simple Balance file — a new ledger, or one part-way through a move; otherwise use `add_ledger_file`, and `preview_ledger_file` says which applies in move.qualifies. Records are created, used or decided as `add_ledger_file` does them, except that an account or category the file's transactions name has to come in; read movePlan from the preview for the choices. Every transaction is written, deleted ones written and deleted again, archived accounts arrive archived with their transactions in them, and the part carrying the file's balances is refused, writing nothing, if any account comes out different. Send the parts in order, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. Files exported a date range at a time are moved oldest first, each into the accounts the earlier ones brought. What it writes is undone only by deleting each transaction and record, so confirm with the person first; with preferences file it also replaces this copy's timezone, default currency and theme, which `set_preferences` puts back.",
+          "Move a Simple Balance file, or one part of one, straight into this ledger's books. Only while every transaction and waiting staged row here came from a Simple Balance file — a new ledger, or one part-way through a move; otherwise use `add_ledger_file`, and `preview_ledger_file` says which applies in move.qualifies. Records are created, used or decided as `add_ledger_file` does them, except that an account or category the file's transactions name has to come in; read movePlan from the preview for the choices. Every transaction is written, deleted ones written and deleted again, archived accounts arrive archived with their transactions in them, and the part carrying the file's balances is refused, writing nothing, if any account comes out different. Send the parts in order, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. Files exported a date range at a time are moved oldest first, each into the accounts the earlier ones brought. What it writes is undone only by deleting each transaction and record, so confirm with the person first; with preferences file it also replaces this copy's settings, which `set_preferences` puts back.",
         inputSchema: ledgerFileMoveInputSchema,
         outputSchema: mcpOutputSchema(ledgerFileMoveResultSchema),
         // Destructive for the add's reason, `preferences: "file"`, and for its
@@ -2285,7 +2829,8 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
  * no `openid` and no `offline_access` — no id token and no refresh token — and
  * the agent would come back worse off than it went in.
  */
-const stepUpScope = (required: LedgerTier) => `openid profile email offline_access ${required}`;
+export const stepUpScope = (required: LedgerTier) =>
+  `openid profile email offline_access ${required}`;
 
 /**
  * An under-scoped call, answered before dispatch.

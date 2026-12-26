@@ -47,6 +47,8 @@ export const CSV_EXPORT_MAX_ROWS = 100_000;
  * browser's download and register keep the limits they had.
  */
 export const MCP_REGISTER_MAX_ENTRIES = 200;
+/** Fewer of an account statement's entries and a report figure's, which carry names as well as amounts. */
+export const MCP_NAMED_ENTRIES_MAX = 150;
 export const MCP_CSV_EXPORT_MAX_ROWS = 100;
 /**
  * And a size beside the row count, because a row is not a size: a note runs to
@@ -55,6 +57,14 @@ export const MCP_CSV_EXPORT_MAX_ROWS = 100;
  * above at their ordinary width with room to spare.
  */
 export const MCP_CSV_EXPORT_MAX_CHARACTERS = 60_000;
+/**
+ * And the same two for the transactions a proposed change lists. It carries as
+ * many as fit and says there are more, where the two above refuse: what was
+ * proposed is whole wherever it is shown, and the first of its rows are enough
+ * to recognize it by.
+ */
+export const MCP_PROPOSAL_MAX_TRANSACTIONS = 100;
+export const MCP_PROPOSAL_MAX_CHARACTERS = 60_000;
 
 /**
  * The most content one Simple Balance file carries beyond each row's fixed

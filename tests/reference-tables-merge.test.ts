@@ -79,9 +79,18 @@ const NOT_A_REFERENCE: Readonly<Record<string, string>> = {
     "The one that must never be rewritten. `before` and `after` are what a row looked like at a moment that has passed, and a merge that updated them would be changing the record of what somebody did — the opposite of what 2.6 asks for everywhere else. Preserving audit history is an AGENTS.md invariant in its own right.",
   idempotencyRecords:
     "A stored response, replayed verbatim so a second submit of the same request returns what the first one did. Rewriting it would make a replay answer differently from the call it is a replay of, which is the whole property.",
+  changeProposals:
+    "A request somebody has yet to decide, kept as it was made. A merge that takes a category or a spelling out from under one leaves it out of date, and committing one that is out of date is refused; rewriting it would commit something nobody proposed.",
   importBatches:
     "`mapping` is the column headings of somebody's bank file — which heading held the date, which held the amount. It names columns in a file, never a row in this ledger.",
+  oauthClient:
+    "A registered agent. Its lists are redirect addresses, scopes and contacts, all of them the agent's own words about itself.",
+  oauthRefreshToken:
+    "Scopes, and what was asked for when somebody signed in. Nothing of the ledger's.",
+  oauthAccessToken: "The same as the refresh token it was issued beside.",
   mcpSigningKeys: "Two JWKs. Cryptographic material, with no ledger reference in it.",
+  savedFilters:
+    "`filters` is what Transactions and Reports can be narrowed by, and neither page has a control for a category or a payee: each of those has a page of its own. `savedFilterSchemas` refuses both names, so there is nothing here for a merge to rewrite.",
   billingOperations:
     "`result` is what Stripe answered. It belongs to the vendor's side of the conversation and carries nothing of this ledger's.",
 };

@@ -35,11 +35,16 @@ import {
   movementSign,
 } from "../money.js";
 import { TemplateForm } from "../forms.js";
+import { MoneyInput } from "../MoneyInput.js";
 import { Link, useLocation } from "../router.js";
 import { allTimeSearch } from "../date-range.js";
 import { newIdempotencyKey } from "../idempotency.js";
 import type { TransactionTemplateBulkPatch, DraftAccountField } from "../../shared/domain.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
+import { BulkEditTagFields, bulkTagPatch } from "../bulk-edit.js";
+import { shownDraftTags, tagChoice } from "../tag-choice.js";
+import { EntryMarks, useTags } from "../tags.js";
+import { stagedRowTags } from "../staged-draft.js";
 
 const PAGE_SIZE = 25;
 
@@ -72,6 +77,8 @@ const BULK_FIELDS = [
 ] as const;
 
 type BulkField = (typeof BULK_FIELDS)[number]["key"];
+const noBulkTags = () => ({ addTags: false, removeTags: false });
+const emptyBulkTags = () => ({ addTags: tagChoice(), removeTags: tagChoice() });
 type BulkAction = "leave" | "set" | "clear";
 
 export const transactionTypeLabels: Record<string, string> = {
@@ -176,6 +183,10 @@ export default function TemplatesPage() {
     description: "",
     notes: "",
   });
+  const [tagsEnabled, setTagsEnabled] = useState(noBulkTags);
+  const [tagValues, setTagValues] = useState(emptyBulkTags);
+  const { tags } = useTags();
+  const bulkTags = bulkTagPatch(tagsEnabled, tagValues, tags);
   const removal = useConfirm<TransactionTemplate>();
   const bulkRemoval = useConfirm<number>();
 
@@ -360,6 +371,8 @@ export default function TemplatesPage() {
 
   const resetBulkForm = () => {
     setBulkProblem("");
+    setTagsEnabled(noBulkTags());
+    setTagValues(emptyBulkTags());
     setActions({
       type: "leave",
       payee: "leave",
@@ -400,7 +413,8 @@ export default function TemplatesPage() {
   const submitBulkEdit = (event: FormEvent) => {
     event.preventDefault();
     setBulkProblem("");
-    const patch: Record<string, unknown> = {};
+    if (bulkTags.blockedBecause) return;
+    const patch: Record<string, unknown> = { ...bulkTags.patch };
     for (const field of BULK_FIELDS) {
       const action = actions[field.key];
       if (action === "leave") continue;
@@ -425,7 +439,10 @@ export default function TemplatesPage() {
     bulkEdit.mutate(patch as TransactionTemplateBulkPatch);
   };
 
-  const anyChange = BULK_FIELDS.some((field) => actions[field.key] !== "leave");
+  const anyChange =
+    tagsEnabled.addTags ||
+    tagsEnabled.removeTags ||
+    BULK_FIELDS.some((field) => actions[field.key] !== "leave");
   /**
    * Split in two, because the two belong in different places and one of them
    * was blanking the list.
@@ -558,8 +575,9 @@ export default function TemplatesPage() {
                 // box does, and blaming the search to somebody who typed
                 // nothing sends them to the wrong control.
                 waysOut(ways)
-              : "Make one here, or open the menu on any transaction and choose “Save as template”."
+              : "A template fills in an entry you make often, so only what changed is left to type. Make one here, or open the menu on any transaction and choose “Save as template”."
           }
+          guide={templates.data?.length ? undefined : "track-your-spending"}
         />
       ) : (
         <div className="table-card">
@@ -627,6 +645,10 @@ export default function TemplatesPage() {
                       </td>
                       <th scope="row">
                         <strong>{template.name}</strong>
+                        <EntryMarks
+                          payee={template.name}
+                          tags={shownDraftTags(stagedRowTags(template.draft), tags)}
+                        />
                       </th>
                       <td>
                         {template.draft.type ? (
@@ -672,7 +694,7 @@ export default function TemplatesPage() {
                           <span className="template-blank">blank</span>
                         )}
                       </td>
-                      <td className="align-right">
+                      <td className="align-right" data-label="Used">
                         {/* This link's whole text is an all-time count, so
                             11.7 applies to it as plainly as it does to the
                             post-import review link: it has to open on the rows
@@ -697,7 +719,7 @@ export default function TemplatesPage() {
                           </span>
                         ) : null}
                       </td>
-                      <td>
+                      <td data-label="Reminder">
                         {template.notification ? (
                           <div className="cell-with-badge">
                             <Badge tone={template.notification.repeats ? "blue" : undefined}>
@@ -797,9 +819,9 @@ export default function TemplatesPage() {
             <Button
               type="submit"
               form="template-bulk-edit-form"
-              disabled={!anyChange}
+              disabled={!anyChange || Boolean(bulkTags.blockedBecause)}
               loading={bulkEdit.isPending}
-              disabledReason="Change at least one field above."
+              disabledReason={bulkTags.blockedBecause ?? "Change at least one field above."}
             >
               Apply changes
             </Button>
@@ -917,14 +939,17 @@ export default function TemplatesPage() {
                         setValues((current) => ({ ...current, notes: event.target.value }))
                       }
                     />
+                  ) : field.key === "amount" ? (
+                    <MoneyInput
+                      aria-label={moneyLabel("New amount", selectionCurrency)}
+                      value={values.amount}
+                      disabled={action !== "set"}
+                      required={action === "set"}
+                      onChange={(amount) => setValues((current) => ({ ...current, amount }))}
+                    />
                   ) : (
                     <Input
-                      aria-label={
-                        field.key === "amount"
-                          ? moneyLabel("New amount", selectionCurrency)
-                          : `New ${field.label.toLowerCase()}`
-                      }
-                      inputMode={field.key === "amount" ? "decimal" : undefined}
+                      aria-label={`New ${field.label.toLowerCase()}`}
                       value={values[field.key]}
                       disabled={action !== "set"}
                       required={action === "set"}
@@ -939,6 +964,12 @@ export default function TemplatesPage() {
                 </div>
               );
             })}
+            <BulkEditTagFields
+              values={tagValues}
+              enabled={tagsEnabled}
+              onEnabled={(field, on) => setTagsEnabled((current) => ({ ...current, [field]: on }))}
+              onValue={(patch) => setTagValues((current) => ({ ...current, ...patch }))}
+            />
           </div>
         </form>
       </Modal>

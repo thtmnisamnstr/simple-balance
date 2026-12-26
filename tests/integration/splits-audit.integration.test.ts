@@ -227,6 +227,41 @@ integration("defects the audit claimed", () => {
     expect(legCategories(edit.after)).toEqual([first.id, third.id]);
   });
 
+  it("records the legs a category merge relabeled, before and after", async () => {
+    const kept = await createCategory(actor, { name: "Merge kept", kind: "expense" });
+    const gone = await createCategory(actor, { name: "Merge gone", kind: "expense" });
+    const beside = await createCategory(actor, { name: "Merge beside", kind: "expense" });
+    const created = await createTransaction(
+      actor,
+      {
+        type: "withdrawal",
+        date: "2026-03-02",
+        payee: "Costco merge history",
+        fromAccountId: usdId,
+        amount: "30.00",
+        legs: [
+          { categoryId: gone.id, amount: "20.00" },
+          { categoryId: beside.id, amount: "10.00" },
+        ],
+      } as never,
+      "audit-leg-merge",
+    );
+    await mergeCategories(actor, {
+      sourceCategoryIds: [gone.id],
+      targetCategoryId: kept.id,
+      targetExpectedVersion: kept.version,
+      expectedVersions: { [gone.id]: gone.version },
+    });
+    const { items } = await listAuditEvents(actor, { limit: 10 });
+    const merge = items.find(
+      (event) => event.entityId === created.id && event.operation === "category_merge",
+    )!;
+    const legCategories = (payload: unknown) =>
+      (payload as { legs: { categoryId: string }[] }).legs.map((leg) => leg.categoryId);
+    expect(legCategories(merge.before)).toEqual([gone.id, beside.id]);
+    expect(legCategories(merge.after)).toEqual([kept.id, beside.id]);
+  });
+
   it("counts a staged split's legs against its categories", async () => {
     const summaries = await listCategorySummaries(actor);
     const pets = summaries.find((one) => one.name === "Pets")!;

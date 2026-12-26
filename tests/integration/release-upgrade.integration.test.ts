@@ -195,6 +195,7 @@ integration("upgrading a ledger from the oldest supported state to this one", ()
       "web",
       "mcp",
       "schedule",
+      "http",
     ]);
 
     // And the recurrence table arrives empty, so nothing was invented for a

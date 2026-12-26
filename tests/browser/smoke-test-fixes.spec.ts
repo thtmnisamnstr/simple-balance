@@ -338,3 +338,65 @@ test("a badge's icon keeps its distance from its words", async () => {
   });
   expect(gap).toBeGreaterThanOrEqual(3);
 });
+
+/**
+ * The queue's amount cell, left with a question in it by pressing something else.
+ *
+ * The question is a line taller than the amount, so asked in the middle of the
+ * press it moved the thing being pressed and the browser made no click of it.
+ * And what was pressed next was Commit, over an amount still only on screen.
+ */
+test("an amount still in question holds its row, whatever is pressed next", async () => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  for (const [payee, amount] of [
+    ["Held above", "70.00"],
+    ["Held below", "60.00"],
+  ]) {
+    await post("/api/v1/staged-transactions", {
+      idempotencyKey: randomUUID(),
+      draft: { type: "withdrawal", date: today, payee, amount, fromAccountId: accountId },
+    });
+  }
+  await page.goto("/staged");
+  const row = page.getByRole("row", { name: /Held below/ });
+  const cell = page.getByLabel(/^Amount of Held below/);
+  const type = async (text: string) => {
+    await row.getByRole("button", { name: /edit the amount of/ }).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(text);
+  };
+  const held = async () => {
+    await expect(cell).toBeFocused();
+    await expect(cell).toHaveValue("1,250");
+    await expect(row.getByRole("button", { name: "Use 1250.00" })).toBeVisible();
+  };
+  const refused = alertSaying("Settle the amount of Held below first. Nothing was committed.");
+
+  // Pressed with a pointer, which is where the first press was lost.
+  await type("1,250");
+  await row.getByRole("button", { name: "Commit Held below" }).click();
+  await expect(refused).toBeVisible();
+  await held();
+  // Another cell, in the row above and so clear of what the question moves.
+  await page.getByRole("button", { name: /edit the payee of Held above/ }).click();
+  await held();
+  await page.keyboard.press("Escape");
+  await expect(refused).toHaveCount(0);
+
+  // By the keyboard, where Commit is the next stop after the amount.
+  await type("1,250");
+  await page.keyboard.press("Tab");
+  await row.getByRole("button", { name: "Commit Held below" }).press("Enter");
+  await expect(refused).toBeVisible();
+  await held();
+
+  await row.getByRole("button", { name: "Use 1250.00" }).click();
+  await page.keyboard.press("Enter");
+  await expect(row.getByRole("button", { name: /1,250\.00, edit the amount of/ })).toBeVisible();
+  await row.getByRole("button", { name: "Commit Held below" }).click();
+  await expect(alertSaying("Held below committed.")).toBeVisible();
+  const { items } = (await (
+    await page.request.get("/api/v1/transactions?search=Held%20below")
+  ).json()) as { items: { sourceAmount: string }[] };
+  expect(items.map((item) => item.sourceAmount)).toEqual(["1250"]);
+});

@@ -79,14 +79,14 @@ const filedUnderRetired: Transaction = {
   version: 2,
 };
 
-function mount(node: React.ReactNode) {
+function mount(node: React.ReactNode, suggestions: string[] = []) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
       mutations: { retry: false },
     },
   });
-  client.setQueryData(["payees", "suggestions", ""], []);
+  client.setQueryData(["payees", "suggestions", ""], suggestions);
   client.setQueryData(["transaction-templates"], []);
   return render(
     <QueryClientProvider client={client}>
@@ -296,5 +296,80 @@ describe("the reminder preview", () => {
 
     fireEvent.change(screen.getByLabelText(/Every N months/), { target: { value: "0" } });
     expect(previewDates(container)).toBe(0);
+  });
+});
+
+/**
+ * Two names are one here once case and spacing are set aside, so "Gas " is the
+ * "Gas" already in the ledger. Putting that spelling in at the keystroke took
+ * the space away, and "Gas Station" could only be typed as "GasStation".
+ */
+describe("typing a name that starts with one already here", () => {
+  const typeOut = (field: HTMLElement, text: string) => {
+    for (let length = 1; length <= text.length; length += 1) {
+      const next = text.slice(0, length);
+      fireEvent.change(field, { target: { value: next } });
+      expect(field).toHaveValue(next);
+    }
+  };
+
+  it("lets a payee be typed to the end", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(["Gas"])),
+    );
+    mount(<TransactionForm accounts={[checking]} categories={[groceries]} onDone={vi.fn()} />, [
+      "Gas",
+    ]);
+    const payee = screen.getByLabelText("Payee");
+    typeOut(payee, "gas station");
+    fireEvent.blur(payee);
+    expect(payee).toHaveValue("gas station");
+  });
+
+  it("lets a category be typed to the end, and still settles on one that is here", () => {
+    const gas: Category = { ...groceries, name: "Gas" };
+    mount(<TransactionForm accounts={[checking]} categories={[gas]} onDone={vi.fn()} />);
+    const category = screen.getByRole("combobox", { name: /category/i });
+    typeOut(category, "gas station");
+    expect(screen.getByText(/Saving will add “gas station”/)).toBeInTheDocument();
+    fireEvent.change(category, { target: { value: "gas " } });
+    fireEvent.blur(category);
+    expect(category).toHaveValue("Gas");
+  });
+});
+
+/**
+ * A deposit and a withdrawal show one account each, and changing between them
+ * showed whichever the other field held: nothing here, and the first account in
+ * the list on an entry. The one on screen is the one somebody chose.
+ */
+describe("changing the type of something stored", () => {
+  const chosen = (label: RegExp) => screen.getByLabelText<HTMLSelectElement>(label).value;
+
+  it("keeps a template's account", () => {
+    mount(
+      <TemplateForm
+        accounts={[checking, savings]}
+        categories={[groceries]}
+        initialDraft={{ type: "withdrawal", payee: "Market", fromAccountId: savings.id }}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Deposit/ }));
+    expect(chosen(/^(Account|To account)/)).toBe(savings.id);
+  });
+
+  it("keeps a recurring transaction's account", () => {
+    mount(
+      <RecurrenceForm
+        accounts={[checking, savings]}
+        categories={[groceries]}
+        initialShape={{ type: "withdrawal", payee: "Market", fromAccountId: savings.id }}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Deposit/ }));
+    expect(chosen(/^(Account|To account)/)).toBe(savings.id);
   });
 });

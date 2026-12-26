@@ -4,16 +4,14 @@ import {
   addDays,
   calendarDayIn,
   clockTimeIn,
+  latestOwed,
   nextOccurrenceAfter,
   type RecurrenceMonthPolicy,
   type RecurrencePosition,
   type RecurrenceWeekendPolicy,
 } from "../../shared/recurrence-dates.js";
 import { getConfig } from "../config.js";
-import {
-  configuredRecurrenceCatchUpLimit,
-  configuredRecurrenceClaimLimit,
-} from "../config-limits.js";
+import { configuredRecurrenceClaimLimit } from "../config-limits.js";
 import { getDb } from "../db/client.js";
 import { templateNotifications, transactionTemplates, user } from "../db/schema.js";
 import { log } from "../log.js";
@@ -86,6 +84,27 @@ function nextNotificationAfter(
     after = occurrence.occurrenceDate;
   }
   return null;
+}
+
+/**
+ * The one message a sweep sends for a template, `latestOwed` for a schedule.
+ *
+ * It was reached by stepping forward from the last one sent, fifty at a time, so
+ * a monthly reminder started years back caught up over several sweeps and sent a
+ * message for each.
+ */
+function owedNow(
+  rule: NotificationRule,
+  cursor: string | null,
+  today: string,
+  isDue: (sendDate: string) => boolean,
+): NotificationOccurrence | null {
+  if (rule.frequency === null) {
+    const only = nextNotificationAfter(rule, cursor);
+    return only && isDue(only.sendDate) ? only : null;
+  }
+  const found = latestOwed({ ...rule, frequency: rule.frequency }, cursor, today, isDue);
+  return found && { occurrenceDate: found.occurrenceDate, sendDate: found.postedDate! };
 }
 
 export const notificationRuleOf = (row: {
@@ -320,28 +339,24 @@ async function claimDueNotification(
       .from(templateNotifications)
       .innerJoin(
         transactionTemplates,
-        eq(transactionTemplates.id, templateNotifications.templateId),
+        // The owner as well, though the id alone is unique: a cluster refuses
+        // to lock rows joined on anything but what they are distributed by.
+        and(
+          eq(transactionTemplates.userId, templateNotifications.userId),
+          eq(transactionTemplates.id, templateNotifications.templateId),
+        ),
       )
       .where(and(eq(templateNotifications.id, id), eq(templateNotifications.userId, userId)))
       .for("update", { skipLocked: true });
     if (!row) return null;
 
     const rule = notificationRuleOf(row.notification);
-    const limit = configuredRecurrenceCatchUpLimit();
-    let cursor = row.notification.lastNotifiedDate;
-    let owed: NotificationOccurrence | null = null;
-    for (let step = 0; step < limit; step += 1) {
-      const next = nextNotificationAfter(rule, cursor);
-      if (!next) break;
-      if (!notificationIsDue(next.sendDate, row.notification.notifyAt, today, nowTime)) {
-        break;
-      }
-      owed = next;
-      cursor = next.occurrenceDate;
-    }
+    const owed = owedNow(rule, row.notification.lastNotifiedDate, today, (sendDate) =>
+      notificationIsDue(sendDate, row.notification.notifyAt, today, nowTime),
+    );
     if (!owed) return null;
 
-    const following = nextNotificationAfter(rule, cursor);
+    const following = nextNotificationAfter(rule, owed.occurrenceDate);
     await tx
       .update(templateNotifications)
       .set({

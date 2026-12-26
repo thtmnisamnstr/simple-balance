@@ -124,7 +124,7 @@ function renderPage({
   render(
     <QueryClientProvider client={client}>
       <BrowserRouter>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );
@@ -157,12 +157,12 @@ describe("the page", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 1, name: "Import and export" })).toBeVisible();
     expect(document.title).toMatch(/^Import and export/);
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     expect(csv.compareDocumentPosition(exportSection())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     // One level down from each section's heading, so the outline reads as two
     // sections rather than as eight peers.
     expect(
-      await within(csv).findByRole("heading", { level: 3, name: "Choose a CSV file" }),
+      await within(csv).findByRole("heading", { level: 3, name: "Choose a file" }),
     ).toBeVisible();
     expect(within(csv).getByRole("heading", { level: 3, name: "File preview" })).toBeVisible();
     // And the preview's empty state one level under its panel, not beside it.
@@ -175,23 +175,17 @@ describe("the page", () => {
    * account to post a CSV against still has categories, templates and settings
    * to export.
    */
-  it("keeps a CSV import with nothing to post against inside its own section", async () => {
+  it("offers a CSV import with no account here, since a file can name its own", async () => {
     renderPage({ accounts: [] });
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
-    expect(
-      await within(csv).findByRole("heading", { name: "No account to import into" }),
-    ).toBeVisible();
-    // The way there, as the frozen branch beside it has always offered.
-    expect(within(csv).getByRole("link", { name: "Go to Accounts" })).toHaveAttribute(
-      "href",
-      "/accounts",
-    );
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
+    expect(await within(csv).findByRole("heading", { name: "Choose a file" })).toBeVisible();
+    expect(within(csv).queryByRole("heading", { name: "Every account is frozen" })).toBeNull();
     expect(exportButton()).toBeEnabled();
   });
 
   it("keeps the empty state for every account frozen inside the CSV section too", async () => {
     renderPage({ accounts: [{ ...CHECKING, frozen: true }] });
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     expect(
       await within(csv).findByRole("heading", { name: "Every account is frozen" }),
     ).toBeVisible();

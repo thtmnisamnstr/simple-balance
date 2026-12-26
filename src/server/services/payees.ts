@@ -18,6 +18,7 @@ import {
 } from "../db/schema.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
 import { notFound, validationError } from "./errors.js";
+import { isPayee } from "./payee-sql.js";
 import { stagedDuplicateKey } from "./transactions.js";
 import {
   auditedRow,
@@ -78,18 +79,12 @@ export async function payeeSummaries(executor: Executor, actor: Actor) {
  * already uses on the same column, so the two spellings are checked against
  * each other in tests rather than trusted.
  */
-export async function payeeSummariesMatching(
-  executor: Executor,
-  actor: Actor,
-  normalizedName: string,
-) {
-  const normalize = (column: SQL) =>
-    sql`lower(regexp_replace(trim(normalize(${column}, NFKC)), '\\s+', ' ', 'g')) = ${normalizedName}`;
+export async function payeeSummariesMatching(executor: Executor, actor: Actor, name: string) {
   const rows = await summariesWhere(
     executor,
     actor,
-    normalize(sql`payee`),
-    normalize(sql`draft ->> 'payee'`),
+    isPayee(sql`payee`, name),
+    isPayee(sql`draft ->> 'payee'`, name),
   );
   // Re-checked with the JavaScript rule before anything groups by it. The SQL
   // spelling exists for the expression indexes and matches it for every name
@@ -97,9 +92,8 @@ export async function payeeSummariesMatching(
   // character-for-character toLowerCase() and \s — Turkish İ and the NEL
   // control differ — and the dangerous direction is SQL matching MORE than
   // JavaScript would: a group would then hold a spelling the merge's own rule
-  // says is a different payee. The filter closes that direction; a spelling
-  // SQL misses stays missed, which costs a duplicate-group entry rather than
-  // a wrong merge.
+  // says is a different payee. The filter closes that direction.
+  const normalizedName = normalizeHumanName(name);
   return rows.filter((row) => normalizeHumanName(row.name) === normalizedName);
 }
 
@@ -269,7 +263,7 @@ export async function resolveCanonicalPayee(tx: DbTransaction, actor: Actor, inp
   // one name in hand is asked about directly: this runs on every single
   // transaction write, and grouping the tenant's whole ledger to answer for one
   // payee is a scan per saved entry.
-  const matches = cache.complete ? [] : await payeeSummariesMatching(tx, actor, normalizedName);
+  const matches = cache.complete ? [] : await payeeSummariesMatching(tx, actor, cleaned);
   const resolved = matches.length ? cleanHumanName(preferredPayee(matches)!.name) : cleaned;
   cache.names.set(normalizedName, resolved);
   return resolved;
@@ -400,6 +394,25 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
           .returning()
       : [];
 
+    // What a joined entry said before is what undoing the join puts back, so a
+    // spelling left in it would bring the merged one back with it.
+    await tx
+      .update(stagedTransactions)
+      .set({
+        joinedDraft: sql`jsonb_set(
+          ${stagedTransactions.joinedDraft},
+          '{payee}',
+          to_jsonb(${parsed.targetPayee}::text)
+        )`,
+      })
+      .where(
+        and(
+          eq(stagedTransactions.userId, actor.userId),
+          eq(stagedTransactions.status, "joined"),
+          inArray(sql<string>`${stagedTransactions.joinedDraft} ->> 'payee'`, sourcePayees),
+        ),
+      );
+
     const transactionBeforeById = new Map(transactionRowsBefore.map((row) => [row.id, row]));
     for (const updated of updatedTransactions) {
       await writeAudit(tx, actor, {
@@ -422,7 +435,7 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
         const key = stagedDuplicateKey(parsed.data);
         return key === row.duplicateKey ? null : { id: row.id, key };
       })
-      .filter((entry): entry is { id: string; key: string | null } => entry !== null);
+      .filter((entry): entry is { id: string; key: string } => entry !== null);
     if (rekeyed.length) {
       // One statement over a values list rather than one per row: a merge can
       // cover the whole queue.

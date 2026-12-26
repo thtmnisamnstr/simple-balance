@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Client as PgClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 /**
  * Every route that names a record in its path, asked for by somebody the record
@@ -51,6 +52,8 @@ const ROUTES = [
 const NOT_A_RECORD: Record<string, string> = {
   "GET /api/v1/reports/:report":
     "names one of the report kinds, which every person has; there is nobody else's to reach",
+  "GET /api/v1/reports/:report/entries":
+    "the same, and the accounts and tags in its query are looked for among this person's alone",
 };
 
 type Record_ = { id: string; version: number };
@@ -58,12 +61,16 @@ type Seed = {
   account: Record_;
   category: Record_;
   group: Record_;
+  savedFilter: Record_;
   plan: Record_;
   entry: Record_;
   transaction: Record_;
   stage: Record_;
   recurrence: Record_;
   template: Record_;
+  tag: Record_;
+  proposal: { id: string };
+  join: { id: string; transfer: Record_ };
   clientId: string;
   draft: Record<string, unknown>;
 };
@@ -84,6 +91,12 @@ const PROBES: Record<string, Probe> = {
   "GET /api/v1/accounts/:id": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/balances": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/register": (seed) => ({ id: seed.account.id }),
+  "GET /api/v1/accounts/:id/statement": (seed) => ({ id: seed.account.id }),
+  "PUT /api/v1/saved-filters/:id": (seed) => ({
+    id: seed.savedFilter.id,
+    body: { name: "Taken over", expectedVersion: seed.savedFilter.version },
+  }),
+  "DELETE /api/v1/saved-filters/:id": (seed) => versioned(seed.savedFilter),
   "PUT /api/v1/accounts/:id": (seed) => ({
     id: seed.account.id,
     body: { name: "Taken over", expectedVersion: seed.account.version },
@@ -138,6 +151,12 @@ const PROBES: Record<string, Probe> = {
   "GET /api/v1/staged-transactions/:id": (seed) => ({ id: seed.stage.id }),
   "GET /api/v1/staged-transactions/:id/duplicate": (seed) => ({ id: seed.stage.id }),
   "GET /api/v1/staged/:id/duplicate": (seed) => ({ id: seed.stage.id }),
+  "GET /api/v1/staged-transactions/:id/transfer-matches": (seed) => ({ id: seed.stage.id }),
+  "GET /api/v1/transfer-joins/:id": (seed) => ({ id: seed.join.id }),
+  "DELETE /api/v1/transfer-joins/:id": (seed) => ({
+    id: seed.join.id,
+    body: { expectedVersion: seed.join.transfer.version },
+  }),
   "PUT /api/v1/staged-transactions/:id": (seed) => ({
     id: seed.stage.id,
     body: {
@@ -145,6 +164,8 @@ const PROBES: Record<string, Probe> = {
       expectedVersion: seed.stage.version,
     },
   }),
+  "GET /api/v1/proposals/:id": (seed) => ({ id: seed.proposal.id }),
+  "DELETE /api/v1/proposals/:id": (seed) => ({ id: seed.proposal.id, body: {} }),
   "GET /api/v1/recurrences/:id": (seed) => ({ id: seed.recurrence.id }),
   "PUT /api/v1/recurrences/:id": (seed) => ({
     id: seed.recurrence.id,
@@ -157,6 +178,11 @@ const PROBES: Record<string, Probe> = {
     body: { name: "Taken over", expectedVersion: seed.template.version },
   }),
   "DELETE /api/v1/transaction-templates/:id": (seed) => versioned(seed.template),
+  "PUT /api/v1/tags/:id": (seed) => ({
+    id: seed.tag.id,
+    body: { name: "Taken over", expectedVersion: seed.tag.version },
+  }),
+  "DELETE /api/v1/tags/:id": (seed) => versioned(seed.tag),
   "DELETE /api/v1/connected-apps/:clientId": (seed) => ({ id: seed.clientId, body: {} }),
 };
 
@@ -275,18 +301,26 @@ integration("another person's record, by every route that names one", () => {
       name: "Owner fixed costs",
       policy: "standalone",
     });
+    const savedFilter = await created<Record_>("/api/v1/saved-filters", {
+      page: "transactions",
+      name: "Owner filter",
+      filters: { accountIds: [account.id] },
+    });
     const draft = {
       type: "withdrawal",
       date: "2026-02-01",
       payee: "Owner Only Payee",
       fromAccountId: account.id,
       categoryId: category.id,
+      tagNames: ["Owner only tag"],
       amount: "40.00",
     };
     const transaction = await created<Record_>("/api/v1/transactions", {
       idempotencyKey: "tenant-routes-transaction",
       draft,
     });
+    const tags = (await (await request("owner", "/api/v1/tags")).json()) as { items: Record_[] };
+    const tag = tags.items[0]!;
     const stage = await created<Record_>("/api/v1/staged-transactions", {
       idempotencyKey: "tenant-routes-stage",
       draft: { ...draft, amount: "41.00" },
@@ -319,52 +353,60 @@ integration("another person's record, by every route that names one", () => {
       draft: { type: "withdrawal", payee: "Corner Market", fromAccountId: account.id },
     });
 
+    const proposal = await created<{ id: string }>("/api/v1/proposals", {
+      kind: "update_transaction",
+      transactionId: transaction.id,
+      expectedVersion: transaction.version,
+      draft: { ...draft, amount: "42.00" },
+      idempotencyKey: "tenant-routes-proposal",
+    });
+
+    const savings = await created<Record_>("/api/v1/accounts", {
+      name: "Owner Savings",
+      type: "savings",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "0",
+    });
+    const halves = [];
+    for (const half of [
+      { type: "withdrawal", fromAccountId: account.id },
+      { type: "deposit", toAccountId: savings.id },
+    ]) {
+      halves.push(
+        await created<Record_>("/api/v1/staged-transactions", {
+          idempotencyKey: `tenant-routes-${half.type}`,
+          draft: { ...half, date: "2026-02-03", payee: "Owner Only Transfer", amount: "77.00" },
+        }),
+      );
+    }
+    const join = await created<Seed["join"]>("/api/v1/transfer-joins", {
+      stagedId: halves[0]!.id,
+      expectedVersion: halves[0]!.version,
+      other: { kind: "staged", id: halves[1]!.id, expectedVersion: halves[1]!.version },
+      idempotencyKey: "tenant-routes-join",
+    });
+
     // An agent connected to the first person, which only the OAuth flow makes,
     // so its three rows are written directly as that flow would leave them.
-    const { getDb } = client;
-    const schema = await import("../../src/server/db/schema.js");
     const clientId = "tenant-routes-agent";
-    await getDb()
-      .insert(schema.oauthApplication)
-      .values({
-        id: `app-${clientId}`,
-        name: "Owner's agent",
-        clientId,
-        redirectUrls: "http://127.0.0.1:7777/callback",
-        type: "web",
-      });
-    await getDb()
-      .insert(schema.oauthConsent)
-      .values({
-        id: `consent-${clientId}`,
-        clientId,
-        userId: owner.userId,
-        scopes: "openid ledger:read",
-        consentGiven: true,
-      });
-    await getDb()
-      .insert(schema.oauthAccessToken)
-      .values({
-        id: `token-${clientId}`,
-        accessToken: `access-${clientId}`,
-        refreshToken: `refresh-${clientId}`,
-        accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
-        refreshTokenExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        clientId,
-        userId: owner.userId,
-        scopes: "openid ledger:read",
-      });
+    await seedAgent(clientId, "Owner's agent");
+    await seedGrant(owner.userId, clientId, "openid ledger:read");
 
     seed = {
       account,
       category,
       group,
+      savedFilter,
       plan,
       entry,
       transaction,
       stage,
       recurrence,
       template,
+      tag,
+      proposal,
+      join,
       clientId,
       draft,
     };
@@ -423,8 +465,16 @@ integration("another person's record, by every route that names one", () => {
     expect(await versionOf(`/api/v1/transaction-templates/${seed.template.id}`)).toBe(
       seed.template.version,
     );
+    const tags = (await (await request("owner", "/api/v1/tags")).json()) as { items: Record_[] };
+    expect(tags.items).toEqual([seed.tag]);
     const groups = (await (await request("owner", "/api/v1/category-groups")).json()) as Record_[];
     expect(groups.find((group) => group.id === seed.group.id)?.version).toBe(seed.group.version);
+    const filters = (await (await request("owner", "/api/v1/saved-filters")).json()) as {
+      items: Record_[];
+    };
+    expect(filters.items.find((filter) => filter.id === seed.savedFilter.id)?.version).toBe(
+      seed.savedFilter.version,
+    );
     const entries = (await (await request("owner", "/api/v1/budget-entries")).json()) as Record_[];
     expect(entries.find((entry) => entry.id === seed.entry.id)?.version).toBe(seed.entry.version);
     const agents = JSON.stringify(await (await request("owner", "/api/v1/connected-apps")).json());

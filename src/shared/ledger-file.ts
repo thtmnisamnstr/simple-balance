@@ -311,6 +311,14 @@ const accountSchema = z.discriminatedUnion("detail", [
     .strict(),
 ]);
 
+/**
+ * The tags on a record, by name and nowhere listed on their own: a name is the
+ * whole of a tag, so one here under the same name is the same tag and there is
+ * nothing to ask. Since 0.2.3, and only where there are some, so that a file
+ * from somebody who uses none is still one an earlier release can read.
+ */
+const tagNames = transactionLegSchema.shape.tagNames;
+
 const templateDraftFields = transactionTemplateDraftSchema.shape;
 const templateLegFields = transactionTemplateLegSchema.shape;
 
@@ -340,6 +348,7 @@ const templateDraftSchema = z
             categoryName: templateLegFields.categoryName,
             amount: exactAmount(templateLegFields.amount).optional(),
             note: templateLegFields.note,
+            tagNames,
           })
           .strict(),
       )
@@ -347,6 +356,7 @@ const templateDraftSchema = z
       .max(MAX_TRANSACTION_LEGS, SPLIT_TOO_LONG)
       .optional(),
     notes: templateDraftFields.notes,
+    tagNames,
   })
   .strict();
 
@@ -391,6 +401,7 @@ const recurrenceLeg = z
     categoryName: recurrenceLegFields.categoryName,
     amount: exactAmount(recurrenceLegFields.amount),
     note: recurrenceLegFields.note,
+    tagNames,
   })
   .strict();
 
@@ -415,6 +426,7 @@ const recurrenceShapeCommon = {
     .max(MAX_TRANSACTION_LEGS, SPLIT_TOO_LONG)
     .optional(),
   notes: shapeFields.notes,
+  tagNames,
 };
 
 const recurrenceShape = z.discriminatedUnion("type", [
@@ -515,6 +527,7 @@ const entryLeg = z
     category: keySchema.nullable(),
     amount: exactAmount(transactionLegSchema.shape.amount),
     note: transactionLegSchema.shape.note,
+    tagNames,
   })
   .strict();
 
@@ -551,6 +564,9 @@ const entryCommon = {
   description: templateDraftFields.description,
   notes: depositFields.notes,
   externalId: depositFields.externalId,
+  tagNames,
+  // Since 0.2.3, as the tags are.
+  links: depositFields.links,
   template: keySchema.optional(),
   deleted: z.literal(true).optional(),
 };
@@ -581,6 +597,8 @@ const entrySchema = z.discriminatedUnion("type", [
       legs: entryLegs.optional(),
       notes: entryCommon.notes,
       externalId: entryCommon.externalId,
+      tagNames: entryCommon.tagNames,
+      links: entryCommon.links,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -599,6 +617,8 @@ const entrySchema = z.discriminatedUnion("type", [
       legs: entryLegs.optional(),
       notes: entryCommon.notes,
       externalId: entryCommon.externalId,
+      tagNames: entryCommon.tagNames,
+      links: entryCommon.links,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -622,6 +642,11 @@ const entrySchema = z.discriminatedUnion("type", [
       category: keySchema.optional(),
       notes: entryCommon.notes,
       externalId: entryCommon.externalId,
+      tagNames: entryCommon.tagNames,
+      links: entryCommon.links,
+      // Since 0.2.3. A file without it says only that no second bank's
+      // reference is known, which is all an earlier release could say.
+      destinationExternalId: transferFields.destinationExternalId,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
     })
@@ -675,6 +700,7 @@ const stagedDraftFileSchema = z
             categoryKind: z.unknown().optional(),
             amount: stagedAmount.optional(),
             note: z.unknown().optional(),
+            tagNames: z.unknown().optional(),
           })
           .strict(),
       )
@@ -682,6 +708,9 @@ const stagedDraftFileSchema = z
       .optional(),
     notes: stagedFields.notes,
     externalId: stagedFields.externalId,
+    destinationExternalId: stagedFields.destinationExternalId,
+    tagNames: stagedFields.tagNames,
+    links: stagedFields.links,
     template: keySchema.nullable().optional(),
   })
   .strict();
@@ -1576,7 +1605,7 @@ export const ledgerFileSelectionSchema = z
       .array(z.enum(ledgerFileKinds))
       .min(1, "Choose at least one kind of record to export")
       .describe(
-        "Which kinds of record the file carries whole: preferences (the regional defaults and appearance from Settings: timezone, default currency and theme), categories (with their groups), accounts, entries (committed transactions), deletedEntries (deleted entries, which net to zero; needs entries), templates (with their reminders), recurrences, budgets (plans and per-period amounts), staged (rows waiting in Staged transactions) and history (the activity log, which no import reads back). A record of a kind left out still travels as a reference, by name, wherever something in the file names it. The browser's Export section, on Import/Export, starts with every kind but history.",
+        "Which kinds of record the file carries whole: preferences (from Settings: timezone, default currency, theme and whether categories are suggested), categories (with their groups), accounts, entries (committed transactions), deletedEntries (deleted entries, which net to zero; needs entries), templates (with their reminders), recurrences, budgets (plans and per-period amounts), staged (rows waiting in Staged transactions) and history (the activity log, which no import reads back). A record of a kind left out still travels as a reference, by name, wherever something in the file names it. The browser's Export section, on Import/Export, starts with every kind but history.",
       ),
     accountIds: z
       .array(uuid())
@@ -1665,7 +1694,7 @@ export function ledgerFileQueryString(selection: LedgerFileSelection): string {
  * than this dropping it.
  */
 export function parseLedgerFileQuery(
-  query: Readonly<Record<string, string>>,
+  query: Readonly<Record<string, string | undefined>>,
 ): Record<string, unknown> {
   const split = (value: string) =>
     value.trim() === "" ? [] : value.split(",").map((item) => item.trim());

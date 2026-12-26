@@ -3,7 +3,7 @@
 The one convention in this repository that is genuinely unusual, and the reason
 it pays.
 
-**27.8% of the non-blank lines in `src` are comments** — 21,829 of 78,553. That
+**24.7% of the non-blank lines in `src` are comments** — 25,523 of 103,389. That
 is far above what most codebases carry and far above what most style guides
 recommend. It is deliberate, and this guide exists so that nobody "tidies" it
 away and so that the density is spent on the right things.
@@ -118,12 +118,12 @@ a paragraph arguing why the rule is wrong about that line:
 // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
 ```
 
-That one is `src/client/forms.tsx:576`. `src/client/components.tsx:991`
+That one is `src/client/forms.tsx:642`. `src/client/components.tsx:993`
 silences two rules in a single comment and does not borrow this argument: it
 makes its own, that a keyboard user's activation of the buttons inside bubbles
 to the same handler, so the element is a catcher for its children's events
 rather than a mouse-only control. Thirteen of the fourteen paragraphs sit
-directly above the disable. The exception is `src/client/forms.tsx:1803`, where
+directly above the disable. The exception is `src/client/forms.tsx:2068`, where
 the reason is about the whole effect and sits above it, and the disable reaches
 only the first of the two lines inside that assign. The second lints clean
 anyway — the rule reports once per effect, on the first setter it sees — which
@@ -230,10 +230,10 @@ scan stops at `src` for the same reason, and where
 is wrong.** The three populations do not measure alike — at `cb67604`, `deploy`
 reads 47.8% and `tests` reads 20.1%, on either side of the application's — and a
 floor is one number over whatever it is handed. Keep 14% and it stops defending
-the application outright: `tests` is larger than `src`, so `src` could lose
-*every comment in it* and the union would still clear the floor. Raise it until
+the application: `tests` is larger than `src`, so `src` could lose *nine
+comments in ten* and the union would still clear the floor. Raise it until
 it would mean something for `src` — anywhere near the figure at the top of this
-page — and the union fails on the day it is written, because it reads 23.4% and
+page — and the union fails on the day it is written, because it reads 21.6% and
 what holds it there is `tests`, where a table of cases is its own explanation
 and a comment on every row is the restatement section 2 bans. Scope and floor
 are different questions. This rule answers the first:

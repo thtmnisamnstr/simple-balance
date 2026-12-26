@@ -1,19 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useThemeSetting } from "../theme.js";
-import { Bot, KeyRound, Link, Plug, Settings2, SunMoon, TriangleAlert } from "lucide-react";
+import { KeyRound, Link, Settings2, SunMoon, Tag, TriangleAlert } from "lucide-react";
 import { useRef, useState, useId } from "react";
 import { useSearchParams } from "../router.js";
-import { formatTimestamp } from "../money.js";
-import { useTimezone } from "../timezone.js";
 import { api, json, type AuthPublicOptions, type Session } from "../api.js";
 import { authClient } from "../auth-client.js";
+import { ConnectedAgents } from "../ConnectedAgents.js";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../../shared/domain.js";
+import { listed } from "../../shared/names.js";
 import {
   Alert,
   Badge,
   Button,
   ConfirmDialog,
-  EmptyState,
   Field,
   formatCount,
   Input,
@@ -22,7 +21,6 @@ import {
   Select,
   SettingsTabs,
   Skeleton,
-  useConfirm,
 } from "../components.js";
 import {
   currencyOptionLabel,
@@ -99,7 +97,11 @@ export default function SettingsPage({ session }: { session: Session }) {
       setCurrentPassword("");
       setNewPassword("");
       setPasswordConfirmation("");
-      await queryClient.invalidateQueries({ queryKey: ["session"] });
+      // Changing it signs every agent out, and the list of them is on this page.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["session"] }),
+        queryClient.invalidateQueries({ queryKey: ["connected-apps"] }),
+      ]);
     },
   });
   const googleLinkMutation = useMutation({
@@ -235,7 +237,9 @@ export default function SettingsPage({ session }: { session: Session }) {
             </form>
           </section>
 
-          <ConnectedApps />
+          <SuggestionPreference session={session} />
+
+          <ConnectedAgents />
         </div>
 
         <div className="settings-column">
@@ -415,6 +419,55 @@ export default function SettingsPage({ session }: { session: Session }) {
   );
 }
 
+/**
+ * Whether waiting rows are offered a category.
+ *
+ * Saved as it is ticked, like the theme: one box is the whole of it, and a Save
+ * button beside it is a second press to say the same thing.
+ */
+function SuggestionPreference({ session }: { session: Session }) {
+  const queryClient = useQueryClient();
+  const saving = useMutation({
+    mutationFn: (suggestCategories: boolean) =>
+      api("/api/v1/preferences", { ...json({ suggestCategories }), method: "PUT" }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["session"] }),
+        queryClient.invalidateQueries({ queryKey: ["staged"] }),
+      ]),
+  });
+  return (
+    <section className="panel panel-stack">
+      <header className="section-title">
+        <span>
+          <Tag size={19} />
+        </span>
+        <div>
+          <h2>Suggested categories</h2>
+          <p>For rows waiting in Staged without one.</p>
+        </div>
+      </header>
+      <label className="check-label">
+        <input
+          type="checkbox"
+          checked={saving.isPending ? saving.variables : session.preferences.suggestCategories}
+          aria-disabled={saving.isPending || undefined}
+          onClick={(event) => {
+            if (saving.isPending) event.preventDefault();
+          }}
+          onChange={(event) => saving.mutate(event.target.checked)}
+        />
+        Suggest what the payee was last filed under
+      </label>
+      <Note>
+        A suggestion is offered when the last transactions you categorized for that payee, up to
+        three, all have the same category. Nothing is filed under it until you say so.
+      </Note>
+      {saving.error ? <Alert>{saving.error.message}</Alert> : null}
+    </section>
+  );
+}
+
 type OwnDataSummary = {
   accounts: number;
   transactions: number;
@@ -431,11 +484,7 @@ const plural = (count: number, one: string, many = `${one}s`) =>
   `${formatCount(count)} ${count === 1 ? one : many}`;
 
 /** "a, b and c", skipping the parts that do not apply to this account. */
-const readableList = (parts: (string | null)[]) => {
-  const present = parts.filter((part): part is string => Boolean(part));
-  if (present.length <= 1) return present.join("");
-  return `${present.slice(0, -1).join(", ")} and ${present[present.length - 1]}`;
-};
+const readableList = (parts: (string | null)[]) => listed(parts.filter((part) => part !== null));
 
 /**
  * Leaving, and taking everything with you.
@@ -630,162 +679,6 @@ export function DeleteAccount({ session }: { session: Session }) {
           deletion.mutate();
         }}
         onCancel={() => setConfirmDelete(false)}
-      />
-    </section>
-  );
-}
-
-type ConnectedApp = {
-  clientId: string;
-  name: string;
-  scopes: string[];
-  authorizedAt: string | null;
-  lastIssuedAt: string | null;
-  expiresAt: string | null;
-  activeTokenCount: number;
-  hasLiveAccess: boolean;
-};
-
-const scopeSummary = (scopes: string[]) => {
-  const ledger = scopes.filter((scope) => scope.startsWith("ledger:"));
-  if (ledger.includes("ledger:write")) return "Read, stage, and commit";
-  if (ledger.includes("ledger:stage")) return "Read and queue for review";
-  if (ledger.includes("ledger:read")) return "Read only";
-  return "No ledger access";
-};
-
-// Through the shared formatter, in the account's zone — a bare
-// toLocaleString() answered in the browser's.
-const when = (value: string | null, timezone: string) =>
-  value ? formatTimestamp(value, timezone) : null;
-
-function ConnectedApps() {
-  const queryClient = useQueryClient();
-  const timezone = useTimezone();
-  const revocation = useConfirm<ConnectedApp>();
-  // The sentence focus lands on after a revoke: the agent's row and its button
-  // go with it, so focus fell to `<body>` and nothing said it had worked
-  // (`web.md` 13.3).
-  const [notice, setNotice] = useState("");
-  const apps = useQuery({
-    queryKey: ["connected-apps"],
-    queryFn: () => api<ConnectedApp[]>("/api/v1/connected-apps"),
-  });
-  const revokeMutation = useMutation({
-    mutationFn: (clientId: string) =>
-      // The body is empty but has to be sent: /api/v1 requires a JSON content
-      // type on anything that changes state, which a cross-origin form cannot
-      // set. Every other destructive call in the app carries one for the same
-      // reason.
-      api(`/api/v1/connected-apps/${encodeURIComponent(clientId)}`, {
-        ...json({}),
-        method: "DELETE",
-      }),
-    // `revokedTokenCount` goes unread: how many tokens an authorization had
-    // issued is the server's bookkeeping, and what a person asked is whether
-    // the agent is gone, which the list read again here answers.
-    onMutate: () => setNotice(""),
-    onSuccess: async (_result, clientId) => {
-      const name = apps.data?.find((app) => app.clientId === clientId)?.name ?? "The agent";
-      setNotice(`“${name}” can no longer reach this ledger.`);
-      await queryClient.invalidateQueries({ queryKey: ["connected-apps"] });
-    },
-  });
-
-  return (
-    <section className="panel panel-stack">
-      <header className="section-title">
-        <span>
-          <Bot size={19} />
-        </span>
-        <div>
-          <h2>Connected agents</h2>
-          <p>MCP clients you have let into this ledger, and what each may do.</p>
-        </div>
-      </header>
-
-      {revokeMutation.error ? <Alert>{revokeMutation.error.message}</Alert> : null}
-      {notice ? (
-        <Alert kind="success" takeFocus>
-          {notice}
-        </Alert>
-      ) : null}
-
-      {/* One chain, not three sibling expressions. 12.1's four states are
-          exclusive, and written as siblings the error rendered BESIDE the
-          empty state rather than in front of it — the same shape six other
-          lists were fixed out of. `isPending` rather than `isLoading`, which
-          is `isPending && isFetching`: this was the one list slot in the app
-          keyed on the second, so a query that had not started yet showed the
-          empty state instead of the skeleton. */}
-      {apps.isPending ? (
-        <Skeleton height={64} label="Loading connected agents…" />
-      ) : apps.isError ? (
-        <Alert>{apps.error.message}</Alert>
-      ) : apps.data.length === 0 ? (
-        <EmptyState
-          compact
-          icon={Plug}
-          title="Nothing is connected"
-          body="An agent appears here once you approve it, and you can withdraw that approval at any time."
-        />
-      ) : (
-        apps.data.map((app) => (
-          <div key={app.clientId} className="connected-app">
-            <div>
-              <strong>{app.name}</strong>
-              <Badge tone={app.hasLiveAccess ? "green" : undefined}>
-                {app.hasLiveAccess ? "Active" : "No live token"}
-              </Badge>
-              <Note>
-                {/* When it last took a token, how many it holds, and when the
-                    approval runs out, because "is this thing still using my
-                    ledger" is the question this page exists to answer — the
-                    API sent all four from the first day and the page dropped
-                    them on the floor. `expiresAt` was still on the floor after
-                    the other two were picked up, two lines from the comment
-                    recording it. */}
-                {scopeSummary(app.scopes)}
-                {when(app.authorizedAt, timezone)
-                  ? ` · approved ${when(app.authorizedAt, timezone)}`
-                  : ""}
-                {when(app.lastIssuedAt, timezone)
-                  ? ` · last token ${when(app.lastIssuedAt, timezone)}`
-                  : ""}
-                {when(app.expiresAt, timezone)
-                  ? ` · approval runs out ${when(app.expiresAt, timezone)}`
-                  : ""}
-                {app.activeTokenCount > 0
-                  ? ` · ${formatCount(app.activeTokenCount)} active token${app.activeTokenCount === 1 ? "" : "s"}`
-                  : ""}
-              </Note>
-            </div>
-            {/* Named for its agent: a list of these read "Revoke, Revoke,
-                Revoke" to anybody moving through the page by its buttons. */}
-            <Button
-              type="button"
-              variant="danger"
-              aria-label={`Revoke ${app.name}`}
-              loading={revokeMutation.isPending && revokeMutation.variables === app.clientId}
-              onClick={() => revocation.ask(app, () => revokeMutation.mutate(app.clientId))}
-            >
-              Revoke
-            </Button>
-          </div>
-        ))
-      )}
-
-      <ConfirmDialog
-        open={revocation.open}
-        title="Revoke this agent's access?"
-        description={
-          revocation.value
-            ? `“${revocation.value.name}” loses access immediately, including any token it is already holding, and it cannot renew. Your ledger is not changed and anything it already recorded stays. To let it back in, authorize it again from the agent itself.`
-            : undefined
-        }
-        confirmLabel="Revoke access"
-        onConfirm={revocation.confirm}
-        onCancel={revocation.cancel}
       />
     </section>
   );

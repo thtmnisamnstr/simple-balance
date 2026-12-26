@@ -48,7 +48,7 @@ The last of those cost five lines. `AppError` and `ApiClientError` both declared
 their fields in the constructor signature, which is TypeScript-only syntax that
 emits assignments. They now declare fields and assign them
 (`src/server/services/errors.ts:31-61`,
-`src/client/api.ts:37-69`).
+`src/client/api.ts:44-76`).
 
 The gain is not stylistic. It means `node --experimental-strip-types` and every
 other type-stripping runtime can run this source directly, and it means reading
@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1827`, `src/server/http-security.ts:530` and `:1002`),
+(`src/server/api.ts:1909`, `src/server/http-security.ts:537` and `:1014`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -105,7 +105,7 @@ judge the decision, only keep the evidence for it true.
 
 ### 1.4 `noUncheckedIndexedAccess` is declined, for now
 
-**Contested.** 575 errors, **62 of them in `src`** and the rest in `tests`. It
+**Contested.** 753 errors, **66 of them in `src`** and the rest in `tests`. It
 is the setting on this list most worth having, because indexing into an array or
 a record is exactly where an `undefined` arrives unannounced.
 
@@ -116,11 +116,11 @@ expression group, all of which hand back `undefined` with the flag off. So it is
 the flag that would add to that count rather than the flag that explains it,
 which is what 2.2 says from the other end.
 
-It is declined because 575 sites cannot be reviewed carefully in one change, and
+It is declined because 753 sites cannot be reviewed carefully in one change, and
 mechanically silencing them with `!` would convert a real check into a
 formality — the same defect the flag exists to catch, now written down. If it is
 ever adopted it should be one directory at a time, and the split above says
-which one first: `src` is 62 of the 575 and all of the benefit, since a test
+which one first: `src` is 66 of the 753 and all of the benefit, since a test
 that indexes a fixture it wrote three lines earlier learns nothing from being
 told the row might be missing.
 
@@ -132,22 +132,26 @@ the add files a category it created under the id the create returned, each one
 more read of a `.returning()` row the flag cannot see is there. It moved to 62
 when moving a ledger arrived, for the same reason once more: a move reads the
 transaction `createTransactionWithinTx` returned, to know which archived
-accounts it wrote into. The total went
-from 441 to 575 because the branch added tests, and a number that every new
-test file moves is one a check would teach people to bump without reading. So
-**62 is held by a test and 575 is a reading**, which is the same division `testing.md` makes about its own two
+accounts it wrote into. It reached 65 with
+proposed changes, which insert a row, summarize it and hand the summary back,
+and 66 with saved filters, which read how many somebody has from the one row a
+count returns. The total went
+from 441 to 753 because the branches between added tests, and a number that
+every new test file moves is one a check would teach people to bump without
+reading. So
+**66 is held by a test and 753 is a reading**, which is the same division `testing.md` makes about its own two
 tables and for the same reason.
 
-`exactOptionalPropertyTypes` (110) and `noPropertyAccessFromIndexSignature`
-(966) are declined outright. Both readings, both taken the same day as the 575.
+`exactOptionalPropertyTypes` (297) and `noPropertyAccessFromIndexSignature`
+(1,639) are declined outright. Both are readings, taken with the total above.
 
 Each is the error count from `npx tsc -p tsconfig.json --noEmit --<flag>`, taken
 against the whole of `tsconfig.json`. What that is had been stated wrongly here:
 not `src`, `tests` and the five root config files, but those **plus whatever
 they import**. The compiler follows an import past the include list, and the
 suite imports five files out of `deploy/pulumi` — four modules and the
-`.d.mts` beside the settings script — and six `.d.mts` declaration files out of
-`scripts/`, so all eleven are inside every
+`.d.mts` beside the settings script — and seven `.d.mts` declaration files out
+of `scripts/`, so all twelve are inside every
 number in this section and inside every flag in 1.1 — and nothing said so. It is
 not academic: two of the 110 above are in `deploy/pulumi/aws-single/platform.ts`
 and `deploy/pulumi/oci-single/platform.ts`, files §3.5 describes as belonging to
@@ -155,8 +159,8 @@ the other program and which this one typechecks as well.
 
 *Checked by:* `tests/typescript-guide.test.ts` for the `src` half of the first
 flag, which runs the compiler and compares what it reports with the number this
-section states, and which also holds the eleven-file list in the paragraph above
-so a twelfth cannot arrive unnoticed. `human` for the three whole-program totals:
+section states, and which also holds the twelve-file list in the paragraph above
+so a thirteenth cannot arrive unnoticed. `human` for the three whole-program totals:
 a reading goes stale quietly, so read one as the last reading rather than as
 today's and take it again before arguing from it.
 
@@ -194,7 +198,7 @@ lookup that a database constraint guarantees is honest, and the alternative is a
 branch that cannot be reached and cannot be tested.
 
 The one this section was written about is
-`src/server/services/accounts.ts:576`, building the row an archived account
+`src/server/services/accounts.ts:587`, building the row an archived account
 would have had so the caller sees the shape it expects; the alternative was
 making every field optional for one call site. The other three are a different
 thing wearing the same syntax, and 2.6 is their rule: each is confined to one
@@ -236,11 +240,11 @@ export const categoryKinds = ["income", "expense", "both"] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
 ```
 
-(`src/shared/domain.ts:120-121`.)
+(`src/shared/domain.ts:123-124`.)
 
 The array is the single source: Zod validates from it, the database enum is
-generated from it (`src/server/db/schema.ts:208`),
-and the UI iterates it (`src/client/pages/CategoriesPage.tsx:138`).
+generated from it (`src/server/db/schema.ts:390`),
+and the UI iterates it (`src/client/pages/CategoriesPage.tsx:139`).
 Adding a member is one edit, and every one of those follows.
 
 *Checked by:* `npm run typecheck`, for the half of it that is a refusal:
@@ -258,13 +262,11 @@ It is a tuple now (`src/server/mcp.ts`), and the array is that tuple.
 **Not caught: a `z.enum` of literals that restates a tuple.** The case that reads
 literal enums looks only for sets *nobody* wrote a tuple for, and the case that
 compares against tuples reads unions alone, so the one spelling between them
-passes both. There is one: the direction in a move's report of transactions
-whose other half lands on another side here, `driftSchema`
-(`src/shared/ledger-file-import.ts:742-743`), spells `"deposit"` and
-`"withdrawal"` where `entryTypes` in `src/shared/domain.ts:126` already holds
-them, unexported. Found by the release audit of October 2026 and left open,
-because closing it is an export and a third comparison in that test rather
-than a sentence here.
+passes both. The release audit of October 2026 found one, in `driftSchema`
+(`src/shared/ledger-file-import.ts`), which spelled `"deposit"` and
+`"withdrawal"` beside the tuple that held them. It reads `entryTypes`
+(`src/shared/domain.ts:129`) now that the tuple is exported. A third comparison
+in that test is what would catch the next.
 
 `tests/client-closed-sets.test.ts` covers the one position that check cannot
 reach. Its `inlineUnions()` anchors on what may precede a *type* — a property, an
@@ -318,8 +320,8 @@ rather than by meaning. It is empty.
 
 ### 2.4 `satisfies` where a value must stay inside a type without losing its own
 
-**House.** Three uses, and all three earn the keyword by the same test. The
-clearest one:
+**House.** Every use earns the keyword by the same test: something reads the
+narrower type. The clearest one:
 
 ```ts
 export const budgetPeriodUnits = [
@@ -330,50 +332,43 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1511`.)
+(`src/shared/domain.ts:1797`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
 `readonly ReportBucket[]` instead would have done the check and thrown the
 literals away, and the budget code needs them.
 
-Calling that the only use in `src`, as this section did, told a reviewer meeting
-either of the other two that the rule working was a deviation from it. Both pass
-the test the `securityHeaderOptions` paragraph below sets, and one of them is
-load-bearing by `AGENTS.md`:
+And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
+(`src/shared/domain.ts:4373-4376`) is, in its words, "the one place a plan's
+name is written". `satisfies Record<Plan, string>` is
+what makes a plan added without a label fail to compile; `as const` is what
+keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
+is what `tests/product-facts.test.ts:61` asserts and what the marketing site
+reads through `docs/product/facts.json`. Annotating `Record<Plan, string>`
+would do the first and lose the second.
 
-- `PLAN_LABELS` (`src/shared/domain.ts:3597-3600`) is, in `AGENTS.md`'s words,
-  "the one place a plan's name is written". `satisfies Record<Plan, string>` is
-  what makes a plan added without a label fail to compile; `as const` is what
-  keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
-  is what `tests/product-facts.test.ts:61` asserts and what the marketing site
-  reads through `docs/product/facts.json`. Annotating `Record<Plan, string>`
-  would do the first and lose the second.
-- `authReporting` (`src/server/auth.ts:76-99`) returns the logger and error
-  handler Better Auth is configured with, checked against
-  `Pick<BetterAuthOptions, "logger" | "onAPIError">` without being flattened
-  into it. `src/server/auth.ts:122` spreads the result and
-  `tests/auth-log.test.ts:379` destructures `.onAPIError` off it — which the
-  library's own type makes optional, so an annotation would stop that
-  compiling.
+Where nothing reads the narrower type, annotate. `authReporting`
+(`src/server/auth.ts:73`) was `satisfies` while a test destructured a property
+the library's type makes optional, and carries a return type since that stopped.
 
-The second use is worth recording as it went. `securityHeaderOptions` used
+One use is worth recording as it went. `securityHeaderOptions` used
 `satisfies` on a literal until it grew a second shape — a report-only policy has
 a different key from an enforcing one — and a `satisfies` on a value that is one
 of two shapes narrows to whichever branch was written, so reading the other one
 stopped compiling for callers. It carries an explicit return type now
-(`src/server/http-security.ts:216`). That is the line where `satisfies` stops
+(`src/server/http-security.ts:217`). That is the line where `satisfies` stops
 being the better tool: it is for checking a literal without widening it, not for
 describing a value that has more than one shape.
 
 *Checked by:* `tsc` for what each `satisfies` asserts. Nothing counts them, and
-a count was exactly what went stale, so the three above are named rather than
-totalled: a fourth arriving does not falsify a sentence here.
+a count was exactly what went stale, so the ones above are examples rather than
+a total: another arriving does not falsify a sentence here.
 
 ### 2.5 Discriminated unions carry the discriminant in the name
 
 **House.** A transaction draft is a union on `type`, and each member declares it
-as a literal (`src/shared/domain.ts:642`). Every
+as a literal (`src/shared/domain.ts:833`). Every
 function that takes one either handles all three or narrows first. This is why
 `noFallthroughCasesInSwitch` was free: there was nothing to find.
 
@@ -395,7 +390,7 @@ fact the published types are missing:
 | --- | --- | --- |
 | `src/server/stripe.ts:403` | `current_period_end` | Stripe moved the period boundary onto the subscription's items; an account on an older API version still sends it on the subscription. |
 | `src/client/ads.tsx:115` | `requestNonPersonalizedAds` | Google's tag takes the flag on the queue array itself, which is typed as an array. |
-| `src/shared/domain.ts:24` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
+| `src/shared/domain.ts:27` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
 
 The single property is in the asserted type for the first two — `subscription`
 and `queue` are the library's own values, and the cast adds a field to each. It
@@ -406,7 +401,7 @@ names it. Both spellings confine the cast to one name, which is what the rule
 asks; neither widens anything else.
 
 That discipline is the rule, and it is what separates these from the fourth —
-`src/server/services/accounts.ts:576`, which assembles an internal row shape and
+`src/server/services/accounts.ts:587`, which assembles an internal row shape and
 which 2.2 already records. A cast confined to one property can be read, checked
 against the vendor's changelog, and deleted when the vendor catches up. A cast
 that asserts a whole shape cannot.
@@ -507,8 +502,8 @@ floating-point numbers."
 
 The server uses `decimal.js` through one wrapper
 (`src/server/services/helpers.ts:22`).
-The client uses scaled `bigint` (`src/client/money.ts:229`,
-`src/client/money.ts:244`),
+The client uses scaled `bigint` (`src/client/money.ts:254`,
+`src/client/money.ts:269`),
 because the browser bundle should not carry a decimal library to render a table.
 
 Two implementations of one rule is a risk worth naming: they must agree. What
@@ -568,7 +563,7 @@ for keeping them:
 
 | | Application | Infrastructure |
 | --- | --- | --- |
-| Compiler | `typescript@^7.0.2` (`package.json:81`) | `typescript@5.9.3` (`deploy/pulumi/package.json:25`) |
+| Compiler | `typescript@^7.0.2` (`package.json:82`) | `typescript@5.9.3` (`deploy/pulumi/package.json:25`) |
 | Module resolution | `Bundler` (`tsconfig.json:21`), `NodeNext` for the server build | `node` (`deploy/pulumi/tsconfig.json:5`) |
 | Relative imports | end in `.js` (§3.1) | carry no extension (§3.1) |
 | Declined here, on there | — | `noImplicitReturns` (§1.3) |
@@ -619,7 +614,7 @@ infrastructure projects pin their own compiler and keep `moduleResolution: node`
 `deploy/pulumi`'s typecheck script names every directory holding a
 `Pulumi.yaml`, so a fifth stack that nothing typechecks fails here; and the
 register of first-party files the root program reads from outside `src` and
-`tests` is held at the eleven 1.4 names. The flag rows, the project count, the
+`tests` is held at the twelve 1.4 names. The flag rows, the project count, the
 SDK count and the size are read out of the configuration files and the tree, so
 a divergence that closes stops being described as open.
 
@@ -632,11 +627,11 @@ needs, then optionals with defaults, and `transaction?: DbTransaction` last:
 
 ```ts
 createTransaction(actor, draft, idempotencyKey, allowDuplicate?, transaction?)
-updateTransaction(actor, id, input, transaction?)
+updateTransaction(actor, id, input, options?, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1191`, `:2477` and `:2593`.)
+(`src/server/services/transactions.ts:1333`, `:2852` and `:3009`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance
@@ -674,7 +669,7 @@ counts the actor-first half.
   improve on it. Everything in `src/server/services` does this.
 - **Return a result** when the caller is going to render the failure rather than
   propagate it. `resolveEntrySide` returns `{ ok: false, message }`
-  (`src/shared/domain.ts:174`) precisely so the
+  (`src/shared/domain.ts:177`) precisely so the
   browser can preview the refusal without provoking it.
 
 That second shape exists because of a real defect: the form used to let somebody

@@ -1,6 +1,7 @@
 import { Client as PgClient } from "pg";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 /**
  * The money guides over `/mcp` itself, with a bearer token, which is the
@@ -42,32 +43,10 @@ let ownerId = "";
 
 /** A bearer token for this person, holding exactly `scopes`. */
 async function tokenFor(name: string, scopes: string) {
-  const { getDb } = await import("../../src/server/db/client.js");
-  const { oauthAccessToken, oauthApplication } = await import("../../src/server/db/schema.js");
   const { issueMcpAccessToken } = await import("../../src/server/mcp-token.js");
-  await getDb()
-    .insert(oauthApplication)
-    .values({
-      id: `${name}-app`,
-      name: `Learn agent ${name}`,
-      clientId: `${name}-agent`,
-      redirectUrls: "http://127.0.0.1:7777/callback",
-      type: "public",
-      userId: ownerId,
-    });
-  await getDb()
-    .insert(oauthAccessToken)
-    .values({
-      id: `${name}-token`,
-      accessToken: `${name}-opaque-access-token`,
-      refreshToken: `${name}-opaque-refresh-token`,
-      accessTokenExpiresAt: new Date(Date.now() + 60_000),
-      refreshTokenExpiresAt: new Date(Date.now() + 120_000),
-      clientId: `${name}-agent`,
-      userId: ownerId,
-      scopes,
-    });
-  return issueMcpAccessToken(`${name}-opaque-access-token`);
+  await seedAgent(`${name}-agent`, `Learn agent ${name}`, { userId: ownerId });
+  const { accessToken } = await seedGrant(ownerId, `${name}-agent`, scopes);
+  return (await issueMcpAccessToken(accessToken))!;
 }
 
 async function connect(token: string) {
@@ -205,7 +184,7 @@ integration("the money guides over a real connection", () => {
   });
 
   /**
-   * The net-worth guide's "Things it can't put a price on", followed as its
+   * The net-worth guide's "Investments, a home or a car", followed as its
    * step map says, over the connection an agent has. A new value goes in as a
    * dated entry for the difference, so the months before it keep the value they
    * had and the trend the guide is about stays true; changing the opening
@@ -216,7 +195,7 @@ integration("the money guides over a real connection", () => {
   it("records a new value the way the net-worth step says, leaving the trend's history alone", async () => {
     const { IN_SIMPLE_BALANCE } = await import("../../src/server/learn/in-simple-balance.js");
     const step = IN_SIMPLE_BALANCE["net-worth"]!.find(
-      (one) => one.step === "Things it can't put a price on",
+      (one) => one.step === "Investments, a home or a car",
     )!;
     expect(step.tools).toEqual(["create_account", "get_account", "create_transaction"]);
 

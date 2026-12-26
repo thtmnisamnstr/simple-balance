@@ -38,6 +38,7 @@ import { PROGRESS_VERB, type ProgressEvent } from "../shared/progress.js";
 import { errorIssues } from "./api.js";
 import type { DatePreset } from "./date-range.js";
 import { useDateRange } from "./date-range.js";
+import { GUIDES, guideUrl, type Guide } from "./guides.js";
 
 export type SortState<Field extends string> = {
   field: Field;
@@ -121,18 +122,16 @@ export function SortMenu<Field extends string>({
   fields,
   sort,
   onSort,
-  label = "Sort by",
 }: {
   fields: readonly { field: Field; label: string; lean?: SortLean }[];
   sort: SortState<Field>;
   onSort: (next: SortState<Field>) => void;
-  label?: string;
 }) {
   const id = useId();
   const active = fields.find((entry) => entry.field === sort.field);
   return (
     <div className="sort-menu">
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id}>Sort by</label>
       <Select
         id={id}
         value={sort.field}
@@ -499,15 +498,7 @@ export function Form({
  * so the live region can mount empty and be populated later while the container
  * around it is what takes focus.
  */
-export function ErrorSummary({
-  error,
-  level = 3,
-  children,
-}: {
-  error: unknown;
-  level?: 2 | 3;
-  children?: ReactNode;
-}) {
+export function ErrorSummary({ error, children }: { error: unknown; children?: ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
   // The failure itself is the dependency, not the sentences it produced. Two
   // things rule the sentences out. A repeat of a refusal nobody has yet
@@ -558,11 +549,6 @@ export function ErrorSummary({
       issue.message
     );
   };
-  // Defaults to 3 rather than GOV.UK's fixed 2 because every call site is inside
-  // `Modal`, whose title is already an `<h2>` and is the dialog's accessible
-  // name; a second `<h2>` in the body reads as a peer section of the dialog
-  // rather than as content in it. Same reasoning as `EmptyState`.
-  const Heading = level === 2 ? "h2" : "h3";
   // Plain defense against a refusal carrying an unbounded list. No call site
   // reaches it today.
   const shown = issues.slice(0, 10);
@@ -570,7 +556,11 @@ export function ErrorSummary({
   return (
     <div ref={container} tabIndex={-1} className="alert alert-error error-summary">
       <div role="alert">
-        <Heading className="error-summary-title">There is a problem</Heading>
+        {/* An `<h3>` rather than GOV.UK's `<h2>`, because every call site is
+            inside `Modal`, whose title is already one and is the dialog's
+            accessible name: a second in the body reads as a peer section of
+            the dialog rather than as content in it. */}
+        <h3 className="error-summary-title">There is a problem</h3>
         {shown.length === 1 ? (
           <p>{line(shown[0]!)}</p>
         ) : (
@@ -880,6 +870,9 @@ export function SearchBox({
 /** The space between a row menu's trigger and its popover, and the popover and the edge. */
 const MENU_GAP = 5;
 
+/** Room left between a control scrolled into view and the merge panel, for its focus ring. */
+const FOCUS_CLEARANCE = 16;
+
 /**
  * The overflow menu on a row, as a native disclosure.
  *
@@ -935,13 +928,22 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
           : 0;
       const roomBelow = window.innerHeight - rect.bottom - 2 * MENU_GAP;
       const roomAbove = rect.top - ceiling - 2 * MENU_GAP;
+      // Anchored by its right edge to the trigger's, and never past the
+      // window's left one: a trigger near the left of a phone put a menu wider
+      // than the room beside it off the edge, with the start of every label —
+      // "chive D-Groceries" — where nothing could scroll to it.
+      const width = popover.current?.offsetWidth ?? 0;
+      const right = Math.min(
+        window.innerWidth - rect.right,
+        Math.max(MENU_GAP, window.innerWidth - width - MENU_GAP),
+      );
       const below = height <= roomBelow || roomBelow >= roomAbove;
       const room = Math.max(0, below ? roomBelow : roomAbove);
       setAnchor({
         ...(below
           ? { top: rect.bottom + MENU_GAP }
           : { bottom: window.innerHeight - rect.top + MENU_GAP }),
-        right: window.innerWidth - rect.right,
+        right,
         ...(height > room ? { maxHeight: room, overflowY: "auto" } : {}),
       });
     };
@@ -1143,6 +1145,7 @@ const presets: { value: DatePreset; label: string }[] = [
   { value: "this-month", label: "This month" },
   { value: "last-month", label: "Last month" },
   { value: "year-to-date", label: "Year to date" },
+  { value: "last-year", label: "Last year" },
   { value: "last-30", label: "Last 30 days" },
   { value: "last-90", label: "Last 90 days" },
   { value: "all-time", label: "All time" },
@@ -1378,6 +1381,45 @@ export function useFocusHomeOnUnmount<T extends HTMLElement>() {
  */
 export function MergePanel({ children }: PropsWithChildren) {
   const panel = useFocusHomeOnUnmount<HTMLElement>();
+
+  /*
+   * SC 2.4.11: a row tabbed to is scrolled clear of the panel rather than under
+   * it. The document's `scroll-padding-top` is what the browser leaves free
+   * when it scrolls something into view, and the stylesheet's 80px is the
+   * sticky header's; the panel is taller than that on a phone and stacks below
+   * the header there, so the checkbox somebody tabbed back to was behind it.
+   *
+   * Measured, for the reason `HouseAd` measures its bar: the height turns on
+   * the width, on whether Merge is saying why it is disabled, and on how a
+   * reader spaces text. The offset is read from the panel too, so the
+   * stylesheet stays the one place that says where it sticks, and a window too
+   * short for it to stick at all leaves the padding as it was. Taken off again
+   * when the panel goes.
+   */
+  useEffect(() => {
+    const element = panel.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const measure = () => {
+      const { position, top } = getComputedStyle(element);
+      if (position !== "sticky") {
+        root.style.removeProperty("scroll-padding-top");
+        return;
+      }
+      const foot = Number.parseFloat(top) + element.getBoundingClientRect().height;
+      root.style.scrollPaddingTop = `${Math.ceil(foot) + FOCUS_CLEARANCE}px`;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    // A window that only gets shorter changes no size here and may unstick it.
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      root.style.removeProperty("scroll-padding-top");
+    };
+  }, [panel]);
+
   return (
     <section className="panel merge-panel" ref={panel}>
       {children}
@@ -1597,6 +1639,21 @@ export function MetricTile({
   );
 }
 
+/**
+ * A way to the money guide about what a page is for, in a tab of its own so
+ * whatever was open here still is.
+ */
+export function GuideLink({ guide }: { guide: Guide }) {
+  return (
+    <p className="guide-link">
+      Guide:{" "}
+      <a href={guideUrl(guide)} target="_blank" rel="noreferrer">
+        {GUIDES[guide]}
+      </a>
+    </p>
+  );
+}
+
 /** The one size an empty state's glyph is drawn at, inside its 48px tile. */
 const EMPTY_ICON = 24;
 
@@ -1605,6 +1662,7 @@ export function EmptyState({
   title,
   body,
   action,
+  guide,
   compact = false,
   level = 3,
 }: {
@@ -1625,6 +1683,11 @@ export function EmptyState({
   title: string;
   body: string;
   action?: ReactNode;
+  /**
+   * The guide about what belongs here, on a page with nothing on it yet. Not on
+   * one a filter emptied, where the way out is the filter.
+   */
+  guide?: Guide | undefined;
   /**
    * For a slot inside a panel rather than a page's whole answer.
    *
@@ -1656,6 +1719,7 @@ export function EmptyState({
       <Heading>{title}</Heading>
       <p>{body}</p>
       {action}
+      {guide ? <GuideLink guide={guide} /> : null}
     </div>
   );
 }
@@ -1677,11 +1741,13 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
+export type AlertKind = "error" | "success" | "info";
+
 export function Alert({
   kind = "error",
   takeFocus = false,
   children,
-}: PropsWithChildren<{ kind?: "error" | "success" | "info"; takeFocus?: boolean }>) {
+}: PropsWithChildren<{ kind?: AlertKind; takeFocus?: boolean }>) {
   const Icon = kind === "success" ? CheckCircle2 : AlertCircle;
   const box = useRef<HTMLDivElement>(null);
   const text = textOf(children);
@@ -1824,11 +1890,11 @@ export function Badge({
  * The bar is paired with words, always, and the words are the accessible name.
  * A picture of waiting is nothing at all to somebody who cannot see it.
  */
-export function ProgressBar({ label, value, max }: { label: string; value: number; max: number }) {
+export function ProgressBar({ label, value }: { label: string; value: number }) {
   const labelId = useId();
   return (
     <div className="progress-row">
-      <progress className="progress-meter" value={value} max={max} aria-labelledby={labelId} />
+      <progress className="progress-meter" value={value} max={1} aria-labelledby={labelId} />
       <span id={labelId}>{label}</span>
     </div>
   );

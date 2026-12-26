@@ -115,29 +115,17 @@ describe("a page's header", () => {
   };
 
   /**
-   * The one page with no `PageHeader` of its own, and why.
-   *
-   * `TransactionsPage` is four lines: the heading belongs to
-   * `TransactionBrowser`, because the export link's href is built from filter
-   * state the browser owns (`web.md` 7.5). The browser is in the population
-   * below in its place, so the rule is still asked of that page's header.
+   * `TransactionBrowser` is in the population beside the pages because the
+   * heading of `TransactionsPage` belongs to it: the export link's href is
+   * built from filter state the browser owns (`web.md` 7.5). The page draws one
+   * itself only while a saved filter is on its way.
    */
-  const DELEGATES: Record<string, string> = {
-    "src/client/pages/TransactionsPage.tsx": "the header belongs to TransactionBrowser",
-  };
-
   it("comes before every state the page can be in", () => {
     const pages = [...globSync("src/client/pages/*Page.tsx"), "src/client/TransactionBrowser.tsx"];
     const late: string[] = [];
     let checked = 0;
     for (const path of pages) {
       const code = readFileSync(path, "utf8");
-      if (path in DELEGATES) {
-        expect(code, `${path} renders a header now, so its excuse is stale`).not.toContain(
-          "<PageHeader",
-        );
-        continue;
-      }
       const body = componentBody(path, code);
       expect(body, `${path}: no page component found`).not.toBeNull();
       const first = /\breturn (\(\s*<|<)/.exec(body!);

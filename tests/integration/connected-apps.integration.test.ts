@@ -4,12 +4,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
 import { runMigrations } from "../../src/server/db/migrate.js";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 import { dropScratchDatabase } from "./support/scratch-database.js";
 import {
   auditEvents,
   oauthAccessToken,
-  oauthApplication,
+  oauthClient,
   oauthConsent,
+  oauthRefreshToken,
   user,
 } from "../../src/server/db/schema.js";
 import { listConnectedApps, revokeConnectedApp } from "../../src/server/services/connected-apps.js";
@@ -23,50 +25,14 @@ const originalDatabaseUrl = process.env.DATABASE_URL;
 let adminClient: PgClient;
 
 const hour = 60 * 60 * 1000;
-let seed = 0;
 
-async function registerClient(clientId: string, name: string) {
-  await getDb()
-    .insert(oauthApplication)
-    .values({
-      id: `app-${clientId}`,
-      name,
-      clientId,
-      redirectUrls: "http://127.0.0.1:7777/callback",
-      type: "web",
-    });
-}
-
-async function grant(
+const registerClient = (clientId: string, name: string) => seedAgent(clientId, name);
+const grant = (
   actor: Actor,
   clientId: string,
   scopes: string,
-  options: { accessMs?: number; refreshMs?: number; token?: boolean } = {},
-) {
-  const { accessMs = hour, refreshMs = 24 * hour, token = true } = options;
-  await getDb()
-    .insert(oauthConsent)
-    .values({
-      id: `consent-${(seed += 1)}`,
-      clientId,
-      userId: actor.userId,
-      scopes,
-      consentGiven: true,
-    });
-  if (!token) return;
-  await getDb()
-    .insert(oauthAccessToken)
-    .values({
-      id: `token-${(seed += 1)}`,
-      accessToken: `access-${seed}`,
-      refreshToken: `refresh-${seed}`,
-      accessTokenExpiresAt: new Date(Date.now() + accessMs),
-      refreshTokenExpiresAt: new Date(Date.now() + refreshMs),
-      clientId,
-      userId: actor.userId,
-      scopes,
-    });
-}
+  options?: Parameters<typeof seedGrant>[3],
+) => seedGrant(actor.userId, clientId, scopes, options);
 
 integration("revoking an agent's access from the browser", () => {
   beforeAll(async () => {
@@ -160,12 +126,11 @@ integration("revoking an agent's access from the browser", () => {
     expect(result.revokedTokenCount).toBe(1);
     expect(result.name).toBe("Doomed Agent");
 
-    // Both halves of the row are gone, so the refresh token cannot mint more.
-    const after = await getDb()
-      .select()
-      .from(oauthAccessToken)
-      .where(eq(oauthAccessToken.clientId, "client-revoke"));
-    expect(after).toHaveLength(0);
+    // Both halves are gone, so the refresh token cannot mint more.
+    for (const table of [oauthAccessToken, oauthRefreshToken]) {
+      const after = await getDb().select().from(table).where(eq(table.clientId, "client-revoke"));
+      expect(after).toHaveLength(0);
+    }
 
     // And the consent, so it cannot walk back in without being asked again.
     const consents = await getDb()
@@ -194,8 +159,8 @@ integration("revoking an agent's access from the browser", () => {
     // The registration itself survives, because it is not this person's to delete.
     const registration = await getDb()
       .select()
-      .from(oauthApplication)
-      .where(eq(oauthApplication.clientId, "client-shared"));
+      .from(oauthClient)
+      .where(eq(oauthClient.clientId, "client-shared"));
     expect(registration).toHaveLength(1);
   });
 
@@ -284,9 +249,9 @@ integration("keeping dynamic client registration from growing forever", () => {
     const { client_id: clientId } = (await response.json()) as { client_id: string };
 
     const { getDb: db } = await import("../../src/server/db/client.js");
-    const { oauthApplication: table } = await import("../../src/server/db/schema.js");
+    const { oauthClient: table } = await import("../../src/server/db/schema.js");
     const [row] = await db().select().from(table).where(eq(table.clientId, clientId));
-    expect(row.name.length).toBe(200);
+    expect(row.name?.length).toBe(200);
   });
 
   it("caps how many redirect URIs one registration can carry", async () => {
@@ -300,67 +265,25 @@ integration("keeping dynamic client registration from growing forever", () => {
     expect([200, 201]).toContain(response.status);
     const { client_id: clientId } = (await response.json()) as { client_id: string };
     const { getDb: db } = await import("../../src/server/db/client.js");
-    const { oauthApplication: table } = await import("../../src/server/db/schema.js");
+    const { oauthClient: table } = await import("../../src/server/db/schema.js");
     const [row] = await db().select().from(table).where(eq(table.clientId, clientId));
-    expect(row.redirectUrls.split(",").length).toBeLessThanOrEqual(20);
+    expect(row.redirectUris.length).toBeLessThanOrEqual(20);
   });
 
   it("sweeps a registration nobody ever completed, and keeps one that was", async () => {
     const { getDb: db } = await import("../../src/server/db/client.js");
-    const { oauthApplication: apps, oauthConsent: consents } =
-      await import("../../src/server/db/schema.js");
+    const { oauthClient: apps } = await import("../../src/server/db/schema.js");
     const { pruneAbandonedClients: prune } =
       await import("../../src/server/services/connected-apps.js");
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
 
-    await db()
-      .insert(apps)
-      .values([
-        {
-          id: "abandoned-app",
-          name: "Abandoned",
-          clientId: "abandoned-client",
-          redirectUrls: "http://127.0.0.1:7777/cb",
-          type: "web",
-          createdAt: old,
-          updatedAt: old,
-        },
-        {
-          id: "approved-app",
-          name: "Approved",
-          clientId: "approved-client",
-          redirectUrls: "http://127.0.0.1:7777/cb",
-          type: "web",
-          createdAt: old,
-          updatedAt: old,
-        },
-        {
-          // Approved once and since revoked: its consent and tokens are gone,
-          // which is exactly what an abandoned registration looks like too.
-          id: "revoked-app",
-          name: "Revoked",
-          clientId: "revoked-client",
-          redirectUrls: "http://127.0.0.1:7777/cb",
-          type: "web",
-          createdAt: old,
-          updatedAt: old,
-          firstAuthorizedAt: old,
-        },
-        {
-          id: "fresh-app",
-          name: "Fresh",
-          clientId: "fresh-client",
-          redirectUrls: "http://127.0.0.1:7777/cb",
-          type: "web",
-        },
-      ]);
-    await db().insert(consents).values({
-      id: "keeps-approved",
-      clientId: "approved-client",
-      userId: owner.userId,
-      scopes: "ledger:read",
-      consentGiven: true,
-    });
+    await seedAgent("abandoned-client", "Abandoned", { createdAt: old });
+    await seedAgent("approved-client", "Approved", { createdAt: old });
+    // Approved once and since revoked: its consent and tokens are gone, which is
+    // exactly what an abandoned registration looks like too.
+    await seedAgent("revoked-client", "Revoked", { createdAt: old, firstAuthorizedAt: old });
+    await seedAgent("fresh-client", "Fresh", { createdAt: new Date() });
+    await seedGrant(owner.userId, "approved-client", "ledger:read", { token: false });
 
     await prune();
 

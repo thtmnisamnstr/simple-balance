@@ -24,6 +24,7 @@ import {
   MAX_FREE_ACCOUNTS,
   restoreAllowance,
 } from "../../shared/domain.js";
+import { listed } from "../../shared/names.js";
 import { api, json, type Account, type Session } from "../api.js";
 import {
   Alert,
@@ -66,10 +67,6 @@ type AccountSortField = (typeof accountSortFields)[number]["field"];
 
 /** Non-zero without turning a decimal string into a float. */
 const hasBalance = (amount: string) => isPositiveMoney(amount) || isNegativeMoney(amount);
-
-/** "A", "A and B", "A, B and C" — names in a sentence rather than as a list. */
-const readableNames = (names: readonly string[]) =>
-  names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 export default function AccountsPage({ session }: { session: Session }) {
   const [editing, setEditing] = useState<Account | "new" | null>(null);
@@ -457,7 +454,7 @@ export default function AccountsPage({ session }: { session: Session }) {
           body={
             narrowed
               ? waysOut(ways)
-              : `Start with a checking account, savings account, card, or cash wallet.${
+              : `Each account is listed here with what it holds. Start with a checking account, savings account, card, or cash wallet, or bring in a bank file and its account is opened for you.${
                   ways.length ? ` ${waysOut(ways)}` : ""
                 }`
           }
@@ -479,6 +476,7 @@ export default function AccountsPage({ session }: { session: Session }) {
               New account
             </Button>
           }
+          guide={narrowed ? undefined : "net-worth"}
         />
       )}
       <Modal
@@ -622,7 +620,7 @@ export function ActiveAccountChooser({
         .map((account) => account.name);
       setSaved(
         names.length
-          ? `${readableNames(names)} ${names.length === 1 ? "is the account" : "are the accounts"} ` +
+          ? `${listed(names)} ${names.length === 1 ? "is the account" : "are the accounts"} ` +
               "you are using now. The rest stay here in full, and refuse changes until a place " +
               "opens up."
           : "No account is in use now. They all stay here in full, and refuse changes until you " +

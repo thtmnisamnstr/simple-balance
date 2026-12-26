@@ -3,7 +3,8 @@
 What this product does the same way everywhere, and why.
 
 These are the design and interface standards. They govern the web app, the MCP
-surface, the HTTP API, the CSV round trip, the Simple Balance file, mail,
+surface, the HTTP API, the CSV round trip, the files banks write, the Simple
+Balance file, mail,
 configuration, the machines and charts an operator deploys, and the
 documentation. They do not govern the
 ledger: what the books guarantee is in [`AGENTS.md`](../../AGENTS.md), and
@@ -33,7 +34,7 @@ rule in two places drifts, and the copy that drifts is always the paraphrase.
 One deliberate exception, stated so nobody tidies it away: **the money rule is
 repeated wherever the temptation to break it lives.** `AGENTS.md` says "Never
 represent money with JavaScript/JSON floating-point numbers." That sentence is
-quoted in six of the eight interface guides, `common.md`, `web.md`, `mcp.md`,
+quoted in six of the nine interface guides, `common.md`, `web.md`, `mcp.md`,
 `csv.md`, `ledger-file.md` and `operations.md`, and in one of the eight code
 guides, `code/typescript.md`. Every temptation to break it lives in a
 presentation layer, a bar width, a chart scale, a sort comparison, a CSV cell, a
@@ -41,9 +42,11 @@ JSON number in a file, a mail subject, and those seven are the guides that
 govern them. Repeating an invariant
 where the temptation lives is placement, not duplication. Repeating it where
 there is no temptation would be the drift the paragraph above forbids, which is
-why the other two do not carry it: `http.md` settles money on the wire in its
-own terms (`docs/standards/http.md:862-864`), and nothing `writing.md` governs
-holds an amount. `tests/standards-index.test.ts` holds the list to the guides,
+why the other three do not carry it: `statement-files.md` reads and writes
+amounts through the CSV's reader and decimal strings and cites `common.md` for
+both, `http.md` settles money on the wire in its own terms
+(`docs/standards/http.md:993-995`), and nothing `writing.md` governs holds an
+amount. `tests/standards-index.test.ts` holds the list to the guides,
 both ways, so "every guide" cannot creep back in.
 
 ## Every rule carries a label
@@ -69,7 +72,7 @@ the one under the conformance table is.
 before citing it as cover.** The labeled-rule check in
 `tests/standards-citations.test.ts` globs `docs/standards/code/*.md`, and its
 one named exclusion is that directory's own `index.md`. This file is outside the
-glob entirely and was never a candidate to be filtered, and so are the eight
+glob entirely and was never a candidate to be filtered, and so are the nine
 interface guides. Two consequences follow. A labeled section with no stated
 mechanism goes unreported everywhere above `code/`: forty-one of them when this
 paragraph was written, twenty in `web.md` alone. That number moves as the guides
@@ -121,6 +124,7 @@ plausible wrong line.
 | [`mcp.md`](mcp.md) | The agent surface: tools, schemas, descriptions, errors, scope, context cost. |
 | [`http.md`](http.md) | `/api/v1` as a public contract: resources, bodies, errors, pagination, versioning. |
 | [`csv.md`](csv.md) | The interchange format: entries to and from a spreadsheet, a bank or another tool, and what makes a round trip lossless. |
+| [`statement-files.md`](statement-files.md) | QIF, OFX, QFX and camt.053: what is read from each, what is asked, what one line is, and what each leaves out when we write it. |
 | [`ledger-file.md`](ledger-file.md) | The Simple Balance file: a whole ledger, or some of its accounts, moving between copies of this product. |
 | [`operations.md`](operations.md) | Mail, configuration, and everything an operator runs: the images this project publishes, the two machines of the `single` profile, the Helm chart at its two shapes, and the metrics collector any of them can run. |
 | [`writing.md`](writing.md) | Documentation, the changelog, decisions, the README. |

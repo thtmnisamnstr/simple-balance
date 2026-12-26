@@ -2,7 +2,7 @@
  * Put the demo ledger into a running copy of this application.
  *
  * Signs the demo person up — or in, when an earlier run already made them —
- * and moves `demo-ledger.json` into their books, rebased so its last month is
+ * and moves `demo-ledger.json` into their books, rebased so its last finished month is
  * this one. Everything it writes goes through the routes the browser uses, so
  * what loads is what a person moving their own file would get.
  *

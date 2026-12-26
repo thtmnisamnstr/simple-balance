@@ -1,3 +1,4 @@
+import { getIP } from "better-auth/api";
 import type { Context, MiddlewareHandler } from "hono";
 import type { TransportErrorCode } from "../shared/domain.js";
 import { secureHeaders } from "hono/secure-headers";
@@ -388,11 +389,12 @@ export const API_REQUEST_BODY_LIMIT_BYTES = 256 * 1024;
 const JSON_STRING_WORST_CASE_EXPANSION = 6;
 const CSV_REQUEST_ENVELOPE_BYTES = 64 * 1024;
 /**
- * A selected row costs a quoted UUID in an id array (39 bytes) plus an
- * `"id": version` entry in the expected-version map (50 bytes). 96 leaves room
- * for a longer version integer and for another id-bearing field being added.
+ * A selected row costs a quoted UUID in an id array (39 bytes), an
+ * `"id": version` entry in the expected-version map (50 bytes), and on a commit
+ * an `"id": "category"` entry in the suggestions somebody said to use (78). 176
+ * leaves room for a longer version integer.
  */
-const BULK_SELECTION_ENTRY_BYTES = 96;
+const BULK_SELECTION_ENTRY_BYTES = 176;
 const BULK_REQUEST_ENVELOPE_BYTES = 64 * 1024;
 /**
  * Bulk routes legitimately send one entry per selected row, so their limit is
@@ -472,6 +474,11 @@ type MutationProtectionOptions = {
   allowedContentTypes: ReadonlySet<string>;
   requireContentType?: boolean;
   exempt?: (context: Context) => boolean;
+  /**
+   * Whether the request proved who it is with something no other site can make a
+   * browser send. The origin is not asked for then; the content type still is.
+   */
+  carriesToken?: (context: Context) => boolean;
 };
 
 function errorResponse(
@@ -533,7 +540,7 @@ export function protectBrowserMutation(options: MutationProtectionOptions): Midd
       return;
     }
 
-    if (requestOrigin(context.req.raw) !== allowedOrigin) {
+    if (!options.carriesToken?.(context) && requestOrigin(context.req.raw) !== allowedOrigin) {
       await rejectRequestBody(context);
       return errorResponse(
         context,
@@ -675,14 +682,18 @@ export function withCountableClientAddress(
  * The same rule, so a limiter built on it cannot be talked out of counting by
  * a header the caller wrote. An address that cannot be established at all
  * shares one bucket, which is the strict reading rather than a free pass.
+ *
+ * Better Auth's own reading of an address, so its limiter and ours count alike.
+ * An IPv6 one is counted by its network: one household holds more of those than
+ * there are attempts to count.
  */
 export function countableClientAddress(request: Request, context: Context, trustProxy: boolean) {
-  if (trustProxy) {
-    const forwarded = request.headers.get("x-forwarded-for");
-    return forwarded?.split(",", 1)[0]?.trim() || "unknown";
-  }
   const bindings = context.env as NodeTransportBindings | undefined;
-  return bindings?.incoming?.socket?.remoteAddress ?? "unknown";
+  const address = trustProxy
+    ? request.headers.get("x-forwarded-for")?.split(",", 1)[0]?.trim()
+    : bindings?.incoming?.socket?.remoteAddress;
+  if (!address) return "unknown";
+  return getIP(new Headers({ "x-forwarded-for": address }), {}) ?? address;
 }
 
 /**
@@ -819,13 +830,14 @@ export const postgresAttemptStore: AttemptStore = {
  * Give every cookie leaving the auth routes the flags the session cookie gets.
  *
  * Better Auth marks its own session cookie `HttpOnly`, `Secure`, and with the
- * `__Secure-` prefix, but the OIDC plugin's `oidc_login_prompt` gets none of
- * them. That cookie holds the pending authorization: the client, the redirect,
- * the scope, the state, and the PKCE challenge. It is signed, so nobody can
- * forge one, and it is the reading that matters. Without `Secure` a browser
- * will send it over plaintext to a deployment that is otherwise entirely
- * HTTPS, and without `HttpOnly` any script on the page can read an
- * authorization in flight.
+ * `__Secure-` prefix, and leaves a plugin's cookies to the plugin. Through 1.6
+ * the OIDC one set `oidc_login_prompt` with none of them, and it held a whole
+ * pending authorization: the client, the redirect, the scope, the state, and
+ * the PKCE challenge. Signed, so nobody could forge one, and it was the reading
+ * that mattered. Without `Secure` a browser will send a cookie over plaintext
+ * to a deployment that is otherwise entirely HTTPS, and without `HttpOnly` any
+ * script on the page can read it. 1.7 sets no such cookie, and this is what
+ * the next one meets.
  *
  * Nothing in the browser app reads a cookie, so there is nothing to break by
  * closing both. `Secure` is added only when this deployment is actually served
@@ -1094,6 +1106,14 @@ export function boundRequestBody(options: BodyLimitOptions): MiddlewareHandler {
   };
 }
 
+/** The routes a whole CSV or statement file is sent to, as one JSON string. */
+const CSV_SIZED_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/csv/preview",
+  "/api/v1/csv/stage",
+  "/api/v1/statement-file:preview",
+  "/api/v1/statement-file:stage",
+]);
+
 export function apiRequestBodyLimit(path: string) {
   // `/mcp/` is the same endpoint as `/mcp` and is routed as such, so it has to
   // be sized as such too. Missing it left a client configured with the trailing
@@ -1111,7 +1131,7 @@ export function apiRequestBodyLimit(path: string) {
   // deployment lowering `CSV_MAX_BYTES` to keep CSV uploads small cannot
   // shrink an agent's import below one part of a Simple Balance file.
   if (mcp) return Math.max(csv, LEDGER_FILE_REQUEST_BODY_LIMIT_BYTES);
-  if (path === "/api/v1/csv/preview" || path === "/api/v1/csv/stage") return csv;
+  if (CSV_SIZED_PATHS.has(path)) return csv;
   if (LEDGER_FILE_PATHS.has(path)) return LEDGER_FILE_REQUEST_BODY_LIMIT_BYTES;
   if (isBulkRequestPath(path)) return BULK_REQUEST_BODY_LIMIT_BYTES;
   return API_REQUEST_BODY_LIMIT_BYTES;

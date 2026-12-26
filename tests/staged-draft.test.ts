@@ -6,6 +6,7 @@ import {
   recurrenceShapeFromDraft,
   templateDraftFromDraft,
 } from "../src/client/staged-draft.js";
+import { tagChoice } from "../src/client/tag-choice.js";
 
 describe("malformed staged draft presentation", () => {
   it("normalizes objects and arrays to editable string fields", () => {
@@ -38,6 +39,8 @@ describe("malformed staged draft presentation", () => {
       externalId: "",
       templateId: "",
       destinationAmount: "",
+      tags: { tagIds: [], tagNames: [], typed: "" },
+      links: [],
     });
   });
 
@@ -70,6 +73,7 @@ describe("saving a split as a template", () => {
     categoryName: "",
     amount,
     note: "",
+    tags: tagChoice(),
   });
 
   /**
@@ -207,6 +211,7 @@ describe("saving a row as a recurring transaction", () => {
           categoryName: "",
           amount: "60",
           note: "",
+          tags: tagChoice({ tagIds: [account], tagNames: ["Owed to me"] }),
         },
         {
           id: "leg-two",
@@ -215,11 +220,12 @@ describe("saving a row as a recurring transaction", () => {
           categoryName: "",
           amount: "40",
           note: "Rent share",
+          tags: tagChoice(),
         },
       ],
     });
     expect(shape.legs).toEqual([
-      { categoryId: groceries, amount: "60" },
+      { categoryId: groceries, amount: "60", tagIds: [account], tagNames: ["Owed to me"] },
       { categoryId: rent, amount: "40", note: "Rent share" },
     ]);
     expect(JSON.stringify(shape)).not.toContain("leg-one");
@@ -235,8 +241,24 @@ describe("saving a row as a recurring transaction", () => {
       categoryId: groceries,
       destinationAmount: "230",
       legs: [
-        { id: "", formKey: "k3", categoryId: groceries, categoryName: "", amount: "150", note: "" },
-        { id: "", formKey: "k4", categoryId: rent, categoryName: "", amount: "100", note: "" },
+        {
+          id: "",
+          formKey: "k3",
+          categoryId: groceries,
+          categoryName: "",
+          amount: "150",
+          note: "",
+          tags: tagChoice(),
+        },
+        {
+          id: "",
+          formKey: "k4",
+          categoryId: rent,
+          categoryName: "",
+          amount: "100",
+          note: "",
+          tags: tagChoice(),
+        },
       ],
     });
     expect(shape).toMatchObject({

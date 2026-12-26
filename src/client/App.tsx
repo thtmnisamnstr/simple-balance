@@ -3,6 +3,7 @@ import {
   Bot,
   CircleDollarSign,
   FileUp,
+  Hash,
   History,
   Landmark,
   LayoutDashboard,
@@ -25,7 +26,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
   addressCarriesLedgerText,
   isPlanSurfacePath,
-  withoutLedgerText,
+  betweenPages,
   Navigate,
   NavLink,
   Route,
@@ -33,18 +34,24 @@ import {
   useLocation,
   useSearchParams,
 } from "./router.js";
+import { ACCESS_LEVELS, isLedgerScope, STARTING_LEVEL } from "./agent-access.js";
 import { api, ApiClientError, json, type AuthPublicOptions, type Session } from "./api.js";
 import { authClient } from "./auth-client.js";
 import { Alert, Button, Field, Input, Note } from "./components.js";
 import AccountsPage from "./pages/AccountsPage.js";
 import AccountDetailPage from "./pages/AccountDetailPage.js";
 import ActivityPage from "./pages/ActivityPage.js";
+import AgentPage from "./pages/AgentPage.js";
+import ExamplePage from "./pages/ExamplePage.js";
 import CategoriesPage from "./pages/CategoriesPage.js";
 import CategoryDetailPage from "./pages/CategoryDetailPage.js";
 import PayeeDetailPage from "./pages/PayeeDetailPage.js";
 import PayeesPage from "./pages/PayeesPage.js";
+import TagDetailPage from "./pages/TagDetailPage.js";
+import TagsPage from "./pages/TagsPage.js";
 import DashboardPage from "./pages/DashboardPage.js";
 import DuplicateReviewPage from "./pages/DuplicateReviewPage.js";
+import TransferMatchesPage from "./pages/TransferMatchesPage.js";
 import BudgetsPage from "./pages/BudgetsPage.js";
 import ReportsPage from "./pages/ReportsPage.js";
 import ImportPage from "./pages/ImportPage.js";
@@ -52,6 +59,7 @@ import TemplateDetailPage from "./pages/TemplateDetailPage.js";
 import RecurrencesPage from "./pages/RecurrencesPage.js";
 import TemplatesPage from "./pages/TemplatesPage.js";
 import { AdSlot, HouseAd } from "./ads.js";
+import { useSearchAsRead } from "./SavedFilters.js";
 import { PlanPage } from "./pages/PlanPage.js";
 import SettingsPage from "./pages/SettingsPage.js";
 import StagingPage from "./pages/StagingPage.js";
@@ -59,6 +67,12 @@ import TransactionsPage from "./pages/TransactionsPage.js";
 import { detectedCurrency, detectedTimezone } from "./locale.js";
 import { clearCachedTheme, useThemeSetting } from "./theme.js";
 import { TimezoneProvider } from "./timezone.js";
+import {
+  AGENT_SIGN_IN_DAYS,
+  tiersWithin,
+  widestTier,
+  type LedgerTier,
+} from "../shared/agent-access.js";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../shared/domain.js";
 import { APP_NAME } from "../shared/version.js";
 
@@ -77,6 +91,7 @@ const nav = [
   { to: "/staged", label: "Staged", icon: Sparkles },
   { to: "/categories", label: "Categories", icon: Tags },
   { to: "/payees", label: "Payees", icon: UserRound },
+  { to: "/tags", label: "Tags", icon: Hash },
   { to: "/templates", label: "Templates", icon: LayoutTemplate },
   { to: "/recurrences", label: "Recurring", icon: Repeat },
   { to: "/budgets", label: "Budgets", icon: Target },
@@ -318,6 +333,15 @@ function SignIn({ error }: { error?: Error }) {
           Every account on one page, with a running balance beside every row. When a total looks
           wrong, you can open it and find the entry that made it wrong. Nothing counts until you say
           so.
+        </p>
+        {/* The two things somebody weighs before handing a page their money. The
+            second is said where a plan is sold, because that is the deployment
+            a stranger signs up to and wonders how it is paid for. */}
+        <p className="auth-promise">
+          No bank login, ever.
+          {options.data?.billingAvailable && !options.data.adsAvailable
+            ? " No advertising from other companies."
+            : null}
         </p>
         {error && !(error instanceof ApiClientError && error.code === "UNAUTHORIZED") ? (
           <Alert>{error.message}</Alert>
@@ -646,14 +670,17 @@ function SignIn({ error }: { error?: Error }) {
 }
 
 const scopeDescriptions: Record<string, string> = {
-  "ledger:read": "Read your accounts, transactions, and reports",
-  "ledger:stage": "Propose transactions for you to review, without recording them",
-  "ledger:write": "Create, edit, and delete transactions and accounts",
-  offline_access: "Keep working without asking you again",
   openid: "Confirm who you are",
   profile: "See your name",
   email: "See your email address",
 };
+
+function describeScope(scope: string) {
+  const words = isLedgerScope(scope)
+    ? ACCESS_LEVELS[scope as LedgerTier].allows
+    : scopeDescriptions[scope];
+  return words ? ` — ${words}` : null;
+}
 
 type ConsentRequest = {
   clientId: string | null;
@@ -668,7 +695,61 @@ type ConsentRequest = {
    * reply without it.
    */
   accountEmail?: string;
+  /**
+   * What this client was let do before, or null for one that is new here. A
+   * server that does not send it grants everything asked whatever the page
+   * says, so without it nothing is offered to choose.
+   */
+  grantedScopes?: string[] | null;
 };
+
+/**
+ * Where the choice starts: what this client was given last time, or the
+ * starting level, and never past what it asked for.
+ */
+function firstChoice({ scopes, grantedScopes }: ConsentRequest): LedgerTier | null {
+  const offered = tiersWithin(scopes);
+  const before = widestTier(grantedScopes ?? []) ?? STARTING_LEVEL;
+  return offered.includes(before) ? before : (offered.at(-1) ?? null);
+}
+
+/** How far into the ledger an agent may go, of what it asked for. */
+export function AccessChoice({
+  levels,
+  chosen,
+  disabled,
+  onChoose,
+}: {
+  levels: readonly LedgerTier[];
+  chosen: LedgerTier | null;
+  disabled?: boolean;
+  onChoose: (level: LedgerTier) => void;
+}) {
+  const group = useId();
+  return (
+    <fieldset className="commit-choice">
+      <legend>What may it do?</legend>
+      {levels.map((level) => (
+        <label key={level}>
+          <input
+            type="radio"
+            name={group}
+            checked={chosen === level}
+            disabled={disabled}
+            onChange={() => onChoose(level)}
+          />
+          <span>
+            <strong>{ACCESS_LEVELS[level].label}</strong>
+            <small>
+              {ACCESS_LEVELS[level].allows}
+              {level === STARTING_LEVEL ? " A good place to start." : null}
+            </small>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
 
 /**
  * Nothing on this screen is read from the URL except the consent code, which
@@ -684,6 +765,7 @@ export function OAuthConsent() {
   // the spinner on "Allow access" when Deny was pressed — the busy state on the
   // button nobody touched, while the pressed one only grayed out.
   const [deciding, setDeciding] = useState<null | boolean>(null);
+  const [chosen, setChosen] = useState<LedgerTier | null>(null);
   const request = useQuery<ConsentRequest>({
     queryKey: ["consent-request", consentCode],
     enabled: Boolean(consentCode),
@@ -693,6 +775,19 @@ export function OAuthConsent() {
         `/api/auth/oauth2/consent-request?consent_code=${encodeURIComponent(consentCode)}`,
       ),
   });
+  const levels = request.data?.grantedScopes === undefined ? [] : tiersWithin(request.data.scopes);
+  const access = levels.length ? (chosen ?? firstChoice(request.data!)) : null;
+  // Said before it happens: an agent already at work loses what it was not
+  // allowed again, and that is not something to find out from the agent.
+  const givesUp =
+    access !== null &&
+    tiersWithin(request.data?.grantedScopes ?? []).length > levels.indexOf(access) + 1;
+  // Everything asked for that is not decided by the choice: who the person is,
+  // and the ledger's one level where there is no choosing. How long it stays
+  // signed in has a sentence of its own.
+  const others = (request.data?.scopes ?? []).filter(
+    (scope) => scope !== "offline_access" && !(levels.length > 1 && isLedgerScope(scope)),
+  );
   const decide = async (accept: boolean) => {
     setDeciding(accept);
     try {
@@ -700,7 +795,11 @@ export function OAuthConsent() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accept, consent_code: consentCode }),
+        body: JSON.stringify({
+          accept,
+          consent_code: consentCode,
+          ...(access ? { access } : {}),
+        }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "Consent failed");
@@ -725,7 +824,7 @@ export function OAuthConsent() {
           <Bot size={29} />
         </div>
         <span className="eyebrow">Agent authorization</span>
-        <h1>Allow this MCP client?</h1>
+        <h1>Allow access to your ledger?</h1>
         {unavailable ? (
           <Alert>{unavailable}</Alert>
         ) : !request.data ? (
@@ -753,14 +852,36 @@ export function OAuthConsent() {
                 </>
               ) : null}
             </p>
-            <ul className="scope-list">
-              {request.data.scopes.map((scope) => (
-                <li key={scope}>
-                  <strong>{scope}</strong>
-                  {scopeDescriptions[scope] ? ` — ${scopeDescriptions[scope]}` : null}
-                </li>
-              ))}
-            </ul>
+            <div className="consent-terms">
+              {levels.length > 1 ? (
+                <AccessChoice
+                  levels={levels}
+                  chosen={access}
+                  disabled={deciding !== null}
+                  onChoose={setChosen}
+                />
+              ) : null}
+              {givesUp ? (
+                <Note>
+                  This is less than it can do now. It loses the rest as soon as you allow this.
+                </Note>
+              ) : null}
+              {others.length ? (
+                <ul className="scope-list">
+                  {others.map((scope) => (
+                    <li key={scope}>
+                      <strong>{scope}</strong>
+                      {describeScope(scope)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <Note>
+                {request.data.scopes.includes("offline_access")
+                  ? `It stays signed in until it goes ${AGENT_SIGN_IN_DAYS} days without being used. You can end its access in Settings at any time.`
+                  : "Its access ends after one hour, and then it has to ask you again."}
+              </Note>
+            </div>
             {error ? <Alert>{error}</Alert> : null}
             <div className="form-actions">
               <Button
@@ -842,6 +963,7 @@ function Shell({ session }: { session: Session }) {
   });
   const [mobileNav, setMobileNav] = useState(false);
   const location = useLocation();
+  const searchAsRead = useSearchAsRead();
   const main = useRef<HTMLElement>(null);
 
   /**
@@ -987,8 +1109,9 @@ function Shell({ session }: { session: Session }) {
           {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
-              // The date range travels; a payee name does not.
-              to={{ pathname: to, search: withoutLedgerText(location.search) }}
+              // The date range travels; a payee name does not, nor what the page
+              // being left was narrowed to.
+              to={{ pathname: to, search: betweenPages(searchAsRead) }}
               end={end}
               onClick={() => {
                 if (to !== location.pathname) closingForNavigation.current = true;
@@ -1081,7 +1204,10 @@ function Shell({ session }: { session: Session }) {
         <main className="content" id="main" tabIndex={-1} ref={main}>
           <TimezoneProvider timezone={session.preferences.timezone}>
             <Routes>
-              <Route path="/" element={<DashboardPage />} />
+              <Route
+                path="/"
+                element={<DashboardPage defaultCurrency={session.preferences.defaultCurrency} />}
+              />
               <Route path="/accounts" element={<AccountsPage session={session} />} />
               <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
               <Route path="/budgets" element={<BudgetsPage session={session} />} />
@@ -1093,16 +1219,27 @@ function Shell({ session }: { session: Session }) {
                   which is how the queue is entered from the list. */}
               <Route path="/staged/duplicates" element={<DuplicateReviewPage />} />
               <Route path="/staged/duplicates/:id" element={<DuplicateReviewPage />} />
+              <Route path="/staged/transfers" element={<TransferMatchesPage />} />
+              <Route path="/staged/transfers/:id" element={<TransferMatchesPage />} />
               <Route path="/categories" element={<CategoriesPage />} />
               <Route path="/categories/:categoryId" element={<CategoryDetailPage />} />
               <Route path="/payees" element={<PayeesPage />} />
               <Route path="/payees/transactions" element={<PayeeDetailPage />} />
+              <Route path="/tags" element={<TagsPage />} />
+              <Route path="/tags/:tagId" element={<TagDetailPage />} />
               <Route path="/templates" element={<TemplatesPage />} />
               <Route path="/templates/:templateId" element={<TemplateDetailPage />} />
               <Route path="/recurrences" element={<RecurrencesPage />} />
-              <Route path="/import" element={<ImportPage />} />
+              <Route
+                path="/import"
+                element={<ImportPage defaultCurrency={session.preferences.defaultCurrency} />}
+              />
               <Route path="/activity" element={<ActivityPage />} />
+              {/* Reached from the first screen: a look at somebody else’s money, and
+                  so not one of the places in the sidebar that hold your own. */}
+              <Route path="/example" element={<ExamplePage />} />
               <Route path="/settings" element={<SettingsPage session={session} />} />
+              <Route path="/settings/agents/:clientId" element={<AgentPage />} />
               {/* A separate document, not a tab rendered in place, and the
                   reason is the content security policy: the payment form loads
                   a script and an iframe from Stripe, which every other page in
@@ -1269,6 +1406,8 @@ function ResetPassword() {
 const authErrorSentences: Record<string, string> = {
   invalid_client:
     "That authorization link names an app this server does not know. Go back to the app you were connecting and start again from there.",
+  invalid_redirect:
+    "That authorization link would send you to an address the app never registered. Go back to the app you were connecting and start again from there.",
   invalid_request:
     "The app asking for access sent a request this server cannot accept. Go back to it and start again.",
   invalid_scope:

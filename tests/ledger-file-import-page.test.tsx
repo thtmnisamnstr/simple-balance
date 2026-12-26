@@ -180,11 +180,11 @@ describe("the section", () => {
     render(
       <QueryClientProvider client={client}>
         <BrowserRouter>
-          <ImportPage />
+          <ImportPage defaultCurrency="USD" />
         </BrowserRouter>
       </QueryClientProvider>,
     );
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     const file = screen.getByRole("region", { name: "Import a Simple Balance file" });
     const exported = screen.getByRole("region", { name: "Export a Simple Balance file" });
     expect(csv.compareDocumentPosition(file)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -761,6 +761,33 @@ describe("settings", () => {
     expect(adds[0]!.body.preferences).toBe("keep");
   });
 
+  it("say so where all that differs is whether categories are suggested", async () => {
+    stubServer({
+      facts: factsOf(
+        {},
+        {
+          preferences: {
+            chosen: true,
+            timezone: "Europe/Berlin",
+            defaultCurrency: "EUR",
+            theme: "system",
+          },
+        },
+      ),
+    });
+    renderImport();
+    const file = wholeLedger();
+    choose({ ...file, preferences: { ...file.preferences!, suggestCategories: false } });
+    await checked();
+    const radios = within(
+      screen.getByRole("radiogroup", { name: "Regional defaults and appearance" }),
+    ).getAllByRole("radio");
+    expect(radios.map((radio) => radio.closest("label")!.textContent)).toEqual([
+      "Use the file's: Europe/Berlin · EUR · Follow my system · Suggested categories off",
+      "Keep this copy's: Europe/Berlin · EUR · Follow my system · Suggested categories on",
+    ]);
+  });
+
   it("are taken from the file where this copy never chose, and the page says so", async () => {
     const { adds } = stubServer({ facts: factsOf() });
     renderImport();
@@ -969,6 +996,37 @@ describe("an add that stops", () => {
     expect(adds.map(({ body }) => body.part.index)).toEqual([1, 2, 2, 3]);
     expect(adds[2]!.body.idempotencyKey).toBe(adds[1]!.body.idempotencyKey);
     expect(adds[2]!.raw).toEqual(adds[1]!.raw);
+  });
+
+  it("says how much of a part is in where it stopped part-way, in the server's own words", async () => {
+    const facts = factsOf();
+    const message =
+      "Something went wrong here. 500 of 900 rows of this part are in Staged. Try again to finish it.";
+    stubServer({
+      facts,
+      answer: (body) =>
+        body.part.index === 2
+          ? Response.json(
+              {
+                error: {
+                  code: "INTERNAL_ERROR",
+                  message,
+                  details: { written: 500, unwritten: 400 },
+                },
+              },
+              { status: 500 },
+            )
+          : Response.json(resultFor(body, facts)),
+    });
+    renderImport(SMALL);
+    choose(wholeLedger());
+    await checked();
+    fireEvent.click(addButton());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`${message} Part 1 of 3 is in.`);
+    expect(alert).not.toHaveTextContent("was written");
+    expect(alert).not.toHaveTextContent("connection");
+    expect(screen.getByRole("button", { name: "Try part 2 of 3 again" })).toBeEnabled();
   });
 
   it("claims nothing about a part whose answer never came", async () => {

@@ -92,18 +92,23 @@ const systemAccountNames: Record<SystemAccountKind, string> = {
  */
 const systemAccountsByTx = new WeakMap<object, Map<string, typeof ledgerAccounts.$inferSelect>>();
 
+const systemAccountKey = (actor: Actor, kind: SystemAccountKind, currency: string) =>
+  `${actor.userId}|${kind}|${currency}`;
+
+function systemAccountsFor(tx: DbTransaction) {
+  const known = systemAccountsByTx.get(tx) ?? new Map<string, typeof ledgerAccounts.$inferSelect>();
+  systemAccountsByTx.set(tx, known);
+  return known;
+}
+
 export async function ensureSystemAccount(
   tx: DbTransaction,
   actor: Actor,
   kind: SystemAccountKind,
   currency: string,
 ) {
-  const cacheKey = `${actor.userId}|${kind}|${currency}`;
-  let cache = systemAccountsByTx.get(tx as object);
-  if (!cache) {
-    cache = new Map();
-    systemAccountsByTx.set(tx as object, cache);
-  }
+  const cacheKey = systemAccountKey(actor, kind, currency);
+  const cache = systemAccountsFor(tx);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
 
@@ -127,6 +132,10 @@ export async function findSystemAccount(
   kind: SystemAccountKind,
   currency: string,
 ) {
+  const cacheKey = systemAccountKey(actor, kind, currency);
+  const cache = systemAccountsFor(tx);
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
   const [existing] = await tx
     .select()
     .from(ledgerAccounts)
@@ -138,6 +147,8 @@ export async function findSystemAccount(
       ),
     )
     .limit(1);
+  // One that is not there yet is not kept: opening it is what comes next.
+  if (existing) cache.set(cacheKey, existing);
   return existing ?? null;
 }
 

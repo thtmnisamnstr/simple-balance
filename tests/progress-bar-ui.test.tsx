@@ -72,6 +72,10 @@ function stubQueue(count: number, commit: (init?: RequestInit) => Response | Pro
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin);
       if (url.pathname === "/api/v1/staged-transactions/commit") {
+        // Whether any row has a category to suggest, which is asked first.
+        if ((JSON.parse(String(init?.body)) as { dryRun: boolean }).dryRun) {
+          return Response.json({ valid: true, count, items: [] });
+        }
         commits.push({ accept: new Headers(init?.headers).get("Accept") });
         return commit(init);
       }
@@ -97,7 +101,7 @@ function stubQueue(count: number, commit: (init?: RequestInit) => Response | Pro
           totalPages: 1,
         } satisfies PaginatedPage<StagedTransaction>);
       }
-      if (url.pathname === "/api/v1/import-batches") {
+      if (url.pathname === "/api/v1/import-batches" || url.pathname === "/api/v1/proposals") {
         return Response.json({ items: [], nextCursor: null });
       }
       if (url.pathname === "/api/v1/accounts") return Response.json([account]);
@@ -299,11 +303,11 @@ async function openImport(csv: string) {
       }
     >
       <BrowserRouter>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );
-  await screen.findByRole("heading", { name: "Choose a CSV file" });
+  await screen.findByRole("heading", { name: "Choose a file" });
   const file = new File([csv], "bank.csv", { type: "text/csv" });
   Object.defineProperty(file, "text", { value: async () => csv });
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });

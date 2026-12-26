@@ -46,6 +46,7 @@ import {
 } from "../components.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { categoryKindLabels } from "../select-options.js";
+import { StarterCategories } from "../StarterCategories.js";
 
 const kindLabels: Record<CategoryKind, string> = categoryKindLabels;
 
@@ -627,7 +628,12 @@ export default function CategoriesPage() {
             body="Group related categories so one budget can cover all of them at once."
           />
         ) : (
-          <div className="table-wrap" tabIndex={0} role="region" aria-label="Category groups">
+          <div
+            className="table-wrap stacked-rows"
+            tabIndex={0}
+            role="region"
+            aria-label="Category groups"
+          >
             <table className="data-table">
               <caption className="sr-only">Category groups</caption>
               <thead>
@@ -689,7 +695,9 @@ export default function CategoriesPage() {
                         <option value="sum_of_children">Adds up its categories' budgets</option>
                       </Select>
                     </td>
-                    <td className="align-right">{formatCount(group.categoryCount)}</td>
+                    <td className="align-right" data-label="Categories">
+                      {formatCount(group.categoryCount)}
+                    </td>
                     {/* A trash icon in `.row-actions`, like every other
                         per-row delete in the product. It was a full-width ghost
                         button reading "Delete Fixed costs" in a row whose first
@@ -829,6 +837,9 @@ export default function CategoriesPage() {
       {categories.error ? <Alert>{categories.error.message}</Alert> : null}
       {duplicates.error ? <Alert>{duplicates.error.message}</Alert> : null}
 
+      {/* Outside the empty screen below, which the first category it makes takes
+          away: what it did has to be said by something still here to say it. */}
+      <StarterCategories />
       {filtered.length ? (
         <div className="record-list record-list-card">
           {filtered.map((category, index) => (
@@ -977,6 +988,7 @@ export default function CategoriesPage() {
                   ways.length ? ` ${waysOut(ways)}` : ""
                 }`
           }
+          guide={narrowed ? undefined : "budget-categories"}
         />
       )}
 

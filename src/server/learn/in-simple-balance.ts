@@ -41,14 +41,8 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Bring in a statement",
-      tools: ["preview_csv", "stage_csv"],
-      // The last sentence stands in for the site until it renames the page: the
-      // pack is never edited, and an agent passing the guide on would send the
-      // person looking for a page the navigation no longer has. It goes when a
-      // sync brings the site's own correction, and `tests/learn-pack.test.ts`
-      // holds both ends: a label the navigation lacks needs the sentence, and a
-      // sentence the guide no longer needs fails too.
-      how: "`preview_csv` reads the columns and returns a `suggestedMapping`. Send a `mapping` and `defaultAccountId` to `stage_csv`, first with `dryRun` (the browser's Dry run) and then without, which puts the rows in Staged where nothing counts yet; `dateFormat` MDY is a US bank that writes the month first. The page the guide calls Import CSV is Import/Export now.",
+      tools: ["preview_csv", "stage_csv", "preview_statement_file", "stage_statement_file"],
+      how: "`preview_csv` reads the columns and returns a `suggestedMapping`. Send a `mapping` and `defaultAccountId` to `stage_csv`, first with `dryRun` (the browser's Dry run) and then without, which puts the rows in Staged where nothing counts yet; `dateFormat` MDY is a US bank that writes the month first. A bank that offers OFX, QFX, QIF or camt.053 needs no mapping: `preview_statement_file`, then `stage_statement_file`.",
     },
     {
       step: "Sort the rows as you check them",
@@ -246,7 +240,7 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
         "delete_staged_transactions",
         "commit_staged_transactions",
       ],
-      how: "`stage_csv`, then `list_staged_transactions` with `validity` duplicate finds the flagged rows, and `get_staged_duplicate` shows each beside the entry it looks like. Drop the copy rather than the entry with `delete_staged_transactions`, which cannot be undone, so confirm it first; then `commit_staged_transactions` the rest. The page the guide calls Import CSV is Import/Export now.",
+      how: "`stage_csv`, then `list_staged_transactions` with `validity` duplicate finds the flagged rows, and `get_staged_duplicate` shows each beside the entry it looks like. Drop the copy rather than the entry with `delete_staged_transactions`, which cannot be undone, so confirm it first; then `commit_staged_transactions` the rest.",
     },
     {
       step: "Open the register",
@@ -350,7 +344,7 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
       how: "Each currency comes back on its own. Never add across them: this ledger holds no exchange rate.",
     },
     {
-      step: "Things it can't put a price on",
+      step: "Investments, a home or a car",
       // Not `update_account`, though "the last value you entered" reads like an
       // edit: the only figure it changes is the opening balance, which is posted
       // on the opening date, so a new value there moves every month of the trend

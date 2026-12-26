@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, PaginatedPage, StagedTransaction } from "../src/client/api.js";
 import StagingPage from "../src/client/pages/StagingPage.js";
@@ -49,6 +49,7 @@ function staged(id: string, payee: string): StagedTransaction {
   };
 }
 
+const LISBON = "66666666-6666-4666-8666-666666666666";
 const pageOne = [
   staged("33333333-3333-4333-8333-333333333333", "Visible one"),
   staged("44444444-4444-4444-8444-444444444444", "Visible two"),
@@ -101,6 +102,9 @@ function stubStagedQueue(duplicates: string[] = []) {
       }
       if (url.pathname === "/api/v1/accounts") return json([checkingAccount]);
       if (url.pathname === "/api/v1/categories") return json([]);
+      if (url.pathname === "/api/v1/tags") {
+        return json({ items: [{ id: LISBON, name: "Lisbon", version: 1 }], nextCursor: null });
+      }
       return new Response("Not found", { status: 404 });
     }),
   );
@@ -263,5 +267,26 @@ describe("staged transaction selection", () => {
     expect(screen.queryByText("2 staged transactions selected")).not.toBeInTheDocument();
     expect(pageCheckbox().checked).toBe(false);
     expect(pageCheckbox().indeterminate).toBe(false);
+  });
+
+  it("narrows by accounts and tags, as Transactions does", async () => {
+    stubStagedQueue();
+    renderStaging();
+    await screen.findByText("Visible one");
+    for (const [filter, name] of [
+      [/^Filter by account/, "Checking"],
+      [/^Filter by tag/, "Lisbon"],
+    ] as const) {
+      fireEvent.click(await screen.findByRole("button", { name: filter }));
+      fireEvent.click(await screen.findByRole("checkbox", { name }));
+    }
+    await waitFor(() => {
+      const [last] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+        .map(([input]) => new URL(String(input), window.location.origin).searchParams)
+        .filter((sent) => sent.has("tagIds"));
+      expect(last?.get("tagIds")).toBe(LISBON);
+      // One account goes under the name 0.2.2 reads as well.
+      expect(last?.get("accountId")).toBe(checkingAccount.id);
+    });
   });
 });

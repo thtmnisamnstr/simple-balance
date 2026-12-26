@@ -122,7 +122,9 @@ Five of ten concurrent maximum-size imports failed with `timeout exceeded when
 trying to connect`, while the server's own connection count sat at 11 of 100.
 `DATABASE_POOL_SIZE` is 10 and an import holds a connection for its whole
 duration. Buying cores against that failure buys nothing; `DATABASE_POOL_SIZE`
-and `simple-balance:databaseMaxConnections` are the settings that do. See
+and `simple-balance:databaseMaxConnections` are the settings that do. From 0.2.3
+imports hold at most half of it between them, so what a larger pool buys is
+imports finishing sooner rather than everybody else being served at all. See
 *Connections* below.
 
 **Memory: yes, on the database node, and here is why 8 is the wrong side of the

@@ -3,7 +3,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { renamedRoutes } from "./support/routes.js";
-import { createMcpServer } from "../src/server/mcp.js";
+import { ROUTE_QUERIES, ROUTE_SCOPES } from "../src/server/http-scopes.js";
+import { createMcpServer, TOOL_SCOPES } from "../src/server/mcp.js";
 import { csvMappingSchema } from "../src/shared/csv.js";
 import { listQuerySchema, stageListQuerySchema } from "../src/shared/domain.js";
 import {
@@ -45,14 +46,22 @@ const BROWSER_ONLY: Record<string, string> = {
     "Reachable as export_transactions_csv, which returns the same file as text with the dated name it is saved under. The route differs only in serving it as a download.",
   "GET /api/v1/ledger-file":
     "Reachable as export_ledger_file, which returns the same file as text. The route differs in serving it as a download, and the tool caps a call at 10,000 rows where the route allows 100,000. Entries and the history get round that by date range; staged rows and budget amounts have no date, so between 10,001 and 100,000 of either the download is the only way out that writes nothing, which the tool's description tells the agent.",
+  "GET /api/v1/statement-file":
+    "Reachable as export_statement_file, which returns the same file as text with the dated name it is saved under. The route differs in serving it as a download and in how much one call carries.",
 };
 
 /** What each REST route needs a tool to be reachable through. */
-const COVERED_BY: Record<string, string> = {
+const COVERED_BY: Record<string, string | readonly string[]> = {
   "GET /api/v1/accounts": "list_accounts",
   "GET /api/v1/accounts/:id": "get_account",
   "GET /api/v1/accounts/:id/balances": "get_account_balances",
   "GET /api/v1/accounts/:id/register": "get_account_register",
+  "GET /api/v1/accounts/:id/statement": "get_account_statement",
+  "GET /api/v1/reports/:report/entries": "get_report_entries",
+  "GET /api/v1/saved-filters": "list_saved_filters",
+  "POST /api/v1/saved-filters": "create_saved_filter",
+  "PUT /api/v1/saved-filters/:id": "update_saved_filter",
+  "DELETE /api/v1/saved-filters/:id": "delete_saved_filter",
   "POST /api/v1/accounts": "create_account",
   "PUT /api/v1/accounts/:id": "update_account",
   "POST /api/v1/accounts/:id/archived": "archive_account",
@@ -86,6 +95,11 @@ const COVERED_BY: Record<string, string> = {
   "POST /api/v1/categories/:id/archived": "archive_category",
   "DELETE /api/v1/categories/:id": "delete_category",
   "POST /api/v1/categories/merge": "merge_categories",
+  "GET /api/v1/tags": "list_tags",
+  "GET /api/v1/tags/summaries": "list_tags",
+  "PUT /api/v1/tags/:id": "update_tag",
+  "DELETE /api/v1/tags/:id": "delete_tag",
+  "POST /api/v1/tags:merge": "merge_tags",
   "GET /api/v1/payees": "list_payees",
   "GET /api/v1/payees/duplicates": "list_duplicate_payees",
   "GET /api/v1/payees/suggestions": "list_payee_suggestions",
@@ -106,6 +120,25 @@ const COVERED_BY: Record<string, string> = {
   "POST /api/v1/staged-transactions/bulk-delete": "delete_staged_transactions",
   "POST /api/v1/staged-transactions/bulk-selection": "preview_bulk_staged_selection",
   "POST /api/v1/staged-transactions/bulk-edit": "bulk_edit_staged_transactions",
+  "GET /api/v1/proposals": "list_proposals",
+  "GET /api/v1/proposals/:id": "get_proposal",
+  // One route and a tool for each kind: a body whose shape depends on a field
+  // is one thing a program can send and a poor thing to describe to a model.
+  "POST /api/v1/proposals": [
+    "propose_transaction_update",
+    "propose_bulk_edit",
+    "propose_bulk_delete",
+    "propose_category_merge",
+    "propose_payee_merge",
+    "propose_transfer_join",
+  ],
+  "GET /api/v1/staged-transactions/:id/transfer-matches": "get_transfer_matches",
+  "GET /api/v1/transfer-joins/:id": "get_transfer_join",
+  "POST /api/v1/transfer-joins": "join_transfer",
+  "POST /api/v1/transfer-joins:decline": "decline_transfer_match",
+  "DELETE /api/v1/transfer-joins/:id": "undo_transfer_join",
+  "POST /api/v1/proposals:commit": "commit_proposal",
+  "DELETE /api/v1/proposals/:id": "discard_proposal",
   "GET /api/v1/transaction-templates": "list_transaction_templates",
   "GET /api/v1/transaction-templates/:id": "get_transaction_template",
   "POST /api/v1/transaction-templates": "create_transaction_template",
@@ -115,6 +148,8 @@ const COVERED_BY: Record<string, string> = {
   "POST /api/v1/transaction-templates/bulk-delete": "bulk_delete_transaction_templates",
   "POST /api/v1/csv/preview": "preview_csv",
   "POST /api/v1/csv/stage": "stage_csv",
+  "POST /api/v1/statement-file:preview": "preview_statement_file",
+  "POST /api/v1/statement-file:stage": "stage_statement_file",
   "POST /api/v1/ledger-file:preview": "preview_ledger_file",
   "POST /api/v1/ledger-file:add": "add_ledger_file",
   "POST /api/v1/ledger-file:move": "move_ledger_file",
@@ -128,6 +163,8 @@ const COVERED_BY: Record<string, string> = {
   "PUT /api/v1/preferences": "set_preferences",
   "GET /api/v1/me/data": "summarize_own_data",
 };
+
+const toolsOf = (route: string): readonly string[] => [COVERED_BY[route] ?? []].flat();
 
 /**
  * Tools that no route in `COVERED_BY` reaches, each with the reason it has none.
@@ -148,6 +185,8 @@ const NO_ROUTE: Record<string, string> = {
     "The file the browser downloads from GET /api/v1/csv/export, which stays browser-only because it is a download. Both call exportTransactionsCsv and return the same text for the same filters, the tool with the name the download is saved under; the one filter only the tool is sent is argued in READ_UNOFFERED.",
   export_ledger_file:
     "The file the browser downloads from GET /api/v1/ledger-file, browser-only because it is a download. Both call exportLedgerFile, and the tool returns the same text and name, capped at 10,000 rows and one import part's bytes a call where the download allows 100,000 rows; staged rows and budget amounts over that leave only by the download, having no date to narrow them by.",
+  export_statement_file:
+    "The file the browser downloads from GET /api/v1/statement-file, browser-only because it is a download. Both call exportStatementFile, and the tool returns the same text and name, capped at 100 transactions and 60,000 characters a call where the download allows 100,000.",
   // The one pair here that is not bookkeeping, and the one that runs the
   // other way: no page calls a route for it because a person reads the same
   // words on the site. The reason the backward rule exists — a capability no
@@ -242,13 +281,14 @@ async function servicesByTool() {
 }
 
 /**
- * The one pair that deliberately differs, and in the agent's favor: the page
- * lists categories and asks for the usage counts separately, while the tool
- * always returns them, so an agent can tell an existing category from a second
- * spelling of one without a second call.
+ * The two pairs that deliberately differ, and in the agent's favor: the page
+ * lists categories or tags and asks for the usage counts separately, while the
+ * tool always returns them, so an agent can tell an existing one from a second
+ * spelling of it without a second call.
  */
 const RICHER_ON_PURPOSE: Record<string, string> = {
   "GET /api/v1/categories": "list_categories",
+  "GET /api/v1/tags": "list_tags",
 };
 
 async function toolNames(scopes: string[]) {
@@ -291,10 +331,9 @@ describe("what an agent can reach compared with the browser", () => {
     const unreachable: string[] = [];
     for (const route of routes) {
       if (route in BROWSER_ONLY) continue;
-      const tool = COVERED_BY[route];
-      if (!tool) {
-        unreachable.push(`${route} — no tool claimed`);
-      } else if (!tools.has(tool)) {
+      const claimed = toolsOf(route);
+      if (!claimed.length) unreachable.push(`${route} — no tool claimed`);
+      for (const tool of claimed.filter((name) => !tools.has(name))) {
         unreachable.push(`${route} — claims ${tool}, which is not registered`);
       }
     }
@@ -317,7 +356,7 @@ describe("what an agent can reach compared with the browser", () => {
    */
   it("reaches every tool through a route, or names why it has none", async () => {
     const tools = await toolNames(everyScope);
-    const routed = new Set(Object.values(COVERED_BY));
+    const routed = new Set(Object.values(COVERED_BY).flat());
     expect(
       [...tools].filter((tool) => !routed.has(tool) && !(tool in NO_ROUTE)).sort(),
       "map it in COVERED_BY, or name it in NO_ROUTE with the reason",
@@ -335,13 +374,62 @@ describe("what an agent can reach compared with the browser", () => {
    * the map cannot see, and the shape it takes is a tool that accepts fewer
    * filters or writes fewer fields than the page beside it.
    */
+  /**
+   * One grant, two doors: what a program may do over HTTP is what the same
+   * token may do over MCP. The three downloads are held to the tools that
+   * return the same file.
+   */
+  const downloads: Record<string, string> = {
+    "GET /api/v1/csv/export": "export_transactions_csv",
+    "GET /api/v1/ledger-file": "export_ledger_file",
+    "GET /api/v1/statement-file": "export_statement_file",
+  };
+
+  it("asks a program for the scope it asks an agent for", async () => {
+    const differing: string[] = [];
+    for (const route of await registeredRoutes()) {
+      const tools = route in downloads ? [downloads[route]!] : toolsOf(route);
+      const scopes = new Set(tools.map((tool) => TOOL_SCOPES.get(tool)));
+      const expected = tools.length ? [...scopes] : [undefined];
+      if (expected.length !== 1 || expected[0] !== ROUTE_SCOPES.get(route)) {
+        differing.push(`${route}: ${ROUTE_SCOPES.get(route)}, and ${tools} ${[...scopes]}`);
+      }
+    }
+    expect(differing).toEqual([]);
+  });
+
+  /** A parameter left off the table is one a program is refused for using. */
+  it("lets a program ask a read for what an agent can ask it for", async () => {
+    const inputs = new Map(
+      (await toolsWithAnnotations(everyScope)).map((tool) => [
+        tool.name,
+        Object.keys(tool.inputSchema.properties ?? {}),
+      ]),
+    );
+    const differing: string[] = [];
+    for (const route of ROUTE_SCOPES.keys()) {
+      const inPath = [...route.matchAll(/:(\w+)/g)].map((match) => match[1]!);
+      const tools = route in downloads ? [downloads[route]!] : toolsOf(route);
+      const taken = route.startsWith("GET ")
+        ? tools.flatMap((tool) => inputs.get(tool)!).filter((name) => !inPath.includes(name))
+        : [];
+      const listed = ROUTE_QUERIES.get(route) ?? [];
+      if ([...taken].sort().join() !== [...listed].sort().join()) {
+        differing.push(`${route} takes ${listed}, and ${tools} takes ${taken}`);
+      }
+    }
+    expect(differing).toEqual([]);
+  });
+
   it("reaches the same service from both transports", async () => {
     const byRoute = await servicesByRoute();
     const byTool = await servicesByTool();
 
     const divergent: string[] = [];
     let compared = 0;
-    for (const [route, tool] of Object.entries(COVERED_BY)) {
+    for (const [route, tool] of Object.keys(COVERED_BY).flatMap((route) =>
+      toolsOf(route).map((tool) => [route, tool] as const),
+    )) {
       if (RICHER_ON_PURPOSE[route] === tool) continue;
       const routeServices = byRoute.get(route);
       const toolServices = byTool.get(tool);
@@ -515,7 +603,8 @@ describe("what an agent can reach compared with the browser", () => {
    * `whoami` named as the one exception because it is the name the thing has.
    * The title is what an approval dialog shows, so it must not claim another
    * tier's verb — `create_transaction` was once titled "Commit a transaction",
-   * which is the sentence `commit_staged_transactions` owns, and a person
+   * which is the sentence `commit_staged_transactions` owns — and
+   * `commit_proposal` with it, for a change rather than a row — and a person
    * approving it could believe they were releasing a row they had already
    * reviewed. The adjective is fine: "List committed transactions" says what
    * the rows already are rather than what the call is about to do.
@@ -540,7 +629,7 @@ describe("what an agent can reach compared with the browser", () => {
     const claimingCommit = withTitles
       .filter((tool) => /\bcommits?\b/i.test(tool.title ?? ""))
       .map((tool) => tool.name);
-    expect(claimingCommit).toEqual(["commit_staged_transactions"]);
+    expect(claimingCommit).toEqual(["commit_staged_transactions", "commit_proposal"]);
   });
 
   /**
@@ -549,7 +638,7 @@ describe("what an agent can reach compared with the browser", () => {
    * one that does not. Written on all 42 gated tools it would be about 4,200
    * characters of one convention repeated per tool, for a reader who cannot
    * benefit. What a description owes is the behavior that differs by scope,
-   * which is these four and nothing else — so this is set equality rather than
+   * which is these five and nothing else — so this is set equality rather than
    * a floor, and it fails both when one of them loses its sentence and when
    * somebody starts pasting the scope onto the rest.
    */
@@ -563,6 +652,7 @@ describe("what an agent can reach compared with the browser", () => {
       "bulk_edit_staged_transactions",
       "create_budget_plan",
       "stage_csv",
+      "stage_statement_file",
       "update_staged_transaction",
     ]);
   });
@@ -616,6 +706,8 @@ const AGENT_ONLY: Record<string, string> = {
     "The Recurring page fetches the whole list, which is capped, and edits from it. An agent holding the recurrenceId a staged row carries reads the recurrence that proposed it here.",
   "GET /api/v1/budget-plans/:id":
     "The budgets page fetches every plan at once and edits from that list. An agent given one plan's id reads that plan here rather than listing them all to find it.",
+  "POST /api/v1/proposals":
+    "Proposing is what somebody does who may not make the change. The person signed in to the browser may, and the same edit, mass edit, delete or merge has its own button there; what the browser needs is to see what was proposed and to commit or discard it, which Staged does.",
   "POST /api/v1/staged-transactions/bulk-selection":
     "Staged commits and deletes are explicit-ID, so the page walks the pages and keeps the rows rather than handing the server a filter, and says so at StagingPage.tsx. The route exists for preview_bulk_staged_selection, where an agent has no pages to walk.",
 };
@@ -818,6 +910,8 @@ describe("what the browser can reach compared with an agent", () => {
       route: "GET /api/v1/staged-transactions",
       parses: Object.keys(stageListQuerySchema.shape),
       unoffered: {
+        accountId:
+          "The one account a page is about, as the three below are a page's subject. The bar offers any number of accounts and sends them as `accountIds`; the register sends this on the same route from `stagedParams` on an account's own page. It stays because it is what a program written against 0.2.2 sends.",
         categoryId:
           "A page's subject rather than a filter anybody chooses, which is the distinction `src/client/list-filters.ts` argues at length; this queue is about nothing in particular, so it has no subject to fix. The register sends it on this same route from `stagedParams` whenever a category page fixes one, so it is reachable — never as a control on this bar.",
         templateId:
@@ -898,6 +992,19 @@ describe("what the browser can reach compared with an agent", () => {
     return start + 1 + argument;
   }
 
+  /**
+   * Where a hook hands out a literal under a name, for the pages that share the
+   * hook: every report asks what `useReportControls` says it was `asked`.
+   */
+  function handedOut(name: string): { file: SourceFile; start: number }[] {
+    return sourceFiles("src/client").flatMap((file) =>
+      [...file.code.matchAll(new RegExp(`^ {4}${name}: \\{$`, "gm"))].map((match) => ({
+        file,
+        start: match.index + match[0].length - 1,
+      })),
+    );
+  }
+
   /** The fields of the literal that opens at `start`, following what it spreads. */
   function literalFields(file: SourceFile, start: number, seen: Set<number>): Set<string> {
     if (seen.has(start)) return new Set();
@@ -919,9 +1026,14 @@ describe("what the browser can reach compared with an agent", () => {
       const spread = /^\.\.\.([A-Za-z_$][\w$]*)\s*$/.exec(trimmed);
       if (spread) {
         const spreads = literalNamed(file, spread[1]!, at);
-        if (spreads === undefined)
+        if (spreads !== undefined) {
+          for (const field of literalFields(file, spreads, seen)) fields.add(field);
+          return;
+        }
+        const [shared, ...others] = handedOut(spread[1]!);
+        if (!shared || others.length)
           throw new Error(`${file.path} has no literal named ${spread[1]}`);
-        for (const field of literalFields(file, spreads, seen)) fields.add(field);
+        for (const field of literalFields(shared.file, shared.start, new Set())) fields.add(field);
         return;
       }
       // `...(condition ? { expectedVersion } : {})` is a field the form really
@@ -1056,6 +1168,7 @@ describe("what the browser can reach compared with an agent", () => {
   const DOWNLOAD_OF: Readonly<Record<string, string>> = {
     export_transactions_csv: "GET /api/v1/csv/export",
     export_ledger_file: "GET /api/v1/ledger-file",
+    export_statement_file: "GET /api/v1/statement-file",
   };
 
   /**
@@ -1123,7 +1236,7 @@ describe("what the browser can reach compared with an agent", () => {
       if (tool.annotations?.readOnlyHint !== true) continue;
       const routes = [
         ...Object.keys(COVERED_BY).filter(
-          (route) => COVERED_BY[route] === tool.name && !(route in AGENT_ONLY),
+          (route) => toolsOf(route).includes(tool.name) && !(route in AGENT_ONLY),
         ),
         ...(DOWNLOAD_OF[tool.name] ? [DOWNLOAD_OF[tool.name]!] : []),
       ];
@@ -1167,9 +1280,9 @@ describe("what the browser can reach compared with an agent", () => {
     // The population before anything is claimed about it: a reader that
     // stopped finding fields would compare nothing and pass, which is the way
     // this whole family of checks fails. The first six are the reads the field
-    // gap was found among, the two exports are the routeless reads
+    // gap was found among, the three exports are the routeless reads
     // `DOWNLOAD_OF` brings in, and the last three read through a POST route;
-    // today's comparison is forty-two fields.
+    // today's comparison is fifty fields.
     expect(population).toEqual(
       expect.arrayContaining([
         "get_financial_summary",
@@ -1180,6 +1293,7 @@ describe("what the browser can reach compared with an agent", () => {
         "list_payees",
         "export_transactions_csv",
         "export_ledger_file",
+        "export_statement_file",
         "preview_csv",
         "preview_ledger_file",
         "preview_bulk_transaction_selection",
@@ -1252,6 +1366,11 @@ describe("what the browser can reach compared with an agent", () => {
     readonly file?: string;
     readonly writes?: string;
     /**
+     * What the panel spreads in beside that list, handed out by a helper every
+     * page with the panel shares, and the page that has to spread it.
+     */
+    readonly beside?: { readonly named: string; readonly spreadIn: string; readonly as: string };
+    /**
      * Fields the form deliberately does not offer, each with the sentence it
      * has to be arguable in, exactly as `unoffered` works for a filter above.
      */
@@ -1272,6 +1391,9 @@ describe("what the browser can reach compared with an agent", () => {
   const DRY_RUN =
     "The browser holds the rows it is about to write, or previews a filtered set with the selection route, and shows the count before it writes. The rehearsal exists for a caller with no screen to show one on.";
 
+  /** The mass edit's two tag fields, which three pages write through one helper. */
+  const tagsIn = (spreadIn: string) => ({ named: "patch", spreadIn, as: "bulkTags.patch" });
+
   /**
    * The forms that need saying something about. Every other write tool is
    * compared without an entry, against what `src/client` sends its route.
@@ -1283,6 +1405,7 @@ describe("what the browser can reach compared with an agent", () => {
       at: ["patch"],
       file: "src/client/bulk-edit.tsx",
       writes: "bulkEditFields",
+      beside: tagsIn("src/client/TransactionBrowser.tsx"),
       unoffered: {},
     },
     {
@@ -1291,6 +1414,7 @@ describe("what the browser can reach compared with an agent", () => {
       at: ["patch"],
       file: "src/client/bulk-edit.tsx",
       writes: "bulkEditFields",
+      beside: tagsIn("src/client/pages/StagingPage.tsx"),
       unoffered: {},
     },
     {
@@ -1299,6 +1423,7 @@ describe("what the browser can reach compared with an agent", () => {
       at: ["patch"],
       file: "src/client/pages/TemplatesPage.tsx",
       writes: "BULK_FIELDS",
+      beside: tagsIn("src/client/pages/TemplatesPage.tsx"),
       unoffered: {
         date: "Left out of the panel on purpose: a template's date is a prefill stored as typed and never moved on, which the tool's own description warns quietly backdates every entry made from it, and one date across a selection multiplies that. The tool still offers it, so the two surfaces disagree, and that is recorded in docs/acceptance.md rather than resolved here: taking it from the tool would narrow a capability, which needs a deprecation first (writing.md §Versioning).",
         destinationAmount:
@@ -1357,6 +1482,14 @@ describe("what the browser can reach compared with an agent", () => {
    * missing (`testing.md` 2.6).
    */
   const NOT_COMPARED: Readonly<Record<string, string>> = {
+    discard_proposal:
+      "It takes the proposal's id and a key. The browser puts the id in the path and sends no body, so there is no field on either side to compare.",
+    ...Object.fromEntries(
+      toolsOf("POST /api/v1/proposals").map((tool) => [
+        tool,
+        AGENT_ONLY["POST /api/v1/proposals"]!,
+      ]),
+    ),
     revoke_connected_agent:
       "Its one field, clientId, names which agent, and the browser puts that in the path as it puts every record's id there. Settings sends the route an empty body, so there is no field on either side to compare.",
   };
@@ -1474,7 +1607,7 @@ describe("what the browser can reach compared with an agent", () => {
     expect(writing.length).toBeGreaterThanOrEqual(30);
 
     const routesOf = (tool: string) =>
-      Object.keys(COVERED_BY).filter((route) => COVERED_BY[route] === tool);
+      Object.keys(COVERED_BY).filter((route) => toolsOf(route).includes(tool));
     const forms: WrittenForm[] = [
       ...WRITTEN_FORMS,
       ...writing
@@ -1515,6 +1648,15 @@ describe("what the browser can reach compared with an agent", () => {
         const file = form.file === undefined ? undefined : files.get(form.file);
         if (!file) throw new Error(`${form.file} has moved; ${form.what} needs a new entry here`);
         offered = requestFields(file, form.writes);
+        if (form.beside) {
+          const { named, spreadIn, as } = form.beside;
+          const [shared, ...others] = handedOut(named);
+          if (!shared || others.length) throw new Error(`${named} is not one literal anymore`);
+          expect(files.get(spreadIn)?.code, `${spreadIn} spreads ${as}`).toContain(`...${as}`);
+          for (const field of literalFields(shared.file, shared.start, new Set())) {
+            offered.add(field);
+          }
+        }
       } else {
         const routes = routesOf(form.tool);
         const sent = routes.map((route) => sentTo(client, route));
@@ -1536,7 +1678,7 @@ describe("what the browser can reach compared with an agent", () => {
     }
 
     expect(unreachable).toEqual([]);
-    // Under today's 172, so a field retired on purpose fails nowhere but in
+    // Under today's 187, so a field retired on purpose fails nowhere but in
     // the form that stopped sending it.
     expect(compared).toBeGreaterThanOrEqual(150);
   });
@@ -1584,12 +1726,19 @@ describe("what the browser can reach compared with an agent", () => {
  */
 describe("the import mapping, column by column", () => {
   it("offers every column the schema accepts", async () => {
-    const page = await readFile(
-      new URL("../src/client/pages/ImportPage.tsx", import.meta.url),
-      "utf8",
-    );
+    const page = await readFile(new URL("../src/client/CsvColumns.tsx", import.meta.url), "utf8");
     const columns = Object.keys(csvMappingSchema.shape);
     expect(columns.length).toBeGreaterThan(5);
-    expect(columns.filter((column) => !page.includes(`value={mapping.${column}}`))).toEqual([]);
+    // Most go through one helper that binds the value and the change together.
+    // The rest hold something other than a heading, and each is written out.
+    expect(
+      columns.filter(
+        (column) =>
+          !page.includes(`{...column("${column}")}`) &&
+          !new RegExp(`onChange\\(\\{ \\.\\.\\.mapping, [^}]*\\b${column}:`).test(
+            page.replaceAll(/\s+/g, " "),
+          ),
+      ),
+    ).toEqual([]);
   });
 });

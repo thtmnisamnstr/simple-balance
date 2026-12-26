@@ -128,7 +128,10 @@ posting's currency is tied to its account's by foreign key. Cross-currency
 transfers keep the sent and received amounts separately; the implied rate is
 metadata, not a rate applied anywhere else.
 
-Bulk changes validate first and then apply atomically. Explicit selections carry
+Bulk changes check everything first and then write, up to 500 rows to a
+transaction, so nobody's large edit holds the database everybody shares. A
+request that stops part-way says how far it got, and sending it again finishes
+it without writing anything twice. Explicit selections carry
 row versions. All-matching selections carry a server-issued count and a
 fingerprint of the filtered `id:version` set, so a concurrent change makes the
 request stale rather than quietly changing what it covers. One request covers at
@@ -136,13 +139,14 @@ most 10,000 rows, and the HTTP body limit is sized from that cap. Account change
 preserve native currency, and a transfer cannot be collapsed into a deposit or a
 withdrawal in bulk.
 
-Staged rows never touch balances. Committing a batch validates every row first
-and runs in a single PostgreSQL transaction. A staged mass edit uses the same
+Staged rows never touch balances. Committing validates every row first, and
+writes them the same way. A staged mass edit uses the same
 two selection shapes, resolved through the same filter predicates the queue
 listing uses, so a selection can only ever cover rows that were on screen. It
 writes drafts rather than postings, and revalidates each row it writes, so the
 queue's verdict on a row is current the moment the edit lands. A row it cannot
-give exactly one account to, a transfer or a row with no type yet, is refused
+give exactly one account to, a transfer or a row with no type yet, or one that
+would change currency or become a refund, is refused
 rather than skipped: skipping would report a number of rows changed that does
 not match the selection.
 
@@ -206,7 +210,7 @@ trial balance; only the two transports may import it, and it writes nothing.
 ## Tenancy
 
 Browser requests carry a same-origin secure session cookie. MCP requests carry a
-scoped OAuth access token. Both resolve to an internal `Actor`, and every service
+scoped OAuth access token, and so does a program calling `/api/v1`. All resolve to an internal `Actor`, and every service
 query is scoped by `actor.userId`. An id belonging to someone else comes back as
 not found, not as forbidden.
 
@@ -226,9 +230,10 @@ deletion fail, which is the safe way for that mistake to surface. The one thing
 no cascade reaches is `auth_verification`, which has no user column; a pending
 password reset holds the user id in its value and is removed explicitly.
 
-Deleting is reachable only with a session cookie. Every `/api/v1` route resolves
-one, so an MCP token cannot reach it and no agent can delete the person whose
-ledger it was lent a corner of.
+Deleting is reachable only with a session cookie. A token reaches the routes
+`src/server/http-scopes.ts` gives a scope to and no others, and deleting is not
+one of them, so no agent and no program can delete the person whose ledger it
+was lent a corner of.
 
 `ALLOWED_EMAILS` is consulted when an account is created and at no other time.
 It is optional, so making it a condition of signing in would shut everyone out

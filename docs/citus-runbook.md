@@ -185,6 +185,44 @@ run without it dies on the first statement whose work is already done, with an
 error describing the symptom rather than the situation. And it is one
 transaction: it either distributes everything or changes nothing.
 
+Then the four tables `0028` added, which `0023` was written before:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+  -c "set local citus.multi_shard_modify_mode = 'sequential'" \
+  -c "select create_reference_table('auth_agent_client')" \
+  -c "select create_reference_table('auth_agent_refresh')" \
+  -c "select create_reference_table('auth_agent_access')" \
+  -c "select create_reference_table('auth_agent_consent')"
+```
+
+And the four tables added since that are distributed with the rest of the
+ledger: proposed changes (`0030`), transfers somebody turned down (`0032`), tags
+(`0037`) and saved filters (`0038`). The second already has its owner in its
+primary key:
+
+```sh
+for table in change_proposal declined_transfer tag saved_filter; do
+  key=()
+  if [ "$table" != declined_transfer ]; then
+    key=(-c "alter table $table drop constraint ${table}_pkey" \
+      -c "alter table $table add primary key (user_id, id)")
+  fi
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+    -c "set local citus.multi_shard_modify_mode = 'sequential'" \
+    -c "alter table $table drop constraint ${table}_user_id_auth_user_id_fk" \
+    "${key[@]}" \
+    -c "select create_distributed_table('$table', 'user_id', colocate_with => 'user_preferences')" \
+    -c "alter table $table add constraint ${table}_user_id_auth_user_id_fk foreign key (user_id) references auth_user (id) on delete cascade"
+done
+```
+
+A cluster that was already distributed when it upgraded has nothing to do here:
+the migrations did it. Without these steps the application still works, but
+those eight tables stay on the coordinator alone.
+`select citus_table_type, count(*) from citus_tables group by 1` should answer
+21 distributed and 18 reference.
+
 **Take a dump first.** It rewrites fourteen primary keys and rebuilds every index
 on them, and while it is atomic, an `ALTER TABLE` that takes a lock on
 `posting` for the duration is not something to meet unprepared.
@@ -271,6 +309,11 @@ full of tables named `posting_102153` that nothing will ever read.
 `deploy/docker/citus.Dockerfile` pins three things that move independently: the
 PostgreSQL base by digest, the Citus version and its source checksum, and the
 Patroni version. Raise them together and deliberately.
+
+The PostgreSQL headers the extension compiles against are held to the base's own
+`PG_VERSION`, so raising the digest moves both. A build that stops at `apt-get
+install` saying that version of `postgresql-server-dev-18` was not found means
+the package repository has dropped it, and raising the digest is the fix.
 
 The build reads the binary it produces and fails if the extension references
 libcurl without linking it — which is the failure PostgreSQL 18 introduces,

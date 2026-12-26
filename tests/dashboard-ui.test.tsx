@@ -49,6 +49,8 @@ const report: BudgetReport = {
       spent: "845",
       carriedIn: "0",
       available: "700",
+      // Not `spent`: a hundred of that is money no budget is about.
+      againstBudget: { budgeted: "700", available: "700", spent: "745" },
       income: "0",
       unfunded: null,
       groups: [],
@@ -115,7 +117,8 @@ const carrying: BudgetReport = {
       // printing `budgeted` beside a bar drawn against `available` survived.
       budgeted: "700",
       available: "750",
-      spent: "620",
+      spent: "720",
+      againstBudget: { budgeted: "700", available: "750", spent: "620" },
       rows: [
         {
           ...report.periods[0]!.rows[0]!,
@@ -189,7 +192,8 @@ const unspent: BudgetReport = {
  * `period.budgeted` sums category limits alone, so this period reads zero and
  * was filtered out — taking its group rows with it. The panel said nothing was
  * budgeted while the budgets page showed the group, and one unrelated $1
- * category budget was enough to make the whole thing reappear.
+ * category budget was enough to make the whole thing reappear. `againstBudget`
+ * is the figure that knows about both, and the line is drawn from it.
  */
 const groupOnly: BudgetReport = {
   ...report,
@@ -199,6 +203,7 @@ const groupOnly: BudgetReport = {
       budgeted: "0",
       available: "0",
       spent: "500",
+      againstBudget: { budgeted: "800", available: "800", spent: "500" },
       groups: [
         {
           groupId: "bbbbbbbb-2222-4222-8222-222222222222",
@@ -251,12 +256,17 @@ const nothingBudgeted: BudgetReport = {
       ...report.periods[0]!,
       budgeted: "0",
       available: "0",
+      againstBudget: null,
       rows: [report.periods[0]!.rows[2]!],
     },
   ],
 };
 
-function stub(budget: BudgetReport | "error" = report, overview: Summary = summary) {
+function stub(
+  budget: BudgetReport | "error" = report,
+  overview: Summary = summary,
+  plans: unknown[] = [{}],
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -267,6 +277,7 @@ function stub(budget: BudgetReport | "error" = report, overview: Summary = summa
           return Response.json({ error: { message: "nope" } }, { status: 500 });
         return Response.json(budget);
       }
+      if (url.pathname === "/api/v1/budget-plans") return Response.json(plans);
       return Response.json([]);
     }),
   );
@@ -281,7 +292,7 @@ function renderOverview() {
       <TimezoneProvider timezone="UTC">
         <BrowserRouter>
           <Routes>
-            <Route path="/" element={<DashboardPage />} />
+            <Route path="/" element={<DashboardPage defaultCurrency="USD" />} />
           </Routes>
         </BrowserRouter>
       </TimezoneProvider>
@@ -351,6 +362,8 @@ describe("the Overview's archived accounts", () => {
           return Response.json(overview);
         }
         if (url.pathname === "/api/v1/budget-report") return Response.json(report);
+        // One put away, so a ledger showing nothing is not one with nothing in it.
+        if (url.searchParams.get("includeArchived") === "true") return Response.json([{}]);
         return Response.json([]);
       }),
     );
@@ -397,7 +410,7 @@ describe("the Overview's archived accounts", () => {
     expect(screen.getByRole("link", { name: /Current/ })).not.toHaveTextContent("(archived)");
   });
 
-  it("names the box as a way out when the ledger shows nothing", async () => {
+  it("names the box as a way out when every account is archived", async () => {
     stubAndRecord({ ...summary, currencies: [] });
     renderOverview();
     expect(
@@ -422,18 +435,6 @@ describe("the Overview's budget panel", () => {
     renderOverview();
     expect(await screen.findByRole("heading", { name: "Budget" })).toBeInTheDocument();
     expect(screen.getByText(/No budget in this range/)).toBeInTheDocument();
-  });
-
-  it("says no CATEGORY is budgeted, because a group budget is not counted here", async () => {
-    // The sentence used to say "Nothing budgeted in this range", which is false
-    // for a ledger budgeted entirely at the group level: `period.budgeted` sums
-    // category limits only, so the panel filtered the period out and then
-    // asserted something the figure behind it does not know. The budgets page
-    // has the same care in its own summary — "budgeted across the categories".
-    stub(nothingBudgeted);
-    renderOverview();
-    const panel = await budgetPanel();
-    expect(within(panel).getByText(/No budget in this range/)).toBeInTheDocument();
   });
 
   it("shows the period and what it stands at", async () => {
@@ -493,10 +494,24 @@ describe("the Overview's budget panel", () => {
     const panel = await budgetPanel();
     expect(await within(panel).findByText("Fixed costs")).toBeInTheDocument();
     expect(within(panel).queryByText(/No budget in this range/)).not.toBeInTheDocument();
-    // And the period line says its name alone: it totals the category budgets,
-    // which here are none, so a figure would read "$500.00 of $0.00, Over"
-    // above a group row saying $500.00 of $800.00.
+    // The period line says what the group row does. It totaled the category
+    // budgets alone, which here are none, and so had no figure to give at all.
+    expect(
+      within(panel).getByRole("img", { name: /^So far, \$500\.00 of \$800\.00/ }),
+    ).toBeInTheDocument();
     expect(within(panel).queryByText(/of \$0\.00/)).not.toBeInTheDocument();
+  });
+
+  it("weighs a period only against what its budgets are about", async () => {
+    // A hundred of March went on nothing anybody budgeted. Counted in, it made
+    // a month 145 over that is 45 over, and a month exactly on budget over.
+    stub();
+    renderOverview();
+    const panel = await budgetPanel();
+    await within(panel).findByRole("link", { name: "Groceries" });
+    expect(within(panel).getByText("$745.00 of $700.00")).toBeInTheDocument();
+    expect(within(panel).queryByText(/\$845\.00/)).not.toBeInTheDocument();
+    expect(within(panel).getByRole("img", { name: /^Over, \$745\.00 of \$700\.00/ })).toBeVisible();
   });
 
   it("leaves out a category nobody budgeted", async () => {

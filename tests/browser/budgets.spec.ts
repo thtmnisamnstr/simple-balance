@@ -575,10 +575,10 @@ test.describe("the budgets page in a browser", () => {
   /**
    * The four paths 0.1.6 renamed still answer under their old spelling.
    *
-   * `/api/v1` is cookie-only and same-origin, so the argument for renaming
+   * `/api/v1` was cookie-only and same-origin then, so the argument for renaming
    * rather than deprecating was that the only client which could be calling the
-   * old ones ships in this image. That holds for this image and not for the one
-   * already running: a browser tab left open across the upgrade is serving the
+   * old ones shipped in the same image. That held for that image and not for the
+   * one already running: a browser tab left open across the upgrade is serving the
    * previous build, and would meet a 404 on the first archive somebody
    * attempted, with nothing to tell it apart from a bug.
    *

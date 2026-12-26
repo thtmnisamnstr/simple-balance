@@ -1,0 +1,279 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useRef, type ReactNode } from "react";
+import { Bot, CalendarClock, History, Monitor, Terminal } from "lucide-react";
+import type { ActorSource } from "../shared/domain.js";
+import { agentPath } from "./agent-access.js";
+import { api, queryString, type AuditEvent, type Page } from "./api.js";
+import { Alert, Badge, Button, Skeleton } from "./components.js";
+import { formatTimestamp } from "./money.js";
+import { Link } from "./router.js";
+import { useTimezone } from "./timezone.js";
+
+/**
+ * Switched on the value rather than tested against one, so a source this build
+ * does not know about is not silently drawn as a person at a screen. The log is
+ * the record of who did what, and a wrong attribution in it is worse than an
+ * unstyled one.
+ */
+function actorPresentation(source: ActorSource | string) {
+  if (source === "mcp") return { Icon: Bot, tone: "blue" as const, label: "Agent" };
+  if (source === "http") return { Icon: Terminal, tone: "blue" as const, label: "Program" };
+  if (source === "schedule") {
+    return { Icon: CalendarClock, tone: "amber" as const, label: "Scheduled" };
+  }
+  if (source === "web") {
+    return { Icon: Monitor, tone: "neutral" as const, label: "Web" };
+  }
+  return { Icon: History, tone: "neutral" as const, label: source };
+}
+
+/**
+ * What each stored operation did, in words, as the end of a sentence.
+ *
+ * The stored operation is history and stays exactly as it was written — the
+ * MCP returns it, and a log that rewrote its own entries would not be one — so
+ * the words are made here, on the way to the screen. Splitting the identifier
+ * into words was the old answer and it read as code: "create from stage
+ * transaction", "payee merge transaction". An operation this table does not
+ * know still falls back to that, so a newer server never shows a blank line.
+ */
+const operationWords: Record<string, string> = {
+  create: "created",
+  update: "edited",
+  delete: "deleted",
+  restore: "restored",
+  archive: "archived",
+  unarchive: "restored from the archive",
+  revoke: "disconnected",
+  merge: "merged",
+  merge_into: "merged into another",
+  category_merge: "moved to another category by a merge",
+  payee_merge: "moved to another payee by a merge",
+  tag_merge: "given another tag by a merge",
+  tag_rename: "kept up with a renamed tag",
+  tag_delete: "left without a tag that was deleted",
+  bulk_edit: "edited with others at once",
+  bulk_update: "edited with others at once",
+  bulk_delete: "deleted with others at once",
+  create_from_csv: "imported from a CSV file",
+  update_from_csv: "changed by a CSV import",
+  create_from_statement: "imported from a bank file",
+  update_from_statement: "changed by a bank file import",
+  create_from_ledger_file: "brought in from a Simple Balance file",
+  // A transaction that was deleted where the file came from, written and then
+  // deleted again by the move. Said as such, so the history does not claim the
+  // person deleted something on the day they moved their ledger.
+  delete_from_ledger_file: "brought in deleted from a Simple Balance file",
+  create_from_transaction: "created by a transaction that named it",
+  update_from_transaction: "changed by a transaction that named it",
+  create_from_recurrence: "proposed by a recurring transaction",
+  create_from_stage: "committed from the staged queue",
+  commit: "committed",
+  discard: "discarded",
+  join: "joined to another as one transfer",
+  unjoin: "taken back out of a transfer",
+  decline_transfer: "marked as not half of a transfer",
+  moveOnMerge: "moved by a category merge",
+  activate: "marked in use",
+  // The other half of the one-time choice of accounts in use: the ones left
+  // unchecked while a plan's limit was in force. Frozen is what the person was
+  // shown and what the guide calls it; the stored column says only "not
+  // active", and the bare verb ended the line as code.
+  freeze: "frozen by the choice of accounts in use",
+};
+
+/** What each kind of record is called on screen, which is not always its table. */
+const entityWords: Record<string, string> = {
+  account: "account",
+  budget_entry: "budget entry",
+  budget_plan: "budget plan",
+  category: "category",
+  category_group: "category group",
+  change_proposal: "proposed change",
+  connected_app: "agent connection",
+  import_batch: "import",
+  payee: "payee",
+  recurrence: "recurring transaction",
+  saved_filter: "saved filter",
+  staged_transaction: "staged row",
+  tag: "tag",
+  transaction: "transaction",
+  transaction_template: "template",
+  user_preferences: "preferences",
+};
+
+/**
+ * The record's own name, read out of what the entry recorded about it.
+ *
+ * "Edited transaction" said what kind of thing changed and not which one, on a
+ * page whose whole job is telling somebody what happened to their books. The
+ * snapshot is the record as it was stored, so this is its name as written, and
+ * a record deleted since still has one.
+ */
+function recordName(snapshot: unknown): string | null {
+  if (!snapshot || typeof snapshot !== "object") return null;
+  const record = snapshot as Record<string, unknown>;
+  const draft =
+    record.draft && typeof record.draft === "object"
+      ? (record.draft as Record<string, unknown>)
+      : {};
+  const name = [record.name, record.payee, draft.payee, record.fileName, record.clientName].find(
+    (value): value is string => typeof value === "string" && value.trim() !== "",
+  );
+  if (!name) return null;
+  const trimmed = name.trim();
+  return trimmed.length > 80 ? `${trimmed.slice(0, 79)}…` : trimmed;
+}
+
+/**
+ * An audit event as the line somebody reads: "transaction “Grocer” edited".
+ *
+ * Built lowercase on purpose: the stylesheet uppercases the first letter and
+ * nothing else, so the record's name keeps the spelling it was given. The
+ * entity prefix a dotted operation carries (`budgetPlan.create`) only names
+ * the kind the line already starts with, so it is dropped.
+ *
+ * Exported for `tests/activity-sentence.test.ts`.
+ */
+export function activitySentence(
+  event: Pick<AuditEvent, "operation" | "entityType"> &
+    Partial<Pick<AuditEvent, "before" | "after">>,
+) {
+  const operation = event.operation.slice(event.operation.lastIndexOf(".") + 1);
+  const verb =
+    operationWords[operation] ??
+    operation
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replaceAll("_", " ")
+      .toLowerCase();
+  const noun = entityWords[event.entityType] ?? event.entityType.replaceAll("_", " ");
+  const name = recordName(event.after) ?? recordName(event.before);
+  return `${noun}${name ? ` “${name}”` : ""} ${verb}`;
+}
+
+/**
+ * A hundred at a time, and every one of them reachable.
+ *
+ * The page fetched the latest hundred once and said so, while
+ * `list_audit_events` took a cursor and could walk the whole history: an agent
+ * could read further back into somebody's own record than they could. The
+ * route always returned `nextCursor`, so this is the same walk the tool makes.
+ */
+const ACTIVITY_PAGE_SIZE = 100;
+
+/**
+ * What was done, newest first: to the whole ledger, by one agent, or to one
+ * transaction, whose history a dialog already frames.
+ */
+export function ActivityList({
+  clientId,
+  transactionId,
+  empty,
+}: {
+  clientId?: string;
+  transactionId?: string;
+  empty: ReactNode;
+}) {
+  const timezone = useTimezone();
+  const events = useInfiniteQuery({
+    queryKey: ["audit-events", { clientId, transactionId }],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await api<Page<AuditEvent>>(
+        `/api/v1/audit-events?${queryString({
+          limit: String(ACTIVITY_PAGE_SIZE),
+          cursor: pageParam,
+          clientId,
+          transactionId,
+        })}`,
+        { signal },
+      );
+      // A 0.2.2 server still running while this release rolls out reads neither
+      // filter, and answers with everything: one agent's page would say it did
+      // all of it. That one names nobody, which is how it is told apart.
+      const [first] = page.items;
+      if ((clientId || transactionId) && first && first.clientName === undefined) {
+        throw new Error("The server is being updated. Try again in a minute.");
+      }
+      return page;
+    },
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    // Every write in the app adds a line here, so what is cached is out of date
+    // as soon as anything is done, whichever page did it.
+    staleTime: 0,
+  });
+  const items = events.data?.pages.flatMap((page) => page.items) ?? [];
+  // Where the rows a "Show older" press brings in begin. When that press was
+  // the last one there is, the button goes with them and focus would fall to
+  // `<body>` (`web.md` 13.3), so it lands on the first of them instead: where
+  // reading carries on, and where the next Tab starts from. While there is
+  // more, the button stays and keeps focus, and nothing moves.
+  const arriving = useRef<number | null>(null);
+  const hasOlder = events.hasNextPage;
+  if (events.isPending) return <Skeleton height={120} label="Loading activity…" />;
+  if (events.error && !items.length) return <Alert>{events.error.message}</Alert>;
+  if (!items.length) return empty;
+  return (
+    <>
+      {events.error ? <Alert>{events.error.message}</Alert> : null}
+      <div className={transactionId ? "activity-list" : "panel activity-list"}>
+        {items.map((event, index) => {
+          const { Icon, tone, label } = actorPresentation(event.actorSource);
+          return (
+            <div
+              className="activity-row"
+              key={event.id}
+              tabIndex={-1}
+              ref={(row) => {
+                if (!row || index !== arriving.current) return;
+                arriving.current = null;
+                if (!hasOlder) row.focus();
+              }}
+            >
+              <span className={`activity-icon ${event.actorSource}`}>
+                <Icon size={17} />
+              </span>
+              <div>
+                <strong>{activitySentence(event)}</strong>
+                <small>
+                  {/* In the account's stored timezone, not the browser's:
+                    an audit trail read while traveling must agree with
+                    the dates on the entries it audits. */}
+                  {formatTimestamp(event.createdAt, timezone)}
+                  {/* Which agent, by the name it goes by. Left off its own page,
+                    where every line would repeat the title. */}
+                  {event.clientId && !clientId ? (
+                    <>
+                      {" · "}
+                      <Link to={agentPath(event.clientId)}>
+                        {event.clientName ?? "An unnamed agent"}
+                      </Link>
+                    </>
+                  ) : null}
+                </small>
+              </div>
+              <Badge tone={tone}>{label}</Badge>
+            </div>
+          );
+        })}
+        {/* At the list's foot, where a numbered list keeps its pages: the
+          same bar, so the two ways of reaching further back look like one
+          thing. */}
+        {hasOlder ? (
+          <div className="pagination">
+            <Button
+              variant="ghost"
+              loading={events.isFetchingNextPage}
+              onClick={() => {
+                arriving.current = items.length;
+                void events.fetchNextPage();
+              }}
+            >
+              Show older activity
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </>
+  );
+}

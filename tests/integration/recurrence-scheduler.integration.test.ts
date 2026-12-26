@@ -184,7 +184,10 @@ integration("the scheduler sweep", () => {
     await holder.connect();
     try {
       await holder.query("begin");
-      await holder.query("select id from recurrence where id = $1 for update", [held.id]);
+      await holder.query("select id from recurrence where user_id = $1 and id = $2 for update", [
+        settled.userId,
+        held.id,
+      ]);
 
       // Raced against a deadline rather than simply awaited: a claim that
       // queues instead of skipping does not fail here, it waits for a lock this
@@ -206,5 +209,41 @@ integration("the scheduler sweep", () => {
 
     expect((await runDueRecurrences()).proposed).toBeGreaterThanOrEqual(1);
     expect(await staged(settled, held.id)).toHaveLength(1);
+  });
+
+  /**
+   * Merging a payee holds the payees and then waits for every recurrence that
+   * names one. A sweep holding the row while it waited for the payees left
+   * PostgreSQL to end one of the two, and it was sometimes the person's.
+   */
+  it("holds no row while it waits for what a merge is holding", async () => {
+    const due = await make(settled, settledAccountId, "Merged under it", today);
+    const merge = new PgClient({ connectionString: process.env.DATABASE_URL });
+    await merge.connect();
+    try {
+      await merge.query("begin");
+      await merge.query("set local lock_timeout = '2s'");
+      await merge.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `payees:${settled.userId}`,
+      ]);
+      const sweep = runDueRecurrences();
+      await expect
+        .poll(async () => {
+          const { rows } = await merge.query(
+            "select 1 from pg_locks where locktype = 'advisory' and not granted",
+          );
+          return rows.length;
+        })
+        .toBeGreaterThan(0);
+      await merge.query("select id from recurrence where user_id = $1 and id = $2 for update", [
+        settled.userId,
+        due.id,
+      ]);
+      await merge.query("commit");
+      await sweep;
+    } finally {
+      await merge.end();
+    }
+    expect(await staged(settled, due.id)).toHaveLength(1);
   });
 });

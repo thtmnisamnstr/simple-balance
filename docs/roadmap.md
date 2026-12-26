@@ -9,282 +9,1510 @@ Two questions decide whether something belongs on this list. Does it make the
 product more complete? And does it make it simpler to explain? A feature that
 only answers the first is how a ledger turns into a suite.
 
+The plan comes first, then what is deliberately not planned, then what the owner
+has decided about it. The stories already built, with how each was met, are
+at the end.
+
 ## Where the evidence comes from
 
 Two research passes in August 2026, each fanning out across web sources and then
-putting every claim to independent reviewers whose task was to refute it. A
-claim needed to survive that to appear here. Where a pass failed to establish
-something, this document says so rather than filling the gap.
+putting every claim to independent reviewers whose task was to refute it. The
+first covered the self-hosted and open-source field: Firefly III, Actual Budget,
+and the plain-text accounting engines (Ledger, hledger, Beancount). The second
+covered the commercial products: Monarch, YNAB, Copilot, Quicken Simplifi,
+Rocket Money, PocketGuard, PocketSmith.
 
-The first pass covered the self-hosted and open-source field: Firefly III,
-Actual Budget, and the plain-text accounting engines (Ledger, hledger,
-Beancount). The second covered the commercial products: Monarch, YNAB, Copilot,
-Quicken Simplifi, Rocket Money, PocketGuard, PocketSmith.
+Six more in December 2026: the commercial field again, the open-source field
+again, the products people use beside a ledger, what people are trying to get
+done, what the next round of budgets should hold, and what to build next. They
+read vendor pages, release notes, help centers, source code and public request
+boards. They were not put to reviewers the way the August ones were, so a
+December claim here is one somebody read on a page, and no more than that. A
+link beside a claim is where it was read, on 23 or 24 December 2026.
 
-**Not established, and not to be treated as covered:** Empower Personal
-Dashboard, Credit Karma, NerdWallet, EveryDollar, Lunch Money, Tiller, Quicken
-Classic, and where Mint's users went after it shut down. Also unestablished, and
-material: whether the commercial products are usable at all without a bank
-connection. Only two data points survived on that, so the manual-entry
-comparison in this document rests on less than it should.
+Vote counts are quoted from other products' request boards. They compare within
+one board and never across two, old requests have had longer to collect them,
+and none of them is from this product's own users.
+
+**Not established, and not to be treated as covered:** Reddit, which could not
+be read. How many people refuse to link a bank account: there are votes and
+comments and no figure. Where Mint's users went after it shut down. Which of our
+own users would pay for what. Whether any single feature keeps people, which
+nobody publishes. And whether the bank data ChatGPT and Claude now read may be
+passed on to another connector, which decides how bank sync is built (SB-021).
 
 ### What the field looks like
 
-The commercial products cost roughly **$75 to $200 a year** for one household.
-Verified against vendor pricing pages: Monarch Core $99.99, Monarch Plus ~$199,
-Copilot $95, PocketGuard Premium $74.99, Quicken Simplifi ~$47.88 in the first
-year and ~$83.88 at the standard rate. Simplifi's list price has gone from $29
-in 2021 to $83.88 in 2026, and its own page says renewals bill "at the
-then-current rates". Two of them charge for the exit: Rocket Money puts CSV
-export behind Premium, and PocketGuard gates both import and export, delivering
-export as a link that expires in 24 hours.
+**Asking where the money went is now free.** ChatGPT has read bank accounts for
+its free users in the United States [since October 2026][openai], and Claude for
+its paid ones [since November][claude-pf]. Neither page describes a ledger, a
+correction that balances, or books somebody owns. So a dashboard and a chat box
+are no longer reasons to choose anything, and books that can be checked are. The
+place for this product is to be what the assistant reads and proposes to.
 
-None of the products examined is double-entry. They are single-entry categorized
-registers with budget overlays, which is why so much of what they do has no
-analog here and needs none.
+**A subscription costs between about $60 and $200 a year.** Monarch is [$99.99,
+or $199.99 for Plus][monarch-price]; YNAB [$109][ynab-price]; Copilot
+[$109][copilot-price]; Quicken Simplifi [$6.99 a month billed yearly, and less
+in the first year][simplifi-price]; PocketGuard [$74.99][pocketguard-price];
+Lunch Money [from $60][lunchmoney-price]; Tiller [$99][tiller-price]. This
+product's hosted plan is $30, no yearly subscription read costs less at full
+price, and the free one holds back only how many accounts are in use. Three of
+the others charge for the exit: [PocketGuard][pocketguard-price] and
+[EveryDollar][everydollar] list export under the paid plan, and Rocket Money did
+when it was read in August.
 
-Agent access is not the differentiator it looked like. **Firefly III has around
-ten community MCP servers and Actual Budget at least two**, and **PocketSmith
-ships a genuine first-party one** — verified at the protocol level, not from its
-marketing: OAuth 2.0 with PKCE, RFC 9728 discovery, dynamic client registration.
+**An official connector for an AI assistant is ordinary.**
+[Monarch's][monarch-mcp], [YNAB's][ynab-mcp] and
+[PocketSmith's][pocketsmith-mcp] can write if they are allowed to, and
+[Copilot's][copilot-mcp] and [Simplifi's][simplifi-mcp] only read. Among the
+self-hosted, Sure, ezBookkeeping and Beancount.io ship their own, where Firefly
+III and Actual have community ones. This page used to say that Monarch had no
+official way in and that nobody had a staging tier in any form. The first
+stopped being true in October. The second was too broad: YNAB holds imported
+entries for approval, though an unapproved one [still counts in the
+plan][ynab-approve], and Copilot's own assistant asks before it edits.
 
-What holds up is narrower and worth stating precisely. No competitor has more
-than two permission tiers, and **none has a staging tier in any form**.
-PocketSmith picks its tier by hostname (57 tools at one, 38 read-only at
-another) and publishes no `scopes_supported`, so an assistant sees every tool
-whatever it may call. Firefly III cannot offer scopes at all: its Laravel
-Passport install registers none, so every token carries the user's full API
-rights. Monarch publishes no developer API — `monarch.com/developers` is a 404 —
-so its community servers authenticate by copying the browser's `cookie:` header
-out of DevTools, register every mutating tool unconditionally, and pass merchant
-names to the model unsanitized. The leading one's README suggests the fix:
-configure your client to require manual approval before any mutating tool runs.
-That is a staging tier, asked for as a client setting because the server has
-nowhere to put it.
+What still holds is narrower. **We found no other connector whose proposals wait
+in a queue, touching no balance and no report, until a person commits them, and
+which an outside assistant cannot skip.** Open Net Worth comes closest, with a
+setting that asks for approval, and its documentation says a tool set to ask
+[runs straight away when another app calls it][opennetworth].
 
----
+**People who will not link a bank are poorly served, and they say so.** Rocket
+Money's request for accounts without one has [1,429 votes and no
+answer][rocket-manual]. YNAB shipped a [CSV converter][ynab-csv] in September
+and [file import on the iPhone][ynab-ios] in December for people who cannot
+connect a bank or would rather not. Among people who budget at all, one survey
+has pen and paper at 37%, spreadsheets at 27% and phone apps at [22%][debtcom].
+This is the group the product already fits best.
 
-## SB-017 — Split transactions — **done**
+**Most are still not double-entry.** They are single-entry categorized registers
+with budget overlays, which is why so much of what they do has no analog here
+and needs none.
 
-**Priority 160. Depends on SB-015. Shipped as migration 0005.**
+## Who the plan is for
 
-One transaction, several category legs, still settling to zero in each currency
-it touches. The grocery receipt that is partly food, partly household, partly
-something else.
+Eleven situations were walked through the product in December, by reading the
+code rather than by watching anybody. These are the ones that ordered the plan.
 
-The ledger is ready for this. Arbitrary balanced posting sets are already
-validated before anything is written, and cross-currency settlement already
-routes through the exchange account, so a split is cardinality inside a shape
-rather than a fourth shape. What it costs is everything around the ledger: the
-entry form, the CSV round trip, and making mass edit and the fingerprinted
-selection mean something sensible when a row has several legs.
+| Somebody who | Is held up today by | What answers it |
+| --- | --- | --- |
+| Is starting with nothing | Nothing, since the story beside this was built | SB-040 |
+| Refuses to link a bank | Nothing, since the three stories beside this were built | SB-037, SB-038, SB-039 |
+| Is leaving another product | Nothing, since the two stories beside this were built | SB-037, SB-038 |
+| Pays a card, a loan or a mortgage | A payment the bank shows as one line and the books need as two entries | SB-037, SB-045 |
+| Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
+| Works for themselves, or answers for somebody else's money | One set of books to a login, since the first story beside this was built | SB-043, SB-047 |
+| Shares some money and not all of it | One set of books to a login | SB-047, SB-022 |
+| Works through an assistant | Nothing, since the story beside this was built, but it is in no assistant's directory | SB-042 |
+| Runs it at home | A plain address on a home network is refused | SB-041, SB-048 |
 
-It is parity rather than differentiation. Firefly III, Actual, and every
-commercial product examined have it, and a double-entry ledger that cannot
-represent one receipt across three categories is hard to defend as one.
+## The plan at a glance
 
-**Acceptance criteria**
+Size is of the work: S is one area of the code, M a new page, table or
+credential, L a change that reaches most services. Every item is on both plans
+unless it says otherwise, because only the number of accounts and the
+advertising differ between them (`docs/monetization.md`).
 
-- A transaction may carry several category legs whose amounts sum to its total
-- Every existing invariant holds unchanged: zero-sum per currency, append-only
-  postings, corrections as deltas, deletion as reversal
-- Spending by category attributes each leg to its own category
-- CSV export of a split reads back as the same split, with no legs lost or
-  merged
-- Mass edit either handles split rows correctly or refuses them explicitly, and
-  never silently flattens one
-- A split is editable back down to a single leg, and a single-leg transaction is
-  not shown as a split
-- Reachable over MCP, with the leg structure in the tool schema rather than
-  implied
+| Order | Story | | Size | Why it is here |
+| --- | --- | --- | --- | --- |
+| 1 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
+| 2 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 3 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 4 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
+| 5 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
+| 6 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 7 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 8 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 9 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 10 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 11 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
-**How it was met**
+The order is a judgment, the owner agreed to it on 24 December 2026, and three
+things in it differ from what this page said before. Reconciliation was nearly
+last and is now first. Bank sync was second and is ninth, because item 1
+is what a sync would need anyway, with the three stories before it, which are
+built. Two of those are transfers that arrive as two entries (SB-037) and files
+that need fixing by hand (SB-038), and each got a story of its own at the top
+because the same two complaints turned up in every field that was read.
 
-A split is the counter-account side of one entry cut into legs, each leg a row
-in `transaction_leg` carrying one category and one amount, and each leg's share
-posted under its own `posting.leg_id`. Because the legs *are* those postings,
-the sum rule is the zero-sum check the ledger already ran, and every balance
-query is unchanged. `assertLegsCoverTotal` adds no guarantee, only a sentence
-about the receipt instead of one about postings.
+## SB-024 — Reconciliation, and setting a balance
 
-Migration 0005 is additive only, so a ledger upgrading from 0.1.3 reads
-identically the moment it finishes: every existing posting keeps a null leg and
-goes on taking the transaction's own category.
+**Priority 209. Depends on SB-018.**
 
-Two decisions worth writing down rather than leaving implied:
+Agree an account with a statement, and record what is left over as an adjusting
+entry.
 
-- **A transfer carries no legs.** Both of its sides name an account, so there is
-  no counter-account side left over for categories to partition. The draft
-  schema, the check constraint and the form all refuse it rather than any one of
-  them being the only guard.
-- **Legs are deliberately out of the duplicate fingerprint.** That fingerprint
-  answers whether the same money moved twice, and how somebody carved up the
-  receipt afterward does not change the answer. Re-importing a statement has to
-  keep catching rows that were split last month.
+This was last on the list, on the argument that the review queue already catches
+most of what reconciling is for. The evidence went the other way. **A queue
+shows what arrived, and cannot show what never did.** That is the complaint in
+Lunch Money's request, which has [173 votes and people leaving over
+it][lunchmoney-reconcile], and every double-entry product read has it. Quicken
+is [adding it to its web product][quicken-reconcile] now.
 
-Mass editing category or type is refused on a split rather than flattening it,
-on committed and staged rows alike, and both selection summaries report how many
-splits are in the set. A split is editable back to one category, and a
-single-leg transaction cannot be represented at all: the wire schema, the check
-constraint and the form each fold it back to a plain category.
+It fits the ledger exactly. The adjustment is a delta rather than a rewrite,
+which is what corrections and closing entries already are. And the same entry
+does a second job people ask for in different words: saying what a house, a
+pension or a neglected account holds today, without inventing a deposit that
+reads as income. Statements now arrive with their own closing balance in OFX and
+camt.053, so the figure to agree with is often already in hand.
 
-## SB-016 — Recurring transactions — **done**
-
-**Priority 170. Depends on SB-015. Shipped as migration 0006.**
-
-A recurrence is a saved shape, a schedule, and a policy for the awkward dates.
-On its due date it puts an ordinary transaction onto Staged transactions, where
-it waits with everything else until somebody commits it.
-
-It proposes rather than posts, and that is the whole design. A scheduler that
-writes to the ledger unattended is the one thing genuinely in tension with books
-that are append-only and audited: it is a writer nobody watched, running when
-nobody was there. Proposing into the queue removes the tension completely, and
-makes the scheduler simply another thing that suggests work.
-
-It also turns the failure mode inside out. Firefly III's recurrences fire only
-when an operator-configured cron calls `firefly-iii:cron`, and forgetting that
-entry is a frequent and frequently-reported way to end up with a ledger quietly
-missing months of rent. A recurrence that proposes into a visible queue fails
-where somebody can see it.
-
-**Research.** Firefly III's own documentation says a recurring transaction "can
-be a withdrawal, deposit or a transfer" — exactly the three shapes already
-modeled here, so no new accounting primitive is required and generated rows
-travel the same zero-sum validation as any other. Its how-to documents the
-mechanics real creation needs and reminding does not: month-length fallback for
-the 29th through 31st, four weekend policies, and skipping every N occurrences.
-Firefly III itself draws the line between creating a transaction and reminding
-you about a bill.
-
-The claim that recurring transactions matter only to people who do not import
-CSVs was put to three reviewers and **refuted 3-0**. It must not be used to
-defer this.
-
-The cost is the execution path rather than the schedule arithmetic. There is no
-scheduler here at all today — no cron, no `setInterval`, no worker, nothing.
+Others lock what has been reconciled. These books are append-only and audited,
+so nothing needs locking: a warning is enough.
 
 **Acceptance criteria**
 
-- A recurrence names a shape, its accounts, an optional amount, a schedule, and
-  policies for month length and weekends
-- On its due date it writes an ordinary staged row, and never a posting
-- A recurrence that has never run and one that ran and was discarded are
-  distinguishable, so a silent scheduler is visible rather than inferred
-- Catch-up after downtime proposes each missed occurrence once, and running the
-  scheduler twice for the same occurrence proposes it once
-- Generated rows carry no bank import reference, and are dated their occurrence
-  rather than the day the scheduler happened to run
-- A recurrence naming an account or category that no longer resolves proposes
-  the row anyway, flagged, rather than failing silently
-- Deleting a recurrence leaves rows already proposed or committed untouched
-- Reachable over MCP under the same scope rules as everything else
+- A reconciliation names an account, a statement date and a statement balance,
+  and offers the balance a file carried, saying which date the file gives for it
+- Entries are ticked against the statement, and the difference still to find is
+  shown as each one is. What is in the file and not the books, and the other way
+  round, is listed, because finding the missing entry is the point
+- The difference is posted as an ordinary adjusting entry dated the statement
+  date, never as an edit to anything already there, and only when somebody asks
+  for it
+- "Update balance" on any account does the same without a statement, in one step
+- An adjustment is neither income nor spending unless somebody files it under a
+  category. It posts against equity, as an opening balance does, and reports
+  show it on its own line
+- A finished reconciliation is a record that can be reopened, and reopening is
+  recorded too
+- Each account shows when it was last reconciled and how many entries since are
+  not
+- Changing an entry dated on or before the last reconciled statement warns, and
+  says what it will do
+- An agent may prepare one; finishing it needs `ledger:write`
 
-**How it was met**
+## SB-041 — Single sign-on, a second factor and passkeys
 
-The scheduler runs inside the server process and is on by default, so the
-documented single container keeps working with nothing added to it.
-`RECURRENCE_SCHEDULER=false` turns it off on replicas that serve the API, which
-is what a Kubernetes deployment does when it runs the scheduler container from
-`deploy/docker/scheduler.Dockerfile`. Every replica sweeps the due list and
-claims each recurrence with `for update skip locked`, so they divide the work
-rather than wait on one another, and a per-occurrence unique key refuses a
-second proposal of the same date even if a claim were bypassed entirely.
+**Priority 211. Depends on SB-031.**
 
-A recurrence naming an account that has since been archived or deleted proposes
-its row anyway, with the issue against the field at fault rather than against the
-draft as a whole. Nobody was watching when it fired, so the row itself has to say
-what to fix.
-
-Two decisions worth writing down rather than leaving implied:
-
-- **No holiday calendar.** A business day means Monday through Friday, said in
-  the tool description and beside the weekend-policy picker, because per-country
-  holiday data aging inside a container nobody updates is worse than not having
-  it.
-- **A proposed row points back at its recurrence and is not owned by it.**
-  `staged_transaction.recurrence_id` carries no foreign key, so deleting a
-  recurrence leaves every row it already proposed alone. Two check constraints
-  keep the provenance honest instead: `recurrence_id` and `occurrence_date` are
-  null together or not at all, and a row may not claim both a recurrence and a
-  bank import batch.
-
-## SB-018 — Reporting — **done**
-
-**Priority 180. Depends on SB-015. Shipped in 0.1.5, needing no migration.**
-
-Net worth over time, income against expense, and category trends across a range.
-
-This is the cheapest item on the list and among the most visible. Postings carry
-their own dates, so a balance as of any past date is already an indexed range
-query — the data has been there since the ledger was built and nothing reads it
-back out. There is no write surface, no new invariant, and nothing an agent
-could damage, which makes it the only item here with essentially no risk
-attached.
-
-The dashboard currently stops at balances, cash flow, and spending by category.
+A password or Google is all there is. Firefly III's most wanted open request is
+[sign-in through any OpenID Connect server][firefly-oidc], at three times the
+next, and home servers run Authentik, Authelia and Pocket ID in numbers.
+Actual's request for a second factor and passkeys has [189 votes][actual-2fa],
+and Simplifi's has 317. Copilot added one in March. Sharing and bank sync both
+raise what a stolen password is worth, so it comes before them.
 
 **Acceptance criteria**
 
-- Net worth over a range, per currency, derived from postings alone
-- Income against expense over a range, agreeing with the dashboard's cash flow
-  for the same range and accounts
-- Category trends over time, agreeing with the existing spending-by-category
-  figures for a single period
-- Every figure stops at today in the person's own timezone, like every other
-  figure in the product
-- Archived accounts are included or excluded consistently across every report,
-  with a closed account contributing the zero it actually holds
-- The range lives in the URL, as it does elsewhere
-- Every report is reachable over MCP as a read tool
+- A deployment names an OpenID Connect issuer, a client and a label, and the
+  sign-in page offers it. `ALLOWED_EMAILS` decides who may create an account by
+  it, as on every other path, and nothing after that
+- An address is linked to an account that already exists only when the issuer
+  says it verified it
+- Anybody may add a one-time code app or a passkey to their own account, and
+  take it off again after proving who they are
+- Recovery codes are shown once. A deployment with no mail server needs them,
+  and an operator has a documented way to help somebody who lost everything
+- A second factor is asked for at sign-in and before a connection is approved,
+  and never of a token already issued
+- All of it is session-only, with a named exception in the parity test
+
+## SB-049 — A token for programs that cannot sign in
+
+**Priority 213. Depends on SB-030.**
+
+SB-030 serves a program that can sign in and refresh. Google Sheets, Excel,
+Grafana and a phone's shortcut can send a token and can do neither, so today
+they are left with the CSV export and a person to press the button.
+
+A token that lasts is worth more to whoever steals it than one that lasts an
+hour, so this one does less, for a time somebody chose, under a name they will
+know it by.
+
+**Acceptance criteria**
+
+- Somebody signed in makes one in Settings: a name, what it may do, and the day
+  it ends. It only reads unless they say otherwise, and never lasts for good
+- It is shown once. What is kept is a digest of it
+- It works on `/api/v1` and `/mcp`, on the scope of whatever it calls, and it
+  can never make another token
+- Settings lists each one with when it was last used, and ends it at once.
+  Changing a password ends all of them, as it does every agent's sign-in
+- Activity names the token that did a thing
+- A guide shows one in a spreadsheet, and was followed before it was published
+
+## SB-032 — Budgets, the next round
+
+**Priority 214. Depends on SB-019, SB-025 through SB-029, and SB-036.**
+
+The model already covers the budgeting methods, as the table under SB-019 shows.
+What is missing is what people do with a budget every month. Five things, in
+this order; if the round has to shrink, the last goes first.
+
+1. **Saving for bills that come back.** $600 every six months for car insurance.
+   A fund has one date today, and each cycle is a new budget. Asked for on
+   [Simplifi's board (162 votes)][simplifi-annual] and [Lunch Money's
+   (146)][lunchmoney-annual].
+2. **Setting up from what was really spent.** One screen with every category's
+   average and highest month, amounts to adjust, saved together. Few votes and
+   the best research: [people underestimate spending because they picture a
+   typical month][expense-bias].
+3. **A year on one page.** Categories down, months across, the year so far
+   against the plan. [178 votes at Lunch Money][lunchmoney-year].
+4. **Changing a budget part-way.** Move an amount from one to another, or change
+   one from this month on, in one step.
+5. **What is still to come this month,** beside what is left. In a [2017
+   panel][cfpb] over 90% wanted to see what was left to spend and about 2% had
+   anything that showed it.
+
+And one thing to show rather than to model: a saving goal as a line of progress,
+"$860 of $3,000, 14 months to go". Goals are Lunch Money's most wanted request,
+at [517 votes][lunchmoney-goals], and the arithmetic has been here since SB-025.
+
+**Acceptance criteria**
+
+- A budget saving toward a date may say how often it comes round; without that
+  it behaves as it does today. The next date is worked out when the report is
+  read, and nothing stores it
+- What is left after the bill counts toward the next one, and a shortfall is
+  added to it
+- Setting up from history counts a month with no spending as zero, offers a
+  repeating fund for a category that spends in a few months of the year, saves
+  all or none, and leaves existing budgets alone
+- The year has a table for each currency, stops spending at today, and names a
+  weekly budget as left out
+- Moving an amount changes two budgets of one currency and period together or
+  neither, and a retry moves it once
+- An amount changed from a chosen period on leaves the earlier ones, and any
+  carry, as they were
+- What is scheduled comes from the forecast, is marked as not having happened,
+  and enters no balance and no report total
+- A repeating bill that cost more or less than planned rolls the difference on
+  without being asked
+- Once somebody has a budget, the month under way comes first on the page, and
+  the form for a new one below it
+- Nothing here writes a posting, and every field is reachable in the browser and
+  over MCP
+
+## SB-050 — A month that starts on payday
+
+**Priority 215. Depends on SB-032.**
+
+Somebody paid on the 25th budgets from the 25th. A budget's month starts on the
+1st, so their rent and the pay that covers it fall in different months. It is a
+story of its own because every period in a budget, a report and the forecast is
+worked out from a calendar month, and two ideas of a month on one page is worse
+than either.
+
+**Acceptance criteria**
+
+- A person chooses the day their month starts, once, and it holds for budgets,
+  the forecast and the ranges the pages offer
+- A day some months do not have lands on the last one they do, as a recurring
+  transaction's does
+- Changing it changes no budget, no posting and no carry that has already
+  happened, and the page says from when it counts
+- A report for a tax year or a statement still takes any two dates
+- Nothing changes for somebody who never chooses
+
+## SB-045 — Loan payments, and a split part that lands in an account
+
+**Priority 218. Depends on SB-017 and SB-036. Reverses two rules in `AGENTS.md`,
+on the record.**
+
+A bank shows a mortgage payment as one line. In the books it is principal, which
+moves to the loan, and interest and escrow, which are spent. An entry cannot be
+part transfer and part spending, so today it is two entries, neither matching
+the bank's line. A paycheck with a retirement contribution, a dinner a friend
+owes half of, and cash back at a till are the same shape.
+
+The first step needs no code: a guide on paying off a loan or a card, with the
+two entries written out. The second lets a leg of a split name an account
+instead of a category. The ledger can already settle it, since a split is one
+side of an entry cut into legs. What it touches is everything that assumes a leg
+has a category, and the two sentences that say a transfer is never split.
+
+**Acceptance criteria**
+
+- The guide is published where the others are, in the browser and over MCP
+- A leg names a category or one of the person's own accounts in the same
+  currency, and never both
+- Spending counts the legs with a category, and an account's register shows its
+  leg as money that moved
+- A duplicate is still judged on the entry as a whole, so the bank's one line
+  matches it
+- A template and a recurring transaction may hold one; a mass edit refuses it,
+  as it refuses any split
+- A CSV and a Simple Balance file carry it there and back
+- A loan may hold a rate and a payment. From them the page shows when it ends,
+  as a projection that enters no balance
+
+## SB-047 — Several sets of books for one login
+
+**Priority 220. Depends on SB-043. First half of SB-022.**
+
+Somebody who mixes joint money with their own, a freelancer, and an executor
+each need two sets of books that never touch. A login has one, so the second
+needs a second email address. In a 2026 survey [36% of couples mix joint and
+separate money][couples] and 38% pool everything: sharing one set of books whole
+does not serve the first group.
+
+Building this before sharing separates the two hard parts. Every query is scoped
+by the person today, and gains a book here with only one person ever in it.
+Roles come after, over something already proven.
+
+**Acceptance criteria**
+
+- A person may have several books, each with its own accounts, categories,
+  budgets, queue and history, and nothing crosses from one to another
+- Everything there today is the person's first book, with no change to any
+  address, token or file
+- Which book is open is always on screen, is in the address, and is named by
+  every MCP reply
+- A token is for the books it was granted, and an older one is for the first
+- Isolation is proven between books as it is between people
+- A plan's limit counts the accounts in use across all of a person's books, or a
+  second book would be a way around it
+
+## SB-022 — Account sharing with roles
+
+**Priority 221. Depends on SB-047.**
+
+More than one person in one set of books, with a role deciding what each may do.
+
+YNAB, Copilot, Lunch Money and Origin include it in the price, and shared
+accounts are the most wanted request in [ezBookkeeping][ezbookkeeping-share].
+The smallest useful slice is a guest who can only read: a partner who wants to
+look, a relative, an accountant.
+
+The hard part is not the sharing. Authorization has one dimension today: a row
+belongs to a `userId` and every service query is scoped by it. SB-047 adds the
+book. This adds the role, and every one of the MCP tools then asks a per-book,
+per-role question. That multiplies against the three scopes already there, and
+the resulting matrix is the thing most likely to develop a hole nobody notices.
+
+Worth settling before any of it is built: whether a role is a property of the
+book or of the invitation, and what happens to shared data when one participant
+deletes their account.
+
+**Acceptance criteria**
+
+- A book may be shared with named people, each holding a role, beginning with
+  one that only reads
+- Roles are enforced in the services rather than in the UI, so an agent and a
+  browser get the same answer
+- Tenant isolation still holds for everything unshared, proven the way it is
+  proven now
+- An agent's scopes intersect with its holder's role, and never widen it
+- Every action records who did it, in which book, in the audit log
+- Withdrawing access takes effect immediately, for sessions and agent tokens
+  alike
+- Deleting an account removes that person's own books and their access to
+  others', and takes nobody else's data with it
+- The owner of a book pays for it. A guest never does, and a book they were let
+  into uses none of their own places
+
+## SB-021 — Bank sync, with the person's own connection
+
+**Priority 230. Depends on SB-037 and SB-024.**
+
+Its absence rules this product out for many people, and it is what the users of
+products that have it complain about most: duplicates, missing entries and
+broken connections, at Monarch, PocketSmith and Rocket Money alike. So it comes
+after the things that make its mistakes easy to see and put right.
+
+**The hosted price cannot carry a provider the operator pays.** A yearly
+subscriber nets $28.62. Teller and Stripe list $0.30 a connection a month, so
+five connections cost $18 of it. What works for a hosted and a self-hosted copy
+alike is a connection the person brings and pays for. In the United States that
+is [SimpleFIN][simplefin], at $15 a year. In Europe, for a self-hosted copy, it
+is Enable Banking's free use of one's own accounts, which Firefly III documents
+and Actual now uses.
+
+**Try the free one first.** ChatGPT and Claude read bank accounts themselves
+now. If an assistant may pass what it read to this product's connector, new
+entries land in the queue with no key stored, nothing to run and nobody to pay.
+Neither company says whether it may. One afternoon with a subscriber's account
+settles it, and a yes makes the rest of this story smaller.
+
+Whatever is chosen arrives as another importer feeding the review queue rather
+than as a second way to write to the ledger.
+
+**Acceptance criteria**
+
+- Synced rows land on Staged transactions and are committed the same way
+  imported ones are
+- Duplicate detection covers rows that arrive by sync and by file, including the
+  same row arriving both ways
+- A connection that fails, expires or is revoked says so plainly and loses
+  nothing already staged, and one that has brought nothing for a while says that
+  too
+- **No bank password is ever held.** What is held is a read-only key, encrypted,
+  that the person can cancel at the provider. The owner agreed to that, in place
+  of "no bank credential is stored in a form the deployment can use on its own
+  behalf", which rules out every provider, including the ones that work this way
+- Before anybody starts, the page says that the connection costs $15 a year, who
+  it is paid to, and that it is not this product
+- The provider's balance is offered to reconciliation and never written
+- Sync is optional, and every part of the product works without it
+
+## SB-048 — Installing at home
+
+**Priority 235. Depends on SB-041.**
+
+Actual, Firefly III and Sure are in the app stores for Umbrel, TrueNAS, Unraid,
+CasaOS and Proxmox, and this product is in none that was checked. The obstacle
+is a decision rather than packaging: in production `APP_BASE_URL` has to be
+HTTPS unless it is localhost, and those stores open an app at a plain address on
+a home network, so the container would refuse to start there.
+
+**Acceptance criteria**
+
+- One compose file runs the application and a PostgreSQL that is fit to keep,
+  with its backup, for one household
+- Plain HTTP is allowed on a private address alone, by a setting named for what
+  it gives up. It warns at every start, and refuses to run beside billing
+- It is listed in two of the stores, by the routes they publish
+- The app can be added to a phone's home screen, and says plainly that it needs
+  a connection
+
+## SB-023 — Attachments
+
+**Priority 240. Depends on SB-046.**
+
+A receipt or a statement kept against the entry it belongs to.
+
+Commonly asked for, and it brings things this product has been able to avoid: a
+place to put bytes, a much larger backup, content types and everything that
+comes with accepting files, and a new class of material an agent could be handed
+by somebody else. At two hundred receipts of 500 KB a year, one person adds 100
+MB to the database and to every copy of its backup. SB-046 comes first to find
+out how much of the need is left.
+
+If it is built, an agent should get metadata and never the file, and never the
+ability to upload one.
+
+**Acceptance criteria**
+
+- A file is attached to a transaction and survives export and re-import, or its
+  absence is stated plainly
+- Deleting a transaction and deleting an account both dispose of attached files
+- Backup and restore are documented for whatever storage this introduces
+- Uploads are bounded in size and type, and a rejected upload changes nothing
+- An agent may learn that an attachment exists and never read or write one
+
+## Smaller things, for when there is room
+
+Each is worth doing and none is worth an arc. They go in beside a story that
+touches the same page.
+
+| | Why |
+| --- | --- |
+| Group and order accounts, one level, with a subtotal | [152 votes at Actual][actual-groups], 207 at Simplifi |
+| An entry's history, on the entry, and Activity by record | Monarch shipped the first as a headline in July. An agent can read what an edit changed and a person cannot |
+| Filters, sort and page in the address | Going back to a list loses them, and a link cannot open one account's entries |
+| What a downgrade tells people | Nothing says a paid plan ended, the choice of accounts to keep saves on one press, and a refusal never mentions the choice |
+| The queue after a downgrade | A waiting row keeps the verdict it was staged with, so one that reads Ready can fail to commit |
+| Skip one occurrence of an expected bill | 209 votes, first on Lunch Money's recurring board. Makes the forecast honest |
+| What people owe you, as a list | Small and steady in Sure and Actual; a view over SB-044 |
+| Hide amounts | Monarch and YNAB both shipped it this year |
+| Undo, after a delete or a mass edit | 65 votes and 53, and everything needed is in the books already |
+| Bulk restore | The one mass action with no way back |
+| Keyboard shortcuts for the queue | 126 votes at Lunch Money |
+| A weekly or monthly email | Three rivals send one. No vote counts found |
+| A plain page on who can read what | Whether a bank password is needed, who sees the books, how to leave |
+| A feed of what is coming, for a calendar | [2 votes at Actual][actual-calendar], against 67 for a calendar inside the app |
+| Amounts typed the way a page here writes them in India, Switzerland and in Arabic digits | `12,34,567.89` and `1'234.56` are refused, never misread, beside the same figure shown that way |
+| The last cramped places on a small window | A chart's dates run together at 320px, category names have little room between 561 and 780px, and the import preview's status needs a swipe between about 1050 and 1200 |
+| A stated screen reader promise, tested | Blind users choose on it, and no rival read makes one |
+
+## Deliberately not planned
+
+Each of these has been asked for somewhere. The case against the decision is
+written beside it, because that is what would reopen it.
+
+**Market prices and investment valuation.** A price feed is a live external
+dependency, a rate limit, and a source of numbers that can be wrong in a product
+whose whole argument is that its numbers are right. Holding crypto as a native
+quantity says exactly what is known and nothing more. Demand is real, at 86
+votes on Actual's board, and Wealthfolio and Ghostfolio serve it well. What most
+people need from it is to say what an account holds today, which SB-024 does.
+
+**One total across currencies.** 359 people have asked [Actual for
+it][actual-currencies]. It needs a rate, and any rate here would be a number
+nobody can check against a statement. The first people in that thread complain
+of the opposite: their francs and euros being added together.
+
+**A rules engine for auto-categorization.** The agent is the rules engine. One
+holding `ledger:read` and `ledger:stage` categorizes better than any pattern
+list and leaves its work somewhere it can be looked at. A second, dumber
+automation path would duplicate the surface and undercut the reason MCP is here.
+The counter-argument used to be recorded here as real: the agent is not present
+during an import unless somebody invokes it. SB-039 answered the common case of
+it without a rule list. If that turns out not to be enough, this is the entry to
+revisit first.
+
+**Tax forms, and filing.** TurboTax reads a TXF file on the desktop and not
+online, the codes in one are a year's tax law to keep up with, and HMRC has
+[paused applications][hmrc] from new software. A year summary by category
+(SB-043) serves the same people in every country.
+
+**Invoices, customers, payroll and stock.** That is where a ledger becomes a
+suite. GnuCash's own guide calls receivables and payables too complicated to be
+worthwhile for most people at home, and users of the personal ledgers read in
+December are not asking.
+
+**A chat inside the app.** ChatGPT gives one away. The assistant somebody
+already has can do more here than one we could pay for, and Sure's users asked
+for a way to hide theirs.
+
+**Bill negotiation, retailer orders, receipts by email, paid receipt reading.**
+Each is a service with a running cost or somebody else's website to keep up
+with. At $0.08 a receipt and two hundred receipts a year, the last would cost
+more than half of what a subscriber brings in.
+
+**Splitwise and Home Assistant.** [Splitwise's terms][splitwise] keep a paid
+service from using its interface. Under five hundred homes run Home Assistant
+with any finance product at all.
+
+**Native phone apps.** The pages work on a phone since SB-036, and SB-048 puts
+them on the home screen. What only a native app gets is Apple's own feed of
+transactions, which needs Apple's approval.
+
+**OpenTelemetry inside the application.** Metrics reach New Relic, or any
+other backend, through a collector that scrapes the Prometheus text format the
+process already serves, so moving the process itself onto the OpenTelemetry SDK
+would buy the same series again at the cost of an export pipeline in the
+request path and the backend's credential in every process. Decided in October
+2026, for the release after 0.2.1; `docs/architecture.md` §Metrics, and why the
+process does not speak OTLP has the argument. The counter-argument is real:
+traces are a signal the text format cannot carry, and if this product ever
+needs one request followed across the API, the database and Stripe, the SDK is
+the way to get it and this is the entry to revisit.
+
+**Lead generation, and anything that monetizes the data.** Not a product
+decision.
+
+**Advertising was in that sentence until 0.2.0, and half of it still is.** This
+entry used to read "Advertising, lead generation, and anything that monetizes the
+data", and it is edited rather than deleted because the reasoning is what
+changed, not the mind.
+
+What shipped is an operator's choice, off unless they set `ADSENSE_CLIENT_ID`
+and sell the paid plan — an ad goes only to an account on a limited plan — and
+it monetizes no data: the server decides placement and the browser is never
+told the rule, so a subscriber's page never fetches Google's script at all;
+requests are non-personalized unless a consent platform is collecting consent;
+and nothing about anybody's ledger leaves the deployment. `docs/monetization.md`
+states the cost to the operator in their own words before they turn it on, and
+`docs/standards/operations.md` §One process, one database counts what the browser
+reaches separately from what the server does, precisely because they are
+different promises to different people. A second kind is built and unreleased:
+the house ad, this product's own advertisement for its paid plan, off unless
+`SB_HOUSE_AD` is set, on the same placement rule, and loading nothing from
+anywhere, so there is no third party in it at all.
+
+The part of the original position that stands is the part that was really load
+bearing: this product does not sell what it knows about anybody. An operator
+choosing to show advertisements on their own deployment is a different thing from
+this project turning a ledger into an audience, and the design is what keeps the
+two apart rather than the intention.
+
+## What the owner has decided
+
+Eight questions stood here, each holding up a story. They were answered on 24
+December 2026, and each answer is now an acceptance criterion where it applies.
+
+| Asked | Decided | Where |
+| --- | --- | --- |
+| Is the order right? | Yes. SB-042 was the first to move up if agents turned out to be how this wins people, and is built | The plan |
+| A token that lasts, for a spreadsheet? | Yes, as a story of its own: named, read-only unless somebody says otherwise, shown once, with an end | SB-049 |
+| Three choices for budgets? | Yes to each: the month under way above the form, a bill's difference rolled on, and a month that starts on payday afterward | SB-032, SB-050 |
+| Hold a read-only bank key, and let sync cost $15 a year paid to somebody else? | Yes to both, said plainly first | SB-021 |
+| How long may an agent go unused? | Ninety days | SB-042 |
+| A copy at home without HTTPS? | On a private address only, by a named setting that warns, never beside billing | SB-048 |
+| Several books, and sharing: what counts, and who pays? | The limit counts accounts across all of a person's books. The owner of a book pays | SB-047, SB-022 |
+| No outside advertising on the hosted service? | Promised | SB-040 |
+
+## What is built
+
+The stories behind the product as it stands, newest first. A heading marked
+**done** is in a release. The first fifteen are written, tested and waiting for
+the next one. Each says how it was met, and what was relaxed on the way, because
+that is where the decisions are.
+
+## SB-046 — A link on an entry
+
+**Priority 219. Done, unreleased, carrying migration 0036. Depends on nothing.**
+
+Most of the demand for attachments is old, and the newer requests are for less:
+a link to a receipt, or to a document in Paperless-ngx. The comments under
+Actual's [219-vote request][actual-attachments] ask for that by name. It keeps
+every byte out of the database and every file away from an agent, and it may be
+all that is needed (SB-023).
+
+**What was built**
+
+- An entry holds up to five links, `http` or `https` only. One with a name or a
+  password in it is refused, because it would put a password in the books.
+- Each is on its transaction's row by the name of the site it leads to, and opens
+  in a new tab that is told nothing about where it came from.
+- The server never opens one, which a test holds by listening for it.
+- They travel in a CSV and in a Simple Balance file, and an agent writes them
+  under the scope that writes the entry.
+
+**What was relaxed**
+
+Nothing in the criteria. A template and a recurring transaction hold none, and a
+copy of an entry leaves them behind: a receipt is for one purchase.
+
+## SB-044 — Tags
+
+**Priority 217. Done, unreleased, carrying migration 0037. Depends on nothing.
+The README said tags were not planned; this reversed it.**
+
+A category says what the money was for, and an entry has one. A tag says
+anything else: a trip, a client, "owed to me", "for my taxes". Firefly III,
+Sure, ezBookkeeping, hledger, Beancount, Monarch, Copilot and Lunch Money all
+have them, so an import from any of them lost something. They also do several
+jobs that would otherwise each want a feature: business spending kept apart, a
+holiday's cost, money somebody will pay back.
+
+The danger is the second way to say the same thing. So a tag has no kind, holds
+no budget, and appears in no total beside a category.
+
+**What was built**
+
+- An entry carries up to twenty tags, and so does each part of a split. Typing a
+  name makes one when the entry is saved, as a payee is made.
+- Putting a tag on or taking one off writes no posting. It moves the entry's
+  version, as relabeling a part of a split does.
+- Transactions, saved filters and reports can be narrowed to any number of them,
+  and a mass edit adds some or takes some off. The report by tag counts an entry
+  with two under both, says so, and gives no total.
+- They travel in a CSV and in a Simple Balance file, and come in from Firefly
+  III, Monarch and Sure. Any other CSV can say which of its columns holds them.
+- The Tags page renames, merges and deletes them. A tag is taken off everything
+  that names it, templates, recurring transactions and saved filters among them,
+  and nothing else about an entry changes.
+- An agent with `ledger:stage` proposes them on a new entry or on one in the
+  books. A new name is made only when somebody commits it.
+
+**What was relaxed**
+
+- **A tag's name has no comma in it**, because a comma is what goes between two of
+  them, in the form and in a CSV's cell. One that arrives in a file with a comma
+  is read as two.
+- **A tag goes when an edit takes it off its last entry**, as a category does, so a
+  misspelling does not stay in the list.
+
+## SB-043 — Reports for chosen accounts, that leave the page whole
+
+**Priority 216. Done, unreleased, carrying migration 0038. Depends on SB-018 and
+SB-036.**
+
+A report covered every account or none, and it could not be downloaded.
+Somebody who works for themselves needs the business accounts alone, a couple
+the joint one, an executor something to hand to a lawyer, and all of them were
+held up by the same two things.
+
+**What was built**
+
+- Every report takes a set of accounts, in the browser, over MCP and in the
+  address. Split the accounts any way and the figures for the parts add up to the
+  figures for the whole. A narrowed trial balance has a row for what moved between
+  the accounts chosen and the rest, so it still comes to zero.
+- Every report downloads as a CSV holding what is on screen.
+- **Account statement** is one account between two dates as a bank would write it,
+  and prints.
+- Any report but a weekly one can stand beside the year before, column by column.
+- **Year summary** is income and spending by category between any two dates, with
+  the entries behind each figure when they are asked for, to print or download. It
+  says it is not tax advice. The same entries are one press away on the reports
+  they belong to.
+- What Transactions or a report is narrowed to can be saved by name. Its address
+  holds the filter's id and nothing the filter says. A range such as This month
+  is kept by name and moves on with the calendar.
+- Archived accounts, and today, are treated as every report already treated them.
+
+**What was relaxed**
+
+- **A year before is not offered by week**, because weeks start on different days
+  from one year to the next.
+- **A saved filter does not travel in a Simple Balance file.** It is about how
+  somebody looks at a ledger rather than part of one.
+- **A saved filter cannot name a category or a payee.** Each of those has a page
+  of its own with an address to keep.
+- **The entries behind a figure stop at 10,000 in the browser and 150 for an
+  agent.** A longer list is refused with the number there are, never cut short.
+
+## SB-042 — Connecting an agent, from the product itself
+
+**Priority 212. Done but for two parts, unreleased, carrying migration 0035.
+Depends on SB-020.**
+
+Settings said nothing was connected and never gave the address to connect to. A
+client that did not ask for less was given write access. Activity said "Agent"
+and not which. And a sign-in that went unused for seven days ended, which cut
+off anybody who asks their assistant something every other week and any
+automation that runs monthly.
+
+**What was built**
+
+- Settings shows the address, with a button to copy it, and what each level of
+  access allows, with reading and proposing named as the place to start.
+- The consent screen offers every level up to the one asked for. Choosing less
+  takes back what that agent held beyond it, and `whoami` tells the agent what
+  was held back.
+- Activity and each transaction's history name the agent that acted. Its name is
+  looked up from its registration, which never changes and is never deleted once
+  somebody has approved it, so it is the name it had at the time.
+- An agent has a page: what it is waiting on, what it did, and the button that
+  ends its access. It is still there afterward.
+- A sign-in lasts ninety days unused, and the consent screen says so. One
+  already approved gets the longer time at its next refresh.
+- Guides for n8n and for a photo of a receipt, each written from having done it.
+
+**What is not done**
+
+- **Neither directory listing has been submitted.** Only the owner of the hosted
+  service can. [Agent directories](agent-directories.md) has the text, the test
+  cases and the steps for [Claude's][claude-directory] and ChatGPT's.
+- **There is no guide for an assistant's own bank link**, because it was not
+  tried. It takes a real bank account linked to an assistant.
+
+**What was relaxed**
+
+Used refresh tokens are remembered for seven days and not ninety. That memory is
+only how a second use is told from a token nobody had, and an agent in use would
+otherwise leave two thousand rows.
+
+## SB-040 — A first screen with somewhere to go
+
+**Priority 210. Done, unreleased, carrying migration 0034. Depends on SB-036.**
+
+A new account opened on an Overview that said there were no accounts and offered
+one button. In a random sample of an expense tracker's users, [76% made their
+first record on the day they signed up][expense-study]. The money guides this
+product carries could be read by an agent, and nothing in the pages told a
+person they exist.
+
+**What was built**
+
+- An empty Overview offers three ways to start: bring in a bank file, add an
+  account by hand, or look at an example first. Somebody whose accounts are all
+  archived is told that instead.
+- Importing a file with no account here asks what to call the one it came from
+  and opens it with the import, on the day of the file's earliest row. An agent
+  does the same with `newAccount`, and needs `ledger:write` for it.
+- The example is one month of the demo ledger, recorded, on a page of its own
+  that calls no route. A test works the recording out again from the file.
+- Twelve starter categories are offered to somebody who has none, with nothing
+  ticked, and the answer is kept with their settings.
+- Every page with nothing on it yet says what will be there and how to put it
+  there, and links a guide on smpl.money. The titles are held to the copies an
+  agent reads.
+- The first screen mentions no budget, and the Overview's Budget panel is shown
+  only to people who have set one. In the same study [6 to 7% had ever set a
+  limit][expense-study].
+- The sign-in page says "No bank login, ever". Where a plan is sold and no
+  AdSense account is named it adds that no other company advertises there.
+
+**What was relaxed**
+
+The Categories page still speaks of budgets, in its Groups section, because a
+group is for budgeting several categories together. And the page saying there is
+no outside advertising works it out from the deployment's settings, so it is
+true of the hosted service while no AdSense account is named there, which is for
+whoever runs it to keep.
+
+## SB-039 — Suggest a category from the payee's last
+
+**Priority 208. Done, unreleased, carrying migration 0033. Depends on nothing.
+Narrowed "a rules engine" under "Deliberately not planned".**
+
+An imported row arrives with a payee and no category. The person filed the same
+payee last week. Most requests for rules on the boards read in December are for
+this one case. Tiller shipped it as [Description Match][tiller-new], and YNAB
+changes a payee's default only when [two of the last three agree][ynab-csv].
+
+**What was built**
+
+- A waiting row with no category is offered the one its payee's last three
+  entries are filed under. All three have to agree, and where there are fewer
+  the ones there are do. An entry nobody filed is passed over, and a split
+  counts as disagreeing.
+- It is worked out when the row is read and kept on no record, so it is the same
+  for a file, a recurring transaction, an agent and a form, and it changes as
+  rows are committed.
+- The row says **Suggested** and how many times the payee was filed there. A
+  commit asks once about every suggestion nobody touched, with neither answer
+  picked, and an agent names the ones to use. The page asks the server what is
+  suggested at that moment first, because a row ticked a while ago can have
+  gained a suggestion since, or lost one.
+- Only entries that went the same way are looked at, so it is never a refund,
+  and never an archived category.
+- Settings turns it off, and that travels in a Simple Balance file.
+
+**What was relaxed**
+
+Nothing in the criteria. Three in agreement is stricter than YNAB's two of
+three: a suggestion that is wrong one time in three has to be read every time,
+and one that has to be read every time saves nothing.
+
+## SB-038 — Files that come in right the first time
+
+**Priority 207. Done, unreleased, no migration. Depends on nothing. Reverses
+three things `docs/standards/csv.md` listed as deliberately missing.**
+
+In a study of people who stopped tracking their money, [57% named the work of
+collecting it][why-quit]. Import is that work here. A CSV's columns were guessed
+afresh every time, the date format began at year-month-day whatever the file
+held, and the files payment apps give people mostly failed outright.
+
+**What was built**
+
+- The date order and the decimal mark are worked out from the whole column, and
+  asked about only when the file does not settle them. A date order nobody chose
+  is then refused rather than assumed.
+- A time beside a date is read and dropped. The day kept is the one written, so
+  it is the day in whatever zone the file is in.
+- An amount may carry a currency sign, a code, a plus, spaces, or its sign after
+  it. A column may say debit or credit. A currency that is not the account's is
+  an issue on the row.
+- Headings below the first line are found, and what was above them is shown.
+- A status column says which rows are money that has moved, and the rest are
+  left out and counted. A fee column makes each fee an entry of its own.
+- The columns last used for an account are offered for its next file with the
+  same headings, and never for another account's.
+- Exports from Firefly III, Actual, YNAB, Monarch and Sure are recognized, and
+  [the how-to](how-to.md#come-from-another-finance-program) has a guide for
+  each. An account one of them creates opens at the balance the file gives it,
+  where it gives one.
+
+**What was relaxed**
+
+Firefly III, Actual and Sure were each run, given a small ledger, and exported
+from. YNAB and Monarch are paid services, so theirs were tried only against
+exports other people have published, some of them edited before they were.
+
+**What is left**
+
+Pairing the two rows a transfer makes in every one of these files but Firefly
+III's is SB-037's queue, one pair at a time. A history with hundreds of
+transfers is hundreds of presses.
+
+## SB-037 — Match the two halves of a transfer
+
+**Priority 206. Done, unreleased, carrying migration 0032. Depends on nothing.**
+
+A card payment is on the checking statement and on the card's. Import both and
+the books held a withdrawal and a deposit: every balance right, and income and
+spending both too high by the payment, once a month for everybody with a card.
+Actual's request for this has [397 votes][actual-transfers]. YNAB [rebuilt its
+own][ynab-cards] in August.
+
+**What was built**
+
+- A waiting row is marked where another record on another of the person's
+  accounts moved the same amount and currency the other way within ten days,
+  whether that one is waiting or in the books. A page goes through them, showing
+  every record that fits and picking none.
+- Joining keeps one of the two and makes it the transfer. An entry in the books
+  is changed through the edit a person would make, and refused for what that
+  would be refused for. Two waiting rows leave one waiting transfer.
+- The transfer keeps both banks' references, so either statement imported again
+  adds nothing, before it is committed, after it, and after it is taken apart.
+- Records in another currency are shown only when somebody asks, and both
+  amounts are kept. No rate is worked out.
+- A pair turned down is not offered again, though it can still be asked for.
+- Taking a transfer apart gives both records back as they were.
+- An agent with `ledger:write` can do each of these. One with `ledger:stage` can
+  propose a join, which a person commits.
+
+**What is left**
+
+A split is not offered, because a transfer is filed under nothing and joining
+would lose how it was divided. A join does not travel in a Simple Balance file:
+the transfer does, with both references, and it cannot be taken apart in the
+copy it arrives in.
+
+## SB-036 — Fix what is already known to be wrong
+
+**Priority 205. Done, unreleased, no migration. Depends on nothing.**
+
+A smoke test of 0.2.1 on a hosted deployment left 249 findings. In December the
+code behind the 6 high and 48 medium ones was read again: three had been fixed
+since, and the cause of the rest was still there. They came before new features
+because four of them shut whole groups of people out, and because several put
+the wrong thing in somebody's books. All six high ones are fixed, and 37 of the
+medium.
+
+**What was built**
+
+*Wrong things in the books:*
+
+- A staged row with no account opens with the account empty, and changing an
+  entry's type keeps the account already chosen.
+- A staged mass edit refuses to turn rows into refunds, and to move one to an
+  account in another currency, as a committed one already did.
+- A category named in the queue asks whether it is for income or spending. The
+  answer is settled over every waiting row that names it before the first is
+  written, where the first row committed used to decide.
+- An edit keeps the template an entry came from, and the side of the books it
+  was posted on, until its category or its type changes.
+- A mass category change leaves the transfers in a selection as they are.
+- Duplicate review says which of the two rows is the new one, and a statement
+  imported again recognizes a line that has since been made a transfer.
+
+*What shut people out:*
+
+- Every amount is read by one function, `readTypedAmount`. A decimal comma is
+  read as one, and `1,234` is asked about in the browser and refused with both
+  readings everywhere else.
+- The menu scrolls. On a phone a list stacks its rows, so a name, its amount and
+  what can be done to it are on screen together, and a table of figures holds
+  its names at the left.
+- A payee or a category can be typed to the end. The field settles on a match
+  when somebody leaves it and not while they type.
+- A file can be dropped where the page says to drop one.
+- An amount still being asked about keeps its row from being committed, and
+  stays on screen whatever is pressed next.
+
+*Figures that misled, with the books right:*
+
+- The forecast counts entries dated ahead and budgets set on a group, and
+  "typical" is a part of the total it is printed under. An entry dated ahead
+  that stands for a scheduled occurrence is counted once, a transfer for the
+  payment that is half of it included.
+- "All time" on Budgets starts at the first budgeted period, and Overview
+  compares the budgets with what was spent on what they cover.
+- A category's figures say the day they stop at, keep income and spending apart,
+  and follow an edit made on the same page.
+- A net worth column is headed with the day its balance is from, one entry with
+  a mistyped year no longer breaks every all-time report, and a report prints
+  whole.
+
+**What is left**
+
+Eight medium findings, on purpose. Seven are in the list of smaller things
+above, because each is something to add rather than something to mend. The
+eighth is a choice: an agent may still register an address that is not
+encrypted on another machine, because refusing one would disconnect agents that
+work today, and the consent screen names the address. What is left of the 188
+low findings is worked through as the page they are on is next opened.
+
+## SB-030 — Programmatic HTTP access
+
+**Priority 202. Done, unreleased, carrying migration 0031. Depends on nothing.**
+
+`/api/v1` authenticated with a cookie and nothing else, and every state-changing
+request had to be same-origin, so nothing outside a browser could reach it. That
+was a reasonable place to stop while MCP was the answer for programmatic access,
+and it stopped being one the moment the HTTP contract was documented as public.
+
+**What was built**
+
+- The routes take the token the MCP server issues, on the same three scopes. No
+  second authentication system and no new token format.
+- One table of the scope each route needs, `src/server/http-scopes.ts`, held to
+  the scope of the tool that does the same thing and to the published list. A
+  route missing from it answers a browser only. That is where deleting an
+  account, setting a password and billing stay.
+- A refusal names the scope it needed, and a token that has run out is told so.
+- The same-origin check is waived only for a token that verified, so a cookie is
+  held to it exactly as before.
+- Activity marks a program apart from an agent and a browser. Disconnecting one
+  in Settings stops it over both on its next request.
+- [How to sign a program in](http-api.md), with commands that were run.
+
+**What is left**
+
+It serves programs that can sign in and refresh. A spreadsheet, a dashboard or a
+phone's shortcut can hold a token and cannot do either, and a token for those is
+SB-049. A page on another site still cannot call the
+API from a browser, and nobody has asked for that.
+
+## SB-020 — Widen what an agent may propose
+
+**Priority 200. Done, unreleased, carrying migration 0030. Depends on SB-016.**
+
+`ledger:stage` covered new transactions and nothing else. So the useful thing
+people actually want had no home, which is to let an agent suggest
+recategorizing six months of groceries and look at the suggestion before it
+lands. That needed `ledger:write`, and granting it also grants deleting every
+one of them, deleting an account, and everything else.
+
+The prize is a default posture worth recommending: grant `ledger:read` and
+`ledger:stage`, never `ledger:write`, and the agent can do useful work all day
+without being able to change the books. Monarch, YNAB and PocketSmith offer read
+and write with nothing between, and we found no connector that offers this.
+Demand for it by name is thin. What is wanted is an assistant that can be
+trusted, and this is how: in October 2026, 77% of the adults in [a bank trade
+group's survey][aba] were concerned about letting one act on their money.
+
+**What was built**
+
+- One new record, a proposed change, holding the request the direct write would
+  have been sent: an edit, a mass edit, a mass delete, or a merge of categories
+  or payees. It is never a posting, and it is not in a Simple Balance file.
+- Five tools that propose one, two that read them, one that discards and one
+  that commits, over `src/server/services/proposals.ts`. Committing calls the
+  service the direct change calls, so there is one set of rules. Proposing calls
+  it as well and takes it back, so an agent is told every reason a change would
+  be refused while it can still ask for a different one.
+- **Proposed changes** on the Staged page, with what each would change, before
+  and after, in names rather than ids.
+
+**What was settled on the way**
+
+- *What happens when the target moves.* The proposal is refused whole and still
+  waits, marked as out of date. Applying it to what is there now would commit
+  something nobody looked at.
+- *How large one may be.* Five hundred transactions, because it is committed
+  whole or not at all and that is as many rows as one database transaction here
+  may write (SB-034). An agent with more to suggest sends several.
+- *Whether a discarded one is kept.* The record goes, and the audit log keeps
+  what it was. Two hundred may wait at once.
+- *Who may discard.* An agent with `ledger:stage`, any of them and not only its
+  own, as it may with a staged row today. Saying which agent asked is left to
+  SB-042, which is about telling agents apart.
+- *A mass edit by filter* is stored as the transactions the filter found, so one
+  that matches it later is not swept in.
+
+**What is left.** An edit to an account, a budget, a template or a recurring
+transaction still needs `ledger:write`. The criteria asked for transactions and
+merges, which are what an assistant is asked to tidy.
+
+`tests/integration/proposals.integration.test.ts` takes each kind through
+proposing, committing and discarding and compares the books, and
+`tests/integration/mcp-proposals.integration.test.ts` does it over a connection
+as an agent allowed only to propose.
+
+## SB-035 — QIF, OFX, QFX and camt import and export, beside CSV
+
+**Priority 199. Done, unreleased, carrying migration 0029. Depends on SB-033;
+reverses `docs/standards/csv.md` §1 and §14, on the record.**
+
+A CSV was the only file a statement could arrive in, and every bank's needs its
+columns mapped by hand the first time. Most banks also offer OFX, QFX or QIF,
+and European ones camt.053, all with the same fields in fixed places. And
+somebody leaving Quicken, Money or GnuCash holds their history in QIF or OFX.
+
+The CSV guide had decided against a second format, because nobody is promised an
+OFX file. That argues against relying on one, not against reading one a bank
+hands over.
+
+**What was built**
+
+- One import on the page for all five, told apart by what the file holds.
+  `preview_statement_file`, `stage_statement_file` and `export_statement_file`
+  over MCP, with their routes. [`statement-files.md`](standards/statement-files.md)
+  has the rules.
+- The same staging as a CSV's (`stageImport`), and SB-033's account matching.
+  An account is remembered, so the second statement from a bank asks nothing.
+- A line already here is left out and counted, so statements may overlap. It is
+  told by the account, the reference, the day and the amount together, because
+  some banks number each day's lines from one again.
+- A QIF whose dates or decimals read two ways is asked about.
+- An export to each of the four, made from the same read as a Simple Balance
+  file. The demo ledger written as each reads back to the same rows.
+
+**What was settled on the way.** Investment lines are refused where a file holds
+nothing else, and left out and counted where it does. camt.053 is written as a
+statement with this product named as neither bank nor servicer, and validates
+against the published schema. QFX needs a bank's Quicken ID, which only the
+person can supply. A transfer both of whose accounts are in a file is one row.
+
+**What is not established.** No file this writes has been opened in Quicken,
+Money or GnuCash, and the reader was tried on published samples rather than on
+downloads from a range of banks.
+
+## SB-034 — Bulk writes in batches of 500
+
+**Priority 198. Done, unreleased, needing no migration. Depends on nothing;
+rewrote three invariants in `AGENTS.md`, on the record.**
+
+Committing more than about seven thousand staged rows at once failed on
+app.smpl.money while it ran 0.2.1. The likeliest cause, one advisory lock per
+row, went in 0.2.2 (`docs/standards/code/database.md` §4.3), and was not the
+argument for this. The argument was the shape of the write: every bulk action
+was one database transaction over everything it touched, and for its whole
+length it held its locks and its row versions on a database every tenant shares.
+**Five hundred rows is the unit of one transaction**, chosen by the owner as a
+size that is safe on a multi-tenant deployment. Ten thousand stays the limit on
+one action.
+
+**What was built**
+
+- One module, `src/server/services/batches.ts`, that a commit, a CSV or bank
+  file stage, the staged mass edit and delete, the transaction mass edit and
+  delete, and a Simple Balance file's add and move all write through. Five
+  hundred rows or fewer is still one transaction and still all or nothing.
+- The batching is in the server, inside one request, so a client that sends ten
+  thousand rows changes nothing, and the browser and an agent get one behavior.
+- Everything that can refuse the action is checked before the first batch. A
+  move's balance check was the hard one: it read the books after writing them,
+  and now adds up the postings the part's entries would make.
+- Each batch records itself under the caller's idempotency key. The same request
+  sent again reads those records and finishes what is left.
+- A row that changed between the check and its batch is left out and named, and
+  the rest go in.
+
+**Measured** at 10,000 rows, on PostgreSQL 18 allowing 50 connections, with
+another tenant listing and creating throughout (2026-12-24):
+
+| Action | Before | After | Longest transaction after |
+| --- | --- | --- | --- |
+| Stage a CSV | 10.4 s | 7.4 s | 0.4 s |
+| Staged mass edit | 13.6 s | 12.4 s | 1.2 s |
+| Commit | 47.7 s | 45.6 s | 2.2 s |
+| Mass edit | 40.1 s | 19.5 s | 2.6 s |
+| Mass delete | 17.3 s | 15.9 s | 0.9 s |
+| Add a file | 13.4 s | 8.0 s | 0.4 s |
+| Move a file | 25.6 s | 23.5 s | 1.3 s |
+
+Before, the longest transaction was the whole action. The other tenant's
+requests took 9 to 11 ms at the median and at most 82, and none failed.
+
+**What is left.** A commit is still the slowest, at 45 seconds. Where that time
+goes has not been profiled, and shortening it would be a story of its own.
+
+`tests/integration/bulk-batches.integration.test.ts` stops each of the eight
+actions part-way, sends it again and compares what is in the books. The ten
+thousand rows are a benchmark rather than a test, because it takes minutes.
+
+## SB-033 — CSV export and import across accounts
+
+**Priority 197. Done, unreleased. Depends on nothing; reverses a rule in
+`docs/standards/csv.md` §6, on the record.**
+
+A CSV export named accounts in four columns split by direction, which nobody
+filtering a spreadsheet by account could use, and every import landed in one
+account. So a whole-ledger CSV came back one account at a time, by hand, and a
+file listing several accounts had to be split before it could be imported.
+
+**What was built**
+
+- `account_name` in every export: the account a row belongs to, whichever way
+  the money moved. It is outside the recognition set, so every older file still
+  imports.
+- `accountColumn` and `accountDecisions` on the import, and a list of every
+  account the file names on the preview (`src/server/services/csv-accounts.ts`).
+  `docs/standards/csv.md` §9 has the rules. A name that matches nothing has the
+  three answers a Simple Balance file's import already offered.
+- A transfer in one of our exports arrives with both sides, and one that is in
+  two accounts' exports arrives once (§10).
+- The page offers all of it, and a ledger with no account can use it.
+- A CSV over 256 KB is parsed off the main thread, one at a time (§12). That was
+  not in the story: finishing SB-031 found that a crafted file could still hold
+  the server for a second.
+
+**What was settled on the way.** Reading accounts is asked for and never
+assumed, because a script that imports into one account would otherwise have
+started filing its rows elsewhere. The defaults come from what other products
+write: Actual Budget, Quicken, Monarch and YNAB call the column
+`Account`, and Mint called it `Account Name`. Actual's was read in its source,
+the rest in documentation or guides, and no real file from any of them has been
+imported here.
+
+**What was relaxed.** "A transfer between two accounts in the file stages once,
+complete on both sides" holds for our own exports. Another product's file has a
+row for each side and nothing reliable saying they are one movement, so they
+stage as two rows, as they always have. Matching the two halves up is a feature
+of its own.
+
+## SB-031 — Sign-in on better-auth 1.7
+
+**Priority 195. Done, unreleased; two removals are left for later releases.
+Depends on nothing.**
+
+Every security fix better-auth publishes lands on 1.7 only, and 0.2.2 is pinned
+to the last of the 1.6 line. Five advisories against it had no 1.6 fix. One
+reached this product: a burst of simultaneous sign-in attempts could pass the
+limit kept in PostgreSQL.
+
+This page called it a rename, and it was not one. 1.7 drops the MCP plugin for a
+separate OAuth provider with its own endpoints, four tables where there were
+three, tokens stored as hashes, and an authorization code 0.2.2 cannot redeem. So
+the choice was between that server and keeping a copy of the old one, and it is
+the new server, with a bridge for one release.
+
+**What was built**
+
+- The provider sits behind the addresses 0.2.2 published
+  (`src/server/oauth-provider.ts`, `src/server/oauth-requests.ts`), and every
+  endpoint of its own that nothing here uses answers 404.
+- `0028_oauth_provider_tables.sql` copies every live grant across.
+- `src/server/services/oauth-legacy.ts` keeps the two sets of tables agreeing, so
+  a replica of either release honors, refreshes and revokes what the other
+  issued.
+- Everything that writes them is one transaction behind one lock
+  (`src/server/db/oauth-transaction.ts`). Without it, agents refreshing together
+  on a Citus cluster deadlocked and were signed out.
+
+**What was relaxed.** The acceptance criteria said a rolling update leaves no
+replica unable to sign an agent in at any point. An agent whose sign-in begins on
+one release and finishes on the other has to start again, because neither can
+redeem the other's code. And the OAuth integration tests did not pass unchanged:
+a refused token request is a 400 where it was a 401, a retried refresh inside
+thirty seconds is answered rather than refused, and the ones that read the old
+tables read the new.
+
+**Removing the bridge, over two releases**
+
+1. The release after 0.2.3 copies across whatever grant is still waiting, in a
+   migration, then stops reading and writing `auth_oauth_application`,
+   `auth_oauth_access_token` and `auth_oauth_consent`, and takes `legacy_id` out
+   of `src/server/db/schema.ts`. `oauth-legacy.ts` goes, with
+   `tests/integration/oauth-rollout.integration.test.ts`'s half about 0.2.2. The
+   tables and columns stay, because a 0.2.3 replica beside it still names them.
+2. The one after that drops the three tables and every `legacy_id`.
+
+## SB-029 — Forecast — **done**
+
+**Priority 290. Depends on SB-016 and SB-025. Released in 0.1.6. It carries
+no migration: a projection stores nothing.**
+
+Balances projected forward from the recurrences already generating dated
+occurrences and the plans already saying what each period intends.
+
+Money dated in the future has not moved. So this is a projection surface with
+its own vocabulary, and no figure it produces may reach a balance, a report
+total, or the trial balance. That is the invariant this story is at risk of, and
+it gets a test rather than a paragraph.
 
 **How it was met**
 
-One parameterized aggregation with named presets, after hledger: a statement is
-a preset over one query differing by which accounts it reads, whether it reports
-a period's movement or the balance it ends on, and how time is bucketed. That is
-why six reports cost one route and one tool, and why the seventh will cost an
-enum value.
+`tests/forecast-boundary.test.ts` is the paragraph made mechanical. Nothing
+outside the two transports may import the forecast, so no balance and no report
+can hold one of its figures; the service writes nothing at all, so no projection
+can become a posting; and a field with `balance` in its name has to be either
+the one fact in the reply — what the accounts hold today — or explicitly
+`projectedBalance`.
 
-Net worth is a vector, never a scalar. There is no exchange rate in this ledger,
-so a figure spanning currencies could only come from the rates implied by
-transfers already made — what those transfers cost, not what the money is worth.
-The response has no field above `currencies` for such a number to occupy, so it
-cannot be added back by accident.
+The two sources are kept apart because they overlap. A recurrence is a dated
+intention with an amount and projects directly; a budget is what a period
+intends to spend, and most of that is already covered by the recurrences that
+pay it. Counting both would spend the rent twice. So the projection is the
+recurrences, `basis: "recurring_and_budgets"` adds only the part of each
+category's budget its recurrences do not cover, and the budgeted figure is
+reported either way — a period whose budgets dwarf its recurrences is a period
+whose projection is optimistic, and nothing else on the page says so.
 
-Two things were measured rather than assumed, against a seeded ledger of a
-hundred thousand postings on PostgreSQL 15 and 16. A balance series accumulates
-with a window function over one pass of the postings; asking the database for a
-balance as of each bucket's end instead is fifty times slower and worsens as the
-series lengthens. And no index was added: the candidate for the register's
-ordering costs fifteen megabytes, buys under a millisecond, and the planner
-declines to use it. Both properties are pinned by plan assertions that price
-sorts and sequential scans out of the way, so they answer whether an index can
-serve the query rather than whether the planner bothers on a handful of rows.
+**A third basis was added after the story shipped, because the first two share
+a blind spot.** Both read intentions — a schedule or a budget — and a ledger
+that has neither yet has months of real spending the projection was ignoring: it
+answered $0.00 in both money columns, which is a confident wrong answer rather
+than a cautious one. `basis: "recurring_and_history"` averages recent *finished*
+periods, per category for spending and in total for income, and subtracts what a
+recurrence already covers by the same rule the budget arm uses. The current
+period is never part of its own average — the rule `trailing_average` already
+follows on the budgets side, so the two surfaces cannot answer one question with
+two numbers. The history term is reported on its own as `typicalSpending` and
+`typicalIncome`, so an inferred figure can always be told from a dated one, and
+the page defaults to this basis while the wire default stays `recurring`, so no
+client's answer moved.
 
-**Beyond the criteria**
+Two smaller decisions worth recording. A recurrence with no amount is a real
+schedule with no figure: it comes back in `unprojectable` with the reason,
+because counting it as nothing would quietly flatter every period it falls in. A
+transfer between two accounts in one currency changes no total in that currency
+and is counted nowhere; across currencies it uses the schedule's own destination
+amount, because this ledger holds no exchange rate of its own and a projection
+is not the place to invent one.
 
-A cash flow statement, asked for after the plan was drawn. It is the direct
-method — the movements themselves, not net income adjusted for non-cash items,
-which would need accruals this ledger does not record. Its segmentation is
-structural rather than a classification anybody maintains: every posting on a
-spendable account belongs to a transaction whose other side in the same currency
-names exactly one account, and that account's type decides whether the money was
-earned, invested, borrowed, moved between your own accounts, or converted. It
-goes further than the field ships — hledger and GnuCash segment nothing, and
-Fava has no cash flow report at all — so it carries its one caveat on the page:
-it will not agree with income and expense wherever a credit card is involved,
-and both figures are right.
+## SB-028 — Envelopes — **done**
 
-Also a per-account register, which Firefly III positions as an error-finding
-tool rather than an analytical one, and the two canonical statements every
-strict double-entry tool ships. The balance sheet is net worth with one column,
-and the trial balance is the same query with the counter-accounts left in, so
-both were nearly free once the engine existed.
+**Priority 280. Depends on SB-025 and SB-027. Released in 0.1.6, carrying
+migration 0017.**
+
+Income assigned to categories before it is spent, and what is unspent rolls
+forward. It is SB-025's fold read differently, plus one figure: what is left to
+assign.
+
+That figure needs a perimeter, and the perimeter includes credit cards. A card
+sits outside the cash flow statement's set deliberately, but leaving it out here
+would mean spending on a card empties an envelope while no cash leaves the
+perimeter, so the product would say there is more money than there is. Each
+account can be taken out of the perimeter, and the page explains why the figure
+sits below the bank balance.
+
+**How it was met**
+
+One column — `ledger_account.in_budget`, on by default and on for cards — and
+one figure. What is left to assign is what the perimeter held at the end of the
+period, less every envelope with money still in it. An overspent envelope claims
+nothing, because the money has already left the accounts and counting it again
+would take it twice.
+
+An envelope is a budget that carries, so this story added no new kind of budget:
+it is SB-025's fold read differently, exactly as the plan said. A budget that
+does not carry is a limit rather than a claim on cash, which is why a ledger
+with no envelopes is told nothing about assigning rather than being told its
+whole balance is unassigned.
+
+The perimeter balance is a running total over the same grid the rest of the
+report uses, with everything before the window folded into its first bucket, so
+it is a real balance rather than a balance of the window — and it is one pass
+rather than a correlated subquery per period, which is the shape this repository
+prices out of its reports.
+
+## SB-027 — Category groups — **done**
+
+**Priority 270. Depends on SB-019. Released in 0.1.6, carrying migration
+0016.**
+
+One level. A category belongs to at most one group, and a group may hold a
+budget of its own, which is what bucket budgeting, flex budgeting and 50/30/20
+are.
+
+Whether a group's budget stands alone or is the sum of its children is declared
+on the group. Monarch's is standalone and hledger's is the sum, both are
+defensible, and the failure is picking one silently.
+
+Arbitrary depth is refused. hledger shows what it costs: spending in an
+unbudgeted grandchild rolls up to the nearest budgeted ancestor, and the totals
+stop agreeing with themselves. One level has no grandchild, so there is nothing
+to misattribute.
+
+**How it was met**
+
+A `category_group` table, a nullable `group_id` on a category, and a budget
+target that is a category or a group and never both. **A group is filled from
+the categories list**: every row carries a group picker and the add-category form
+takes one, which is the half this story shipped without — the only way in was a
+select inside an edit modal behind an unlabeled pencil, and a page showing a
+group with "0 categories" and no visible way to change that reads as a feature
+that does not work. `groupId` on create was also a request field only an agent
+could set until then. The policy is declared when
+the group is created and has no default, because the whole point of writing this
+story down was that having Monarch's behavior and expecting hledger's is a page
+of figures all wrong in the same direction. A `sum_of_children` group is refused
+a budget of its own: it already has an amount, and a second one would have an
+equal claim to be the group's with nothing on the page able to say which was
+being shown.
+
+A group's line sits beside the category rows rather than among them. Both are
+readings of the same money, so a period's `budgeted` and `spent` count the
+category rows alone and no total counts a grocery bill twice.
+
+**The one place this departs from the composite-key habit**, and it is written
+where somebody will hit it: a category's group is a single-column foreign key.
+`on delete set null` nulls *every* column of the constraint it is on, so the
+usual `(user_id, id)` pair would null the tenant as well and fail against
+`user_id not null`. PostgreSQL 15 can name the column to clear and Drizzle
+cannot emit that, so the tenant check moved to `resolveCategoryGroup`, on the
+one path that writes the column, with
+`tests/integration/tenant-isolation.integration.test.ts` holding it there.
+
+A group's history follows its current members: moving a category into a group
+changes what that group spent last March too. Dating the membership would be a
+second history to keep straight for a figure nothing reconciles against, and
+what makes the choice safe is that no money moves — the categories' own rows are
+untouched and the ledger says exactly what it said before.
+
+Deleting a group leaves every category exactly where it was and takes the
+group's own budget with it. Both fall out of the foreign keys rather than out of
+a sweep somebody has to remember, which is what keeps them true of a delete that
+arrives from anywhere.
+
+## SB-026 — Derived amounts — **done**
+
+**Priority 260. Depends on SB-019. Released in 0.1.6, carrying migrations
+0015 and 0018.**
+
+A trailing average of what was actually spent, last period plus a percentage, a
+share of income, and a funding order for when there is not enough to go around.
+Two columns and a small evaluator over aggregates the reports already compute.
+
+Deliberately few, and typed rather than a language. Actual built a template
+grammar in a free-text field and is migrating away from it. The position here is
+already that the agent is the rules engine, and a stage-scoped agent proposing a
+limit from a trailing window is the most natural thing on this surface.
+
+**How it was met**
+
+Two columns, as designed: a lookback and a percentage, with the rule derived
+from whichever one the row carries. Three rules and no chooser — a lookback is a
+trailing average, a percentage of the last period is an incremental budget, a
+percentage of income is a share of what came in — and naming two of them is
+refused rather than resolved, because a row that named both would have to decide
+which one it meant.
+
+The evaluator is a `switch` in the same fold SB-025 built, over aggregates the
+report already reads. A trailing average uses the finished periods before this
+one and never this one, or a budget would chase the spending it is meant to be
+measuring; it averages the periods that exist rather than treating the ones
+before the budget started as zeroes. An incremental budget compounds on the
+period before rather than on the original amount. A share of income takes the
+period before, because a share of a period still running is a figure that
+changes every time somebody looks at it.
+
+An amount somebody typed for one period beats every rule, and the chain carries
+on from what they typed. That falls out of the fold reading the resolved limit
+rather than the plan's column, and it is the behavior anybody would expect from
+an override that did not have to be argued for.
+
+**The funding order is the fourth rule, and the one with an opinion.** Lower
+goes first; zero means unranked, and unranked is funded last — because a funding
+order names what comes first, and every budget in a ledger that never used the
+feature defaults to zero. Whether a period funds anything is answered per period
+rather than per report, so a priority set on a budget starting in June says
+nothing about March. A ledger that never ranked anything gets `funded: null` and
+no shortfall figure at all: a report that told everybody their budgets were
+unfunded because income landed in a different period would be true, useless and
+alarming.
+
+## SB-025 — Rollover and sinking funds — **done**
+
+**Priority 250. Depends on SB-019. Released in 0.1.6, carrying migrations
+0014 and 0019.**
+
+Two columns on the plan and a fold at read time. Unspent money carries forward,
+overspending carries forward as a debt, and a cap keeps either from running
+away. A sinking fund is the same machinery with a target and a date, funding
+itself over the periods remaining.
+
+This is the first budget figure that depends on more than one period, which
+means a back-dated correction changes every later period. That is correct and it
+will surprise people, so the page says so.
+
+**It does not ship without a measurement.** The reporting work priced its
+queries against a hundred thousand postings on PostgreSQL 15 and 16, with plan
+assertions that answer whether an index can serve a query rather than whether
+the planner bothers on a handful of rows. The research behind this story did not
+meet that standard and said so. If the recursive CTE will not hold, the fallback
+is a bounded window with the bound stated on the page, and never a cache.
+
+**How it was met**
+
+The fold is not a recursive CTE and not a cache. It is one widened read and a
+loop: the report already asks for spending and limits per period, so a carry
+asks for the same thing over more periods and walks them in order. Each period's
+available money is its own limit plus what the period before handed it; what it
+does not spend it hands on; what it overspends it hands on as a debt. Nothing is
+stored, so turning rollover off leaves no rows behind and no figure to recompute
+— which is also what lets a back-dated correction change every later period
+correctly rather than only the one it landed in.
+
+**The bound is the fallback the story named, and it is stated.**
+`MAX_ROLLOVER_PERIODS` is 120, so a fold reaches ten years of months or two and
+a half of weeks before it stops, and a report that stopped there says so in
+`rollover.clipped` and on the page. Ten years of months over a hundred thousand
+postings costs **292ms** on the development machine, and
+`tests/integration/budgets-scale.integration.test.ts` holds the shape rather
+than that number: the spending behind a folded report comes from one indexed
+pass with no `SubPlan`, which is what a per-period subquery would look like from
+the database's side, and the carry it produces is checked against the ledger's
+own sum rather than against a number somebody typed.
+
+A sinking fund is the same fold with the amount worked out instead of read: what
+is still needed, over the periods left before the target date. Nothing about it
+is a mode anybody picks. A budget with a target and a date is a sinking fund
+because of what it says, and the stored `amount_rule` column is derived from
+that rather than chosen — the word "method" appears nowhere on the page, which
+is the rule SB-019 set for all six of these stories.
+
+Three refusals rather than three silent behaviors: a fund whose rollover is off
+(it would save nothing), a fund with an amount beside its target (a number
+nothing reads), and a cap on a budget that carries nothing. Each says which half
+is missing.
 
 ## SB-019 — Budgeting — **done**
 
-**Priority 190. Depends on SB-018. Built, unreleased, and carrying migration
+**Priority 190. Depends on SB-018. Released in 0.1.6, carrying migration
 0013.** The first of six. SB-025 to SB-029 are the other five and are all built,
 carrying migrations 0014 to 0019 between them, with 0020 adding the indexes the
 audit priced. 0021 is not part of this arc: it indexes the idempotency keys a
@@ -467,800 +1695,268 @@ was never scoped to an account, so money spent on a card since closed is money
 the budget covered, and filtering it makes a budget spent to the penny read as
 underspent.
 
-## SB-031 — Sign-in on better-auth 1.7
+## SB-018 — Reporting — **done**
 
-**Priority 195. Next, alongside SB-032. Depends on nothing; lifts two holds in
-`.github/dependabot.yml`.**
+**Priority 180. Depends on SB-015. Shipped in 0.1.5, needing no migration.**
 
-Every security fix better-auth publishes now lands on 1.7 only, and this product
-is pinned to 1.6.33, the last of the 1.6 line. Four advisories against it were
-published on 2026-10-27, each fixed in 1.7 and in no 1.6 release:
+Net worth over time, income against expense, and category trends across a range.
 
-| Advisory | Severity | Needs | Reaches this product |
-| --- | --- | --- | --- |
-| [GHSA-965c-763c-88jm](https://github.com/advisories/GHSA-965c-763c-88jm), an OAuth state accepted as a Magic Link token | Critical | The Magic Link plugin | No: `src/server/auth.ts` enables only `mcp()` |
-| [GHSA-r4xp-prcw-77qf](https://github.com/advisories/GHSA-r4xp-prcw-77qf), the OAuth Proxy trusting any profile it can decrypt | High | The OAuth Proxy plugin | No |
-| [GHSA-q84f-53jg-9ppm](https://github.com/advisories/GHSA-q84f-53jg-9ppm), device login approval not naming the client | High | `deviceAuthorization()` | No |
-| [GHSA-44jh-23m7-hpcf](https://github.com/advisories/GHSA-44jh-23m7-hpcf), database rate limits exceeded by concurrent requests | Low | Rate limits stored in PostgreSQL through the Drizzle adapter | **Yes**: sign-in limits are counted in PostgreSQL so every replica shares them, and a burst of simultaneous attempts can pass the limit by about the number of concurrent connections |
+This is the cheapest item on the list and among the most visible. Postings carry
+their own dates, so a balance as of any past date is already an indexed range
+query — the data has been there since the ledger was built and nothing reads it
+back out. There is no write surface, no new invariant, and nothing an agent
+could damage, which makes it the only item here with essentially no risk
+attached.
 
-None of the four is a reason to rush and all of them together are a reason not
-to wait, because the next one may need nothing this product lacks.
-
-It is a story rather than a version bump because 1.7 is a minor by its number
-and a rewrite by its contents, which is why `.github/dependabot.yml` holds it.
-The MCP plugin moves out into `@better-auth/mcp`, so `mcp`, `withMcpAuth`,
-`oAuthDiscoveryMetadata` and `oAuthProtectedResourceMetadata` no longer exist
-on `better-auth/plugins` and the server does not compile against it. The
-`oauthApplication` model is renamed `oauthClient`, two tables are new, and
-`Account.issuer` wants a backfill, which here is a migration of this product's
-own, `0028` (`0027` is the OAuth client's `first_authorized_at`), because
-every shipped one is frozen.
-
-The design question to settle first is the rename under a rolling update. The
-split deployment and the chart run two releases side by side while a rollout
-moves, and a replica still on 0.2.2 reads `oauth_application` by that name. A
-rename in one step breaks every agent's sign-in on the old replicas for the
-length of the rollout; copying into the new table and keeping the old one until
-the release after is the shape `AGENTS.md`'s upgrade rule asks for, at the cost
-of two tables saying the same thing for one release.
+The dashboard currently stops at balances, cash flow, and spending by category.
 
 **Acceptance criteria**
 
-- better-auth at the then-current 1.7 in both manifests, and `npm audit` reports
-  none of the four advisories above
-- Every agent authorized before the upgrade keeps working after it: its
-  dynamically registered client, its access token and its refresh token all
-  survive, checked against a database written by 0.2.2 rather than a fresh one
-- The discovery documents answer at every path they answered at, with the same
-  narrowed scopes, and `tests/mcp-parity.test.ts` and the OAuth integration
-  tests pass unchanged
-- A rolling update from 0.2.2 leaves no replica, old or new, unable to sign an
-  agent in at any point during it
-- Concurrent sign-in attempts against the database-stored limit stop at the
-  limit, held by an integration test that fires them at once
-- Local and Google sign-in, the first-account claim, `ALLOWED_EMAILS` and the
-  setup code behave exactly as before; `tests/auth-policy-paths.test.ts` passes
-  unchanged
-- Both holds in `.github/dependabot.yml` are lifted in the same change:
-  better-auth's own, and vitest 5's, which exists only because 1.6's peer range
-  makes the npm that ships with Node 22 crash `npm ci`
-
-## SB-032 — Budgets, the next round
-
-**Priority 196. Next, alongside SB-031. Depends on SB-019 and SB-025 through
-SB-029.**
-
-Scope not decided. The owner named budgets as the next area to grow once the
-budgeting arc had shipped, and this entry holds its place in the order until
-there is something to write in it. It gets its evidence and its acceptance
-criteria before anything is built, like every item above it; the table under
-SB-019 of what each method needed is where the design starts, since it records
-what the model already covers without a mode of its own.
-
-## SB-033 — CSV export and import across accounts
-
-**Priority 197. Next, alongside SB-031 and SB-032. Depends on nothing; reverses
-a rule in `docs/standards/csv.md` §6, on the record.**
-
-A CSV export can already cover every account: the Transactions page exports
-whatever its filters show, and with no account filter that is the whole ledger.
-What the file does not do is say plainly which account a row belongs to. It
-names accounts in four columns split by direction — `source_account_name` and
-`source_account_id` for money leaving, `destination_account_name` and
-`destination_account_id` for money arriving — so a deposit's account is in one
-pair, a withdrawal's in the other, and a transfer's in both. Correct, and not
-something a person filtering a spreadsheet by account can use without knowing
-the convention.
-
-The import is the harder half. Every CSV import lands in one account, chosen on
-the page or passed as `defaultAccountId`, and the four account columns are
-written and deliberately never read: they name accounts in the ledger the file
-came from, which a different account, person or install resolves none of
-(`docs/standards/csv.md` §6). `tests/integration/import-export.integration.test.ts`
-holds it ("posts an export against the account chosen for the import"). So a
-whole-ledger CSV can only come back one account at a time, by hand, and a bank
-or another product's export that lists several accounts in one file has to be
-split before it can be imported at all.
-
-The Simple Balance file already moves whole ledgers with their accounts. This is
-for the CSV: the file people open in a spreadsheet, and the file other products
-write.
-
-**What the design has to settle**
-
-- **An account column a person can read**, one per row, written beside the four
-  that exist. It goes outside the recognition set, because adding to that set
-  would stop every file written so far from being recognized
-  (`docs/standards/csv.md` §6, "The recognition set is frozen").
-- **How a name in the file finds an account here.** The rule already exists for
-  categories and payees (`docs/standards/csv.md` §9): `normalizeHumanName`. What
-  is new is what the preview offers for a name that matches nothing: use an
-  account here, create one, or leave its rows for review — the choices a Simple
-  Balance file's add already offers for a record it only names, which is the
-  precedent to reuse rather than invent beside. An account in another currency
-  is never a match.
-- **A transfer between two accounts the file names** should arrive as one
-  transfer with both sides filled in, where today staging asks for the other
-  side at commit. The same transfer appears twice when a person exports two
-  accounts separately and imports both files, so the duplicate rule has to know
-  it is one movement.
-- **Mapping an account column in a bank file**, so a file the app did not write
-  can name its account per row, with the account chosen on the page kept as the
-  fallback for a row that names none.
-
-Not established for this entry: which other products' exports carry an account
-column, and what they call it. That decides the mapping's defaults and was not
-researched.
-
-**Acceptance criteria**
-
-- An export carries one column naming each row's account, in every file, and
-  every file written before it still imports exactly as it does today
-- One CSV import can stage rows into several accounts, each named in the file
-  and matched to an account here, with the preview showing every name and what
-  it will land in before anything is staged
-- A name that matches nothing is the person's to decide in the preview, and no
-  account is created or picked without them
-- A transfer between two accounts in the file stages once, complete on both
-  sides, and importing two single-account exports that both carry it stages it
-  once
-- A file with no account column, or a row naming none, lands in the account
-  chosen on the page, as today
-- The CSV standard, the MCP tools `preview_csv` and `stage_csv`, and the page
-  change together, and the parity test passes
-- The ten-thousand-row cap and every existing CSV refusal are unchanged
-
-## SB-034 — Bulk writes in batches of 500
-
-**Priority 198. Next, alongside SB-031 through SB-033. Depends on nothing;
-rewrites three invariants in `AGENTS.md`, on the record.**
-
-Committing more than about seven thousand staged rows at once fails on
-app.smpl.money, which runs 0.2.1, and the way through today is to select and
-commit smaller batches by hand. Staging a large CSV may do the same; that has
-not been tried.
-
-The likeliest cause is fixed in 0.2.2 and is not the argument for this story.
-Through 0.2.1 a commit, a mass edit and a move part took one advisory lock per
-row, and PostgreSQL's shared lock table is sized by `max_connections`: on a
-database allowing 50, as the `single` profile's does, 9,000 locks fitted and
-10,000 failed with SQLSTATE 53200, and a busy server has fewer to spare. 0.2.2
-takes one lock per person instead (`docs/standards/code/database.md` §4.3).
-
-The argument is the shape of the write. Every one of these actions is one
-database transaction over everything it touches — up to ten thousand rows —
-and for its whole length it holds its locks and its row versions on a database
-every tenant shares. One person's import should not be able to take that much
-of it, however rarely it happens. **Five hundred rows is the unit of one
-transaction**, chosen by the owner as a size that is safe on a multi-tenant
-deployment. Ten thousand stays the limit on one action, so nothing anybody can
-ask for today is refused.
-
-It covers every write that takes a batch:
-
-- committing staged rows;
-- staging a CSV;
-- the transaction mass edit and mass delete, and the staged mass edit;
-- adding and moving a Simple Balance file, whose parts ship in 0.2.2 at up to
-  ten thousand rows each.
-
-**What it reverses.** `AGENTS.md` says bulk commits are "explicit-ID,
-validate-first, and atomic", that transaction and staged mass edits are atomic,
-and that each ledger-file part is atomic. Batching makes each batch atomic and
-the action as a whole resumable instead, which is the contract the ledger file's
-parts already keep with the browser, and the rewrite of those three sentences
-belongs in the same change as the code.
-
-**What the design has to settle**
-
-- **Where the batching happens.** In the server, inside one request, keeps every
-  client that sends ten thousand rows today working, which the upgrade rule
-  requires, and keeps the browser and an agent on one behavior. The browser
-  sending batches itself would be simpler to show progress for and would need
-  every client changed.
-- **Validate first, still.** Everything that can be known before writing — a
-  frozen account, a stale fingerprint, a row that cannot commit — should still
-  refuse the whole action before the first batch, so the only partial result is
-  one nobody could have predicted.
-- **A failure partway.** What committed stays committed, because postings are
-  append-only. The answer says how far it got, and sending the same action
-  again finishes it without writing anything twice: idempotent by key, and by
-  row id and version for what is already done.
-- **A selection that moves between batches.** A mass edit checks its `id:version`
-  fingerprint once, before the first batch. Each batch checks its own rows'
-  versions again, and a row somebody changed in between is refused and
-  reported rather than overwritten.
-- **A move part's balance check.** Today the part carrying the file's balances
-  is refused when an account comes out different, which is checked after the
-  writes inside the part's one transaction. Across batches that check has to
-  be worked out before anything is written, or a failed check leaves a move
-  half done with nothing to undo it.
-
-Not measured for this entry: how long a ten-thousand-row commit, CSV stage or
-move part holds its transaction today, and what that costs the other tenants'
-requests while it does. The first step is to measure both, so the change can be
-shown to have helped.
-
-**Acceptance criteria**
-
-- No transaction opened by a bulk write touches more than 500 rows, held by a
-  test rather than by reading the code
-- A ten-thousand-row commit, CSV stage, mass edit, mass delete, Simple Balance
-  file add and move part each complete on a database allowing 50 connections,
-  with another tenant's requests answering throughout
-- Anything that can refuse the whole action still refuses it before anything is
-  written
-- A failure partway says exactly what was written and what was not, and sending
-  the action again finishes it without duplicating a row, a posting or an audit
-  entry
-- A client that sends up to ten thousand rows in one request today gets the
-  same answer it gets now, and the MCP tools behave as the browser does
-- `AGENTS.md`'s three atomicity sentences are rewritten in the same change
-
-## SB-035 — QIF, OFX, QFX and camt import and export, beside CSV
-
-**Priority 199. Next, alongside SB-031 through SB-034. Depends on SB-033;
-reverses `docs/standards/csv.md` §1 and §14, on the record.**
-
-CSV is the only file a bank statement can arrive in today, and every bank's CSV
-needs its columns mapped by hand the first time. Most banks also offer their
-statements as OFX, QFX (Quicken's branded OFX) or QIF, and European banks as
-camt.053, the ISO 20022 end-of-day statement; all four carry the same fields in
-fixed places and need no mapping at all. And somebody leaving Quicken, Money,
-GnuCash or most desktop ledgers holds their history in QIF or OFX rather than
-in a CSV. CSV stays exactly as it is; the goal is that a statement in any of the
-five imports, and a ledger exports to any of them.
-
-`docs/standards/csv.md` §1 decided against this: "CSV is the interchange format
-… There is no second one and no plan for one", on the grounds that OFX needs a
-bank relationship, QFX is proprietary and camt.053 "arrives from a bank or not
-at all". That reasoning was about which format
-a self-hosted ledger can count on *receiving*, and it holds: nobody is promised
-an OFX file. It does not argue against reading one when a bank hands it over,
-and the section's own evidence points the other way — OFX carries an id per
-transaction (`FITID`), and Actual Budget recommends it over CSV for exactly
-that reason, which §10 quotes. This entry reverses §1 and the "No second
-interchange format" line of §14, and the rewrite belongs in the same change.
-
-What the formats have in common with a CSV import is everything after the read:
-rows stage for review, duplicates are flagged, nothing reaches the books
-without a commit. What is new is the reader, and whether a file can describe
-more than one account, which is SB-033's question and the reason this depends
-on it.
-
-**What the design has to settle**
-
-- **Export.** Import is the case people have most; export is for leaving, and
-  the owner asked for both. QIF is what most desktop ledgers still import, OFX
-  keeps an id per transaction, and camt.053 is what a European tool expects.
-  Writing camt.053 means producing a bank's statement document from a ledger
-  that is not a bank, so its required account and servicer fields need a
-  decided answer rather than a filler.
-- **The id.** OFX and QFX carry `FITID` per transaction and camt.053 an
-  `AcctSvcrRef` (and often an `EndToEndId`), each of which maps to the existing
-  `externalId` and makes re-importing an overlapping statement skip what is
-  already here. QIF carries none, so it falls back to the duplicate heuristic a
-  CSV gets.
-- **Accounts.** An OFX statement names its account, a camt.053 document
-  carries one `Stmt` per account identified by IBAN, and a QIF file can hold
-  several (`!Account` blocks), so all of them need SB-033's matching and preview rather
-  than the single account a CSV import takes today.
-- **Dates and amounts.** QIF writes dates in the exporting program's locale
-  with no marker for which, and uses `'` for two-digit years in some producers;
-  the reader has to ask, as the CSV import already asks for a date format,
-  rather than guess. camt.053 states direction in `CdtDbtInd` beside an
-  unsigned amount, the shape `csv.md` §14 lists as the CSV reader's cheapest
-  missing feature. Amounts are decimal in all four, and go
-  through the same decimal-string path as a CSV's, never a float.
-- **Investment records.** OFX's investment statements and QIF's `!Type:Invst`
-  describe holdings, prices and lots, which this ledger does not model
-  ("Market prices and investment valuation" is deliberately not planned). They
-  are refused by name rather than half read.
-
-Not established for this entry: which banks in practice still serve OFX or
-QFX downloads without a paid aggregator, which QIF dialects (Quicken,
-Microsoft Money, GnuCash, banks) differ in what ways, and which camt.053
-versions (`.001.02` through `.001.13`) banks actually send. Both decide how much of
-the reader is quirks rather than format, and neither was researched.
-
-**Acceptance criteria**
-
-- A QIF, OFX, QFX or camt.053 bank or card statement stages for review the way
-  a CSV does, with no column mapping, through the page and through the MCP tools
-- A transaction's `FITID` or `AcctSvcrRef` becomes its external id, and importing an
-  overlapping statement twice stages nothing twice
-- A file naming an account, or several, goes through SB-033's account matching
-  and preview
-- A QIF date the reader cannot place unambiguously is asked about, not guessed
-- An investment statement is refused with a sentence saying why
-- A ledger, or chosen accounts, exports to each of the four, and a file this
-  product writes reads back to the same rows
-- The ten-thousand-row cap, the duplicate rules and every CSV behavior are
-  unchanged, and `csv.md` §1 and §14 are rewritten in the same change
-
-## SB-020 — Widen what an agent may propose
-
-**Priority 200. Depends on SB-016.**
-
-Today `ledger:stage` covers five tools, and every one of them is
-transaction-shaped: create, update, delete, and mass-edit a staged row, and
-stage a CSV. An agent that has only this scope can propose new transactions and
-nothing else.
-
-So the useful thing people will actually want — let the agent suggest
-recategorizing six months of groceries, and look at the suggestion before it
-lands — has no home. Recategorizing committed rows is `bulk_edit_transactions`,
-which is `ledger:write`, and granting that also grants
-`bulk_delete_transactions`, `delete_account`, and everything else. The tier
-exists, it is simply too narrow to be the answer to anything but an import.
-
-This is new modeling and not plumbing, and the earlier research claimed
-otherwise. `staged_transaction` holds drafts of new transactions. There is no
-representation for "a proposed change to transaction X", and giving it one means
-deciding what a proposal does when the row underneath it moves, how a proposal
-is reviewed against what is already there, and whether a rejected proposal is
-kept.
-
-The prize is a default posture worth recommending: grant `ledger:read` and
-`ledger:stage`, never `ledger:write`, and the agent can do useful work all day
-without being able to change the books. No competitor can offer that, and
-Monarch's community servers ask the user's client config to simulate it.
-
-**Acceptance criteria**
-
-- An agent holding only `ledger:stage` can propose a change to an existing
-  committed transaction, a category or payee merge, and a mass edit
-- A proposal is not a posting, and nothing it says is true of the ledger until
-  it is committed
-- Committing a proposal goes through the same validation as making the change
-  directly, and is atomic
-- A proposal whose target moved underneath it is refused rather than applied to
-  what is there now
-- A person can see what a proposal would change, against what is there now,
-  before committing it
-- `ledger:write` keeps every capability it has today, including creating
-  committed transactions directly and committing staged rows
-- The parity test still passes: everything reachable in the browser stays
-  reachable to an agent
-
-## SB-021 — Bank sync
-
-**Priority 210. Depends on SB-020.**
-
-Approach deliberately unspecified. What follows is the ground it will be
-designed on rather than a design.
-
-The market moved against this while nobody was looking. The free European and UK
-aggregator path closed to new registration in October 2025 and its sunset notice
-has stood unretracted since. Actual Budget removed its Plaid integration
-outright in 2024 and, two years later, still does not pull data automatically —
-the person clicks a button. Firefly III's remaining importers are files, a
-sales-gated commercial aggregator, and a paid North-America-only service, and
-its own documentation says of the free one that it "supports very few American
-and Asian banks. There is little I can do about this."
-
-The models differ mainly in who holds the credential and who carries the
-liability, which is the axis to choose on rather than coverage.
-
-Whatever is chosen, it should arrive as another importer feeding the review
-queue rather than as a second way to write to the ledger. The queue, the
-duplicate detection, the mass edit, and the all-or-nothing commit already exist
-and are the strongest thing here; a sync that bypasses them would be a second
-ingestion path to keep correct forever.
-
-**Acceptance criteria**
-
-- Synced rows land on Staged transactions and are committed the same way
-  imported ones are
-- Duplicate detection covers rows that arrive by sync and by file, including the
-  same row arriving both ways
-- A connection that fails, expires, or is revoked says so plainly and loses
-  nothing already staged
-- No bank credential is stored in a form the deployment can use on its own
-  behalf
-- Sync is optional, and every part of the product works without it
-
-## SB-022 — Account sharing with roles
-
-**Priority 220. Depends on SB-020.**
-
-More than one person on one set of books, with a role deciding what each may do.
-
-The hard part is not the sharing. Authorization today has one dimension: a row
-belongs to a `userId` and every service query is scoped by it. Sharing makes it
-three — user, book, and role — and every one of the MCP tools then
-asks a per-book, per-role question instead of a per-user one. That multiplies
-against the three scopes already there, and the resulting matrix is the thing
-most likely to develop a hole nobody notices.
-
-Worth settling before any of it is built: whether a role is a property of the
-book or of the invitation, what happens to shared data when one participant
-deletes their account, and whether an agent's token is scoped to the person or
-to the book. That last one decides the shape of everything else.
-
-**Acceptance criteria**
-
-- A book may be shared with named people, each holding a role
-- Roles are enforced in the services rather than in the UI, so an agent and a
-  browser get the same answer
-- Tenant isolation still holds for everything unshared, proven the way it is
-  proven now
-- An agent's scopes intersect with its holder's role, and never widen it
-- Every action records who did it, in which book, in the audit log
-- Withdrawing access takes effect immediately, for sessions and agent tokens
-  alike
-- Deleting an account removes that person's own books and their access to
-  others', and takes nobody else's data with it
-
-## SB-023 — Attachments
-
-**Priority 230. Depends on SB-017.**
-
-A receipt or a statement kept against the transaction it belongs to.
-
-Commonly asked for, and it brings things this product has been able to avoid: a
-place to put bytes, a much larger backup, content types and everything that
-comes with accepting files, and a new class of material an agent could be handed
-by somebody else. Deployment is currently one container and one database, and
-this is the first feature that pushes on that.
-
-If it is built, an agent should get metadata and never the file, and never the
-ability to upload one.
-
-**Acceptance criteria**
-
-- A file is attached to a transaction and survives export and re-import, or its
-  absence is stated plainly
-- Deleting a transaction and deleting an account both dispose of attached files
-- Backup and restore are documented for whatever storage this introduces
-- Uploads are bounded in size and type, and a rejected upload changes nothing
-- An agent may learn that an attachment exists and never read or write one
-
-## SB-024 — Reconciliation
-
-**Priority 240. Depends on SB-018.**
-
-Mark a set of transactions as cleared against a statement balance, and post an
-adjusting entry for whatever is left over.
-
-It fits the ledger exactly. The adjustment is a delta rather than a rewrite,
-which is what corrections and closing entries already do, so it introduces no
-new idea. It is last because Staged transactions already catches most of what
-reconciliation is for: a file arrives, gets checked, and gets committed
-deliberately. Reconciliation earns its place for people entering by hand, and
-for the once-a-year case where the books and the statement have quietly drifted.
-
-**Acceptance criteria**
-
-- A reconciliation names an account, a statement date, and a statement balance
-- Transactions are marked cleared against it, and a cleared row is
-  distinguishable from an uncleared one
-- The difference is posted as an ordinary adjusting entry, dated the statement
-  date, never as an edit to anything already there
-- A completed reconciliation is a record, and reopening one is itself recorded
-- Balances and reports are unaffected except by the adjusting entry
-
-## SB-025 — Rollover and sinking funds — **done**
-
-**Priority 250. Depends on SB-019. Built, unreleased, and carrying migrations
-0014 and 0019.**
-
-Two columns on the plan and a fold at read time. Unspent money carries forward,
-overspending carries forward as a debt, and a cap keeps either from running
-away. A sinking fund is the same machinery with a target and a date, funding
-itself over the periods remaining.
-
-This is the first budget figure that depends on more than one period, which
-means a back-dated correction changes every later period. That is correct and it
-will surprise people, so the page says so.
-
-**It does not ship without a measurement.** The reporting work priced its
-queries against a hundred thousand postings on PostgreSQL 15 and 16, with plan
-assertions that answer whether an index can serve a query rather than whether
-the planner bothers on a handful of rows. The research behind this story did not
-meet that standard and said so. If the recursive CTE will not hold, the fallback
-is a bounded window with the bound stated on the page, and never a cache.
+- Net worth over a range, per currency, derived from postings alone
+- Income against expense over a range, agreeing with the dashboard's cash flow
+  for the same range and accounts
+- Category trends over time, agreeing with the existing spending-by-category
+  figures for a single period
+- Every figure stops at today in the person's own timezone, like every other
+  figure in the product
+- Archived accounts are included or excluded consistently across every report,
+  with a closed account contributing the zero it actually holds
+- The range lives in the URL, as it does elsewhere
+- Every report is reachable over MCP as a read tool
 
 **How it was met**
 
-The fold is not a recursive CTE and not a cache. It is one widened read and a
-loop: the report already asks for spending and limits per period, so a carry
-asks for the same thing over more periods and walks them in order. Each period's
-available money is its own limit plus what the period before handed it; what it
-does not spend it hands on; what it overspends it hands on as a debt. Nothing is
-stored, so turning rollover off leaves no rows behind and no figure to recompute
-— which is also what lets a back-dated correction change every later period
-correctly rather than only the one it landed in.
+One parameterized aggregation with named presets, after hledger: a statement is
+a preset over one query differing by which accounts it reads, whether it reports
+a period's movement or the balance it ends on, and how time is bucketed. That is
+why six reports cost one route and one tool, and why the seventh will cost an
+enum value.
 
-**The bound is the fallback the story named, and it is stated.**
-`MAX_ROLLOVER_PERIODS` is 120, so a fold reaches ten years of months or two and
-a half of weeks before it stops, and a report that stopped there says so in
-`rollover.clipped` and on the page. Ten years of months over a hundred thousand
-postings costs **292ms** on the development machine, and
-`tests/integration/budgets-scale.integration.test.ts` holds the shape rather
-than that number: the spending behind a folded report comes from one indexed
-pass with no `SubPlan`, which is what a per-period subquery would look like from
-the database's side, and the carry it produces is checked against the ledger's
-own sum rather than against a number somebody typed.
+Net worth is a vector, never a scalar. There is no exchange rate in this ledger,
+so a figure spanning currencies could only come from the rates implied by
+transfers already made — what those transfers cost, not what the money is worth.
+The response has no field above `currencies` for such a number to occupy, so it
+cannot be added back by accident.
 
-A sinking fund is the same fold with the amount worked out instead of read: what
-is still needed, over the periods left before the target date. Nothing about it
-is a mode anybody picks. A budget with a target and a date is a sinking fund
-because of what it says, and the stored `amount_rule` column is derived from
-that rather than chosen — the word "method" appears nowhere on the page, which
-is the rule SB-019 set for all six of these stories.
+Two things were measured rather than assumed, against a seeded ledger of a
+hundred thousand postings on PostgreSQL 15 and 16. A balance series accumulates
+with a window function over one pass of the postings; asking the database for a
+balance as of each bucket's end instead is fifty times slower and worsens as the
+series lengthens. And no index was added: the candidate for the register's
+ordering costs fifteen megabytes, buys under a millisecond, and the planner
+declines to use it. Both properties are pinned by plan assertions that price
+sorts and sequential scans out of the way, so they answer whether an index can
+serve the query rather than whether the planner bothers on a handful of rows.
 
-Three refusals rather than three silent behaviors: a fund whose rollover is off
-(it would save nothing), a fund with an amount beside its target (a number
-nothing reads), and a cap on a budget that carries nothing. Each says which half
-is missing.
+**Beyond the criteria**
 
-## SB-026 — Derived amounts — **done**
+A cash flow statement, asked for after the plan was drawn. It is the direct
+method — the movements themselves, not net income adjusted for non-cash items,
+which would need accruals this ledger does not record. Its segmentation is
+structural rather than a classification anybody maintains: every posting on a
+spendable account belongs to a transaction whose other side in the same currency
+names exactly one account, and that account's type decides whether the money was
+earned, invested, borrowed, moved between your own accounts, or converted. It
+goes further than the field ships — hledger and GnuCash segment nothing, and
+Fava has no cash flow report at all — so it carries its one caveat on the page:
+it will not agree with income and expense wherever a credit card is involved,
+and both figures are right.
 
-**Priority 260. Depends on SB-019. Built, unreleased, and carrying migrations
-0015 and 0018.**
+Also a per-account register, which Firefly III positions as an error-finding
+tool rather than an analytical one, and the two canonical statements every
+strict double-entry tool ships. The balance sheet is net worth with one column,
+and the trial balance is the same query with the counter-accounts left in, so
+both were nearly free once the engine existed.
 
-A trailing average of what was actually spent, last period plus a percentage, a
-share of income, and a funding order for when there is not enough to go around.
-Two columns and a small evaluator over aggregates the reports already compute.
+## SB-016 — Recurring transactions — **done**
 
-Deliberately few, and typed rather than a language. Actual built a template
-grammar in a free-text field and is migrating away from it. The position here is
-already that the agent is the rules engine, and a stage-scoped agent proposing a
-limit from a trailing window is the most natural thing on this surface.
+**Priority 170. Depends on SB-015. Shipped as migration 0006.**
 
-**How it was met**
+A recurrence is a saved shape, a schedule, and a policy for the awkward dates.
+On its due date it puts an ordinary transaction onto Staged transactions, where
+it waits with everything else until somebody commits it.
 
-Two columns, as designed: a lookback and a percentage, with the rule derived
-from whichever one the row carries. Three rules and no chooser — a lookback is a
-trailing average, a percentage of the last period is an incremental budget, a
-percentage of income is a share of what came in — and naming two of them is
-refused rather than resolved, because a row that named both would have to decide
-which one it meant.
+It proposes rather than posts, and that is the whole design. A scheduler that
+writes to the ledger unattended is the one thing genuinely in tension with books
+that are append-only and audited: it is a writer nobody watched, running when
+nobody was there. Proposing into the queue removes the tension completely, and
+makes the scheduler simply another thing that suggests work.
 
-The evaluator is a `switch` in the same fold SB-025 built, over aggregates the
-report already reads. A trailing average uses the finished periods before this
-one and never this one, or a budget would chase the spending it is meant to be
-measuring; it averages the periods that exist rather than treating the ones
-before the budget started as zeroes. An incremental budget compounds on the
-period before rather than on the original amount. A share of income takes the
-period before, because a share of a period still running is a figure that
-changes every time somebody looks at it.
+It also turns the failure mode inside out. Firefly III's recurrences fire only
+when an operator-configured cron calls `firefly-iii:cron`, and forgetting that
+entry is a frequent and frequently-reported way to end up with a ledger quietly
+missing months of rent. A recurrence that proposes into a visible queue fails
+where somebody can see it.
 
-An amount somebody typed for one period beats every rule, and the chain carries
-on from what they typed. That falls out of the fold reading the resolved limit
-rather than the plan's column, and it is the behavior anybody would expect from
-an override that did not have to be argued for.
+**Research.** Firefly III's own documentation says a recurring transaction "can
+be a withdrawal, deposit or a transfer" — exactly the three shapes already
+modeled here, so no new accounting primitive is required and generated rows
+travel the same zero-sum validation as any other. Its how-to documents the
+mechanics real creation needs and reminding does not: month-length fallback for
+the 29th through 31st, four weekend policies, and skipping every N occurrences.
+Firefly III itself draws the line between creating a transaction and reminding
+you about a bill.
 
-**The funding order is the fourth rule, and the one with an opinion.** Lower
-goes first; zero means unranked, and unranked is funded last — because a funding
-order names what comes first, and every budget in a ledger that never used the
-feature defaults to zero. Whether a period funds anything is answered per period
-rather than per report, so a priority set on a budget starting in June says
-nothing about March. A ledger that never ranked anything gets `funded: null` and
-no shortfall figure at all: a report that told everybody their budgets were
-unfunded because income landed in a different period would be true, useless and
-alarming.
+The claim that recurring transactions matter only to people who do not import
+CSVs was put to three reviewers and **refuted 3-0**. It must not be used to
+defer this.
 
-## SB-027 — Category groups — **done**
+The cost is the execution path rather than the schedule arithmetic. There is no
+scheduler here at all today — no cron, no `setInterval`, no worker, nothing.
 
-**Priority 270. Depends on SB-019. Built, unreleased, and carrying migration
-0016.**
+**Acceptance criteria**
 
-One level. A category belongs to at most one group, and a group may hold a
-budget of its own, which is what bucket budgeting, flex budgeting and 50/30/20
-are.
-
-Whether a group's budget stands alone or is the sum of its children is declared
-on the group. Monarch's is standalone and hledger's is the sum, both are
-defensible, and the failure is picking one silently.
-
-Arbitrary depth is refused. hledger shows what it costs: spending in an
-unbudgeted grandchild rolls up to the nearest budgeted ancestor, and the totals
-stop agreeing with themselves. One level has no grandchild, so there is nothing
-to misattribute.
+- A recurrence names a shape, its accounts, an optional amount, a schedule, and
+  policies for month length and weekends
+- On its due date it writes an ordinary staged row, and never a posting
+- A recurrence that has never run and one that ran and was discarded are
+  distinguishable, so a silent scheduler is visible rather than inferred
+- Catch-up after downtime proposes each missed occurrence once, and running the
+  scheduler twice for the same occurrence proposes it once
+- Generated rows carry no bank import reference, and are dated their occurrence
+  rather than the day the scheduler happened to run
+- A recurrence naming an account or category that no longer resolves proposes
+  the row anyway, flagged, rather than failing silently
+- Deleting a recurrence leaves rows already proposed or committed untouched
+- Reachable over MCP under the same scope rules as everything else
 
 **How it was met**
 
-A `category_group` table, a nullable `group_id` on a category, and a budget
-target that is a category or a group and never both. **A group is filled from
-the categories list**: every row carries a group picker and the add-category form
-takes one, which is the half this story shipped without — the only way in was a
-select inside an edit modal behind an unlabeled pencil, and a page showing a
-group with "0 categories" and no visible way to change that reads as a feature
-that does not work. `groupId` on create was also a request field only an agent
-could set until then. The policy is declared when
-the group is created and has no default, because the whole point of writing this
-story down was that having Monarch's behavior and expecting hledger's is a page
-of figures all wrong in the same direction. A `sum_of_children` group is refused
-a budget of its own: it already has an amount, and a second one would have an
-equal claim to be the group's with nothing on the page able to say which was
-being shown.
+The scheduler runs inside the server process and is on by default, so the
+documented single container keeps working with nothing added to it.
+`RECURRENCE_SCHEDULER=false` turns it off on replicas that serve the API, which
+is what a Kubernetes deployment does when it runs the scheduler container from
+`deploy/docker/scheduler.Dockerfile`. Every replica sweeps the due list and
+claims each recurrence with `for update skip locked`, so they divide the work
+rather than wait on one another, and a per-occurrence unique key refuses a
+second proposal of the same date even if a claim were bypassed entirely.
 
-A group's line sits beside the category rows rather than among them. Both are
-readings of the same money, so a period's `budgeted` and `spent` count the
-category rows alone and no total counts a grocery bill twice.
+A recurrence naming an account that has since been archived or deleted proposes
+its row anyway, with the issue against the field at fault rather than against the
+draft as a whole. Nobody was watching when it fired, so the row itself has to say
+what to fix.
 
-**The one place this departs from the composite-key habit**, and it is written
-where somebody will hit it: a category's group is a single-column foreign key.
-`on delete set null` nulls *every* column of the constraint it is on, so the
-usual `(user_id, id)` pair would null the tenant as well and fail against
-`user_id not null`. PostgreSQL 15 can name the column to clear and Drizzle
-cannot emit that, so the tenant check moved to `resolveCategoryGroup`, on the
-one path that writes the column, with
-`tests/integration/tenant-isolation.integration.test.ts` holding it there.
+Two decisions worth writing down rather than leaving implied:
 
-A group's history follows its current members: moving a category into a group
-changes what that group spent last March too. Dating the membership would be a
-second history to keep straight for a figure nothing reconciles against, and
-what makes the choice safe is that no money moves — the categories' own rows are
-untouched and the ledger says exactly what it said before.
+- **No holiday calendar.** A business day means Monday through Friday, said in
+  the tool description and beside the weekend-policy picker, because per-country
+  holiday data aging inside a container nobody updates is worse than not having
+  it.
+- **A proposed row points back at its recurrence and is not owned by it.**
+  `staged_transaction.recurrence_id` carries no foreign key, so deleting a
+  recurrence leaves every row it already proposed alone. Two check constraints
+  keep the provenance honest instead: `recurrence_id` and `occurrence_date` are
+  null together or not at all, and a row may not claim both a recurrence and a
+  bank import batch.
 
-Deleting a group leaves every category exactly where it was and takes the
-group's own budget with it. Both fall out of the foreign keys rather than out of
-a sweep somebody has to remember, which is what keeps them true of a delete that
-arrives from anywhere.
+## SB-017 — Split transactions — **done**
 
-## SB-028 — Envelopes — **done**
+**Priority 160. Depends on SB-015. Shipped as migration 0005.**
 
-**Priority 280. Depends on SB-025 and SB-027. Built, unreleased, and carrying
-migration 0017.**
+One transaction, several category legs, still settling to zero in each currency
+it touches. The grocery receipt that is partly food, partly household, partly
+something else.
 
-Income assigned to categories before it is spent, and what is unspent rolls
-forward. It is SB-025's fold read differently, plus one figure: what is left to
-assign.
+The ledger is ready for this. Arbitrary balanced posting sets are already
+validated before anything is written, and cross-currency settlement already
+routes through the exchange account, so a split is cardinality inside a shape
+rather than a fourth shape. What it costs is everything around the ledger: the
+entry form, the CSV round trip, and making mass edit and the fingerprinted
+selection mean something sensible when a row has several legs.
 
-That figure needs a perimeter, and the perimeter includes credit cards. A card
-sits outside the cash flow statement's set deliberately, but leaving it out here
-would mean spending on a card empties an envelope while no cash leaves the
-perimeter, so the product would say there is more money than there is. Each
-account can be taken out of the perimeter, and the page explains why the figure
-sits below the bank balance.
+It is parity rather than differentiation. Firefly III, Actual, and every
+commercial product examined have it, and a double-entry ledger that cannot
+represent one receipt across three categories is hard to defend as one.
 
-**How it was met**
+**Acceptance criteria**
 
-One column — `ledger_account.in_budget`, on by default and on for cards — and
-one figure. What is left to assign is what the perimeter held at the end of the
-period, less every envelope with money still in it. An overspent envelope claims
-nothing, because the money has already left the accounts and counting it again
-would take it twice.
-
-An envelope is a budget that carries, so this story added no new kind of budget:
-it is SB-025's fold read differently, exactly as the plan said. A budget that
-does not carry is a limit rather than a claim on cash, which is why a ledger
-with no envelopes is told nothing about assigning rather than being told its
-whole balance is unassigned.
-
-The perimeter balance is a running total over the same grid the rest of the
-report uses, with everything before the window folded into its first bucket, so
-it is a real balance rather than a balance of the window — and it is one pass
-rather than a correlated subquery per period, which is the shape this repository
-prices out of its reports.
-
-## SB-029 — Forecast — **done**
-
-**Priority 290. Depends on SB-016 and SB-025. Built and unreleased. It carries
-no migration: a projection stores nothing.**
-
-Balances projected forward from the recurrences already generating dated
-occurrences and the plans already saying what each period intends.
-
-Money dated in the future has not moved. So this is a projection surface with
-its own vocabulary, and no figure it produces may reach a balance, a report
-total, or the trial balance. That is the invariant this story is at risk of, and
-it gets a test rather than a paragraph.
+- A transaction may carry several category legs whose amounts sum to its total
+- Every existing invariant holds unchanged: zero-sum per currency, append-only
+  postings, corrections as deltas, deletion as reversal
+- Spending by category attributes each leg to its own category
+- CSV export of a split reads back as the same split, with no legs lost or
+  merged
+- Mass edit either handles split rows correctly or refuses them explicitly, and
+  never silently flattens one
+- A split is editable back down to a single leg, and a single-leg transaction is
+  not shown as a split
+- Reachable over MCP, with the leg structure in the tool schema rather than
+  implied
 
 **How it was met**
 
-`tests/forecast-boundary.test.ts` is the paragraph made mechanical. Nothing
-outside the two transports may import the forecast, so no balance and no report
-can hold one of its figures; the service writes nothing at all, so no projection
-can become a posting; and a field with `balance` in its name has to be either
-the one fact in the reply — what the accounts hold today — or explicitly
-`projectedBalance`.
+A split is the counter-account side of one entry cut into legs, each leg a row
+in `transaction_leg` carrying one category and one amount, and each leg's share
+posted under its own `posting.leg_id`. Because the legs *are* those postings,
+the sum rule is the zero-sum check the ledger already ran, and every balance
+query is unchanged. `assertLegsCoverTotal` adds no guarantee, only a sentence
+about the receipt instead of one about postings.
 
-The two sources are kept apart because they overlap. A recurrence is a dated
-intention with an amount and projects directly; a budget is what a period
-intends to spend, and most of that is already covered by the recurrences that
-pay it. Counting both would spend the rent twice. So the projection is the
-recurrences, `basis: "recurring_and_budgets"` adds only the part of each
-category's budget its recurrences do not cover, and the budgeted figure is
-reported either way — a period whose budgets dwarf its recurrences is a period
-whose projection is optimistic, and nothing else on the page says so.
+Migration 0005 is additive only, so a ledger upgrading from 0.1.3 reads
+identically the moment it finishes: every existing posting keeps a null leg and
+goes on taking the transaction's own category.
 
-**A third basis was added after the story shipped, because the first two share
-a blind spot.** Both read intentions — a schedule or a budget — and a ledger
-that has neither yet has months of real spending the projection was ignoring: it
-answered $0.00 in both money columns, which is a confident wrong answer rather
-than a cautious one. `basis: "recurring_and_history"` averages recent *finished*
-periods, per category for spending and in total for income, and subtracts what a
-recurrence already covers by the same rule the budget arm uses. The current
-period is never part of its own average — the rule `trailing_average` already
-follows on the budgets side, so the two surfaces cannot answer one question with
-two numbers. The history term is reported on its own as `typicalSpending` and
-`typicalIncome`, so an inferred figure can always be told from a dated one, and
-the page defaults to this basis while the wire default stays `recurring`, so no
-client's answer moved.
+Two decisions worth writing down rather than leaving implied:
 
-Two smaller decisions worth recording. A recurrence with no amount is a real
-schedule with no figure: it comes back in `unprojectable` with the reason,
-because counting it as nothing would quietly flatter every period it falls in. A
-transfer between two accounts in one currency changes no total in that currency
-and is counted nowhere; across currencies it uses the schedule's own destination
-amount, because this ledger holds no exchange rate of its own and a projection
-is not the place to invent one.
+- **A transfer carries no legs.** Both of its sides name an account, so there is
+  no counter-account side left over for categories to partition. The draft
+  schema, the check constraint and the form all refuse it rather than any one of
+  them being the only guard.
+- **Legs are deliberately out of the duplicate fingerprint.** That fingerprint
+  answers whether the same money moved twice, and how somebody carved up the
+  receipt afterward does not change the answer. Re-importing a statement has to
+  keep catching rows that were split last month.
 
-## SB-030 — Programmatic HTTP access
+Mass editing category or type is refused on a split rather than flattening it,
+on committed and staged rows alike, and both selection summaries report how many
+splits are in the set. A split is editable back to one category, and a
+single-leg transaction cannot be represented at all: the wire schema, the check
+constraint and the form each fold it back to a plain category.
 
-**Priority 300. Depends on nothing in the budgeting arc.**
-
-`/api/v1` authenticates with a cookie and nothing else, and every state-changing
-request must be same-origin and declare JSON, so nothing outside a browser can
-reach it. That was a reasonable place to stop while MCP was the answer for
-programmatic access, and it stops being one the moment the HTTP contract is
-documented as public.
-
-The cheap correct version reuses what is already here: accept the OAuth bearer
-tokens the MCP server issues, on the same three scopes, with the actor's source
-distinguishing them in the audit log. No second authentication system and no new
-token format. The same-origin requirement then applies to cookie-authenticated
-requests, which is where it belongs, because a bearer request carries no ambient
-credential for another site to forge.
-
----
-
-## Deliberately not planned
-
-**Market prices and investment valuation.** A price feed is a live external
-dependency, a rate limit, and a source of numbers that can be wrong in a product
-whose whole argument is that its numbers are right. Holding crypto as a native
-quantity says exactly what is known and nothing more.
-
-**A rules engine for auto-categorization.** The agent is the rules engine. One
-holding `ledger:read` and `ledger:stage` categorizes better than any pattern
-list and leaves its work somewhere it can be looked at. A second, dumber
-automation path would duplicate the surface and undercut the reason MCP is here.
-The counter-argument is real and worth recording: the agent is not present
-during an import unless somebody invokes it, and the research lists rules-based
-categorization among the things a manual-entry user genuinely misses. If the
-staging queue plus a stage-scoped agent turns out not to cover it in practice,
-this is the entry to revisit first.
-
-**OpenTelemetry inside the application.** Metrics reach New Relic, or any
-other backend, through a collector that scrapes the Prometheus text format the
-process already serves, so moving the process itself onto the OpenTelemetry SDK
-would buy the same series again at the cost of an export pipeline in the
-request path and the backend's credential in every process. Decided in October
-2026, for the release after 0.2.1; `docs/architecture.md` §Metrics, and why the
-process does not speak OTLP has the argument. The counter-argument is real:
-traces are a signal the text format cannot carry, and if this product ever
-needs one request followed across the API, the database and Stripe, the SDK is
-the way to get it and this is the entry to revisit.
-
-**Lead generation, and anything that monetizes the data.** Not a product
-decision.
-
-**Advertising was in that sentence until 0.2.0, and half of it still is.** This
-entry used to read "Advertising, lead generation, and anything that monetizes the
-data", and it is edited rather than deleted because the reasoning is what
-changed, not the mind.
-
-What shipped is an operator's choice, off unless they set `ADSENSE_CLIENT_ID`
-and sell the paid plan — an ad goes only to an account on a limited plan — and
-it monetizes no data: the server decides placement and the browser is never
-told the rule, so a subscriber's page never fetches Google's script at all;
-requests are non-personalized unless a consent platform is collecting consent;
-and nothing about anybody's ledger leaves the deployment. `docs/monetization.md`
-states the cost to the operator in their own words before they turn it on, and
-`docs/standards/operations.md` §One process, one database counts what the browser
-reaches separately from what the server does, precisely because they are
-different promises to different people. A second kind is built and unreleased:
-the house ad, this product's own advertisement for its paid plan, off unless
-`SB_HOUSE_AD` is set, on the same placement rule, and loading nothing from
-anywhere, so there is no third party in it at all.
-
-The part of the original position that stands is the part that was really load
-bearing: this product does not sell what it knows about anybody. An operator
-choosing to show advertisements on their own deployment is a different thing from
-this project turning a ledger into an audience, and the design is what keeps the
-two apart rather than the intention.
+[aba]: https://www.aba.com/about-us/press-room/press-releases/oct-2026-morning-consult-survey-us-consumers-are-wary-of-ai-agents--handling-their-money
+[actual-2fa]: https://github.com/actualbudget/actual/issues/2042
+[actual-attachments]: https://github.com/actualbudget/actual/issues/530
+[actual-calendar]: https://github.com/actualbudget/actual/issues/7216
+[actual-currencies]: https://github.com/actualbudget/actual/issues/1132
+[actual-groups]: https://github.com/actualbudget/actual/issues/1683
+[actual-transfers]: https://github.com/actualbudget/actual/issues/1628
+[cfpb]: https://files.consumerfinance.gov/f/documents/201702_cfpb_Consumer-Insights-on-Managing-Spending.pdf
+[claude-directory]: https://claude.com/docs/connectors/building/submission.md
+[claude-pf]: https://claude.com/resources/articles/introducing-personal-finance-in-claude
+[copilot-mcp]: https://www.copilot.money/dispatch
+[copilot-price]: https://www.copilot.money/pricing
+[couples]: https://www.bankrate.com/press-releases/most-couples-keep-at-least-some-of-their-money-separate/
+[debtcom]: https://www.debt.com/research/best-way-to-budget/
+[everydollar]: https://www.ramseysolutions.com/money/everydollar
+[expense-bias]: https://doi.org/10.1177/00222437211068025
+[expense-study]: https://asset.library.wisc.edu/1711.dl/63XZYPDLKMY638S/R/file-908a3.pdf
+[ezbookkeeping-share]: https://github.com/mayswind/ezbookkeeping/issues/53
+[firefly-oidc]: https://github.com/firefly-iii/firefly-iii/issues/10662
+[hmrc]: https://www.gov.uk/government/publications/edition-8-making-tax-digital-for-income-tax-software-developer-newsletter/edition-8-making-tax-digital-for-income-tax-software-developer-newsletter
+[lunchmoney-annual]: https://feedback.lunchmoney.app/budget/p/set-a-budget-for-a-year
+[lunchmoney-goals]: https://feedback.lunchmoney.app/general-feature-request/p/savings-and-goals
+[lunchmoney-price]: https://lunchmoney.app/pricing
+[lunchmoney-reconcile]: https://feedback.lunchmoney.app/transactions/p/reconcile-transactions-and-account-balances
+[lunchmoney-year]: https://feedback.lunchmoney.app/budget/p/12-month-view-for-budgeting
+[monarch-mcp]: https://www.monarch.com/blog/monarch-mcp
+[monarch-price]: https://www.monarch.com/pricing
+[opennetworth]: https://github.com/open-net-worth-ai/open-net-worth
+[openai]: https://openai.com/index/personal-finance-chatgpt/
+[pocketguard-price]: https://pocketguard.com/pricing/
+[pocketsmith-mcp]: https://claude.com/marketplace/connectors/pocketsmith-complete-access
+[quicken-reconcile]: https://info.quicken.com/sim/how-to-reconcile-your-accounts
+[rocket-manual]: https://rocketmoney.canny.io/feature-requests/p/manually-add-info-for-unlinkable-accounts
+[simplefin]: https://beta-bridge.simplefin.org/
+[simplifi-annual]: https://community.simplifimoney.com/discussion/1199/break-down-annual-bi-annual-expenses-to-a-monthly-amount-in-spending-plan-edited-6-merged-votes
+[simplifi-mcp]: https://info.quicken.com/sim/connect-quicken-to-your-ai-tools
+[simplifi-price]: https://www.quicken.com/products/simplifi/
+[splitwise]: https://dev.splitwise.com/
+[tiller-new]: https://tiller.com/whats-new-tiller-2026/
+[tiller-price]: https://tiller.com/pricing/
+[why-quit]: https://pmc.ncbi.nlm.nih.gov/articles/PMC5428074
+[ynab-approve]: https://support.ynab.com/en_us/approving-and-matching-transactions-a-guide-ByYNZaQ1i.md
+[ynab-cards]: https://www.ynab.com/whats-new/title-credit-card-payments-have-met-their-match
+[ynab-csv]: https://www.ynab.com/whats-new/file-based-import-elevated
+[ynab-ios]: https://www.ynab.com/whats-new/file-based-import-on-ios
+[ynab-mcp]: https://support.ynab.com/en_us/mcp-S1wvNaXAMe.md
+[ynab-price]: https://www.ynab.com/pricing

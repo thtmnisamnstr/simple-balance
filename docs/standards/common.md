@@ -24,6 +24,15 @@ floating-point numbers. Use validated decimal strings and PostgreSQL
   processor to the screen; §**Money that is not a ledger amount** below is the
   whole of that carve-out, and a reviewer who applies this bullet to a
   subscription price without reading it files working code as a violation.
+- **What somebody typed is read by one function.** `readTypedAmount`
+  (`src/shared/amounts.ts`) takes a decimal comma, thousands separators and
+  stray spaces, in either order, and answers with the plain string. The
+  browser's money fields call it as somebody types and the schemas call it on
+  what arrives, so what a form accepts is what the server accepts. A single mark
+  with three digits after it, `1,234`, is a thousand and some to one person and
+  one and a bit to another: the form asks, everything else refuses it naming
+  both readings, and neither guesses. The published pattern is still the plain
+  form, because that is the one to send.
 - **Arithmetic goes through the one place that does it.** `decimal()` and
   `canonicalDecimal()` in `src/server/services/helpers.ts` on the server;
   `moneyUnits`, `sumMoney` and `compareMoney` in `src/client/money.ts` in the
@@ -221,7 +230,7 @@ is checked.
 | A path id that is not an id this API issues | Use an id returned by a list or a create |
 
 **Those five rows are one helper's output, not five sites.** `staleVersion`
-(`src/server/services/errors.ts:110-123`) picks by what the details carry:
+(`src/server/services/errors.ts:110-127`) picks by what the details carry:
 a `currentFingerprint` means the refusal is about a *set* rather than a row, so
 "read it again and retry with the version" is advice the caller cannot take;
 a `currentVersion` means the number is in the payload and the sentence may name
@@ -299,16 +308,18 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Category** | What a movement was for. | An account. |
 | **Category group** | A named set of categories. A budget may be about one, directly or as the sum of its members, never both at once. | A category. Nothing posts against a group. |
 | **Payee** | Who the money went to or came from, derived from transaction text. | A stored record with an id. |
-| **Staged transaction** | A proposal in the review queue. Affects no balance. | A draft of a saved thing. Nothing about it is in the books. |
+| **Staged transaction** | A new entry waiting in the review queue. Affects no balance. | A draft of a saved thing. Nothing about it is in the books. Nor a proposed change, which is about an entry that is. |
+| **Proposed change** | An edit, a mass edit or delete, or a merge that an agent asked for and nobody has decided. `proposal` on the wire and in tool names. *Committed* or *discarded*, like a staged row. | A staged transaction, or a draft of an edit: nobody can change one, only make another. |
 | **Budget plan** | A standing amount for one category or one group, never both, per period, over a window of periods. | A posting. Nothing in budgeting writes one. |
 | **Budget entry** | An amount for one period, overriding the budget plan for that period alone. | A budget plan for one period. |
 | **Forecast** | A projection of what the books would hold if the future arrived as scheduled. | A balance. Money dated in the future has not moved. |
 | **Recurring transaction** | A saved shape and a schedule that proposes a staged row on its due date. `recurrence` on the wire and in tool names, and the same two words on every screen, in every tool title and in the reminder mail. Like a staged transaction, it is named for what it makes rather than for being one. | Something that posts. A *recurrence* in a heading or a button: the Recurring page said that while every page pointing at it said this. |
 | **Template** | A saved shape with no schedule. | A recurring transaction. |
 | **Simple Balance file** | One JSON document holding a whole ledger, or some of its accounts, for moving it to another copy of this product. `simple-balance-ledger-1` on the wire and the *ledger file* in code; [`ledger-file.md`](ledger-file.md) is its format. Read back by *adding* it to a ledger: its records come in, matched or created, and its transactions go to Staged. Or, into a ledger holding nothing that did not come from one, by *moving* it: every transaction is written straight into the books, deleted ones deleted again and archived accounts archived as they were. | An archive, a backup or a CSV. Archiving retires an account, a backup is the operator's dump of the whole database, and a CSV is for a spreadsheet or another tool. What reads one back is never a *restore*, which already brings back an archived account or a deleted entry, and moving one is never a *sync*: a transaction already here is passed over, never brought up to date. |
+| **Statement file** | A QIF, OFX, QFX or camt.053 file, which states its own fields so nothing is mapped. A *bank file* on the page that imports one, and each called by its own name where one is exported; `statement_file` in paths and tool names. [`statement-files.md`](statement-files.md) says what is read from each. | A CSV, whose columns somebody maps, or a Simple Balance file. Nor a *statement* a bank prints: a PDF is refused. |
 | **Origin** | The id an entry was first written under, which it keeps in every Simple Balance file and every copy it moves to, so the same entry arriving twice is recognized and skipped. `import_origin` once it has arrived from a file. | A duplicate check, a primary key, or provenance anybody is shown. Two entries with different origins are never duplicates of each other; an entry without one is compared as it always was. |
 | **Plan** | What a sign-in is entitled to and billed for: free or paid. `plus` on the wire, **Premium** on screen. | A budget plan, which is always written out in full. |
-| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:3683`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
+| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:4459`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
 | **Frozen** | A live account a plan's limit leaves closed to every change to what it holds: fully readable, counted in every balance, summary and report, and still free to be archived, or deleted while nothing is on it. | Archived. An archived account already refuses writes, is outside the limit, and uses up no place. |
 | **Place** | One of the accounts a plan keeps usable; the product's word for the slot. | An account. A place opens up only when an account in use is archived or deleted. |
 
@@ -322,12 +333,12 @@ spelling guard was already having to reason about one of them from a comment
 **The one collision, recorded rather than resolved.** The Account row above gives
 the word two senses and asks that one sentence never use both. One screen uses
 both, a sentence apart: the deletion panel is titled "Delete this account"
-(`src/client/pages/SettingsPage.tsx:481`), meaning the sign-in, and its next
+(`src/client/pages/SettingsPage.tsx:530`), meaning the sign-in, and its next
 sentence is "Everything in it goes: accounts, transactions, categories…"
-(`src/client/pages/SettingsPage.tsx:482-484`), meaning the financial ones. The
-confirmation repeats it (`:611`, `:618`). `AGENTS.md` wins over this guide and
+(`src/client/pages/SettingsPage.tsx:531-533`), meaning the financial ones. The
+confirmation repeats it (`:660`, `:667`). `AGENTS.md` wins over this guide and
 calls a sign-in an account throughout, as do three places in the product
-(`src/client/App.tsx:432`, `src/client/pages/SettingsPage.tsx:175`,
+(`src/client/App.tsx:456`, `src/client/pages/SettingsPage.tsx:177`,
 `src/client/pages/PlanPage.tsx:1196`), so the old row — "A user. A person has a
 sign-in, not an account." — was asserting a rule the repository has never
 followed, and the sharp case is the one screen where the ambiguity it was written
@@ -362,13 +373,13 @@ commit subject and a comment: plain, declarative, specific.
   a glyph rather than punctuation.
 - **Numbers a person reads are formatted.** Money through `formatMoney`, dates
   through `formatDate`, and a count shown as a figure through `formatCount`
-  (`src/client/components.tsx:1495`), which groups its thousands. It was the
+  (`src/client/components.tsx:1537`), which groups its thousands. It was the
   selection bars' helper and only they asked it, so the bar read "4,318" while
   the dialog it opened, the notice after it, the pages under the list and an
   import's result counts all read "4318". A count written as a literal in a
   sentence is spelled out below ten. A count that arrives as a *value* cannot be
   spelled out by writing the sentence differently, so it is spelled out by
-  `countInWords` (`src/client/components.tsx:1514`) where the sentence reads as
+  `countInWords` (`src/client/components.tsx:1556`) where the sentence reads as
   a sentence — it falls back to digits past the end of its list, which "reads
   worse and is still true" — and left as a digit where it reads as a figure
   beside others. The plan and freezing copy is all of the second kind and none
@@ -377,8 +388,8 @@ commit subject and a comment: plain, declarative, specific.
   not, so the same tab said "fifteen days" and "up to 3 accounts". The list
   moved beside `formatCount` as `countInWords`, and "up to three accounts"
   (`src/client/pages/PlanPage.tsx:1700`) and "Your plan keeps three accounts
-  usable" (`src/client/pages/AccountsPage.tsx:678`) read it now, while "All 3
-  places are in use" (`src/client/pages/AccountsPage.tsx:719`) is a figure
+  usable" (`src/client/pages/AccountsPage.tsx:676`) read it now, while "All 3
+  places are in use" (`src/client/pages/AccountsPage.tsx:717`) is a figure
   beside a figure and right as a digit. So is the Simple Balance file's "Your
   plan keeps 3 accounts in use, and 2 are in use here", which sets the limit
   beside three other counts. A sentence that shares its line with a digit
@@ -507,12 +518,12 @@ exception to.
 
 **House.** §Naming says a name is the same word on every surface, and names no
 exception. Six closed sets already read against that sentence:
-`accountTypeLabels` (`src/shared/domain.ts:53`), `PLAN_LABELS`
-(`src/shared/domain.ts:3597`), `categoryKindLabels`
+`accountTypeLabels` (`src/shared/domain.ts:56`), `PLAN_LABELS`
+(`src/shared/domain.ts:4373`), `categoryKindLabels`
 (`src/client/select-options.ts:113`, which both category pages read),
 `transactionTypeLabels`
-(`src/client/pages/TemplatesPage.tsx:77`), and `ORDINAL_LABELS` and
-`FREQUENCY_LABELS` (`src/client/forms.tsx:2608`, `:2636`) for the two schedule
+(`src/client/pages/TemplatesPage.tsx:84`), and `ORDINAL_LABELS` and
+`FREQUENCY_LABELS` (`src/client/forms.tsx:2860`, `:2888`) for the two schedule
 pickers. In four of the six the label is a different *word* rather than the same
 word capitalized: `credit_card` reads "Credit card", `plus` reads Premium, `both`
 reads "Income or expense", and the ordinal `-1` reads Last.
@@ -546,7 +557,7 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:807-813`) — with the reply
+word with them" (`src/server/mcp-output-schemas.ts:1259-1265`) — with the reply
 itself unchanged.
 
 *Checked by:* `tests/plan-labels.test.ts`, which refuses the old capitalized

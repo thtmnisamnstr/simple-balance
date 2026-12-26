@@ -34,7 +34,7 @@
 # multi-platform index's rather than one architecture's, so an arm64 build still
 # resolves its own image. `docs/citus-runbook.md` §Rebuilding says how to raise
 # both together.
-ARG POSTGRES_IMAGE=postgres:18@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+ARG POSTGRES_IMAGE=postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 
 FROM ${POSTGRES_IMAGE} AS build
 
@@ -53,8 +53,15 @@ ARG CITUS_SHA256=df221da519cea3740b3a538b846ce0ce5bdc082c5f05321f0361b8f5edc57ff
 
 # Build dependencies only, and only in this stage — none of it reaches the image
 # that runs. `postgresql-server-dev-18` is what supplies pg_config and the server
-# headers the extension compiles against, and it comes from the same PGDG
-# repository the base image is built from, so it matches the server exactly.
+# headers the extension compiles against, and it is held to `PG_VERSION`, which
+# the base image sets to the exact package its own server came from. The same
+# repository is not enough: the base is pinned by digest and the repository is
+# not, so once 18.7 shipped an 18.6 base compiled against 18.7's headers, whose
+# macros call a function 18.6 does not have. That built cleanly and then failed
+# initdb with `undefined symbol: heap_datum_check`. Held, a version the
+# repository no longer carries stops the build here and says which one, and the
+# answer is to raise the digest above.
+#
 # libcurl is here because on PostgreSQL 18 it cannot be avoided, and the reason
 # is worth writing down because `--without-libcurl` looks like it works.
 #
@@ -88,7 +95,7 @@ RUN set -eux; \
         liblz4-dev \
         libssl-dev \
         libzstd-dev \
-        postgresql-server-dev-18 \
+        "postgresql-server-dev-18=${PG_VERSION}" \
     ; \
     rm -rf /var/lib/apt/lists/*
 

@@ -132,6 +132,28 @@ export function BrowserRouter({ children }: { children: ReactNode }) {
 export function useLocation() {
   return useRouter().location;
 }
+
+/**
+ * What is inside reads `search` as the address's, while the bar keeps the
+ * short one it was opened by.
+ *
+ * A saved filter is opened as `?view=<id>`. Written out into the bar on the way
+ * in, a bookmark of it would hold the accounts it named that day and go on
+ * showing them after the filter was changed. The first control somebody moves
+ * does write it all out, `view` with it, because from there the page is no
+ * longer only what the filter says.
+ */
+export function ReadAs({ search, children }: { search: string | null; children: ReactNode }) {
+  const router = useRouter();
+  const value = useMemo(
+    () =>
+      search === null
+        ? router
+        : { ...router, location: { ...router.location, search: normalizedPart(search, "?") } },
+    [router, search],
+  );
+  return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
+}
 type SearchParamsSetter = (next: URLSearchParams, options?: NavigateOptions) => void;
 export function useSearchParams(): [URLSearchParams, SearchParamsSetter] {
   const { location, navigate } = useRouter();
@@ -273,6 +295,21 @@ const LEDGER_TEXT_PARAMETER = "name";
 export function withoutLedgerText(search: string): string {
   const params = new URLSearchParams(search);
   params.delete(LEDGER_TEXT_PARAMETER);
+  return params.toString();
+}
+
+/** What a page is narrowed to, by id: the filter it opened, its accounts and its tags. */
+const NARROWING_PARAMETERS = ["view", "accounts", "tags"];
+
+/**
+ * The query string a link in the sidebar carries: the range, without what the
+ * page being left was narrowed to. Reports and Transactions read the same two
+ * keys, so a report on one account would open the register on one account with
+ * nobody having asked for that.
+ */
+export function betweenPages(search: string): string {
+  const params = new URLSearchParams(withoutLedgerText(search));
+  for (const key of NARROWING_PARAMETERS) params.delete(key);
   return params.toString();
 }
 

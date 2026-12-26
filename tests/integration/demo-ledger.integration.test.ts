@@ -59,11 +59,14 @@ describe.skipIf(!connection)("the demo ledger", () => {
       ]),
     );
     expect(held).toEqual(said);
-  });
+    // The file is meant to grow, and two years of it took from three and a half
+    // seconds to over five on a CI runner, so vitest's five-second default
+    // failed whichever leg of the matrix was slowest that day.
+  }, 60_000);
 
   it("replays rather than writing twice when it is loaded again the same day", async () => {
     const again = await moveLedgerFile(actor, demoLedgerMove({ today: today() }));
     expect(again.written.entries + again.written.deleted).toBe(committed.entries.length);
     expect(await listAccounts(actor, today())).toHaveLength(committed.accounts.length);
-  });
+  }, 60_000);
 });

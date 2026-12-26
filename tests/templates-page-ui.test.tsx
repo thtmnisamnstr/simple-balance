@@ -149,6 +149,7 @@ const rowFor = (name: string) => screen.getByRole("row", { name: new RegExp(name
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -268,6 +269,18 @@ describe("the templates screen", () => {
    * parity register carried them as "declared rather than argued" — a gap with
    * nothing behind it but that nobody had added the controls.
    */
+  it("adds a tag across the selection", async () => {
+    const posts = stubApi([rent, coffee]);
+    await renderPage([rent, coffee]);
+    fireEvent.click(screen.getByLabelText("Select Rent"));
+    fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
+    fireEvent.click(screen.getByText("Add tags"));
+    fireEvent.change(screen.getByLabelText("Tag to add"), { target: { value: "Flat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect((posts[0]!.body as { patch: unknown }).patch).toEqual({ addTagNames: ["Flat"] });
+  });
+
   it("sets a description and notes across the selection", async () => {
     const posts = stubApi([rent, coffee]);
     await renderPage([rent, coffee]);
@@ -687,6 +700,7 @@ describe("the templates screen", () => {
   });
 
   it("previews five dates for a repeating reminder", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-20T12:00:00.000Z") });
     stubApi([rent]);
     await renderPage([rent]);
     const dialog = await openEditor("Rent");
@@ -703,6 +717,79 @@ describe("the templates screen", () => {
     // Monthly by default, counted from the anchor rather than from each other.
     expect(within(preview).getByText(/Jul 4, 2026/)).toBeInTheDocument();
     expect(within(preview).getByText(/Aug 4, 2026/)).toBeInTheDocument();
+  });
+
+  /**
+   * The sweep sends one message for a backlog and it names the most recent day,
+   * so a preview counting from the anchor listed five days nobody would hear of.
+   */
+  it("starts the preview at the reminder that is owed, and after the one that went", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-20T12:00:00.000Z") });
+    const reminded = (lastNotifiedDate: string | null): TransactionTemplate => ({
+      ...rent,
+      notification: {
+        frequency: "monthly",
+        interval: 1,
+        anchorDate: "2020-01-04",
+        time: "09:00",
+        monthPolicy: "last_day",
+        weekendPolicy: "allow",
+        position: null,
+        repeats: true,
+        lastNotifiedDate,
+        nextNotificationDate: null,
+      },
+    });
+    const listed = (dialog: Awaited<ReturnType<typeof openEditor>>) =>
+      within(dialog.getByText("Next five").parentElement!)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent!.replace(/ at .*$/u, ""));
+
+    stubApi([reminded(null)]);
+    await renderPage([reminded(null)]);
+    expect(listed(await openEditor("Rent"))).toEqual([
+      "Jun 4, 2026",
+      "Jul 4, 2026",
+      "Aug 4, 2026",
+      "Sep 4, 2026",
+      "Oct 4, 2026",
+    ]);
+    cleanup();
+
+    stubApi([reminded("2026-06-04")]);
+    await renderPage([reminded("2026-06-04")]);
+    const dialog = await openEditor("Rent");
+    expect(listed(dialog)[0]).toBe("Jul 4, 2026");
+    // Another schedule is one nothing has been sent on.
+    fireEvent.change(dialog.getByLabelText(/^Starting/), { target: { value: "2020-01-03" } });
+    expect(listed(dialog)[0]).toBe("Jun 3, 2026");
+  });
+
+  it("starts at the one that goes today for the weekend ahead", async () => {
+    // A Friday. The sweep sends Sunday's today, and never last Sunday's.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-19T12:00:00.000Z") });
+    const weekly: TransactionTemplate = {
+      ...rent,
+      notification: {
+        frequency: "weekly",
+        interval: 1,
+        anchorDate: "2026-01-04",
+        time: "09:00",
+        monthPolicy: "last_day",
+        weekendPolicy: "previous_business_day",
+        position: null,
+        repeats: true,
+        lastNotifiedDate: null,
+        nextNotificationDate: null,
+      },
+    };
+    stubApi([weekly]);
+    await renderPage([weekly]);
+    const dates = within(
+      (await openEditor("Rent")).getByText("Next five").parentElement!,
+    ).getAllByRole("listitem");
+    expect(dates[0]).toHaveTextContent(/^Jun 19, 2026/);
+    expect(dates[1]).toHaveTextContent(/^Jun 26, 2026/);
   });
 
   it("explains what a reminder does beside the box that turns it on", async () => {

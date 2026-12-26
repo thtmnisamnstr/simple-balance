@@ -5,9 +5,272 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-Nothing has landed for 0.2.3 yet. This note is written as work lands rather
-than when the release is cut, and it is here, empty, because a missing heading
-and an unwritten note look the same from the outside.
+**Nothing to do by hand so far.** Eleven migrations, which run themselves, no new
+setting, and a deployment that changes nothing starts and serves what it did.
+Every agent connected before the upgrade stays connected after it. This note is
+written as work lands rather than when the release is cut.
+
+**It closes forty-five dependency advisories**, and one is a reason not to leave the
+upgrade long if people you do not know can sign up: before it, anybody signed in
+could send a CSV that held the server up for minutes. The changelog has the
+rest.
+
+**A path with a backslash in it, or a dot segment written as `%2e%2e`, is
+answered 400.** It was a 404, or whatever the path resolved to. No page, route
+or client of this product sends one.
+
+**The `ha` profile's database image moves from PostgreSQL 18.6 to 18.7**, which
+reads the same data directory. The tag is still `14.2.0-pg18`, so a node that
+already holds the image keeps running 18.6 until it pulls again.
+
+**Agents sign in through a new OAuth server, in tables of its own.** better-auth
+1.7 replaced the one 0.2.2 uses. `0028_oauth_provider_tables.sql` creates four
+tables and copies into them every agent's registration, approval and unexpired
+tokens. It is one row per agent and per grant, so it takes a moment however large
+the ledger is. It holds a lock on the old tables while it copies, and a 0.2.2
+server still running waits for it.
+
+**The second migration, `0029_statement_import_kind.sql`, reads no row.** It adds
+one value, `statement`, to the kinds of import. While a 0.2.2 server is still
+running beside this release, it cannot answer an agent's `list_import_batches`
+for somebody who has imported a bank file; the browser is not affected.
+
+**The third, `0030_change_proposals.sql`, adds one empty table**, for changes an
+agent has asked for and nobody has decided. It takes the same moment on any
+ledger, and a 0.2.2 server never reads it. On a cluster it is distributed with
+the rest of the ledger, which the migration does.
+
+**The fourth, `0031_http_actor_source.sql`, reads no row.** It adds one value,
+`http`, to the ways something is done to a ledger. While a 0.2.2 server is still
+running beside this release, it cannot answer an agent's `list_audit_events` for
+a page with something a program did on it. The browser shows such an entry as
+`http`.
+
+**The fifth, `0032_transfer_joins.sql`, rewrites no row.** It adds three empty
+columns and two indexes over them to the staged rows and the transactions, two
+values to the kinds of thing they may be, and one empty table, distributed with
+the rest on a cluster. Building the indexes reads both tables once, about what
+`0026` cost on the way to 0.2.2. Nobody can read or write either table from then
+until the last of the eleven is done, because all eleven are one transaction. That
+was a third of a second with 400,000 transactions and 690,000 entries of
+history.
+
+This is also the one that can meet a 0.2.2 server's own writes the wrong way
+round, on a rolling update. PostgreSQL then ends one of the two. If it is the
+migration it is run again, up to three times, and if it is somebody's request
+they are told it failed and nothing of it was written.
+
+**The sixth, `0033_suggested_categories.sql`, rewrites no row.** It adds one
+column to each person's settings: whether waiting rows are offered a category.
+It is on for everybody and can be turned off in Settings. A script that commits
+staged rows gets what it always did, because a suggestion is used only where the
+request names it. A 0.2.2 server running beside this release has never heard of
+one, so a commit it answers during the upgrade leaves the rows uncategorized
+even where you said to use them. They are in the books and can be categorized
+there.
+
+**The seventh, `0034_starter_categories_answered.sql`, rewrites no row** either.
+It adds one more column to each person's settings: whether they have answered
+the offer of categories to begin with. Only somebody with no category at all is
+ever offered it.
+
+**The eighth, `0035_agent_access.sql`, rewrites no row.** It adds one empty
+column to the agents' approvals and an index over what agents did to the
+history. Building the index reads the history once, and nobody can write to it
+until it is done: 0.4 seconds for a million entries that were already in memory,
+and longer where they have to be read from disk.
+
+**The ninth, `0036_entry_links.sql`, rewrites no row.** It adds one empty column
+to the transactions, for links.
+
+**The tenth, `0037_tags.sql`, rewrites no row** either. It adds one empty table of
+tags, and an empty column to the transactions and to the parts of a split, with
+an index over each. Building the indexes reads both tables once, as `0032` does.
+
+**The eleventh, `0038_saved_filters.sql`, adds one empty table**, of the filters
+people save by name. It and the table of tags are distributed with the rest on a
+cluster.
+
+**Wait for the last 0.2.2 server to stop before importing a file or using what
+is new**, on a rolling update or after going back. Six things go wrong where a
+0.2.2 server answers instead, and only the third says so:
+
+- It does not know the new CSV choices and leaves them out without a word. A
+  file staged with **An amount without a minus is** money out has its purchases
+  waiting as deposits, and one with a column of account names has every row on a
+  single account. Nothing is in the books until you commit it, so look at the
+  rows, delete them if they are wrong and import the file again.
+- It cannot finish an import that stopped part-way here. Sent the same request,
+  it starts from the beginning, and the rows that were in are there twice.
+- It fails an agent's `get_staged_transaction` for a row that is half of a
+  joined transfer.
+- It can edit a transfer that somebody has joined and not yet committed until it
+  has one side, which loses the other. If it commits one, that is a single
+  transfer in the books, as it should be, but without the second bank's
+  reference: importing that statement again marks the line as a possible
+  duplicate where this release would refuse it.
+- It has never heard of a tag or a link. A waiting row it commits goes in without
+  either, and a split, a template or a recurring transaction it edits loses the
+  tags it had. An ordinary transaction it edits keeps both.
+- It cannot narrow a report to some of your accounts, or anything to several
+  accounts or a tag, or set a year beside the one before. It leaves the choice
+  out and answers for everything, under a page that still shows what you chose.
+  Transactions and Staged on one account are right from either server.
+
+**The Overview no longer shows an empty Budget panel** to somebody who has never
+set a budget. Budgets is still in the sidebar, and the panel is there as soon as
+one is set.
+
+**A token you gave an agent now works on `/api/v1` as well as `/mcp`**, on the
+scopes you allowed it and for nothing more. Deleting an account, passwords and
+billing take none. If a proxy in front of your deployment let `/mcp` through for
+programs and kept everything else for people, that is still where the line is.
+If a proxy adds an `Authorization: Bearer` header of its own to every request,
+the browser app works as it did.
+
+**Letting an agent in starts at less than it asked for.** The screen used to
+grant everything requested. It now offers each level and starts at read and
+propose, so somebody who presses **Allow access** without reading gives an agent
+less than they did in 0.2.2. An agent already connected keeps what it has. If
+one says it cannot write, connect it again and choose **Read, propose and
+write**.
+
+**An agent's sign-in lasts ninety days unused, where it lasted seven.** One
+already connected gets the longer time when it next refreshes, which one in use
+does within the hour. **Settings > Connected agents** ends any of them at once,
+and changing your password ends all of them. While a 0.2.2 server is still
+running beside this release, a refresh it answers is good for seven days, until
+the next one.
+
+**An `ha` cluster starts sending reminders.** It never had, because of a defect
+this release fixes. The first sweep after upgrading sends one message for each
+template reminder that was missed, about the most recent day it missed.
+
+**An import that names no date format is read differently.** `POST
+/api/v1/csv/stage` and `stage_csv` took a file with no `dateFormat` to be
+year-month-day, and staged every row of one that was not with an unreadable
+date. They now work it out from the whole column, and answer `422` naming the
+field where the file does not settle it. A script that sends `dateFormat` gets
+what it always did, and a two-digit year besides. A row with neither a date nor an amount, such as a bank's
+closing line, is left out and counted in `leftOut` instead of being staged.
+
+**Agents are offered more tools.** Three are for bank files, and an MCP client
+loads their descriptions with the rest, about 2,100 tokens at `ledger:read` and
+5,000 above it. Nine are for proposed changes: two at `ledger:read`, about 2,000
+tokens, eight at `ledger:stage` and all nine at `ledger:write`, about 15,000. Six
+are for the two halves of a transfer: two at `ledger:read`, three at
+`ledger:stage` and all six at `ledger:write`, about 3,900, 5,400 and 8,700.
+`preview_csv` and `stage_csv` say more about a file, about 1,000 tokens at
+`ledger:read` and 1,900 above it. A waiting row carries the category suggested
+for it, about 700 tokens at `ledger:read`, 1,000 at `ledger:stage` and 1,300 at
+`ledger:write`. The two tools that stage a file can open one account for it,
+about 500 tokens above `ledger:read`. Naming the agent behind an entry or a
+proposal, and what a person held back, takes about 450 tokens at `ledger:read`
+and 800 above it. Ten more are for tags, account statements, the entries behind
+a report and saved filters: four at `ledger:read` and all ten at `ledger:write`.
+With the tags and links every tool that carries an entry now names, that is
+about 6,000 tokens at `ledger:read`, 8,000 at `ledger:stage` and 22,000 at
+`ledger:write`.
+
+**`get_report` can answer with one more report, `tags`,** and only when asked for
+it. The report routes and tools take more choices, all of them optional, and a
+request that sends none gets what it always did.
+
+**An agent allowed only to propose can now ask to change what is already in the
+books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody
+commits it, on the Staged page or through an agent with `ledger:write`. If you
+allowed an agent `ledger:stage` so that it could add transactions and nothing
+else, that is still all it can do to your books, and it can now also leave
+requests there.
+
+**A bulk write of more than 500 rows can stop part-way.** It used to be all or
+nothing. Everything that could refuse it is still checked before anything is
+written, so this takes a failure in the middle, such as the database restarting,
+or somebody changing one of the rows while it runs. A script that sends these
+needs one change: where a refusal has `written` in its `details`, send the same
+request again with the same `idempotencyKey` to finish it. A refusal without it
+wrote nothing, as before.
+
+**Some requests that were accepted are now refused, because what they did was
+wrong.** A mass edit of staged rows is refused when it would move a row to an
+account in another currency or make refunds of rows, as a mass edit of committed
+transactions already was. It says which rows are the reason, and nothing is
+written. A mass edit that names a category no longer puts it on the transfers in
+the selection, and counts only the rows it changed.
+
+**One side of a transfer that is already in the books is now a duplicate of
+it**: the same account, day, amount and payee, or the same bank reference. The
+two were never compared, so a script that records card payments could put one in
+twice. Adding, committing, editing or restoring one is refused with `409`, and
+so is adding the transfer where one of its sides is in the books. Send
+`allowDuplicate`, or `allowDuplicates` where the request is about several, to
+keep both, as for any other duplicate. An edit that moves no money is not
+affected.
+
+**An amount sent with a comma is read where it was refused.** `"8,40"` is taken
+as `8.40`, over the API and by an agent's tools. `"1,234"` could be either of
+two amounts and is still refused, now with both of them in the message. A plain
+`1234.56` is what to send, and means what it always did.
+
+**Some forecast and budget figures change, with the books as they were.** The
+forecast now counts transactions already dated ahead and budgets set on a group,
+and its "typical" figures are the part they add rather than the whole average. A
+period in the budget report has a new figure, `againstBudget`, which is what to
+use for whether the period is over: `spent` beside it has always counted
+categories nobody budgeted.
+
+**An exported CSV has three more columns, `account_name`, `tags` and `links`.**
+They come after `roundtrip_text_json`, in that order. Every other column keeps
+its name and meaning, but a script that reads the file by position rather than by
+heading needs a look. Older exports still import. 0.2.2 can import a file this
+release writes, and leaves the tags and links out.
+
+**0.2.2 refuses some Simple Balance files this release writes**, because it does
+not know a field in them: one with a tag or a link anywhere in it, or with a
+joined transfer whose two records both had a bank reference. It says which field,
+and reads nothing. A copy you are moving to has to be on this release first.
+
+**Reading a large CSV takes memory for a moment.** It always did, and still does
+for one file at a time in each server: about 740 MB at the default 10 MB limit,
+in the worst case. `CSV_MAX_BYTES` lowers it.
+
+**On a rolling update, an agent that is signing in while it happens may have to
+start again.** That is one whose sign-in begins on one release and finishes on
+the other, which the split deployment and the chart run side by side while they
+roll. An agent that is already connected notices nothing, whichever release answers it,
+because each reads what the other issued.
+
+On an `ha` cluster, while both releases run, the 0.2.2 server may answer a few
+refreshes with a 500, logged as `Request failed`, when several agents refresh at
+once. No agent lost its access that way in testing and the next try succeeded.
+It ends with the last 0.2.2 server.
+
+**An agent that keeps using an old refresh token is signed out.** A refresh token
+has always worked once. Sent again within thirty seconds it now gets the same
+answer, for a client whose reply was lost. Sent again later it revokes everything
+that agent holds for that person, who has to connect it again. An agent that
+keeps two copies of its credentials, on two machines, is the one that meets this.
+
+**A program that signs in to an agent's address may meet three more changes.** A
+token request refused for its code or its refresh token answers 400 where it was
+401, with the same `error` beside it, so read the `error` and not the number. An
+address registered with a `#` or a username in it cannot be signed in to:
+register one without. And the code an approval ends in has to be traded while
+the person who gave it is still signed in to that browser. Where it was not, ask
+them to approve it again. An agent that is connected stays connected.
+
+**Going back to 0.2.2 is putting the old image back.** Its tables are kept up to
+date by this release, so agents connected under either stay connected, and it
+does not read the four new ones. Rows from a bank file stay as they are, with the
+limits above on `list_import_batches` and `list_audit_events`, which last. A
+transfer made of two records stays one, and 0.2.2 cannot take it apart or tell
+that the statement its second half came from has been imported. Tags, links and
+saved filters stay in the database, where 0.2.2 shows none of them. A program using
+`/api/v1` stops working, because 0.2.2 takes no token there.
+
+**`docs/citus-runbook.md` has a second step** for moving a database that is
+already on this release onto a cluster. A cluster that upgrades to it has nothing
+to do.
 
 ## Before you upgrade to 0.2.2
 

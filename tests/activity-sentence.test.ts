@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activitySentence } from "../src/client/pages/ActivityPage.js";
+import { activitySentence } from "../src/client/ActivityList.js";
 import { sourceFiles } from "./support/source.js";
 
 /**
@@ -110,6 +110,8 @@ describe("activitySentence", () => {
         "src/server/services/billing.ts: the state a billing operation's idempotency row finishes in.",
       failed:
         "src/server/services/billing.ts: the state a billing operation's idempotency row finishes in.",
+      "stage.bulkEdit":
+        "src/server/services/staging.ts: what a staged mass edit's idempotency record is filed under. Each row it changes is audited as an update.",
     };
     const written = new Map<string, string>();
     for (const file of sourceFiles("src/server/services")) {

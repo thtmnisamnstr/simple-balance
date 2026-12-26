@@ -32,7 +32,7 @@
       "tier": "A",
       "rank": 3,
       "name": "Bring in a statement without retyping it",
-      "plain": "Download the file your bank gives you and upload it. It works out the layout, sorts the payees and categories, and flags anything that looks like a duplicate before it counts. Nothing arrives from your bank by itself.",
+      "plain": "Download the file your bank gives you, a CSV, OFX, QFX, QIF or camt.053, and upload it. It works out the layout and remembers it for next time, sorts the payees and categories, puts each row in the account it names if the file covers several, and flags anything that looks like a duplicate before it counts. Nothing arrives from your bank by itself.",
       "why": "Anybody arriving from a hosted competitor assumes the transactions turn up on their own, so the honest answer has to be somewhere they will read it rather than somewhere they will discover it.",
       "screen": "/import",
       "screenshot": "import"
@@ -42,7 +42,7 @@
       "tier": "A",
       "rank": 4,
       "name": "Your records stay yours",
-      "plain": "Run it on your own machine and nobody else has a copy. Export every transaction to a spreadsheet whenever you want, or the whole ledger, budgets and templates included, as one Simple Balance file another copy can take in whole.",
+      "plain": "Run it on your own machine and nobody else has a copy. Export every transaction to a spreadsheet whenever you want, or to the files other finance programs open, or the whole ledger, budgets and templates included, as one Simple Balance file another copy can take in whole.",
       "why": "It is a record of everything somebody spends money on.",
       "screen": "/import",
       "screenshot": "import"
@@ -108,9 +108,29 @@
       "screenshot": "staged"
     },
     {
-      "id": "multi-currency",
+      "id": "transfers",
       "tier": "B",
       "rank": 7,
+      "name": "A card payment counts once",
+      "plain": "Paying your card shows up on two statements, the bank's and the card's. When you import both, it spots the pair and asks whether they are one payment, so it does not count as spending and as income as well.",
+      "why": "It happens every month to anybody with a card, and it quietly makes every total too high.",
+      "screen": "/staged",
+      "screenshot": "staged"
+    },
+    {
+      "id": "suggested-categories",
+      "tier": "B",
+      "rank": 8,
+      "name": "Filed the way you filed it last time",
+      "plain": "When something arrives from a shop you have paid before, it says what you filed that shop under last time. One press files it, or one answer files the whole statement. Nothing is filed until you say so.",
+      "why": "Sorting the same shops by hand every month is the chore that makes people stop. It follows what you actually did, so there are no rules to write or look after.",
+      "screen": "/staged",
+      "screenshot": "staged"
+    },
+    {
+      "id": "multi-currency",
+      "tier": "B",
+      "rank": 9,
       "name": "More than one currency",
       "plain": "Hold accounts in different currencies. Totals are kept separate rather than converted at a rate that would be out of date tomorrow.",
       "why": "Anybody who has moved to another country, works abroad, or travels has this problem and most tools guess at it.",
@@ -120,7 +140,7 @@
     {
       "id": "categories",
       "tier": "B",
-      "rank": 8,
+      "rank": 10,
       "name": "Spending by category",
       "plain": "Group your spending the way you think about it, and see where the money actually went.",
       "why": "It is the first question people ask of their own records.",
@@ -138,9 +158,29 @@
       "screenshot": "transactions"
     },
     {
-      "id": "move-a-ledger",
+      "id": "reports-to-hand-over",
       "tier": "C",
       "rank": 2,
+      "name": "A report you can hand to somebody",
+      "plain": "Choose the accounts and the dates, then print it or download it. A year summary lists what came in and went out by category, with every transaction behind each figure, and an account statement reads like one from a bank. It is your record, not tax advice.",
+      "why": "Anybody who works for themselves, or looks after somebody else's money, is asked for exactly this once a year, and a screenshot will not do.",
+      "screen": "/reports",
+      "screenshot": "reports-year-summary"
+    },
+    {
+      "id": "tags",
+      "tier": "C",
+      "rank": 3,
+      "name": "Tags for what a category does not say",
+      "plain": "Mark everything from one trip, one client, or that a friend owes you, whichever category each one is in. Then see all of it together, and what it comes to.",
+      "why": "A holiday is flights, meals and museums, and somebody who wants its cost should not have to give up knowing what they spend on food.",
+      "screen": "/tags",
+      "screenshot": "tags"
+    },
+    {
+      "id": "move-a-ledger",
+      "tier": "C",
+      "rank": 4,
       "name": "Move your books to another copy",
       "plain": "Moving from the hosted app to your own computer, or back? Export one file and move it into the new copy: every transaction, deleted ones and closed accounts included, goes straight into the books, and each balance is checked against the file. Into a ledger that already has entries, the file is added instead, and its transactions wait for you to review.",
       "why": "Changing where your books live is where people lose them: a spreadsheet carries the transactions and nothing else, so every account, budget and recurring payment had to be built again by hand.",
@@ -148,9 +188,19 @@
       "screenshot": "import"
     },
     {
+      "id": "switch-programs",
+      "tier": "C",
+      "rank": 5,
+      "name": "Come from another finance program",
+      "plain": "Bring what you have kept in Firefly III, Actual, Sure, YNAB or Monarch. It recognizes the file, opens the accounts it names, and starts each one at the right balance where the file gives one.",
+      "why": "Years of history are why people stay with a program they have stopped liking.",
+      "screen": "/import",
+      "screenshot": "import"
+    },
+    {
       "id": "bulk-edits",
       "tier": "C",
-      "rank": 3,
+      "rank": 6,
       "name": "Fix thousands of rows at once",
       "plain": "Change or delete up to ten thousand transactions at once, after seeing exactly what it will touch.",
       "why": "One mis-mapped import can put a year of entries in the wrong category.",
@@ -160,7 +210,7 @@
     {
       "id": "templates",
       "tier": "C",
-      "rank": 4,
+      "rank": 7,
       "name": "Templates for repeat entries",
       "plain": "Save the transactions you type over and over and reuse them in a click.",
       "why": "Cash spending is the part nobody imports, and typing it is the part nobody keeps up.",
@@ -170,22 +220,32 @@
     {
       "id": "agents",
       "tier": "C",
-      "rank": 5,
+      "rank": 8,
       "name": "Let an AI assistant do the filing",
-      "plain": "Connect an assistant and let it import statements and clean up categories. When you connect it you see exactly what it is asking to do and can refuse; an assistant limited to suggesting queues entries for you to approve, and Settings shows what each connected assistant can do and lets you cut it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
-      "why": "It is genuinely useful and genuinely alarming, so the limits matter more than the capability. It is not a reason to choose this over anything else: PocketSmith shipped the same idea, down to the permission levels, and a capability two products share decides nothing.",
+      "plain": "Connect an assistant and let it import statements, enter a receipt from a photo or clean up categories. You choose how far it goes when you let it in: it can only look, it can suggest and wait for your answer, or it can make changes itself. A suggested change to an old entry is shown before and after. Everything an assistant did is listed under its name, and one press cuts it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
+      "why": "It is genuinely useful and genuinely alarming, so the limits matter more than the capability. It is not a reason to choose this over anything else: most of the market has a connector now. What we found nowhere else is the level between looking and doing, where an assistant can suggest a change to what is already in your books and never make one.",
       "screen": "/settings",
       "screenshot": "settings"
     },
     {
       "id": "payees",
       "tier": "C",
-      "rank": 6,
+      "rank": 9,
       "name": "Everyone you have paid",
       "plain": "A list of everyone you have paid, and everything you have paid them.",
       "why": "It is how you notice the subscription you forgot about.",
       "screen": "/payees",
       "screenshot": "payees"
+    },
+    {
+      "id": "first-look",
+      "tier": "C",
+      "rank": 10,
+      "name": "See a month of it before you start",
+      "plain": "A new account offers three ways to begin: bring in a file from your bank, add an account by hand, or look at a finished month first. The month belongs to a made-up household and never mixes with yours.",
+      "why": "An empty screen asks for work before it has shown what the work is for.",
+      "screen": "/example",
+      "screenshot": "example"
     }
   ]
 }

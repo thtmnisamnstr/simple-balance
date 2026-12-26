@@ -164,6 +164,7 @@ function snapshot(fields: Partial<Snapshot> = {}): LedgerSnapshot {
     frozen: new Set(),
     groups: [home],
     categories: [groceries, salary],
+    tags: new Map(),
     templates: [],
     notifications: new Map(),
     recurrences: [],
@@ -475,7 +476,13 @@ describe("the check fields", () => {
     const legs = [
       { id: origin(701), categoryId: groceries.id, amount: "4", note: null, ordinal: 0 },
       { id: origin(702), categoryId: salary.id, amount: "6", note: "most", ordinal: 1 },
-    ].map((leg) => ({ ...leg, userId: USER, transactionId: split.id, ...stamps(1) }));
+    ].map((leg) => ({
+      ...leg,
+      tagIds: null,
+      userId: USER,
+      transactionId: split.id,
+      ...stamps(1),
+    }));
     const file = exported(
       { kinds: ["categories", "entries"] },
       {

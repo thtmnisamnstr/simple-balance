@@ -16,6 +16,8 @@ const unchosenPreferences = {
   timezone: "UTC",
   defaultCurrency: "USD",
   theme: "system",
+  suggestCategories: true,
+  starterCategoriesAnswered: false,
 } as const;
 
 /**
@@ -72,6 +74,14 @@ export const preferencePatchSchema = preferencesSchema.partial();
  */
 const adoptionSchema = z.object({ ifUnchosen: z.boolean().optional() });
 
+/**
+ * That the page's offer of starter categories has been answered. Outside
+ * `preferencePatchSchema` for the same reason: it is about a panel on a page,
+ * and an agent that wants categories creates them. Only ever true, because an
+ * offer made once is not made again.
+ */
+const answeredSchema = z.object({ starterCategoriesAnswered: z.literal(true).optional() });
+
 export async function setPreferences(actor: Actor, input: unknown, transaction?: DbTransaction) {
   const { ifUnchosen } = adoptionSchema.parse(input && typeof input === "object" ? input : {});
   // Takes a transaction rather than always opening one, like every other write
@@ -89,7 +99,7 @@ export async function setPreferences(actor: Actor, input: unknown, transaction?:
     // the values, not `updatedAt`, and no audit event, because nothing happened.
     if (ifUnchosen && before) return { ...serializeRow(before), chosen: true };
 
-    const patch = preferencePatchSchema.parse(input);
+    const patch = { ...preferencePatchSchema.parse(input), ...answeredSchema.parse(input) };
     // An empty patch asks for nothing and its only effect would be to record a
     // decision nobody made: it writes a defaults row and flips `chosen` to true,
     // which permanently stops the browser offering the timezone it detected.
@@ -105,11 +115,16 @@ export async function setPreferences(actor: Actor, input: unknown, transaction?:
     // it was not given is never part of the statement and cannot be
     // overwritten. The insert still needs both, because a row that does not
     // exist yet has no other side to take them from.
-    const inserted = preferencesSchema.parse({
-      timezone: patch.timezone ?? unchosenPreferences.timezone,
-      defaultCurrency: patch.defaultCurrency ?? unchosenPreferences.defaultCurrency,
-      theme: patch.theme ?? unchosenPreferences.theme,
-    });
+    const inserted = {
+      ...preferencesSchema.parse({
+        timezone: patch.timezone ?? unchosenPreferences.timezone,
+        defaultCurrency: patch.defaultCurrency ?? unchosenPreferences.defaultCurrency,
+        theme: patch.theme ?? unchosenPreferences.theme,
+        suggestCategories: patch.suggestCategories ?? unchosenPreferences.suggestCategories,
+      }),
+      starterCategoriesAnswered:
+        patch.starterCategoriesAnswered ?? unchosenPreferences.starterCategoriesAnswered,
+    };
 
     if (ifUnchosen) {
       // `for update` locks nothing on a row that is not there, so two first

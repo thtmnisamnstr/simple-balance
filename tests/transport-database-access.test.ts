@@ -52,18 +52,6 @@ const ALLOWED = [
     because: "The same lock, released on the same connection.",
   },
   {
-    file: "src/server/api.ts",
-    snippet: "value: verification.value",
-    because:
-      "The pending authorize request, as Better Auth stored it. The consent screen is " +
-      "reachable from a session and never from a token, so no MCP surface needs this.",
-  },
-  {
-    file: "src/server/api.ts",
-    snippet: "name: oauthApplication.name",
-    because: "The client's display name for the same screen, from the same library's table.",
-  },
-  {
     file: "src/server/mcp.ts",
     snippet: "getDb().transaction(async (tx) =>",
     because:

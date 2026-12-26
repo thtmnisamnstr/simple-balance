@@ -6,19 +6,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Actor, TransactionDraft } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
 import { scratchDatabase } from "./support/scratch-database.js";
-import {
-  account,
-  importBatches,
-  oauthAccessToken,
-  oauthApplication,
-  user,
-} from "../../src/server/db/schema.js";
+import { account, importBatches, user } from "../../src/server/db/schema.js";
 import { createMcpServer } from "../../src/server/mcp.js";
 import {
   getMcpJwks,
   issueMcpAccessToken,
   resignMcpIdToken,
-  unwrapMcpAccessToken,
+  sessionForMcpToken,
 } from "../../src/server/mcp-token.js";
 import { createAccount, listAccounts } from "../../src/server/services/accounts.js";
 import { listAuditEvents } from "../../src/server/services/audit.js";
@@ -31,6 +25,7 @@ import { commitStages, createStage } from "../../src/server/services/staging.js"
 import { setPreferences } from "../../src/server/services/preferences.js";
 import { getSummary } from "../../src/server/services/summary.js";
 import { createTransaction, getTransaction } from "../../src/server/services/transactions.js";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 const connection = process.env.TEST_DATABASE_URL;
 const integration = describe.skipIf(!connection);
@@ -450,27 +445,14 @@ integration("PostgreSQL ledger integration", () => {
   });
 
   it("issues and validates audience-bound RS256 MCP access tokens", async () => {
-    await getDb().insert(oauthApplication).values({
-      id: "integration-oauth-app",
-      name: "Integration OAuth Client",
-      clientId: "integration-oauth-client",
-      redirectUrls: "http://127.0.0.1:7777/callback",
-      type: "public",
-      userId: first.userId,
-    });
-    await getDb()
-      .insert(oauthAccessToken)
-      .values({
-        id: "integration-oauth-token",
-        accessToken: "integration-opaque-access-token",
-        refreshToken: "integration-opaque-refresh-token",
-        accessTokenExpiresAt: new Date(Date.now() + 60_000),
-        refreshTokenExpiresAt: new Date(Date.now() + 120_000),
-        clientId: "integration-oauth-client",
-        userId: first.userId,
-        scopes: "openid ledger:read",
-      });
-    const token = await issueMcpAccessToken("integration-opaque-access-token");
+    const oauthClientId = "integration-oauth-client";
+    await seedAgent(oauthClientId, "Integration OAuth Client", { userId: first.userId });
+    const { accessToken, grantId } = await seedGrant(
+      first.userId,
+      oauthClientId,
+      "openid ledger:read",
+    );
+    const token = (await issueMcpAccessToken(accessToken))!;
     const verified = await jwtVerify(token, createLocalJWKSet(await getMcpJwks()), {
       algorithms: ["RS256"],
       issuer: "http://localhost:3000",
@@ -484,9 +466,13 @@ integration("PostgreSQL ledger integration", () => {
     // A JWT is signed, not encrypted. Anything that handles one reads every
     // claim in it, so the payload must not carry a credential that works on its
     // own — only the row id the server exchanges for one.
-    expect(JSON.stringify(verified.payload)).not.toContain("integration-opaque-access-token");
-    expect(verified.payload.grant_id).toBe("integration-oauth-token");
-    expect(await unwrapMcpAccessToken(token)).toBe("integration-opaque-access-token");
+    expect(JSON.stringify(verified.payload)).not.toContain(accessToken);
+    expect(verified.payload.grant_id).toBe(grantId);
+    expect(await sessionForMcpToken(token)).toEqual({
+      userId: first.userId,
+      clientId: oauthClientId,
+      scopes: ["openid", "ledger:read"],
+    });
     const { default: app } = await import("../../src/server/api.js");
     const initializeBody = JSON.stringify({
       jsonrpc: "2.0",
@@ -516,7 +502,7 @@ integration("PostgreSQL ledger integration", () => {
     const opaqueRejected = await app.request("http://localhost:3000/mcp", {
       method: "POST",
       headers: {
-        authorization: "Bearer integration-opaque-access-token",
+        authorization: `Bearer ${accessToken}`,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
       },
@@ -527,7 +513,7 @@ integration("PostgreSQL ledger integration", () => {
     const signature = parts[2];
     const replacement = signature[5] === "a" ? "b" : "a";
     const tampered = `${parts[0]}.${parts[1]}.${signature.slice(0, 5)}${replacement}${signature.slice(6)}`;
-    expect(await unwrapMcpAccessToken(tampered)).toBeNull();
+    expect(await sessionForMcpToken(tampered)).toBeNull();
     const rejected = await app.request("http://localhost:3000/mcp", {
       method: "POST",
       headers: {
@@ -542,7 +528,7 @@ integration("PostgreSQL ledger integration", () => {
     const providerIdToken = await new SignJWT({
       nonce: "integration-nonce",
       email: "first-integration@example.com",
-      auth_time: Date.now(),
+      at_hash: "a hash of the opaque token, which the client is never given",
     })
       .setProtectedHeader({ alg: "HS256" })
       .setSubject(first.userId)
@@ -560,7 +546,7 @@ integration("PostgreSQL ledger integration", () => {
       nonce: "integration-nonce",
       email: "first-integration@example.com",
     });
-    expect(Number(verifiedIdToken.payload.auth_time)).toBeLessThan(10_000_000_000);
+    expect(verifiedIdToken.payload).not.toHaveProperty("at_hash");
   });
 });
 

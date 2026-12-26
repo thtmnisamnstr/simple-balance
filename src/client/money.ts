@@ -11,6 +11,8 @@
  * sums go through scaled BigInt; only pixel geometry is allowed to be lossy.
  */
 
+import type { DecimalSeparator } from "../shared/amounts.js";
+
 let isoCurrencyCodes: Set<string> | null = null;
 
 /**
@@ -64,6 +66,18 @@ function numberFormat(locales: string | string[] | undefined, options: Intl.Numb
   return formatter;
 }
 
+/**
+ * The mark this browser writes between units and their parts, for reading what
+ * is typed into it. One of the two an amount here is ever written with: a locale
+ * with a mark of its own is typed on a keyboard that has the point.
+ */
+export function ownDecimalSeparator(): DecimalSeparator {
+  const mark = numberFormat(undefined, {})
+    .formatToParts(1.5)
+    .find((part) => part.type === "decimal");
+  return mark?.value === "," ? "," : ".";
+}
+
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 
 function dateFormat(options: Intl.DateTimeFormatOptions, locales?: string | string[]) {
@@ -76,7 +90,17 @@ function dateFormat(options: Intl.DateTimeFormatOptions, locales?: string | stri
   return formatter;
 }
 
+/**
+ * The currency `Intl` is asked about for a code it refuses, which is any that is
+ * not three letters. ISO keeps this one for testing, so no locale has a symbol
+ * for it and the code goes where that locale puts a code.
+ */
+const STAND_IN_CURRENCY = "XTS";
+
 export function formatMoney(amount: string, currency: string, locales?: string | string[]) {
+  // "USDT" threw, and the figure came back as it is stored: no grouping, and a
+  // point beside figures written with a comma.
+  const asked = /^[A-Za-z]{3}$/.test(currency) ? currency : STAND_IN_CURRENCY;
   try {
     const match = /^(-?)(\d+)(?:\.(\d{1,18}))?$/.exec(amount);
     if (!match) return `${amount} ${currency}`;
@@ -84,7 +108,7 @@ export function formatMoney(amount: string, currency: string, locales?: string |
     const [, sign, integer, fraction = ""] = match;
     const baseFormatter = numberFormat(locales, {
       style: "currency",
-      currency,
+      currency: asked,
     });
     const currencyDigits = baseFormatter.resolvedOptions().minimumFractionDigits ?? 0;
     // A real currency is shown at its own precision, so a stored value carrying
@@ -103,7 +127,7 @@ export function formatMoney(amount: string, currency: string, locales?: string |
     }
     const template = numberFormat(locales, {
       style: "currency",
-      currency,
+      currency: asked,
       minimumFractionDigits: fractionDigits,
       maximumFractionDigits: fractionDigits,
     }).formatToParts(sign ? -1n : 1n);
@@ -134,6 +158,7 @@ export function formatMoney(amount: string, currency: string, locales?: string |
         if (part.type === "fraction") {
           return localizedFraction;
         }
+        if (part.type === "currency" && asked !== currency) return currency;
         return part.value;
       })
       .join("");
@@ -278,6 +303,9 @@ export function moneyRemainder(total: string, shares: readonly string[]) {
   }
   return moneyFromUnits(remaining);
 }
+
+/** Whether this is an amount already, rather than text still waiting to be read as one. */
+export const isMoney = (text: string) => moneyUnits(text) !== null;
 
 /** Several decimal money strings added up exactly. */
 export function sumMoney(amounts: readonly string[]) {

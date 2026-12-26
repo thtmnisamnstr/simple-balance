@@ -24,7 +24,8 @@
  * serialized — on a one-connection pool that is the difference between an
  * export and an outage for as long as the file takes to build.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { Decimal } from "decimal.js";
 import {
   and,
   asc,
@@ -41,7 +42,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
-import { ZodError } from "zod";
+import { type z, ZodError } from "zod";
 import type { Actor, CategoryKind, CounterKind, EntryType, Theme } from "../../shared/domain.js";
 import {
   counterKinds,
@@ -103,12 +104,14 @@ import {
   ledgerMoveEntryRefusal,
   planLedgerFileMove,
   type LedgerFileMoveResult,
+  type WrittenReference,
 } from "../../shared/ledger-file-move.js";
-import { normalizeHumanName } from "../../shared/names.js";
+import { listed, normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import { addDays, startOfDayIn, todayIn } from "../../shared/recurrence-dates.js";
 import { APP_VERSION } from "../../shared/version.js";
-import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { getDb, type DbTransaction } from "../db/client.js";
+import { BATCH_ROWS } from "../db/fair-share.js";
 import {
   auditEvents,
   budgetEntries,
@@ -120,6 +123,7 @@ import {
   postings,
   recurrences,
   stagedTransactions,
+  tags,
   templateNotifications,
   transactionLegs,
   transactionTemplates,
@@ -134,7 +138,8 @@ import {
   type TransactionRow,
 } from "../db/schema.js";
 import { ledgerFileRowsMoved, ledgerFileRowsStaged, ledgerWrites } from "../metrics.js";
-import { accountFreeze, createAccount, listAccounts, postClosingBalance } from "./accounts.js";
+import { createAccount, listAccounts, postClosingBalance } from "./accounts.js";
+import { type Batches, chunksOf, inBatches, type Reading, undone, writeRows } from "./batches.js";
 import { getEntitlement } from "./billing.js";
 import { createBudgetPlan, planView, setBudgetEntry } from "./budgets.js";
 import { createCategory } from "./categories.js";
@@ -143,27 +148,29 @@ import { AppError, conflict, notFound, retold, validationError, zodIssues } from
 import {
   canonicalDecimal,
   countAfterCommit,
-  flushDeferredCounts,
-  getIdempotent,
+  decimal,
   isUniqueViolation,
   lockAccountNamespace,
   lockAccountReferences,
   lockCategoryNamespace,
-  lockIdempotencyKey,
   lockPayeeNamespace,
   lockRecurrenceNamespace,
   lockTransactionTemplateNamespace,
   serializeRow,
-  setIdempotent,
   withoutUserId,
   writeAudit,
 } from "./helpers.js";
 import { getPreferences, setPreferences } from "./preferences.js";
 import { createRecurrence, ruleOf } from "./recurrences.js";
+import { DRAFT_TAG_IDS } from "./staged-sql.js";
 import { insertImportedStages } from "./staging.js";
 import { createTransactionTemplate } from "./transaction-templates.js";
 import {
+  type AccountReference,
+  type CategoryReference,
   createTransactionWithinTx,
+  loadLedgerReferences,
+  prepareTransaction,
   setTransactionDeleted,
   transactionToDraft,
 } from "./transactions.js";
@@ -192,7 +199,12 @@ export type LedgerSnapshot = {
   /** The day the balance checks describe: today, or the range's end when that is earlier. */
   readonly throughDate: string;
   /** The person's settings, or null when they were left out or never chosen. */
-  readonly preferences: { timezone: string; defaultCurrency: string; theme: string } | null;
+  readonly preferences: {
+    timezone: string;
+    defaultCurrency: string;
+    theme: string;
+    suggestCategories?: false;
+  } | null;
   readonly accounts: readonly AccountRow[];
   /**
    * Each account's signed posting sum as of `throughDate`, or null when the
@@ -208,6 +220,8 @@ export type LedgerSnapshot = {
   readonly frozen: ReadonlySet<string>;
   readonly groups: readonly CategoryGroupRow[];
   readonly categories: readonly CategoryRow[];
+  /** Each tag's name by its id. */
+  readonly tags: ReadonlyMap<string, string>;
   readonly templates: readonly TemplateRow[];
   readonly notifications: ReadonlyMap<string, NotificationRow>;
   readonly recurrences: readonly RecurrenceRow[];
@@ -268,21 +282,8 @@ export async function exportLedgerFile(
   options: LedgerFileExportLimits,
 ): Promise<{ ledgerFile: string; rowCount: number; fileName: string }> {
   const selection = ledgerFileSelectionSchema.parse(input);
-  const snapshot = await getDb().transaction(
-    (tx) => readLedgerSnapshot(tx, actor, selection, options),
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
-  const parsed = parseLedgerFile(assembleLedgerFile(selection, snapshot, new Date()));
-  if (!parsed.ok) {
-    // The exporter's own defect, or a stored row nobody foresaw, and either way
-    // a 500 rather than a refusal: nothing the caller sent can fix it. The paths
-    // and nothing else go into the message, because both transports log it
-    // through `log.failure` and an issue's sentence quotes keys, which are
-    // people's account and category names.
-    const fields = parsed.issues.map((issue) => issue.field || "(file)").join(", ");
-    throw new Error(`A Simple Balance file failed its own reader at ${fields}`);
-  }
-  const ledgerFile = serializeLedgerFile(parsed.file);
+  const { file, today } = await readLedgerFile(actor, selection, options);
+  const ledgerFile = serializeLedgerFile(file);
   if (options.maxBytes !== undefined) {
     // Measured the way the import's own schema measures a part, so a file
     // let through here is never one the import refuses for its size.
@@ -297,9 +298,35 @@ export async function exportLedgerFile(
   }
   return {
     ledgerFile,
-    rowCount: ledgerFileRowCount(parsed.file),
-    fileName: ledgerFileName(snapshot.today, parsed.file.scope.accounts),
+    rowCount: ledgerFileRowCount(file),
+    fileName: ledgerFileName(today, file.scope.accounts),
   };
+}
+
+/**
+ * The ledger as a file holds it, before it is written as any one kind: a
+ * statement in another program's format is made from the same one.
+ */
+export async function readLedgerFile(
+  actor: Actor,
+  selection: LedgerFileSelection,
+  options: Omit<LedgerFileExportLimits, "maxBytes">,
+): Promise<{ file: LedgerFile; today: string }> {
+  const snapshot = await getDb().transaction(
+    (tx) => readLedgerSnapshot(tx, actor, selection, options),
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+  const parsed = parseLedgerFile(assembleLedgerFile(selection, snapshot, new Date()));
+  if (!parsed.ok) {
+    // The exporter's own defect, or a stored row nobody foresaw, and either way
+    // a 500 rather than a refusal: nothing the caller sent can fix it. The paths
+    // and nothing else go into the message, because both transports log it
+    // through `log.failure` and an issue's sentence quotes keys, which are
+    // people's account and category names.
+    const fields = parsed.issues.map((issue) => issue.field || "(file)").join(", ");
+    throw new Error(`A Simple Balance file failed its own reader at ${fields}`);
+  }
+  return { file: parsed.file, today: snapshot.today };
 }
 
 /**
@@ -373,6 +400,10 @@ async function readLedgerSnapshot(
     .from(categories)
     .where(eq(categories.userId, actor.userId))
     .orderBy(asc(categories.createdAt), asc(categories.id));
+  const tagRows = await tx
+    .select({ id: tags.id, name: tags.name })
+    .from(tags)
+    .where(eq(tags.userId, actor.userId));
   // Every template, even with templates left out, because an entry made from
   // one still names it and the file carries that name as a reference.
   const templates = await tx
@@ -454,6 +485,9 @@ async function readLedgerSnapshot(
             timezone: stored.timezone,
             defaultCurrency: stored.defaultCurrency,
             theme: stored.theme,
+            // Said only when it is off, so that a file from somebody who never
+            // touched it is still one an earlier release can read.
+            ...(stored.suggestCategories ? {} : { suggestCategories: false }),
           }
         : null,
     accounts,
@@ -476,6 +510,7 @@ async function readLedgerSnapshot(
     ),
     groups,
     categories: categoryRows,
+    tags: new Map(tagRows.map((row) => [row.id, row.name])),
     templates,
     notifications: new Map(notifications.map((row) => [row.templateId, row])),
     recurrences: recurrenceRows,
@@ -601,10 +636,18 @@ function capWayOut(kinds: ReadonlySet<LedgerFileKind>): string {
     : "Budget amounts have no date to narrow them by, so this export cannot carry this many.";
 }
 
-/** "a", "a and b", "a, b and c": the house's list, with no serial comma. */
-function listed(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+/** How many bytes the tags these rows name come to, by the names a file writes. */
+async function tagNameBytes(tx: DbTransaction, actor: Actor, tagged: SQL): Promise<number> {
+  const { rows: used } = await tx.execute<{ tag_id: string; times: number }>(sql`
+    select tag_id::text as tag_id, count(*)::int as times
+    from (${tagged}) as tagged group by tag_id`);
+  if (!used.length) return 0;
+  const names = await tx
+    .select({ id: tags.id, name: tags.name })
+    .from(tags)
+    .where(eq(tags.userId, actor.userId));
+  const bytes = new Map(names.map(({ id, name }) => [id, utf8Length(JSON.stringify(name)) + 1]));
+  return used.reduce((sum, { tag_id, times }) => sum + times * (bytes.get(tag_id) ?? 0), 0);
 }
 
 /**
@@ -620,7 +663,9 @@ function listed(items: readonly string[]): string {
  * memory, which is the whole point of counting first. A split's legs are
  * counted whole, zeroed ones too, because the export reads every one of them;
  * an entry's own fields only for their free text, since the rest is the same
- * size on every row and the row cap already bounds it.
+ * size on every row and the row cap already bounds it. Tags are stored as ids
+ * and written as names, twenty of up to 120 characters to a record, so their
+ * names are what is counted.
  */
 async function countRows(
   tx: DbTransaction,
@@ -635,7 +680,7 @@ async function countRows(
     const [row] = await tx
       .select({
         total: count(),
-        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0)), 0)::text`,
+        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0) + coalesce(octet_length(${transactions.destinationExternalId}), 0) + coalesce(octet_length(${transactions.links}::text), 0)), 0)::text`,
       })
       .from(transactions)
       .where(and(...entryScope));
@@ -660,6 +705,18 @@ async function countRows(
         ),
       );
     contentBytes += Number(legs?.bytes ?? 0);
+    contentBytes += await tagNameBytes(
+      tx,
+      actor,
+      sql`
+        select unnest(${transactions.tagIds}) as tag_id from ${transactions}
+        where ${and(...entryScope)}
+        union all
+        select unnest(${transactionLegs.tagIds}) from ${transactionLegs}
+        join ${transactions} on ${transactions.userId} = ${transactionLegs.userId}
+          and ${transactions.id} = ${transactionLegs.transactionId}
+        where ${transactionLegs.userId} = ${actor.userId} and ${and(...entryScope)}`,
+    );
   }
   if (kinds.has("staged")) {
     const [row] = await tx
@@ -673,6 +730,17 @@ async function countRows(
       );
     total += row?.total ?? 0;
     contentBytes += Number(row?.bytes ?? 0);
+    contentBytes += await tagNameBytes(
+      tx,
+      actor,
+      sql`
+        select named.tag_id from ${stagedTransactions}
+        cross join lateral jsonb_array_elements_text(
+          jsonb_path_query_array(${stagedTransactions.draft}, ${DRAFT_TAG_IDS})
+        ) as named (tag_id)
+        where ${stagedTransactions.userId} = ${actor.userId}
+          and ${stagedTransactions.status} = 'staged'`,
+    );
   }
   if (kinds.has("budgets")) {
     const [row] = await tx
@@ -875,6 +943,8 @@ const STAGED_PASSTHROUGH = [
   "categoryKind",
   "notes",
   "externalId",
+  "destinationExternalId",
+  "links",
 ] as const;
 const STAGED_AMOUNTS = ["amount", "sourceAmount", "destinationAmount"] as const;
 
@@ -957,6 +1027,13 @@ export function assembleLedgerFile(
   const group = naming(groupKeys, named.groups);
   const template = naming(templateKeys, named.templates);
 
+  /** The tags a record carries by name, whether it holds them by id or by name. */
+  const tagged = ({ tagIds, tagNames }: { tagIds?: unknown; tagNames?: unknown }) => {
+    const ids = Array.isArray(tagIds) ? tagIds.flatMap((id) => snapshot.tags.get(id) ?? []) : [];
+    const names = Array.isArray(tagNames) ? [...ids, ...tagNames] : (tagNames ?? ids);
+    return Array.isArray(names) && !names.length ? {} : { tagNames: names };
+  };
+
   const entries = snapshot.entries.map((row) => {
     const draft = transactionToDraft(row, snapshot.legs.get(row.id) ?? []);
     const common = {
@@ -971,6 +1048,8 @@ export function assembleLedgerFile(
       ...present("description", draft.description),
       ...present("notes", draft.notes),
       ...present("externalId", draft.externalId),
+      ...tagged(draft),
+      ...(draft.links?.length ? { links: draft.links } : {}),
       ...present("template", template(draft.templateId)),
       ...(row.deletedAt === null ? {} : { deleted: true }),
       ...present("category", category(draft.categoryId)),
@@ -983,12 +1062,14 @@ export function assembleLedgerFile(
         to: account(draft.toAccountId),
         sourceAmount: draft.sourceAmount,
         destinationAmount: draft.destinationAmount,
+        ...present("destinationExternalId", draft.destinationExternalId),
       };
     }
     const legs = draft.legs?.map((leg) => ({
       category: category(leg.categoryId) ?? null,
       amount: leg.amount,
       ...present("note", leg.note),
+      ...tagged(leg),
     }));
     const side =
       draft.type === "deposit"
@@ -1036,6 +1117,7 @@ export function assembleLedgerFile(
       ...present("to", account(stored.toAccountId)),
       ...present("category", category(stored.categoryId)),
       ...present("template", template(stored.templateId)),
+      ...tagged(stored),
     };
     for (const field of STAGED_AMOUNTS) {
       if (stored[field] !== undefined) draft[field] = stagedAmount(stored[field]);
@@ -1046,6 +1128,7 @@ export function assembleLedgerFile(
       draft.legs = stored.legs.map((leg) => ({
         ...pick(leg, ["categoryName", "categoryKind", "note"]),
         ...present("category", category(leg.categoryId)),
+        ...tagged(leg),
         ...(leg.amount === undefined ? {} : { amount: stagedAmount(leg.amount) }),
       }));
     }
@@ -1068,11 +1151,13 @@ export function assembleLedgerFile(
             ...present("from", account(stored.fromAccountId)),
             ...present("to", account(stored.toAccountId)),
             ...present("category", category(stored.categoryId)),
+            ...tagged(stored),
             ...(Array.isArray(stored.legs)
               ? {
                   legs: stored.legs.filter(isRecord).map((leg) => ({
                     ...pick(leg, ["categoryName", "amount", "note"]),
                     ...present("category", category(leg.categoryId)),
+                    ...tagged(leg),
                   })),
                 }
               : {}),
@@ -1139,11 +1224,13 @@ export function assembleLedgerFile(
                   "notes",
                 ]),
                 ...present("category", category(shape.categoryId)),
+                ...tagged(shape),
                 ...(Array.isArray(shape.legs)
                   ? {
                       legs: shape.legs.filter(isRecord).map((leg) => ({
                         ...pick(leg, ["categoryName", "amount", "note"]),
                         ...present("category", category(leg.categoryId)),
+                        ...tagged(leg),
                       })),
                     }
                   : {}),
@@ -1400,7 +1487,8 @@ function readPart(text: string): LedgerFile {
  *   entry is a decision about it and importing it again would undo that;
  * - a waiting row's own id, which is the origin its export wrote when the row
  *   never had one of its own;
- * - a waiting row's `import_origin`;
+ * - a waiting row's `import_origin`, and either of a row that was joined to
+ *   another as one transfer, which is here as half of that transfer;
  * - the id of a row with no origin that has been committed, which is the
  *   origin its entry is exported under from then on (`readCommittedFrom`), so
  *   a file written while the row waited is still skipped once it is in the
@@ -1430,11 +1518,12 @@ async function findImportOrigins(
        and import_origin = any(${wanted()})
     union
     select id::text from staged_transaction
-     where user_id = ${actor.userId} and status = 'staged' and id = any(${wanted()})
+     where user_id = ${actor.userId} and status in ('staged', 'joined')
+       and id = any(${wanted()})
     union
     select import_origin::text from staged_transaction
-     where user_id = ${actor.userId} and status = 'staged' and import_origin is not null
-       and import_origin = any(${wanted()})
+     where user_id = ${actor.userId} and status in ('staged', 'joined')
+       and import_origin is not null and import_origin = any(${wanted()})
     union
     select id::text from staged_transaction
      where user_id = ${actor.userId} and status = 'committed' and import_origin is null
@@ -1664,6 +1753,7 @@ async function readLedgerFileFacts(
         timezone: stored.timezone,
         defaultCurrency: stored.defaultCurrency,
         theme: stored.theme as Theme,
+        ...(stored.suggestCategories ? {} : { suggestCategories: false }),
       },
     },
     rows: {
@@ -1740,14 +1830,40 @@ async function lockNamedAccounts(
   return new Set(locked);
 }
 
-/** What creating a part's records leaves for the rest of the part to do. */
-type RecordsWritten = {
-  readonly budgetEntriesCreated: number;
-  /** Accounts created archived, which a move closes once its transactions are in. */
-  readonly archivedAccounts: ReadonlySet<string>;
-  /** Categories created archived, which a move files the file's transactions under. */
-  readonly archivedCategories: ReadonlySet<string>;
-};
+/**
+ * Every lock a part's writes take, up front and in the order `helpers.ts` asks
+ * for, so nothing the services below take afterward can deadlock against
+ * another write: each re-takes these for free, and a record a part creates has
+ * an id nobody else can know yet. The payee lock is the one that makes what is
+ * read under them what the writes meet: every path by which a person or an
+ * agent writes an entry or stages a row takes it.
+ */
+async function lockForPart(
+  tx: DbTransaction,
+  actor: Actor,
+  file: LedgerFile,
+  decisions: readonly LedgerFileDecision[],
+): Promise<Set<string>> {
+  const locked = await lockNamedAccounts(tx, actor, file, decisions);
+  await lockAccountNamespace(tx, actor);
+  await lockCategoryNamespace(tx, actor);
+  await lockPayeeNamespace(tx, actor);
+  await lockTransactionTemplateNamespace(tx, actor);
+  await lockRecurrenceNamespace(tx, actor);
+  return locked;
+}
+
+/** What one record a part wrote was, for the rest of the part and for a later try of it. */
+type RecordWritten =
+  | { readonly kind: "preferences" | "budget_entry" }
+  | {
+      readonly kind: LedgerImportKind;
+      readonly key: string;
+      readonly id: string;
+      /** Archived as it came in, which only a move writes transactions into. */
+      readonly archived: boolean;
+    };
+type RecordStep = (tx: DbTransaction) => Promise<RecordWritten>;
 
 /**
  * A file's archive instant, never later than now. The instant is the file's to
@@ -1763,9 +1879,9 @@ const archivedNoLaterThanNow = (instant: string) =>
   new Date(Math.min(Date.parse(instant), Date.now()));
 
 /**
- * Create every record a plan says to create, in the order records name each
- * other, filling `created` with each one's id under `ledgerCreatedKey` so
- * `resolve` finds what an earlier step made.
+ * Everything a part writes that is not a transaction, one record to a step and
+ * in the order records name each other. Each step leaves its id in `created`
+ * under `ledgerCreatedKey`, so `resolve` finds what an earlier one made.
  *
  * One function for the add and the move, because what a record becomes is the
  * plan's to say and how it is created is the services': two copies would be
@@ -1773,56 +1889,71 @@ const archivedNoLaterThanNow = (instant: string) =>
  * been held to the books once. A move differs in three places, each said where
  * it happens: an archived category arrives archived, at the instant it was
  * archived where the file came from; an account arriving archived keeps that
- * instant too and is left for the end of the part to close, once its
- * transactions are in it; and recurring transactions are left to the file's
- * last part.
+ * instant too and is closed by the batch that wrote into it; and recurring
+ * transactions are left to the end of the file's last part, which is what
+ * `last` holds.
  */
-async function writePlannedRecords(
-  tx: DbTransaction,
+function recordSteps(
   actor: Actor,
   input: {
     readonly file: LedgerFile;
     readonly facts: LedgerFileFacts;
     readonly planned: LedgerFilePlanned;
     readonly decisions: readonly LedgerFileDecision[];
-    readonly created: Map<string, string>;
     /** Null for an add. */
     readonly move: { readonly lastPart: boolean } | null;
   },
-): Promise<RecordsWritten> {
-  const { file, facts, planned, decisions, created, move } = input;
+  created: Map<string, string>,
+): { first: RecordStep[]; last: RecordStep[] } {
+  const { file, facts, planned, decisions, move } = input;
   const { plan } = planned;
   const ref: LedgerRefResolver = (kind, key) => planned.resolve(kind, key, created);
-  const creating = (kind: LedgerImportKind) =>
-    plan.records.filter((record) => record.kind === kind && record.action === "create");
   const audit = { auditOperation: ADD_OPERATION };
   const byKey = <T extends { key: string }>(rows: readonly T[]) =>
     new Map(rows.map((row) => [row.key, row]));
-  const archivedAccounts = new Set<string>();
-  const archivedCategories = new Set<string>();
+  const steps = (
+    kind: LedgerImportKind,
+    create: (
+      record: LedgerFilePlan["records"][number],
+      tx: DbTransaction,
+    ) => Promise<{ id: string; archived?: boolean }>,
+  ): RecordStep[] =>
+    plan.records
+      .filter((record) => record.kind === kind && record.action === "create")
+      .map((record) => async (tx) => {
+        const { id, archived = false } = await create(record, tx);
+        created.set(ledgerCreatedKey(kind, record.key), id);
+        return { kind, key: record.key, id, archived };
+      });
 
   // Settings first, because the timezone decides the day a recurrence first
   // proposes and the day an account arriving archived is closed on.
   // `ifUnchosen` where nothing was chosen here when this was read, so a
   // choice somebody made since, in another tab, wins over the file.
-  if (plan.preferences.action === "apply" && file.preferences !== null) {
-    await setPreferences(
-      actor,
-      { ...file.preferences, ifUnchosen: !facts.here.preferences.chosen },
-      tx,
-    );
-  }
+  const { preferences } = file;
+  const settings: RecordStep[] =
+    plan.preferences.action === "apply" && preferences !== null
+      ? [
+          async (tx) => {
+            await setPreferences(
+              actor,
+              { ...preferences, ifUnchosen: !facts.here.preferences.chosen },
+              tx,
+            );
+            return { kind: "preferences" };
+          },
+        ]
+      : [];
 
   const groups = byKey(file.groups);
-  for (const record of creating("group")) {
-    const made = await createCategoryGroup(
+  const groupSteps = steps("group", (record, tx) =>
+    createCategoryGroup(
       actor,
       ledgerGroupInput(groups.get(record.key)!, record.importName!),
       audit,
       tx,
-    );
-    created.set(ledgerCreatedKey("group", record.key), made.id);
-  }
+    ),
+  );
   // An add brings a category archived where it came from in use: a row filed
   // under an archived category cannot be committed, and a category takes no
   // place, so nothing is saved by making somebody restore it first, and the
@@ -1830,7 +1961,7 @@ async function writePlannedRecords(
   // filed under it without the queue, so its plan has it arrive archived, at
   // the instant it was archived there.
   const categoryRecords = byKey(file.categories);
-  for (const record of creating("category")) {
+  const categorySteps = steps("category", async (record, tx) => {
     const source = categoryRecords.get(record.key)!;
     const archivedAt =
       move !== null && record.arrivesArchived && source.detail === "full" && source.archivedAt
@@ -1842,104 +1973,151 @@ async function writePlannedRecords(
       archivedAt === undefined ? audit : { ...audit, archivedAt },
       tx,
     );
-    created.set(ledgerCreatedKey("category", record.key), id);
-    if (archivedAt !== undefined) archivedCategories.add(id);
-  }
+    return { id, archived: archivedAt !== undefined };
+  });
   const accounts = byKey(file.accounts);
-  const openings = new Map(
+  const openings = openingDatesDecided(decisions);
+  const accountSteps = steps("account", async (record, tx) => {
+    const source = accounts.get(record.key)!;
+    // A move writes an archived account's history into it before closing it,
+    // so it can close it on the day it closed where the file came from, and
+    // it closes it once for each batch that wrote into it, rather than here
+    // and again after every transaction. An add closes it today, because its
+    // history waits in Staged. One chosen to arrive archived is archived now
+    // either way: it was live where the file came from.
+    const archivedAt =
+      move !== null && source.detail === "full" && source.archivedAt !== null
+        ? archivedNoLaterThanNow(source.archivedAt)
+        : undefined;
+    const archived = move !== null && record.arrivesArchived;
+    const { id } = await createAccount(
+      actor,
+      ledgerAccountInput(source, record.importName!, file, openings.get(record.key)),
+      {
+        ...audit,
+        arriveArchived: record.arrivesArchived,
+        ...(archived
+          ? { deferClose: true, ...(archivedAt === undefined ? {} : { archivedAt }) }
+          : {}),
+      },
+      tx,
+    );
+    return { id, archived };
+  });
+  // Planned only where the file has the whole of one.
+  const templates = new Map(
+    file.templates.flatMap((template) =>
+      template.detail === "full" ? [[template.key, template] as const] : [],
+    ),
+  );
+  const templateSteps = steps("template", (record, tx) => {
+    const { input: template, lastNotifiedDate } = ledgerTemplateInput(
+      templates.get(record.key)!,
+      record.importName!,
+      ref,
+    );
+    return createTransactionTemplate(actor, template, { ...audit, lastNotifiedDate }, tx);
+  });
+  const recurrenceRecords = byKey(file.recurrences);
+  const recurrenceSteps = steps("recurrence", (record, tx) => {
+    const { input: recurrence, lastOccurrenceDate } = ledgerRecurrenceInput(
+      recurrenceRecords.get(record.key)!,
+      record.importName!,
+      ref,
+    );
+    return createRecurrence(actor, recurrence, { ...audit, lastOccurrenceDate }, tx);
+  });
+  const plans = new Map(file.budgets.plans.map((each) => [ledgerBudgetPlanKey(each), each]));
+  const planSteps = steps("budget_plan", (record, tx) =>
+    createBudgetPlan(actor, ledgerBudgetPlanInput(plans.get(record.key)!, ref), audit, tx),
+  );
+  const entrySteps = file.budgets.entries
+    .filter((entry) => planned.budgetEntryAction(entry) === "create")
+    .map((entry): RecordStep => async (tx) => {
+      await setBudgetEntry(actor, ledgerBudgetEntryInput(entry, ref), audit, tx);
+      return { kind: "budget_entry" };
+    });
+
+  const before = [...settings, ...groupSteps, ...categorySteps, ...accountSteps, ...templateSteps];
+  const after = [...planSteps, ...entrySteps];
+  if (move === null) return { first: [...before, ...recurrenceSteps, ...after], last: [] };
+  // A move creates them with its last part alone, and after every row of it.
+  // One created sooner could propose its next occurrence before the next part
+  // lands, and a row nobody imported waiting in Staged is exactly what ends a
+  // ledger's taking the rest of the file straight into the books. The plan
+  // says so on each, and counts them.
+  return { first: [...before, ...after], last: move.lastPart ? recurrenceSteps : [] };
+}
+
+const openingDatesDecided = (decisions: readonly LedgerFileDecision[]) =>
+  new Map(
     decisions.flatMap((decision) =>
       decision.kind === "account" && decision.action === "create" && decision.openingDate
         ? [[decision.key, decision.openingDate] as const]
         : [],
     ),
   );
-  for (const record of creating("account")) {
-    const source = accounts.get(record.key)!;
-    // A move writes an archived account's history into it before closing it,
-    // so it can close it on the day it closed where the file came from, and
-    // it closes it once, at the end of the part, rather than here and again
-    // after every transaction. An add closes it today, because its history
-    // waits in Staged. One chosen to arrive archived is archived now either
-    // way: it was live where the file came from.
-    const archivedAt =
-      move !== null && source.detail === "full" && source.archivedAt !== null
-        ? archivedNoLaterThanNow(source.archivedAt)
-        : undefined;
-    const made = await createAccount(
-      actor,
-      ledgerAccountInput(source, record.importName!, file, openings.get(record.key)),
-      {
-        ...audit,
-        arriveArchived: record.arrivesArchived,
-        ...(move !== null && record.arrivesArchived
-          ? { deferClose: true, ...(archivedAt === undefined ? {} : { archivedAt }) }
-          : {}),
+
+/** Carries out a part's record steps, a batch at a time, and says what each one made. */
+async function writeRecords(
+  batches: Batches,
+  actor: Actor,
+  name: string,
+  steps: readonly RecordStep[],
+  created: Map<string, string>,
+  lock: (tx: DbTransaction) => Promise<unknown>,
+): Promise<RecordWritten[]> {
+  const written: RecordWritten[] = [];
+  for (const [index, chunk] of chunksOf(steps).entries()) {
+    const batch = await batches.write(
+      `${name}-${index}`,
+      async (tx) => {
+        await lock(tx);
+        const made: RecordWritten[] = [];
+        for (const step of chunk) made.push(await step(tx));
+        // Its transactions come in a later batch, and until they do it holds
+        // its opening in a ledger whose totals leave archived accounts out.
+        if (batches.divided) await closeWritten(tx, actor, archivedAmong(made, "account"));
+        return made;
       },
-      tx,
+      { rows: (made) => made.filter((record) => record.kind === "budget_entry").length },
     );
-    created.set(ledgerCreatedKey("account", record.key), made.id);
-    if (record.arrivesArchived) archivedAccounts.add(made.id);
+    for (const record of batch) {
+      // Where an earlier try wrote the batch, its steps never ran in this one.
+      if ("id" in record) created.set(ledgerCreatedKey(record.kind, record.key), record.id);
+    }
+    written.push(...batch);
   }
-  const templates = byKey(file.templates);
-  for (const record of creating("template")) {
-    const source = templates.get(record.key)!;
-    if (source.detail !== "full") continue;
-    const { input: template, lastNotifiedDate } = ledgerTemplateInput(
-      source,
-      record.importName!,
-      ref,
-    );
-    const made = await createTransactionTemplate(
-      actor,
-      template,
-      {
-        ...audit,
-        lastNotifiedDate,
-      },
-      tx,
-    );
-    created.set(ledgerCreatedKey("template", record.key), made.id);
+  return written;
+}
+
+const archivedAmong = (records: readonly RecordWritten[], kind: WrittenReference) =>
+  records.flatMap((record) =>
+    "id" in record && record.kind === kind && record.archived ? [record.id] : [],
+  );
+
+/**
+ * Leave each archived account holding nothing, from the day it was archived.
+ *
+ * Read again for its stored instant, which is the source's for one archived
+ * there, now for one chosen to arrive archived, and its own for one archived
+ * here; the close anchors on that instant's day in the timezone the settings
+ * may just have set. One somebody restored since the plan is theirs, and open.
+ */
+async function closeWritten(tx: DbTransaction, actor: Actor, ids: Iterable<string>) {
+  const wanted = [...new Set(ids)];
+  if (!wanted.length) return;
+  const accounts = await tx
+    .select({
+      id: ledgerAccounts.id,
+      currency: ledgerAccounts.currency,
+      archivedAt: ledgerAccounts.archivedAt,
+    })
+    .from(ledgerAccounts)
+    .where(and(eq(ledgerAccounts.userId, actor.userId), inArray(ledgerAccounts.id, wanted)));
+  for (const account of accounts) {
+    if (account.archivedAt !== null) await postClosingBalance(tx, actor, account, true);
   }
-  // A move creates them with its last part alone. One created by an earlier
-  // part could propose its next occurrence before the next part lands, and a
-  // row nobody imported waiting in Staged is exactly what ends a ledger's
-  // taking the rest of the file straight into the books. The plan says so on
-  // each, and counts them.
-  const recurrenceRecords = byKey(file.recurrences);
-  for (const record of move === null || move.lastPart ? creating("recurrence") : []) {
-    const { input: recurrence, lastOccurrenceDate } = ledgerRecurrenceInput(
-      recurrenceRecords.get(record.key)!,
-      record.importName!,
-      ref,
-    );
-    const made = await createRecurrence(
-      actor,
-      recurrence,
-      {
-        ...audit,
-        lastOccurrenceDate,
-      },
-      tx,
-    );
-    created.set(ledgerCreatedKey("recurrence", record.key), made.id);
-  }
-  const plans = new Map(file.budgets.plans.map((each) => [ledgerBudgetPlanKey(each), each]));
-  for (const record of creating("budget_plan")) {
-    const made = await createBudgetPlan(
-      actor,
-      ledgerBudgetPlanInput(plans.get(record.key)!, ref),
-      audit,
-      tx,
-    );
-    created.set(ledgerCreatedKey("budget_plan", record.key), made.id);
-  }
-  let budgetEntriesCreated = 0;
-  for (const entry of file.budgets.entries) {
-    if (planned.budgetEntryAction(entry) !== "create") continue;
-    await setBudgetEntry(actor, ledgerBudgetEntryInput(entry, ref), audit, tx);
-    budgetEntriesCreated += 1;
-  }
-  return { budgetEntriesCreated, archivedAccounts, archivedCategories };
 }
 
 /** The plan a part carried out, with the id of every record it created filled in. */
@@ -1956,8 +2134,14 @@ function withCreatedIds(
   };
 }
 
+type FileRow = { draft: Record<string, unknown>; rawData: unknown; importOrigin: string };
+
 /** The file's own staged rows not already here, as the rows they stage again as. */
-function stagedRowsOf(file: LedgerFile, found: ReadonlySet<string>, ref: LedgerRefResolver) {
+function stagedRowsOf(
+  file: LedgerFile,
+  found: ReadonlySet<string>,
+  ref: LedgerRefResolver,
+): FileRow[] {
   return file.staged
     .filter((row) => !found.has(row.id))
     .map((row) => ({
@@ -1974,60 +2158,90 @@ function stagedRowsOf(file: LedgerFile, found: ReadonlySet<string>, ref: LedgerR
  * nothing would be a filter that finds nothing.
  */
 async function stageFileRows(
-  tx: DbTransaction,
+  batches: Batches,
   actor: Actor,
-  rows: readonly { draft: Record<string, unknown>; rawData: unknown; importOrigin: string }[],
+  rows: readonly FileRow[],
   batch: { fileName: string; fileHash: string; part: { index: number; count: number } },
+  lock: (tx: DbTransaction) => Promise<unknown>,
   onProgress?: (event: ProgressEvent) => void,
-): Promise<{ importBatchId: string | null; needsReview: number }> {
-  if (!rows.length) return { importBatchId: null, needsReview: 0 };
-  const [created] = await tx
-    .insert(importBatches)
-    .values({
-      userId: actor.userId,
-      kind: "ledger_file",
-      fileName: batch.fileName,
-      fileHash: batch.fileHash,
-      // A CSV's two columns, which mean nothing for a file of JSON: no
-      // delimiter, and in place of a column mapping the format and the part,
-      // which is what somebody reading the batch can use.
-      delimiter: "",
-      mapping: { format: LEDGER_FILE_FORMAT, part: batch.part },
-      rowCount: rows.length,
-    })
-    .returning();
-  await writeAudit(tx, actor, {
-    entityType: "import_batch",
-    entityId: created!.id,
-    operation: "create",
-    after: serializeRow(created),
+): Promise<{ importBatchId: string | null; staged: number; needsReview: number }> {
+  if (!rows.length) return { importBatchId: null, staged: 0, needsReview: 0 };
+  const importBatchId = await batches.write("batch", async (tx) => {
+    const [created] = await tx
+      .insert(importBatches)
+      .values({
+        userId: actor.userId,
+        kind: "ledger_file",
+        fileName: batch.fileName,
+        fileHash: batch.fileHash,
+        // A CSV's two columns, which mean nothing for a file of JSON: no
+        // delimiter, and in place of a column mapping the format and the part,
+        // which is what somebody reading the batch can use.
+        delimiter: "",
+        mapping: { format: LEDGER_FILE_FORMAT, part: batch.part },
+        rowCount: rows.length,
+      })
+      .returning();
+    await writeAudit(tx, actor, {
+      entityType: "import_batch",
+      entityId: created!.id,
+      operation: "create",
+      after: serializeRow(created),
+    });
+    return created!.id;
   });
-  const importBatchId = created!.id;
-  const staged = await insertImportedStages(
-    tx,
-    actor,
-    rows.map((row) => ({ ...row, importBatchId })),
-    onProgress,
-    { auditOperation: ADD_OPERATION },
-  ).catch((error: unknown) => {
-    // The waiting-row index refusing a second row for one origin: another
-    // import staged it between this one's lookup and its insert, which the
-    // locks make rare and the index makes harmless.
-    if (isUniqueViolation(error, "staged_user_import_origin_unique")) {
-      throw conflict(
-        "Another import staged this file's transactions a moment ago. Check file again.",
-        undefined,
-        "Another import staged this file's transactions a moment ago. Call preview_ledger_file again, and send what it now says.",
-      );
-    }
-    throw error;
-  });
-  return {
-    importBatchId,
-    needsReview: staged.filter(
-      (row) => (row.validationIssues as unknown[]).length > 0 || row.duplicateOfId !== null,
-    ).length,
-  };
+  const total = { staged: 0, needsReview: 0 };
+  let offset = 0;
+  for (const [index, chunk] of chunksOf(rows).entries()) {
+    const before = offset;
+    offset += chunk.length;
+    const placed = await batches.write(
+      `staged-${index}`,
+      async (tx) => {
+        await lock(tx);
+        // Under the locks: an origin another import brought since the plan was
+        // made is passed over here rather than staged twice.
+        const found = await findImportOrigins(
+          tx,
+          actor,
+          chunk.map((row) => row.importOrigin),
+        );
+        const staged = await insertImportedStages(
+          tx,
+          actor,
+          chunk
+            .filter((row) => !found.has(row.importOrigin))
+            .map((row) => ({ ...row, importBatchId })),
+          (event) => onProgress?.({ ...event, done: before + event.done, total: rows.length }),
+          { auditOperation: ADD_OPERATION },
+        ).catch((error: unknown) => {
+          // The waiting-row index refusing a second row for one origin: another
+          // import staged it between this one's lookup and its insert, which the
+          // locks make rare and the index makes harmless.
+          if (isUniqueViolation(error, "staged_user_import_origin_unique")) {
+            throw conflict(
+              "Another import staged this file's transactions a moment ago. Check file again.",
+              undefined,
+              "Another import staged this file's transactions a moment ago. Call preview_ledger_file again, and send what it now says.",
+            );
+          }
+          throw error;
+        });
+        // Rows placed in the queue, for the reasons `stageCsv` counts its own.
+        if (staged.length) countAfterCommit(tx, () => ledgerFileRowsStaged.inc(staged.length));
+        return {
+          staged: staged.length,
+          needsReview: staged.filter(
+            (row) => (row.validationIssues as unknown[]).length > 0 || row.duplicateOfId !== null,
+          ).length,
+        };
+      },
+      { rows: (written) => written.staged },
+    );
+    total.staged += placed.staged;
+    total.needsReview += placed.needsReview;
+  }
+  return { importBatchId, ...total };
 }
 
 /**
@@ -2062,6 +2276,75 @@ function planRefusal(plan: LedgerFilePlan, forAgent?: string) {
 }
 
 /**
+ * Refuses a plan that uses an account nothing here has locked, which can only
+ * have come into being or been renamed since the locks were taken.
+ *
+ * The diagnosis is one sentence and the advice is two, because the two callers
+ * move differently: the page's way back is the button beside the refusal,
+ * named in its own words, and an agent's is the preview tool, which has no
+ * button to point at.
+ */
+function assertPlannedUnderLock(plan: LedgerFilePlan, locked: ReadonlySet<string>) {
+  const strange = plan.records.some(
+    (record) => record.kind === "account" && record.action === "use" && !locked.has(record.id!),
+  );
+  if (!strange) return;
+  throw conflict(
+    "This ledger changed while the file was being read. Check file again.",
+    undefined,
+    "This ledger changed while the file was being read. Call preview_ledger_file again, then send the decisions it asks for.",
+  );
+}
+
+/**
+ * What a part was planned on, kept for a request that has to take up where an
+ * earlier one stopped: by then the records it made and its first rows are here,
+ * and the plan worked out afresh would be a different one.
+ */
+type PartPlan = { facts: LedgerFileFacts; found: string[] };
+
+/**
+ * Whether the services take a part's records, found out by making them and
+ * taking that back. Only for a part whose records are written before its rows,
+ * where a refusal would otherwise come once some of them were here to stay, and
+ * for no more of them than one transaction writes.
+ */
+async function rehearseRecords(tx: DbTransaction, steps: readonly RecordStep[]) {
+  await undone(tx, async (within) => {
+    for (const step of steps.slice(0, BATCH_ROWS)) await step(within);
+  });
+}
+
+/** The key's payload: the file by its hash rather than its text, which is up to sixteen
+ * mebibytes and would be stored again in the key's record otherwise. */
+const partPayload = (
+  parsed: Pick<
+    z.infer<typeof ledgerFileAddInputSchema>,
+    "fileName" | "part" | "decisions" | "arriveArchived" | "preferences"
+  >,
+  fileHash: string,
+) => ({
+  fileHash,
+  fileName: parsed.fileName,
+  part: parsed.part,
+  decisions: parsed.decisions,
+  arriveArchived: parsed.arriveArchived,
+  preferences: parsed.preferences ?? null,
+});
+
+/** How far a part got, said after the reason it stopped. */
+const partUnfinished = (where: string, agentWhere: string) => (written: number, total: number) => {
+  const said = (rows: number) => rows.toLocaleString("en-US");
+  const soFar = written
+    ? `${said(written)} of ${said(total)} rows of this part are ${where} from before that.`
+    : "Some of the records in this part are here from before that.";
+  return {
+    message: `${soFar} Send the same part again to finish it: nothing is brought in twice.`,
+    forAgent: `${written ? `${written} of ${total} rows of this part are ${agentWhere} from before that.` : soFar} Send the same call again, with the same idempotencyKey, to finish the part: nothing is brought in twice.`,
+  };
+};
+
+/**
  * Add one part of a Simple Balance file to this ledger.
  *
  * Records that are not transactions — groups, categories, accounts, templates,
@@ -2073,12 +2356,13 @@ function planRefusal(plan: LedgerFilePlan, forAgent?: string) {
  * with. An entry or staged row whose origin is already here is skipped and
  * counted. Deleted entries are not brought.
  *
- * **All of it or none of it, per part.** The plan is worked out again here, on
- * the facts read under the locks the writes hold, and refused with its
- * problems before the first write; a service refusing something the plan did
- * not foresee rolls the whole part back. A file of several parts is applied a
- * part at a time, each idempotent by its key and by its origins, so a part
- * that failed is sent again and one that succeeded replays.
+ * **Refused before anything is written, then written a batch at a time.** The
+ * plan is worked out again here, on facts read under the locks the writes hold,
+ * and refused with its problems before the first write. A part of up to five
+ * hundred rows is one transaction, so a service refusing something the plan did
+ * not foresee leaves nothing; a larger one says how much of it is in, and the
+ * same part sent again finishes it (`batches.ts`). A file of several parts is
+ * applied a part at a time, each idempotent by its key and by its origins.
  *
  * `ledger:write` on both transports, because it creates records rather than
  * proposing them: `ledger:stage` proposes and never decides.
@@ -2087,138 +2371,93 @@ export async function addLedgerFile(
   actor: Actor,
   input: unknown,
   options: { onProgress?: (event: ProgressEvent) => void } = {},
-  transaction?: DbTransaction,
 ): Promise<LedgerFileAddResult> {
   const parsed = ledgerFileAddInputSchema.parse(input);
+  const { decisions, arriveArchived, preferences, part } = parsed;
   const file = readPart(parsed.ledgerFile);
   const fileHash = createHash("sha256").update(parsed.ledgerFile).digest("hex");
-  // The file by its hash rather than its text, which is up to sixteen
-  // mebibytes and would be stored again in the key's record otherwise.
-  const idempotencyPayload = {
-    fileHash,
-    fileName: parsed.fileName,
-    part: parsed.part,
-    decisions: parsed.decisions,
-    arriveArchived: parsed.arriveArchived,
-    preferences: parsed.preferences ?? null,
-  };
+  const lock = (tx: DbTransaction) => lockForPart(tx, actor, file, decisions);
+  const planOn = (facts: LedgerFileFacts) =>
+    planLedgerFileAdd({ file, facts, decisions, arriveArchived, preferences });
+  const live = file.entries.filter((entry) => !entry.deleted);
 
-  let replayed = false;
-  const outcome = await withTransaction(transaction, async (tx) => {
-    await lockIdempotencyKey(tx, actor, "ledger-file.add", parsed.idempotencyKey);
-    const existing = await getIdempotent<LedgerFileAddResult>(
-      tx,
+  const { answer } = await inBatches(
+    {
       actor,
-      "ledger-file.add",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-    );
-    if (existing) {
-      replayed = true;
-      return existing;
-    }
-
-    // Every lock up front, in the order `helpers.ts` asks for, so nothing the
-    // services below take afterward can deadlock against another write: each
-    // re-takes these for free, and a record this call creates has an id
-    // nobody else can know yet.
-    const locked = await lockNamedAccounts(tx, actor, file, parsed.decisions);
-    await lockAccountNamespace(tx, actor);
-    await lockCategoryNamespace(tx, actor);
-    await lockPayeeNamespace(tx, actor);
-    await lockTransactionTemplateNamespace(tx, actor);
-    await lockRecurrenceNamespace(tx, actor);
-
-    const facts = await readLedgerFileFacts(tx, actor, file);
-    const planned = planLedgerFileAdd({
-      file,
-      facts,
-      decisions: parsed.decisions,
-      arriveArchived: parsed.arriveArchived,
-      preferences: parsed.preferences,
-    });
-    const { plan } = planned;
-    if (!plan.ok) throw planRefusal(plan);
-    if (
-      plan.records.some(
-        (record) => record.kind === "account" && record.action === "use" && !locked.has(record.id!),
-      )
-    ) {
-      // The diagnosis is one sentence and the advice is two, because the two
-      // callers move differently: the page's way back is the button beside
-      // the refusal, named in its own words, and an agent's is the preview
-      // tool, which has no button to point at.
-      throw conflict(
-        "This ledger changed while the file was being read. Check file again.",
-        undefined,
-        "This ledger changed while the file was being read. Call preview_ledger_file again, then send the decisions it asks for.",
+      operation: "ledger-file.add",
+      key: parsed.idempotencyKey,
+      payload: partPayload(parsed, fileHash),
+      rows: ledgerFileRowCount(file),
+      records: ledgerFileRecordCount(file),
+      unfinished: partUnfinished("in Staged", "staged"),
+    },
+    async (batches): Promise<LedgerFileAddResult> => {
+      const { facts, found } = await batches.plan((read) =>
+        read(async (tx): Promise<PartPlan> => {
+          const locked = await lock(tx);
+          const facts = await readLedgerFileFacts(tx, actor, file);
+          const planned = planOn(facts);
+          if (!planned.plan.ok) throw planRefusal(planned.plan);
+          assertPlannedUnderLock(planned.plan, locked);
+          if (batches.divided) {
+            const input = { file, facts, planned, decisions, move: null };
+            await rehearseRecords(tx, recordSteps(actor, input, new Map()).first);
+          }
+          const found = await findImportOrigins(tx, actor, [
+            ...live.map((entry) => entry.id),
+            ...file.staged.map((row) => row.id),
+          ]);
+          return { facts, found: [...found] };
+        }),
       );
-    }
+      const planned = planOn(facts);
+      const here = new Set(found);
+      const created = new Map<string, string>();
+      const ref: LedgerRefResolver = (kind, key) => planned.resolve(kind, key, created);
+      const steps = recordSteps(
+        actor,
+        { file, facts, planned, decisions, move: null },
+        created,
+      ).first;
+      const coming = live.filter((entry) => !here.has(entry.id));
+      const budgeted = file.budgets.entries.filter(
+        (entry) => planned.budgetEntryAction(entry) === "create",
+      ).length;
+      batches.covers(
+        coming.length + file.staged.filter((row) => !here.has(row.id)).length + budgeted,
+      );
+      await writeRecords(batches, actor, "records", steps, created, lock);
 
-    const created = new Map<string, string>();
-    const ref: LedgerRefResolver = (kind, key) => planned.resolve(kind, key, created);
-    const { budgetEntriesCreated } = await writePlannedRecords(tx, actor, {
-      file,
-      facts,
-      planned,
-      decisions: parsed.decisions,
-      created,
-      move: null,
-    });
-
-    // Under the locks, after every record is made: an origin committed by
-    // another import a moment ago is skipped here rather than staged twice.
-    const live = file.entries.filter((entry) => !entry.deleted);
-    const found = await findImportOrigins(tx, actor, [
-      ...live.map((entry) => entry.id),
-      ...file.staged.map((row) => row.id),
-    ]);
-    const rows = [
-      ...live
-        .filter((entry) => !found.has(entry.id))
-        .map((entry) => ({
+      const rows = [
+        ...coming.map((entry) => ({
           draft: ledgerEntryDraft(entry, ref),
           rawData: null,
           importOrigin: entry.id,
         })),
-      ...stagedRowsOf(file, found, ref),
-    ];
-    const { importBatchId, needsReview } = await stageFileRows(
-      tx,
-      actor,
-      rows,
-      { fileName: parsed.fileName, fileHash, part: parsed.part },
-      options.onProgress,
-    );
-
-    const response: LedgerFileAddResult = {
-      part: parsed.part,
-      importBatchId,
-      staged: rows.length,
-      needsReview,
-      budgetEntries: {
-        created: budgetEntriesCreated,
-        skipped: file.budgets.entries.length - budgetEntriesCreated,
-      },
-      plan: withCreatedIds(plan, created),
-    };
-    await setIdempotent(
-      tx,
-      actor,
-      "ledger-file.add",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-      response,
-    );
-    return response;
-  });
-  // Rows placed in the queue, after the commit that placed them and never on a
-  // replay, for the reasons `stageCsv` counts its own that way.
-  if (!replayed && outcome.staged) {
-    const staged = outcome.staged;
-    countAfterCommit(transaction, () => ledgerFileRowsStaged.inc(staged));
-  }
-  return outcome;
+        ...stagedRowsOf(file, here, ref),
+      ];
+      const { importBatchId, staged, needsReview } = await stageFileRows(
+        batches,
+        actor,
+        rows,
+        { fileName: parsed.fileName, fileHash, part },
+        lock,
+        options.onProgress,
+      );
+      return {
+        part,
+        importBatchId,
+        staged,
+        needsReview,
+        budgetEntries: {
+          created: budgeted,
+          skipped: file.budgets.entries.length - budgeted,
+        },
+        plan: withCreatedIds(planned.plan, created),
+      };
+    },
+  );
+  return answer;
 }
 
 // ---------------------------------------------------------------------------
@@ -2269,18 +2508,18 @@ function moveRefusal(plan: LedgerFilePlan, facts: LedgerFileFacts) {
 }
 
 /**
- * The refusal one transaction's write is answered with: the service's own
- * reason, said about the transaction by its type, amount, day and payee, and
- * that nothing of the part was written, because nothing was. The status and
- * the code stay the service's, and so do its details, with where the
- * transaction is in the file beside them.
+ * The refusal one transaction is answered with: the service's own reason, said
+ * about the transaction by its type, amount, day and payee, and, where nothing
+ * of the part is in, that nothing of it was written. The status and the code
+ * stay the service's, and so do its details, with where the transaction is in
+ * the file beside them.
  *
  * A violation of the one-entry-per-origin index is another import landing the
  * same transaction between this part's lookup and its write, which the locks
  * make rare and the index makes harmless, and it gets a sentence rather than
  * a constraint's name.
  */
-function movedEntryRefusal(entry: LedgerFileEntry, error: unknown): unknown {
+function movedEntryRefusal(entry: LedgerFileEntry, error: unknown, partBegun = false): unknown {
   if (isUniqueViolation(error, "transaction_user_import_origin_unique")) {
     return conflict(
       "Another import wrote this file's transactions a moment ago. Check file again.",
@@ -2292,7 +2531,9 @@ function movedEntryRefusal(entry: LedgerFileEntry, error: unknown): unknown {
   // Ended as a sentence, since the reason is said in the middle of one and a
   // schema's message is a phrase.
   const said = (reason: string) =>
-    ledgerMoveEntryRefusal(entry, /[.!?]\s*$/.test(reason) ? reason : `${reason.trim()}.`);
+    ledgerMoveEntryRefusal(entry, /[.!?]\s*$/.test(reason) ? reason : `${reason.trim()}.`, {
+      partBegun,
+    });
   if (error instanceof ZodError) {
     const issues = zodIssues(error);
     return validationError(said(issues[0]?.message ?? "It does not fit"), {
@@ -2358,35 +2599,194 @@ async function readMovedBalances(
   return balances;
 }
 
+/** The archived accounts and categories here that a move's plan uses, by id. */
+function archivedAndUsed(plan: LedgerFilePlan, { here }: LedgerFileFacts) {
+  const among = (
+    kind: WrittenReference,
+    rows: readonly { key: string; detail: string }[],
+    ids: Record<string, string>,
+  ) => {
+    const archived = new Set(
+      rows
+        .filter((row) => row.detail === "full" && (row as { archivedAt?: unknown }).archivedAt)
+        .map((row) => ids[row.key]),
+    );
+    return plan.records.flatMap((record) =>
+      record.kind === kind && record.action === "use" && record.id && archived.has(record.id)
+        ? [record.id]
+        : [],
+    );
+  };
+  return {
+    accounts: among("account", here.accounts, here.ids.account),
+    categories: among("category", here.categories, here.ids.category),
+  };
+}
+
+/** A move's entry as the draft that is posted. */
+function movedDraft(entry: LedgerFileEntry, ref: LedgerRefResolver) {
+  const draft = ledgerMoveEntryDraft(entry, ref);
+  // The plan offers no choice that leaves a transaction without its account or
+  // category, so this is the planner's defect and a 500, and the message names
+  // a kind rather than a record, because both transports log it and a key is
+  // somebody's account name.
+  if (!draft.ok) throw new Error(`A move's plan left a transaction unresolved: ${draft.kind}`);
+  return transactionDraftSchema.parse(draft.draft);
+}
+
+/**
+ * Every refusal a part's transactions can meet, met before any is written, and
+ * what each account would then hold on the file's last day.
+ *
+ * Each is prepared exactly as the write prepares it, so what is summed is the
+ * postings this ledger would make and no arithmetic of the file's or of this
+ * function's. The accounts and categories the part has still to create stand in
+ * under ids of their own, which nothing here has.
+ */
+async function rehearseMove(
+  read: Reading,
+  actor: Actor,
+  {
+    file,
+    facts,
+    planned,
+    decisions,
+    pending,
+  }: {
+    file: LedgerFile;
+    facts: LedgerFileFacts;
+    planned: LedgerFilePlanned;
+    decisions: readonly LedgerFileDecision[];
+    pending: readonly LedgerFileEntry[];
+  },
+  checks: readonly LedgerBalanceCheck[],
+  onProgress?: (event: ProgressEvent) => void,
+): Promise<Map<string, string>> {
+  const { plan } = planned;
+  const coming = new Map<string, string>();
+  const ref: LedgerRefResolver = (kind, key) => planned.resolve(kind, key, coming);
+  const accounts = new Map(file.accounts.map((account) => [account.key, account]));
+  const categoriesByKey = new Map(file.categories.map((category) => [category.key, category]));
+  const openings = openingDatesDecided(decisions);
+  const newAccounts: AccountReference[] = [];
+  const newCategories: CategoryReference[] = [];
+  const newTemplates: string[] = [];
+  const holds = new Map<string, Decimal>();
+  const hold = (id: string, amount: string | Decimal) =>
+    holds.set(id, (holds.get(id) ?? decimal("0")).plus(amount));
+  for (const record of plan.records) {
+    if (record.action !== "create") continue;
+    const id = randomUUID();
+    coming.set(ledgerCreatedKey(record.kind, record.key), id);
+    if (record.kind === "account") {
+      const account = ledgerAccountInput(
+        accounts.get(record.key)!,
+        record.importName!,
+        file,
+        openings.get(record.key),
+      );
+      newAccounts.push({ id, currency: account.currency, archivedAt: null });
+      if (account.openingDate <= file.throughDate) hold(id, account.openingBalance);
+    } else if (record.kind === "category") {
+      const { kind } = ledgerCategoryInput(
+        categoriesByKey.get(record.key)!,
+        record.importName!,
+        ref,
+      );
+      newCategories.push({ id, kind, archivedAt: null });
+    } else if (record.kind === "template") {
+      newTemplates.push(id);
+    }
+  }
+  const archived = archivedAndUsed(plan, facts);
+  const allowed = {
+    allowedArchivedAccountIds: new Set(archived.accounts),
+    allowedArchivedCategoryIds: new Set(archived.categories),
+  };
+  let checked = 0;
+  for (const chunk of chunksOf(pending)) {
+    await read(async (tx) => {
+      const here = await loadLedgerReferences(tx, actor);
+      const references = {
+        accounts: new Map([...here.accounts, ...newAccounts.map((row) => [row.id, row] as const)]),
+        categories: new Map([
+          ...here.categories,
+          ...newCategories.map((row) => [row.id, row] as const),
+        ]),
+        templateIds: new Set([...here.templateIds, ...newTemplates]),
+        tags: here.tags,
+        freeze: here.freeze,
+      };
+      for (const entry of chunk) {
+        let prepared;
+        try {
+          prepared = await prepareTransaction(tx, actor, movedDraft(entry, ref), {
+            references,
+            systemAccounts: "lookup",
+            ...allowed,
+          });
+        } catch (error) {
+          throw movedEntryRefusal(entry, error);
+        }
+        if (!entry.deleted && entry.date <= file.throughDate) {
+          for (const posting of prepared.postings) hold(posting.accountId, posting.amount);
+        }
+        checked += 1;
+        onProgress?.({ phase: "validating", done: checked, total: pending.length });
+      }
+    });
+  }
+  if (!checks.length) return new Map();
+  const idOf = (key: string) => {
+    const target = ref("account", key);
+    return target !== null && "id" in target ? target.id : undefined;
+  };
+  const already = await read((tx) => readMovedBalances(tx, actor, checks, idOf, file.throughDate));
+  return new Map(
+    checks.map(({ key }) => {
+      const coming = holds.get(idOf(key) ?? "") ?? decimal("0");
+      return [key, canonicalDecimal(coming.plus(already.get(key) ?? "0"))];
+    }),
+  );
+}
+
+type MovedEntry = {
+  id: string;
+  /** Null for one another import brought since the plan was made. */
+  wrote: "entry" | "deleted" | null;
+  /** The archived accounts it was written into. */
+  into: string[];
+};
+
 /**
  * Move one part of a Simple Balance file straight into this ledger's books.
  *
  * Offered only while every entry here, deleted or not, and every row waiting
  * in Staged came from a Simple Balance file — a new sign-up, a fresh install,
- * a ledger part-way through a move — and refused otherwise, read under this
- * call's own locks, because every path by which a person or an agent writes an
- * entry or stages a row takes the payee lock this holds. A recurrence's
- * proposal takes none and needs none: the row it stages while a part is being
- * written is the row it would have staged a moment after the part committed,
- * and a staged row moves no balance. Records are
- * planned exactly as an add plans them, so a resumed move finds what its
- * earlier parts made; the plan narrows the choices so that every transaction
- * has an account and a category to be written to, or the part is refused
- * before anything is written.
+ * a ledger part-way through a move — and refused otherwise, read under the
+ * locks every path by which a person or an agent writes an entry or stages a
+ * row takes. Records are planned exactly as an add plans them, so a resumed
+ * move finds what its earlier parts made; the plan narrows the choices so that
+ * every transaction has an account and a category to be written to, or the part
+ * is refused before anything is written.
  *
  * **Through the services a person's own writes use.** Each transaction is
  * `createTransactionWithinTx`, its postings posted rather than copied and its
  * other half where `resolveEntrySide` puts it from the categories here; a
  * deleted one is written and voided by the void service; an account archived
  * where the file came from arrives archived at that instant, takes the
- * transactions it held, and is closed by `postClosingBalance` once, at the end
- * of the part. Those archived accounts and categories are the one write into
- * an archived record outside a restore, allowed for this call alone and
- * closed again before it commits.
+ * transactions it held, and is closed by `postClosingBalance` once for each
+ * batch that wrote into it, before that batch commits. Those archived accounts
+ * and categories are the one write into an archived record outside a restore,
+ * allowed for this call alone.
  *
- * **All of a part or none of it.** The part carrying the file's balances —
- * the last — is held to them once it is written, and refused, writing nothing,
- * when an account comes out different. Idempotent by its key and by its
+ * **Refused before anything is written, then written a batch at a time.**
+ * Every transaction is prepared first, against the records here and the ones
+ * still to come, so whatever a service would refuse is refused then; and the
+ * part carrying the file's balances — the last — is held to them then too, on
+ * the postings it is about to make. A part of up to five hundred rows is one
+ * transaction. A larger one that stops says how much of it is in, and the same
+ * part sent again finishes it (`batches.ts`). Idempotent by its key and by its
  * origins, so a part sent again replays and one applied again after its key
  * has expired writes nothing new.
  *
@@ -2396,288 +2796,225 @@ export async function moveLedgerFile(
   actor: Actor,
   input: unknown,
   options: { onProgress?: (event: ProgressEvent) => void } = {},
-  transaction?: DbTransaction,
 ): Promise<LedgerFileMoveResult> {
   const parsed = ledgerFileMoveInputSchema.parse(input);
+  const { decisions, arriveArchived, preferences, part } = parsed;
   const file = readPart(parsed.ledgerFile);
   const fileHash = createHash("sha256").update(parsed.ledgerFile).digest("hex");
-  const idempotencyPayload = {
-    fileHash,
-    fileName: parsed.fileName,
-    part: parsed.part,
-    decisions: parsed.decisions,
-    arriveArchived: parsed.arriveArchived,
-    preferences: parsed.preferences ?? null,
-  };
-
-  let replayed = false;
-  // The transaction this call opened, when it was handed none. Each void below
-  // queues its `delete` on the transaction it was given (`services.md` 2.10),
-  // and the function that opened a transaction is the one that releases what
-  // was queued on it — which nothing did, so every void a move wrote went
-  // uncounted while one handed a caller's transaction would have counted.
-  let opened: DbTransaction | undefined;
-  const outcome = await withTransaction(transaction, async (tx) => {
-    if (transaction === undefined) opened = tx;
-    await lockIdempotencyKey(tx, actor, "ledger-file.move", parsed.idempotencyKey);
-    const existing = await getIdempotent<LedgerFileMoveResult>(
-      tx,
-      actor,
-      "ledger-file.move",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-    );
-    if (existing) {
-      replayed = true;
-      return existing;
-    }
-
-    // Every lock up front, in the order `helpers.ts` asks for, as the add
-    // takes them. The payee lock is the one that makes the facts below the
-    // facts the writes meet: every path by which a person or an agent writes
-    // an entry or stages a row takes it, so nothing can type an entry into
-    // this ledger between the read that says it qualifies and the first
-    // transaction this writes. The scheduler's proposals do not take it, and
-    // one landing mid-part is the same as one landing just after it.
-    const locked = await lockNamedAccounts(tx, actor, file, parsed.decisions);
-    await lockAccountNamespace(tx, actor);
-    await lockCategoryNamespace(tx, actor);
-    await lockPayeeNamespace(tx, actor);
-    await lockTransactionTemplateNamespace(tx, actor);
-    await lockRecurrenceNamespace(tx, actor);
-
-    const facts = await readLedgerFileFacts(tx, actor, file);
-    const planned = planLedgerFileMove({
-      file,
-      facts,
-      decisions: parsed.decisions,
-      arriveArchived: parsed.arriveArchived,
-      preferences: parsed.preferences,
-      part: parsed.part,
-    });
-    const { plan } = planned;
-    if (!plan.ok) throw moveRefusal(plan, facts);
-    const move = plan.move!;
-    if (
-      plan.records.some(
-        (record) => record.kind === "account" && record.action === "use" && !locked.has(record.id!),
-      )
-    ) {
-      throw conflict(
-        "This ledger changed while the file was being read. Check file again.",
-        undefined,
-        "This ledger changed while the file was being read. Call preview_ledger_file again, then send the decisions it asks for.",
-      );
-    }
-
-    const created = new Map<string, string>();
-    const ref: LedgerRefResolver = (kind, key) => planned.resolve(kind, key, created);
-    const records = await writePlannedRecords(tx, actor, {
-      file,
-      facts,
-      planned,
-      decisions: parsed.decisions,
-      created,
-      move: { lastPart: parsed.part.index === parsed.part.count },
-    });
-
-    // The archived records the file's transactions are written into: the ones
-    // this part created archived, and the ones archived here that the plan
-    // uses, read off the facts taken under the locks. Nothing else is let
-    // through, and a frozen account never is.
-    const archivedHere = (
-      rows: readonly { key: string; detail: string }[],
-      ids: Record<string, string>,
-    ) =>
-      new Set(
-        rows
-          .filter((row) => row.detail === "full" && (row as { archivedAt?: unknown }).archivedAt)
-          .map((row) => ids[row.key])
-          .filter((id): id is string => id !== undefined),
-      );
-    const accountsArchivedHere = archivedHere(facts.here.accounts, facts.here.ids.account);
-    const categoriesArchivedHere = archivedHere(facts.here.categories, facts.here.ids.category);
-    const allowArchived = {
-      accounts: new Set(records.archivedAccounts),
-      categories: new Set(records.archivedCategories),
-    };
-    for (const record of plan.records) {
-      if (record.action !== "use" || record.id === null) continue;
-      if (record.kind === "account" && accountsArchivedHere.has(record.id)) {
-        allowArchived.accounts.add(record.id);
-      }
-      if (record.kind === "category" && categoriesArchivedHere.has(record.id)) {
-        allowArchived.categories.add(record.id);
-      }
-    }
-    const toClose = new Set(records.archivedAccounts);
-
-    // Under the locks, after every record is made. One lookup for the
-    // transactions and the staged rows alike, so a commit landing between two
-    // cannot slip an origin past both; what is found is what an earlier part,
-    // or an earlier try of this one, already wrote.
-    const freeze = await accountFreeze(tx, actor);
-    const found = await findImportOrigins(tx, actor, [
-      ...file.entries.map((entry) => entry.id),
-      ...file.staged.map((row) => row.id),
-    ]);
-    const pending = file.entries.filter((entry) => !found.has(entry.id));
-    const written = { entries: 0, deleted: 0 };
+  const lock = (tx: DbTransaction) => lockForPart(tx, actor, file, decisions);
+  const planOn = (facts: LedgerFileFacts) =>
+    planLedgerFileMove({ file, facts, decisions, arriveArchived, preferences, part });
+  const move = { lastPart: part.index === part.count };
+  const notIn = (found: readonly string[]) => {
+    const here = new Set(found);
     // In the file's order, which is by day and then origin, so a payee spelled
     // two ways takes the spelling of the earlier transaction, as it would have
     // had they been typed in that order.
-    for (const entry of pending) {
-      const draft = ledgerMoveEntryDraft(entry, ref);
-      // The plan offers no choice that leaves a transaction without its
-      // account or category, so this is the planner's defect and a 500, and
-      // the message names a kind rather than a record, because both
-      // transports log it and a key is somebody's account name.
-      if (!draft.ok) throw new Error(`A move's plan left a transaction unresolved: ${draft.kind}`);
-      let row: TransactionRow;
-      try {
-        row = await createTransactionWithinTx(
-          tx,
-          actor,
-          transactionDraftSchema.parse(draft.draft),
-          ADD_OPERATION,
-          // Allowed, because origins have already taken out every true repeat
-          // and two coffees bought the same morning must not refuse each other.
-          true,
-          { freeze, importOrigin: entry.id, allowArchived },
-        );
-        if (entry.deleted) {
-          // The freeze read above, handed down: nothing in a part changes
-          // which accounts are active between that read and this loop, since
-          // accounts are made before it and closed after it (`services.md` 2.8).
-          await setTransactionDeleted(
-            actor,
-            row.id,
-            row.version,
-            true,
-            false,
-            { deferArchivedClose: true, auditOperation: MOVE_VOID_OPERATION, freeze },
-            tx,
-          );
-        }
-      } catch (error) {
-        throw movedEntryRefusal(entry, error);
-      }
-      for (const accountId of [row.sourceAccountId, row.destinationAccountId]) {
-        if (accountId !== null && allowArchived.accounts.has(accountId)) toClose.add(accountId);
-      }
-      if (entry.deleted) written.deleted += 1;
-      else written.entries += 1;
-      options.onProgress?.({
-        phase: "posting",
-        done: written.entries + written.deleted,
-        total: pending.length,
-      });
-    }
+    return file.entries.filter((entry) => !here.has(entry.id));
+  };
 
-    // The file's own staged rows, which stage again as they do in an add.
-    const stagedRows = stagedRowsOf(file, found, ref);
-    const { importBatchId, needsReview } = await stageFileRows(
-      tx,
+  const { answer } = await inBatches(
+    {
       actor,
-      stagedRows,
-      { fileName: parsed.fileName, fileHash, part: parsed.part },
-      options.onProgress,
-    );
-
-    // Each archived account written into, closed once, at the end. Read again
-    // for its stored instant, which is the source's for one archived there,
-    // now for one chosen to arrive archived, and its own for one archived
-    // here; the close anchors on that instant's day in the timezone the
-    // settings above may just have set.
-    for (const id of toClose) {
-      const [account] = await tx
-        .select({
-          id: ledgerAccounts.id,
-          currency: ledgerAccounts.currency,
-          archivedAt: ledgerAccounts.archivedAt,
-        })
-        .from(ledgerAccounts)
-        .where(and(eq(ledgerAccounts.userId, actor.userId), eq(ledgerAccounts.id, id)));
-      if (account !== undefined) await postClosingBalance(tx, actor, account, true);
-    }
-
-    // The part that carries the file's balances is held to them, and every
-    // write above rolls back with it when an account comes out different.
-    let balances: LedgerFileMoveResult["balances"] = null;
-    if (move.checks.length) {
-      const actual = await readMovedBalances(
-        tx,
-        actor,
-        move.checks,
-        (key) => {
-          const target = ref("account", key);
-          return target !== null && "id" in target ? target.id : undefined;
-        },
-        file.throughDate,
-      );
-      const mismatches = ledgerBalanceMismatches(file, move.checks, actual);
-      if (mismatches.length) {
-        const balance = ledgerBalanceRefusal(mismatches, file.throughDate, {
-          part: parsed.part,
-          startsOn: file.scope.start,
+      operation: "ledger-file.move",
+      key: parsed.idempotencyKey,
+      payload: partPayload(parsed, fileHash),
+      rows: ledgerFileRowCount(file),
+      records: ledgerFileRecordCount(file),
+      unfinished: partUnfinished("in the books", "in the books"),
+    },
+    async (batches): Promise<LedgerFileMoveResult> => {
+      const { facts, found } = await batches.plan(async (read) => {
+        const settled = await read(async (tx): Promise<PartPlan> => {
+          const locked = await lock(tx);
+          const facts = await readLedgerFileFacts(tx, actor, file);
+          const planned = planOn(facts);
+          if (!planned.plan.ok) throw moveRefusal(planned.plan, facts);
+          assertPlannedUnderLock(planned.plan, locked);
+          if (batches.divided) {
+            const input = { file, facts, planned, decisions, move };
+            const { first, last } = recordSteps(actor, input, new Map());
+            await rehearseRecords(tx, [...first, ...last]);
+          }
+          // One lookup for the transactions and the staged rows alike, so a
+          // commit landing between two cannot slip an origin past both; what is
+          // found is what an earlier part already wrote.
+          const found = await findImportOrigins(tx, actor, [
+            ...file.entries.map((entry) => entry.id),
+            ...file.staged.map((row) => row.id),
+          ]);
+          return { facts, found: [...found] };
         });
-        throw conflict(balance.message, balance.details, balance.forAgent);
-      }
-      const checked = move.checks.filter((check) => check.compared).length;
-      balances = { checked, notCompared: move.checks.length - checked };
-    }
-
-    const deletedFound = file.entries.filter((entry) => entry.deleted && found.has(entry.id));
-    const response: LedgerFileMoveResult = {
-      part: parsed.part,
-      written,
-      skipped: {
-        entries: file.entries.length - pending.length - deletedFound.length,
-        deleted: deletedFound.length,
-        staged: file.staged.length - stagedRows.length,
-      },
-      importBatchId,
-      staged: stagedRows.length,
-      needsReview,
-      budgetEntries: {
-        created: records.budgetEntriesCreated,
-        skipped: file.budgets.entries.length - records.budgetEntriesCreated,
-      },
-      archived: toClose.size,
-      balances,
-      plan: withCreatedIds(plan, created),
-    };
-    await setIdempotent(
-      tx,
-      actor,
-      "ledger-file.move",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-      response,
-    );
-    return response;
-  });
-  if (opened) flushDeferredCounts(opened);
-  // After the commit that wrote them and never on a replay, as the add counts
-  // its own: transactions written or voided into the books, and the file's
-  // own rows placed in the queue, which are what the add's counter counts.
-  //
-  // And in `ledger_writes_total`, the figure named after writes, beside the
-  // voids the loop already counts there: every transaction a move writes is a
-  // create, a deleted one as well, which is created and then voided as one a
-  // person typed and deleted would be. Left out, a move was the one path that
-  // added transactions to the books without appearing in it — the gap
-  // `commitStages` closed for the queue.
-  if (!replayed) {
-    const moved = outcome.written.entries + outcome.written.deleted;
-    if (moved) {
-      countAfterCommit(transaction, () => {
-        ledgerFileRowsMoved.inc(moved);
-        ledgerWrites.inc({ operation: "create" }, moved);
+        const planned = planOn(settled.facts);
+        const { checks } = planned.plan.move!;
+        const actual = await rehearseMove(
+          read,
+          actor,
+          { file, facts: settled.facts, planned, decisions, pending: notIn(settled.found) },
+          checks,
+          options.onProgress,
+        );
+        const mismatches = ledgerBalanceMismatches(file, checks, actual);
+        if (mismatches.length) {
+          const balance = ledgerBalanceRefusal(mismatches, file.throughDate, {
+            part,
+            startsOn: file.scope.start,
+          });
+          throw conflict(balance.message, balance.details, balance.forAgent);
+        }
+        return settled;
       });
-    }
-    const staged = outcome.staged;
-    if (staged) countAfterCommit(transaction, () => ledgerFileRowsStaged.inc(staged));
-  }
-  return outcome;
+
+      const planned = planOn(facts);
+      const { plan } = planned;
+      const { checks } = plan.move!;
+      const pending = notIn(found);
+      const created = new Map<string, string>();
+      const ref: LedgerRefResolver = (kind, key) => planned.resolve(kind, key, created);
+      const steps = recordSteps(actor, { file, facts, planned, decisions, move }, created);
+      const budgeted = file.budgets.entries.filter(
+        (entry) => planned.budgetEntryAction(entry) === "create",
+      ).length;
+      const waiting = new Set(found);
+      batches.covers(
+        pending.length + file.staged.filter((row) => !waiting.has(row.id)).length + budgeted,
+      );
+      const records = await writeRecords(batches, actor, "records", steps.first, created, lock);
+
+      // The archived records the file's transactions are written into: the ones
+      // this part created archived, and the ones archived here that the plan
+      // uses. Nothing else is let through, and a frozen account never is.
+      const archivedHere = archivedAndUsed(plan, facts);
+      const arrived = archivedAmong(records, "account");
+      const allowArchived = {
+        accounts: new Set([...arrived, ...archivedHere.accounts]),
+        categories: new Set([...archivedAmong(records, "category"), ...archivedHere.categories]),
+      };
+      const place = new Map(pending.map((entry, index) => [entry.id, index + 1]));
+      const written = await writeRows(
+        batches,
+        pending,
+        async (tx, batch): Promise<MovedEntry[]> => {
+          await lock(tx);
+          const already = await findImportOrigins(
+            tx,
+            actor,
+            batch.map((entry) => entry.id),
+          );
+          // Read once for the batch: nothing in it changes a record or which
+          // accounts are active (`services.md` 2.8).
+          const references = await loadLedgerReferences(tx, actor);
+          const moved: MovedEntry[] = [];
+          for (const entry of batch) {
+            if (already.has(entry.id)) {
+              moved.push({ id: entry.id, wrote: null, into: [] });
+              continue;
+            }
+            let row: TransactionRow;
+            try {
+              row = await createTransactionWithinTx(
+                tx,
+                actor,
+                movedDraft(entry, ref),
+                ADD_OPERATION,
+                // Allowed, because origins have already taken out every true repeat
+                // and two coffees bought the same morning must not refuse each other.
+                true,
+                { references, importOrigin: entry.id, allowArchived },
+              );
+              if (entry.deleted) {
+                await setTransactionDeleted(
+                  actor,
+                  row.id,
+                  row.version,
+                  true,
+                  false,
+                  {
+                    deferArchivedClose: true,
+                    auditOperation: MOVE_VOID_OPERATION,
+                    freeze: references.freeze,
+                  },
+                  tx,
+                );
+              }
+            } catch (error) {
+              throw movedEntryRefusal(entry, error, batches.divided);
+            }
+            moved.push({
+              id: entry.id,
+              wrote: entry.deleted ? "deleted" : "entry",
+              into: [row.sourceAccountId, row.destinationAccountId].filter(
+                (id): id is string => id !== null && allowArchived.accounts.has(id),
+              ),
+            });
+            options.onProgress?.({
+              phase: "posting",
+              done: place.get(entry.id)!,
+              total: pending.length,
+            });
+          }
+          await closeWritten(tx, actor, [
+            // Where the records were a batch of their own, that batch closed them.
+            ...(batches.divided ? [] : arrived),
+            ...moved.flatMap((entry) => entry.into),
+          ]);
+          return moved;
+        },
+        {
+          rows: "transactions in this part",
+          done: "moved",
+          agent: "Call preview_ledger_file again, and send what it now says.",
+          // Transactions written or voided into the books, and in
+          // `ledger_writes_total` too, the figure named after writes, beside the
+          // voids the void service counts there: every transaction a move writes
+          // is a create, a deleted one as well, which is created and then voided
+          // as one a person typed and deleted would be.
+          counted: (done) => {
+            const moved = done.filter((entry) => entry.wrote !== null).length;
+            if (!moved) return;
+            ledgerFileRowsMoved.inc(moved);
+            ledgerWrites.inc({ operation: "create" }, moved);
+          },
+        },
+      );
+
+      // The file's own staged rows, which stage again as they do in an add.
+      const { importBatchId, staged, needsReview } = await stageFileRows(
+        batches,
+        actor,
+        stagedRowsOf(file, waiting, ref),
+        { fileName: parsed.fileName, fileHash, part },
+        lock,
+        options.onProgress,
+      );
+      await writeRecords(batches, actor, "last", steps.last, created, lock);
+
+      const wrote = (kind: MovedEntry["wrote"]) =>
+        written.filter((entry) => entry.wrote === kind).length;
+      const deleted = file.entries.filter((entry) => entry.deleted).length;
+      const compared = checks.filter((check) => check.compared).length;
+      return {
+        part,
+        written: { entries: wrote("entry"), deleted: wrote("deleted") },
+        skipped: {
+          entries: file.entries.length - deleted - wrote("entry"),
+          deleted: deleted - wrote("deleted"),
+          staged: file.staged.length - staged,
+        },
+        importBatchId,
+        staged,
+        needsReview,
+        budgetEntries: {
+          created: budgeted,
+          skipped: file.budgets.entries.length - budgeted,
+        },
+        archived: new Set([...arrived, ...written.flatMap((entry) => entry.into)]).size,
+        balances: checks.length
+          ? { checked: compared, notCompared: checks.length - compared }
+          : null,
+        plan: withCreatedIds(plan, created),
+      };
+    },
+  );
+  return answer;
 }

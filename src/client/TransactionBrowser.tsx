@@ -5,24 +5,30 @@ import {
   ArrowUpRight,
   Copy,
   Download,
+  History,
   LayoutTemplate,
   Pencil,
   Plus,
   Repeat,
   RotateCcw,
   Trash2,
+  Unlink,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState, useRef } from "react";
+import { ActivityList } from "./ActivityList.js";
 import { Link, payeeDetailSearch, useLocation, withoutLedgerText } from "./router.js";
+import { UndoJoin } from "./TransferJoin.js";
 import {
   api,
   ApiClientError,
+  leftRowsOut,
   download,
   json,
   queryString,
   type Account,
   type Category,
   type PaginatedPage,
+  type SavedFilter,
   type Session,
   type StagedTransaction,
   type Transaction,
@@ -55,6 +61,7 @@ import {
   type SortState,
   TransferCategory,
   useConfirm,
+  type AlertKind,
 } from "./components.js";
 import { formatDate, formatMoney, movementSign, sumMoney, compareMoney } from "./money.js";
 import {
@@ -62,7 +69,9 @@ import {
   largestStagedLeg,
   recurrenceShapeFromDraft,
   stagedLegs,
+  stagedRowTags,
   stagedString,
+  stagedStrings,
   summarizeStagedDraft,
   templateDraftFromDraft,
 } from "./staged-draft.js";
@@ -74,6 +83,11 @@ import {
   type EntryType,
 } from "../shared/domain.js";
 import { emptyScreen, waysOut, noAccountReason } from "./list-filters.js";
+import { listNarrowingQuery, useNarrowing } from "./narrowing.js";
+import { savedRange } from "./saved-view.js";
+import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "./SavedFilters.js";
+import { AccountFilter, TagFilter } from "./SetFilter.js";
+import { useTimezone, useToday } from "./timezone.js";
 
 /** The share a split is named by in a list: its biggest one. */
 function largestLeg(legs: Transaction["legs"]) {
@@ -86,15 +100,25 @@ import {
   BulkEditDescriptionField,
   BulkEditNotesField,
   BulkEditPayeeField,
+  BulkEditTagFields,
   bulkEditFields,
+  bulkTagPatch,
   emptyBulkEditEnabled,
   emptyBulkEditValues,
   type BulkEditField,
   type BulkEditValues,
 } from "./bulk-edit.js";
 import { useDateRange } from "./date-range.js";
-import { RecurrenceForm, TemplateForm, TransactionForm, draftFromTransaction } from "./forms.js";
-import { newIdempotencyKey } from "./idempotency.js";
+import { everyTag, shownDraftTags } from "./tag-choice.js";
+import { EntryMarks, useTags } from "./tags.js";
+import {
+  RecurrenceForm,
+  TemplateForm,
+  TransactionForm,
+  draftFromTransaction,
+  usePayeeSuggestions,
+} from "./forms.js";
+import { retainedIdempotencyKey } from "./idempotency.js";
 
 const typeMeta = {
   deposit: { label: "Deposit", icon: ArrowDownLeft },
@@ -144,6 +168,12 @@ type BulkEditRequest = {
   dryRun: false;
 };
 
+/** The order a saved filter keeps, or the one every list opens in. */
+const sortSavedIn = (filters?: SavedFilter["filters"]): SortState<TransactionSortField> => ({
+  field: filters?.sort ?? "date",
+  direction: filters?.direction ?? "desc",
+});
+
 const emptySelection = (): SelectionState => ({ mode: "ids", versions: {}, rowAccounts: {} });
 
 export function TransactionBrowser({
@@ -152,11 +182,13 @@ export function TransactionBrowser({
   fixedCategoryId,
   fixedTemplateId,
   fixedPayee,
+  fixedTagId,
   initialType,
   allowCreate = true,
   createRefusal,
   showDateRange = true,
   includeStaged = false,
+  opened,
 }: {
   /**
    * The heading this browser sits under, because the browser owns the two
@@ -183,6 +215,7 @@ export function TransactionBrowser({
   fixedCategoryId?: string;
   fixedTemplateId?: string;
   fixedPayee?: string;
+  fixedTagId?: string;
   initialType?: TransactionType;
   allowCreate?: boolean;
   /**
@@ -201,14 +234,23 @@ export function TransactionBrowser({
    * selectable for a committed bulk edit.
    */
   includeStaged?: boolean;
+  /**
+   * The saved filters this list opens and is saved as, on the page that is the
+   * whole ledger. A list about one category or payee has none: a filter opened
+   * there would have to say what became of the page's own subject.
+   */
+  opened?: ReturnType<typeof useOpenedFilter>;
 }) {
-  const { start, end } = useDateRange();
+  const range = useDateRange();
+  const { start, end } = range;
   const location = useLocation();
   const [editing, setEditing] = useState<Transaction | "new" | null>(null);
   const [cloning, setCloning] = useState<Transaction | null>(null);
   const [savingTemplate, setSavingTemplate] = useState<Transaction | null>(null);
   const [savingRecurrence, setSavingRecurrence] = useState<Transaction | null>(null);
-  const [search, setSearch] = useState("");
+  const [history, setHistory] = useState<Transaction | null>(null);
+  const opens = opened?.filter?.filters;
+  const [search, setSearch] = useState(opens?.search ?? "");
   /**
    * The type filter, held as the shared type rather than as a bare string.
    *
@@ -218,9 +260,13 @@ export function TransactionBrowser({
    * narrowing: a fourth transaction type would have left the cast claiming a
    * value it no longer covered, with nothing failing at compile time.
    */
-  const [type, setType] = useState<TransactionType | "">("");
-  const [accountId, setAccountId] = useState(fixedAccountId ?? "");
-  const [showDeleted, setShowDeleted] = useState(false);
+  const [type, setType] = useState<TransactionType | "">(opens?.type ?? "");
+  const narrowing = useNarrowing();
+  // The page's own account or tag is its subject and the address may still carry
+  // the set a report was narrowed to, so on such a page the set is not read.
+  const accountIds = fixedAccountId ? [] : narrowing.accountIds;
+  const tagIds = fixedTagId ? [fixedTagId] : narrowing.tagIds;
+  const [showDeleted, setShowDeleted] = useState(opens?.includeDeleted ?? false);
   const [selection, setSelection] = useState<SelectionState>(emptySelection);
   const [bulkEditing, setBulkEditing] = useState(false);
   const [bulkEnabled, setBulkEnabled] = useState(emptyBulkEditEnabled);
@@ -229,21 +275,30 @@ export function TransactionBrowser({
     setBulkEnabled((current) => ({ ...current, [field]: on }));
   const setBulkFieldValues = (patch: Partial<BulkEditValues>) =>
     setBulkValues((current) => ({ ...current, ...patch }));
-  const [bulkIdempotencyKey, setBulkIdempotencyKey] = useState<string | null>(null);
+  // By what was sent, so a bulk write that stopped part-way is finished under
+  // the key it began with, and one whose rows were read again since has its own.
+  const bulkKeys = useRef(new Map<string, string>());
   const [bulkNotice, setBulkNotice] = useState<{
-    kind: "success" | "info";
+    kind: AlertKind;
     message: string;
   } | null>(null);
+  // Apart from the one above, which goes whenever the list is narrowed some
+  // other way. Opening, leaving or deleting a saved filter narrows it some other
+  // way, so in there "deleted" was gone a moment after it was said.
+  const [filterNotice, setFilterNotice] = useState<{ kind: AlertKind; message: string } | null>(
+    null,
+  );
   const payeeListId = useId();
   const queryClient = useQueryClient();
-  const selectedAccountId = fixedAccountId ?? accountId;
+  const today = useToday(useTimezone());
   const settledSearch = useDebounced(search);
   const params = {
     start,
     end,
     search: settledSearch || undefined,
     type: type || undefined,
-    accountId: selectedAccountId || undefined,
+    accountId: fixedAccountId || undefined,
+    ...listNarrowingQuery({ accountIds, tagIds }),
     categoryId: fixedCategoryId || undefined,
     templateId: fixedTemplateId || undefined,
     payee: fixedPayee || undefined,
@@ -252,16 +307,15 @@ export function TransactionBrowser({
   // What this view is narrowed BY, which is never what it is ABOUT. The four
   // `fixed*` props are the page's subject — a category page is a category page
   // — so they are not passed here at all, and `list-filters.ts` carries the
-  // argument. The account select is the same case one level down: it is not
-  // rendered when the page fixes an account, so a page that fixed one has no
-  // account filter to name.
-  // The select is not rendered at all when the page fixes an account, so on
-  // those four pages there is no account filter to clear and none to name.
-  const accountFilter = fixedAccountId ? "" : accountId;
+  // argument. The account and tag filters are the same case one level down:
+  // neither is rendered when the page fixes one.
+  const byAccount = accountIds.length > 0;
+  const byTag = !fixedTagId && tagIds.length > 0;
   const { narrowed, ways } = emptyScreen([
     { set: Boolean(settledSearch), clear: "clear the search" },
     { set: Boolean(type), clear: "clear the type filter" },
-    { set: Boolean(accountFilter), clear: "clear the account filter" },
+    { set: byAccount, clear: "clear the account filter" },
+    { set: byTag, clear: "clear the tag filter" },
     // The fourth control on the bar, and it was the one left out. Deleting
     // voids an entry by posting its reversal rather than removing the row, so
     // "Show deleted" is hiding rows that are still there — and it ships off,
@@ -284,7 +338,14 @@ export function TransactionBrowser({
     ...(end ? { end } : {}),
     ...(settledSearch ? { search: settledSearch } : {}),
     ...(type ? { type } : {}),
-    ...(selectedAccountId ? { accountId: selectedAccountId } : {}),
+    ...(fixedAccountId ? { accountId: fixedAccountId } : {}),
+    // The two names for the reason `listNarrowingQuery` has.
+    ...(accountIds.length === 1
+      ? { accountId: accountIds[0]! }
+      : accountIds.length
+        ? { accountIds }
+        : {}),
+    ...(tagIds.length ? { tagIds } : {}),
     ...(fixedCategoryId ? { categoryId: fixedCategoryId } : {}),
     ...(fixedTemplateId ? { templateId: fixedTemplateId } : {}),
     ...(fixedPayee ? { payee: fixedPayee } : {}),
@@ -294,10 +355,19 @@ export function TransactionBrowser({
   const [page, setPage] = useState(1);
   const deletion = useConfirm<number>();
   const rowDeletion = useConfirm<Transaction>();
-  const [sort, setSort] = useState<SortState<TransactionSortField>>({
-    field: "date",
-    direction: "desc",
-  });
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const [sort, setSort] = useState<SortState<TransactionSortField>>(sortSavedIn(opens));
+  // Opening another filter without leaving the page puts every control where
+  // that one keeps it, and closing one puts them all back. Done while
+  // rendering, so nothing is drawn with the last one's controls.
+  const [openedId, setOpenedId] = useState(opened?.filter?.id);
+  if (opened?.filter?.id !== openedId) {
+    setOpenedId(opened?.filter?.id);
+    setSearch(opens?.search ?? "");
+    setType(opens?.type ?? "");
+    setShowDeleted(opens?.includeDeleted ?? false);
+    setSort(sortSavedIn(opens));
+  }
   const transactions = useQuery({
     queryKey: ["transactions", params, page, sort],
     queryFn: () =>
@@ -320,7 +390,8 @@ export function TransactionBrowser({
     categoryId: fixedCategoryId,
     templateId: fixedTemplateId,
     payee: fixedPayee,
-    accountId: selectedAccountId || undefined,
+    accountId: fixedAccountId || undefined,
+    ...listNarrowingQuery({ accountIds, tagIds }),
     type: type || undefined,
     search: settledSearch || undefined,
     start,
@@ -335,7 +406,8 @@ export function TransactionBrowser({
           limit: "100",
         })}`,
       ),
-    enabled: includeStaged && Boolean(fixedCategoryId || fixedTemplateId || fixedPayee),
+    enabled:
+      includeStaged && Boolean(fixedCategoryId || fixedTemplateId || fixedPayee || fixedTagId),
   });
   const accounts = useQuery({
     queryKey: ["accounts"],
@@ -352,15 +424,7 @@ export function TransactionBrowser({
     queryKey: ["categories", true],
     queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
-  const payeeSuggestions = useQuery({
-    queryKey: ["payees", "suggestions", bulkValues.payee.trim().toLowerCase()],
-    queryFn: () =>
-      api<string[]>(
-        `/api/v1/payees/suggestions?search=${encodeURIComponent(bulkValues.payee.trim())}`,
-      ),
-    enabled: bulkEditing && bulkEnabled.payee,
-    placeholderData: (previous) => previous,
-  });
+  const payeeSuggestions = usePayeeSuggestions(bulkValues.payee, bulkEditing && bulkEnabled.payee);
   const filterExcludedIds = selection.mode === "filter" ? [...selection.excludedIds].sort() : [];
   const filterSelectionPreview = useQuery({
     queryKey: ["transactions", "bulk-selection", bulkFilter, filterExcludedIds],
@@ -577,6 +641,8 @@ export function TransactionBrowser({
   const typeChangeUnavailable =
     explicitSelectionHasMissingRows || selectionContainsTransfers || selectionContainsSplits;
   const typeChangeBlocked = bulkEnabled.type && typeChangeUnavailable;
+  const { tags } = useTags();
+  const bulkTags = bulkTagPatch(bulkEnabled, bulkValues, tags);
   const hasEnabledBulkField = bulkEditFields.some((field) => bulkEnabled[field]);
   const filterSelectionReady =
     selection.mode === "ids" ||
@@ -594,6 +660,7 @@ export function TransactionBrowser({
     filterSelectionReady &&
     hasEnabledBulkField &&
     enabledRequiredValuesAreValid &&
+    !bulkTags.blockedBecause &&
     !accountChangeBlocked &&
     !categoryChangeBlocked &&
     !typeChangeBlocked;
@@ -615,29 +682,31 @@ export function TransactionBrowser({
         ? "Change at least one field above."
         : !enabledRequiredValuesAreValid
           ? "Fill in the fields you switched on."
-          : accountChangeBlocked
-            ? // Each cause its own sentence. One fixed "more than one currency"
-              // was false for a selection holding a transfer, one with rows
-              // off screen, and one in a single currency where the account
-              // simply had not been chosen yet.
-              explicitSelectionHasMissingRows
-              ? "Account cannot be edited across the selection until every selected row is visible."
-              : selectionContainsTransfers
-                ? "Account cannot be edited across the selection while a transfer is in it."
-                : selectedCurrencies.length !== 1
-                  ? "Account cannot be edited across a selection in more than one currency."
-                  : `Choose an account in ${selectedCurrencies[0]}.`
-            : categoryChangeBlocked
-              ? explicitSelectionHasMissingRows
-                ? "Category cannot be edited across the selection until every selected row is visible."
-                : "A split cannot be flattened into one category."
-              : typeChangeBlocked
+          : bulkTags.blockedBecause
+            ? bulkTags.blockedBecause
+            : accountChangeBlocked
+              ? // Each cause its own sentence. One fixed "more than one currency"
+                // was false for a selection holding a transfer, one with rows
+                // off screen, and one in a single currency where the account
+                // simply had not been chosen yet.
+                explicitSelectionHasMissingRows
+                ? "Account cannot be edited across the selection until every selected row is visible."
+                : selectionContainsTransfers
+                  ? "Account cannot be edited across the selection while a transfer is in it."
+                  : selectedCurrencies.length !== 1
+                    ? "Account cannot be edited across a selection in more than one currency."
+                    : `Choose an account in ${selectedCurrencies[0]}.`
+              : categoryChangeBlocked
                 ? explicitSelectionHasMissingRows
-                  ? "Type cannot be edited across the selection until every selected row is visible."
-                  : selectionContainsTransfers
-                    ? "A transfer cannot become a deposit or a withdrawal."
-                    : "A split cannot change direction, because each leg's category was chosen for the way it runs."
-                : undefined;
+                  ? "Category cannot be edited across the selection until every selected row is visible."
+                  : "A split cannot be flattened into one category."
+                : typeChangeBlocked
+                  ? explicitSelectionHasMissingRows
+                    ? "Type cannot be edited across the selection until every selected row is visible."
+                    : selectionContainsTransfers
+                      ? "A transfer cannot become a deposit or a withdrawal."
+                      : "A split cannot change direction, because each leg's category was chosen for the way it runs."
+                  : undefined;
   // The selection bar's two buttons, in the same first-unmet order.
   const bulkActionBlockedBecause = !filterSelectionReady
     ? "Wait for the selection to be counted."
@@ -678,6 +747,7 @@ export function TransactionBrowser({
       }),
     onMutate: () => setBulkNotice(null),
     onSuccess: async (result) => {
+      bulkKeys.current.clear();
       clearTransactionSelection();
       setBulkNotice({
         kind: "success",
@@ -705,6 +775,8 @@ export function TransactionBrowser({
             "A selected transaction changed. Review the refreshed list and select the transactions again.",
         });
         await queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      } else if (leftRowsOut(error)) {
+        clearTransactionSelection();
       }
     },
   });
@@ -716,8 +788,8 @@ export function TransactionBrowser({
       }),
     onMutate: () => setBulkNotice(null),
     onSuccess: async (result) => {
+      bulkKeys.current.clear();
       setBulkEditing(false);
-      setBulkIdempotencyKey(null);
       setSelection(emptySelection());
       // The count, not the rows: each item's `previousVersion` and
       // `nextVersion` are for a caller holding the rows, and this page reads
@@ -734,6 +806,7 @@ export function TransactionBrowser({
         queryClient.invalidateQueries({ queryKey: ["forecast"] }),
         queryClient.invalidateQueries({ queryKey: ["audit-events"] }),
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
         queryClient.invalidateQueries({ queryKey: ["payees"] }),
       ]);
     },
@@ -741,7 +814,6 @@ export function TransactionBrowser({
       if (error instanceof ApiClientError && error.code === "STALE_VERSION") {
         if (selection.mode === "ids") {
           setBulkEditing(false);
-          setBulkIdempotencyKey(null);
           setSelection(emptySelection());
           setBulkNotice({
             kind: "info",
@@ -750,6 +822,10 @@ export function TransactionBrowser({
           });
         }
         await queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      } else if (leftRowsOut(error)) {
+        setBulkEditing(false);
+        clearTransactionSelection();
+        setBulkNotice({ kind: "error", message: error.message });
       }
     },
   });
@@ -765,7 +841,6 @@ export function TransactionBrowser({
     // oxlint-disable-next-line react/set-state-in-effect
     setSelection(emptySelection());
     setBulkEditing(false);
-    setBulkIdempotencyKey(null);
     setBulkNotice(null);
     // A narrower filter can leave the current page past the end of the results.
     setPage(1);
@@ -773,7 +848,7 @@ export function TransactionBrowser({
 
   useEffect(() => {
     if (!bulkEnabled.payee || !bulkValues.payee.trim()) return;
-    const exact = payeeSuggestions.data?.find(
+    const exact = payeeSuggestions.find(
       (candidate) => normalizeHumanName(candidate) === normalizeHumanName(bulkValues.payee),
     );
     if (exact && exact !== bulkValues.payee) {
@@ -787,7 +862,7 @@ export function TransactionBrowser({
       // oxlint-disable-next-line react/set-state-in-effect
       setBulkValues((current) => ({ ...current, payee: exact }));
     }
-  }, [bulkEnabled.payee, bulkValues.payee, payeeSuggestions.data]);
+  }, [bulkEnabled.payee, bulkValues.payee, payeeSuggestions]);
 
   const toggleLoadedSelection = (checked: boolean) => {
     if (selection.mode === "filter") discardBulkSelectionSnapshots();
@@ -835,13 +910,11 @@ export function TransactionBrowser({
         writableAccounts.find((account) => account.currency === selectedCurrencies[0])?.id,
       ),
     );
-    setBulkIdempotencyKey(newIdempotencyKey());
     setBulkEditing(true);
   };
 
   const closeBulkEditor = () => {
     setBulkEditing(false);
-    setBulkIdempotencyKey(null);
     bulkMutation.reset();
   };
 
@@ -853,6 +926,7 @@ export function TransactionBrowser({
     ...(bulkEnabled.description ? { description: bulkValues.description.trim() || null } : {}),
     ...(bulkEnabled.notes ? { notes: bulkValues.notes.trim() || null } : {}),
     ...(bulkEnabled.type ? { type: bulkValues.type } : {}),
+    ...bulkTags.patch,
   });
 
   /** The same selection contract backs both the bulk edit and the bulk delete. */
@@ -879,27 +953,28 @@ export function TransactionBrowser({
       selection.mode === "filter"
         ? (filterSelectionPreview.data?.count ?? 0)
         : explicitSelectedCount;
-    deletion.ask(count, () =>
+    deletion.ask(count, () => {
+      const chosen = buildBulkSelection();
       bulkDeleteMutation.mutate({
-        selection: buildBulkSelection(),
-        idempotencyKey: newIdempotencyKey(),
+        selection: chosen,
+        idempotencyKey: retainedIdempotencyKey(bulkKeys.current, chosen),
         dryRun: false,
-      }),
-    );
+      });
+    });
   };
 
   const submitBulkEdit = (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
     if (!canSubmitBulkEdit) return;
-    const idempotencyKey = bulkIdempotencyKey ?? newIdempotencyKey();
-    if (!bulkIdempotencyKey) setBulkIdempotencyKey(idempotencyKey);
-    const bulkSelection = buildBulkSelection();
-    bulkMutation.mutate({
-      selection: bulkSelection,
+    const request = {
+      selection: buildBulkSelection(),
       patch: buildBulkPatch(),
-      idempotencyKey,
       allowDuplicates: false,
-      dryRun: false,
+      dryRun: false as const,
+    };
+    bulkMutation.mutate({
+      ...request,
+      idempotencyKey: retainedIdempotencyKey(bulkKeys.current, request),
     });
   };
 
@@ -942,6 +1017,7 @@ export function TransactionBrowser({
           <div className="page-actions">{actions}</div>
         </div>
       )}
+      {opened ? <OpenedFilterNotes opened={opened} /> : null}
       {showDateRange ? <DateRangeBar /> : null}
       <div className="filter-bar">
         <SearchBox
@@ -965,19 +1041,27 @@ export function TransactionBrowser({
           <option value="withdrawal">Withdrawals</option>
           <option value="transfer">Transfers</option>
         </Select>
-        {!fixedAccountId ? (
-          <Select
-            aria-label="Filter by account"
-            value={accountId}
-            onChange={(event) => setAccountId(event.target.value)}
-          >
-            <option value="">All accounts</option>
-            {accounts.data?.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </Select>
+        {fixedAccountId ? null : (
+          <AccountFilter chosen={accountIds} onChange={narrowing.setAccountIds} />
+        )}
+        {fixedTagId ? null : <TagFilter chosen={tagIds} onChange={narrowing.setTagIds} />}
+        {opened ? (
+          <SavedFilters
+            page="transactions"
+            opened={opened}
+            current={{
+              ...savedRange(range, today),
+              ...(search.trim() ? { search: search.trim() } : {}),
+              ...(type ? { type } : {}),
+              ...(accountIds.length ? { accountIds } : {}),
+              ...(tagIds.length ? { tagIds } : {}),
+              ...(showDeleted ? { includeDeleted: true } : {}),
+              ...(sort.field === "date" && sort.direction === "desc"
+                ? {}
+                : { sort: sort.field, direction: sort.direction }),
+            }}
+            notify={setFilterNotice}
+          />
         ) : null}
         <label className="check-label">
           <input
@@ -1089,6 +1173,11 @@ export function TransactionBrowser({
       {bulkDeleteMutation.error ? <Alert>{bulkDeleteMutation.error.message}</Alert> : null}
       {exportMutation.error ? (
         <Alert takeFocus>Nothing was exported. {exportMutation.error.message}</Alert>
+      ) : null}
+      {filterNotice ? (
+        <Alert kind={filterNotice.kind} takeFocus>
+          {filterNotice.message}
+        </Alert>
       ) : null}
       {bulkNotice ? (
         <Alert kind={bulkNotice.kind} takeFocus>
@@ -1238,6 +1327,11 @@ export function TransactionBrowser({
                             <span>{stagedPayee}</span>
                             <Badge tone="amber">Staged</Badge>
                           </div>
+                          <EntryMarks
+                            payee={stagedPayee}
+                            tags={shownDraftTags(stagedRowTags(draft), tags)}
+                            links={stagedStrings(draft.links)}
+                          />
                         </th>
                         <td>{stagedSummary.account}</td>
                         {/* The draft's own category, not a literal dash. This cell
@@ -1373,6 +1467,11 @@ export function TransactionBrowser({
                                 </Link>
                               </strong>
                               <span>{transaction.description || meta.label}</span>
+                              <EntryMarks
+                                payee={transaction.payee}
+                                tags={everyTag(transaction)}
+                                links={transaction.links ?? []}
+                              />
                             </div>
                             {/* In words as well as struck through: a line through
                               the text is a style, and a screen reader read a
@@ -1453,21 +1552,28 @@ export function TransactionBrowser({
                             </span>
                           ) : null}
                           {transaction.deletedAt ? (
-                            // Each names its row, as the menu beside it does: a
-                            // screen reader's list of buttons read fifty
-                            // identical "Edit"s (web.md 9.8).
-                            <button
-                              aria-label={`Restore ${transaction.payee}`}
-                              {...rowBlock}
-                              onClick={() =>
-                                deleteMutation.mutate({
-                                  transaction,
-                                  deleted: false,
-                                })
-                              }
-                            >
-                              <RotateCcw size={16} />
-                            </button>
+                            <>
+                              {/* Each names its row, as the menu beside it does: a
+                            screen reader's list of buttons read fifty
+                            identical "Edit"s (web.md 9.8). */}
+                              <button
+                                aria-label={`Restore ${transaction.payee}`}
+                                {...rowBlock}
+                                onClick={() =>
+                                  deleteMutation.mutate({
+                                    transaction,
+                                    deleted: false,
+                                  })
+                                }
+                              >
+                                <RotateCcw size={16} />
+                              </button>
+                              <RowMenu label={`Actions for ${transaction.payee}`}>
+                                <button onClick={() => setHistory(transaction)}>
+                                  <History size={15} /> View history
+                                </button>
+                              </RowMenu>
+                            </>
                           ) : (
                             <>
                               <button
@@ -1505,6 +1611,17 @@ export function TransactionBrowser({
                                 <button onClick={() => setSavingRecurrence(transaction)}>
                                   <Repeat size={15} /> Save as recurring transaction
                                 </button>
+                                <button onClick={() => setHistory(transaction)}>
+                                  <History size={15} /> View history
+                                </button>
+                                {transaction.joinId ? (
+                                  <button
+                                    {...rowBlock}
+                                    onClick={() => setUndoing(transaction.joinId!)}
+                                  >
+                                    <Unlink size={15} /> Take this transfer apart
+                                  </button>
+                                ) : null}
                               </RowMenu>
                             </>
                           )}
@@ -1571,13 +1688,21 @@ export function TransactionBrowser({
                 ? `${start || end ? "Widen the date range, or add" : "Add"} a deposit, a withdrawal or a transfer, or import a CSV of what has already happened.${
                     ways.length ? ` ${waysOut(ways)}` : ""
                   }`
-                : [start || end ? "Widen the date range." : "", addRefusal ?? "", waysOut(ways)]
+                : [
+                    // Somebody with no account has nothing to widen onto yet.
+                    allowCreate && accounts.data?.length === 0
+                      ? "What you spend, receive and move between accounts is listed here. Add an account first, or bring in a bank file and its account is opened for you."
+                      : (addRefusal ?? ""),
+                    start || end ? "Widen the date range." : "",
+                    waysOut(ways),
+                  ]
                     .filter(Boolean)
                     .join(" ")
           }
           action={
             canAdd ? <Button onClick={() => setEditing("new")}>Add transaction</Button> : undefined
           }
+          guide={narrowed || heading.kind === "section" ? undefined : "track-your-spending"}
         />
       )}
       <Modal open={Boolean(cloning)} onClose={() => setCloning(null)} title="Stage a transaction">
@@ -1604,6 +1729,7 @@ export function TransactionBrowser({
             initialAccountId={fixedAccountId}
             initialCategoryId={fixedCategoryId}
             initialPayee={fixedPayee}
+            initialTagId={fixedTagId}
             initialType={initialType}
             onDone={() => setEditing(null)}
           />
@@ -1648,7 +1774,7 @@ export function TransactionBrowser({
         open={bulkEditing}
         onClose={closeBulkEditor}
         title="Edit selected transactions"
-        description="Choose only the fields you want to change. The entire update is atomic: either every selected transaction is updated or none are."
+        description="Choose only the fields you want to change. Every selected transaction is checked first, and if one cannot take the change none of them is changed."
         footer={
           <>
             <Button
@@ -1731,7 +1857,8 @@ export function TransactionBrowser({
             <Alert kind="info">
               This selection contains {formatCount(selectedTransferCount)} transfer
               {selectedTransferCount === 1 ? "" : "s"}. You can change common details, but Account
-              and Type are unavailable for transfers.
+              and Type are unavailable for transfers, and a new category is left off them because a
+              transfer is filed under none.
             </Alert>
           ) : null}
 
@@ -1757,7 +1884,7 @@ export function TransactionBrowser({
               onEnabled={setBulkFieldEnabled}
               onValue={setBulkFieldValues}
               listId={payeeListId}
-              suggestions={payeeSuggestions.data ?? []}
+              suggestions={payeeSuggestions}
             />
 
             <BulkEditToggle
@@ -1849,6 +1976,13 @@ export function TransactionBrowser({
               onValue={setBulkFieldValues}
             />
 
+            <BulkEditTagFields
+              values={bulkValues}
+              enabled={bulkEnabled}
+              onEnabled={setBulkFieldEnabled}
+              onValue={setBulkFieldValues}
+            />
+
             <BulkEditToggle
               label="Change type"
               enabled={bulkEnabled.type}
@@ -1889,6 +2023,29 @@ export function TransactionBrowser({
           ) : null}
         </form>
       </Modal>
+      <Modal
+        open={Boolean(history)}
+        onClose={() => setHistory(null)}
+        title="Transaction history"
+        description={
+          history
+            ? `What happened to “${history.payee}” of ${formatDate(history.date)}, and who did it.`
+            : undefined
+        }
+      >
+        {history ? (
+          <ActivityList
+            transactionId={history.id}
+            empty={<p>Nothing is recorded about this transaction.</p>}
+          />
+        ) : null}
+      </Modal>
+      <UndoJoin
+        joinId={undoing}
+        onClose={() => setUndoing(null)}
+        onUndone={(message) => setBulkNotice({ kind: "success", message })}
+      />
+
       <ConfirmDialog
         open={rowDeletion.open}
         confirmLabel="Delete transaction"

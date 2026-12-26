@@ -81,11 +81,11 @@ async function chooseFile(csv: string, name: string) {
   const { container } = render(
     <QueryClientProvider client={client}>
       <BrowserRouter>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );
-  await screen.findByRole("heading", { name: "Choose a CSV file" });
+  await screen.findByRole("heading", { name: "Choose a file" });
   const file = new File([csv], name, { type: "text/csv" });
   Object.defineProperty(file, "text", { value: async () => csv });
   fireEvent.change(container.querySelector('input[type="file"]')!, {
@@ -161,10 +161,10 @@ describe("CSV reference resolution UI", () => {
     });
     const { container } = render(
       <QueryClientProvider client={client}>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </QueryClientProvider>,
     );
-    await screen.findByRole("heading", { name: "Choose a CSV file" });
+    await screen.findByRole("heading", { name: "Choose a file" });
 
     const file = new File([csv], "bank.csv", { type: "text/csv" });
     Object.defineProperty(file, "text", { value: async () => csv });
@@ -502,7 +502,7 @@ describe("the interpreted preview", () => {
     expect(
       await screen.findByText(/Too few fields: expected 4 fields but parsed 3/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Only the first rows of the file are read/)).toBeInTheDocument();
+    expect(screen.getByText(/These are the first of them/)).toBeInTheDocument();
   });
 });
 

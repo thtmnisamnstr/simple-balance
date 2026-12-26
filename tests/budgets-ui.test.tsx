@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BudgetReport, Category, Session } from "../src/client/api.js";
+import type { BudgetPlan, BudgetReport, Category, Forecast, Session } from "../src/client/api.js";
 import BudgetsPage from "../src/client/pages/BudgetsPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
@@ -42,6 +42,7 @@ const report: BudgetReport = {
       spent: "845",
       carriedIn: "0",
       available: "0",
+      againstBudget: { budgeted: "800", available: "800", spent: "755" },
       income: "0",
       unfunded: null,
       groups: [],
@@ -126,8 +127,8 @@ const session = {
   auth: { hasLocalPassword: true, hasGoogle: false },
 } as unknown as Session;
 
-function renderBudgets() {
-  window.history.replaceState(null, "", "/budgets");
+function renderBudgets(search = "") {
+  window.history.replaceState(null, "", `/budgets${search}`);
   return render(
     <QueryClientProvider
       client={
@@ -800,5 +801,195 @@ describe("the budgets page", () => {
     renderBudgets();
     expect(await screen.findByRole("columnheader", { name: "Funded" })).toBeInTheDocument();
     expect(screen.getByText(/came in, leaving/i)).toBeInTheDocument();
+  });
+});
+
+/**
+ * "All time" on this page, whose report reads a missing start as the current
+ * period: that is its documented default, and the preset sends no start. So the
+ * one choice that promises everything showed this month and nothing before it.
+ */
+describe("the budgets page over all time", () => {
+  const plan = (over: Partial<BudgetPlan>) =>
+    ({
+      id: crypto.randomUUID(),
+      categoryId: groceries,
+      categoryName: "Groceries",
+      targetName: "Groceries",
+      groupId: null,
+      groupName: null,
+      currency: "USD",
+      periodUnit: "month",
+      amount: "200",
+      activeFrom: "2025-04-01",
+      activeTo: null,
+      rollover: false,
+      rolloverCap: null,
+      targetAmount: null,
+      targetDate: null,
+      lookbackPeriods: null,
+      percentOfPrevious: null,
+      percentOfIncome: null,
+      priority: 0,
+      amountRule: "fixed",
+      version: 1,
+      ...over,
+    }) as BudgetPlan;
+
+  /** Every start a budget report was asked for, null where none was sent. */
+  function stubAllTime(plans: BudgetPlan[], entries: unknown[] = []) {
+    const asked: (string | null)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), window.location.origin);
+        if (url.pathname === "/api/v1/budget-report") {
+          asked.push(url.searchParams.get("start"));
+          return Response.json(report);
+        }
+        if (url.pathname === "/api/v1/budget-plans") return Response.json(plans);
+        if (url.pathname === "/api/v1/budget-entries") return Response.json(entries);
+        return Response.json([]);
+      }),
+    );
+    return asked;
+  }
+
+  it("starts at the first period anything is budgeted in, and asks once", async () => {
+    const asked = stubAllTime(
+      [
+        plan({ activeFrom: "2025-06-01" }),
+        // Another period's budget is another report's: this one is monthly.
+        plan({ activeFrom: "2020-01-06", periodUnit: "week" }),
+      ],
+      // One period set on its own, before the standing budget began.
+      [{ periodUnit: "month", periodStart: "2025-04-01", categoryId: groceries, currency: "USD" }],
+    );
+    renderBudgets("?preset=all-time");
+    expect(await screen.findByText(/March 2026/)).toBeInTheDocument();
+    expect(asked).toEqual(["2025-04-01"]);
+  });
+
+  it("puts a plus on a budget that grows and none on one that shrinks", async () => {
+    const tapering = { amountRule: "incremental" as const };
+    stubAllTime([
+      plan({ ...tapering, percentOfPrevious: "-2" }),
+      plan({ ...tapering, percentOfPrevious: "3" }),
+    ]);
+    renderBudgets("");
+    expect(await screen.findByText("-2% each period")).toBeInTheDocument();
+    expect(screen.getByText("+3% each period")).toBeInTheDocument();
+  });
+
+  it("leaves the start to the report where nothing is budgeted yet", async () => {
+    const asked = stubAllTime([plan({ activeFrom: "2999-01-01" })]);
+    renderBudgets("?preset=all-time");
+    expect(await screen.findByText(/March 2026/)).toBeInTheDocument();
+    expect(asked).toEqual([null]);
+  });
+
+  it("goes back as far as the report draws, and says that is what stopped it", async () => {
+    const asked = stubAllTime([plan({ activeFrom: "1950-01-02", periodUnit: "week" })]);
+    renderBudgets("?preset=all-time");
+    fireEvent.change(await screen.findByRole("combobox", { name: "Budgeting by" }), {
+      target: { value: "week" },
+    });
+    expect(await screen.findByText(/the most recent 600 weeks/)).toBeInTheDocument();
+    const start = new Date(`${asked.at(-1)}T00:00:00Z`).getTime();
+    // Six hundred weeks, this one included, or the server refuses the lot.
+    expect(Math.round((Date.now() - start) / (7 * 86_400_000))).toBeGreaterThanOrEqual(599);
+    expect((Date.now() - start) / (7 * 86_400_000)).toBeLessThan(600);
+  });
+
+  it("sends the range's own start when it has one", async () => {
+    const asked = stubAllTime([plan({ activeFrom: "2025-06-01" })]);
+    renderBudgets("?preset=custom&start=2026-02-01&end=2026-03-31");
+    expect(await screen.findByText(/March 2026/)).toBeInTheDocument();
+    expect(asked).toEqual(["2026-02-01"]);
+  });
+});
+
+describe("the budgets page's projection", () => {
+  const period = {
+    periodStart: "2026-03-01",
+    start: "2026-03-01",
+    end: "2026-03-31",
+    openingBalance: "1000",
+    expectedIncome: "0",
+    expectedSpending: "250",
+    budgetedSpending: "0",
+    uncoveredBudget: "0",
+    typicalSpending: "0",
+    typicalIncome: "0",
+    projectedBalance: "750",
+    occurrences: 0,
+    datedEntries: 2,
+  };
+  const projection: Forecast = {
+    from: "2026-03-10",
+    periodUnit: "month",
+    basis: "recurring_and_history",
+    unprojectable: [],
+    otherPeriodUnits: [],
+    currencies: [{ currency: "USD", openingBalance: "1000", periods: [period] }],
+  };
+
+  function stubForecast(forecast: Forecast) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), window.location.origin);
+        if (url.pathname === "/api/v1/budget-report") return Response.json(report);
+        if (url.pathname === "/api/v1/forecast") return Response.json(forecast);
+        return Response.json([]);
+      }),
+    );
+  }
+
+  it("says how many entries already dated ahead are behind a figure", async () => {
+    stubForecast(projection);
+    renderBudgets();
+    const table = await screen.findByRole("region", { name: "Projected balances in USD" });
+    const headings = within(table)
+      .getAllByRole("columnheader")
+      .map((heading) => heading.textContent);
+    const cells = within(within(table).getByRole("rowheader").closest("tr")!).getAllByRole("cell");
+    // The row's own name is a header, so its cells start one column in.
+    expect(cells[headings.indexOf("Dated ahead") - 1]).toHaveTextContent("2");
+    expect(cells[headings.indexOf("Scheduled") - 1]).toHaveTextContent("0");
+  });
+
+  it("does not call a ledger with an entry dated ahead nothing to project", async () => {
+    // A refund and the purchase it takes back come to nothing between them, and
+    // are still two things that are going to happen.
+    const nets = { ...period, expectedSpending: "0", projectedBalance: "1000" };
+    stubForecast({
+      ...projection,
+      currencies: [{ currency: "USD", openingBalance: "1000", periods: [nets] }],
+    });
+    renderBudgets();
+    expect(
+      await screen.findByRole("region", { name: "Projected balances in USD" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing to project yet")).not.toBeInTheDocument();
+  });
+
+  it("gives each thing it could not project the server's own reason", async () => {
+    stubForecast({
+      ...projection,
+      unprojectable: [
+        { id: "a", name: "Electricity", reason: "It has no amount." },
+        { id: "b", name: "Fun money", reason: "Its amount is a share of income." },
+      ],
+    });
+    renderBudgets();
+    const items = within(
+      (await screen.findByText(/could not be projected in full/)).closest<HTMLElement>(".alert")!,
+    ).getAllByRole("listitem");
+    // One sentence about recurring transactions stood for both of these.
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Electricity. It has no amount.",
+      "Fun money. Its amount is a share of income.",
+    ]);
   });
 });

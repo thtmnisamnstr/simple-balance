@@ -39,6 +39,20 @@ describe("exact client money rendering", () => {
     expect(plain("1.23456789", "ETH")).toBe("ETH 1.23456789");
   });
 
+  /**
+   * `Intl` refuses a code that is not three letters, and the figure came back as
+   * it is stored. The account picker offers five of them.
+   */
+  it("writes a four-letter asset the way it writes any other", () => {
+    const plain = (value: string, currency: string, locale: string) =>
+      formatMoney(value, currency, locale).replaceAll(/[\u00a0\u202f]/g, " ");
+    expect(plain("245593000.5", "USDT", "en-US")).toBe("USDT 245,593,000.50");
+    expect(plain("-0.000001", "LINK", "en-US")).toBe("-LINK 0.000001");
+    expect(plain("12345.678", "USDC", "de-DE")).toBe("12.345,678 USDC");
+    // In the same place as a code `Intl` does take.
+    expect(plain("12345.678", "BTC", "de-DE")).toBe("12.345,678 BTC");
+  });
+
   it("uses string-safe signs and bounded ratios", () => {
     expect(isNegativeMoney("-0.000000000001")).toBe(true);
     expect(isNegativeMoney("-0.000000000000")).toBe(false);

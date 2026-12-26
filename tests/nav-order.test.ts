@@ -27,6 +27,7 @@ describe("the sidebar", () => {
       "Staged",
       "Categories",
       "Payees",
+      "Tags",
       "Templates",
       "Recurring",
       // Both after Recurring: they answer questions about a ledger somebody has
@@ -67,12 +68,17 @@ describe("the sidebar", () => {
       // The run through the flagged rows, started from Staged transactions.
       // It is a job you do to the queue, not a place alongside it.
       "/staged/duplicates",
+      // The same, over the rows that may be half of a transfer.
+      "/staged/transfers",
       // Reached from a card on Settings, and by a plain anchor rather than a
       // client-side push, because it is served under a wider content security
       // policy so Stripe's payment form can load. A sidebar entry would be a
       // thirteenth place somebody goes on purpose, and it is a page most people
       // open twice: once to subscribe and once to cancel.
       "/settings/plan",
+      // Somebody else's month, read from the first screen by whoever has not
+      // decided yet. The sidebar is the places that hold a person's own books.
+      "/example",
     ]);
     for (const route of served) {
       if (reachedFromElsewhere.has(route)) continue;

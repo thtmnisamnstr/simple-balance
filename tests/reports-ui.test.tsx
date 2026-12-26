@@ -230,6 +230,12 @@ describe("the axis a chart is read against", () => {
 // with `new Set` collapses a duplicated dark palette back to ten and passes while
 // two definitions of the palette exist, which is the drift that mattered.
 
+/** What was asked for a report, beside the accounts and filters its bar reads. */
+const reportRequests = () =>
+  (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+    .map((call) => String(call[0]))
+    .filter((url) => url.startsWith("/api/v1/reports/"));
+
 describe("the reports page", () => {
   it("draws every figure as text as well as in the chart", async () => {
     stub();
@@ -262,6 +268,29 @@ describe("the reports page", () => {
       "Feb 2026",
       "Mar 2026",
     ]);
+  });
+
+  /**
+   * The figure under "Jan 1" was the balance on the 31st, so somebody checking a
+   * statement read the wrong day.
+   */
+  it("dates a balance by the day it is the balance on", async () => {
+    stub({
+      ...report,
+      bucket: "week",
+      buckets: [
+        { start: "2026-01-05", end: "2026-01-11" },
+        { start: "2026-01-12", end: "2026-01-18" },
+        { start: "2026-01-19", end: "2026-01-22" },
+      ],
+    });
+    renderReports();
+    await screen.findByRole("rowheader", { name: "Checking" });
+    const headed = screen.getAllByRole("columnheader").map((cell) => cell.textContent);
+    expect(headed).toEqual(["Account", "Jan 11, 2026", "Jan 18, 2026", "Jan 22, 2026", "Closing"]);
+    expect(
+      [...document.querySelectorAll(".chart-axis-x span")].map((node) => node.textContent),
+    ).toEqual(["Jan 11", "Jan 18", "Jan 22"]);
   });
 
   /**
@@ -311,7 +340,7 @@ describe("the reports page", () => {
     stub();
     renderReports("/reports/net-worth?preset=custom&start=2026-01-01&end=2026-03-31");
     await screen.findByRole("rowheader", { name: "Checking" });
-    const called = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    const called = reportRequests()[0]!;
     expect(called).toContain("/api/v1/reports/net-worth");
     expect(called).toContain("start=2026-01-01");
     expect(called).toContain("end=2026-03-31");
@@ -360,8 +389,7 @@ describe("the reports page", () => {
     stub();
     renderReports("/reports/not-a-report");
     await screen.findByRole("rowheader", { name: "Checking" });
-    const called = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
-    expect(called).toContain("/api/v1/reports/net-worth");
+    expect(reportRequests()[0]).toContain("/api/v1/reports/net-worth");
   });
 
   it("shows a single-column report as a table with no chart", async () => {

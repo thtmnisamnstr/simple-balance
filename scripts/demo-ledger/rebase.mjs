@@ -1,5 +1,6 @@
 /**
- * The demo ledger, moved through the calendar so it ends this month.
+ * The demo ledger, moved through the calendar so its last finished month is
+ * this one.
  *
  * `demo-ledger.json` beside this module is the one synthetic ledger this
  * repository seeds anything with — the product kit's screenshots, a design
@@ -11,30 +12,34 @@
  * **Why the dates move at all.** The file was exported on one day and is read
  * on another, and every page in this app defaults to a this-month range: a
  * ledger whose last entry is three months old photographs as an empty
- * dashboard. So every date in it moves by the same whole number of months,
- * chosen so the month of its last entry becomes the current one.
+ * dashboard. So every date in it moves by the same whole number of months.
+ *
+ * **Which month becomes this one.** The one the file's balances were read at
+ * the end of, its `throughDate`. What comes before it has happened; what is
+ * dated after it is money Alex has already written down for later — a booked
+ * hotel, an invoice that is due — and stays ahead of today, by the same number
+ * of months.
  *
  * **Whole months, never days.** A month keeps what the ledger is about: rent
  * on the 2nd, a monthly budget's periods starting on the 1st, a recurrence's
  * day of the month. A day of the month the target month is too short for
  * lands on its last day, which is what the app's own `last_day` month policy
- * does. A weekday is not kept, so a weekly budget or a weekend policy would
- * move to another day of the week; the file has none, and the integration test
- * that moves this file into a database is what would say so if one arrived.
+ * does. A weekday is not kept, except for a weekly schedule, where the weekday
+ * is what the schedule says: its anchor lands on the nearest day of the same
+ * name. A weekly budget would need the same and the file has none.
  *
- * **Nothing is dated past today.** An entry the shift puts ahead of today is
- * dated today instead, because money dated ahead has not moved, this
- * application correctly declines to count it, and the current month would
- * come out short with nothing on screen to say so. A staged row is clamped the
- * same way. Schedules and budgets are not: a recurrence anchored next month is
- * what keeps it from photographing as past due.
+ * **Nothing in this month is dated past today.** An entry of the last finished
+ * month that lands ahead of today is dated today instead, because money dated
+ * ahead has not moved, this application correctly declines to count it, and
+ * the current month would come out short with nothing on screen to say so. A
+ * staged row is clamped the same way. Schedules and budgets are not: a
+ * recurrence anchored next month is what keeps it from photographing as past
+ * due.
  *
- * **The balance checks still hold.** They describe the file's `throughDate`,
- * and once nothing is dated past today every entry is on or before it, so
- * `throughDate` becomes today and every account's balance is the one the file
- * carries. A file holding an entry dated after its own `throughDate` — a
- * future-dated payment — would break that, and is refused here rather than at
- * the end of a move.
+ * **The balance checks still hold.** They describe the file's `throughDate`.
+ * Everything on or before it lands on or before today, everything after it
+ * lands in a later month, so the balances the file carries are the balances
+ * on the day it is loaded.
  *
  * Plain ESM with no imports, so `build.mjs`, `load.mjs` and the tests can all
  * use it, and so it can be read as the whole of the transformation.
@@ -78,11 +83,17 @@ export function shiftDay(date, months) {
 const shiftInstant = (instant, months) =>
   shiftDay(instant.slice(0, 10), months) + instant.slice(10);
 
-/** The later of the dates the file's entries carry, or its `throughDate` when it has none. */
-export function lastEntryDate(file) {
-  let last = null;
-  for (const entry of file.entries) if (last === null || entry.date > last) last = entry.date;
-  return last ?? file.throughDate;
+/** The last day of the month `date` is in. */
+export const monthEnd = (date) => shiftDay(`${date.slice(0, 7)}-31`, 0);
+
+const weekday = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
+
+/** The day nearest `moved` that falls on the weekday `date` does. */
+function sameWeekday(moved, date) {
+  const ahead = (weekday(date) - weekday(moved) + 7) % 7;
+  const day = new Date(`${moved}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + (ahead > 3 ? ahead - 7 : ahead));
+  return day.toISOString().slice(0, 10);
 }
 
 /** How many whole months separate the month of `from` and the month of `to`. */
@@ -98,6 +109,12 @@ export function shiftLedgerFile(file, months) {
   const day = (value) =>
     typeof value === "string" && DAY.test(value) ? shiftDay(value, months) : value;
   const instant = (value) => (typeof value === "string" ? shiftInstant(value, months) : value);
+  // Three days either way at most, so moving the file back finds the weekday
+  // it started on.
+  const scheduled = (frequency) => (value) =>
+    frequency === "weekly" && typeof value === "string"
+      ? sameWeekday(day(value), value)
+      : day(value);
   // Only the fields a record carries are touched, so an optional one the file
   // left out stays left out rather than coming back as `undefined`.
   const each = (record, keys, change) => {
@@ -116,11 +133,16 @@ export function shiftLedgerFile(file, months) {
   for (const category of next.categories) each(category, ["archivedAt"], instant);
   for (const template of next.templates) {
     each(template.draft, ["date"], day);
-    each(template.notification, ["anchorDate", "lastNotifiedDate", "nextNotificationDate"], day);
+    each(
+      template.notification,
+      ["anchorDate", "lastNotifiedDate", "nextNotificationDate"],
+      scheduled(template.notification?.frequency),
+    );
   }
   for (const recurrence of next.recurrences) {
-    each(recurrence.schedule, ["anchorDate"], day);
-    each(recurrence, ["lastOccurrenceDate"], day);
+    const occurrence = scheduled(recurrence.schedule.frequency);
+    each(recurrence.schedule, ["anchorDate"], occurrence);
+    each(recurrence, ["lastOccurrenceDate"], occurrence);
   }
   for (const plan of next.budgets.plans) each(plan, ["activeFrom", "activeTo", "targetDate"], day);
   for (const amount of next.budgets.entries) each(amount, ["periodStart"], day);
@@ -130,14 +152,15 @@ export function shiftLedgerFile(file, months) {
 }
 
 /**
- * A copy of `file` whose last entry falls in the month `monthsBack` before the
- * one `today` is in, with nothing dated past `today`.
+ * A copy of `file` whose last finished month is the one `monthsBack` before the
+ * month `today` is in, with nothing from that month or before it dated past
+ * `today`.
  *
  * `monthsBack` is 0 for anything that reads the ledger — the current month is
  * the one every page opens on. Keeping the file is the other use: load it at 1,
- * so the whole of its last month is already past and no entry is clamped,
- * change what needs changing, and save it again. A clamped entry saved back
- * would carry today's date into the file for good.
+ * so the whole of its last finished month is already past and no entry is
+ * clamped, change what needs changing, and save it again. A clamped entry saved
+ * back would carry today's date into the file for good.
  *
  * @param {object} file A parsed Simple Balance file.
  * @param {{ today: string, monthsBack?: number }} options
@@ -145,22 +168,23 @@ export function shiftLedgerFile(file, months) {
  */
 export function rebaseLedgerFile(file, { today, monthsBack = 0 }) {
   if (!DAY.test(today)) throw new Error(`today has to be a YYYY-MM-DD day, not ${today}`);
-  const future = file.entries.find((entry) => entry.date > file.throughDate);
-  if (future) {
+  if (file.throughDate !== monthEnd(file.throughDate)) {
     throw new Error(
-      `The entry dated ${future.date} is after the file's balance checks (${file.throughDate}), so moving it could not keep them true. Save the demo ledger without future-dated entries.`,
+      `The file's balances are for ${file.throughDate}, which is not the last day of a month, so the entries after it could land before today and the balances would not hold. Save the demo ledger with save.mjs, which reads them at a month's end.`,
     );
   }
-  const next = shiftLedgerFile(file, monthsBetween(lastEntryDate(file), today) - monthsBack);
-  const notAfterToday = (value) => (typeof value === "string" && value > today ? today : value);
-  for (const entry of next.entries) entry.date = notAfterToday(entry.date);
+  const next = shiftLedgerFile(file, monthsBetween(file.throughDate, today) - monthsBack);
+  const finished = monthEnd(next.throughDate);
+  const settled = (value) =>
+    typeof value === "string" && value <= finished && value > today ? today : value;
+  for (const entry of next.entries) entry.date = settled(entry.date);
   for (const row of next.staged) {
-    if ("date" in row.draft) row.draft.date = notAfterToday(row.draft.date);
+    if ("date" in row.draft) row.draft.date = settled(row.draft.date);
   }
   // From the day rather than the clock, so the same day rebases to the same
   // bytes and a second load replays the first under its idempotency key.
   next.exportedAt = `${today}T00:00:00.000Z`;
-  next.throughDate = today;
+  next.throughDate = finished > today ? today : finished;
   return next;
 }
 

@@ -2,11 +2,16 @@ import { and, eq, isNotNull, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { atMost, enter, type Actor } from "../../shared/domain.js";
 import { getDb } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
+import { retryingDeadlocks } from "../db/deadlocks.js";
+import { oauthTransaction } from "../db/oauth-transaction.js";
 import {
+  auditEvents,
   categories,
+  declinedTransfers,
+  idempotencyRecords,
   importBatches,
   ledgerAccounts,
-  oauthConsent,
   recurrences,
   stagedTransactions,
   transactions,
@@ -16,6 +21,7 @@ import {
 import { notFound, validationError } from "./errors.js";
 import { log } from "../log.js";
 import { closeBillingForDeletion, hasLiveSubscription } from "./billing.js";
+import { listConnectedApps } from "./connected-apps.js";
 
 /**
  * Deleting an account, and everything that was in it.
@@ -29,6 +35,9 @@ import { closeBillingForDeletion, hasLiveSubscription } from "./billing.js";
  * deliberately the whole mechanism. A hand-written list of tables to empty is a
  * list somebody will forget to add to, and the thing it would forget is
  * somebody's data left behind after they asked for it to be gone.
+ *
+ * `GROWS_WITH_USE` is not that list. It says what to remove first so that
+ * nobody else waits, and a table left off it still goes with the person.
  *
  * What the cascade cannot reach is auth_verification, which has no user column:
  * a pending password reset stores the user id in `value`. Those go explicitly.
@@ -153,12 +162,7 @@ export async function summarizeOwnData(actor: Actor): Promise<OwnDataSummary> {
       .from(transactions)
       .where(eq(transactions.userId, actor.userId)),
   );
-  const connectedAgents = await countOf(
-    getDb()
-      .select({ count: sql<number>`count(distinct client_id)::int` })
-      .from(oauthConsent)
-      .where(and(eq(oauthConsent.userId, actor.userId), eq(oauthConsent.consentGiven, true))),
-  );
+  const connectedAgents = (await listConnectedApps(actor)).length;
 
   return {
     accounts,
@@ -172,6 +176,19 @@ export async function summarizeOwnData(actor: Actor): Promise<OwnDataSummary> {
     activeSubscription: await hasLiveSubscription(actor),
   };
 }
+
+/**
+ * What somebody has more of the longer they stay, in an order the foreign keys
+ * allow: a staged row may name the transaction it became. A transaction's legs
+ * and postings go with it.
+ */
+const GROWS_WITH_USE = [
+  stagedTransactions,
+  transactions,
+  declinedTransfers,
+  auditEvents,
+  idempotencyRecords,
+] as const;
 
 export type AccountDeletionResult = {
   deleted: true;
@@ -206,29 +223,55 @@ export async function deleteOwnAccount(
   // somebody who asked to be forgotten, and reconciliation cannot repair it
   // because it compares Stripe against rows that no longer exist.
   await closeBillingForDeletion(actor);
+  expectRows(removed.transactions);
 
-  await db.transaction(async (tx) => {
-    // No user column on this one, so the cascade cannot see it, and three
-    // different flows land here holding the id three different ways: a pending
-    // password reset stores it bare, while an abandoned account link and an
-    // unfinished OAuth authorization store JSON with the id inside — and the
-    // link payload carries the address as well. Matching only the bare form
-    // left somebody's email behind after they asked to be forgotten.
-    //
-    // The quoted form is what both JSON shapes have in common, so one `like`
-    // beside the equality catches them without parsing a column that is not
-    // always JSON.
-    await tx
-      .delete(verification)
-      .where(
-        and(
-          isNotNull(verification.value),
-          or(eq(verification.value, actor.userId), like(verification.value, `%"${actor.userId}"%`)),
-        ),
+  // One transaction, so it is all of it or none of it, in two halves by who
+  // else each one keeps waiting. A hundred thousand entries take seconds to
+  // remove, and the end of it holds what other people's sign-ins need: the lock
+  // in front of the OAuth tables, and on a cluster every table that hangs off
+  // `auth_user`. So what grows with use goes first, where the only rows held
+  // are this person's.
+  //
+  // An entry of theirs being written at the same moment holds their row and
+  // waits for one of these, which this then waits for: a deadlock, and the one
+  // PostgreSQL ends may be this one.
+  await retryingDeadlocks(() =>
+    db.transaction(async (tx) => {
+      for (const table of GROWS_WITH_USE) {
+        await tx.delete(table).where(eq(table.userId, actor.userId));
+      }
+      await oauthTransaction(
+        actor.userId,
+        async () => {
+          // No user column on this one, so the cascade cannot see it, and three
+          // different flows land here holding the id three different ways: a
+          // pending password reset stores it bare, while an abandoned account
+          // link and an unfinished OAuth authorization store JSON with the id
+          // inside — and the link payload carries the address as well. Matching
+          // only the bare form left somebody's email behind after they asked to
+          // be forgotten.
+          //
+          // The quoted form is what both JSON shapes have in common, so one
+          // `like` beside the equality catches them without parsing a column that
+          // is not always JSON.
+          await tx
+            .delete(verification)
+            .where(
+              and(
+                isNotNull(verification.value),
+                or(
+                  eq(verification.value, actor.userId),
+                  like(verification.value, `%"${actor.userId}"%`),
+                ),
+              ),
+            );
+          // Everything else goes with this row.
+          await tx.delete(user).where(eq(user.id, actor.userId));
+        },
+        tx,
       );
-    // Everything else goes with this row.
-    await tx.delete(user).where(eq(user.id, actor.userId));
-  });
+    }),
+  );
 
   // Their audit history went with them, so this is the only place left that can
   // say it happened. Deliberately without the address: they asked to be gone.

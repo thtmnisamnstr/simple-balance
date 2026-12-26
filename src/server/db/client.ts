@@ -9,6 +9,7 @@ import {
   databaseTransactions,
   trackDatabasePool,
 } from "../metrics.js";
+import { shareFairly } from "./fair-share.js";
 import * as schema from "./schema.js";
 import { log } from "../log.js";
 
@@ -41,7 +42,16 @@ export function getPool() {
       databasePoolErrors.inc();
       log.failure("Idle database client error", error);
     });
+    // The pool listens only to the connections it is holding. One that drops
+    // while a transaction has it, between two statements, emits to nobody, and
+    // that is the same uncaught exception. Nothing to say here either: the
+    // transaction's next statement fails, and whoever asked for it reports it.
+    pool.on("connect", (client) => {
+      client.on("error", () => undefined);
+    });
     measureAcquire(pool);
+    // After it, so what is timed is a wait for the pool and never for a turn.
+    shareFairly(pool, configuredDatabasePoolSize());
     // Handed to the metrics registry rather than read from it, because a scrape
     // must never be the thing that opens a database connection: reading
     // `getPool()` from a collector would create one on a process that has not
@@ -150,7 +160,7 @@ export function withTransaction<T>(
  * fraction of the time connections were held. Routing the twelve through
  * `withTransaction` was the other fix, and it holds until the next direct call,
  * which is untimed again with nothing to say so. `getDb()` is the door all of
- * them already use, Better Auth's adapter included, since it is handed this
+ * them already use, Better Auth's adapter included, since it resolves to this
  * same instance. Wrapping `transaction` on the instance is what instruments a
  * site added tomorrow by existing rather than by somebody remembering. A
  * savepoint is `transaction` on the transaction object rather than on this

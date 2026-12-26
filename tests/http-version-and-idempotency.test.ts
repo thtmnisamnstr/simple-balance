@@ -4,6 +4,7 @@ import * as csv from "../src/shared/csv.js";
 import * as domain from "../src/shared/domain.js";
 import * as ledgerFileImport from "../src/shared/ledger-file-import.js";
 import * as ledgerFileMove from "../src/shared/ledger-file-move.js";
+import * as statementFile from "../src/shared/statement-file.js";
 import { idempotencyKeySchema } from "../src/shared/domain.js";
 import { sourceFiles, topLevelDeclarations, type SourceFile } from "./support/source.js";
 
@@ -94,9 +95,11 @@ describe("every mutating route", () => {
       // body, and a pattern anchored to the name saw no schema at all. Held to
       // one statement, so it cannot reach across a line and attribute a
       // neighbour's schema to this one.
-      [...body.matchAll(/\b(\w+Schema)\b[^;\n]*\.\s*(?:safeParse|parse)\s*\(/g)].map(
-        (hit) => hit[1]!,
-      ),
+      // `parsedBody(c, schema)` is the other way a route reads one.
+      [
+        ...body.matchAll(/\b(\w+Schema)\b[^;\n]*\.\s*(?:safeParse|parse)\s*\(/g),
+        ...body.matchAll(/\bparsedBody\(\s*c,\s*(\w+Schema)\b/g),
+      ].map((hit) => hit[1]!),
     );
 
   const requestSchemas = (handler: string) => {
@@ -153,7 +156,8 @@ describe("every mutating route", () => {
           (domain as Record<string, unknown>)[name] ??
           (csv as Record<string, unknown>)[name] ??
           (ledgerFileImport as Record<string, unknown>)[name] ??
-          (ledgerFileMove as Record<string, unknown>)[name];
+          (ledgerFileMove as Record<string, unknown>)[name] ??
+          (statementFile as Record<string, unknown>)[name];
         if (!schema) continue;
         read += 1;
         const json = z.toJSONSchema(schema as z.ZodType, { io: "input", unrepresentable: "any" });
@@ -182,6 +186,7 @@ describe("every mutating route", () => {
     "POST /api/v1/accounts":
       "A create. There is no row to be stale about, and a second submit is refused by the account name being unique among the person's accounts rather than by a version.",
     "POST /api/v1/recurrences": "A create, protected by its own name being unique among theirs.",
+    "POST /api/v1/saved-filters": "A create, protected by its own name being unique on its page.",
     "POST /api/v1/category-groups":
       "A create, protected by its own name being unique among theirs.",
     "POST /api/v1/budget-plans":
@@ -211,6 +216,18 @@ describe("every mutating route", () => {
       "Reports a SetupIntent that Stripe's browser SDK has already confirmed, so the state it records was decided elsewhere and there is no local revision to hold.",
     "POST /api/v1/csv/stage":
       "Stages a file's rows, which creates records rather than replacing them, and carries an idempotency key so a resubmitted upload does not stage the file twice.",
+    "POST /api/v1/statement-file:preview":
+      "Reads a bank's statement file and reports what it found. It writes nothing at all and names no record.",
+    "POST /api/v1/statement-file:stage":
+      "Stages a statement's lines, which creates records rather than replacing them, and carries an idempotency key as a CSV's stage does.",
+    "POST /api/v1/proposals":
+      "A create. The versions of what it would change are inside it, each beside the record it names, and are what committing it is held to; it carries an idempotency key so a retry does not propose twice.",
+    "POST /api/v1/proposals:commit":
+      "A proposal is never edited, so there is no revision of it to be stale about. What it names carries the versions it was made against, and one that has moved on refuses the commit.",
+    "DELETE /api/v1/proposals/:id":
+      "The same: a proposal is never edited, and one already committed or discarded is not found.",
+    "POST /api/v1/transfer-joins:decline":
+      "Records that two records are not one transfer, and changes neither. Declining twice is declining, and refusing the second attempt because one of them had been edited since would offer the pair again after somebody said no.",
     "POST /api/v1/ledger-file:preview":
       "Reads a Simple Balance file against the ledger and says what adding it would do. It writes nothing at all and names no record by id.",
     "POST /api/v1/ledger-file:add":
@@ -236,6 +253,8 @@ describe("every mutating route", () => {
       "An account edit can move the opening balance, which reposts. It is an update and carries the expected version.",
     "PUT /api/v1/transactions/:id":
       "An edit reposts the difference per account, currency and date. It is an update of a transaction somebody named and carries the expected version, which is what makes a repeat of the same request safe.",
+    "DELETE /api/v1/transfer-joins/:id":
+      "Undoing a join edits the transfer back to the half it was, and carries the transfer's expected version. A second one finds no join and writes nothing.",
   };
 
   it("is found, with a schema behind it", () => {

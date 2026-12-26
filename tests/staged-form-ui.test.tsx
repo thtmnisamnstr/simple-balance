@@ -26,6 +26,12 @@ const account: Account = {
   balancePresentation: { label: "Balance", amount: "0" },
 };
 
+const savings: Account = {
+  ...account,
+  id: "55555555-5555-4555-8555-555555555555",
+  name: "Savings",
+};
+
 const malformedStage: StagedTransaction = {
   id: "22222222-2222-4222-8222-222222222222",
   draft: {
@@ -97,7 +103,7 @@ describe("a staged row filed by category name", () => {
     return render(
       <QueryClientProvider client={client}>
         <TransactionForm
-          accounts={[account]}
+          accounts={[account, savings]}
           categories={[]}
           staged={staged}
           onDone={() => undefined}
@@ -161,6 +167,7 @@ describe("a staged row filed by category name", () => {
     renderStaged(namedStage, (next) => (body = next));
     fireEvent.click(screen.getByRole("radio", { name: /Transfer/ }));
     expect(screen.queryByPlaceholderText("Type to search or add")).toBeNull();
+    fireEvent.change(screen.getByLabelText("To account"), { target: { value: savings.id } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body?.draft).toMatchObject({ categoryName: "Groceries" });
@@ -180,9 +187,48 @@ describe("a staged row filed by category name", () => {
       target: { value: "Typed By Hand" },
     });
     fireEvent.click(screen.getByRole("radio", { name: /Transfer/ }));
+    fireEvent.change(screen.getByLabelText("To account"), { target: { value: savings.id } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body?.draft).toMatchObject({ categoryId: null, categoryName: null });
+  });
+
+  /**
+   * The first account in the list was filled in for a row that named none, so
+   * opening one to fix its payee and pressing Save filed it against an account
+   * nobody chose, under the words "Ready to commit".
+   */
+  it("leaves the account empty on a row that names none", async () => {
+    let body: { draft?: Record<string, unknown> } | undefined;
+    renderStaged(
+      {
+        ...namedStage,
+        draft: { ...(namedStage.draft as object), fromAccountId: undefined },
+      } as StagedTransaction,
+      (next) => (body = next),
+    );
+    const picker = screen.getByLabelText("Account");
+    expect(picker).toHaveValue("");
+    expect(picker).toBeRequired();
+    // And a blank is refused rather than sent.
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(body).toBeUndefined();
+  });
+
+  it("keeps the account chosen when the kind of entry changes", () => {
+    renderStaged(
+      {
+        ...namedStage,
+        draft: { ...(namedStage.draft as object), fromAccountId: savings.id },
+      } as StagedTransaction,
+      () => undefined,
+    );
+    expect(screen.getByLabelText("Account")).toHaveValue(savings.id);
+    fireEvent.click(screen.getByRole("radio", { name: /Deposit/ }));
+    expect(screen.getByLabelText("Account")).toHaveValue(savings.id);
+    fireEvent.click(screen.getByRole("radio", { name: /Withdrawal/ }));
+    expect(screen.getByLabelText("Account")).toHaveValue(savings.id);
   });
 });
 
@@ -207,7 +253,8 @@ describe("staged transaction editor", () => {
     expect(screen.getByLabelText("Date")).toHaveValue("");
     expect(screen.getByLabelText(/Description/)).toHaveValue("");
     expect(screen.getByLabelText("Payee")).toHaveValue("");
-    expect(screen.getByLabelText("Amount (USD)")).toHaveValue("");
+    // No currency, because the row names no account that has one.
+    expect(screen.getByLabelText("Amount")).toHaveValue("");
     expect(container.querySelector("textarea")).toHaveValue("");
   });
 

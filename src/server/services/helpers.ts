@@ -228,6 +228,12 @@ export function flushDeferredCounts(transaction: DbTransaction) {
   deferredCounts.delete(transaction);
 }
 
+/** What was earned inside a savepoint, once it holds: the transaction around it answers for it. */
+export function handUpDeferredCounts(savepoint: DbTransaction, around: DbTransaction) {
+  for (const count of deferredCounts.get(savepoint) ?? []) countAfterCommit(around, count);
+  deferredCounts.delete(savepoint);
+}
+
 function canonicalizeRequestPayload(value: unknown): unknown {
   if (value === undefined) return undefined;
   if (value === null || typeof value === "string" || typeof value === "boolean") {
@@ -406,6 +412,7 @@ export async function lockAccountNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `accounts:${actor.userId}`);
 }
 
+/** Serialize changes to the tenant's category names, and to its tags' names as well. */
 export async function lockCategoryNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `categories:${actor.userId}`);
 }
@@ -433,6 +440,15 @@ export async function lockTransactionTemplateNamespace(tx: DbTransaction, actor:
  */
 export async function lockRecurrenceNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `recurrences:${actor.userId}`);
+}
+
+/**
+ * Serialize changes to the tenant's saved filters: their names, how many there
+ * are, and the tags they name. Taken last, by saving a filter and by whatever
+ * merges or deletes a tag.
+ */
+export async function lockSavedFilters(tx: DbTransaction, actor: Actor) {
+  await takeTransactionLock(tx, `saved-filters:${actor.userId}`);
 }
 
 /**
@@ -482,6 +498,11 @@ export async function lockPayeeNamespace(tx: DbTransaction, actor: Actor) {
  */
 export async function lockTransactionDuplicates(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `transaction-duplicates:${actor.userId}`);
+}
+
+/** Held while one is added, so the cap is the cap. Taken before every other lock but a key's. */
+export async function lockProposals(tx: DbTransaction, actor: Actor) {
+  await takeTransactionLock(tx, `proposals:${actor.userId}`);
 }
 
 export async function setIdempotent(

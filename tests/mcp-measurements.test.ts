@@ -105,6 +105,9 @@ describe("what mcp.md says it measured", () => {
     expect(Number(min)).toBe(lengths[0]);
     expect(Number(max!.replaceAll(",", ""))).toBe(lengths.at(-1));
     expect(Number(under)).toBe(lengths.filter((length) => length < 100).length);
+    // The length Claude Code cut a description at before 2.1.296, and what goes
+    // is the end of it, where the newest sentence tends to be.
+    expect(lengths.at(-1), "the longest description").toBeLessThanOrEqual(2048);
   });
 
   /**

@@ -1,3 +1,6 @@
+import { stagedRowTags } from "../staged-draft.js";
+import { shownDraftTags } from "../tag-choice.js";
+import { EntryMarks, useTags } from "../tags.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -64,9 +67,14 @@ export default function RecurrencesPage() {
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
   const categories = useQuery({
-    queryKey: ["categories"],
-    queryFn: () => api<Category[]>("/api/v1/categories"),
+    // Archived ones included, so a recurring transaction filed under one says
+    // so when it is opened. Without them its form opened on a blank category
+    // with nothing to fix, and saved the archived one again.
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
+
+  const { tags } = useTags();
 
   const deletion = useMutation({
     mutationFn: (recurrence: Recurrence) =>
@@ -225,6 +233,7 @@ export default function RecurrencesPage() {
                 waysOut(ways)
               : "Set one up for anything that arrives on a schedule: rent, a salary, a subscription. Make one here, or open the menu on any transaction and choose “Save as recurring transaction”. Each due date puts a row on Staged transactions for you to check."
           }
+          guide={recurrences.data?.items.length ? undefined : "find-your-subscriptions"}
         />
       ) : (
         <div className="table-card">
@@ -277,6 +286,10 @@ export default function RecurrencesPage() {
                       <span className="table-subtitle">
                         {transactionTypeLabels[recurrence.shape.type]} · {recurrence.shape.payee}
                       </span>
+                      <EntryMarks
+                        payee={recurrence.name}
+                        tags={shownDraftTags(stagedRowTags(recurrence.shape), tags)}
+                      />
                     </th>
                     <td>{scheduleSentence(recurrence)}</td>
                     <td
@@ -291,7 +304,7 @@ export default function RecurrencesPage() {
                         <span className="template-blank">each time</span>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Next">
                       <div className="cell-with-badge">
                         <span className="nowrap">
                           {formatDate(recurrence.nextOccurrence.occurrenceDate)}
@@ -308,7 +321,7 @@ export default function RecurrencesPage() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="align-right">
+                    <td className="align-right" data-label="Proposed">
                       {recurrence.proposedCount ? (
                         <Link
                           to={{
@@ -341,7 +354,7 @@ export default function RecurrencesPage() {
                         </span>
                       ) : null}
                     </td>
-                    <td>
+                    <td data-label="Notifies">
                       {recurrence.notifyOnCreate ? (
                         <Badge tone="blue">Email</Badge>
                       ) : (

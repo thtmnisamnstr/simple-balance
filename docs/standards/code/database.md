@@ -21,15 +21,19 @@ opens, so "the primary key" below means the narrow one unless it says otherwise.
 ### 1.1 A shipped migration is frozen
 
 **Binding.** `AGENTS.md`: "Every migration that has shipped is frozen:"
-Twenty-six migrations, `0000_initial.sql` through
-`0025_subscription_cancel_at.sql`. Frozen is about shipping, not about existing:
-every one of them went out in a released version and may never change — the
-budget set, `0013` through `0021`, in 0.1.6, and the plans, billing and
-distribution set, `0022` through `0025`, in 0.2.0. `0026_ledger_file_origins.sql`
-is written and unreleased, so it is the one file that may still change, under
-1.5's condition; the next schema change after it starts at `0027`. A change to
-what has shipped is a new forward-only migration, generated with
-`npm run db:generate`.
+Twenty-eight migrations, `0000_initial.sql` through
+`0027_oauth_client_first_authorized.sql`. Frozen is about shipping, not about
+existing: every one of them went out in a released version and may never change —
+the budget set, `0013` through `0021`, in 0.1.6, the plans, billing and
+distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
+0.2.2. `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
+`0030_change_proposals.sql`, `0031_http_actor_source.sql`,
+`0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
+`0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
+`0036_entry_links.sql`, `0037_tags.sql` and `0038_saved_filters.sql` are written
+and unreleased, so they are the eleven files that may still change, under 1.5's
+condition; the next schema change after them starts at `0039`. A change to what
+has shipped is a new forward-only migration, generated with `npm run db:generate`.
 
 The freeze line moves at every cut and this paragraph has to move with it. It
 did not, once: it went on naming `0013` through `0021` as the regenerable set
@@ -74,8 +78,9 @@ in one migration: the deploy that stops writing a column and the deploy that
 drops it should be far enough apart that a rollback is possible in between.
 
 *Checked by:* `tests/migrations.test.ts`, file by file rather than as a rule.
-Eleven of the twenty-seven are asserted to add and never remove — `0005` through
-`0011`, and the four additive ones since, `0022`, `0024`, `0025` and `0026` — and
+Fourteen of the thirty-one are asserted to add and never remove — `0005` through
+`0011`, and seven of the additive ones since, `0022`, `0024`, `0025`, `0026`,
+`0028`, `0029` and `0030` — and
 several go further: a column added to an existing table carries a constant
 default, so PostgreSQL fills it without rewriting a row. `0000` is held
 separately, to adding no column to anything and running no `UPDATE`. `0010` is
@@ -84,8 +89,8 @@ taking away only indexes another index already covers. `0023` is not additive at
 all — it takes sixty-seven constraints off and puts them back — and is held by
 its own gates instead; see 1.6.
 
-What has no mechanism is the rule, as opposed to these ten instances of it.
-§5 carries that: the twenty-eighth migration is asserted by nothing, and a
+What has no mechanism is the rule, as opposed to these instances of it.
+§5 carries that: the thirty-second migration is asserted by nothing, and a
 `drop column` in it would be caught by review or not at all.
 
 ### 1.4 A new table names its cascade
@@ -96,7 +101,7 @@ of that row and nothing enumerates tables."
 
 The reason runs the opposite way from how this section used to state it, and the
 inversion was expensive: account deletion does **not** enumerate the tables it
-clears. `src/server/services/account-deletion.ts:24` is one delete of the
+clears. `src/server/services/account-deletion.ts:30` is one delete of the
 person's row, and its own docstring says why — "A hand-written list of tables to
 empty is a list somebody will forget to add to, and the thing it would forget is
 somebody's data left behind after they asked for it to be gone." Under the old
@@ -107,7 +112,7 @@ A table added without its cascade makes deletion fail rather than silently
 orphan rows, which is the right failure and still a bug.
 
 One table must **not** cascade, and naming it is part of the rule rather than an
-aside. `billing_webhook_event` (`src/server/db/schema.ts:1696`) carries no
+aside. `billing_webhook_event` (`src/server/db/schema.ts:2043`) carries no
 `user_id` and hangs from nobody: it records which deliveries Stripe has already
 been answered for, which is the deployment's fact rather than any person's.
 Letting it cascade would drop that record with the account and let a retry
@@ -172,7 +177,7 @@ column is part of the constraint — in every spelling, including PostgreSQL 15'
 column list — so `drizzle/0023_citus_distribution.sql:277` reinstalls the same
 key as `NO ACTION`, under which deleting a group that still holds categories
 fails outright rather than orphaning them. The service clears the column itself
-(`src/server/services/category-groups.ts:292`), and that statement is what makes
+(`src/server/services/category-groups.ts:278`), and that statement is what makes
 the two schemas behave the same way. It deliberately does not bump the
 category's `version`: the foreign key never did, and a cluster refusing an edit
 a single node accepts is the same divergence one step along.
@@ -189,15 +194,21 @@ feed the file to psql by hand, so it has to be safe twice — and it means the
 migration will never pick up a table created after it ran. Nothing else picks it
 up either: this repository sets no `citus.use_citus_managed_tables`, so the new
 table is uncolocated, cannot carry a composite foreign key into a distributed
-one, and is perfectly happy on every profile CI can run. `0023` is also the only
-place the cluster's schema is written down, which is why a reader takes its list
-for a standing description. It was a complete one exactly once, on the day it
-was written.
+one, and is perfectly happy on every profile CI can run.
+
+**So the migration that adds a table hands it to Citus itself**, behind the same
+two gates: nothing where the extension is absent, and nothing on a database
+`0023` never distributed. `drizzle/0028_oauth_provider_tables.sql:130-146` is the
+first to need it and the one to copy. It does it while the tables are empty and
+before any key names them, because Citus refuses a foreign key from a reference
+table to a local one. `docs/citus-runbook.md` names the same tables for an
+operator distributing a database by hand, who runs `0023` after `0028` has
+already recorded itself.
 
 *Checked by:* `tests/database-guide.test.ts` for the second half, in both
 directions — every `pgTable` in `src/server/db/schema.ts` is named by `0023` as
-either distributed or replicated, and `0023` names no table the schema has
-stopped declaring. Proven by mutation: a table added beside `billing_override`
+either distributed or replicated, or by a later migration on that test's list,
+and none of them names a table the schema has stopped declaring. Proven by mutation: a table added beside `billing_override`
 fails the first, a distributed name spelled differently fails both.
 `tests/integration/category-group-cluster-fk.integration.test.ts` holds the one
 worked case of the first half, and installs the cluster's foreign key on a
@@ -214,7 +225,7 @@ review is what makes it. §5 carries it.
 ### 2.1 Money is `numeric(44, 18)`
 
 **Binding.** `AGENTS.md`. Every amount column, without exception
-(`src/server/db/schema.ts:302`).
+(`src/server/db/schema.ts:493`).
 Drizzle returns `numeric` as a string, which is exactly what the rest of the
 codebase wants, so nothing casts.
 
@@ -230,7 +241,7 @@ else at some other scale would pass.
 ### 2.2 An enum column is generated from the shared tuple
 
 **Binding.** `pgEnum` takes the same `as const` array the domain and the UI use
-(`src/server/db/schema.ts:208`), so there is no second list of the members —
+(`src/server/db/schema.ts:390`), so there is no second list of the members —
 with one exception the next paragraph owns up to.
 
 *Checked by:* `npm run typecheck`, in both directions. A member the schema drops
@@ -278,7 +289,7 @@ customer; `src/server/services/billing.ts:494` reads `billing_customer` by
 `stripe_customer_id` alone to find out whose it is. There is nothing to scope it
 by, because this read is *how* the user is derived. It is safe for one reason,
 and the reason is what a second unscoped read would have to supply too:
-`src/server/db/schema.ts:1507` makes `stripe_customer_id` unique across the
+`src/server/db/schema.ts:1854` makes `stripe_customer_id` unique across the
 table, and the value is issued by Stripe rather than typed by anybody, so the
 row it returns is the only row it could return. A read keyed on something a
 person can choose has no such argument, and everything downstream of this one is
@@ -306,7 +317,7 @@ A stored `periodStart` is therefore a **name for a period**, not a boundary to
 compare dates against.
 
 The read side widens spending to whole periods at **both** ends
-(`src/server/services/budgets.ts:1194`):
+(`src/server/services/budgets.ts:1205`):
 
 ```sql
 and p.date >= date_trunc(${unit}, ${queryStart}::date)::date
@@ -379,7 +390,7 @@ somebody gives it a case where the two tables disagree.
 
 PostgreSQL lets a select list name a column that is functionally determined by
 the grouping, and only when the grouping covers the **whole** primary key.
-`src/server/services/accounts.ts:542` groups by `a.user_id, a.id` and selects
+`src/server/services/accounts.ts:553` groups by `a.user_id, a.id` and selects
 `a.*`. Under the key `0023` installs — `(user_id, id)` where the single-node
 schema has `(id)` — a grouping on the id alone determines nothing, and the
 statement fails with `column "a.name" must appear in the GROUP BY clause`.
@@ -387,10 +398,10 @@ Widening the key to carry the owner is what turns a legal query into an error,
 so this is a plain-PostgreSQL rule that happens to be triggered by a migration.
 
 Five sites were found this way and all five name both columns:
-`src/server/services/accounts.ts:542` and `:647`,
+`src/server/services/accounts.ts:553` and `:658`,
 `src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:153`.
+`src/server/services/import-export.ts:356`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the
@@ -413,6 +424,28 @@ matching would pass in silence. What it cannot see is a grouping by ordinal —
 `group by 1, 2` names no column at all, and the select list it refers to is
 positional.
 
+### 3.7 A join between two of somebody's tables names the owner
+
+**Binding**, by Citus. A join on the id alone is right on one PostgreSQL, where an
+id is unique across everybody. On a cluster it asks for a join across every
+person's shard, which Citus refuses, and it refuses to lock the rows of one at
+all. `user_id` is on both sides of every join, though the `WHERE` already fixes it.
+
+It has been left out three times. The forecast's was found before a cluster ran
+in production. The reminder sweep's was not: `claimDueNotification`
+(`src/server/services/notifications.ts:343`) joined a reminder to its template
+on the id, so on the `ha` profile no reminder was ever sent, from 0.2.0 until
+this was written, and the log said so once per reminder while nothing else did.
+
+Two more things a cluster refuses are not this rule and cannot be read off the
+text: a subquery correlated on the owner, where a join would do, and a function
+that is not immutable inside a `CASE` or a `coalesce` in a write. `jsonb_agg` and
+`to_jsonb` are both such functions. The way to find those is to run the
+integration tier against a cluster, which `docs/citus.md` says how to do.
+
+*Checked by:* `tests/database-guide.test.ts`, over the raw SQL and the builder
+both.
+
 ## 4. Locks
 
 ### 4.1 Uniqueness by name takes an advisory lock, not a unique index
@@ -420,10 +453,16 @@ positional.
 **House, with a reason.** Names are compared after normalization — case folded,
 whitespace collapsed, NFKC — so a unique index on the raw column would not
 express the rule. The lock serializes the read-then-create
-(`src/server/services/helpers.ts:326`), and it is scoped per user so two people
+(`src/server/services/helpers.ts:332`), and it is scoped per user so two people
 naming a category at once do not queue behind each other.
-`src/server/services/helpers.ts:405` is the account namespace's, taken by every
+`src/server/services/helpers.ts:411` is the account namespace's, taken by every
 path that changes the live set.
+
+**Where a query compares payees it uses `isPayee`**
+(`src/server/services/payee-sql.ts`), which folds both sides in the database.
+Folding one side in JavaScript and the other in PostgreSQL disagrees about a few
+letters, the capital of "İstanbul" among them, and a payee spelled with one was
+on nobody's page.
 
 *Checked by:* `tests/name-locks.test.ts` for the shape, and
 `tests/integration/account-limit.integration.test.ts` for the account
@@ -437,6 +476,18 @@ specifically.
 **Binding.** `AGENTS.md`. Startup is the only production migration path, so two
 instances starting together must not both migrate.
 
+The lock keeps out another migration and not the release before this one, which
+goes on writing while a rollout moves. Every migration there is to run is one
+transaction that locks one table after another, so it can meet such a write the
+other way round. PostgreSQL ends one of the two, and a migration it ended has
+left nothing behind, so it is run again (`retryingDeadlocks`,
+`src/server/db/deadlocks.ts`). Thirteen of twenty-five runs under constant payee
+merges on 0.2.2 met one.
+
+*Checked by:* `tests/integration/migrations.integration.test.ts` ("runs again
+where a replica of the release before it locked the tables the other way") for
+the second half. The lock itself is §5's.
+
 ### 4.3 A write takes its advisory locks per person or per record, never per row
 
 **House, with a measurement.** A transaction-scoped advisory lock holds an
@@ -445,9 +496,10 @@ by `max_locks_per_transaction` times the connections the server allows and
 shared by every session on it. On PostgreSQL 18.6 allowing the `single`
 profile's 50 connections, one transaction took 9,000 advisory locks and could
 not take 10,000, failing with "out of shared memory"; allowing 100, it took
-12,000 and could not take 15,000 (measured 2026-10-26). `AGENTS.md` caps a bulk write
-at 10,000 rows, so a lock per row is a write that fails at its own cap and, for
-as long as it holds, takes room every other person's transactions need. That is
+12,000 and could not take 15,000 (measured 2026-10-26). A bulk write is 500 rows
+to a transaction now, which no longer reaches that by itself, and a check over
+all 10,000 still reads in one. A lock per row takes room every other person's
+transactions need for as long as it holds. That is
 not arithmetic only: committing 10,000 staged rows against the 50-connection
 server failed with "out of shared memory" and wrote nothing, and with one lock
 for the person the same commit wrote all 10,000.
@@ -455,7 +507,7 @@ for the person the same commit wrote all 10,000.
 The duplicate check was exactly that until this release: one lock per
 fingerprint, up to two per row, taken by a commit, a mass edit and every entry
 a move writes. It is one lock per person now (`lockTransactionDuplicates`,
-`src/server/services/helpers.ts:483-485`). The finer locks looked like the
+`src/server/services/helpers.ts:499-501`). The finer locks looked like the
 concurrent choice and bought no concurrency at all, because every path that
 took them already held the person's payee namespace lock (2.4 in
 [`services.md`](services.md)), so no two of those writes ever ran at once. That
@@ -469,16 +521,118 @@ counts the advisory locks a call of two thousand drafts holds in `pg_locks` —
 one — and fails against the per-fingerprint locks. A new per-row lock anywhere
 else is §5's.
 
+### 4.4 Every write to an OAuth table goes through one transaction and one lock
+
+**Binding.** `oauthTransaction` (`src/server/db/oauth-transaction.ts:102`) is
+the only way to write a table an agent's sign-in lives in, old or new, and
+deleting a person ends in it because the cascade reaches those tables (4.5 has
+the rest).
+
+It does two things. **It makes an exchange atomic.** Better Auth rotates a
+refresh token in several statements, each committed as it goes, so a failure
+between them leaves an agent holding a spent token and nothing else — signed out,
+by an error it could have retried. The library is handed `authDatabase`, which is
+the open transaction while there is one.
+
+**And it takes one advisory lock for all of them**, which is the opposite of what
+4.3 asks and is measured. These are reference tables on a cluster, and Citus
+takes a lock on the whole of a reference table for a write to any row of it, then
+on every reference table it has a foreign key to. Two agents belonging to two
+people take those in different orders and deadlock. With twenty-four agents
+refreshing at once on a three-node cluster, the first version of this signed out
+twenty-two; behind the lock, none in ten rounds. Finer locks would buy nothing
+there, because Citus is already letting one writer through at a time.
+
+**So who may take it, and for how long, is a rule too.** One lock for the
+deployment lets one caller stop everybody's agents, and the first version did it
+twice over. A flood of junk token requests waited for the lock only to be
+refused, and at two hundred a second somebody else's refresh took fifty-two
+seconds. A replica whose network went away mid-exchange held it until TCP gave
+up. Hence:
+
+- **An anonymous request is counted and looked up before it may wait.** The
+  token endpoint's limiter runs first (`src/server/api.ts`), and
+  `exchangeTokens` takes the lock only for a code or a token some row here
+  answers to. Better Auth's own limiter would run inside it.
+- **A person's turns wait for each other first.** `oauthTransaction` is told
+  whose agent it is for, so an agent that sends one request a hundred times is
+  one place in the shared line and not a hundred.
+- **The holder is on a clock.** The server ends a transaction that has been
+  quiet for fifteen seconds and a wait that has lasted thirty, and the queue in
+  the process gives up on a turn that hangs. What is bounded is the waiting;
+  the work is kept short by 4.5.
+
+Two more follow for whoever writes the next table here:
+
+- **No foreign key from a token to `auth_session`.** Sessions are written on
+  every sign-in, outside this lock, so the key would put each one in the same
+  queue in the other order. The column stays, without the reference.
+- **A read before a delete that usually finds nothing.** On a cluster a `DELETE`
+  matching no row takes the same lock as one that matches a thousand.
+
+*Checked by:* `tests/integration/oauth-rollout.integration.test.ts` ("an exchange
+that is interrupted") for the atomic half and for a deadlock being tried again,
+`tests/integration/oauth-lock.integration.test.ts` for who waits and for how
+long, and `tests/service-transactions.test.ts` for the caller's transaction being
+joined. That every writer takes the lock is §5's.
+
+### 4.5 One person's work is not something another person waits for
+
+**Binding.** `AGENTS.md`. What makes one person wait for another is either
+something the whole deployment shares, held for too long, or the connections
+themselves. Measured on a ledger of 112,000 entries with a second person reading,
+writing, refreshing an agent and signing in throughout (2026-12-23):
+
+- **What everybody shares is taken last.** Deleting an account removes the rows
+  that grow with use first (`GROWS_WITH_USE`,
+  `src/server/services/account-deletion.ts`), and only then takes the OAuth lock
+  and deletes the person, all in one transaction. The other way round somebody
+  else's agent waited 5.7 seconds, and now waits 0.1. On a cluster that end is
+  also where the reference tables are locked, `auth_session` among them, so
+  signing in waited too: a second behind 51,000 entries, and now nothing that
+  shows. The order costs one thing, which is that an entry of theirs being
+  written at that moment can deadlock with it, so it is tried again.
+- **The connections are shared out.** `shareFairly`
+  (`src/server/db/fair-share.ts`), on the pool's one door, for every request
+  `onBehalfOf` has put a name to: all of `/api/v1` and the MCP endpoint. One
+  person's requests hold a third of the pool. Ten exports at once had everybody
+  else waiting 9.6 seconds for a connection, and now 0.3.
+- **Large writes hold half of it between everybody, one per person.** A third
+  each is no help when ten people import at the same moment: somebody only
+  reading waited ten seconds and two of their requests failed, and now none do
+  and the longest wait is 0.2, with the ten imports finished as soon as before.
+  A service says how many rows it is about to write with `expectRows`, before it
+  opens its transaction, and one of five hundred or fewer never waits behind
+  this. An MCP tool that opens the transaction itself says so first.
+
+- **Large CSV files are read on a thread of their own, one at a time.**
+  `inTurn`, in the same file, is the line they wait in, one person's behind each
+  other's. `csv.md` §12 has what one costs in time and memory.
+
+Whatever is over waits, with no time limit, and is not refused, because a client
+that sends ten at once has always been answered. A pool of one or two cannot be
+shared and is not.
+
+One large action by itself was never the trouble: importing, committing, editing
+or deleting ten thousand rows keeps everybody else under half a second.
+
+*Checked by:* `tests/integration/nobody-waits.integration.test.ts`, which stops
+one person's request on a row of theirs, table by table, and asks for things as
+somebody else; and `tests/fair-share.test.ts` for the counting. What is spent on
+the one thread that answers everybody is §5's.
+
 ## 5. What is not enforced
 
 | Rule | Why it is only a sentence |
 | --- | --- |
 | 1.2 A name rather than a generator's slug | A test holds a name steady once it is written; none can tell a chosen name from a generated one. |
-| 1.3 Additive by default | Eleven of the twenty-seven migrations are asserted additive one file at a time, which is not the same as holding the rule: the twenty-eighth is read by nobody. A migration linter could catch `drop column` in it; none exists. |
+| 1.3 Additive by default | Thirteen of the thirty migrations are asserted additive one file at a time, which is not the same as holding the rule: the thirty-first is read by nobody. A migration linter could catch `drop column` in it; none exists. |
 | 1.6 The service standing in for what a profile's schema cannot say | Its second half is checked. Its first is a judgement about where a rule belongs, and the only thing that makes it is somebody knowing both profiles. |
 | 3.1 One grid query | Nothing stops a second one being written. |
 | 4.2 Migrations under a lock | Only a second process starting against the same database at the same moment can tell the lock is there, and nothing starts one. The suite runs `runMigrations()` and would run it unlocked just as happily. |
 | 4.3 Locks per person or per record | The duplicate lock is counted. A lock keyed by row written anywhere else fails only near the 10,000-row cap on a server allowing few connections, and the suite runs against none. |
+| 4.5 Work on the one thread | The test stops a request in the database, so it cannot see one that keeps the process busy. `tests/csv-parse.test.ts` holds it for reading a CSV, which was the longest. Staging ten thousand rows still keeps it busy for a quarter of a second at a time, while they are written. |
+| 4.4 One transaction for the OAuth tables | The single-node suite passes without the lock, because the deadlock it prevents is Citus's. A writer that goes around it would show only on a cluster, under load. |
 
 4.1 used to be a row here, and its stated reason was wrong rather than merely
 out of date: "a missing lock produces a rare duplicate, which no test

@@ -52,6 +52,12 @@ sold anything, and not on one that has stopped while its subscribers go on being
 charged at Stripe. Configuring AdSense on a deployment that sells no plan
 therefore shows no ads to anyone, which is worth knowing before setting it.
 
+**The hosted service names no AdSense account, and its sign-in page says so.**
+Above the form it reads "No bank login, ever. No advertising from other
+companies." The second sentence is there only where a deployment sells a plan
+and has none of the `ADSENSE_*` settings, so it goes by itself the day they are
+set. The house ad is this product's own and is not what the sentence is about.
+
 The fifth row is the one to read twice, because it is the state an operator
 reaches by winding a deployment down: Stripe still configured, subscriptions
 still being charged, nothing new for sale. Nobody is held to a limit there, and
@@ -352,8 +358,9 @@ nothing to put an ad in.
 
 **What does reach Google.** The publisher id, and the address of the page the ad
 is on. That address is not nothing: this app's paths carry record ids —
-`/accounts/<uuid>`, `/categories/<uuid>` — so a page's URL identifies a row,
-though not a person, a name or an amount. The one address that would carry
+`/accounts/<uuid>`, `/categories/<uuid>` — and a query can carry those of the
+accounts and tags a page is narrowed to or of a saved filter, so a page's URL
+identifies a row, though not a person, a name or an amount. The one address that would carry
 text from the ledger is the payee view, `/payees/transactions?name=…`, and it
 never carries an ad: no slot mounts while the page's address, or the one it
 was opened from, holds a payee name, and no link leaving that view forwards the

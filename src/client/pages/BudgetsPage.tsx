@@ -34,8 +34,11 @@ import {
   Skeleton,
   useConfirm,
 } from "../components.js";
-import { useDateRange } from "../date-range.js";
+import { MAX_REPORT_BUCKETS } from "../../shared/domain.js";
+import { MoneyInput } from "../MoneyInput.js";
+import { periodsBack, useDateRange } from "../date-range.js";
 import { Link, useLocation, useSearchParams } from "../router.js";
+import { useTimezone, useToday } from "../timezone.js";
 import {
   fillPercent,
   periodName,
@@ -149,8 +152,47 @@ export default function BudgetsPage({ session }: { session: Session }) {
   const [editRolloverCap, setEditRolloverCap] = useState("");
   const [editPriority, setEditPriority] = useState("");
 
+  const plans = useQuery({
+    queryKey: ["budgets", "plans"],
+    queryFn: () => api<BudgetPlan[]>("/api/v1/budget-plans"),
+  });
+  // The overrides themselves, so a row can say which entry it is looking at
+  // without the report having to carry an id it exists only to hand back. They
+  // are the exception rather than the rule, so this list is short.
+  const entries = useQuery({
+    queryKey: ["budgets", "entries"],
+    queryFn: () => api<BudgetEntry[]>("/api/v1/budget-entries"),
+  });
+  // Where "All time" starts, which the range cannot say: it holds no start, and
+  // to this report no start means the period today is in. So the one preset
+  // that promises everything showed the current month and nothing before it.
+  // The first period anything is budgeted in is what everything means here,
+  // because a budget page has nothing to say about a month with no budget.
+  //
+  // Never further back than the report will draw, which is said below when it
+  // is what stopped it. And left out, for the server's own default, when the
+  // first budget starts after the range ends: there is nothing earlier to show.
+  const today = useToday(useTimezone());
+  const lastDay = end !== "" && end < today ? end : today;
+  const firstBudgeted = [
+    ...(plans.data ?? [])
+      .filter((plan) => plan.periodUnit === periodUnit)
+      .map((plan) => plan.activeFrom),
+    ...(entries.data ?? [])
+      .filter((entry) => entry.periodUnit === periodUnit)
+      .map((entry) => entry.periodStart),
+  ].sort()[0];
+  const earliestDrawn = periodsBack(periodUnit, lastDay, MAX_REPORT_BUCKETS);
+  const startClipped = start === "" && firstBudgeted !== undefined && firstBudgeted < earliestDrawn;
+  const reportStart =
+    start !== "" || firstBudgeted === undefined || firstBudgeted > lastDay
+      ? start
+      : startClipped
+        ? earliestDrawn
+        : firstBudgeted;
+
   /**
-   * Four fields of the report this page deliberately does not render, named
+   * Five fields of the report this page deliberately does not render, named
    * here so the next reader can tell restraint from oversight (§11.9).
    *
    * `asOf` — the day the summary actually stopped at. Every period already
@@ -162,13 +204,27 @@ export default function BudgetsPage({ session }: { session: Session }) {
    * `priority` and `funded` on a group row — the funding order is a
    * category-level decision here; a group is reported as a subtotal of the
    * categories beside it, and both figures are rendered on those.
+   * `againstBudget` — one figure for a period's budgets, for the Overview,
+   * which has one line to say it in. Here every budget has a row of its own
+   * and the summary says which rows it adds up.
    */
   const report = useQuery({
-    queryKey: ["budgets", "report", start, end, periodUnit, includeArchived, includeUnbudgeted],
+    queryKey: [
+      "budgets",
+      "report",
+      reportStart,
+      end,
+      periodUnit,
+      includeArchived,
+      includeUnbudgeted,
+    ],
+    // Not until the start is known, or "All time" asks for this month, draws
+    // it, and replaces it a moment later.
+    enabled: start !== "" || (!plans.isPending && !entries.isPending),
     queryFn: () =>
       api<BudgetReport>(
         `/api/v1/budget-report?${queryString({
-          start,
+          start: reportStart,
           end,
           periodUnit,
           // Always sent, both ways. `queryString` drops a falsy value, so
@@ -181,17 +237,6 @@ export default function BudgetsPage({ session }: { session: Session }) {
           includeUnbudgeted: includeUnbudgeted ? "true" : "false",
         })}`,
       ),
-  });
-  const plans = useQuery({
-    queryKey: ["budgets", "plans"],
-    queryFn: () => api<BudgetPlan[]>("/api/v1/budget-plans"),
-  });
-  // The overrides themselves, so a row can say which entry it is looking at
-  // without the report having to carry an id it exists only to hand back. They
-  // are the exception rather than the rule, so this list is short.
-  const entries = useQuery({
-    queryKey: ["budgets", "entries"],
-    queryFn: () => api<BudgetEntry[]>("/api/v1/budget-entries"),
   });
   const accounts = useQuery({
     queryKey: ["accounts", "list"],
@@ -481,6 +526,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
     currency.periods.every(
       (period) =>
         period.occurrences === 0 &&
+        period.datedEntries === 0 &&
         compareMoney(period.expectedIncome, "0") === 0 &&
         compareMoney(period.expectedSpending, "0") === 0,
     ),
@@ -615,13 +661,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                     : undefined
               }
             >
-              <Input
-                required
-                inputMode="decimal"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-                placeholder="200.00"
-              />
+              <MoneyInput required value={amount} onChange={setAmount} placeholder="200.00" />
             </Field>
           ) : null}
           {targetAmount === "" ? (
@@ -692,11 +732,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
             />
           </Field>
           <Field label={moneyLabel("Saving up for", currency)} optional>
-            <Input
-              inputMode="decimal"
+            <MoneyInput
               value={targetAmount}
-              onChange={(event) => {
-                setTargetAmount(event.target.value);
+              onChange={(next) => {
+                setTargetAmount(next);
                 // A fund keeps what it saves or it is not saving. Turning the
                 // carry on here rather than refusing the form later is the
                 // difference between a rule and an obstacle. The other rules go
@@ -704,7 +743,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                 // one way, and the select that chose the other one is now
                 // hidden, so leaving it set would send two and be refused with
                 // nothing on screen to fix.
-                if (event.target.value !== "") {
+                if (next !== "") {
                   setRollover(true);
                   setRule("fixed");
                   setRuleValue("");
@@ -738,12 +777,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
               optional
               hint="Leave blank for no limit."
             >
-              <Input
-                inputMode="decimal"
-                value={rolloverCap}
-                onChange={(event) => setRolloverCap(event.target.value)}
-                placeholder="No limit"
-              />
+              <MoneyInput value={rolloverCap} onChange={setRolloverCap} placeholder="No limit" />
             </Field>
           ) : null}
           {target.startsWith("group:") ? null : (
@@ -837,7 +871,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           {plan.lookbackPeriods === 1 ? "" : "s"}
                         </Badge>
                       ) : plan.amountRule === "incremental" ? (
-                        <Badge tone="neutral">+{plan.percentOfPrevious}% each period</Badge>
+                        <Badge tone="neutral">
+                          {isNegativeMoney(plan.percentOfPrevious ?? "0") ? "" : "+"}
+                          {plan.percentOfPrevious}% each period
+                        </Badge>
                       ) : plan.amountRule === "percent_of_income" ? (
                         <Badge tone="neutral">{plan.percentOfIncome}% of income</Badge>
                       ) : null}{" "}
@@ -964,12 +1001,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                   no form here sets `noValidate`, so the browser blocks the
                   submit, focuses the field and says why, for one word. */}
               <Field label={moneyLabel("Amount", editing?.currency)}>
-                <Input
-                  required
-                  inputMode="decimal"
-                  value={editAmount}
-                  onChange={(event) => setEditAmount(event.target.value)}
-                />
+                <MoneyInput required value={editAmount} onChange={setEditAmount} />
               </Field>
               <label className="check-label">
                 <input
@@ -985,11 +1017,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                   optional
                   hint="Leave blank for no limit."
                 >
-                  <Input
-                    inputMode="decimal"
-                    value={editRolloverCap}
-                    onChange={(event) => setEditRolloverCap(event.target.value)}
-                  />
+                  <MoneyInput value={editRolloverCap} onChange={setEditRolloverCap} />
                 </Field>
               ) : null}
             </>
@@ -1149,12 +1177,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
             label={moneyLabel("Amount", override?.currency)}
             hint={`Applies to this ${unitNoun[periodUnit]} only.`}
           >
-            <Input
-              required
-              inputMode="decimal"
-              value={overrideAmount}
-              onChange={(event) => setOverrideAmount(event.target.value)}
-            />
+            <MoneyInput required value={overrideAmount} onChange={setOverrideAmount} />
           </Field>
         </form>
       </Modal>
@@ -1181,7 +1204,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
         <EmptyState
           icon={Target}
           title="Nothing budgeted in this range"
-          body="Set a budget above, or widen the dates."
+          body="Set a budget above and what you spend is shown against it here. If you have one already, widen the dates."
+          guide="make-a-budget"
         />
       ) : (
         periods.map((period) => {
@@ -1501,6 +1525,13 @@ export default function BudgetsPage({ session }: { session: Session }) {
           );
         })
       )}
+      {startClipped && report.data ? (
+        <Note>
+          Your first budget is from {formatDate(firstBudgeted!)}. This shows the most recent{" "}
+          {MAX_REPORT_BUCKETS} {unitNoun[periodUnit].toLowerCase()}s, which is the most the report
+          covers at once.
+        </Note>
+      ) : null}
       {report.data?.rollover ? (
         <Note>
           Carried-in figures were worked out from {formatDate(report.data.rollover.from)} onward.
@@ -1522,10 +1553,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
           <h2>What happens next</h2>
           <span className="subtle">
             {forecastBasis === "recurring"
-              ? "Projected from your recurring transactions."
+              ? "Projected from your recurring transactions and the entries you have already dated ahead."
               : forecastBasis === "recurring_and_budgets"
-                ? "Projected from your recurring transactions and what your budgets intend."
-                : "Projected from your recurring transactions and what recent months actually did."}{" "}
+                ? "Projected from your recurring transactions, the entries you have already dated ahead, and what your budgets intend."
+                : "Projected from your recurring transactions, the entries you have already dated ahead, and what recent months actually did."}{" "}
             Nothing here has happened yet, and none of it is a balance.
           </span>
         </header>
@@ -1556,7 +1587,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
             onChange={(event) => setForecastBasis(event.target.value as Forecast["basis"])}
           >
             <option value="recurring_and_history">Recurring plus what you usually spend</option>
-            <option value="recurring">Recurring transactions only</option>
+            <option value="recurring">Recurring transactions</option>
             <option value="recurring_and_budgets">Recurring plus what budgets intend</option>
           </Select>
           {/* Only where it changes anything. `lookback` is the window the
@@ -1602,9 +1633,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
             title="Nothing to project yet"
             body={
               forecastBasis === "recurring"
-                ? "This basis counts recurring transactions alone, and there are none. Set one up, or count what you usually spend instead."
+                ? "There are no recurring transactions and no entries dated ahead. Set one up, or count what you usually spend instead."
                 : forecastBasis === "recurring_and_budgets"
-                  ? "This basis counts recurring transactions and budgets, and there are neither."
+                  ? "There are no recurring transactions, no entries dated ahead and no budgets."
                   : "There is no spending or income behind this yet — a finished period has to have something in it before an average means anything."
             }
           />
@@ -1660,6 +1691,12 @@ export default function BudgetsPage({ session }: { session: Session }) {
                     <th scope="col" className="align-right">
                       Scheduled
                     </th>
+                    {/* Beside the count of what a schedule put here, for the
+                        same reason: money in the first two columns that no
+                        column accounts for is money nobody can check. */}
+                    <th scope="col" className="align-right">
+                      Dated ahead
+                    </th>
                     <th scope="col" className="align-right">
                       Projected balance
                     </th>
@@ -1684,12 +1721,17 @@ export default function BudgetsPage({ session }: { session: Session }) {
                         </td>
                       ) : null}
                       {forecastBasis === "recurring_and_history" ? (
-                        <td className="align-right money">
-                          {formatMoney(period.typicalSpending, currency.currency)} out,{" "}
-                          {formatMoney(period.typicalIncome, currency.currency)} in
+                        <td className="align-right money money-pair">
+                          <span className="nowrap">
+                            {formatMoney(period.typicalSpending, currency.currency)} out,
+                          </span>{" "}
+                          <span className="nowrap">
+                            {formatMoney(period.typicalIncome, currency.currency)} in
+                          </span>
                         </td>
                       ) : null}
                       <td className="align-right">{period.occurrences}</td>
+                      <td className="align-right">{period.datedEntries}</td>
                       <td className="align-right money">
                         {formatMoney(period.projectedBalance, currency.currency)}
                       </td>
@@ -1702,10 +1744,18 @@ export default function BudgetsPage({ session }: { session: Session }) {
         )}
         {(forecast.data?.unprojectable ?? []).length > 0 ? (
           <Alert kind="info">
-            {(forecast.data?.unprojectable ?? []).map((entry) => entry.name).join(", ")} could not
-            be projected, so the figures above are short by whatever they are worth. A recurring
-            transaction with no amount proposes a row for you to fill in rather than a figure
-            anything can project.
+            These could not be projected in full, so the figures above are short by whatever they
+            are worth.
+            {/* Each with the server's own reason. One sentence stood for all of
+                them, about a recurring transaction with no amount, and it was
+                printed under a budget that is a share of income. */}
+            <ul className="ledger-import-issues">
+              {(forecast.data?.unprojectable ?? []).map((entry) => (
+                <li key={entry.id}>
+                  <strong>{entry.name}.</strong> {entry.reason}
+                </li>
+              ))}
+            </ul>
           </Alert>
         ) : null}
         {(forecast.data?.otherPeriodUnits ?? []).length > 0 ? (

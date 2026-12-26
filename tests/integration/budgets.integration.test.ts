@@ -14,7 +14,7 @@ import {
 import {
   createCategoryGroup,
   deleteCategoryGroup,
-  getCategoryGroup,
+  listCategoryGroups,
   updateCategoryGroup,
 } from "../../src/server/services/category-groups.js";
 import {
@@ -86,6 +86,9 @@ const soleTenant = async (name: string): Promise<Actor> => {
 };
 
 /** Summed exactly, because comparing money as doubles is the rule this repo keeps. */
+const groupNow = async (id: string) =>
+  (await listCategoryGroups(actor)).find((group) => group.id === id)!;
+
 const sumMoney = (values: readonly string[]) =>
   canonicalDecimal(values.reduce((total, value) => total.plus(value), decimal("0")));
 
@@ -2442,7 +2445,7 @@ integration("budgets", () => {
         activeFrom: "2026-04-01",
       });
 
-      const current = await getCategoryGroup(actor, group.id);
+      const current = await groupNow(group.id);
       await deleteCategoryGroup(actor, group.id, current.version);
 
       // The category survives, without a group.
@@ -2456,7 +2459,7 @@ integration("budgets", () => {
 
     it("counts the categories filed under it", async () => {
       const group = await createCategoryGroup(actor, { name: "Counted", policy: "standalone" });
-      expect((await getCategoryGroup(actor, group.id)).categoryCount).toBe(0);
+      expect((await groupNow(group.id)).categoryCount).toBe(0);
       const one = await createCategory(actor, { name: "Counted one", kind: "expense" });
       const two = await createCategory(actor, { name: "Counted two", kind: "expense" });
       for (const category of [one, two]) {
@@ -2469,9 +2472,9 @@ integration("budgets", () => {
       // when it was a correlated subquery whose outer columns bound to the
       // inner alias — a number that is always the same is the hardest kind of
       // wrong to notice.
-      expect((await getCategoryGroup(actor, group.id)).categoryCount).toBe(2);
+      expect((await groupNow(group.id)).categoryCount).toBe(2);
       const renamed = await updateCategoryGroup(actor, group.id, {
-        expectedVersion: (await getCategoryGroup(actor, group.id)).version,
+        expectedVersion: (await groupNow(group.id)).version,
         name: "Counted again",
       });
       // And the row a write hands back is the row after the write, count
@@ -2491,7 +2494,7 @@ integration("budgets", () => {
       });
       await expect(
         updateCategoryGroup(actor, group.id, {
-          expectedVersion: (await getCategoryGroup(actor, group.id)).version,
+          expectedVersion: (await groupNow(group.id)).version,
           policy: "sum_of_children",
         }),
       ).rejects.toThrow(/budget of its own/i);
@@ -2500,7 +2503,7 @@ integration("budgets", () => {
       // stop being read.
       await deleteBudgetPlan(actor, plan.id, plan.version);
       const changed = await updateCategoryGroup(actor, group.id, {
-        expectedVersion: (await getCategoryGroup(actor, group.id)).version,
+        expectedVersion: (await groupNow(group.id)).version,
         policy: "sum_of_children",
       });
       expect(changed.policy).toBe("sum_of_children");

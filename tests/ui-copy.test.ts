@@ -462,6 +462,10 @@ const UNREAD_HEADINGS: { file: string; why: string }[] = [
     file: "src/client/TransactionBrowser.tsx",
     why: 'it renders whatever `heading` its page hands it, and each `kind: "page"` heading is read at that page instead',
   },
+  {
+    file: "src/client/pages/ReportsPage.tsx",
+    why: "the title is the report's own name, from the table its tabs are drawn from, and none of them is Reports",
+  },
 ];
 
 /**
@@ -1143,9 +1147,18 @@ describe("a filtered list with nothing in it", () => {
   const ONE_SITUATION: Record<string, string> = {
     // A log. Nothing on the page narrows it, so empty means empty.
     "src/client/pages/ActivityPage.tsx#No activity yet": "nothing on the page narrows the log",
+    "src/client/pages/AccountStatementPage.tsx#Choose an account":
+      "nothing has been asked for until an account is chosen",
     // The queue is the whole population: a reviewed pair leaves it.
     "src/client/pages/DuplicateReviewPage.tsx#No duplicates left to review":
       "no control narrows the queue",
+    // The same queue, of the rows that may be half of a transfer.
+    "src/client/pages/TransferMatchesPage.tsx#No transfers left to review":
+      "no control narrows the queue",
+    // One row's matches. The one control on them widens the search, and the
+    // body says which search found nothing.
+    "src/client/pages/TransferMatchesPage.tsx#No other half to offer":
+      "the body names which search it was, and the control only widens it",
     // One pair, not a list: it empties when the last spelling is kept or
     // dropped, which is a change to the set rather than a view of it.
     "src/client/pages/DuplicateReviewPage.tsx#Nothing repeats this anymore":
@@ -1156,6 +1169,10 @@ describe("a filtered list with nothing in it", () => {
     // why it is empty.
     "src/client/pages/DashboardPage.tsx#No budget in this range":
       "the only narrowing is the shared date range",
+    // One currency's spending, handed to whichever page draws it. The box that
+    // narrows it is the page's, and so is the sentence naming it.
+    "src/client/CurrencyOverview.tsx#No spending in this range":
+      "the page that owns the box says it is a way out, through `noSpendingWays`",
     // A register for one account over the date range every view carries. 12.1
     // excludes that range deliberately: counting it would report every empty
     // account as a filtered one. The screens are told apart by the opening
@@ -1185,13 +1202,16 @@ describe("a filtered list with nothing in it", () => {
     // Three preconditions rather than a list: no account, every account
     // frozen, and no file chosen yet. None of the three can be reached by
     // narrowing anything, because there is nothing to narrow until a file is.
-    "src/client/pages/ImportPage.tsx#No account to import into": "a precondition, not a list",
     "src/client/pages/ImportPage.tsx#Every account is frozen": "a precondition, not a list",
     "src/client/pages/ImportPage.tsx#No file yet": "a precondition, not a list",
     // The agents a person has approved. Nothing on the page narrows that set:
     // revoking removes one, which is a change to the set rather than a view
     // of it.
-    "src/client/pages/SettingsPage.tsx#Nothing is connected": "no control narrows the agent list",
+    "src/client/ConnectedAgents.tsx#Nothing is connected": "no control narrows the agent list",
+    // One agent's history and what it is waiting on. The page is about that
+    // agent, and nothing on it narrows either list.
+    "src/client/pages/AgentPage.tsx#Nothing yet": "no control narrows one agent's history",
+    "src/client/pages/AgentPage.tsx#Nothing is waiting": "no control narrows what is waiting",
   };
 
   /** Everything between a call's parentheses, counted rather than sliced. */
@@ -1299,6 +1319,8 @@ describe("a filtered list with nothing in it", () => {
       return {
         key: `${file.path}#${titleOf(element)}`,
         asks: bound.some((name) => new RegExp(`\\b${name}\\b`).test(element)),
+        compact: /\bcompact\b/.test(element),
+        guide: /\bguide=/.test(element),
       };
     });
   });
@@ -1340,6 +1362,33 @@ describe("a filtered list with nothing in it", () => {
     // standing for a list that no longer needs one.
     const asking = new Set(emptyStates.filter((state) => state.asks).map((state) => state.key));
     expect(Object.keys(ONE_SITUATION).filter((key) => asking.has(key))).toEqual([]);
+  });
+
+  /**
+   * The money guides, which an agent could read and nothing told a person about.
+   *
+   * A page with nothing on it yet is where somebody is wondering what it is
+   * for. Named here are the empty screens that are not that: work that has run
+   * out, a step of a form, and an archive that holds everything.
+   */
+  it("links a guide from every page that has nothing on it yet", () => {
+    const NO_GUIDE = new Set([
+      "src/client/pages/DashboardPage.tsx#No accounts in this view",
+      "src/client/pages/DuplicateReviewPage.tsx#No duplicates left to review",
+      "src/client/pages/DuplicateReviewPage.tsx#Nothing repeats this anymore",
+      "src/client/pages/TransferMatchesPage.tsx#No transfers left to review",
+      "src/client/pages/TransferMatchesPage.tsx#No other half to offer",
+      "src/client/pages/ImportPage.tsx#Every account is frozen",
+      "src/client/pages/ImportPage.tsx#No file yet",
+      "src/client/pages/AccountStatementPage.tsx#Choose an account",
+      "src/client/pages/TagsPage.tsx#No tags match",
+    ]);
+    const whole = emptyStates.filter((state) => !state.compact);
+    expect(whole.length).toBeGreaterThan(NO_GUIDE.size);
+    expect(
+      new Set(whole.filter((state) => !state.guide).map((state) => state.key)),
+      "say which guide is about this page, or name it above",
+    ).toEqual(NO_GUIDE);
   });
 
   it("decides it from the filters the reader can reach, and not from the row count", () => {
@@ -1414,11 +1463,19 @@ describe("a list whose query failed", () => {
     ],
     [
       "No spending in this range",
-      // Guarded at the head of the same chain, like the register: the panel
-      // sits inside `summary.data.currencies.map(...)`, a hundred lines below
-      // the `summary.error ? null :` that decides whether any of it renders.
-      /summary\.error \? null :/,
+      // No query behind it. It draws one currency of an answer it is handed,
+      // so there is an answer; the page that asked guards the asking.
+      /currency: Summary\["currencies"\]\[number\];/,
     ],
+    [
+      "No other half to offer",
+      // Guarded at the head of the same chain, a card and a list above it.
+      /matches\.error \? null :/,
+    ],
+    // Handed to the list that asks, which is the one place either is drawn: the
+    // test below holds it to drawing one only behind its own failure.
+    ["No activity yet", /<ActivityList\s+empty=\{/],
+    ["Nothing yet", /<ActivityList\s+clientId=\{clientId\}\s+empty=\{/],
     [
       "No file yet",
       // No query behind it. This is the CSV preview before a file is chosen —
@@ -1458,6 +1515,11 @@ describe("a list whose query failed", () => {
     }
     expect(unguarded, "the empty state has to be behind the error, not beside it").toEqual([]);
     expect(checked, "no empty states found, so this examined nothing").toBeGreaterThan(8);
+    const history = readFileSync("src/client/ActivityList.tsx", "utf8");
+    expect(history.match(/return empty;/g), "drawn in one place").toHaveLength(1);
+    expect(history).toMatch(
+      /if \(events\.error && !items\.length\) return <Alert>.*\n.*return empty;/,
+    );
   });
 
   it("puts the duplicate queue's finished screen behind its error too", () => {
@@ -1530,17 +1592,18 @@ describe("a read whose failure nothing on the page says", () => {
         "no page without it, so this copy is never the one that failed.",
     ],
     [
-      "src/client/TransactionBrowser.tsx TransactionBrowser payeeSuggestions",
-      "Suggestions under a text box. Without them the box takes what is typed, as it does for " +
-        "a payee nobody has used yet.",
+      "src/client/StarterCategories.tsx StarterCategories session",
+      "The same copy of the shell's session, on the same terms.",
     ],
     [
-      "src/client/forms.tsx PayeeInput payees",
-      "The same suggestions, in the transaction form's payee field.",
+      "src/client/StarterCategories.tsx StarterCategories existing",
+      "Offers a list to somebody with no categories. Without the answer nothing is offered, and " +
+        "nothing is said about how many there are.",
     ],
     [
-      "src/client/pages/StagingPage.tsx StagingPage payeeSuggestions",
-      "The same suggestions, in the queue's payee filter and its click-to-edit payee.",
+      "src/client/forms.tsx usePayeeSuggestions suggestions",
+      "Suggestions under every payee box. Without them the box takes what is typed, as it does " +
+        "for a payee nobody has used yet.",
     ],
     [
       "src/client/forms.tsx TransactionForm templates",
@@ -1558,7 +1621,17 @@ describe("a read whose failure nothing on the page says", () => {
         "without one the tab is not offered and the note is not written.",
     ],
     [
-      "src/client/pages/ReportsPage.tsx ReportsPage accounts",
+      "src/client/pages/AgentPage.tsx AgentPage last",
+      "The name of an agent whose access has ended, for the title. The list below reads the same " +
+        "history and shows its failure, and the title falls back to what the page is.",
+    ],
+    [
+      "src/client/pages/AgentPage.tsx Waiting accounts",
+      "The account's name and currency beside a row that is waiting. Without them the row says " +
+        "neither, and what is waiting is still all there.",
+    ],
+    [
+      "src/client/pages/ReportsPage.tsx ReportPage accounts",
       "Chooses only where an empty report's button goes. Without an answer it goes to " +
         "Transactions, which is where it went before anybody asked, and says nothing about accounts.",
     ],
@@ -1566,6 +1639,16 @@ describe("a read whose failure nothing on the page says", () => {
       "src/client/pages/StagingPage.tsx StagingPage duplicateCount",
       "A shortcut into the duplicate review, offered only with a count. Every duplicate row " +
         "still carries its own flag and the Status filter still finds them.",
+    ],
+    [
+      "src/client/pages/StagingPage.tsx StagingPage transferCount",
+      "The same shortcut into the possible transfers, on the same terms: each row carries its " +
+        "own badge and the Status filter still finds them.",
+    ],
+    [
+      "src/client/review-queue.tsx useReviewQueue query",
+      "Handed back whole to the page that walks the queue. Both read its error beside their " +
+        "own, which tests/ui-copy.test.ts cannot follow through a hook.",
     ],
   ]);
 

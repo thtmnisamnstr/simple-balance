@@ -21,11 +21,11 @@ import {
   csvFileLine,
   neutralizeSpreadsheetFormula,
   normalizeCsvRows,
-  parseLocalizedAmount,
-  previewCsv,
   restoreNeutralizedCell,
   rowsToCsv,
 } from "../src/shared/csv.js";
+import { previewCsvFile } from "../src/server/csv-parse.js";
+import { parseLocalizedAmount } from "../src/shared/amounts.js";
 import { rangeForPreset } from "../src/client/date-range.js";
 import {
   currencyOptionLabel,
@@ -267,8 +267,8 @@ describe("date presets", () => {
 });
 
 describe("CSV normalization", () => {
-  it("detects delimiters and headers", () => {
-    const result = previewCsv("Date;Memo;Amount\n30/07/2026;Cafe;-12,50\n");
+  it("detects delimiters and headers", async () => {
+    const result = await previewCsvFile("Date;Memo;Amount\n30/07/2026;Cafe;-12,50\n");
     expect(result.delimiter).toBe(";");
     expect(result.headers).toEqual(["Date", "Memo", "Amount"]);
   });
@@ -491,16 +491,16 @@ describe("CSV normalization", () => {
     );
   });
 
-  it("round-trips commas, quotes, and line breaks", () => {
+  it("round-trips commas, quotes, and line breaks", async () => {
     const csv = rowsToCsv([{ description: 'Cafe, "North"', notes: "line 1\nline 2" }]);
-    const result = previewCsv(csv);
+    const result = await previewCsvFile(csv);
     expect(result.rows[0]).toEqual({
       description: 'Cafe, "North"',
       notes: "line 1\nline 2",
     });
   });
 
-  it("neutralizes spreadsheet formulas only in designated free-text columns", () => {
+  it("neutralizes spreadsheet formulas only in designated free-text columns", async () => {
     const csv = rowsToCsv(
       [
         {
@@ -515,7 +515,7 @@ describe("CSV normalization", () => {
       ],
       ["description", "payee", "notes"],
     );
-    const result = previewCsv(csv);
+    const result = await previewCsvFile(csv);
 
     expect(result.rows[0]).toEqual({
       transaction_id: "11111111-1111-4111-8111-111111111111",
@@ -713,13 +713,15 @@ describe("the CSV media type", () => {
  * changes either base, this fails rather than the numbers quietly shifting.
  */
 describe("which line of a CSV an error is about", () => {
-  it("reports the file's own line for a row with too few fields", () => {
-    const preview = previewCsv("date,payee,amount\r\n2026-01-01,Shop,1.00\r\n2026-01-02,Shop\r\n");
+  it("reports the file's own line for a row with too few fields", async () => {
+    const preview = await previewCsvFile(
+      "date,payee,amount\r\n2026-01-01,Shop,1.00\r\n2026-01-02,Shop\r\n",
+    );
     expect(preview.errors.some((error) => error.startsWith("Row 3:"))).toBe(true);
   });
 
-  it("counts the header as row 1, so the first data row is row 2", () => {
-    const preview = previewCsv("date,payee,amount\r\n2026-01-01,Shop\r\n");
+  it("counts the header as row 1, so the first data row is row 2", async () => {
+    const preview = await previewCsvFile("date,payee,amount\r\n2026-01-01,Shop\r\n");
     expect(preview.errors.some((error) => error.startsWith("Row 2:"))).toBe(true);
   });
 

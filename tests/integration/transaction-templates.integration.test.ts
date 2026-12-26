@@ -715,6 +715,28 @@ integration("saving a transaction as a template", () => {
       }
     });
 
+    /**
+     * A draft names its category by id or by name. Clearing one left the other,
+     * and the template went on proposing the category somebody had just removed.
+     */
+    it("clears a category a template only names", async () => {
+      const named = await make("Bulk named category", {
+        type: "withdrawal",
+        payee: "Market",
+        fromAccountId: checkingId,
+        categoryName: "Not made yet",
+      });
+      const result = await bulkEditTransactionTemplates(owner, {
+        selection: { items: [{ id: named.id, expectedVersion: named.version }] },
+        patch: { categoryId: null },
+        idempotencyKey: nextKey(),
+      });
+      expect(result).toMatchObject({ changedCount: 1 });
+      const draft = await storedDraft(named.id);
+      expect(draft).not.toHaveProperty("categoryName");
+      expect(draft).not.toHaveProperty("categoryId");
+    });
+
     it("refuses the whole edit when one expected version is stale", async () => {
       const fresh = await make("Bulk stale A", {
         type: "withdrawal",

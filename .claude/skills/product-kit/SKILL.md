@@ -107,9 +107,11 @@ docker rm -f sb-kit-pg
   leaves a partial set that looks complete. Redirect to a file.
 - **The demo ledger's dates move on the way in.** Every page defaults to a
   this-month range, so the file's dates are moved by whole months until its
-  last month is the current one, and an entry that lands past today is dated
-  today (`scripts/demo-ledger/rebase.mjs`). Early in a month the current one
-  is thin for that reason, as it always was.
+  last finished month is the current one, and an entry of that month that lands
+  past today is dated today (`scripts/demo-ledger/rebase.mjs`). Early in a
+  month the current one is thin for that reason, as it always was. What the
+  file holds for the six months after stays ahead of today, so "This month"
+  never shows it and "All time" opens on it.
 - **Both currencies need budgets.** The overview renders a block per
   currency; a file with budgets in one leaves the other reporting "no budget
   set" beside a populated one, which reads as a broken feature.
@@ -200,15 +202,22 @@ appears without being listed. What does *not* update itself is
 nobody will use, and a feature pointing at a screen that has gone fails the
 build. The test catches the second; the first is worth a thought.
 
-**The plan tab is the one screen the navigation does not reach.** It is
-reached from Settings, so the route walk misses it, and for a long time the
-kit carried no picture of the only screen that says what the paid plan costs.
+**Four screens are photographed that the navigation does not reach**, and the
+script names them. The example month is offered on an empty Overview, which the
+demo ledger never shows. The year summary and the account statement are pages
+behind Reports, and are the two somebody hands to somebody else.
+
+The plan tab is reached from Settings, so the route walk misses it, and for a
+long time the kit carried no picture of the only screen that says what the paid
+plan costs.
 It is photographed now, but only where the deployment being photographed
 answers `billingAvailable` — so to get that picture, run the app with the five
 `STRIPE_*` settings and `SB_BILLING_ENABLED=true` before running this script.
-Without them the run says so and captures the other screens as before, because
-a picture of a tab reading "this deployment is not selling subscriptions at the
-moment" advertises the opposite of what it is for.
+Without them the run says so, captures the other screens, and leaves the plan
+tab's last pictures and their two manifest entries alone, because a picture of a
+tab reading "this deployment is not selling subscriptions at the moment"
+advertises the opposite of what it is for. Look at them: they are still right
+only while that tab has not changed.
 
 ## 5. Finish
 

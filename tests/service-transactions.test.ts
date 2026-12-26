@@ -60,14 +60,18 @@ const parameterList = (body: string): string => {
  * A declaration that advertises the parameter and cannot be composed anyway.
  *
  * Two shapes, because they fail differently. A mutation that never hands the
- * parameter to `withTransaction` runs outside the caller's transaction; and
+ * parameter to `withTransaction` — or to `oauthTransaction` or `inBatches`, which
+ * join it the same way and take it last — runs outside the caller's transaction; and
  * anything that opens `getDb().transaction` while holding the caller's is
  * ignoring it outright, which is worth refusing whether it writes or not.
  */
 const opensItsOwn = (declaration: Declaration, mutations: ReadonlySet<string>) =>
   /\bgetDb\s*\(\s*\)\s*\.transaction\b/.test(declaration.body) ||
   (mutations.has(declaration.name) &&
-    !/\bwithTransaction\s*\(\s*transaction\b/.test(declaration.body));
+    !/\bwithTransaction\s*\(\s*transaction\b/.test(declaration.body) &&
+    !/\b(?:oauthTransaction|inBatches)\s*\([\s\S]*,\s*transaction\s*,?\s*\)/.test(
+      declaration.body,
+    ));
 
 const read = (files: readonly SourceFile[]): Declaration[] =>
   files.flatMap((file) =>
@@ -142,7 +146,7 @@ describe("reading the service layer", () => {
 
 describe("a service mutation", () => {
   // Every real declaration passes, so the shapes that matter are stated here
-  // instead. All four delegate their writing, which is the case the reader used
+  // instead. Each delegates its writing, which is the case the reader used
   // to miss entirely: the composable one, the one that opens its own
   // transaction while holding the caller's, the one that writes through the
   // pool without opening one at all, and the read that is allowed to join a
@@ -161,6 +165,12 @@ describe("a service mutation", () => {
       "export async function escapes(transaction?: DbTransaction) {",
       "  return saveThing(transaction ?? getDb());",
       "}",
+      "export async function joinsOauth(transaction?: DbTransaction) {",
+      "  return oauthTransaction(async (tx) => saveThing(tx), transaction);",
+      "}",
+      "export async function dropsOauth(transaction?: DbTransaction) {",
+      "  return oauthTransaction(async (tx) => saveThing(tx));",
+      "}",
       "export async function reads(transaction?: DbTransaction) {",
       "  const runner = transaction ?? getDb();",
       "  return runner.select().from(things);",
@@ -172,7 +182,14 @@ describe("a service mutation", () => {
         .filter((it) => /\btransaction\?\s*:\s*DbTransaction\b/.test(it.parameters))
         .map((it) => [it.name, opensItsOwn(it, named)]),
     );
-    expect(verdict).toEqual({ joins: false, owns: true, escapes: true, reads: false });
+    expect(verdict).toEqual({
+      joins: false,
+      owns: true,
+      escapes: true,
+      joinsOauth: false,
+      dropsOauth: true,
+      reads: false,
+    });
   });
 
   it("joins the caller's transaction rather than opening its own", () => {
@@ -258,11 +275,17 @@ describe("committing staged rows", () => {
   it("reads them in the order a delete locks them", () => {
     const source = sourceFiles("src/server/services").find(
       (file) => file.path === "src/server/services/staging.ts",
-    )!.code;
-    const start = source.indexOf("export async function commitStages(");
-    const body = source.slice(start, source.indexOf("\nexport ", start + 1));
-    const ordered = body.indexOf(".orderBy(stagedTransactions.id)");
-    expect(ordered, "ordered by id").toBeGreaterThan(-1);
-    expect(ordered).toBeLessThan(body.indexOf(".update(stagedTransactions)"));
+    )!;
+    const bodyOf = (name: string) =>
+      topLevelDeclarations(source).find((declaration) => declaration.name === name)!.body;
+    // The batches of an action divide it in id order, and each reads its own
+    // rows in that order too.
+    for (const action of ["deleteStages", "commitStages"]) {
+      expect(bodyOf(action), action).toContain("inIdOrder(parsed.stagedIds)");
+    }
+    for (const batch of ["deleteStageBatch", "readyToCommit"]) {
+      expect(bodyOf(batch), batch).toContain("stagedRowsNamed(");
+    }
+    expect(bodyOf("stagedRowsNamed")).toContain(".orderBy(stagedTransactions.id)");
   });
 });

@@ -298,6 +298,48 @@ integration("scheduled notifications", () => {
       });
     });
 
+    /**
+     * The sweep stepped fifty occurrences at a time, so a daily reminder started
+     * a year back sent eight messages for one backlog, each naming a day long
+     * gone.
+     */
+    it("collapses a backlog of any length into one message", async () => {
+      at("2026-05-08T08:00:00Z");
+      const created = await template("Years behind", {
+        frequency: "daily",
+        interval: 1,
+        anchorDate: "2020-01-01",
+        time: "07:00",
+      });
+      expect(await runDueNotifications()).toMatchObject({ sent: 1 });
+      expect(await runDueNotifications()).toMatchObject({ sent: 0 });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.body).toContain("2026-05-08");
+      expect(await reminderRow(created.id)).toMatchObject({
+        lastNotifiedDate: "2026-05-08",
+        nextNotificationDate: "2026-05-09",
+      });
+    });
+
+    // The most recent one it owes can be for a day that has not come: the
+    // Friday before is when a Saturday's goes.
+    it("finds the one a weekend policy sends ahead of its day", async () => {
+      // 2026-05-09 is a Saturday.
+      at("2026-05-08T08:00:00Z");
+      const created = await template("Before the weekend", {
+        frequency: "weekly",
+        interval: 1,
+        anchorDate: "2020-01-04",
+        weekendPolicy: "previous_business_day",
+        time: "07:00",
+      });
+      expect(await runDueNotifications()).toMatchObject({ sent: 1 });
+      expect(await reminderRow(created.id)).toMatchObject({
+        lastNotifiedDate: "2026-05-09",
+        nextNotificationDate: "2026-05-15",
+      });
+    });
+
     it("moves a weekend occurrence the way its policy says", async () => {
       // 2026-05-02 is a Saturday.
       at("2026-05-01T08:00:00Z");

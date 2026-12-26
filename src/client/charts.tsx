@@ -92,7 +92,10 @@ const columnCenter = (index: number, count: number) => {
  */
 const NICE_MULTIPLES = [1n, 2n, 5n, 10n];
 
-export function niceTicks(low: string, high: string, count = 4): string[] {
+/** How many steps an axis is cut into, or near it. */
+const AXIS_STEPS = 4n;
+
+export function niceTicks(low: string, high: string): string[] {
   const lowUnits = moneyUnits(low);
   const highUnits = moneyUnits(high);
   if (lowUnits === null || highUnits === null) return [];
@@ -101,7 +104,7 @@ export function niceTicks(low: string, high: string, count = 4): string[] {
   if (highUnits === lowUnits) return [moneyFromUnits(lowUnits)];
 
   const span = highUnits - lowUnits;
-  const rough = span / BigInt(count);
+  const rough = span / AXIS_STEPS;
   if (rough <= 0n) return [moneyFromUnits(lowUnits), moneyFromUnits(highUnits)];
   // floor(log10(rough)) by digit count, which is exact for a positive BigInt
   // and needs no logarithm.
@@ -109,10 +112,10 @@ export function niceTicks(low: string, high: string, count = 4): string[] {
   // The candidate closest to the ideal step, not the first one above it.
   // Rounding up always overshoots — a range of 4,991 wants a step of 1,000 and
   // rounding up gives 2,000, which is three gridlines for a chart that asked
-  // for five. Compared as `|span - count * candidate|`, which is the same
-  // ordering as `|span / count - candidate|` and needs no division.
+  // for five. Compared as `|span - steps * candidate|`, which is the same
+  // ordering as `|span / steps - candidate|` and needs no division.
   const distance = (candidate: bigint) => {
-    const difference = span - BigInt(count) * candidate;
+    const difference = span - AXIS_STEPS * candidate;
     return difference < 0n ? -difference : difference;
   };
   const step = NICE_MULTIPLES.map((multiple) => multiple * magnitude).reduce((best, candidate) =>
@@ -353,7 +356,9 @@ export function LineChart({ buckets, series, currency, title, bucket }: ChartPro
   // whole stride whenever thinning stopped short of the final bucket.
   const timeLabels = labeledBuckets(buckets.length, labelBudget(plot.width)).map((index) => ({
     key: buckets[index]!.start,
-    text: bucketLabel(buckets[index]!.start, bucket),
+    // The day the point is the balance on. A month, a quarter or a year is named
+    // the same from either end; a week is not.
+    text: bucketLabel(buckets[index]!.end, bucket),
     at: (columnCenter(index, buckets.length) / VIEW.width) * 100,
     edge: index === 0 ? ("start" as const) : index === buckets.length - 1 ? ("end" as const) : null,
   }));

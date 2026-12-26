@@ -8,7 +8,7 @@ import {
 import {
   DEMO_LEDGER_PATH,
   demoLedgerMove,
-  lastEntryDate,
+  monthEnd,
   monthsBetween,
   rebaseLedgerFile,
   shiftDay,
@@ -30,6 +30,9 @@ function read(source: string): LedgerFile {
 }
 
 const committed = read(text);
+/** A staged draft may be missing its date or carry one nobody could read. */
+const waitingDay = (row: LedgerFile["staged"][number]) =>
+  typeof row.draft.date === "string" ? row.draft.date : "";
 const rebased = (today: string, monthsBack = 0) =>
   read(JSON.stringify(rebaseLedgerFile(committed, { today, monthsBack })));
 
@@ -40,13 +43,46 @@ describe("the committed demo ledger", () => {
     expect(serializeLedgerFile(committed)).toBe(text);
   });
 
-  it("ends on a month that was wholly past when it was saved", () => {
-    // `save.mjs` refuses anything else, because a copy loaded at the current
-    // month has had its later entries dated today.
-    expect(monthsBetween(lastEntryDate(committed), committed.throughDate)).toBeGreaterThanOrEqual(
-      1,
-    );
-    expect(committed.entries.every((entry) => entry.date <= committed.throughDate)).toBe(true);
+  it("carries balances for the end of a month, with whole months of entries before it and after", () => {
+    // What comes before that day has happened and what comes after is written
+    // down for later, so the day the balances are for is the line between them.
+    expect(committed.throughDate).toBe(monthEnd(committed.throughDate));
+    const finished = committed.throughDate.slice(0, 7);
+    const ahead = [1, 2, 3, 4, 5, 6].map((n) => shiftDay(`${finished}-01`, n).slice(0, 7));
+    for (const month of ahead) {
+      const committedThen = committed.entries.filter((entry) => entry.date.startsWith(month));
+      const waitingThen = committed.staged.filter((row) => waitingDay(row).startsWith(month));
+      expect(committedThen.length, `entries dated ahead in ${month}`).toBeGreaterThanOrEqual(5);
+      expect(waitingThen.length, `rows waiting in ${month}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("has every account in use in every month from January 2025 to the last finished one", () => {
+    const months = monthsBetween("2025-01-01", committed.throughDate);
+    for (let n = 0; n <= months; n += 1) {
+      const month = shiftDay("2025-01-01", n).slice(0, 7);
+      const used = new Set(
+        committed.entries
+          .filter((entry) => entry.date.startsWith(month))
+          .flatMap((entry) => [
+            "from" in entry ? entry.from : undefined,
+            "to" in entry ? entry.to : undefined,
+          ])
+          .filter((account) => account !== undefined),
+      );
+      expect([...used].sort(), month).toEqual(
+        committed.accounts.map((account) => account.key).sort(),
+      );
+    }
+  });
+
+  it("dates nothing on a day some month is too short for", () => {
+    // Moving it by whole months would put it on that month's last day, and
+    // moving it back could not tell that it had been.
+    const days = committed.entries.map((entry) => entry.date);
+    const waiting = committed.staged.map(waitingDay);
+    const anchors = committed.recurrences.map((recurrence) => recurrence.schedule.anchorDate);
+    expect([...days, ...waiting, ...anchors].filter((day) => day.slice(8) > "28")).toEqual([]);
   });
 
   it("has something on every screen the product kit photographs", () => {
@@ -69,6 +105,20 @@ describe("the committed demo ledger", () => {
         (entry) => entry.type === "transfer" && entry.sourceAmount !== entry.destinationAmount,
       ),
     ).toBe(true);
+    const owned = entries.map((entry) => entry.tagNames ?? []);
+    const shared = entries.flatMap((entry) =>
+      "legs" in entry && entry.legs ? entry.legs.map((leg) => leg.tagNames ?? []) : [],
+    );
+    expect(new Set([...owned, ...shared].flat()).size).toBeGreaterThan(3);
+    expect(owned.some((names) => names.length > 1)).toBe(true);
+    expect(shared.some((names) => names.length > 0)).toBe(true);
+  });
+
+  it("links to nowhere anybody could put a page", () => {
+    // It is loaded where people click things, and a screenshot of it is public.
+    const links = committed.entries.flatMap((entry) => entry.links ?? []);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(new URL(link).hostname).toMatch(/\.example\.com$/);
   });
 
   it("carries no settings, so the browser that opens it offers its own zone and currency", () => {
@@ -82,21 +132,37 @@ describe("bringing the demo ledger up to this month", () => {
   const today = "2027-03-12";
   const file = rebased(today);
 
-  it("puts the last entry's month on the current one and nothing past today", () => {
-    expect(monthsBetween(lastEntryDate(file), today)).toBe(0);
-    expect(file.entries.every((entry) => entry.date <= today)).toBe(true);
-    expect(file.staged.every((row) => (row.draft.date ?? "") <= today)).toBe(true);
+  const months = monthsBetween(committed.throughDate, today);
+
+  it("puts the last finished month on the current one, with nothing in it past today", () => {
     expect(file.throughDate).toBe(today);
+    const thisMonth = monthEnd(today);
+    const settled = (dates: string[]) => dates.filter((day) => day <= thisMonth);
+    expect(settled(file.entries.map((entry) => entry.date)).every((day) => day <= today)).toBe(
+      true,
+    );
+    expect(settled(file.staged.map(waitingDay)).every((d) => d <= today)).toBe(true);
   });
 
-  it("dates an entry the shift puts ahead of today today, and moves every other whole months", () => {
-    const months = monthsBetween(lastEntryDate(committed), today);
+  it("dates an entry of this month the shift puts ahead of today today, and moves every other whole months", () => {
     const byOrigin = new Map(file.entries.map((entry) => [entry.id, entry.date]));
     for (const entry of committed.entries) {
       const moved = shiftDay(entry.date, months);
-      expect(byOrigin.get(entry.id)).toBe(moved > today ? today : moved);
+      const clamped = moved > today && entry.date <= committed.throughDate;
+      expect(byOrigin.get(entry.id)).toBe(clamped ? today : moved);
     }
   });
+
+  it.each(["2027-03-01", "2027-03-31", "2027-04-01", "2027-04-30"])(
+    "leaves what is written down for later in a later month when it is loaded on %s",
+    (day) => {
+      const loaded = rebased(day);
+      const byOrigin = new Map(loaded.entries.map((entry) => [entry.id, entry.date]));
+      const later = committed.entries.filter((entry) => entry.date > committed.throughDate);
+      expect(later.length).toBeGreaterThan(0);
+      for (const entry of later) expect(byOrigin.get(entry.id)! > monthEnd(day)).toBe(true);
+    },
+  );
 
   it("keeps every balance check, since nothing lands after the day they describe", () => {
     expect(file.accounts.map((account) => "balance" in account && account.balance)).toEqual(
@@ -107,6 +173,23 @@ describe("bringing the demo ledger up to this month", () => {
   it("anchors every recurrence ahead of today, so none photographs as past due", () => {
     for (const recurrence of file.recurrences) {
       expect(recurrence.schedule.anchorDate > today).toBe(true);
+    }
+  });
+
+  it("keeps the weekday of a weekly schedule, and finds it again on the way back", () => {
+    const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+    const weekly = committed.recurrences.filter((r) => r.schedule.frequency === "weekly");
+    expect(weekly.length).toBeGreaterThan(0);
+    for (const by of [-3, -2, -1, 1, 2, 3, 7, 12]) {
+      const there = shiftLedgerFile(committed, by);
+      const back = shiftLedgerFile(there, -by);
+      for (const { key, schedule } of weekly) {
+        const anchor = (source: LedgerFile) =>
+          source.recurrences.find((r) => r.key === key)!.schedule.anchorDate;
+        expect(weekdayOf(anchor(there))).toBe(weekdayOf(schedule.anchorDate));
+        expect(anchor(there).slice(0, 7)).toBe(shiftDay(schedule.anchorDate, by).slice(0, 7));
+        expect(anchor(back)).toBe(schedule.anchorDate);
+      }
     }
   });
 
@@ -123,20 +206,19 @@ describe("bringing the demo ledger up to this month", () => {
 
   it("clamps nothing a month back, which is the load that may be saved again", () => {
     const kept = rebased(today, 1);
-    expect(monthsBetween(lastEntryDate(kept), today)).toBe(1);
-    const back = shiftLedgerFile(
-      kept,
-      -monthsBetween(lastEntryDate(committed), lastEntryDate(kept)),
-    );
+    expect(kept.throughDate).toBe("2027-02-28");
+    const back = shiftLedgerFile(kept, -monthsBetween(committed.throughDate, kept.throughDate));
     expect(back.entries.map((entry) => entry.date)).toEqual(
       committed.entries.map((entry) => entry.date),
     );
+    expect(back.staged.map(waitingDay)).toEqual(committed.staged.map(waitingDay));
   });
 
-  it("refuses a file holding an entry after its own balance checks", () => {
-    const future = structuredClone(committed);
-    future.entries[0]!.date = "2099-01-01";
-    expect(() => rebaseLedgerFile(future, { today })).toThrow(/after the file's balance checks/);
+  it("refuses a file whose balances are not for the end of a month", () => {
+    // An entry later in that month would land before the balances' day on some
+    // loads and after it on others.
+    const midway = { ...structuredClone(committed), throughDate: "2027-01-15" };
+    expect(() => rebaseLedgerFile(midway, { today })).toThrow(/not the last day of a month/);
   });
 });
 

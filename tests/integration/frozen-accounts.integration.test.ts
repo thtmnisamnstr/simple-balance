@@ -32,8 +32,10 @@ import {
 } from "../../src/server/services/accounts.js";
 import { mergePayees } from "../../src/server/services/payees.js";
 import { getSummary } from "../../src/server/services/summary.js";
+import { deleteTag, listTags, mergeTags, updateTag } from "../../src/server/services/tags.js";
 import {
   createTransaction,
+  getTransaction,
   setTransactionDeleted,
   updateTransaction,
 } from "../../src/server/services/transactions.js";
@@ -272,6 +274,41 @@ integration("a frozen account", () => {
         idempotencyKey: nextKey(),
       }),
     ).rejects.toThrow(/frozen/i);
+  });
+
+  it("refuses a tag being merged or deleted while one of its rows has it", async () => {
+    // Neither request names an account, as a payee merge does not.
+    await paidUntil(new Date("2099-01-01"));
+    const draft = {
+      type: "withdrawal" as const,
+      date: "2026-02-01",
+      payee: "Corner shop",
+      description: null,
+      amount: "3",
+    };
+    const tagged = (accountId: string, tagNames: string[]) =>
+      createTransaction(actor, { ...draft, fromAccountId: accountId, tagNames }, nextKey(), true);
+    const entry = await tagged(ids.Fourth!, ["Italy"]);
+    await tagged(ids.First!, ["Italia"]);
+    await paidUntil(null);
+    const [italia, italy] = (await listTags(actor)).items;
+    await expect(
+      mergeTags(actor, {
+        targetTagId: italia!.id,
+        targetExpectedVersion: italia!.version,
+        sourceTagIds: [italy!.id],
+        expectedVersions: { [italy!.id]: italy!.version },
+        idempotencyKey: nextKey(),
+      }),
+    ).rejects.toThrow(/"Fourth" is frozen/);
+    await expect(deleteTag(actor, italy!.id, italy!.version)).rejects.toThrow(/"Fourth" is frozen/);
+    // What it is called is written on the tag and not on the entry.
+    const renamed = await updateTag(actor, italy!.id, {
+      name: "Italy trip",
+      expectedVersion: italy!.version,
+    });
+    expect(renamed.name).toBe("Italy trip");
+    expect((await getTransaction(actor, entry.id)).version).toBe(entry.version);
   });
 
   it("takes the one choice, which may name any three", async () => {

@@ -6,9 +6,6 @@ import { getDb } from "../../src/server/db/client.js";
 import { runMigrations } from "../../src/server/db/migrate.js";
 import { dropScratchDatabase } from "./support/scratch-database.js";
 import {
-  oauthAccessToken,
-  oauthApplication,
-  oauthConsent,
   session as authSession,
   account as authAccount,
   user,
@@ -20,6 +17,7 @@ import { createCategory } from "../../src/server/services/categories.js";
 import { setPreferences } from "../../src/server/services/preferences.js";
 import { createStage, deleteStages } from "../../src/server/services/staging.js";
 import { createTransaction } from "../../src/server/services/transactions.js";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 const connection = process.env.TEST_DATABASE_URL;
 const integration = describe.skipIf(!connection);
@@ -133,37 +131,8 @@ async function seed(actor: Actor, label: string) {
       userId: actor.userId,
       expiresAt: new Date(Date.now() + 86_400_000),
     });
-  await getDb()
-    .insert(oauthApplication)
-    .values({
-      id: `app-${actor.userId}`,
-      name: `${label} Agent`,
-      clientId: `client-${actor.userId}`,
-      redirectUrls: "http://127.0.0.1:7777/cb",
-      type: "web",
-      userId: actor.userId,
-    });
-  await getDb()
-    .insert(oauthConsent)
-    .values({
-      id: `consent-${actor.userId}`,
-      clientId: `client-${actor.userId}`,
-      userId: actor.userId,
-      scopes: "ledger:read",
-      consentGiven: true,
-    });
-  await getDb()
-    .insert(oauthAccessToken)
-    .values({
-      id: `tok-${actor.userId}`,
-      accessToken: `access-${actor.userId}`,
-      refreshToken: `refresh-${actor.userId}`,
-      accessTokenExpiresAt: new Date(Date.now() + 3_600_000),
-      refreshTokenExpiresAt: new Date(Date.now() + 86_400_000),
-      clientId: `client-${actor.userId}`,
-      userId: actor.userId,
-      scopes: "ledger:read",
-    });
+  await seedAgent(`client-${actor.userId}`, `${label} Agent`, { userId: actor.userId });
+  await seedGrant(actor.userId, `client-${actor.userId}`, "ledger:read");
   // A pending password reset: no user column, so no cascade reaches it.
   await getDb()
     .insert(verification)
@@ -296,8 +265,9 @@ integration("deleting an account takes everything in it", () => {
       "audit_event",
       "auth_session",
       "auth_account",
-      "auth_oauth_consent",
-      "auth_oauth_access_token",
+      "auth_agent_consent",
+      "auth_agent_refresh",
+      "auth_agent_access",
       "idempotency_record",
     ]) {
       expect(kept[table], table).toBeGreaterThan(0);

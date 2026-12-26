@@ -23,6 +23,7 @@ import {
 import { compareMoney, formatDate, formatMoney, isNegativeMoney } from "../money.js";
 import { useDateRange } from "../date-range.js";
 import { liabilityAccountTypes } from "../../shared/domain.js";
+import { onAccount } from "../narrowing.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 
 /**
@@ -252,6 +253,15 @@ export default function AccountDetailPage() {
               beside a long description, and this one was rendering as two
               lines reading "Show" and "register". */}
           <div className="page-actions">
+            <Link
+              className="button button-secondary"
+              to={{
+                pathname: "/reports/account-statement",
+                search: onAccount(location.search, accountId),
+              }}
+            >
+              Show statement
+            </Link>
             <Button
               type="button"
               variant="secondary"
@@ -275,7 +285,12 @@ export default function AccountDetailPage() {
                 {formatDate(register.data.asOf)}.
               </Note>
               {register.data.entries.length ? (
-                <div className="table-wrap" tabIndex={0} role="region" aria-label="Register">
+                <div
+                  className="table-wrap stacked-rows"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Register"
+                >
                   <table className="data-table">
                     <caption className="sr-only">
                       Postings on {register.data.accountName} in date order
@@ -312,7 +327,7 @@ export default function AccountDetailPage() {
                                   to={{
                                     pathname: "/transactions",
                                     search: queryString({
-                                      accountId: register.data.accountId,
+                                      accounts: register.data.accountId,
                                       start: entry.date,
                                       end: entry.date,
                                       preset: "custom",
@@ -332,14 +347,17 @@ export default function AccountDetailPage() {
                             )}
                           </td>
                           <td
-                            className={`align-right${isNegativeMoney(entry.amount) ? " money-negative" : ""}`}
+                            className={`align-right nowrap row-amount${isNegativeMoney(entry.amount) ? " money-negative" : ""}`}
                           >
                             {formatMoney(entry.amount, register.data.currency)}
                           </td>
-                          <td className="align-right">
+                          {/* The row before already ends on this figure, so a
+                              phone's stacked row keeps it for a screen reader
+                              alone. */}
+                          <td className="align-right nowrap row-implied">
                             {formatMoney(entry.balanceBefore, register.data.currency)}
                           </td>
-                          <td className="align-right">
+                          <td className="align-right nowrap" data-label="After">
                             {formatMoney(entry.balanceAfter, register.data.currency)}
                           </td>
                         </tr>
@@ -377,7 +395,12 @@ export default function AccountDetailPage() {
                       ? "This account was not empty before this range began, so widen the dates to find what it holds."
                       : start || end
                         ? "Every deposit, withdrawal and transfer that touches this account shows up here, oldest first. Widen the dates to look outside this range."
-                        : "Every deposit, withdrawal and transfer that touches this account shows up here, oldest first."
+                        : "Every deposit, withdrawal and transfer that touches this account shows up here, oldest first. Add one on Transactions, or bring in the account’s file on Import/Export."
+                  }
+                  guide={
+                    compareMoney(register.data.openingBalance, "0") !== 0
+                      ? undefined
+                      : "balance-your-checking-account"
                   }
                 />
               )}

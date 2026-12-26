@@ -588,6 +588,56 @@ integration("category duplicate detection and merge", () => {
   });
 
   /**
+   * The merge rewrites a draft's text, so what it must not touch is a person's
+   * own words that look like the reference, and a split's empty category, which
+   * would become a second one beside its legs and could never be committed.
+   */
+  it("renames the category in a draft and nothing else in it", async () => {
+    const db = getDb();
+    const [target, source] = await db
+      .insert(categories)
+      .values([
+        { userId: primary.userId, name: "Spelled Out", kind: "expense" },
+        { userId: primary.userId, name: "Spelled Out Twice", kind: "expense" },
+      ])
+      .returning();
+    const words = `"categoryId": "${source.id}"`;
+    const draft = {
+      type: "withdrawal",
+      date: "2026-07-14",
+      payee: words,
+      description: `{${words}} \\ ${words}`,
+      fromAccountId: accountId,
+      amount: "30.00",
+      categoryId: null,
+      legs: [
+        { categoryId: source.id, amount: "20.00", description: words },
+        { categoryId: null, amount: "10.00" },
+      ],
+    };
+    const [staged] = await db
+      .insert(stagedTransactions)
+      .values({ userId: primary.userId, draft, validationIssues: [] })
+      .returning();
+
+    await mergeCategories(primary, {
+      sourceCategoryIds: [source.id],
+      targetCategoryId: target.id,
+      expectedVersions: { [source.id]: source.version },
+      targetExpectedVersion: target.version,
+    });
+
+    const [after] = await db
+      .select()
+      .from(stagedTransactions)
+      .where(eq(stagedTransactions.id, staged.id));
+    expect(after.draft).toEqual({
+      ...draft,
+      legs: [{ ...draft.legs[0], categoryId: target.id }, draft.legs[1]],
+    });
+  });
+
+  /**
    * The reference one door along from the recurrence: a template's draft.
    *
    * deleteCategory refuses while a template names the category — "what is
