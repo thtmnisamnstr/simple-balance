@@ -1,6 +1,6 @@
 {
   "$comment": "Written by scripts/product-kit/build.mjs. Every screen in the application, in both themes, at 1600px.",
-  "capturedAt": "2026-12-24",
+  "capturedAt": "2026-12-25",
   "appVersion": "0.2.2",
   "appUrl": "http://localhost:5173",
   "viewport": "1440x900 at 2x, shipped at 1600px",
@@ -15,9 +15,12 @@
     "payees",
     "recurrences",
     "reports",
+    "reports-account-statement",
+    "reports-year-summary",
     "settings",
     "settings-plan",
     "staged",
+    "tags",
     "templates",
     "transactions"
   ],
@@ -26,13 +29,13 @@
       "file": "accounts-dark.webp",
       "route": "/accounts",
       "theme": "dark",
-      "kb": 35
+      "kb": 36
     },
     {
       "file": "accounts-light.webp",
       "route": "/accounts",
       "theme": "light",
-      "kb": 35
+      "kb": 36
     },
     {
       "file": "activity-dark.webp",
@@ -50,25 +53,25 @@
       "file": "budgets-dark.webp",
       "route": "/budgets",
       "theme": "dark",
-      "kb": 62
+      "kb": 63
     },
     {
       "file": "budgets-light.webp",
       "route": "/budgets",
       "theme": "light",
-      "kb": 62
+      "kb": 63
     },
     {
       "file": "categories-dark.webp",
       "route": "/categories",
       "theme": "dark",
-      "kb": 51
+      "kb": 52
     },
     {
       "file": "categories-light.webp",
       "route": "/categories",
       "theme": "light",
-      "kb": 52
+      "kb": 53
     },
     {
       "file": "dashboard-dark.webp",
@@ -80,7 +83,7 @@
       "file": "dashboard-light.webp",
       "route": "/",
       "theme": "light",
-      "kb": 48
+      "kb": 49
     },
     {
       "file": "example-dark.webp",
@@ -110,19 +113,19 @@
       "file": "payees-dark.webp",
       "route": "/payees",
       "theme": "dark",
-      "kb": 51
+      "kb": 52
     },
     {
       "file": "payees-light.webp",
       "route": "/payees",
       "theme": "light",
-      "kb": 52
+      "kb": 53
     },
     {
       "file": "recurrences-dark.webp",
       "route": "/recurrences",
       "theme": "dark",
-      "kb": 66
+      "kb": 67
     },
     {
       "file": "recurrences-light.webp",
@@ -131,16 +134,40 @@
       "kb": 67
     },
     {
+      "file": "reports-account-statement-dark.webp",
+      "route": "/reports/account-statement",
+      "theme": "dark",
+      "kb": 74
+    },
+    {
+      "file": "reports-account-statement-light.webp",
+      "route": "/reports/account-statement",
+      "theme": "light",
+      "kb": 74
+    },
+    {
       "file": "reports-dark.webp",
       "route": "/reports",
       "theme": "dark",
-      "kb": 48
+      "kb": 54
     },
     {
       "file": "reports-light.webp",
       "route": "/reports",
       "theme": "light",
-      "kb": 48
+      "kb": 54
+    },
+    {
+      "file": "reports-year-summary-dark.webp",
+      "route": "/reports/year-summary",
+      "theme": "dark",
+      "kb": 54
+    },
+    {
+      "file": "reports-year-summary-light.webp",
+      "route": "/reports/year-summary",
+      "theme": "light",
+      "kb": 54
     },
     {
       "file": "settings-dark.webp",
@@ -170,13 +197,25 @@
       "file": "staged-dark.webp",
       "route": "/staged",
       "theme": "dark",
-      "kb": 72
+      "kb": 73
     },
     {
       "file": "staged-light.webp",
       "route": "/staged",
       "theme": "light",
-      "kb": 72
+      "kb": 73
+    },
+    {
+      "file": "tags-dark.webp",
+      "route": "/tags",
+      "theme": "dark",
+      "kb": 41
+    },
+    {
+      "file": "tags-light.webp",
+      "route": "/tags",
+      "theme": "light",
+      "kb": 41
     },
     {
       "file": "templates-dark.webp",
@@ -188,19 +227,19 @@
       "file": "templates-light.webp",
       "route": "/templates",
       "theme": "light",
-      "kb": 59
+      "kb": 58
     },
     {
       "file": "transactions-dark.webp",
       "route": "/transactions",
       "theme": "dark",
-      "kb": 61
+      "kb": 63
     },
     {
       "file": "transactions-light.webp",
       "route": "/transactions",
       "theme": "light",
-      "kb": 61
+      "kb": 63
     }
   ]
 }
