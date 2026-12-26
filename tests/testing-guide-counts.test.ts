@@ -177,6 +177,11 @@ describe("testing.md file counts", () => {
     );
     expect(specs.length).toBeGreaterThan(0);
     expect(specs.filter((file) => !section.includes(`\`${file}\``))).toEqual([]);
+    // And the sentence that opens it, which said fifteen while there were
+    // eighteen, each of them named.
+    const flat = section.replaceAll(/\s+/g, " ").toLowerCase();
+    expect(flat).toContain(`${spelled(specs.length)} files, one worker`);
+    expect(flat).toContain(`the other ${spelled(specs.length - 1)} are each here`);
   });
 
   /**

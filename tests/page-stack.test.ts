@@ -374,8 +374,9 @@ describe("a scrolling table", () => {
     // pattern has to be a decision rather than something that slips in.
     // Sixteen with the Simple Balance file's preview, which draws two tables:
     // what happens to each kind of record, and every record on request.
-    // Seventeen with the example ledger's one table, drawn twice.
-    expect(checked).toBe(17);
+    // Seventeen with the example ledger's one table, drawn twice. Twenty with
+    // the year summary, a statement's entries, and the entries behind a figure.
+    expect(checked).toBe(20);
   });
 });
 
@@ -703,14 +704,19 @@ describe("a page-scoped class", () => {
     ["account-transactions", "Same register, and the category detail page shows one too"],
     ["recurrence-preview", "A schedule's next few dates, previewed in the form as well"],
     ["recurrence-preview-label", "Same preview"],
+    ["report-tabs", "The way between the reports, on all three pages that draw one"],
+    ["report-tab", "One of them"],
+    ["report-row-link", "A link inside a report's row name, on each page with such a row"],
     ["transaction-cell", "A cell in the transaction register, wherever the register appears"],
     ["transaction-icon", "Same register"],
     [
       "category-picker",
       "The half-typed-category control, in every form that files an entry (6.1 lists it)",
     ],
+    ["tags-input", "The box a tag is typed in, in every form and mass edit that takes one"],
     ["category-legs", "A split entry's legs, in the transaction and template forms"],
     ["category-leg", "One of those legs"],
+    ["category-leg-tags", "The tags on one leg, under it in the same form"],
     ["category-legs-footer", "The legs' total line"],
     ["category-legs-remainder", "What is left to allocate across them"],
     ["transaction-type", "The deposit/withdrawal/transfer choice, in every form that asks"],

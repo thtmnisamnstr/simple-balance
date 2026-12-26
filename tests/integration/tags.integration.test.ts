@@ -60,6 +60,7 @@ import {
   setTransactionDeleted,
   updateTransaction,
 } from "../../src/server/services/transactions.js";
+import { createSavedFilter, listSavedFilters } from "../../src/server/services/saved-filters.js";
 import { joinTransfer, undoTransferJoin } from "../../src/server/services/transfer-matches.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -694,6 +695,63 @@ integration("tags", () => {
       expect(await postingCount(all.entry.id)).toBe(before);
       const back = await setTransactionDeleted(actor, deleted.id, deleted.version + 1, false);
       expect(on(back)).toEqual([]);
+    });
+  });
+
+  /**
+   * A saved filter is the one thing that names a tag and is not an entry of any
+   * kind, so it is the one an edit to the entries can leave naming nothing.
+   */
+  describe("in a saved filter", () => {
+    const filterOn = (name: string, tagIds: string[]) =>
+      createSavedFilter(actor, { page: "transactions", name, filters: { tagIds } });
+    const filters = async () =>
+      Object.fromEntries(
+        (await listSavedFilters(actor)).items.map(({ name, filters, missing }) => [
+          name,
+          [filters.tagIds, missing.tagIds],
+        ]),
+      );
+
+    it("are followed there by a merge and a deletion", async () => {
+      await enter({ tagNames: ["Italia", "Italy", "Work"] });
+      const [target, source, work] = [
+        await named("Italia"),
+        await named("Italy"),
+        await named("Work"),
+      ];
+      await filterOn("The trip", [source.id]);
+      await filterOn("Both", [work.id, source.id, target.id]);
+      await mergeTags(actor, {
+        sourceTagIds: [source.id],
+        targetTagId: target.id,
+        expectedVersions: { [source.id]: source.version },
+        targetExpectedVersion: target.version,
+        idempotencyKey: key(),
+      });
+      expect(await filters()).toEqual({
+        "The trip": [[target.id], []],
+        Both: [[work.id, target.id], []],
+      });
+      await deleteTag(actor, target.id, target.version);
+      // The first would show every entry there is under the trip's name, so it
+      // keeps what it named and says that it has gone.
+      expect(await filters()).toEqual({
+        "The trip": [[target.id], [target.id]],
+        Both: [[work.id], []],
+      });
+    });
+
+    it("are kept by it when an edit takes the last one off", async () => {
+      const entry = await enter({ tagNames: ["Lisbon", "Work"] });
+      const { id } = await named("Lisbon");
+      await filterOn("Lisbon", [id]);
+      await updateTransaction(actor, entry.id, {
+        expectedVersion: entry.version,
+        draft: spent({ tagIds: [] }),
+      });
+      expect(await names()).toEqual(["Lisbon"]);
+      expect(await filters()).toEqual({ Lisbon: [[id], []] });
     });
   });
 

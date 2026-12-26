@@ -1,5 +1,11 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { ReportBucket } from "../../shared/domain.js";
+import type { FlowReportName, ReportBucket } from "../../shared/domain.js";
+
+export const idList = (ids: readonly string[]) =>
+  sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
 
 /**
  * Entries that still run through an archived account.
@@ -47,6 +53,173 @@ export function archivedExclusion(userId: string, includeArchived: boolean) {
     filter: sql`and ae.transaction_id is null`,
   };
 }
+
+/**
+ * Entries with money on one of these accounts, told as an archived account's
+ * are and for the same reason: by what the postings still sum to.
+ *
+ * Income and spending are posted to accounts of the server's own, so which of
+ * somebody's accounts they belong to is a question about the entry. It has one
+ * answer, because a deposit or a withdrawal moves one account, and that is why
+ * the figures for several sets of accounts add up to the figure for them all.
+ */
+function chosenEntries(userId: string, accountIds: readonly string[]) {
+  return {
+    cte: sql`
+      chosen_entries as (
+        select distinct held.transaction_id
+        from (
+          select side.transaction_id, side.account_id
+          from posting side
+          where side.user_id = ${userId}
+            and side.transaction_id is not null
+            and side.account_id in (${idList(accountIds)})
+          group by 1, 2
+          having sum(side.amount) <> 0
+        ) held
+      )
+    `,
+    join: sql`join chosen_entries ce on ce.transaction_id = p.transaction_id`,
+  };
+}
+
+/** Postings of an entry that carries one of these tags, or of a part that does. */
+function carryingTags(tagIds: readonly string[]) {
+  const wanted = sql`array[${idList(tagIds)}]`;
+  return {
+    join: sql`
+      join ledger_transaction tagged
+        on tagged.user_id = p.user_id
+        and tagged.id = p.transaction_id
+      left join transaction_leg tagged_leg
+        on tagged_leg.user_id = p.user_id
+        and tagged_leg.id = p.leg_id
+    `,
+    filter: sql`and (tagged.tag_ids && ${wanted} or tagged_leg.tag_ids && ${wanted})`,
+  };
+}
+
+export type FlowScope = {
+  readonly userId: string;
+  readonly start: string;
+  readonly asOf: string;
+  readonly includeArchived: boolean;
+  readonly accountIds?: readonly string[];
+  readonly tagIds?: readonly string[];
+};
+
+/**
+ * The income and expense postings a flow report counts, and what it files each
+ * under.
+ *
+ * One definition for the figures and for the entries behind them. Two would be
+ * a figure whose own entries do not add up to it.
+ */
+export function flowPostings(report: FlowReportName, scope: FlowScope) {
+  const archived = archivedExclusion(scope.userId, scope.includeArchived);
+  const chosen = scope.accountIds && chosenEntries(scope.userId, scope.accountIds);
+  const tagged = scope.tagIds && carryingTags(scope.tagIds);
+  const { subject, joins } = SUBJECTS[report];
+  return {
+    ctes: [archived.cte, chosen?.cte ?? null],
+    kind: sql`a.system_kind::text`,
+    subject,
+    // An income statement is signed, so its column total is a net: income
+    // postings are stored negative and expense postings positive, and negating
+    // both puts what came in above the line and what went out below it. A
+    // breakdown by category or tag reports magnitudes instead, and agrees with
+    // the spending figures on the dashboard.
+    value:
+      report === "income-expense"
+        ? sql`(-sum(p.amount))`
+        : sql`(case when a.system_kind = 'income' then -sum(p.amount) else sum(p.amount) end)`,
+    from: sql`
+      from posting p
+      join ledger_account a
+        on a.user_id = p.user_id
+        and a.id = p.account_id
+        and a.system_kind in ('income', 'expense')
+      ${joins}
+      ${archived.join}
+      ${chosen?.join ?? sql.empty()}
+      ${tagged?.join ?? sql.empty()}
+      where p.user_id = ${scope.userId}
+        and p.date between ${scope.start}::date and ${scope.asOf}::date
+        ${archived.filter}
+        ${tagged?.filter ?? sql.empty()}
+    `,
+  };
+}
+
+/** What each report files a posting under: a row of its own, by id and by name. */
+const SUBJECTS: Record<FlowReportName, { subject: { id: SQL; name: SQL }; joins: SQL }> = {
+  "income-expense": { subject: { id: sql`null::uuid`, name: sql`null::text` }, joins: sql.empty() },
+  categories: {
+    subject: { id: sql`c.id`, name: sql`c.name` },
+    joins: sql`
+      left join transaction_leg l
+        on l.user_id = p.user_id
+        and l.id = p.leg_id
+      left join ledger_transaction t
+        on p.leg_id is null
+        and t.user_id = p.user_id
+        and t.id = p.transaction_id
+      left join category c
+        on c.user_id = p.user_id
+        -- A case rather than a coalesce: a leg with no category is a share the
+        -- person left unfiled on purpose, and coalesce would quietly fall
+        -- through to the transaction's own label instead of honoring it.
+        and c.id = case
+          when p.leg_id is not null then l.category_id
+          else t.category_id
+        end
+    `,
+  },
+  tags: {
+    subject: { id: sql`g.id`, name: sql`g.name` },
+    // A tag on the entry covers every part of it, so a part carries its own and
+    // the entry's. Distinct, or a tag on both would count the part twice; and a
+    // left join, so what has no tag is a row rather than money gone missing.
+    joins: sql`
+      join ledger_transaction t
+        on t.user_id = p.user_id
+        and t.id = p.transaction_id
+      left join transaction_leg l
+        on l.user_id = p.user_id
+        and l.id = p.leg_id
+      left join lateral (
+        select distinct one.tag_id
+        from unnest(coalesce(t.tag_ids, '{}') || coalesce(l.tag_ids, '{}')) as one(tag_id)
+      ) carried on true
+      left join tag g
+        on g.user_id = p.user_id
+        and g.id = carried.tag_id
+    `,
+  },
+};
+
+const UNFILED: Record<FlowReportName, { key: string; label: string } | null> = {
+  "income-expense": null,
+  categories: { key: "uncategorized", label: "Uncategorized" },
+  tags: { key: "untagged", label: "No tag" },
+};
+
+/** The row a posting falls on, as a report keys and names it. */
+export function flowRow(
+  report: FlowReportName,
+  kind: string,
+  subject: { id: unknown; name: unknown },
+): { key: string; label: string } {
+  const unfiled = UNFILED[report];
+  if (!unfiled) return { key: kind, label: kind === "income" ? "Income" : "Expenses" };
+  return subject.id
+    ? { key: `${kind}:${String(subject.id)}`, label: String(subject.name) }
+    : { key: `${kind}:${unfiled.key}`, label: unfiled.label };
+}
+
+/** Whether a row is the share nobody filed, which a report puts last. */
+export const isUnfiledRow = (key: string) =>
+  Object.values(UNFILED).some((unfiled) => unfiled && key.endsWith(`:${unfiled.key}`));
 
 export function withClause(...parts: (SQL | null)[]): SQL {
   const present = parts.filter((part): part is SQL => part !== null);

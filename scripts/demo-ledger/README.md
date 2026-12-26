@@ -43,6 +43,12 @@ for the six months after it, February through July 2027.
   - sixty-one entries dated ahead, about ten in each of the six months after
     the last finished one: booked trips, invoices that are due, transfers
     already arranged. None is something a recurring transaction proposes.
+- **Tags:** seven, on eighty-six entries. Three trips to Italy, what goes on the
+  tax return, what a health account pays back, the holidays, and what friends
+  owe Alex. Two entries have two tags, two splits have one on a single part, and
+  a template, two recurring transactions and four rows in Staged have one too.
+- **Links:** on seven entries, to a booking, a receipt or a document. Every one is
+  under `example.com`, which nobody can register.
 - **Budgets:** thirty monthly plans across both currencies, with eighteen
   single-month amounts for holidays and travel. The plans use every way of
   working out an amount: fixed, a trailing average, a monthly taper, a share

@@ -160,14 +160,19 @@ describe("every delete a row confirms", () => {
   };
 
   /**
-   * Deletes confirmed in a dialog more than one page opens. The dialog closes
-   * as it succeeds, so the page says it, and each page that opens one is held
-   * to that below: it hands the dialog a setter one of its own alerts renders.
+   * Deletes confirmed in something more than one page opens, a dialog or a
+   * menu. It closes as it succeeds, so the page says it, and each page that
+   * opens one is held to that below: it hands over a setter one of its own
+   * alerts renders.
    */
   const SAID_BY_THE_PAGE: Record<string, { component: string; callback: string }> = {
     "src/client/TransferJoin.tsx#/api/v1/transfer-joins/": {
       component: "UndoJoin",
       callback: "onUndone",
+    },
+    "src/client/SavedFilters.tsx#/api/v1/saved-filters/": {
+      component: "SavedFilters",
+      callback: "notify",
     },
   };
 
@@ -216,7 +221,7 @@ describe("every delete a row confirms", () => {
       const opened = sourceFiles("src/client").flatMap((file) =>
         [...file.code.matchAll(new RegExp(`<${component}\\b`, "g"))].map((hit) => {
           const at = file.code.indexOf(`${callback}=`, hit.index);
-          const setter = /\bset([A-Z]\w*)\(/.exec(
+          const setter = /\bset([A-Z]\w*)\b/.exec(
             at < 0 ? "" : balanced(file.code, at + callback.length + 1),
           )?.[1];
           const state = setter && setter.charAt(0).toLowerCase() + setter.slice(1);

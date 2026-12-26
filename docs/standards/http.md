@@ -103,7 +103,7 @@ message.
 
 ## The route list
 
-Ninety-one routes under `/api/v1`, generated from `src/server/api.ts`, not
+A hundred and seven routes under `/api/v1`, generated from `src/server/api.ts`, not
 counting the four old spellings kept answering under `Deprecation` and `Sunset`.
 The count is the table's, and only the table is pinned:
 `tests/http-route-table.test.ts` holds the rows to the registrations both
@@ -252,6 +252,7 @@ stolen from (`src/server/api.ts:2163-2171`).
 | `GET /api/v1/accounts/{id}` | `ledger:read` |
 | `GET /api/v1/accounts/{id}/balances` | `ledger:read` |
 | `GET /api/v1/accounts/{id}/register` | `ledger:read` |
+| `GET /api/v1/accounts/{id}/statement` | `ledger:read` |
 | `POST /api/v1/accounts` | `ledger:write` |
 | `PUT /api/v1/accounts/{id}` | `ledger:write` |
 | `POST /api/v1/accounts/{id}/archived` | `ledger:write` |
@@ -464,7 +465,39 @@ ask before the parts ahead of it are in
 | --- | --- |
 | `GET /api/v1/summary` | `ledger:read` |
 | `GET /api/v1/reports/{report}` | `ledger:read` |
+| `GET /api/v1/reports/{report}/entries` | `ledger:read` |
 | `GET /api/v1/audit-events` | `ledger:read` |
+
+A report takes `accountIds` and `tagIds` as comma-separated lists, as the
+transaction lists do. An id that names nothing here is a 404 rather than an
+empty report, because a figure computed over fewer accounts than were asked for
+looks exactly like the right one; the lists match nothing instead, which on a
+list is what it looks like. `tagIds` on a report about balances, and `compare`
+by week, are refused with the reason rather than dropped.
+
+`/reports/{report}/entries` answers for `income-expense`, `categories` and
+`tags`, the reports whose figures are sums of entries. It lists at most 10,000
+and refuses more with the count, because a list cut short would no longer add
+up to the figure it explains, which is the one thing it is for.
+`/accounts/{id}/statement` has the same bound for the same reason: a shortened
+statement would not reach its own closing balance.
+
+### Saved filters
+
+| Route | Scope |
+| --- | --- |
+| `GET /api/v1/saved-filters` | `ledger:read` |
+| `POST /api/v1/saved-filters` | `ledger:write` |
+| `PUT /api/v1/saved-filters/{id}` | `ledger:write` |
+| `DELETE /api/v1/saved-filters/{id}` | `ledger:write` |
+
+A filter belongs to one page, `transactions` or `reports`, and holds only what
+that page can be narrowed by: a field it has no control for is refused, or a
+filter a program saved would open as something wider than its name. It keeps a
+range by name where it was given one, and `range` is the days that name covers
+today. `missing` lists the accounts and tags it still names that have been
+deleted. Its name is unique on its page, which is what makes a repeated create
+fail rather than duplicate, and one person keeps at most a hundred.
 
 ### Outside `/api/v1`
 
@@ -508,8 +541,9 @@ somebody remembering to add it.
   `connected-apps`. camelCase and snake_case both appear in other people's
   guidelines; the path segment is the one place this codebase uses kebab-case,
   and it is consistent.
-- **House.** Two levels of nesting, no more. `/accounts/{id}/balances` and
-  `/accounts/{id}/register` are the deepest paths here. Zalando's guideline is
+- **House.** Two levels of nesting, no more. `/accounts/{id}/balances`,
+  `/accounts/{id}/register`, `/accounts/{id}/statement` and
+  `/reports/{report}/entries` are the deepest paths here. Zalando's guideline is
   three; two is enough for a ledger with eleven resources.
 - **House.** Every path id is a UUID and is parsed at the boundary before it
   reaches a query, through `pathId` (`src/server/api.ts:1994`). Nothing in a
@@ -951,7 +985,7 @@ deprecation rather than a fix.
   a second empty body: a route here that wanted `204` would have to make the
   same argument, and no `/api/v1` route can.
 - **House.** A `201` carries a `Location` header naming the created resource,
-  per RFC 9110 section 10.2.2. All nine creates go through one helper
+  per RFC 9110 section 10.2.2. All ten creates go through one helper
   (`src/server/api.ts:1998-2018`) rather than each remembering it, because a
   route that forgot would be indistinguishable from a route that meant not to
   send one. Purely additive, so no client that worked against the previous
@@ -1736,15 +1770,18 @@ so a second submit fails rather than duplicating."
   its own retry with `STALE_VERSION`, which reads as "it did not happen".
 - **House.** No `GET` or `DELETE` accepts a key. A safe method needs none, and a
   delete on this API is a versioned mutation, which is idempotent by
-  construction, with two exceptions among the nine deletes.
+  construction, with three exceptions among the twelve deletes.
   `DELETE /api/v1/connected-apps/{clientId}` reads no body and takes no
   `expectedVersion`: revoking a grant is idempotent anyway, since the second
   call finds nothing to revoke. `DELETE /api/v1/me` takes none either, because
   deleting the person leaves no later state for a stale version to protect, and
   refusing it because something changed would refuse the one request that makes
-  everything else moot. The other seven — accounts, categories, category
-  groups, budget plans, budget entries, templates and recurrences — parse
-  `versionedMutationSchema`. Both carve-outs are named here and in the register
+  everything else moot. `DELETE /api/v1/proposals/{id}` takes none because nobody
+  can edit a proposal, so there is no later version of one to protect, and one
+  already committed or discarded is not found. The other nine — accounts,
+  categories, category groups, budget plans, budget entries, templates,
+  recurrences, transfer joins and saved filters — parse
+  `versionedMutationSchema`. All three carve-outs are named here and in the register
   `tests/http-version-and-idempotency.test.ts` keeps, rather than left to be
   discovered; an earlier version of this said there was one.
 

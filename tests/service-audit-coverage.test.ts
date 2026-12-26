@@ -72,6 +72,8 @@ describe("every exported service write", () => {
       "Deletes dynamic registrations that nobody consented to and that were never issued a token. The rows are anonymous by construction, so there is no person whose history this belongs in; a registration tied to an account is left alone.",
     markClientAuthorized:
       "Stamps an OAuth client the first time it is approved or issued a token, so the sweep above never deletes one somebody used. The approval and the token are the person's history, and neither is recorded by this; the stamp is a fact about a registration, which may be shared by several accounts and belongs to none of them.",
+    rewriteSavedFilterTags:
+      "Follows a merge or a deletion of tags into the filters that named them, and is called only by those two. The tag is what somebody changed, and its own audit row says what became of it.",
     lockGrants:
       "Copies a grant the previous release issued into the tables this one reads, and holds the rows for the write that follows. Nobody's access is any different after it.",
     deleteWiderGrants:

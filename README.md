@@ -21,9 +21,10 @@ bank connection today: you download a file from your bank and import it.
 - **Nothing to remember.** Rent, a salary, a subscription: set it up once and it
   proposes itself when it is due, with an email if you want one.
 - **Reports that add up.** Net worth, income against expense, spending by
-  category, cash flow, a balance sheet and a trial balance — over any range, and
-  never added across currencies, because there are no exchange rates here to add
-  them with.
+  category or by tag, cash flow, a balance sheet and a trial balance, for every
+  account or the ones you choose, over any range. A year summary and account
+  statements to print, and a CSV of any of them. Nothing is ever added across
+  currencies, because there are no exchange rates here to add them with.
 
 Underneath it is real double-entry bookkeeping, which is what lets every figure
 on every page trace back to the entries that made it. It also ships a full MCP
@@ -45,6 +46,8 @@ three accounts in use and carries ads, and the paid plan lifts both;
 - Deposits, withdrawals, and transfers, including conversions between currencies
   that keep the sent and received amounts apart
 - One receipt split across several categories, each attributed on its own
+- Tags for what a category does not say, such as a trip or a client, and a link
+  to the receipt
 - A duplicate opened beside the entry it resembles, so you can fix either side
   and drop the spare
 - Templates for the transactions you enter over and over, with a reminder on any

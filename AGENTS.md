@@ -228,6 +228,32 @@
   never a split, an archived category, or one that would make a refund, and what
   a commit sends is held to that too, because nothing says where the id came
   from.
+- A tag is a label and never a second category. It has no kind and no budget, it
+  writes no posting, and it appears in no total beside a category: the report by
+  tag has no total at all, because an entry with two is counted under both.
+  `tagIds` and `tagNames` together are the whole list an entry carries. An edit
+  that says neither keeps the ones there (`withWhatItKeeps`), because a client
+  from before tags has never heard of them, and an empty list takes them off. A
+  mass edit adds and removes and never sets. A name becomes a tag only when an
+  entry is written to the books, so `ledger:stage` makes none. Renaming a tag
+  touches no entry. Merging or deleting one rewrites everything that names it —
+  entries and their legs, waiting drafts, templates, recurrences and saved
+  filters — or refuses whole, and a new thing that can name one belongs in that
+  list and in `tagsCarried`, which is what stops an edit deleting a tag from
+  under it.
+- A link on an entry is an address and never a file. The server never opens one,
+  it is `http` or `https` with no name or password in it, and `entryLinkSchema`
+  says so both where one is written and where one is drawn. A receipt is for one
+  purchase, so a template and a recurrence hold none and a clone drops them.
+- A report narrowed to some accounts is a part of the whole. The figures for any
+  way of dividing the accounts add up to it, and the trial balance carries what
+  moved to the other accounts as a row of its own rather than failing to come to
+  zero. An account or a tag that is not here is refused by a report and matches
+  nothing in a list, and is never left out: leaving it out would widen the answer
+  under the name of the narrower one. A saved filter keeps to the same rule. It
+  is about how somebody looks at a ledger, so it writes no posting and travels in
+  no Simple Balance file, and an id in it that no longer resolves stays in it and
+  is said to have gone.
 - Updates/deletes require an expected version. Commits, and creates that write
   postings, require idempotency; a record somebody names is protected by its own
   name being unique, so a second submit fails rather than duplicating. Bulk

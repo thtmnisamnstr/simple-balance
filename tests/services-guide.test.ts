@@ -227,6 +227,10 @@ const VERSION_LEFT_ALONE = new Map([
     "recurrences.ts proposeDueOccurrences recurrences",
     "A tick advancing a watermark is not a change to what they configured",
   ],
+  [
+    "saved-filters.ts rewriteSavedFilterTags savedFilters",
+    "The merges' reason: a tag merged into another relabels what the filter names without changing what somebody saved",
+  ],
 ]);
 
 /** The tables that carry a `version` column, read off the schema. */

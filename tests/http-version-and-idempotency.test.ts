@@ -186,6 +186,7 @@ describe("every mutating route", () => {
     "POST /api/v1/accounts":
       "A create. There is no row to be stale about, and a second submit is refused by the account name being unique among the person's accounts rather than by a version.",
     "POST /api/v1/recurrences": "A create, protected by its own name being unique among theirs.",
+    "POST /api/v1/saved-filters": "A create, protected by its own name being unique on its page.",
     "POST /api/v1/category-groups":
       "A create, protected by its own name being unique among theirs.",
     "POST /api/v1/budget-plans":

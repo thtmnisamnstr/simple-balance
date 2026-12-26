@@ -740,7 +740,8 @@ export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
     );
   }
   if (query.tagIds) {
-    conditions.push(draftCarriesTag(stagedTransactions.draft, actor.userId, query.tagIds));
+    const { draft, userId: owner } = stagedTransactions;
+    conditions.push(draftCarriesTag({ draft, owner }, actor.userId, query.tagIds));
   }
   if (query.type) {
     conditions.push(sql`${stagedTransactions.draft}->>'type' = ${query.type}`);

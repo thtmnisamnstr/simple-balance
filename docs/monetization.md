@@ -358,8 +358,9 @@ nothing to put an ad in.
 
 **What does reach Google.** The publisher id, and the address of the page the ad
 is on. That address is not nothing: this app's paths carry record ids —
-`/accounts/<uuid>`, `/categories/<uuid>` — so a page's URL identifies a row,
-though not a person, a name or an amount. The one address that would carry
+`/accounts/<uuid>`, `/categories/<uuid>` — and a query can carry those of the
+accounts and tags a page is narrowed to or of a saved filter, so a page's URL
+identifies a row, though not a person, a name or an amount. The one address that would carry
 text from the ledger is the payee view, `/payees/transactions?name=…`, and it
 never carries an ad: no slot mounts while the page's address, or the one it
 was opened from, holds a payee name, and no link leaving that view forwards the

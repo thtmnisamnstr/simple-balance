@@ -443,6 +443,15 @@ export async function lockRecurrenceNamespace(tx: DbTransaction, actor: Actor) {
 }
 
 /**
+ * Serialize changes to the tenant's saved filters: their names, how many there
+ * are, and the tags they name. Taken last, by saving a filter and by whatever
+ * merges or deletes a tag.
+ */
+export async function lockSavedFilters(tx: DbTransaction, actor: Actor) {
+  await takeTransactionLock(tx, `saved-filters:${actor.userId}`);
+}
+
+/**
  * Serialize writes to one person's billing state.
  *
  * Not a name lock, unlike every other lock beside it, and it is here because it

@@ -504,7 +504,7 @@ font ships. Most of the fourteen are indistinguishable on screen today.
 
 ### 3.5 Z-index
 
-Twelve declarations across **ten distinct values**, and no ordering document
+Thirteen declarations across **eleven distinct values**, and no ordering document
 until this table. One of the two shared values was a real collision:
 `.merge-panel` and `.nav-scrim` were both 20, both can be on screen below 780px,
 and the scrim is written second — so it painted over the merge panel with
@@ -520,6 +520,7 @@ alone is chosen against:
 | 5 | A bar pinned to the window's foot — the house ad's slot (`styles.css:4305`), over a card's decorations and under every popover, so the row menu opens over it from the last row in view |
 | 10 | A popover over the page — the row menu (`:2008`) |
 | 11 | The pinned cell a row menu opened from, while it is open. A pinned cell is a layer of its own and the popover stacks inside it, so the pinned cells of the rows below painted over the menu |
+| 12 | A popover from the bar over a list — the filter menus (7.6), which fall across the rows below and over the menu a row left open |
 | 15 | The mobile header, below 780px (`:5792`) |
 | 20 | A bar sticking over a list — the merge panel (`:3559`) |
 | 25 | The mobile nav scrim, which covers everything above except the drawer (`:5782`) |
@@ -530,10 +531,10 @@ alone is chosen against:
 it**, which is the failure this section was written about, one release on. The
 copy above `.sidebar` (`styles.css:348-360`) still lacks those two: it was
 written when 15 and 40 did not exist, and neither arrival was read against it.
-The ninth value, the house ad's 5, and the tenth, the pinned cell's 11, arrived
-the other way — each chosen against this table, with its row, and added to the
-comment in the same change — and the comment carries eight rungs as a result,
-which is still two short.
+The ninth value, the house ad's 5, the tenth, the pinned cell's 11, and the
+eleventh, the filter menu's 12, arrived the other way — each chosen against this
+table, with its row, and added to the comment in the same change — and the
+comment carries nine rungs as a result, which is still two short.
 A ladder missing a quarter of its rungs is a ladder a new layer is chosen
 without. **So the table here is the complete one** and a test holds it that way;
 the in-file comment is a convenience beside the rule it belongs to, not the
@@ -795,6 +796,16 @@ check: a control absent from the inventory is a control the check cannot fire
 for, which is how `TransactionForm` carried a byte-for-byte copy of
 `PayeeInput` for a release.
 
+Two more live in `src/client/SetFilter.tsx`: `FilterMenu`, the menu a filter bar
+opens, and `SetFilter`, a filter by any number of one kind of record, which is
+drawn in one (7.6). `AccountFilter` and `TagFilter` beside them are `SetFilter`
+over the accounts and over the tags, and a filter by anything else with a list is
+another like them. A person with no tags is not offered the second.
+
+Three are in `src/client/tags.tsx`, because each is about what an entry carries
+and none is a control another field could use: `TagsInput`, `LinksInput` (8.12)
+and `EntryMarks`, which draws both under a row's payee.
+
 **Two components live outside this file on purpose, and in one file
 together.** `AdSlot` and `HouseAd` (`src/client/ads.tsx`) are the only things
 this product renders that a person did not ask for. `AdSlot` is also the only
@@ -957,7 +968,7 @@ singular and `SettingsPage` names its plural, and deriving only one is how a
 check. A prefixed class used off its page is either a defect or a component that
 happens to share a page's word, and **no pattern tells those apart**:
 `.settings-note` was used on its own page too. So the test carries a register of
-the thirty-three that are components, one line of reason each, and its value is
+the 38 that are components, one line of reason each, and its value is
 that a *new* off-page use has to be classified — which is the reading
 `.settings-note` never got in 26 uses. A register entry whose class no longer
 exists fails as well, so the register cannot drift the way the class did.
@@ -1333,7 +1344,18 @@ Four more things this section is no longer silent about, each of which had
 drifted into two answers:
 
 - **Selects before checkboxes.** Five pages put every toggle after every
-  select and Accounts led with its checkbox.
+  select and Accounts led with its checkbox. A filter menu is drawn as a select
+  and counts as one.
+- **A filter by any number of things is a `SetFilter`**, never a select with
+  `multiple`, which is a scrolling box that loses every choice to one press
+  without a modifier key. Its button says what it is set to while it is shut:
+  the one name, or how many. Ticking a box takes effect at once and leaves the
+  menu open. An id with no record is listed as deleted and stays ticked, because
+  it is still narrowing the page, and nothing is called deleted while the list
+  is loading or did not load. The menu closes on Escape, on a press outside it
+  and when focus leaves it, and an item that opens a dialog gives focus back to
+  the button first, for 9.8's reason. The saved filters are the second thing
+  drawn in one, and sit in the same bar as the controls they save.
 - **A refusal goes above the bar; a read failure goes where the list would
   have been.** These are two different alerts and the rule used to treat them
   as one, which made it wrong in both directions. It said "alerts above the
@@ -1541,7 +1563,7 @@ takes an `error` prop, and composes `aria-describedby` from the hint id and the
 error id. Three things about how, each of which was a way to get it wrong:
 
 - **The wiring travels by context, not by cloning the child.** `Field` is used
-  at 114 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`,
+  at 118 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`,
   a `CategoryPicker` that renders one three levels down — so `cloneElement`
   would have reached the first case and silently missed the rest. `Input`,
   `Select` and `Textarea` read the context, which reaches all of them, changes
@@ -1802,9 +1824,9 @@ control, and that a sentence no field claims stays plain text in the summary.
 
 ### 8.4 Required and optional
 
-**House, and the code disagrees with itself.** `required` is set on controls 69
+**House, and the code disagrees with itself.** `required` is set on controls 71
 times and surfaced neither visually nor to assistive technology. The only signal
-is that twenty fields say so the other way round.
+is that twenty-two fields say so the other way round.
 
 A field neither marked optional nor actually required is a bug in the form, and
 the recurrence form's payee was one: the shared schema refuses a blank one and
@@ -1832,8 +1854,8 @@ Label in Name. Three fields on Budgets did exactly that. The prop renders
 `Optional.` into the hint, ahead of whatever else the hint says, so the slot
 stops being a per-page decision and the shorter claim leads.
 
-The census: **twenty fields are marked optional**, all through the prop. Seven
-were, all on Budgets, and thirteen across the account, transaction, template and
+The census: **twenty-two fields are marked optional**, all through the prop.
+Seven were, all on Budgets, and thirteen across the account, transaction, template and
 recurrence forms wrote `hint="Optional"` by hand — which rendered "Optional"
 where the prop renders "Optional.", so two forms a person moves between marked
 the same thing two ways. Two of the seven were the bug this section names, found
@@ -2137,13 +2159,15 @@ Corner shop` for a withdrawal and a `+` for a deposit.
 ### 8.11 What never travels on a copy
 
 **House.** Cloning a transaction prefills the staging form from the source, and
-three fields are scrubbed rather than carried
+four fields are scrubbed rather than carried
 (`src/client/forms.tsx:1810-1844`): leg ids, so the copy grows its own legs
 rather than claiming the source's; `externalId`, because it is a bank file's
 identity for one real row, and a copy carrying it would be swallowed by the
 duplicate check as already-imported; and `templateId`, because provenance
-belongs to the source, not the copy. The test of membership is the same for any
-future field: identity and provenance never travel, values always do.
+belongs to the source, not the copy. An entry's links stay behind too, because a
+receipt is for one purchase and the copy is another; its tags go with it. The
+test of membership is the same for any future field. What says which event this
+was never travels: identity, provenance, evidence of it. Other values do.
 
 The same reasoning holds one level down in the queue's inline category editor,
 which drops a stored `categoryKind` when the category is re-chosen
@@ -2158,6 +2182,33 @@ answering it replaces them all.
 *Checked by:* `tests/client-regressions.test.tsx` (the clone lands on the queue
 minus the scrubbed fields), `tests/staged-inline-edit-ui.test.tsx` (the
 categoryKind drop) and `tests/new-category-kind-ui.test.tsx` (a split's parts).
+
+### 8.12 Tags and links
+
+**House.** A tag is typed, as a payee is, and one field takes any number of them.
+`TagsInput` is the only place that is done: the forms, each part of a split and
+the two halves of a mass edit all draw it.
+
+- **Enter finishes the tag that is typed, and submits when nothing is.** 8.7 asks
+  that Enter submit from any single-line field, and losing half a word to a
+  submit is what that would cost here. A comma finishes one too, which is why no
+  name holds one.
+- **What is still typed counts when the form is saved.** Nobody presses Enter
+  after the last one.
+- **The field says what saving will make.** "Saving will add “Sicilly” as a new
+  tag" is where a misspelling is seen, so it stays until the form is saved and
+  not only while the name is being typed. Taking tags off only finds, so there a
+  name nothing has is refused and not made.
+- **Focus goes back to the box when a tag is removed**, because its button has
+  gone with it (13.3).
+
+**A link is drawn by the host it opens, and never by a name somebody gave it.** An
+agent or a file can bring one, and "Receipt" over an address nobody has read is
+how a link passes for something it is not. One that is not an address a browser
+should open is drawn as the text it is. A row can wait in the queue with anything
+in it, so that is decided where it is drawn as well as where it is saved.
+
+*Checked by:* `tests/tags-ui.test.tsx` and `tests/tag-choice.test.ts`.
 
 ## 9. Tables
 
@@ -2265,7 +2316,7 @@ every table costs a column of words nothing and takes the decision off the call
 site.
 
 One loose end remains. `.amount` is declared as a money hook in the same rule
-and is used by nothing; delete it or adopt it at the 78 `formatMoney` call
+and is used by nothing; delete it or adopt it at the 77 `formatMoney` call
 sites, some of which render currency outside a table in proportional digits.
 `.money`'s weight and `white-space: nowrap` are still applied by hand, and the
 case for making the money CELL a component rather than a class is the staged
@@ -2412,7 +2463,7 @@ question open under an amount, at a desktop's, for the shadow a pinned cell
 casts, and for the table a screen reader still has.
 `tests/browser/csv-import-accounts.spec.ts` holds the preview's four columns.
 `tests/table-overflow.test.ts` covers the wrapper. `tests/page-stack.test.ts`
-covers the `tabindex`: all seventeen scrolling containers in `src/client` carry
+covers the `tabindex`: all twenty scrolling containers in `src/client` carry
 one, with a role and a name. It asserts the count as well as the absence of
 offenders, so widening the pattern is a decision somebody makes rather than
 something that slips in — and so a pattern that matches nothing fails instead of
@@ -2932,8 +2983,8 @@ places, and which one is decided by who the choice is *about*, not by what is
 easiest to wire:
 
 - **The URL**, when the choice defines the view itself: the range, the report,
-  the grouping bucket, the archived flag. A report somebody sends somebody else
-  is the report they were looking at (`src/client/pages/ReportsPage.tsx:104-110`),
+  the grouping bucket, the comparison, the accounts and tags, the archived flag.
+  A report somebody sends somebody else is the report they were looking at (`src/client/pages/ReportsPage.tsx:104-110`),
   and 11.7's link rule only works if the filter has a query string to ride in.
 - **Component state**, when the choice is a reading gesture rather than a view
   definition: the categories report's exclusions
@@ -2950,6 +3001,34 @@ makes a scale gesture into a claim the link is making about its subject, and a
 recipient has no way to see the pills they should question. If somebody asks
 for shareable exclusions, that argument is the one to beat; until then the
 decision is recorded here rather than left to look like an oversight.
+
+**`accounts` and `tags` are one pair of keys on Reports and Transactions**
+(`src/client/narrowing.ts`), each a list of ids. So the link a report's row
+carries opens the entries its figure counted (11.7), with nothing translated on
+the way. The sidebar's links keep the range and drop the pair, along with the
+saved filter below (`betweenPages`, `src/client/router.tsx`): a report narrowed
+to one account would otherwise open the register on one account with nobody
+having asked. An account's own page does not read `accounts`, because its
+subject is the account.
+
+**A saved filter's address is its id and nothing it says.** `?view=<id>` is the
+whole address, and the page reads the filter in place of the parameters it would
+have carried, so a filter kept as This month opens on whichever month it is, and
+the search somebody typed is never in an address. Moving a control writes the
+address out, all but that search, with `view` still in it, because from there
+the page is no longer only what the filter says; the menu then reads "(changed)"
+and offers **Save changes**. The page waits for the filter before it asks for
+anything, or the whole ledger would be drawn for a moment under a filter's name.
+A filter naming something deleted says so and stays narrowed by it, since
+dropping it would widen the page to everything. Whether a year summary lists its
+entries is not saved, being the middle case above: how much of the answer to
+read, and not which answer it is.
+
+*Checked by:* `tests/saved-filters-ui.test.tsx`, `tests/saved-view.test.ts` for
+the address both ways and for the sidebar's links,
+`tests/transaction-account-filter-ui.test.tsx`, `tests/ledger-text-in-urls.test.ts`
+for the search, and `tests/browser/reports.spec.ts` for the round trip through a
+real server.
 
 **The archived flag is one key on five pages.** The Overview's **Include
 archived accounts** box reads and writes `?archived=1`, the key Reports'
@@ -3067,7 +3146,12 @@ the first time a report changed accumulation.
 Income and expenses buckets by kind alone, so its key is the word "income"; cash
 flow's keys are segments of an arithmetic; and an uncategorized row is the
 absence of a category, so `/categories/uncategorized` is the 404 this rule
-already names.
+already names, as what has no tag is of a tag.
+
+**And one links nowhere for a while: a tag on a report narrowed to other tags.**
+Its figure is what carries both, and no page can be asked for that. A tag's page
+lists everything that carries the one, so the link would open more than the
+figure counted (11.7).
 
 **Two conditions.** The link appears only where there is something to link to:
 the uncategorized row has a null id, because it is the absence of a category
@@ -3211,7 +3295,7 @@ whole time, and Payees was telling somebody who had mistyped a search to go and
 commit a transaction they had already committed.
 
 The title states the situation in the plural, the body carries the explanation,
-and the button carries the imperative. **`EmptyState` is used at 26 sites**, and
+and the button carries the imperative. **`EmptyState` is used at 29 sites**, and
 that is the one count this section keeps: it said sixteen in one paragraph and
 eighteen thirteen lines later, which is the two-numbers-for-one-measurement
 failure section 3's census test was built to stop, inside a single section.
@@ -3334,10 +3418,12 @@ into it could only ever go stale.
 | Nothing at all | 1 | `StagingPage` |
 | A full-screen block | 1 | `App`, session boot |
 
-Today it is thirty-five `Skeleton` sites and four paragraphs. The newest are the
+Today it is forty-five `Skeleton` sites and four paragraphs. The newest are the
+pages for tags, the year summary, the account statement, a saved filter somebody
+opened by its address and the entries behind a figure. Before those come the
 address an agent connects to and what one agent is waiting on, each in its own
 section so that a slow one holds up neither the list of agents nor what the
-agent did. Before those come the page that offers the other half of a transfer
+agent did. The ones before them are the page that offers the other half of a transfer
 and the dialog that takes one apart. The one before them is a proposed change's
 before and after, while the dialog that shows it is open and the ledger is still
 working it out. The one before it is the CSV import's preview while a chosen
@@ -3428,7 +3514,7 @@ their own press and are held for the rest
 flight"). Mutation-proved against the CSV import's old pair and the old
 Categories buttons.
 
-**A disabled submit always says why, next to itself.** Forty-nine controls
+**A disabled submit always says why, next to itself.** Fifty-seven controls
 are disabled on a computed predicate and one had a sentence beside it — the
 split remainder line, which is the model the rest now follow. It is the one control
 that can go completely silent: nothing has been typed wrongly, so there is no
@@ -3473,7 +3559,7 @@ without having it. It read a hand-written list of five files and matched
 the five. Eight buttons carried the prop and the check saw exactly those eight,
 which is what a passing check looks like when it is measuring itself. Walking
 the client properly found fourteen more, every one a control that went gray and
-said nothing — twenty-two then, **49 today**, which is the number this section
+said nothing — twenty-two then, **57 today**, which is the number this section
 keeps and the one the census reports. The exempt ones live in the six files
 `WORKING_NOT_BLOCKED` names: the unpressed half of a pair, grayed while its
 sibling works, where the answer is the sibling's spinner. The newest is a
@@ -3850,11 +3936,11 @@ the ring stayed green.
 **House.** This was the largest hole in this section, and it was four holes:
 each one something that moved or vanished with focus left wherever it had been,
 so the next Tab started from the top of the document. On a page whose first
-eleven stops are navigation links, that is the difference between carrying on
+fourteen stops are navigation links, that is the difference between carrying on
 and starting again.
 
 - **A skip link.** There was none. There is one now, first in the DOM and so
-  first in the tab order, before the eleven links rather than after them. A
+  first in the tab order, before the fourteen links rather than after them. A
   plain anchor rather than a `Link`, so the browser moves focus to the fragment
   itself, and `<main>` carries `id="main"` and `tabIndex={-1}` — without which
   the browser scrolls and leaves focus on the link, which looks like it worked
@@ -4150,9 +4236,12 @@ three processes does not belong in the fast gate.
 
 ### 13.6 A link that leaves the app
 
-**House.** Six anchors in this product point at a document this deployment does
+**House.** Seven anchors in this product point at a document this deployment does
 not serve. One is `GuideLink` (`components.tsx:1649`), whose guides are on the
-product's own site. The other five name a document the operator configured:
+product's own site. One is a link on an entry (`EntryMarks`, `tags.tsx`), whose
+address is whatever somebody saved (8.12). It is the only one that sends no
+referrer by policy as well as by `rel`, because the page it is on is somebody's
+ledger. The other five name a document the operator configured:
 `LegalLinks`, which both the sign-in screen and the sidebar render
 (`App.tsx:138`, `:143`); the sign-up acceptance sentence (`:175`, `:181`); and
 the terms in the plan tab's renewal paragraph (`PlanPage.tsx:578`). They are the only anchors written in
@@ -4313,7 +4402,14 @@ and the figures come down to a size a year of months fits at; before that a
 year's report ended in the spring, at the edge of the scroller. It cannot be
 pressed, so the navigation and the buttons at the end of each row go. A page
 with a report on it asks for its sheets on their side, and a total prints once
-rather than at the foot of every page. The block is last in the file for 7.3's
+rather than at the foot of every page. A year summary and a statement are handed
+to somebody else, so there the bars that chose them stay behind as well
+(`.print-alone`), and the page has to say in words what the bars said: the days,
+the account, and which accounts a summary counts where it does not count them
+all, because on paper two accounts look like all of them. Neither prints while
+what it is about to show is still on its way. A statement is stacked on a narrow
+screen and a sheet is narrower than that step, so on paper it goes back to being
+a table: it is read down its last column. The block is last in the file for 7.3's
 reason, and that is where another print rule goes — **extending this block, not
 opening another**, because two `@media print` blocks at different depths in the
 tail is exactly the ordering hazard 7.3 exists to prevent.
@@ -4342,7 +4438,8 @@ scrolling inside `.table-wrap` is the rule directly above this one.
 half is one grep and is held there too. `tests/web-guide.test.ts` holds the
 print block — that there is exactly one, that it is last, and the list of what
 it hides — and `tests/browser/narrow-screens.spec.ts` prints a report of twelve
-months and measures it. What stays review is everything after "does not
+months and measures it, as `tests/browser/reports.spec.ts` does the summary and
+the statement. What stays review is everything after "does not
 overflow": whether a page is *usable* at 320px, and whether a bar four lines
 deep still reads as one bar, are judgements about a screen.
 
@@ -4513,7 +4610,7 @@ is which.
 | `tests/client-money.test.ts` | The money arithmetic every figure on screen is computed from |
 | `tests/row-menu.test.tsx` | The row menu's dismissal and focus return (13.3), and which way it opens (9.8) |
 | `tests/bulk-row-cap.test.ts` | The ten thousand row cap behind the selection contract (9.5) |
-| `tests/page-stack.test.ts` | The page's rhythm comes from `.content` and no page-level block carries a vertical margin or a negative one; no filter bar wraps a control in `Field`; every one of the seventeen scrolling table containers is a named, focusable region; the focus-indicator selectors cover every focusable element type and `.file-drop` carries `:focus-within`; every sticky or fixed region is paired with what keeps focus clear of it — a scroller's `scroll-padding`, the padding the house ad measures, or a reason nothing has to (7.4, 7.5, 7.6, 9.5, 9.6, 9.7, 13.2) |
+| `tests/page-stack.test.ts` | The page's rhythm comes from `.content` and no page-level block carries a vertical margin or a negative one; no filter bar wraps a control in `Field`; every one of the twenty scrolling table containers is a named, focusable region; the focus-indicator selectors cover every focusable element type and `.file-drop` carries `:focus-within`; every sticky or fixed region is paired with what keeps focus clear of it — a scroller's `scroll-padding`, the padding the house ad measures, or a reason nothing has to (7.4, 7.5, 7.6, 9.5, 9.6, 9.7, 13.2) |
 | `tests/theme-tokens.test.ts` (chart palette) | `.chart-bar` declares a stroke, and not `none`, so two adjacent bars at 1.05:1 have an edge; nine of the ten line series carry a distinct dash rhythm and every dashed series' legend swatch carries the same one (11.2, 11.3) |
 | `tests/progress-bar-ui.test.tsx`, `tests/progress-frames.test.ts` | When a progress bar is drawn, what it says, and that it is removed rather than frozen (12.6) |
 | `tests/browser/progress-paint.spec.ts` | That the bar's fill is actually painted, in both themes, measured from the screenshot rather than from a computed style that does not resolve the pseudo-element (12.6, 17.2 item 7) |

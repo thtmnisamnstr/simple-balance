@@ -27,6 +27,7 @@ const NOT_A_NUMBER: Record<string, string> = {
   "group.name": "A group's name.",
   "existing.name": "The name that clashed, which the caller sent.",
   "clash.name": "The same, on rename.",
+  "taken.name": "The saved filter that has the name.",
   "before.name": "A group's name.",
   activeFrom: "A date the caller sent, echoed so the sentence can say which.",
   activeTo: "The same.",

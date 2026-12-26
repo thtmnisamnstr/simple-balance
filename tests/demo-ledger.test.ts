@@ -105,6 +105,20 @@ describe("the committed demo ledger", () => {
         (entry) => entry.type === "transfer" && entry.sourceAmount !== entry.destinationAmount,
       ),
     ).toBe(true);
+    const owned = entries.map((entry) => entry.tagNames ?? []);
+    const shared = entries.flatMap((entry) =>
+      "legs" in entry && entry.legs ? entry.legs.map((leg) => leg.tagNames ?? []) : [],
+    );
+    expect(new Set([...owned, ...shared].flat()).size).toBeGreaterThan(3);
+    expect(owned.some((names) => names.length > 1)).toBe(true);
+    expect(shared.some((names) => names.length > 0)).toBe(true);
+  });
+
+  it("links to nowhere anybody could put a page", () => {
+    // It is loaded where people click things, and a screenshot of it is public.
+    const links = committed.entries.flatMap((entry) => entry.links ?? []);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(new URL(link).hostname).toMatch(/\.example\.com$/);
   });
 
   it("carries no settings, so the browser that opens it offers its own zone and currency", () => {

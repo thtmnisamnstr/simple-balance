@@ -62,6 +62,11 @@ const IMPOSSIBLE = [
     because: "The same impossibility one table over.",
   },
   {
+    where: "src/server/services/saved-filters.ts",
+    message: "Saved filter insert returned no row",
+    because: "And one over from that.",
+  },
+  {
     where: "src/server/services/category-groups.ts",
     message: "Category group insert returned no row",
     because: "The same impossibility again.",

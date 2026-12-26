@@ -92,7 +92,7 @@ people save by name. It and the table of tags are distributed with the rest on a
 cluster.
 
 **Wait for the last 0.2.2 server to stop before importing a file or using what
-is new**, on a rolling update or after going back. Four things go wrong where a
+is new**, on a rolling update or after going back. Five things go wrong where a
 0.2.2 server answers instead, and only the third says so:
 
 - It does not know the new CSV choices and leaves them out without a word. A
@@ -109,6 +109,9 @@ is new**, on a rolling update or after going back. Four things go wrong where a
   transfer in the books, as it should be, but without the second bank's
   reference: importing that statement again marks the line as a possible
   duplicate where this release would refuse it.
+- It has never heard of a tag or a link. A waiting row it commits goes in without
+  either, and a split, a template or a recurring transaction it edits loses the
+  tags it had. An ordinary transaction it edits keeps both.
 
 **The Overview no longer shows an empty Budget panel** to somebody who has never
 set a budget. Budgets is still in the sidebar, and the panel is there as soon as
@@ -159,7 +162,15 @@ for it, about 700 tokens at `ledger:read`, 1,000 at `ledger:stage` and 1,300 at
 `ledger:write`. The two tools that stage a file can open one account for it,
 about 500 tokens above `ledger:read`. Naming the agent behind an entry or a
 proposal, and what a person held back, takes about 450 tokens at `ledger:read`
-and 800 above it.
+and 800 above it. Ten more are for tags, account statements, the entries behind
+a report and saved filters: four at `ledger:read` and all ten at `ledger:write`.
+With the tags and links every tool that carries an entry now names, that is
+about 6,000 tokens at `ledger:read`, 8,000 at `ledger:stage` and 22,000 at
+`ledger:write`.
+
+**`get_report` can answer with one more report, `tags`,** and only when asked for
+it. The report routes and tools take more choices, all of them optional, and a
+request that sends none gets what it always did.
 
 **An agent allowed only to propose can now ask to change what is already in the
 books**: an edit, a mass edit or delete, or a merge. Nothing moves until somebody
@@ -249,7 +260,8 @@ date by this release, so agents connected under either stay connected, and it
 does not read the four new ones. Rows from a bank file stay as they are, with the
 limits above on `list_import_batches` and `list_audit_events`, which last. A
 transfer made of two records stays one, and 0.2.2 cannot take it apart or tell
-that the statement its second half came from has been imported. A program using
+that the statement its second half came from has been imported. Tags, links and
+saved filters stay in the database, where 0.2.2 shows none of them. A program using
 `/api/v1` stops working, because 0.2.2 takes no token there.
 
 **`docs/citus-runbook.md` has a second step** for moving a database that is

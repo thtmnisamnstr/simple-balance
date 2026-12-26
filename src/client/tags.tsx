@@ -5,7 +5,7 @@ import { MAX_ENTRY_LINKS, MAX_ENTRY_TAGS, entryLinkSchema } from "../shared/doma
 import { api, type Page, type Tag } from "./api.js";
 import { Input, useFieldDescribedBy } from "./components.js";
 import { allTimeSearch } from "./date-range.js";
-import { Link, useLocation, withoutLedgerText } from "./router.js";
+import { betweenPages, Link, useLocation } from "./router.js";
 import { typedNames, withNames, type ShownTag, type TagChoice } from "./tag-choice.js";
 
 const NO_TAGS: readonly Tag[] = [];
@@ -16,7 +16,7 @@ export function useTags() {
     queryKey: ["tags"],
     queryFn: () => api<Page<Tag>>("/api/v1/tags"),
   });
-  return { tags: tags.data?.items ?? NO_TAGS, loaded: tags.isSuccess, failed: tags.isError };
+  return { tags: tags.data?.items ?? NO_TAGS, loaded: tags.isSuccess, error: tags.error };
 }
 
 /**
@@ -42,7 +42,7 @@ export function TagsInput({
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
-  const { tags, loaded, failed } = useTags();
+  const { tags, loaded, error } = useTags();
   const listId = useId();
   const noteId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -53,7 +53,7 @@ export function TagsInput({
       key: id,
       name:
         tags.find((tag) => tag.id === id)?.name ??
-        (loaded ? "A deleted tag" : failed ? "A tag" : "…"),
+        (loaded ? "A deleted tag" : error ? "A tag" : "…"),
       rest: { ...value, tagIds: value.tagIds.filter((one) => one !== id) },
     })),
     ...value.tagNames.map((name) => ({
@@ -63,13 +63,17 @@ export function TagsInput({
     })),
   ];
 
-  const names = typedNames(value.typed);
-  const after = withNames(value, names, tags);
-  const made = after.tagNames.filter((name) => !value.tagNames.includes(name));
+  // Every one that saving will make, and not only the one being typed: a name
+  // spelled wrong looks like any other tag here once Enter has finished it.
+  const { tagNames: made } = withNames(
+    { ...value, tagNames: [] },
+    [...value.tagNames, ...typedNames(value.typed)],
+    tags,
+  );
   const quoted = (list: readonly string[]) => list.map((name) => `“${name}”`).join(", ");
   const note = full
     ? `An entry can have up to ${MAX_ENTRY_TAGS} tags.`
-    : failed
+    : error
       ? "Your tags could not be loaded. One typed here is still saved, as the tag it names."
       : made.length && loaded
         ? existingOnly
@@ -240,7 +244,7 @@ export function EntryMarks({
             <Link
               to={{
                 pathname: `/tags/${tag.id}`,
-                search: allTimeSearch(withoutLedgerText(location.search)),
+                search: allTimeSearch(betweenPages(location.search)),
               }}
             >
               {tag.name}

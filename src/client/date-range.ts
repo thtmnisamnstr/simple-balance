@@ -1,31 +1,15 @@
+import {
+  addDaysUtc,
+  dateOnlyUtc,
+  datePresets,
+  rangeForPresetOn,
+  type DatePreset,
+} from "../shared/date-presets.js";
 import type { BudgetPeriodUnitName } from "./api.js";
 import { useSearchParams } from "./router.js";
 import { calendarDateInTimezone, useTimezone, useToday } from "./timezone.js";
 
-const dateOnlyUtc = (date: Date) => {
-  const year = date.getUTCFullYear();
-  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(date.getUTCDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
-
-const addDays = (date: Date, days: number) => {
-  const result = new Date(date);
-  result.setUTCDate(result.getUTCDate() + days);
-  return result;
-};
-
-const datePresets = [
-  "this-month",
-  "last-month",
-  "year-to-date",
-  "last-30",
-  "last-90",
-  "all-time",
-  "custom",
-] as const;
-
-export type DatePreset = (typeof datePresets)[number];
+export type { DatePreset } from "../shared/date-presets.js";
 
 /** Ignore an unrecognized `preset` param instead of trusting the URL. */
 function presetFromParam(value: string | null): DatePreset {
@@ -38,34 +22,6 @@ export function rangeForPreset(
   timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 ) {
   return rangeForPresetOn(preset, calendarDateInTimezone(now, timezone));
-}
-
-/** The same, from a calendar day already worked out, as a render has it. */
-function rangeForPresetOn(preset: DatePreset, today: string) {
-  const [year, month, day] = today.split("-").map(Number) as [number, number, number];
-  const calendarNow = new Date(Date.UTC(year, month - 1, day));
-  switch (preset) {
-    case "this-month":
-      return {
-        start: `${year}-${String(month).padStart(2, "0")}-01`,
-        end: today,
-      };
-    case "last-month":
-      return {
-        start: dateOnlyUtc(new Date(Date.UTC(year, month - 2, 1))),
-        end: dateOnlyUtc(new Date(Date.UTC(year, month - 1, 0))),
-      };
-    case "year-to-date":
-      return { start: `${year}-01-01`, end: today };
-    case "last-30":
-      return { start: dateOnlyUtc(addDays(calendarNow, -29)), end: today };
-    case "last-90":
-      return { start: dateOnlyUtc(addDays(calendarNow, -89)), end: today };
-    case "all-time":
-      return { start: "", end: "" };
-    default:
-      return { start: "", end: today };
-  }
 }
 
 export function useDateRange() {
@@ -104,7 +60,7 @@ export function periodsBack(unit: BudgetPeriodUnitName, day: string, count: numb
   const back = count - 1;
   switch (unit) {
     case "week":
-      return dateOnlyUtc(addDays(new Date(Date.UTC(year, month - 1, date)), -7 * back));
+      return dateOnlyUtc(addDaysUtc(new Date(Date.UTC(year, month - 1, date)), -7 * back));
     case "month":
       return dateOnlyUtc(new Date(Date.UTC(year, month - 1 - back, 1)));
     case "quarter":

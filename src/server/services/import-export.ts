@@ -1982,7 +1982,6 @@ export async function exportTransactionsCsv(
       "notes",
       APP_CSV_ACCOUNT_COLUMN,
       APP_CSV_TAGS_COLUMN,
-      APP_CSV_LINKS_COLUMN,
       "source_account_name",
       "destination_account_name",
     ],

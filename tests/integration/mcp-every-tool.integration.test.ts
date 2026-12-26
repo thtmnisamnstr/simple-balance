@@ -49,6 +49,12 @@ const TOOLS_UNDER_TEST = [
   "get_financial_summary",
   "get_staged_duplicate",
   "get_account_register",
+  "get_report_entries",
+  "get_account_statement",
+  "list_saved_filters",
+  "create_saved_filter",
+  "update_saved_filter",
+  "delete_saved_filter",
   "export_transactions_csv",
   "list_audit_events",
   "list_category_groups",
@@ -74,6 +80,10 @@ const TOOLS_UNDER_TEST = [
   "archive_category",
   "delete_category",
   "merge_categories",
+  "list_tags",
+  "update_tag",
+  "delete_tag",
+  "merge_tags",
   "set_transaction_deleted",
 ] as const;
 
@@ -365,6 +375,48 @@ integration("every tool no other integration test calls, over a real connection"
         start: "2026-01-01",
       }),
     ).toHaveProperty("closingBalance");
+    const statement = await call<{ entries: unknown[]; closingBalance: string }>(
+      "get_account_statement",
+      { id: checkingId, start: "2026-01-01" },
+    );
+    expect(statement.entries.length).toBeGreaterThan(0);
+    const behind = await call<{ entries: { payee: string }[] }>("get_report_entries", {
+      report: "categories",
+      start: "2026-01-01",
+      row: `expense:${groceriesId}`,
+      accountIds: [checkingId],
+      includeArchived: true,
+    });
+    expect(behind.entries.map((entry) => entry.payee)).toContain("Corner Market");
+    const saved = await call<Versioned>("create_saved_filter", {
+      page: "reports",
+      name: "Checking this year",
+      filters: {
+        report: "categories",
+        preset: "year-to-date",
+        accountIds: [checkingId],
+        compare: "previous-year",
+        bucket: "month",
+      },
+      idempotencyKey: "every-tool-filter-create",
+    });
+    const renamedFilter = await call<Versioned>("update_saved_filter", {
+      id: saved.id,
+      name: "Checking so far",
+      expectedVersion: saved.version,
+      idempotencyKey: "every-tool-filter-update",
+    });
+    expect(await call("list_saved_filters", { page: "reports" })).toEqual({
+      items: [expect.objectContaining({ id: saved.id, name: "Checking so far" })],
+      nextCursor: null,
+    });
+    expect(
+      await call("delete_saved_filter", {
+        id: saved.id,
+        expectedVersion: renamedFilter.version,
+        idempotencyKey: "every-tool-filter-delete",
+      }),
+    ).toEqual({ id: saved.id, deleted: true });
     const exported = await call<{ csv: string; rowCount: number; fileName: string }>(
       "export_transactions_csv",
       { start: "2026-01-01" },
@@ -591,6 +643,75 @@ integration("every tool no other integration test calls, over a real connection"
         idempotencyKey: "every-tool-category-delete",
       }),
     ).toEqual({ id: unusedId, deleted: true });
+  });
+
+  it("tags entries, then renames, merges and deletes the tags", async () => {
+    const tagged = await call<Versioned & { tags: { id: string; name: string }[] }>(
+      "create_transaction",
+      {
+        draft: {
+          type: "withdrawal",
+          date: "2026-03-07",
+          payee: "Rail",
+          amount: "42.00",
+          fromAccountId: checkingId,
+          tagNames: ["Trip", "Italy"],
+          links: ["https://example.com/ticket"],
+        },
+        idempotencyKey: "every-tool-tagged",
+      },
+    );
+    expect(tagged).toMatchObject({ links: ["https://example.com/ticket"] });
+    const listed = await call<{ items: Versioned[] }>("list_tags");
+    expect(listed).toEqual({
+      items: [
+        expect.objectContaining({ name: "Italy", transactionCount: 1 }),
+        expect.objectContaining({ name: "Trip", transactionCount: 1 }),
+      ],
+      nextCursor: null,
+    });
+    const [italy, trip] = listed.items as [Versioned, Versioned];
+    expect(
+      await call("list_transactions", { tagIds: [italy.id], start: "2026-01-01" }),
+    ).toMatchObject({ items: [{ id: tagged.id }] });
+    const byTag = await call<{ currencies: { rows: { label: string }[]; totals: unknown[] }[] }>(
+      "get_report",
+      { report: "tags", start: "2026-01-01" },
+    );
+    expect(byTag.currencies[0]!.rows.map((row) => row.label)).toEqual([
+      "Italy",
+      "Trip",
+      "No tag (income)",
+      "No tag (expense)",
+    ]);
+    expect(byTag.currencies[0]!.totals).toEqual([]);
+
+    const renamed = await call<Versioned>("update_tag", {
+      id: italy.id,
+      input: { name: "Italy 2026", expectedVersion: italy.version },
+      idempotencyKey: "every-tool-tag-rename",
+    });
+    expect(
+      await call("merge_tags", {
+        sourceTagIds: [trip.id],
+        targetTagId: italy.id,
+        expectedVersions: { [trip.id]: trip.version },
+        targetExpectedVersion: renamed.version,
+        idempotencyKey: "every-tool-tag-merge",
+      }),
+    ).toMatchObject({
+      targetTag: { id: italy.id, name: "Italy 2026" },
+      mergedSourceTagIds: [trip.id],
+      updatedTransactionCount: 1,
+    });
+    expect(
+      await call("delete_tag", {
+        id: italy.id,
+        expectedVersion: renamed.version,
+        idempotencyKey: "every-tool-tag-delete",
+      }),
+    ).toMatchObject({ id: italy.id, deleted: true, updatedTransactionCount: 1 });
+    expect(await call("list_tags")).toEqual({ items: [], nextCursor: null });
   });
 
   it("deletes a transaction and restores it", async () => {

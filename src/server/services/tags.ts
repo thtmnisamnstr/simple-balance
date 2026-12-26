@@ -31,6 +31,7 @@ import {
   writeAuditMany,
 } from "./helpers.js";
 import { foldedPayee } from "./payee-sql.js";
+import { rewriteSavedFilterTags, tagsInSavedFilters } from "./saved-filters.js";
 import { DRAFT_TAG_IDS, DRAFT_TAG_NAMES, draftCarriesTag } from "./staged-sql.js";
 import { auditedTransaction, legsByTransaction } from "./transaction-legs.js";
 
@@ -516,7 +517,13 @@ const uuidArray = (ids: readonly string[]) =>
     sql`, `,
   )}]`;
 
-/** The entries that carry one of these, on the whole of the entry or on a part. */
+/**
+ * The entries that carry one of these, on the whole of the entry or on a part.
+ *
+ * The parts are asked for by the person and not by the entry's own column. On a
+ * cluster that column is not seen to pin them to one shard, and a merge locks
+ * what this finds, which Citus does on one shard or not at all.
+ */
 const carrying = (actor: Actor, ids: readonly string[]) =>
   and(
     eq(transactions.userId, actor.userId),
@@ -524,7 +531,7 @@ const carrying = (actor: Actor, ids: readonly string[]) =>
       sql`${transactions.tagIds} && ${uuidArray(ids)}`,
       sql`exists (
         select 1 from transaction_leg l
-        where l.user_id = ${transactions.userId}
+        where l.user_id = ${actor.userId}
           and l.transaction_id = ${transactions.id}
           and l.tag_ids && ${uuidArray(ids)}
       )`,
@@ -599,6 +606,7 @@ async function replaceTags(
     );
   }
   const stagedTransactionCount = await retagDrafts(tx, actor, sources, targetId, operation);
+  await rewriteSavedFilterTags(tx, actor, ids, targetId);
   return { transactionCount: before.length, stagedTransactionCount };
 }
 
@@ -653,7 +661,8 @@ async function retagDrafts(
       const had = kept.ids.length < named.ids.length || kept.names.length < named.names.length;
       return had && targetId !== null ? { ...kept, ids: [...kept.ids, targetId] } : kept;
     });
-  const carries = (draft: AnyPgColumn) => draftCarriesTag(draft, actor.userId, ids);
+  const carries = (draft: AnyPgColumn, owner: AnyPgColumn) =>
+    draftCarriesTag({ draft, owner }, actor.userId, ids);
   const now = new Date();
 
   const rows = await tx
@@ -663,7 +672,10 @@ async function retagDrafts(
       and(
         eq(stagedTransactions.userId, actor.userId),
         inArray(stagedTransactions.status, ["staged", "joined"]),
-        or(carries(stagedTransactions.draft), carries(stagedTransactions.joinedDraft)),
+        or(
+          carries(stagedTransactions.draft, stagedTransactions.userId),
+          carries(stagedTransactions.joinedDraft, stagedTransactions.userId),
+        ),
       ),
     )
     .orderBy(stagedTransactions.id)
@@ -708,7 +720,12 @@ async function retagDrafts(
   const templateRows = await tx
     .select()
     .from(transactionTemplates)
-    .where(and(eq(transactionTemplates.userId, actor.userId), carries(transactionTemplates.draft)))
+    .where(
+      and(
+        eq(transactionTemplates.userId, actor.userId),
+        carries(transactionTemplates.draft, transactionTemplates.userId),
+      ),
+    )
     .orderBy(transactionTemplates.id)
     .for("update");
   const templates = templateRows.map((row) => ({ ...row, draft: retagged(row.draft) }));
@@ -721,7 +738,9 @@ async function retagDrafts(
   const recurrenceRows = await tx
     .select()
     .from(recurrences)
-    .where(and(eq(recurrences.userId, actor.userId), carries(recurrences.shape)))
+    .where(
+      and(eq(recurrences.userId, actor.userId), carries(recurrences.shape, recurrences.userId)),
+    )
     .orderBy(recurrences.id)
     .for("update");
   const shapes = recurrenceRows.map((row) => ({ ...row, shape: retagged(row.shape) }));
@@ -760,7 +779,7 @@ async function retagDrafts(
   return waiting.length;
 }
 
-/** Which of these tags something still carries, a deleted entry included. */
+/** Which of these tags something still names: a deleted entry counts, and so does a saved filter. */
 async function tagsCarried(tx: DbTransaction, actor: Actor, ids: readonly string[]) {
   const wanted = uuidArray(ids);
   const inBooks = await tx.execute<{ tag_id: string }>(sql`
@@ -786,7 +805,10 @@ async function tagsCarried(tx: DbTransaction, actor: Actor, ids: readonly string
       jsonb_path_query_array(held.draft, ${DRAFT_TAG_IDS})
     ) as named (tag_id)
     where named.tag_id = any (${wanted}::text[])`);
-  return new Set([...inBooks.rows, ...inDrafts.rows].map((row) => row.tag_id));
+  return new Set([
+    ...[...inBooks.rows, ...inDrafts.rows].map((row) => row.tag_id),
+    ...(await tagsInSavedFilters(tx, actor, ids)),
+  ]);
 }
 
 /**

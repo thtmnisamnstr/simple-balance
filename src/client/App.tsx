@@ -26,7 +26,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
   addressCarriesLedgerText,
   isPlanSurfacePath,
-  withoutLedgerText,
+  betweenPages,
   Navigate,
   NavLink,
   Route,
@@ -1107,8 +1107,9 @@ function Shell({ session }: { session: Session }) {
           {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
-              // The date range travels; a payee name does not.
-              to={{ pathname: to, search: withoutLedgerText(location.search) }}
+              // The date range travels; a payee name does not, nor what the page
+              // being left was narrowed to.
+              to={{ pathname: to, search: betweenPages(location.search) }}
               end={end}
               onClick={() => {
                 if (to !== location.pathname) closingForNavigation.current = true;

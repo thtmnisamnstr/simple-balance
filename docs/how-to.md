@@ -771,9 +771,11 @@ your honesty. The report only works if the entries are true.
   left out: the panel above already reports that spending. Only the period your
   range ends in is broken down; **See budgets** opens the rest. When no category
   is budgeted in the range it says so rather than disappearing.
-- **Reports**: net worth, income against expenses, spending by category, a
-  cash flow statement, a balance sheet, and a trial balance that totals zero
-  when the books are whole. On the categories report, one outsized category
+- **Reports**: net worth, income against expenses, spending by category and by
+  tag, a cash flow statement, a balance sheet, and a trial balance that totals
+  zero when the books are whole. Beside them are a
+  [year summary](#add-up-a-year) and an
+  [account statement](#print-a-statement-of-one-account). On the categories report, one outsized category
   (rent, a tax bill) can flatten every other line in the chart: open its row's
   ⋯ menu and choose **Exclude from this view** to read the rest at their own
   scale. Pills above the report name what is left out and put it back, and
@@ -784,6 +786,78 @@ your honesty. The report only works if the entries are true.
 
 Every figure is per currency; nothing is ever added across currencies, because
 there is no exchange rate here to add them with.
+
+### Look at some of your accounts
+
+On **Reports**, **Transactions** and **Staged**, open **All accounts** and tick
+the ones you want. Every report counts only those, and split your accounts any
+way you like, the parts add up to the whole. The choice stays with you from one
+report to the next, and a category's name on a report opens the entries that
+figure counted. **Show all accounts** in the same menu puts everything back.
+
+Once you have tags, **All tags** beside it does the same for them. It is on the
+reports about income and spending, and not on the ones about what an account
+holds, because a tag is on an entry and not on a balance.
+
+### Compare with last year
+
+Tick **Compare with the year before** on any report. Each column gets the same
+days a year earlier beside it. It is not offered for weekly columns, because
+weeks start on different days from one year to the next.
+
+### See what a figure is made of
+
+On **Income and expenses**, **Categories** or **Tags**, open a row's ⋯ menu and
+choose **Show entries**. They add up to the figure on the report. A split entry
+is listed as the part of it on that row.
+
+On **Tags**, an entry with two tags is counted under both, so the rows do not
+add up to what you spent. That is why there is no total there.
+
+### Take a report away
+
+**Download CSV** on any report saves what is on the screen: the same rows, the
+same columns, and nothing you have left out of the view. Amounts are written in
+full, with no currency sign, so a spreadsheet can add them up.
+
+### Add up a year
+
+**Reports > Year summary** is income and spending by category between any two
+dates, with what is left at the foot. Pick **Last year** for the calendar year,
+or set the two dates for a tax year, such as 6 April to 5 April.
+
+1. Choose the dates, and the accounts if it is not all of them.
+2. Tick **List the entries behind each figure** if whoever reads it will want
+   to check them.
+3. Press **Print**, or **Download CSV**.
+
+It isn't tax advice. It adds up what you filed under each category, and does not
+know what is taxable or what you can deduct.
+
+### Print a statement of one account
+
+**Reports > Account statement** reads like one from a bank: the opening balance,
+money in, money out, the closing balance, and every entry between with the
+balance after it. Choose the account and the dates, then **Print**. The account's
+own page has **Show statement**, which opens it on that account.
+
+If you have corrected an entry since, the statement shows it once, as it is now.
+**Show register** on the account's own page shows each correction.
+
+### Save filters you come back to
+
+When a report or the transactions list is showing what you want, open **Saved
+filters** and choose **Save as a new filter**. It keeps everything the page is
+narrowed to: the dates, the accounts, the search, the report and how its columns
+are grouped. A range such as **This month** is kept as that, so next month it
+shows next month.
+
+Open one from the same menu, or bookmark the page while it is open. Change
+something while one is open and the menu offers **Save changes**. Renaming one
+keeps the bookmark working. Deleting one changes nothing in your ledger.
+
+You can keep a hundred. They stay with this copy of Simple Balance: a file you
+export does not carry them.
 
 ## Connect an assistant
 

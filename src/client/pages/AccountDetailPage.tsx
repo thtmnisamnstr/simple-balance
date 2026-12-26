@@ -23,6 +23,7 @@ import {
 import { compareMoney, formatDate, formatMoney, isNegativeMoney } from "../money.js";
 import { useDateRange } from "../date-range.js";
 import { liabilityAccountTypes } from "../../shared/domain.js";
+import { onAccount } from "../narrowing.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 
 /**
@@ -252,6 +253,15 @@ export default function AccountDetailPage() {
               beside a long description, and this one was rendering as two
               lines reading "Show" and "register". */}
           <div className="page-actions">
+            <Link
+              className="button button-secondary"
+              to={{
+                pathname: "/reports/account-statement",
+                search: onAccount(location.search, accountId),
+              }}
+            >
+              Show statement
+            </Link>
             <Button
               type="button"
               variant="secondary"
@@ -317,7 +327,7 @@ export default function AccountDetailPage() {
                                   to={{
                                     pathname: "/transactions",
                                     search: queryString({
-                                      accountId: register.data.accountId,
+                                      accounts: register.data.accountId,
                                       start: entry.date,
                                       end: entry.date,
                                       preset: "custom",

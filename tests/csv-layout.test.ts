@@ -416,6 +416,13 @@ describe("the programs whose exports are known", () => {
     expect(notMoved).toBe(1);
   });
 
+  it("takes a column of labels for tags, and leaves alone one headed Label", () => {
+    const row = "2026-01-02,Grocer,-10.00,Trip";
+    expect(guessed(lines("Date,Payee,Amount,Labels", row)).mapping.tags).toBe("Labels");
+    // Some banks head what the entry says that way.
+    expect(guessed(lines("Date,Payee,Amount,Label", row)).mapping.tags).toBeUndefined();
+  });
+
   it("knows no program from the headings any bank has", () => {
     expect(csvProgramOf(["Date", "Payee", "Category", "Amount", "Notes"])).toBeNull();
   });

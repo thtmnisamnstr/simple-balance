@@ -462,6 +462,10 @@ const UNREAD_HEADINGS: { file: string; why: string }[] = [
     file: "src/client/TransactionBrowser.tsx",
     why: 'it renders whatever `heading` its page hands it, and each `kind: "page"` heading is read at that page instead',
   },
+  {
+    file: "src/client/pages/ReportsPage.tsx",
+    why: "the title is the report's own name, from the table its tabs are drawn from, and none of them is Reports",
+  },
 ];
 
 /**
@@ -1143,6 +1147,8 @@ describe("a filtered list with nothing in it", () => {
   const ONE_SITUATION: Record<string, string> = {
     // A log. Nothing on the page narrows it, so empty means empty.
     "src/client/pages/ActivityPage.tsx#No activity yet": "nothing on the page narrows the log",
+    "src/client/pages/AccountStatementPage.tsx#Choose an account":
+      "nothing has been asked for until an account is chosen",
     // The queue is the whole population: a reviewed pair leaves it.
     "src/client/pages/DuplicateReviewPage.tsx#No duplicates left to review":
       "no control narrows the queue",
@@ -1374,6 +1380,7 @@ describe("a filtered list with nothing in it", () => {
       "src/client/pages/TransferMatchesPage.tsx#No other half to offer",
       "src/client/pages/ImportPage.tsx#Every account is frozen",
       "src/client/pages/ImportPage.tsx#No file yet",
+      "src/client/pages/AccountStatementPage.tsx#Choose an account",
       "src/client/pages/TagsPage.tsx#No tags match",
     ]);
     const whole = emptyStates.filter((state) => !state.compact);
@@ -1624,7 +1631,7 @@ describe("a read whose failure nothing on the page says", () => {
         "neither, and what is waiting is still all there.",
     ],
     [
-      "src/client/pages/ReportsPage.tsx ReportsPage accounts",
+      "src/client/pages/ReportsPage.tsx ReportPage accounts",
       "Chooses only where an empty report's button goes. Without an answer it goes to " +
         "Transactions, which is where it went before anybody asked, and says nothing about accounts.",
     ],

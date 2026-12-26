@@ -21,16 +21,17 @@ throw a bare `Error` or `TypeError` and become a 500 — because a 500 is what
 "this should be impossible" means, and dressing it as a 422 would tell the
 caller to fix something they did not do.
 
-Twenty throws in `src/server/services` are that second kind, and all twenty are
-correct. They come in seven shapes: three `TypeError`s in the idempotency
+Twenty-one throws in `src/server/services` are that second kind, and all
+twenty-one are correct. They come in seven shapes: three `TypeError`s in the idempotency
 canonicalizer for payload shapes that cannot occur
 (`src/server/services/helpers.ts:244`, `:260` and `:266`); two for a reference
 count that came back non-numeric after being cast to one in SQL
 (`src/server/services/payees.ts:60` and
-`src/server/services/categories.ts:716`); three for an `insert().returning()`
+`src/server/services/categories.ts:716`); four for an `insert().returning()`
 that came back empty, which either throws or returns the row
-(`src/server/services/budgets.ts:592`, `:952` and
-`src/server/services/category-groups.ts:124`); and four in billing, each
+(`src/server/services/budgets.ts:592`, `:952`,
+`src/server/services/category-groups.ts:124` and
+`src/server/services/saved-filters.ts:145`); and four in billing, each
 doubting something established moments earlier — the route's own registration,
 the actor's user row, a customer row whose insert had just lost a conflict, and
 a subscription Stripe cannot return without a price
@@ -54,8 +55,8 @@ So the rule is not "never throw a bare `Error` here". It is "never throw one for
 something the caller could have got right".
 
 *Checked by:* `tests/service-errors.test.ts`, which is that list rather than a
-ban, and which now holds it from three sides: each of the twenty carries the
-reason it cannot happen and a twenty-first fails until somebody writes down which
+ban, and which now holds it from three sides: each of the twenty-one carries the
+reason it cannot happen and a twenty-second fails until somebody writes down which
 kind it is; an entry whose throw has been deleted fails too, so a licence cannot
 outlive the line it was written for; and the population is counted, so a scan
 that has stopped matching cannot pass for a clean sweep. The count this section
@@ -521,7 +522,7 @@ enumeration, which is the smallest useful move a `human` rule can make — the
 part a program can refuse is split off and the part it cannot is left saying so.
 Section 1 is not among them, and how it stopped being one is the pattern the rest of
 this guide copies: a blanket ban on `throw new Error` under
-`src/server/services` would flag the twenty correct ones, and which kind a throw
+`src/server/services` would flag the twenty-one correct ones, and which kind a throw
 is cannot be read off its syntax. So `tests/service-errors.test.ts` inverts it —
 it holds the list of throws already argued to be impossible, and fails on a new
 one nobody has argued for. A rule that could not be checked became a rule about

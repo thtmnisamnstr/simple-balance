@@ -102,7 +102,7 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 | Is leaving another product | Nothing, since the two stories beside this were built | SB-037, SB-038 |
 | Pays a card, a loan or a mortgage | A payment the bank shows as one line and the books need as two entries | SB-037, SB-045 |
 | Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
-| Works for themselves, or answers for somebody else's money | No report for chosen accounts, and none that can be downloaded | SB-043, SB-047 |
+| Works for themselves, or answers for somebody else's money | One set of books to a login, since the first story beside this was built | SB-043, SB-047 |
 | Shares some money and not all of it | One set of books to a login | SB-047, SB-022 |
 | Works through an assistant | Nothing, since the story beside this was built, but it is in no assistant's directory | SB-042 |
 | Runs it at home | A plain address on a home network is refused | SB-041, SB-048 |
@@ -121,19 +121,16 @@ advertising differ between them (`docs/monetization.md`).
 | 3 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
 | 4 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
 | 5 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 6 | SB-043 | Reports for chosen accounts, that leave the page whole | M | Serves the most situations for its size |
-| 7 | SB-044 | Tags | M | Nearly everybody has them, and importing drops them |
-| 8 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 9 | SB-046 | A link on an entry | S | What most people asking for attachments would settle for |
-| 10 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 11 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 12 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 13 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 14 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 6 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
+| 7 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 8 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 9 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
+| 10 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 11 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
-last and is now first. Bank sync was second and is twelfth, because item 1
+last and is now first. Bank sync was second and is ninth, because item 1
 is what a sync would need anyway, with the three stories before it, which are
 built. Two of those are transfers that arrive as two entries (SB-037) and files
 that need fixing by hand (SB-038), and each got a story of its own at the top
@@ -309,59 +306,6 @@ than either.
 - A report for a tax year or a statement still takes any two dates
 - Nothing changes for somebody who never chooses
 
-## SB-043 — Reports for chosen accounts, that leave the page whole
-
-**Priority 216. Depends on SB-018 and SB-036.**
-
-A report covers every account or none, and it cannot be downloaded. It prints
-whole since SB-036. Somebody who works for themselves needs the business
-accounts alone, a couple the joint one, an executor something to hand to a
-lawyer, and all of them are held up by the same two things.
-
-**Acceptance criteria**
-
-- Every report takes a set of accounts, in the browser, over MCP and in the
-  address, and the figures for the parts add up to the figures for the whole
-- Every report downloads as a CSV holding exactly what is on screen
-- An account statement for two dates prints as opening balance, money in, money
-  out and closing balance, with the entries between
-- A year sets beside the year before it, as its own columns
-- A year summary gives income and spending by category between any two dates,
-  such as 6 April to 5 April, with the entries behind each figure. It is not tax
-  advice and says so
-- A set of filters can be saved, named and opened from an address, on Reports
-  and on Transactions
-- Archived accounts, and today, are treated as every report already treats them
-
-## SB-044 — Tags
-
-**Priority 217. Depends on nothing. The README says tags are not planned; this
-reverses it.**
-
-A category says what the money was for, and an entry has one. A tag says
-anything else: a trip, a client, "owed to me", "for my taxes". Firefly III,
-Sure, ezBookkeeping, hledger, Beancount, Monarch, Copilot and Lunch Money all
-have them, so an import from any of them loses something today. They also do
-several jobs that would otherwise each want a feature: business spending kept
-apart, a holiday's cost, money somebody will pay back.
-
-The danger is the second way to say the same thing. So a tag has no kind, holds
-no budget, and appears in no total beside a category.
-
-**Acceptance criteria**
-
-- An entry, and each part of a split, may carry several tags, made by typing one
-  as payees are
-- A tag writes no posting and moves no money, and changing one follows the rule
-  for relabeling a leg
-- Lists, saved filters, reports and mass edits take a tag; a report by tag says
-  that an entry with two is counted under both and gives no total
-- They survive a CSV and a Simple Balance file, and come in from the files
-  SB-038 recognizes
-- A tag can be renamed, merged and deleted, and its entries stay as they are
-- An agent with `ledger:stage` may propose them, on new entries and through
-  SB-020 on old ones
-
 ## SB-045 — Loan payments, and a split part that lands in an account
 
 **Priority 218. Depends on SB-017 and SB-036. Reverses two rules in `AGENTS.md`,
@@ -393,24 +337,6 @@ has a category, and the two sentences that say a transfer is never split.
 - A CSV and a Simple Balance file carry it there and back
 - A loan may hold a rate and a payment. From them the page shows when it ends,
   as a projection that enters no balance
-
-## SB-046 — A link on an entry
-
-**Priority 219. Depends on nothing.**
-
-Most of the demand for attachments is old, and the newer requests are for less:
-a link to a receipt, or to a document in Paperless-ngx. The comments under
-Actual's [219-vote request][actual-attachments] ask for that by name. It keeps
-every byte out of the database and every file away from an agent, and it may be
-all that is needed (SB-023).
-
-**Acceptance criteria**
-
-- An entry may hold up to a few links, `http` or `https` only, each opened in a
-  new tab that is told nothing about where it came from
-- The server never fetches one
-- They survive a CSV and a Simple Balance file, and can be written by an agent
-  under the scope that writes the entry
 
 ## SB-047 — Several sets of books for one login
 
@@ -702,9 +628,114 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first twelve are written, tested and waiting for
+**done** is in a release. The first fifteen are written, tested and waiting for
 the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-046 — A link on an entry
+
+**Priority 219. Done, unreleased, carrying migration 0036. Depends on nothing.**
+
+Most of the demand for attachments is old, and the newer requests are for less:
+a link to a receipt, or to a document in Paperless-ngx. The comments under
+Actual's [219-vote request][actual-attachments] ask for that by name. It keeps
+every byte out of the database and every file away from an agent, and it may be
+all that is needed (SB-023).
+
+**What was built**
+
+- An entry holds up to five links, `http` or `https` only. One with a name or a
+  password in it is refused, because it would put a password in the books.
+- Each is on its transaction's row by the name of the site it leads to, and opens
+  in a new tab that is told nothing about where it came from.
+- The server never opens one, which a test holds by listening for it.
+- They travel in a CSV and in a Simple Balance file, and an agent writes them
+  under the scope that writes the entry.
+
+**What was relaxed**
+
+Nothing in the criteria. A template and a recurring transaction hold none, and a
+copy of an entry leaves them behind: a receipt is for one purchase.
+
+## SB-044 — Tags
+
+**Priority 217. Done, unreleased, carrying migration 0037. Depends on nothing.
+The README said tags were not planned; this reversed it.**
+
+A category says what the money was for, and an entry has one. A tag says
+anything else: a trip, a client, "owed to me", "for my taxes". Firefly III,
+Sure, ezBookkeeping, hledger, Beancount, Monarch, Copilot and Lunch Money all
+have them, so an import from any of them lost something. They also do several
+jobs that would otherwise each want a feature: business spending kept apart, a
+holiday's cost, money somebody will pay back.
+
+The danger is the second way to say the same thing. So a tag has no kind, holds
+no budget, and appears in no total beside a category.
+
+**What was built**
+
+- An entry carries up to twenty tags, and so does each part of a split. Typing a
+  name makes one when the entry is saved, as a payee is made.
+- Putting a tag on or taking one off writes no posting. It moves the entry's
+  version, as relabeling a part of a split does.
+- Transactions, saved filters and reports can be narrowed to any number of them,
+  and a mass edit adds some or takes some off. The report by tag counts an entry
+  with two under both, says so, and gives no total.
+- They travel in a CSV and in a Simple Balance file, and come in from Firefly
+  III, Monarch and Sure. Any other CSV can say which of its columns holds them.
+- The Tags page renames, merges and deletes them. A tag is taken off everything
+  that names it, templates, recurring transactions and saved filters among them,
+  and nothing else about an entry changes.
+- An agent with `ledger:stage` proposes them on a new entry or on one in the
+  books. A new name is made only when somebody commits it.
+
+**What was relaxed**
+
+- **A tag's name has no comma in it**, because a comma is what goes between two of
+  them, in the form and in a CSV's cell. One that arrives in a file with a comma
+  is read as two.
+- **A tag goes when an edit takes it off its last entry**, as a category does, so a
+  misspelling does not stay in the list.
+
+## SB-043 — Reports for chosen accounts, that leave the page whole
+
+**Priority 216. Done, unreleased, carrying migration 0038. Depends on SB-018 and
+SB-036.**
+
+A report covered every account or none, and it could not be downloaded.
+Somebody who works for themselves needs the business accounts alone, a couple
+the joint one, an executor something to hand to a lawyer, and all of them were
+held up by the same two things.
+
+**What was built**
+
+- Every report takes a set of accounts, in the browser, over MCP and in the
+  address. Split the accounts any way and the figures for the parts add up to the
+  figures for the whole. A narrowed trial balance has a row for what moved between
+  the accounts chosen and the rest, so it still comes to zero.
+- Every report downloads as a CSV holding what is on screen.
+- **Account statement** is one account between two dates as a bank would write it,
+  and prints.
+- Any report but a weekly one can stand beside the year before, column by column.
+- **Year summary** is income and spending by category between any two dates, with
+  the entries behind each figure when they are asked for, to print or download. It
+  says it is not tax advice. The same entries are one press away on the reports
+  they belong to.
+- What Transactions or a report is narrowed to can be saved by name. Its address
+  holds the filter's id and nothing the filter says. A range such as This month
+  is kept by name and moves on with the calendar.
+- Archived accounts, and today, are treated as every report already treated them.
+
+**What was relaxed**
+
+- **A year before is not offered by week**, because weeks start on different days
+  from one year to the next.
+- **A saved filter does not travel in a Simple Balance file.** It is about how
+  somebody looks at a ledger rather than part of one.
+- **A saved filter cannot name a category or a payee.** Each of those has a page
+  of its own with an address to keep.
+- **The entries behind a figure stop at 10,000 in the browser and 150 for an
+  agent.** A longer list is refused with the number there are, never cut short.
 
 ## SB-042 — Connecting an agent, from the product itself
 

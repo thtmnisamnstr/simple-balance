@@ -26,6 +26,8 @@ import {
   budgetGroupLimitSources,
   budgetLimitSources,
   importBatchKinds,
+  savedFilterFieldsSchema,
+  savedFilterPages,
   PLAN_LABELS,
   plans,
   proposalChangeFields,
@@ -652,6 +654,10 @@ export const reportResultSchema = z.object({
   accumulation: z.string(),
   includesArchived: z.boolean(),
   buckets: z.array(z.object({ start: z.string(), end: z.string() })),
+  previousBuckets: z
+    .array(z.object({ start: z.string(), end: z.string() }))
+    .optional()
+    .describe("The same columns a year before, with compare."),
   currencies: z.array(
     z.object({
       currency: z.string(),
@@ -663,11 +669,107 @@ export const reportResultSchema = z.object({
           archived: z.boolean(),
           values: z.array(decimalSchema),
           total: decimalSchema,
+          previousValues: z.array(decimalSchema).optional(),
+          previousTotal: decimalSchema.optional(),
         }),
       ),
-      totals: z.array(decimalSchema),
+      totals: z
+        .array(decimalSchema)
+        .describe(
+          "Each column's total. Empty on tags: an entry with two tags is counted under both, so its rows add up to nothing true.",
+        ),
+      previousTotals: z.array(decimalSchema).optional(),
     }),
   ),
+});
+
+export const reportEntriesResultSchema = z.object({
+  report: z.string(),
+  range: z.object({ start: nullableStringSchema, end: nullableStringSchema }),
+  asOf: z.string(),
+  includesArchived: z.boolean(),
+  entries: z.array(
+    z.object({
+      transactionId: uuidSchema,
+      legId: uuidSchema.nullable().describe("The part of a split this is, or null."),
+      date: z.string(),
+      payee: z.string(),
+      description: nullableStringSchema,
+      accountId: uuidSchema,
+      accountName: z.string(),
+      row: z.string().describe("The key of the report row it counts on."),
+      rowLabel: z.string(),
+      currency: z.string(),
+      amount: decimalSchema.describe("What it adds to that row, with the report's own sign."),
+    }),
+  ),
+});
+
+export const accountStatementResultSchema = z.object({
+  accountId: uuidSchema,
+  accountName: z.string(),
+  type: z.string(),
+  currency: z.string(),
+  archivedAt: accountArchivedAtSchema,
+  range: z.object({ start: nullableStringSchema, end: nullableStringSchema }),
+  asOf: z.string(),
+  openingBalance: decimalSchema,
+  openedWith: decimalSchema.describe(
+    "What the account was opened with, where that falls in the range. Neither money in nor money out.",
+  ),
+  moneyIn: decimalSchema,
+  moneyOut: decimalSchema.describe("As a positive amount."),
+  closedOut: decimalSchema.describe(
+    "What archiving the account took out of it, or restoring it put back, where that falls in the range.",
+  ),
+  closingBalance: decimalSchema.describe(
+    "openingBalance + openedWith + moneyIn - moneyOut + closedOut.",
+  ),
+  entries: z.array(
+    z.object({
+      transactionId: uuidSchema.nullable(),
+      origin: z.string().describe("transaction, or opening or closing for the account's own."),
+      date: z.string(),
+      payee: nullableStringSchema,
+      description: nullableStringSchema,
+      categories: z.array(z.string()),
+      otherAccount: nullableStringSchema.describe("The other account of a transfer."),
+      amount: decimalSchema,
+      balance: decimalSchema.describe("What the account held after it."),
+    }),
+  ),
+});
+
+/** The fields alone: what each says of itself is about what to send, and create and update say it. */
+const savedFilterFieldsReply = z
+  .object(
+    Object.fromEntries(
+      Object.entries(savedFilterFieldsSchema.shape).map(([name, field]) => [
+        name,
+        field.meta({ description: undefined }),
+      ]),
+    ) as typeof savedFilterFieldsSchema.shape,
+  )
+  .strict();
+
+export const savedFilterResultSchema = z.object({
+  id: uuidSchema,
+  page: z.enum(savedFilterPages),
+  name: z.string(),
+  filters: savedFilterFieldsReply,
+  range: z
+    .object({ start: nullableStringSchema, end: nullableStringSchema })
+    .describe("The days it covers today, with a named range worked out."),
+  missing: z
+    .object({ accountIds: z.array(uuidSchema), tagIds: z.array(uuidSchema) })
+    .describe(
+      "Accounts and tags it names that have been deleted. Say so before using the rest: without them it covers more, or other, than its name says.",
+    ),
+  version: versionSchema,
+});
+export const deletedSavedFilterResultSchema = z.object({
+  id: uuidSchema,
+  deleted: z.literal(true),
 });
 
 export const accountRegisterResultSchema = z.object({

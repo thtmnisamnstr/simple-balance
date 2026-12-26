@@ -322,7 +322,7 @@ const csvHeadingGuesses: Readonly<Partial<Record<keyof CsvMapping, readonly stri
   ].flat(),
   category: ["category", "spending category", "kategorie"],
   notes: ["notes", "note", "notes and #tags", "notiz"],
-  tags: ["tags", "tag"],
+  tags: ["tags", "tag", "labels"],
   // The file's own column first. `transaction_id` is the primary key of the
   // ledger the export came from and means nothing here, so guessing it as a
   // bank reference fabricates one and keys the duplicate check on it.

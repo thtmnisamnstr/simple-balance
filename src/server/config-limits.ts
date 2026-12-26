@@ -47,6 +47,8 @@ export const CSV_EXPORT_MAX_ROWS = 100_000;
  * browser's download and register keep the limits they had.
  */
 export const MCP_REGISTER_MAX_ENTRIES = 200;
+/** Fewer of an account statement's entries and a report figure's, which carry names as well as amounts. */
+export const MCP_NAMED_ENTRIES_MAX = 150;
 export const MCP_CSV_EXPORT_MAX_ROWS = 100;
 /**
  * And a size beside the row count, because a row is not a size: a note runs to

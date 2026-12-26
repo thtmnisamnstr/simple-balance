@@ -118,6 +118,8 @@ import {
 import { useDebounced } from "../debounce.js";
 import { shownDraftTags } from "../tag-choice.js";
 import { EntryMarks, useTags } from "../tags.js";
+import { narrowingQuery } from "../narrowing.js";
+import { AccountFilter, TagFilter } from "../SetFilter.js";
 import { emptyScreen, waysOut, noAccountReason } from "../list-filters.js";
 import { transactionTypeLabels } from "./TemplatesPage.js";
 import { ProposedChanges } from "../ProposedChanges.js";
@@ -194,7 +196,10 @@ export default function StagingPage() {
   // confuse.
   const [typeFilter, setTypeFilter] = useState("");
   const [validity, setValidity] = useState("");
-  const [accountId, setAccountId] = useState("");
+  const [accountIds, setAccountIds] = useState<string[]>([]);
+  const [tagIds, setTagIds] = useState<string[]>([]);
+  const byAccount = accountIds.length > 0;
+  const byTag = tagIds.length > 0;
   // Seeded from the link the import hands over, so arriving from an import
   // opens the queue on the rows that just landed rather than on everything
   // ever staged.
@@ -222,7 +227,7 @@ export default function StagingPage() {
   // Whether anything but the date range is narrowing this queue. The range is
   // left out because every view carries one, so counting it would report an
   // empty queue as a filtered one.
-  // Seven controls, all of them on the bar above the list, and the last three
+  // Eight controls, all of them on the bar above the list, and the last three
   // seeded from the link an import, a recurrence or an agent's page hands over — so arriving
   // here with nothing matching is the common case rather than an edge. In the
   // order they sit on the bar, because that is the order the way out is read
@@ -231,7 +236,8 @@ export default function StagingPage() {
     { set: Boolean(settledSearch), clear: "clear the search" },
     { set: Boolean(typeFilter), clear: "clear the type filter" },
     { set: Boolean(validity), clear: "clear the status filter" },
-    { set: Boolean(accountId), clear: "clear the account filter" },
+    { set: byAccount, clear: "clear the account filter" },
+    { set: byTag, clear: "clear the tag filter" },
     { set: Boolean(importBatchId), clear: "clear the import batch filter" },
     { set: Boolean(recurrenceId), clear: "show everything rather than one recurring transaction" },
     { set: Boolean(clientId), clear: "show everything rather than one agent's rows" },
@@ -268,7 +274,7 @@ export default function StagingPage() {
     search: settledSearch || undefined,
     type: typeFilter || undefined,
     validity: validity || undefined,
-    accountId: accountId || undefined,
+    ...narrowingQuery({ accountIds, tagIds }),
     importBatchId: importBatchId || undefined,
     recurrenceId: recurrenceId || undefined,
     clientId: clientId || undefined,
@@ -374,7 +380,8 @@ export default function StagingPage() {
     settledSearch,
     typeFilter,
     validity,
-    accountId,
+    accountIds,
+    tagIds,
     importBatchId,
     recurrenceId,
     clientId,
@@ -1273,18 +1280,8 @@ export default function StagingPage() {
           <option value="duplicate">Possible duplicate</option>
           <option value="transfer">Possible transfer</option>
         </Select>
-        <Select
-          aria-label="Filter by account"
-          value={accountId}
-          onChange={(event) => setAccountId(event.target.value)}
-        >
-          <option value="">All accounts</option>
-          {accounts.data?.map((account) => (
-            <option key={account.id} value={account.id}>
-              {account.name}
-            </option>
-          ))}
-        </Select>
+        <AccountFilter chosen={accountIds} onChange={setAccountIds} />
+        <TagFilter chosen={tagIds} onChange={setTagIds} />
         <Select
           aria-label="Filter by import batch"
           value={importBatchId}

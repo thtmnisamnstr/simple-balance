@@ -353,6 +353,7 @@ a {
      10 a popover over the page (the row menu)
      11 the pinned cell a row menu opened from, which has to lift its popover
         over the pinned cells of the rows below it
+     12 a popover from the bar over a list, whose rows it falls across
      20 a bar sticking over a list (the merge panel)
      25 the mobile nav scrim, which covers everything above except the drawer
      30 the sidebar itself
@@ -2201,6 +2202,119 @@ input[type="radio"] {
    ellipsize its value in Chromium, so the cap alone keeps the box small. */
 .filter-bar > .select-wrap {
   max-width: 240px;
+}
+
+/* A control drawn as a select that opens onto a list of boxes or links. The
+   popover is as wide as its trigger, and the trigger is a set width, so the
+   popover fits wherever the trigger does and names wrap inside it: one sized
+   to its longest account name ran off the right edge of a tablet. The most
+   that leaves Transactions' three of them, its search, its types and its box
+   on one line at 1440. */
+.filter-menu {
+  width: 170px;
+}
+
+.filter-menu-trigger {
+  display: block;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.option-bar .filter-menu-trigger {
+  min-height: 33px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.filter-menu-popover {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink-soft);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+}
+
+.filter-menu-popover p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.filter-menu-popover > .link-button {
+  justify-self: start;
+}
+
+.filter-menu-choices {
+  display: grid;
+  max-height: 260px;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.filter-menu-choices .check-label {
+  align-items: flex-start;
+  min-height: 24px;
+  padding: 3px 0;
+}
+
+.filter-menu-choices .check-label > input {
+  flex: none;
+  margin-top: 1px;
+}
+
+.filter-menu-choices :is(a, .check-label) {
+  overflow-wrap: anywhere;
+}
+
+.filter-menu-choices a,
+.filter-menu-actions button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.filter-menu-choices a:hover,
+.filter-menu-actions button:hover {
+  background: var(--fill-subtle);
+}
+
+.filter-menu-choices a[aria-current] {
+  color: var(--green-dark);
+  background: var(--green-soft);
+  font-weight: 620;
+}
+
+.filter-menu-actions {
+  display: grid;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.filter-menu-actions button.danger {
+  color: var(--red);
 }
 
 .search-box {
@@ -5170,6 +5284,73 @@ polyline.chart-line {
   border-top: 1px solid var(--line);
 }
 
+/* The comparison, set back from the figure it sits beside. */
+.data-table .year-before {
+  color: var(--muted);
+}
+
+/* A year summary is two lists with a sum under each, and the entries listed
+   under a figure are what it is made of, so they are stepped in from it. */
+.summary-table .summary-side th {
+  padding: 18px 14px 6px;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+
+.data-table.summary-table .summary-side > th:first-child {
+  box-shadow: none;
+}
+
+.summary-table tr:not(.summary-entry) > th[scope="row"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.summary-table .summary-entry th {
+  padding-left: 28px;
+  font-weight: 400;
+}
+
+.summary-table .summary-entry :is(th, td) {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.summary-table :is(.summary-total, tfoot tr) :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+
+:is(.summary-table, .statement-table, .entries-table) td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The shared floor is for a table as wide as a page. These two are in a dialog
+   and on paper, where it hid the amounts past the right edge. */
+:is(.entries-table, .statement-table, .summary-table) {
+  min-width: 0;
+}
+
+.statement-sums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  padding: 16px 0 18px;
+  margin: 0;
+}
+
+.statement-sums dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.statement-sums dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
 /* Two records of one payment, side by side on a desktop and stacked on a
    phone. `minmax(0, 1fr)` rather than `1fr`: each side holds a form whose
    min-content width would otherwise push the pair wider than the page. */
@@ -6284,6 +6465,13 @@ polyline.chart-line {
   body:has(.report-table) {
     page: figures;
   }
+  /* A year summary and a statement are handed to somebody, and each says its
+     own days and account in words, so the bars that chose them stay behind. */
+  body:has(.print-alone) .report-tabs,
+  body:has(.print-alone) .option-bar,
+  body:has(.print-alone) .page-actions {
+    display: none;
+  }
   .table-card,
   .table-wrap {
     overflow: visible;
@@ -6293,6 +6481,42 @@ polyline.chart-line {
   }
   .data-table tr > :is(td, th) {
     position: static;
+  }
+  /* The rule beside a pinned column says figures pass under it, and on paper
+     none do. */
+  .data-table tr > th:first-child:not(.checkbox-cell) {
+    box-shadow: none;
+  }
+  /* A sheet is narrower than the step a list stacks at, and a statement is read
+     down its last column, so on paper it goes back to being a table. */
+  .stacked-rows .data-table.statement-table {
+    display: table;
+  }
+  .stacked-rows .data-table.statement-table > thead {
+    display: table-header-group;
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .stacked-rows .data-table.statement-table > tbody {
+    display: table-row-group;
+  }
+  .stacked-rows .data-table.statement-table tr {
+    display: table-row;
+  }
+  .stacked-rows .data-table.statement-table tr > :is(td, th) {
+    display: table-cell;
+    padding: 8px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .stacked-rows .data-table.statement-table tbody tr::after,
+  .stacked-rows .data-table.statement-table td[data-label]::before {
+    content: none;
+  }
+  .stacked-rows .data-table.statement-table td[data-label] {
+    text-align: right !important;
   }
   .data-table tr {
     break-inside: avoid;

@@ -89,6 +89,8 @@ const NOT_A_REFERENCE: Readonly<Record<string, string>> = {
     "Scopes, and what was asked for when somebody signed in. Nothing of the ledger's.",
   oauthAccessToken: "The same as the refresh token it was issued beside.",
   mcpSigningKeys: "Two JWKs. Cryptographic material, with no ledger reference in it.",
+  savedFilters:
+    "`filters` is what Transactions and Reports can be narrowed by, and neither page has a control for a category or a payee: each of those has a page of its own. `savedFilterSchemas` refuses both names, so there is nothing here for a merge to rewrite.",
   billingOperations:
     "`result` is what Stripe answered. It belongs to the vendor's side of the conversation and carries nothing of this ledger's.",
 };

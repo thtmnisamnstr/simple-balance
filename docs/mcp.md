@@ -461,20 +461,42 @@ answers the same questions over time and in more detail.
 
 `get_report` runs one report over a date range and returns a matrix: named rows
 against time buckets, separately per currency. Pass `report`, and optionally
-`start`, `end`, `bucket` and `includeArchived`. Every figure is a decimal
-string, and nothing is ever added across currencies.
+`start`, `end`, `bucket`, `accountIds`, `tagIds`, `compare` and
+`includeArchived`. Every figure is a decimal string, and nothing is ever added
+across currencies.
 
 | `report` | Rows | Answers |
 | --- | --- | --- |
 | `net-worth` | your accounts | what each held at the end of each bucket |
 | `income-expense` | income and expenses | what came in and went out during it |
 | `categories` | your categories | the same, split by what you filed it under, income as well as expense |
+| `tags` | your tags, and a row for what has none | the same again, by tag, with no totals |
 | `cash-flow` | where the money came from | movements in and out of spendable accounts, by counterpart |
 | `balance-sheet` | your accounts | what they hold as of one date |
 | `trial-balance` | every account, counter-accounts included | the same, and it totals zero when the books are whole |
 
+`accountIds` narrows any report to some of the accounts, and the figures for the
+parts add up to the figures for the whole: split the accounts any way and every
+row, column and currency sums back. The trial balance gains one row when it is
+narrowed, `transfers`, which is what moved between the accounts asked for and
+the rest, so its total is still zero. An account that is not here is refused
+rather than left out.
+
+`tagIds` narrows `income-expense`, `categories`, `tags` and nothing else. A tag
+is on an entry, and the other reports are about what accounts hold or where cash
+moved, so they refuse it and say why. An entry counts when it has any of the
+tags. On `tags`, an entry with two tags is counted under both, so the rows do
+not add up to what was spent: `totals` is empty there, and a sum of the rows is
+not a figure to give anybody.
+
+`compare: "previous-year"` puts the same days a year earlier beside each figure,
+as `previousBuckets`, `previousValues`, `previousTotal` and `previousTotals`. A
+row that only had anything last year is listed with zeros now. It is refused
+with `bucket: "week"`, because weeks start on different days from one year to
+the next.
+
 `includeArchived` does different things on different reports. On
-`income-expense`, `categories` and `cash-flow` it decides whether an archived
+`income-expense`, `categories`, `tags` and `cash-flow` it decides whether an archived
 account's activity is counted at all. On `net-worth`, `balance-sheet` and
 `trial-balance` it changes no figure: an archived account held what it held for
 every bucket before it closed, and archiving posts that balance out to equity, so
@@ -493,7 +515,7 @@ totaling zero for every date before the archive.
 
 `bucket` is `none`, `week`, `month`, `quarter` or `year`. The default is
 `month` for `net-worth`, `income-expense` and `cash-flow`, and `none` for
-`categories`, `balance-sheet` and `trial-balance` — so a `categories` report
+`categories`, `tags`, `balance-sheet` and `trial-balance` — so a `categories` report
 asked for without a bucket comes back as one column covering the whole range,
 not as a monthly series.
 `accumulation` in the reply says which of the two questions the numbers answer:
@@ -535,6 +557,54 @@ It is built for finding mistakes rather than for analysis: where a balance goes
 wrong, this is the row it went wrong on. An archived account ends at zero and
 the postings that closed it out to equity are in the list, marked `closing` in
 `origin`; an account's first pair is marked `opening`.
+
+`get_report_entries` lists what a figure on `income-expense`, `categories` or
+`tags` is made of. Ask with the dates, accounts, tags and `includeArchived` the
+report was asked with, the row's `key` as `row`, and its `currency`, and the
+amounts add up to the figure exactly. For one column, ask with that column's
+`start` and `end`. A split is listed as the part of it on that row. Leave `row`
+and `currency` out for every row at once.
+
+A year summary, such as one for a tax year from 6 April to 5 April, is
+`get_report` with `categories`, those dates and `bucket: "none"`, and this for
+the entries behind each line. It adds up what the person filed under each
+category and knows nothing about what is taxable or deductible, so say that it
+is not tax advice when you hand one over.
+
+`get_account_statement` is one account between two dates as a bank would write
+it: `openingBalance`, `moneyIn`, `moneyOut` as a positive amount,
+`closingBalance`, and each entry with the balance after it. An entry corrected
+since is one line at what it says now, and a deleted one is not there, which is
+the difference from the register: the register shows every posting and is for
+finding a mistake, and this is for reading or handing over. An account opened
+inside the dates says what it opened with in `openedWith`, and one archived
+inside them says what archiving moved out in `closedOut`, both apart from the
+money in and out.
+
+Both list at most 150 entries in one call and refuse more with the count, for
+the register's reason.
+
+## Saved filters
+
+A person can keep what a page is narrowed to under a name, on Transactions and
+on Reports, and open it again from its address. `list_saved_filters` returns
+them, `page` narrows to one page's, and `create_saved_filter`,
+`update_saved_filter` and `delete_saved_filter` keep them.
+
+`filters` has the fields `list_transactions` and `get_report` take, under the
+same names, so running one is passing them on. Take the dates from `range`
+rather than from `preset`: a filter kept as `this-month` covers whichever month
+it is, and `range` is the days it covers today. Two views are pages rather than
+reports: `year-summary` is `get_report` with `categories` and one column, and
+`account-statement` is `get_account_statement`.
+
+`missing` lists accounts and tags the filter names that have been deleted. It
+then narrows to less than its name says, so tell the person rather than running
+what is left of it. Sending `filters` on an update replaces them whole.
+
+A saved filter changes nothing in the books, and does not travel in a Simple
+Balance file: it is about how somebody looks at a ledger rather than part of
+one.
 
 ## Budgets
 

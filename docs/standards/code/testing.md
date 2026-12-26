@@ -99,15 +99,20 @@ two assumptions with nothing watching.
 
 ### 1.2 The browser tier is small on purpose
 
-**House.** Fifteen files, one worker, against a real API and a real PostgreSQL.
+**House.** Nineteen files, one worker, against a real API and a real PostgreSQL.
 `budgets.spec.ts` is the one that drives flows — twenty-three tests of a person
-getting through the budgets page — and the other fourteen are each here rather
+getting through the budgets page — and the other eighteen are each here rather
 than in jsdom for the reason 1.1 gives: what they assert is something only a
 layout, paint or focus engine computes. `plan-buttons.spec.ts` measures an
 offset between two buttons, `progress-paint.spec.ts` reads a progress bar's
 pixels, `reflow.spec.ts` and `target-size.spec.ts` measure the document and
 every target, `selection-bar.spec.ts` measures one bar in each state its
-controls can take, and `smoke-test-fixes.spec.ts` holds what a smoke test of a
+controls can take, `reports.spec.ts` adds a report up from the entries its row
+opens, saves a filter and opens it from its address, and lays the two pages that
+print out on paper, `tags-and-links.spec.ts` types a tag and a link from the
+keyboard, opens the link in a tab that is told nothing about where it came from
+with every request counted until then, and follows a tag from a mass edit to its
+report and out again, and `smoke-test-fixes.spec.ts` holds what a smoke test of a
 0.2.0 deployment found — where focus lands after a dialog closes, whether a
 transitioned drawer can take focus, whether a long figure pushes the page
 sideways — and, from a later one, whether a press that leaves an unsettled

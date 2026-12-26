@@ -34,6 +34,7 @@ import { allTimeSearch } from "../date-range.js";
 import { newIdempotencyKey } from "../idempotency.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { Link, useLocation } from "../router.js";
+import { tagNameSchema } from "../../shared/domain.js";
 import { nameSearch, normalizeHumanName } from "../../shared/names.js";
 
 const tagSortFields = [
@@ -74,6 +75,12 @@ function RenameTagDialog({
   const taken = tags.find(
     (other) => other.id !== tag?.id && normalizeHumanName(other.name) === normalized,
   );
+  const issue = tagNameSchema.safeParse(name).error?.issues[0]?.message;
+  const refused = !normalized
+    ? "Give the tag a name."
+    : taken
+      ? `“${taken.name}” is already a tag. Merge the two instead.`
+      : issue && `${issue}.`;
   return (
     <Modal
       open={Boolean(tag)}
@@ -88,12 +95,8 @@ function RenameTagDialog({
           <Button
             type="submit"
             form="tag-rename"
-            disabled={!normalized || Boolean(taken)}
-            disabledReason={
-              taken
-                ? `“${taken.name}” is already a tag. Merge the two instead.`
-                : "Give the tag a name."
-            }
+            disabled={Boolean(refused)}
+            disabledReason={refused}
           >
             Save tag
           </Button>
@@ -105,7 +108,7 @@ function RenameTagDialog({
         className="form-grid"
         onSubmit={(event) => {
           event.preventDefault();
-          if (normalized && !taken) onSave(name.trim());
+          if (!refused) onSave(name.trim());
         }}
       >
         <Field label="Name" name="name">
@@ -153,16 +156,15 @@ export default function TagsPage() {
 
   const change = useMutation({
     mutationFn: async (asked: TagChange) => {
-      const path = `/api/v1/tags/${asked.tag.id}`;
       const expectedVersion = asked.tag.version;
       if (asked.action === "rename") {
-        await api(path, {
+        await api(`/api/v1/tags/${asked.tag.id}`, {
           ...json({ name: asked.name, expectedVersion }),
           method: "PUT",
         });
         return `“${asked.tag.name}” is now called “${asked.name}”.`;
       }
-      const taken = await api<TagDeleteResult>(path, {
+      const taken = await api<TagDeleteResult>(`/api/v1/tags/${asked.tag.id}`, {
         ...json({ expectedVersion }),
         method: "DELETE",
       });

@@ -48,7 +48,11 @@ import {
   proposeTransactionUpdateSchema,
   recurrenceCreateSchema,
   recurrenceUpdateSchema,
+  reportEntriesQuerySchema,
   reportQuerySchema,
+  savedFilterCreateSchema,
+  savedFilterListQuerySchema,
+  savedFilterUpdateSchema,
   stageCreateSchema,
   stageListQuerySchema,
   stageUpdateSchema,
@@ -66,6 +70,7 @@ import {
   MCP_CSV_EXPORT_MAX_CHARACTERS,
   MCP_CSV_EXPORT_MAX_ROWS,
   MCP_LEDGER_FILE_CONTENT_MAX_BYTES,
+  MCP_NAMED_ENTRIES_MAX,
   MCP_PROPOSAL_MAX_CHARACTERS,
   MCP_PROPOSAL_MAX_TRANSACTIONS,
   MCP_REGISTER_MAX_ENTRIES,
@@ -198,7 +203,15 @@ import {
   getProposal,
   listProposals,
 } from "./services/proposals.js";
+import { getAccountStatement } from "./services/account-statement.js";
+import { getReportEntries } from "./services/report-entries.js";
 import { getAccountRegister, getReport } from "./services/reports.js";
+import {
+  createSavedFilter,
+  deleteSavedFilter,
+  listSavedFilters,
+  updateSavedFilter,
+} from "./services/saved-filters.js";
 import { getSummary } from "./services/summary.js";
 import {
   createBudgetPlan,
@@ -287,7 +300,11 @@ import {
   ownDataSummaryResultSchema,
   preferencesResultSchema,
   accountRegisterResultSchema,
+  accountStatementResultSchema,
+  deletedSavedFilterResultSchema,
+  reportEntriesResultSchema,
   reportResultSchema,
+  savedFilterResultSchema,
   summaryResultSchema,
   transactionResultSchema,
   transactionTemplateBulkMcpResultSchema,
@@ -536,6 +553,9 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["get_transfer_join", "ledger:read"],
   ["get_report", "ledger:read"],
   ["get_account_register", "ledger:read"],
+  ["get_report_entries", "ledger:read"],
+  ["get_account_statement", "ledger:read"],
+  ["list_saved_filters", "ledger:read"],
   ["export_transactions_csv", "ledger:read"],
   ["export_statement_file", "ledger:read"],
   ["export_ledger_file", "ledger:read"],
@@ -563,6 +583,9 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["propose_payee_merge", "ledger:stage"],
   ["propose_transfer_join", "ledger:stage"],
   ["discard_proposal", "ledger:stage"],
+  ["create_saved_filter", "ledger:write"],
+  ["update_saved_filter", "ledger:write"],
+  ["delete_saved_filter", "ledger:write"],
   ["create_category_group", "ledger:write"],
   ["update_category_group", "ledger:write"],
   ["delete_category_group", "ledger:write"],
@@ -1258,14 +1281,14 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Run a financial report",
         description:
-          "Run one of six reports over a date range, returned as a matrix of rows by time bucket, separately per currency and never mixed across them. net-worth and balance-sheet are what the accounts hold at the end of each bucket; income-expense, categories and cash-flow are what moved during it; trial-balance lists every account including the server's own counter-accounts and totals zero when the books are whole. Nothing dated after today is counted whatever end you ask for, and asOf says which day the figures are really as of. A range needing more than 600 columns at the bucket asked for is refused; ask for a coarser bucket, none for one column, or a shorter range.",
+          "Run one of seven reports over a date range, returned as a matrix of rows by time bucket, separately per currency and never mixed across them. net-worth and balance-sheet are what the accounts hold at the end of each bucket; income-expense, categories, tags and cash-flow are what moved during it; trial-balance lists every account including the server's own counter-accounts and totals zero when the books are whole. accountIds narrows any of them to some accounts, and there trial-balance gains a row for transfers with the rest; tagIds narrows income-expense, categories and tags. tags has no totals, because an entry with two tags is counted under both. `get_report_entries` lists what is behind a figure. Nothing dated after today is counted whatever end you ask for, and asOf says which day the figures are really as of. A range needing more than 600 columns at the bucket asked for is refused; ask for a coarser bucket, none for one column, or a shorter range.",
         inputSchema: reportQuerySchema
           .extend({
             includeArchived: z
               .boolean()
               .optional()
               .describe(
-                "Show rows for archived accounts. What it does depends on the report. On income-expense, categories and cash-flow it decides whether an archived account's activity is counted at all. On net-worth, balance-sheet and trial-balance it never changes a figure: an archived account held what it held for every bucket before it closed, and archiving posts that balance out to equity so it reads zero from the day it closed. There the flag only decides whether a row that is flat at zero across the whole window is listed. Each row says whether its account is archived.",
+                "Show rows for archived accounts. What it does depends on the report. On income-expense, categories, tags and cash-flow it decides whether an archived account's activity is counted at all. On net-worth, balance-sheet and trial-balance it never changes a figure: an archived account held what it held for every bucket before it closed, and archiving posts that balance out to equity so it reads zero from the day it closed. There the flag only decides whether a row that is flat at zero across the whole window is listed. Each row says whether its account is archived.",
               ),
           })
           .strict(),
@@ -1287,6 +1310,53 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       },
       ({ id, start, end }) =>
         runTool(() => getAccountRegister(actor, id, { start, end }, MCP_REGISTER_MAX_ENTRIES)),
+    );
+    server.registerTool(
+      "get_report_entries",
+      {
+        title: "List the entries behind a report figure",
+        description:
+          "List the entries that make up a figure on income-expense, categories or tags: ask with the report's own dates, accounts and tags, the row's key and the currency, and their amounts add up to it exactly. A split is listed as the part of it on that row. For one column, ask for that column's start and end. More than 150 entries is refused with the count; ask for a shorter range or one row. With the categories report between any two dates this is a year summary with the entries behind each figure; it is not tax advice, and say so if you hand it over as one.",
+        inputSchema: reportEntriesQuerySchema
+          .extend({
+            includeArchived: z
+              .boolean()
+              .optional()
+              .describe("Count archived accounts' entries, as on the report."),
+          })
+          .strict(),
+        outputSchema: mcpOutputSchema(reportEntriesResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ includeArchived, ...input }) =>
+        runTool(() =>
+          getReportEntries(actor, input, includeArchived ?? false, MCP_NAMED_ENTRIES_MAX),
+        ),
+    );
+    server.registerTool(
+      "get_account_statement",
+      {
+        title: "Read one account's statement",
+        description:
+          "Read one account between two dates as a bank would write it out: opening balance, money in, money out, closing balance, and each entry between with the balance after it. A corrected entry is one line at what it says now, and a deleted one is not there. Use `get_account_register` instead to find where a balance went wrong. More than 150 entries is refused with the count; ask for a shorter range. The person's own statement in the browser prints up to 10,000.",
+        inputSchema: dateRangeSchema.extend({ id: recordIdSchema }).strict(),
+        outputSchema: mcpOutputSchema(accountStatementResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id, start, end }) =>
+        runTool(() => getAccountStatement(actor, id, { start, end }, MCP_NAMED_ENTRIES_MAX)),
+    );
+    server.registerTool(
+      "list_saved_filters",
+      {
+        title: "List saved filters",
+        description:
+          "List the filters the person named to come back to, on transactions and on reports. To use one, pass what is in `filters` to `list_transactions` or `get_report` in the same names, with `range` for the dates: a filter kept as this-month covers whichever month it is. One listing anything in `missing` no longer means what its name says, so say so rather than running the rest of it. `year-summary` is `get_report` with `categories` and one column, and `account-statement` is `get_account_statement`.",
+        inputSchema: savedFilterListQuerySchema.strict(),
+        outputSchema: mcpOutputSchema(cursorPageResultSchema(savedFilterResultSchema)),
+        annotations: readAnnotations,
+      },
+      (input) => runTool(() => listSavedFilters(actor, input)),
     );
     server.registerTool(
       "export_transactions_csv",
@@ -1746,6 +1816,73 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
   }
 
   if (scopes.has("ledger:write")) {
+    server.registerTool(
+      "create_saved_filter",
+      {
+        title: "Save a filter",
+        description:
+          "Save a set of filters under a name, to open on Transactions or Reports in the browser or to read back with `list_saved_filters`. It narrows a view and changes nothing in the books. Name a range such as this-month to have it move with the calendar, or give start and end to have it stay. One person keeps at most 100.",
+        inputSchema: savedFilterCreateSchema
+          .extend({ idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(savedFilterResultSchema),
+        annotations: additiveAnnotations,
+      },
+      ({ idempotencyKey, ...input }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "savedFilter.create", idempotencyKey, input, (tx) =>
+            createSavedFilter(actor, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "update_saved_filter",
+      {
+        title: "Rename a saved filter or change what it narrows by",
+        description:
+          "Change a saved filter's name or its filters, using the expected record version. Sending filters replaces them whole. The page it is on cannot change. Confirm it with the person when they did not ask for this exact change.",
+        inputSchema: savedFilterUpdateSchema
+          .extend({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(savedFilterResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, idempotencyKey, ...input }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(
+            actor,
+            "savedFilter.update",
+            idempotencyKey,
+            { id, ...input },
+            (tx) => updateSavedFilter(actor, id, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "delete_saved_filter",
+      {
+        title: "Delete a saved filter",
+        description:
+          "Delete a saved filter. Nothing it showed is touched. There is no undo, so confirm it with the person first. Needs the current version.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(deletedSavedFilterResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(
+            actor,
+            "savedFilter.delete",
+            idempotencyKey,
+            { id, expectedVersion },
+            (tx) => deleteSavedFilter(actor, id, expectedVersion, tx),
+          ),
+        ),
+    );
     server.registerTool(
       "create_category_group",
       {
@@ -2425,7 +2562,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Delete tag",
         description:
-          "Permanently delete a tag and take it off every transaction, staged row, template and recurrence that has it. They otherwise stay as they are, and no money moves. Refused where one of the transactions is on a frozen account. There is no undo, so confirm it with the person first.",
+          "Permanently delete a tag and take it off every transaction, staged row, template, recurrence and saved filter that has it. They otherwise stay as they are, and no money moves. Refused where one of the transactions is on a frozen account. There is no undo, so confirm it with the person first.",
         inputSchema: toolInput({
           id: recordIdSchema,
           expectedVersion: expectedVersionSchema,
@@ -2451,7 +2588,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Merge tags",
         description:
-          "Put one tag in place of the others on every transaction, staged row, template and recurrence, and remove the others. Refused where one of the transactions is on a frozen account. Confirm it with the person first: the source tags are gone afterward and there is no undo.",
+          "Put one tag in place of the others on every transaction, staged row, template, recurrence and saved filter, and remove the others. Refused where one of the transactions is on a frozen account. Confirm it with the person first: the source tags are gone afterward and there is no undo.",
         inputSchema: tagMergeSchema.strict(),
         outputSchema: mcpOutputSchema(mergedTagsResultSchema),
         annotations: unrecoverableAnnotations,

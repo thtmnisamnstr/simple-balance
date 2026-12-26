@@ -94,6 +94,7 @@ const entityWords: Record<string, string> = {
   import_batch: "import",
   payee: "payee",
   recurrence: "recurring transaction",
+  saved_filter: "saved filter",
   staged_transaction: "staged row",
   tag: "tag",
   transaction: "transaction",

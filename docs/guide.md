@@ -359,6 +359,27 @@ where the money you can spend came from and went to, and a trial balance that
 totals zero when the books are whole. Group by week, month, quarter or year, or
 not at all.
 
+Any of them can be about some of your accounts instead of all of them, and the
+figures for the parts add up to the figures for the whole. The trial balance
+still comes to zero then, with a row for what moved between the accounts you
+chose and the rest. What was earned and spent can be counted by tag as well,
+without a total: an entry with two tags is counted under both. Any report but a
+weekly one can stand beside the year before, in columns of its own, and any of
+them downloads as a CSV of exactly what is on the screen.
+
+A figure on income and expense, categories or tags lists the entries it is made
+of, from its row's menu. The **year summary** does that for a whole year at once:
+income and spending by category between any two dates, a tax year among them,
+with the entries under each figure if you want them, to print or hand over. It is
+not tax advice. It adds up what you filed, and knows nothing about what is
+taxable. The **account statement** is one account between two dates the way a
+bank would write it, and prints.
+
+What you have a report or the transactions list narrowed to can be saved under a
+name and opened again from the menu or a bookmark. The address holds the filter's
+id and nothing it says, so a name you searched for is never in one. A range such
+as **This month** is kept by name and moves on with the calendar.
+
 Every figure is per currency and none is ever added across them, because there are
 no exchange rates here to add them with.
 

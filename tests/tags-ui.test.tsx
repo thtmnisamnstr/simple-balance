@@ -140,7 +140,9 @@ describe("the tags of an entry", () => {
     fireEvent.change(box, { target: { value: "Porto, Fa" } });
     expect(screen.getByRole("button", { name: "Remove tag Porto" })).toBeVisible();
     expect(box).toHaveValue("Fa");
-    expect(box).toHaveAccessibleDescription(/Saving will add “Fa” as a new tag\./);
+    // The one Enter or a comma finished as well: it looks like any other tag by
+    // then, and a name spelled wrong is seen here or not at all.
+    expect(box).toHaveAccessibleDescription("Saving will add “Porto”, “Fa” as new tags.");
 
     save();
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -293,6 +295,10 @@ describe("the page of tags", () => {
     expect(
       screen.getByRole("button", { name: "Save tag", hidden: true }),
     ).toHaveAccessibleDescription("“Owed to me” is already a tag. Merge the two instead.");
+    fireEvent.change(box, { target: { value: "Lisbon, spring" } });
+    expect(
+      screen.getByRole("button", { name: "Save tag", hidden: true }),
+    ).toHaveAccessibleDescription("A tag cannot have a comma in it.");
     fireEvent.change(box, { target: { value: "Portugal" } });
     fireEvent.submit(box.closest("form")!);
     const said = await screen.findByText("“Lisbon” is now called “Portugal”.");

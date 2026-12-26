@@ -568,7 +568,7 @@ unrecognizable.
 | `roundtrip_text_json` | The reader | Yes, first |
 | `account_name` | Both, formula-neutralized | When the import reads accounts |
 | `tags` | A person, formula-neutralized | Fallback only |
-| `links` | A person, formula-neutralized | Fallback only |
+| `links` | A person | Fallback only |
 | `source_account_id` | A person | No |
 | `source_account_name` | A person, formula-neutralized | No |
 | `source_amount` | Both | Yes, for a withdrawal and a transfer |
@@ -1289,14 +1289,15 @@ and never neutralize the channel.**
   is a two-line wrapper around. The citation used to open at that docblock and
   close at this function, bracketing a neighbour, while the next bullet spelled
   its own as doc-comment-plus-function — one guide, one list, two rules.
-- It is applied to exactly ten columns, named at the call site
+- It is applied to exactly nine columns, named at the call site
   (`src/server/services/import-export.ts:1945-1957`): `payee`, `description`,
-  `category_name`, `external_id`, `notes`, `account_name`, `tags`, `links`,
+  `category_name`, `external_id`, `notes`, `account_name`, `tags`,
   `source_account_name`, `destination_account_name`. Free text a person reads,
   and nothing else.
-- It is **not** applied to an amount, a rate, a date or an id. A negative amount
-  is a number, not a formula, and prefixing it would break the file for the
-  spreadsheet the neutralization exists to protect.
+- It is **not** applied to an amount, a rate, a date, an id or a link. A negative
+  amount is a number, not a formula, and prefixing it would break the file for
+  the spreadsheet the neutralization exists to protect. A link always begins
+  `http`, so there is nothing to neutralize.
 - `roundtrip_text_json` is never neutralized, and it is what the importer reads
   first. A category named `-Reimbursements` grew an apostrophe on every trip and
   became a second category each time, until the exact value got its own channel.

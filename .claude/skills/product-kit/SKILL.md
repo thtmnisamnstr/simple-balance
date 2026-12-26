@@ -202,9 +202,10 @@ appears without being listed. What does *not* update itself is
 nobody will use, and a feature pointing at a screen that has gone fails the
 build. The test catches the second; the first is worth a thought.
 
-**Two screens are photographed that the navigation does not reach**, and the
-script names both. The example month is offered on an empty Overview, which the
-demo ledger never shows.
+**Four screens are photographed that the navigation does not reach**, and the
+script names them. The example month is offered on an empty Overview, which the
+demo ledger never shows. The year summary and the account statement are pages
+behind Reports, and are the two somebody hands to somebody else.
 
 The plan tab is reached from Settings, so the route walk misses it, and for a
 long time the kit carried no picture of the only screen that says what the paid

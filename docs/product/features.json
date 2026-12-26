@@ -158,9 +158,29 @@
       "screenshot": "transactions"
     },
     {
-      "id": "move-a-ledger",
+      "id": "reports-to-hand-over",
       "tier": "C",
       "rank": 2,
+      "name": "A report you can hand to somebody",
+      "plain": "Choose the accounts and the dates, then print it or download it. A year summary lists what came in and went out by category, with every transaction behind each figure, and an account statement reads like one from a bank. It is your record, not tax advice.",
+      "why": "Anybody who works for themselves, or looks after somebody else's money, is asked for exactly this once a year, and a screenshot will not do.",
+      "screen": "/reports",
+      "screenshot": "reports-year-summary"
+    },
+    {
+      "id": "tags",
+      "tier": "C",
+      "rank": 3,
+      "name": "Tags for what a category does not say",
+      "plain": "Mark everything from one trip, one client, or that a friend owes you, whichever category each one is in. Then see all of it together, and what it comes to.",
+      "why": "A holiday is flights, meals and museums, and somebody who wants its cost should not have to give up knowing what they spend on food.",
+      "screen": "/tags",
+      "screenshot": "tags"
+    },
+    {
+      "id": "move-a-ledger",
+      "tier": "C",
+      "rank": 4,
       "name": "Move your books to another copy",
       "plain": "Moving from the hosted app to your own computer, or back? Export one file and move it into the new copy: every transaction, deleted ones and closed accounts included, goes straight into the books, and each balance is checked against the file. Into a ledger that already has entries, the file is added instead, and its transactions wait for you to review.",
       "why": "Changing where your books live is where people lose them: a spreadsheet carries the transactions and nothing else, so every account, budget and recurring payment had to be built again by hand.",
@@ -170,7 +190,7 @@
     {
       "id": "switch-programs",
       "tier": "C",
-      "rank": 3,
+      "rank": 5,
       "name": "Come from another finance program",
       "plain": "Bring what you have kept in Firefly III, Actual, Sure, YNAB or Monarch. It recognizes the file, opens the accounts it names, and starts each one at the right balance where the file gives one.",
       "why": "Years of history are why people stay with a program they have stopped liking.",
@@ -180,7 +200,7 @@
     {
       "id": "bulk-edits",
       "tier": "C",
-      "rank": 4,
+      "rank": 6,
       "name": "Fix thousands of rows at once",
       "plain": "Change or delete up to ten thousand transactions at once, after seeing exactly what it will touch.",
       "why": "One mis-mapped import can put a year of entries in the wrong category.",
@@ -190,7 +210,7 @@
     {
       "id": "templates",
       "tier": "C",
-      "rank": 5,
+      "rank": 7,
       "name": "Templates for repeat entries",
       "plain": "Save the transactions you type over and over and reuse them in a click.",
       "why": "Cash spending is the part nobody imports, and typing it is the part nobody keeps up.",
@@ -200,7 +220,7 @@
     {
       "id": "agents",
       "tier": "C",
-      "rank": 6,
+      "rank": 8,
       "name": "Let an AI assistant do the filing",
       "plain": "Connect an assistant and let it import statements, enter a receipt from a photo or clean up categories. You choose how far it goes when you let it in: it can only look, it can suggest and wait for your answer, or it can make changes itself. A suggested change to an old entry is shown before and after. Everything an assistant did is listed under its name, and one press cuts it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
       "why": "It is genuinely useful and genuinely alarming, so the limits matter more than the capability. It is not a reason to choose this over anything else: most of the market has a connector now. What we found nowhere else is the level between looking and doing, where an assistant can suggest a change to what is already in your books and never make one.",
@@ -210,7 +230,7 @@
     {
       "id": "payees",
       "tier": "C",
-      "rank": 7,
+      "rank": 9,
       "name": "Everyone you have paid",
       "plain": "A list of everyone you have paid, and everything you have paid them.",
       "why": "It is how you notice the subscription you forgot about.",
@@ -220,7 +240,7 @@
     {
       "id": "first-look",
       "tier": "C",
-      "rank": 8,
+      "rank": 10,
       "name": "See a month of it before you start",
       "plain": "A new account offers three ways to begin: bring in a file from your bank, add an account by hand, or look at a finished month first. The month belongs to a made-up household and never mixes with yours.",
       "why": "An empty screen asks for work before it has shown what the work is for.",

@@ -763,6 +763,24 @@ same, saving only five envelopes and four descriptions. It was refused here
 because a tool named for one thing can say in its own description when to use
 that thing, and an agent picks a name more reliably than a branch.
 
+Tags and links (SB-044, SB-046) cost 9,182 characters at `ledger:read`, 17,431 at
+`ledger:stage` and 54,752 at `ledger:write`, measured on 2026-12-25 against the
+commit before them. Four new tools are 11,489 of the last figure. Most of the
+rest is three fields, `tagIds`, `tagNames` and `links`, on every input that
+carries a draft, and the first two again on each of its legs: the two tools that
+write a transaction grew 5,734 and 5,706. A tag is filed under an id or a new
+name because a category already is, and one field that took either would have
+left an agent to find out whether what it sent matched anything.
+
+Reports for chosen accounts and the filters somebody saves (SB-043) cost 15,082
+characters at the two lower tiers and 32,073 at `ledger:write`, measured the same
+way on the same day. Six new tools are most of it: `get_account_statement` at
+4,685, `get_report_entries` at 4,234, and the four for saved filters, of which
+creating and updating are 7,267 and 7,478 because each takes every filter a page
+has. What those two publish of the fields in their reply is names and types
+alone, which is about 1,700 fewer a tool: the sentence on each is about what to
+send, and the input a few lines above it has said it.
+
 The largest single contributor was not a tool. It was **352 copies of one
 166-character UUID pattern, 58,432 characters, 11.0% of the whole surface**, and
 the share was higher still at the smaller tiers. `"format":"uuid"` is emitted
@@ -986,7 +1004,11 @@ by the transport and passed to the service, the way `exportLedgerFile`'s limits
 already were: `get_account_register` lists at most `MCP_REGISTER_MAX_ENTRIES`,
 200, and `export_transactions_csv` and `export_statement_file` export at most
 `MCP_CSV_EXPORT_MAX_ROWS`, 100, and `MCP_CSV_EXPORT_MAX_CHARACTERS`, 60,000
-(`src/server/config-limits.ts`), while the routes keep 10,000 and 100,000 rows and no size. The CSV needs the size
+(`src/server/config-limits.ts`), while the routes keep 10,000 and 100,000 rows and no size.
+`get_report_entries` and `get_account_statement` list at most
+`MCP_NAMED_ENTRIES_MAX`, 150, because an entry of theirs carries a payee, a
+description and the names of its accounts and categories where a register's
+posting carries ids. The CSV needs the size
 as well as the count because a row is not a size: a note runs to 4,000
 characters and a row carries it twice, so a hundred rows ran from 37,000
 characters to 800,000.
@@ -997,8 +1019,8 @@ characters and rows; a CSV over its row count stops reading at the first page
 past it, so it says the limit alone — rather than returning the first page of
 it. A cursor was the alternative and loses twice:
 a client that does not know to follow it reads a CSV missing its tail as a
-ledger missing money, and a register cut short closes on a balance its last row
-does not reach; and a cursor field only an agent can send is the request field
+ledger missing money, a register or a statement cut short closes on a balance its last row does
+not reach, and the entries behind a figure cut short no longer add up to it; and a cursor field only an agent can send is the request field
 the parity rule refuses, since the browser has no use for it. A date range is a
 cursor both surfaces already share. The 0.2.2 limits narrowed what a 0.2.1
 client could do in one call, and [`writing.md`](writing.md#versioning) names

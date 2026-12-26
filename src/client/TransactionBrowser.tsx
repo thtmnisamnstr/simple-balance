@@ -28,6 +28,7 @@ import {
   type Account,
   type Category,
   type PaginatedPage,
+  type SavedFilter,
   type Session,
   type StagedTransaction,
   type Transaction,
@@ -82,6 +83,11 @@ import {
   type EntryType,
 } from "../shared/domain.js";
 import { emptyScreen, waysOut, noAccountReason } from "./list-filters.js";
+import { narrowingQuery, useNarrowing } from "./narrowing.js";
+import { savedRange } from "./saved-view.js";
+import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "./SavedFilters.js";
+import { AccountFilter, TagFilter } from "./SetFilter.js";
+import { useTimezone, useToday } from "./timezone.js";
 
 /** The share a split is named by in a list: its biggest one. */
 function largestLeg(legs: Transaction["legs"]) {
@@ -162,6 +168,12 @@ type BulkEditRequest = {
   dryRun: false;
 };
 
+/** The order a saved filter keeps, or the one every list opens in. */
+const sortSavedIn = (filters?: SavedFilter["filters"]): SortState<TransactionSortField> => ({
+  field: filters?.sort ?? "date",
+  direction: filters?.direction ?? "desc",
+});
+
 const emptySelection = (): SelectionState => ({ mode: "ids", versions: {}, rowAccounts: {} });
 
 export function TransactionBrowser({
@@ -176,6 +188,7 @@ export function TransactionBrowser({
   createRefusal,
   showDateRange = true,
   includeStaged = false,
+  opened,
 }: {
   /**
    * The heading this browser sits under, because the browser owns the two
@@ -221,15 +234,23 @@ export function TransactionBrowser({
    * selectable for a committed bulk edit.
    */
   includeStaged?: boolean;
+  /**
+   * The saved filters this list opens and is saved as, on the page that is the
+   * whole ledger. A list about one category or payee has none: a filter opened
+   * there would have to say what became of the page's own subject.
+   */
+  opened?: ReturnType<typeof useOpenedFilter>;
 }) {
-  const { start, end } = useDateRange();
+  const range = useDateRange();
+  const { start, end } = range;
   const location = useLocation();
   const [editing, setEditing] = useState<Transaction | "new" | null>(null);
   const [cloning, setCloning] = useState<Transaction | null>(null);
   const [savingTemplate, setSavingTemplate] = useState<Transaction | null>(null);
   const [savingRecurrence, setSavingRecurrence] = useState<Transaction | null>(null);
   const [history, setHistory] = useState<Transaction | null>(null);
-  const [search, setSearch] = useState("");
+  const opens = opened?.filter?.filters;
+  const [search, setSearch] = useState(opens?.search ?? "");
   /**
    * The type filter, held as the shared type rather than as a bare string.
    *
@@ -239,9 +260,13 @@ export function TransactionBrowser({
    * narrowing: a fourth transaction type would have left the cast claiming a
    * value it no longer covered, with nothing failing at compile time.
    */
-  const [type, setType] = useState<TransactionType | "">("");
-  const [accountId, setAccountId] = useState(fixedAccountId ?? "");
-  const [showDeleted, setShowDeleted] = useState(false);
+  const [type, setType] = useState<TransactionType | "">(opens?.type ?? "");
+  const narrowing = useNarrowing();
+  // The page's own account or tag is its subject and the address may still carry
+  // the set a report was narrowed to, so on such a page the set is not read.
+  const accountIds = fixedAccountId ? [] : narrowing.accountIds;
+  const tagIds = fixedTagId ? [fixedTagId] : narrowing.tagIds;
+  const [showDeleted, setShowDeleted] = useState(opens?.includeDeleted ?? false);
   const [selection, setSelection] = useState<SelectionState>(emptySelection);
   const [bulkEditing, setBulkEditing] = useState(false);
   const [bulkEnabled, setBulkEnabled] = useState(emptyBulkEditEnabled);
@@ -257,35 +282,40 @@ export function TransactionBrowser({
     kind: AlertKind;
     message: string;
   } | null>(null);
+  // Apart from the one above, which goes whenever the list is narrowed some
+  // other way. Opening, leaving or deleting a saved filter narrows it some other
+  // way, so in there "deleted" was gone a moment after it was said.
+  const [filterNotice, setFilterNotice] = useState<{ kind: AlertKind; message: string } | null>(
+    null,
+  );
   const payeeListId = useId();
   const queryClient = useQueryClient();
-  const selectedAccountId = fixedAccountId ?? accountId;
+  const today = useToday(useTimezone());
   const settledSearch = useDebounced(search);
   const params = {
     start,
     end,
     search: settledSearch || undefined,
     type: type || undefined,
-    accountId: selectedAccountId || undefined,
+    accountId: fixedAccountId || undefined,
+    ...narrowingQuery({ accountIds, tagIds }),
     categoryId: fixedCategoryId || undefined,
     templateId: fixedTemplateId || undefined,
     payee: fixedPayee || undefined,
-    tagIds: fixedTagId || undefined,
     includeDeleted: showDeleted ? "true" : undefined,
   };
   // What this view is narrowed BY, which is never what it is ABOUT. The four
   // `fixed*` props are the page's subject — a category page is a category page
   // — so they are not passed here at all, and `list-filters.ts` carries the
-  // argument. The account select is the same case one level down: it is not
-  // rendered when the page fixes an account, so a page that fixed one has no
-  // account filter to name.
-  // The select is not rendered at all when the page fixes an account, so on
-  // those four pages there is no account filter to clear and none to name.
-  const accountFilter = fixedAccountId ? "" : accountId;
+  // argument. The account and tag filters are the same case one level down:
+  // neither is rendered when the page fixes one.
+  const byAccount = accountIds.length > 0;
+  const byTag = !fixedTagId && tagIds.length > 0;
   const { narrowed, ways } = emptyScreen([
     { set: Boolean(settledSearch), clear: "clear the search" },
     { set: Boolean(type), clear: "clear the type filter" },
-    { set: Boolean(accountFilter), clear: "clear the account filter" },
+    { set: byAccount, clear: "clear the account filter" },
+    { set: byTag, clear: "clear the tag filter" },
     // The fourth control on the bar, and it was the one left out. Deleting
     // voids an entry by posting its reversal rather than removing the row, so
     // "Show deleted" is hiding rows that are still there — and it ships off,
@@ -308,11 +338,12 @@ export function TransactionBrowser({
     ...(end ? { end } : {}),
     ...(settledSearch ? { search: settledSearch } : {}),
     ...(type ? { type } : {}),
-    ...(selectedAccountId ? { accountId: selectedAccountId } : {}),
+    ...(fixedAccountId ? { accountId: fixedAccountId } : {}),
+    ...(accountIds.length ? { accountIds } : {}),
+    ...(tagIds.length ? { tagIds } : {}),
     ...(fixedCategoryId ? { categoryId: fixedCategoryId } : {}),
     ...(fixedTemplateId ? { templateId: fixedTemplateId } : {}),
     ...(fixedPayee ? { payee: fixedPayee } : {}),
-    ...(fixedTagId ? { tagIds: [fixedTagId] } : {}),
     includeDeleted: showDeleted,
   };
   const selectionConstraintKey = JSON.stringify(bulkFilter);
@@ -320,10 +351,18 @@ export function TransactionBrowser({
   const deletion = useConfirm<number>();
   const rowDeletion = useConfirm<Transaction>();
   const [undoing, setUndoing] = useState<string | null>(null);
-  const [sort, setSort] = useState<SortState<TransactionSortField>>({
-    field: "date",
-    direction: "desc",
-  });
+  const [sort, setSort] = useState<SortState<TransactionSortField>>(sortSavedIn(opens));
+  // Opening another filter without leaving the page puts every control where
+  // that one keeps it, and closing one puts them all back. Done while
+  // rendering, so nothing is drawn with the last one's controls.
+  const [openedId, setOpenedId] = useState(opened?.filter?.id);
+  if (opened?.filter?.id !== openedId) {
+    setOpenedId(opened?.filter?.id);
+    setSearch(opens?.search ?? "");
+    setType(opens?.type ?? "");
+    setShowDeleted(opens?.includeDeleted ?? false);
+    setSort(sortSavedIn(opens));
+  }
   const transactions = useQuery({
     queryKey: ["transactions", params, page, sort],
     queryFn: () =>
@@ -346,8 +385,8 @@ export function TransactionBrowser({
     categoryId: fixedCategoryId,
     templateId: fixedTemplateId,
     payee: fixedPayee,
-    tagIds: fixedTagId,
-    accountId: selectedAccountId || undefined,
+    accountId: fixedAccountId || undefined,
+    ...narrowingQuery({ accountIds, tagIds }),
     type: type || undefined,
     search: settledSearch || undefined,
     start,
@@ -973,6 +1012,7 @@ export function TransactionBrowser({
           <div className="page-actions">{actions}</div>
         </div>
       )}
+      {opened ? <OpenedFilterNotes opened={opened} /> : null}
       {showDateRange ? <DateRangeBar /> : null}
       <div className="filter-bar">
         <SearchBox
@@ -996,19 +1036,27 @@ export function TransactionBrowser({
           <option value="withdrawal">Withdrawals</option>
           <option value="transfer">Transfers</option>
         </Select>
-        {!fixedAccountId ? (
-          <Select
-            aria-label="Filter by account"
-            value={accountId}
-            onChange={(event) => setAccountId(event.target.value)}
-          >
-            <option value="">All accounts</option>
-            {accounts.data?.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </Select>
+        {fixedAccountId ? null : (
+          <AccountFilter chosen={accountIds} onChange={narrowing.setAccountIds} />
+        )}
+        {fixedTagId ? null : <TagFilter chosen={tagIds} onChange={narrowing.setTagIds} />}
+        {opened ? (
+          <SavedFilters
+            page="transactions"
+            opened={opened.filter}
+            current={{
+              ...savedRange(range, today),
+              ...(search.trim() ? { search: search.trim() } : {}),
+              ...(type ? { type } : {}),
+              ...(accountIds.length ? { accountIds } : {}),
+              ...(tagIds.length ? { tagIds } : {}),
+              ...(showDeleted ? { includeDeleted: true } : {}),
+              ...(sort.field === "date" && sort.direction === "desc"
+                ? {}
+                : { sort: sort.field, direction: sort.direction }),
+            }}
+            notify={setFilterNotice}
+          />
         ) : null}
         <label className="check-label">
           <input
@@ -1120,6 +1168,11 @@ export function TransactionBrowser({
       {bulkDeleteMutation.error ? <Alert>{bulkDeleteMutation.error.message}</Alert> : null}
       {exportMutation.error ? (
         <Alert takeFocus>Nothing was exported. {exportMutation.error.message}</Alert>
+      ) : null}
+      {filterNotice ? (
+        <Alert kind={filterNotice.kind} takeFocus>
+          {filterNotice.message}
+        </Alert>
       ) : null}
       {bulkNotice ? (
         <Alert kind={bulkNotice.kind} takeFocus>

@@ -33,9 +33,13 @@ export const DRAFT_TAG_NAMES = sql`'$.**.tagNames[*]'`;
  * Whether a draft carries any of these tags. By name as well as by id, because
  * the rows of a file that brought a new tag all name it, and committing the
  * first of them is what makes it.
+ *
+ * Whose tags is said twice, and a cluster needs both: the row's own column for
+ * a list, which Citus plans as a join, and the person for a merge, which locks
+ * the rows and so has to be one shard's from the start.
  */
 export const draftCarriesTag = (
-  draft: SQL | AnyPgColumn,
+  { draft, owner }: { draft: AnyPgColumn; owner: AnyPgColumn },
   userId: string,
   tagIds: readonly string[],
 ) => {
@@ -47,13 +51,16 @@ export const draftCarriesTag = (
     coalesce(jsonb_path_query_array(${draft}, ${DRAFT_TAG_IDS}) ?| array[${ids}], false)
     or exists (
       select 1
-      from jsonb_array_elements_text(
-        jsonb_path_query_array(${draft}, ${DRAFT_TAG_NAMES})
-      ) as named (name)
-      join tag t
-        on t.user_id = ${userId}
-        and ${foldedPayee(sql`t.name`)} = ${foldedPayee(sql`named.name`)}
-      where t.id::text in (${ids})
+      from tag t
+      where t.user_id = ${userId}
+        and t.user_id = ${owner}
+        and t.id::text in (${ids})
+        and ${foldedPayee(sql`t.name`)} in (
+          select ${foldedPayee(sql`one.name`)}
+          from jsonb_array_elements_text(
+            jsonb_path_query_array(${draft}, ${DRAFT_TAG_NAMES})
+          ) as one (name)
+        )
     )
   )`;
 };

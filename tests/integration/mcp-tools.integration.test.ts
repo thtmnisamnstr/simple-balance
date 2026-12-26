@@ -638,6 +638,8 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       get_account_balances: { id: accountId },
       get_account_register: { id: accountId },
       get_report: { report: "net-worth" },
+      get_report_entries: { report: "categories" },
+      get_account_statement: { id: accountId },
       get_category: { id: categoryId },
       get_transaction: { id: transaction.id },
       get_staged_transaction: { id: staged.id },

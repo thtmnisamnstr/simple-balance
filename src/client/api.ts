@@ -22,8 +22,11 @@ import type {
   RecurrenceFrequencyName,
   RecurrenceSchedule,
   RecurrenceShape,
+  FlowReportName,
   ReportBucket,
   ReportName,
+  SavedFilterFields,
+  SavedFilterPage,
   AuthMode,
   BudgetPeriodUnit,
   StagedDraft,
@@ -784,6 +787,8 @@ export type TransactionBulkEditFilter = {
   search?: string;
   type?: TransactionType;
   accountId?: string;
+  accountIds?: readonly string[];
+  tagIds?: readonly string[];
   categoryId?: string;
   payee?: string;
   includeDeleted: boolean;
@@ -1043,6 +1048,8 @@ export type Report = {
   accumulation: ReportAccumulation;
   includesArchived: boolean;
   buckets: { start: string; end: string }[];
+  /** The same columns a year before, where the report was asked to compare. */
+  previousBuckets?: { start: string; end: string }[];
   currencies: {
     currency: string;
     rows: {
@@ -1053,9 +1060,81 @@ export type Report = {
       archived: boolean;
       values: string[];
       total: string;
+      previousValues?: string[];
+      previousTotal?: string;
     }[];
+    /** Empty on the tags report, whose rows overlap and so have no sum. */
     totals: string[];
+    previousTotals?: string[];
   }[];
+};
+
+/** What is behind a figure on a report of income and spending, oldest first. */
+export type ReportEntries = {
+  report: FlowReportName;
+  range: { start: string | null; end: string | null };
+  asOf: string;
+  includesArchived: boolean;
+  entries: ReportEntry[];
+};
+
+export type ReportEntry = {
+  transactionId: string;
+  legId: string | null;
+  date: string;
+  payee: string;
+  description: string | null;
+  accountId: string;
+  accountName: string;
+  /** The report row the amount is in, by the key and the name it has there. */
+  row: string;
+  rowLabel: string;
+  currency: string;
+  amount: string;
+};
+
+export type AccountStatement = {
+  accountId: string;
+  accountName: string;
+  type: UserAccountType;
+  currency: string;
+  archivedAt: string | null;
+  range: { start: string | null; end: string | null };
+  asOf: string;
+  openingBalance: string;
+  /** What the account was opened with, where it was opened inside the dates. */
+  openedWith: string;
+  moneyIn: string;
+  moneyOut: string;
+  /** What archiving moved out of it, where that happened inside the dates. */
+  closedOut: string;
+  closingBalance: string;
+  entries: {
+    transactionId: string | null;
+    origin: PostingOrigin;
+    date: string;
+    payee: string | null;
+    description: string | null;
+    categories: string[];
+    otherAccount: string | null;
+    amount: string;
+    balance: string;
+  }[];
+};
+
+/** An entry, or one of the two postings an account has of its own. */
+export type PostingOrigin = "transaction" | "opening" | "closing";
+
+export type SavedFilter = {
+  id: string;
+  page: SavedFilterPage;
+  name: string;
+  filters: SavedFilterFields;
+  /** Its days as they fall today, null at an end it leaves open. */
+  range: { start: string | null; end: string | null };
+  /** What it narrows by that is no longer here. */
+  missing: { accountIds: string[]; tagIds: string[] };
+  version: number;
 };
 
 export type AccountRegister = {
@@ -1075,7 +1154,7 @@ export type AccountRegister = {
     amount: string;
     balanceBefore: string;
     balanceAfter: string;
-    origin: "opening" | "closing" | "transaction";
+    origin: PostingOrigin;
   }[];
 };
 

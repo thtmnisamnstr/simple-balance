@@ -38,6 +38,8 @@ import {
   queryBooleanSchema,
   recurrenceCreateSchema,
   recurrenceUpdateSchema,
+  savedFilterCreateSchema,
+  savedFilterUpdateSchema,
   reportNameSchema,
   stageCreateSchema,
   stageUpdateSchema,
@@ -281,7 +283,15 @@ import {
   getStagedDuplicateReview,
   updateStage,
 } from "./services/staging.js";
+import { getAccountStatement } from "./services/account-statement.js";
+import { getReportEntries } from "./services/report-entries.js";
 import { getAccountRegister, getReport } from "./services/reports.js";
+import {
+  createSavedFilter,
+  deleteSavedFilter,
+  listSavedFilters,
+  updateSavedFilter,
+} from "./services/saved-filters.js";
 import { getSummary } from "./services/summary.js";
 import {
   bulkDeleteTransactions,
@@ -2721,6 +2731,37 @@ app.get("/api/v1/accounts/:id/register", async (c) =>
     }),
   ),
 );
+app.get("/api/v1/reports/:report/entries", async (c) =>
+  c.json(
+    await getReportEntries(
+      c.get("actor"),
+      { ...filterQuery(c), report: c.req.param("report") },
+      includeArchivedFlag(c),
+    ),
+  ),
+);
+app.get("/api/v1/accounts/:id/statement", async (c) =>
+  c.json(await getAccountStatement(c.get("actor"), pathId(c), query(c))),
+);
+app.get("/api/v1/saved-filters", async (c) =>
+  c.json(await listSavedFilters(c.get("actor"), query(c))),
+);
+app.post("/api/v1/saved-filters", async (c) =>
+  created(
+    c,
+    "saved-filters",
+    await createSavedFilter(c.get("actor"), await body(c, savedFilterCreateSchema)),
+  ),
+);
+app.put("/api/v1/saved-filters/:id", async (c) =>
+  c.json(
+    await updateSavedFilter(c.get("actor"), pathId(c), await body(c, savedFilterUpdateSchema)),
+  ),
+);
+app.delete("/api/v1/saved-filters/:id", async (c) => {
+  const parsed = await parsedBody(c, versionedMutationSchema);
+  return c.json(await deleteSavedFilter(c.get("actor"), pathId(c), parsed.expectedVersion));
+});
 app.get("/api/v1/audit-events", async (c) =>
   c.json(await listAuditEvents(c.get("actor"), query(c))),
 );

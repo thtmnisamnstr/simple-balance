@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { plainAmount, readTypedAmount } from "./amounts.js";
+import { datePresets } from "./date-presets.js";
 import { cleanHumanName } from "./names.js";
 
 /**
@@ -1759,11 +1760,22 @@ export const reportNames = [
   "net-worth",
   "income-expense",
   "categories",
+  "tags",
   "cash-flow",
   "balance-sheet",
   "trial-balance",
 ] as const;
 export type ReportName = (typeof reportNames)[number];
+
+/**
+ * The reports made of income and spending rather than of what accounts hold.
+ * A tag says something about an entry, so it narrows these and no others, and
+ * these are the ones with entries behind each figure.
+ */
+export const flowReportNames = ["income-expense", "categories", "tags"] as const;
+export type FlowReportName = (typeof flowReportNames)[number];
+export const isFlowReport = (name: string): name is FlowReportName =>
+  flowReportNames.includes(name as FlowReportName);
 
 export const reportBuckets = ["none", "week", "month", "quarter", "year"] as const;
 export type ReportBucket = (typeof reportBuckets)[number];
@@ -2432,14 +2444,51 @@ export const MAX_REGISTER_ENTRIES = 10_000;
 
 export const reportNameSchema = z.enum(reportNames).describe("Which report to run.");
 
+/** What a report can be set beside. One value today, named so there can be another. */
+export const reportComparisons = ["previous-year"] as const;
+
+const reportAccountsSchema = accountSetSchema.describe(
+  "Only these accounts. Income and spending count on the account the money moved through, so reports of several sets of accounts add up to the report of them all. Left out, every account.",
+);
+const reportTagsSchema = tagSetSchema.describe(
+  "Only entries carrying any of these tags, on the entry or on that part of a split. Only for income-expense, categories and tags: a balance is not made of tagged entries.",
+);
+
 export const reportQuerySchema = dateRangeSchema.extend({
   report: reportNameSchema,
+  accountIds: reportAccountsSchema,
+  tagIds: reportTagsSchema,
+  compare: z
+    .enum(reportComparisons)
+    .optional()
+    .describe(
+      "Sets each column beside the same days a year before, as previousValues, previousTotal and previousTotals. Refused with weekly columns, which fall on different days from one year to the next.",
+    ),
   bucket: z
     .enum(reportBuckets)
     .optional()
     .describe(
-      "Group the report into one column per week, month, quarter or year, or into a single column with none. Left out, each report has its own default: by month for net-worth, income-expense and cash-flow, and one column for categories, balance-sheet and trial-balance. A range needing more than 600 columns is refused; ask for a coarser bucket.",
+      "Group the report into one column per week, month, quarter or year, or into a single column with none. Left out, each report has its own default: by month for net-worth, income-expense and cash-flow, and one column for categories, tags, balance-sheet and trial-balance. A range needing more than 600 columns is refused; ask for a coarser bucket.",
     ),
+});
+
+export const reportEntriesQuerySchema = dateRangeSchema.extend({
+  report: z
+    .enum(flowReportNames)
+    .describe("Which report the figure is on: income-expense, categories or tags."),
+  row: z
+    .string()
+    .regex(
+      /^(?:income|expense)(?::(?:[0-9a-f-]{36}|uncategorized|untagged))?$/,
+      "A row is named by its key, as the report returns it",
+    )
+    .optional()
+    .describe(
+      'One row of the report, by the `key` it came with, such as "expense" or "expense:" and a category\'s id. Left out, the entries behind every row.',
+    ),
+  currency: currencyCodeSchema.optional().describe("Only figures in this currency."),
+  accountIds: reportAccountsSchema,
+  tagIds: tagSetSchema.describe("Only entries carrying any of these tags, as on the report."),
 });
 
 export const sortDirections = ["asc", "desc"] as const;
@@ -2568,6 +2617,124 @@ export const listQuerySchema = dateRangeSchema.extend({
   includeDeleted: queryBooleanSchema.describe(
     "Show entries that have been deleted. A deleted entry is not erased — its reversal is posted, so it already nets to zero — and it stays visible here so it can be restored.",
   ),
+});
+
+/** The most filters one person may save. */
+export const MAX_SAVED_FILTERS = 100;
+
+/**
+ * What a saved filter can open on Reports: each report, and the two pages made
+ * from more than one of them.
+ */
+export const savedReportViews = [...reportNames, "year-summary", "account-statement"] as const;
+export type SavedReportView = (typeof savedReportViews)[number];
+
+const savedRange = {
+  preset: z
+    .enum(datePresets)
+    .exclude(["custom"])
+    .optional()
+    .describe(
+      "A range by name, kept as the name: a filter saved with this-month shows whichever month it is opened in. Send this or start and end, not both. None of the three is all time.",
+    ),
+  start: isoDateSchema.optional().describe("The first day, for a range that stays where it is."),
+  end: isoDateSchema.optional().describe("The last day, for a range that stays where it is."),
+  accountIds: accountSetSchema.describe("Only these accounts. Left out, every account."),
+  tagIds: tagSetSchema.describe(
+    "Only entries carrying any of these tags. On reports, only income-expense, categories, tags and year-summary take them.",
+  ),
+};
+const savedTransactionFields = {
+  search: listQuerySchema.shape.search,
+  type: listQuerySchema.shape.type,
+  includeDeleted: z.boolean().optional().describe("Show deleted entries too."),
+  sort: z.enum(transactionSortFields).optional().describe("Which column to order by."),
+  direction: z.enum(sortDirections).optional().describe("Ascending or descending."),
+};
+const savedReport = z
+  .enum(savedReportViews)
+  .describe(
+    "Which report it opens, and required on reports. year-summary is the categories report in one column with the entries behind it, and account-statement is one account's, named in accountIds.",
+  );
+const savedReportFields = {
+  bucket: reportQuerySchema.shape.bucket,
+  compare: reportQuerySchema.shape.compare,
+  includeArchived: z.boolean().optional().describe("Count or list archived accounts too."),
+};
+
+const oneRange = (filters: { preset?: unknown; start?: string; end?: string }) =>
+  filters.preset === undefined || (filters.start === undefined && filters.end === undefined);
+const oneRangeOnly = {
+  message: "Name a range or give its days, not both",
+  path: ["preset"],
+};
+const takesTags = (report: SavedReportView) => report === "year-summary" || isFlowReport(report);
+
+/**
+ * What each page can be narrowed by, which is what a filter on it may hold. A
+ * field the page has no control for is refused here, or a filter an agent saved
+ * would open as something wider than its name.
+ */
+export const savedFilterSchemas = {
+  transactions: z
+    .object({ ...savedRange, ...savedTransactionFields })
+    .strict()
+    .refine(oneRange, oneRangeOnly),
+  reports: z
+    .object({ ...savedRange, report: savedReport, ...savedReportFields })
+    .strict()
+    .refine(oneRange, oneRangeOnly)
+    .refine((filters) => !filters.tagIds || takesTags(filters.report), {
+      message: "This report is about what accounts hold, and a tag is on an entry",
+      path: ["tagIds"],
+    }),
+} as const;
+
+/**
+ * Both pages' fields in one object, for the shape a client is told. Which of
+ * them the named page takes is settled by the schema above.
+ */
+export const savedFilterFieldsSchema = z
+  .object({
+    ...savedRange,
+    ...savedTransactionFields,
+    report: savedReport.optional(),
+    ...savedReportFields,
+  })
+  .strict();
+export type SavedFilterFields = z.infer<typeof savedFilterFieldsSchema>;
+
+const savedFilterName = oneLine(
+  z.string().trim().min(1, enter("a name")).max(80, atMost("A name", 80)),
+);
+const savedFilterFields = savedFilterFieldsSchema.describe(
+  "What it narrows by. On transactions: search, type, includeDeleted, sort and direction. On reports: report, bucket, compare and includeArchived. On either: a range, accountIds and tagIds.",
+);
+
+export const savedFilterCreateSchema = z
+  .object({
+    page: z.enum(savedFilterPages).describe("The page it opens: transactions or reports."),
+    name: savedFilterName.describe(
+      "What it is called, for example Business this quarter. Two on one page cannot share a name, ignoring case and spacing.",
+    ),
+    filters: savedFilterFields,
+  })
+  .strict();
+
+export const savedFilterUpdateSchema = z
+  .object({
+    name: savedFilterName.optional().describe("A new name. Left alone if absent."),
+    filters: savedFilterFields
+      .optional()
+      .describe(
+        "What it narrows by from now on, whole: a field left out is one it no longer has. Left alone if absent.",
+      ),
+    expectedVersion: expectedVersionSchema,
+  })
+  .strict();
+
+export const savedFilterListQuerySchema = z.object({
+  page: z.enum(savedFilterPages).optional().describe("Only filters on this page."),
 });
 
 // Bulk filter selections deliberately omit pagination. They describe the

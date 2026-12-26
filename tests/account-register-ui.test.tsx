@@ -170,8 +170,10 @@ describe("an account's register", () => {
   /**
    * The link used to carry `transactionId`, which is not a filter the
    * transactions list has: it was silently ignored and the row landed on the
-   * unfiltered list, one click away from being no help at all. Account and a
-   * one-day range are filters that exist.
+   * unfiltered list, one click away from being no help at all. Then it carried
+   * `accountId`, which the server takes and the page never read from its
+   * address, to the same end. `accounts` and a one-day range are what it reads,
+   * and `tests/transaction-account-filter-ui.test.tsx` opens a list with them.
    */
   it("links a posting to a list that is actually narrowed to it", async () => {
     stub();
@@ -184,13 +186,28 @@ describe("an account's register", () => {
     });
     const href = link.getAttribute("href")!;
     const asked = new URL(href, window.location.origin).searchParams;
-    expect(asked.get("accountId")).toBe(accountId);
+    expect(asked.get("accounts")).toBe(accountId);
     expect(asked.get("start")).toBe("2026-02-01");
     expect(asked.get("end")).toBe("2026-02-01");
     // Without this the range bar recomputes the month from its preset and
     // widens the range straight back out.
     expect(asked.get("preset")).toBe("custom");
     expect(href).not.toContain("transactionId");
+  });
+
+  /** A statement reads the account from `accounts`, and this page may have been reached with others there. */
+  it("opens a statement of this account over the same days", async () => {
+    stub();
+    renderPage("?preset=custom&start=2026-02-01&end=2026-02-28&accounts=another&view=f1");
+    const link = await screen.findByRole("link", { name: "Show statement" });
+    const { pathname, searchParams } = new URL(link.getAttribute("href")!, window.location.origin);
+    expect(pathname).toBe("/reports/account-statement");
+    expect(Object.fromEntries(searchParams)).toEqual({
+      preset: "custom",
+      start: "2026-02-01",
+      end: "2026-02-28",
+      accounts: accountId,
+    });
   });
 
   it("hides again without losing the page", async () => {

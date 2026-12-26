@@ -841,7 +841,7 @@ here, and the exceptions are a shape rather than a list of accidents: **a column
 a person cannot reach through the entity's own edit schema does not bump that
 entity's `version`.**
 
-Nine update statements in this directory take it, in seven declarations, and
+Ten update statements in this directory take it, in eight declarations, and
 every one argues it in a comment beside the write. They cross-cite each other,
 which is how you can tell it is one decision made once:
 
@@ -858,6 +858,9 @@ which is how you can tell it is one decision made once:
   `src/server/services/payees.ts:470`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
+- `rewriteSavedFilterTags` (`src/server/services/saved-filters.ts`) — the same
+  reason for a tag merged into another: the filter still opens what somebody
+  saved, under the tag that is here now.
 - `deleteCategoryGroup` (`src/server/services/category-groups.ts:273`) — and
   this one `AGENTS.md` states outright: the foreign key never bumped it, so
   bumping it would make a Citus cluster refuse an edit a single node accepts.

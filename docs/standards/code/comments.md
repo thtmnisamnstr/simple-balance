@@ -230,10 +230,10 @@ scan stops at `src` for the same reason, and where
 is wrong.** The three populations do not measure alike — at `cb67604`, `deploy`
 reads 47.8% and `tests` reads 20.1%, on either side of the application's — and a
 floor is one number over whatever it is handed. Keep 14% and it stops defending
-the application: `tests` is larger than `src`, so `src` could lose *nineteen
-comments in twenty* and the union would still clear the floor. Raise it until
+the application: `tests` is larger than `src`, so `src` could lose *nine
+comments in ten* and the union would still clear the floor. Raise it until
 it would mean something for `src` — anywhere near the figure at the top of this
-page — and the union fails on the day it is written, because it reads 23.4% and
+page — and the union fails on the day it is written, because it reads 21.6% and
 what holds it there is `tests`, where a table of cases is its own explanation
 and a comment on every row is the restatement section 2 bans. Scope and floor
 are different questions. This rule answers the first:

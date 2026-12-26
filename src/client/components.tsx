@@ -1145,6 +1145,7 @@ const presets: { value: DatePreset; label: string }[] = [
   { value: "this-month", label: "This month" },
   { value: "last-month", label: "Last month" },
   { value: "year-to-date", label: "Year to date" },
+  { value: "last-year", label: "Last year" },
   { value: "last-30", label: "Last 30 days" },
   { value: "last-90", label: "Last 90 days" },
   { value: "all-time", label: "All time" },

@@ -56,6 +56,12 @@ const COVERED_BY: Record<string, string | readonly string[]> = {
   "GET /api/v1/accounts/:id": "get_account",
   "GET /api/v1/accounts/:id/balances": "get_account_balances",
   "GET /api/v1/accounts/:id/register": "get_account_register",
+  "GET /api/v1/accounts/:id/statement": "get_account_statement",
+  "GET /api/v1/reports/:report/entries": "get_report_entries",
+  "GET /api/v1/saved-filters": "list_saved_filters",
+  "POST /api/v1/saved-filters": "create_saved_filter",
+  "PUT /api/v1/saved-filters/:id": "update_saved_filter",
+  "DELETE /api/v1/saved-filters/:id": "delete_saved_filter",
   "POST /api/v1/accounts": "create_account",
   "PUT /api/v1/accounts/:id": "update_account",
   "POST /api/v1/accounts/:id/archived": "archive_account",
@@ -89,6 +95,11 @@ const COVERED_BY: Record<string, string | readonly string[]> = {
   "POST /api/v1/categories/:id/archived": "archive_category",
   "DELETE /api/v1/categories/:id": "delete_category",
   "POST /api/v1/categories/merge": "merge_categories",
+  "GET /api/v1/tags": "list_tags",
+  "GET /api/v1/tags/summaries": "list_tags",
+  "PUT /api/v1/tags/:id": "update_tag",
+  "DELETE /api/v1/tags/:id": "delete_tag",
+  "POST /api/v1/tags:merge": "merge_tags",
   "GET /api/v1/payees": "list_payees",
   "GET /api/v1/payees/duplicates": "list_duplicate_payees",
   "GET /api/v1/payees/suggestions": "list_payee_suggestions",
@@ -270,13 +281,14 @@ async function servicesByTool() {
 }
 
 /**
- * The one pair that deliberately differs, and in the agent's favor: the page
- * lists categories and asks for the usage counts separately, while the tool
- * always returns them, so an agent can tell an existing category from a second
- * spelling of one without a second call.
+ * The two pairs that deliberately differ, and in the agent's favor: the page
+ * lists categories or tags and asks for the usage counts separately, while the
+ * tool always returns them, so an agent can tell an existing one from a second
+ * spelling of it without a second call.
  */
 const RICHER_ON_PURPOSE: Record<string, string> = {
   "GET /api/v1/categories": "list_categories",
+  "GET /api/v1/tags": "list_tags",
 };
 
 async function toolNames(scopes: string[]) {
@@ -898,6 +910,8 @@ describe("what the browser can reach compared with an agent", () => {
       route: "GET /api/v1/staged-transactions",
       parses: Object.keys(stageListQuerySchema.shape),
       unoffered: {
+        accountId:
+          "The one account a page is about, as the three below are a page's subject. The bar offers any number of accounts and sends them as `accountIds`; the register sends this on the same route from `stagedParams` on an account's own page. It stays because it is what a program written against 0.2.2 sends.",
         categoryId:
           "A page's subject rather than a filter anybody chooses, which is the distinction `src/client/list-filters.ts` argues at length; this queue is about nothing in particular, so it has no subject to fix. The register sends it on this same route from `stagedParams` whenever a category page fixes one, so it is reachable — never as a control on this bar.",
         templateId:
@@ -978,6 +992,19 @@ describe("what the browser can reach compared with an agent", () => {
     return start + 1 + argument;
   }
 
+  /**
+   * Where a hook hands out a literal under a name, for the pages that share the
+   * hook: every report asks what `useReportControls` says it was `asked`.
+   */
+  function handedOut(name: string): { file: SourceFile; start: number }[] {
+    return sourceFiles("src/client").flatMap((file) =>
+      [...file.code.matchAll(new RegExp(`^ {4}${name}: \\{$`, "gm"))].map((match) => ({
+        file,
+        start: match.index + match[0].length - 1,
+      })),
+    );
+  }
+
   /** The fields of the literal that opens at `start`, following what it spreads. */
   function literalFields(file: SourceFile, start: number, seen: Set<number>): Set<string> {
     if (seen.has(start)) return new Set();
@@ -999,9 +1026,14 @@ describe("what the browser can reach compared with an agent", () => {
       const spread = /^\.\.\.([A-Za-z_$][\w$]*)\s*$/.exec(trimmed);
       if (spread) {
         const spreads = literalNamed(file, spread[1]!, at);
-        if (spreads === undefined)
+        if (spreads !== undefined) {
+          for (const field of literalFields(file, spreads, seen)) fields.add(field);
+          return;
+        }
+        const [shared, ...others] = handedOut(spread[1]!);
+        if (!shared || others.length)
           throw new Error(`${file.path} has no literal named ${spread[1]}`);
-        for (const field of literalFields(file, spreads, seen)) fields.add(field);
+        for (const field of literalFields(shared.file, shared.start, new Set())) fields.add(field);
         return;
       }
       // `...(condition ? { expectedVersion } : {})` is a field the form really
@@ -1334,6 +1366,11 @@ describe("what the browser can reach compared with an agent", () => {
     readonly file?: string;
     readonly writes?: string;
     /**
+     * What the panel spreads in beside that list, handed out by a helper every
+     * page with the panel shares, and the page that has to spread it.
+     */
+    readonly beside?: { readonly named: string; readonly spreadIn: string; readonly as: string };
+    /**
      * Fields the form deliberately does not offer, each with the sentence it
      * has to be arguable in, exactly as `unoffered` works for a filter above.
      */
@@ -1354,6 +1391,9 @@ describe("what the browser can reach compared with an agent", () => {
   const DRY_RUN =
     "The browser holds the rows it is about to write, or previews a filtered set with the selection route, and shows the count before it writes. The rehearsal exists for a caller with no screen to show one on.";
 
+  /** The mass edit's two tag fields, which three pages write through one helper. */
+  const tagsIn = (spreadIn: string) => ({ named: "patch", spreadIn, as: "bulkTags.patch" });
+
   /**
    * The forms that need saying something about. Every other write tool is
    * compared without an entry, against what `src/client` sends its route.
@@ -1365,6 +1405,7 @@ describe("what the browser can reach compared with an agent", () => {
       at: ["patch"],
       file: "src/client/bulk-edit.tsx",
       writes: "bulkEditFields",
+      beside: tagsIn("src/client/TransactionBrowser.tsx"),
       unoffered: {},
     },
     {
@@ -1373,6 +1414,7 @@ describe("what the browser can reach compared with an agent", () => {
       at: ["patch"],
       file: "src/client/bulk-edit.tsx",
       writes: "bulkEditFields",
+      beside: tagsIn("src/client/pages/StagingPage.tsx"),
       unoffered: {},
     },
     {
@@ -1381,6 +1423,7 @@ describe("what the browser can reach compared with an agent", () => {
       at: ["patch"],
       file: "src/client/pages/TemplatesPage.tsx",
       writes: "BULK_FIELDS",
+      beside: tagsIn("src/client/pages/TemplatesPage.tsx"),
       unoffered: {
         date: "Left out of the panel on purpose: a template's date is a prefill stored as typed and never moved on, which the tool's own description warns quietly backdates every entry made from it, and one date across a selection multiplies that. The tool still offers it, so the two surfaces disagree, and that is recorded in docs/acceptance.md rather than resolved here: taking it from the tool would narrow a capability, which needs a deprecation first (writing.md §Versioning).",
         destinationAmount:
@@ -1605,6 +1648,15 @@ describe("what the browser can reach compared with an agent", () => {
         const file = form.file === undefined ? undefined : files.get(form.file);
         if (!file) throw new Error(`${form.file} has moved; ${form.what} needs a new entry here`);
         offered = requestFields(file, form.writes);
+        if (form.beside) {
+          const { named, spreadIn, as } = form.beside;
+          const [shared, ...others] = handedOut(named);
+          if (!shared || others.length) throw new Error(`${named} is not one literal anymore`);
+          expect(files.get(spreadIn)?.code, `${spreadIn} spreads ${as}`).toContain(`...${as}`);
+          for (const field of literalFields(shared.file, shared.start, new Set())) {
+            offered.add(field);
+          }
+        }
       } else {
         const routes = routesOf(form.tool);
         const sent = routes.map((route) => sentTo(client, route));

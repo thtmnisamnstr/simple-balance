@@ -67,6 +67,7 @@ const WORDS: Record<number, string> = {
   16: "sixteen",
   17: "seventeen",
   20: "twenty",
+  22: "twenty-two",
   23: "twenty-three",
   24: "twenty-four",
   25: "twenty-five",
@@ -86,8 +87,10 @@ const WORDS: Record<number, string> = {
   40: "forty",
   41: "forty-one",
   43: "forty-three",
+  45: "forty-five",
   46: "forty-six",
   49: "forty-nine",
+  57: "fifty-seven",
 };
 
 const word = (count: number): string => {
@@ -332,6 +335,9 @@ describe("web.md's stylesheet censuses", () => {
       ".data-table tbody tr > td.row-actions",
       ".data-table thead tr > th:last-child:has(> .sr-only)",
       ".data-table tfoot td:empty",
+      "body:has(.print-alone) .report-tabs",
+      "body:has(.print-alone) .option-bar",
+      "body:has(.print-alone) .page-actions",
     ]);
     expect(guide(), "15 says what the print block is for").toContain("a report prints whole");
   });

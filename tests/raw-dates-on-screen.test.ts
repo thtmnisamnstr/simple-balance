@@ -111,8 +111,9 @@ describe("a date on screen", () => {
       const at = (offset: number) => `${path}:${code.slice(0, offset).split("\n").length}`;
       // A JSX text child: the run between an element's `>` and the next `<`.
       // `=>` is excluded by the lookbehind, or every arrow body would read as
-      // text.
-      for (const region of code.matchAll(/(?<![=!<>-])>([^<>]*)</gs)) {
+      // text, and a `.ts` file has none, only type arguments that look like it.
+      const markup = path.endsWith(".tsx") ? code : "";
+      for (const region of markup.matchAll(/(?<![=!<>-])>([^<>]*)</gs)) {
         for (const hole of region[1]!.matchAll(/\{([^{}]+)\}/g)) {
           if (formatted(hole[1]!) || !named(hole[1]!)) continue;
           raw.push(`${at(region.index + 1 + hole.index)} — ${hole[1]!.trim()}`);

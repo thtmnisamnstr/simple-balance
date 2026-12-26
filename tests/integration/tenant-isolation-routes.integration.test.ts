@@ -52,6 +52,8 @@ const ROUTES = [
 const NOT_A_RECORD: Record<string, string> = {
   "GET /api/v1/reports/:report":
     "names one of the report kinds, which every person has; there is nobody else's to reach",
+  "GET /api/v1/reports/:report/entries":
+    "the same, and the accounts and tags in its query are looked for among this person's alone",
 };
 
 type Record_ = { id: string; version: number };
@@ -59,6 +61,7 @@ type Seed = {
   account: Record_;
   category: Record_;
   group: Record_;
+  savedFilter: Record_;
   plan: Record_;
   entry: Record_;
   transaction: Record_;
@@ -88,6 +91,12 @@ const PROBES: Record<string, Probe> = {
   "GET /api/v1/accounts/:id": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/balances": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/register": (seed) => ({ id: seed.account.id }),
+  "GET /api/v1/accounts/:id/statement": (seed) => ({ id: seed.account.id }),
+  "PUT /api/v1/saved-filters/:id": (seed) => ({
+    id: seed.savedFilter.id,
+    body: { name: "Taken over", expectedVersion: seed.savedFilter.version },
+  }),
+  "DELETE /api/v1/saved-filters/:id": (seed) => versioned(seed.savedFilter),
   "PUT /api/v1/accounts/:id": (seed) => ({
     id: seed.account.id,
     body: { name: "Taken over", expectedVersion: seed.account.version },
@@ -292,6 +301,11 @@ integration("another person's record, by every route that names one", () => {
       name: "Owner fixed costs",
       policy: "standalone",
     });
+    const savedFilter = await created<Record_>("/api/v1/saved-filters", {
+      page: "transactions",
+      name: "Owner filter",
+      filters: { accountIds: [account.id] },
+    });
     const draft = {
       type: "withdrawal",
       date: "2026-02-01",
@@ -383,6 +397,7 @@ integration("another person's record, by every route that names one", () => {
       account,
       category,
       group,
+      savedFilter,
       plan,
       entry,
       transaction,
@@ -454,6 +469,12 @@ integration("another person's record, by every route that names one", () => {
     expect(tags.items).toEqual([seed.tag]);
     const groups = (await (await request("owner", "/api/v1/category-groups")).json()) as Record_[];
     expect(groups.find((group) => group.id === seed.group.id)?.version).toBe(seed.group.version);
+    const filters = (await (await request("owner", "/api/v1/saved-filters")).json()) as {
+      items: Record_[];
+    };
+    expect(filters.items.find((filter) => filter.id === seed.savedFilter.id)?.version).toBe(
+      seed.savedFilter.version,
+    );
     const entries = (await (await request("owner", "/api/v1/budget-entries")).json()) as Record_[];
     expect(entries.find((entry) => entry.id === seed.entry.id)?.version).toBe(seed.entry.version);
     const agents = JSON.stringify(await (await request("owner", "/api/v1/connected-apps")).json());

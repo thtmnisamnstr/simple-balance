@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1896`, `src/server/http-security.ts:537` and `:1014`),
+(`src/server/api.ts:1909`, `src/server/http-security.ts:537` and `:1014`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -105,7 +105,7 @@ judge the decision, only keep the evidence for it true.
 
 ### 1.4 `noUncheckedIndexedAccess` is declined, for now
 
-**Contested.** 751 errors, **65 of them in `src`** and the rest in `tests`. It
+**Contested.** 753 errors, **66 of them in `src`** and the rest in `tests`. It
 is the setting on this list most worth having, because indexing into an array or
 a record is exactly where an `undefined` arrives unannounced.
 
@@ -116,11 +116,11 @@ expression group, all of which hand back `undefined` with the flag off. So it is
 the flag that would add to that count rather than the flag that explains it,
 which is what 2.2 says from the other end.
 
-It is declined because 655 sites cannot be reviewed carefully in one change, and
+It is declined because 753 sites cannot be reviewed carefully in one change, and
 mechanically silencing them with `!` would convert a real check into a
 formality — the same defect the flag exists to catch, now written down. If it is
 ever adopted it should be one directory at a time, and the split above says
-which one first: `src` is 66 of the 655 and all of the benefit, since a test
+which one first: `src` is 66 of the 753 and all of the benefit, since a test
 that indexes a fixture it wrote three lines earlier learns nothing from being
 told the row might be missing.
 
@@ -132,16 +132,18 @@ the add files a category it created under the id the create returned, each one
 more read of a `.returning()` row the flag cannot see is there. It moved to 62
 when moving a ledger arrived, for the same reason once more: a move reads the
 transaction `createTransactionWithinTx` returned, to know which archived
-accounts it wrote into. It moved to 66 with
+accounts it wrote into. It reached 65 with
 proposed changes, which insert a row, summarize it and hand the summary back,
-and that is four more reads of the same kind. The total went
-from 441 to 655 because the branch added tests, and a number that every new
-test file moves is one a check would teach people to bump without reading. So
-**65 is held by a test and 751 is a reading**, which is the same division `testing.md` makes about its own two
+and 66 with saved filters, which read how many somebody has from the one row a
+count returns. The total went
+from 441 to 753 because the branches between added tests, and a number that
+every new test file moves is one a check would teach people to bump without
+reading. So
+**66 is held by a test and 753 is a reading**, which is the same division `testing.md` makes about its own two
 tables and for the same reason.
 
-`exactOptionalPropertyTypes` (110) and `noPropertyAccessFromIndexSignature`
-(966) are declined outright. Both readings, both taken when the total above was 575.
+`exactOptionalPropertyTypes` (297) and `noPropertyAccessFromIndexSignature`
+(1,639) are declined outright. Both are readings, taken with the total above.
 
 Each is the error count from `npx tsc -p tsconfig.json --noEmit --<flag>`, taken
 against the whole of `tsconfig.json`. What that is had been stated wrongly here:

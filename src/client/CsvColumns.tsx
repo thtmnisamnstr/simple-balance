@@ -260,22 +260,20 @@ export function CsvColumns({
           </Select>
         </Field>
       ) : null}
-      <div className="two-columns">
+      <div className="three-columns">
         <MappingField label="Category" {...column("category")} />
-        <MappingField
-          label="Tags"
-          hint="Several in one cell are read with a comma, a semicolon or a bar between them."
-          {...column("tags")}
-        />
+        <MappingField label="Description" {...column("description")} />
+        <MappingField label="Notes" {...column("notes")} />
       </div>
+      <MappingField
+        label="Tags"
+        hint="Several in one cell are read with a comma, a semicolon or a bar between them."
+        {...column("tags")}
+      />
       {/* Guessed from four headings and sent, and until 0.2.1 never shown: a
           reference column under any other heading could not be chosen, and a
           wrong guess could not be undone, which an agent's mapping could do
           both of. */}
-      <div className="two-columns">
-        <MappingField label="Description" {...column("description")} />
-        <MappingField label="Notes" {...column("notes")} />
-      </div>
       <MappingField
         label="Bank reference"
         hint="The column your bank identifies each transaction by, which stops the same statement being imported twice. Leave it Not mapped if that column repeats from row to row."

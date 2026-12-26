@@ -176,13 +176,35 @@ A QIF does not say which way round its dates are. Where nothing in the file
 settles it, you are asked. Investment lines are left out, because this ledger
 does not keep them, and a file of nothing else is refused.
 
+**Reports can cover some of your accounts, and leave the page.** Choose the
+accounts on any report: the business ones alone, or the joint one. However you
+divide them, the parts add up to the whole. Any report can be downloaded as a
+CSV of what is on screen, and any but a weekly one can stand beside the year
+before.
+
+There are three new ones. **Tags** shows what was earned and spent under each
+tag. **Year summary** is income and spending by category between any two dates,
+6 April to 5 April if that is your year, with the entries behind every figure.
+It is not tax advice, and says so. **Account statement** is one account between
+two dates as a bank would write it. The last two are laid out for printing.
+
+Accounts, tags, dates and the rest can be saved under a name on Reports and on
+Transactions, and opened from there or from an address you keep. A range such as
+**This month** is saved as the name, so it moves on with the calendar.
+
+Agents have six new tools: `get_account_statement`, `get_report_entries`, and
+four for saved filters. They and the new choices on `get_report` add about 3,800
+tokens to an agent's tool list at `ledger:read` and `ledger:stage`, and 8,000 at
+`ledger:write`.
+
 **Entries can have tags.** A category says what money was for, and an entry has
 one. A tag says anything else: a trip, a client, "owed to me", "for the tax
 return". An entry can have up to 20, and so can each part of a split. Type a
 name in the transaction form and it is made when you save, as a payee is.
 
-Press a tag to see every entry that has it. The new **Tags** page renames,
-merges and deletes them, and the entries stay as they are. A mass edit can add
+Press a tag to see every entry that has it, or narrow Transactions, Staged or a
+report to any number of them. The new **Tags** page renames, merges and deletes
+them, and the entries stay as they are. A mass edit can add
 tags to thousands of rows at once or take them off. A tag moves no money,
 changes no total and has no budget.
 
@@ -191,12 +213,14 @@ recurring transactions, and they now come across from Firefly III, Monarch and
 Sure. Any other CSV can say which of its columns holds them.
 
 Agents have four new tools, `list_tags`, `update_tag`, `merge_tags` and
-`delete_tag`, and can put tags on what they add. One with `ledger:stage` can
-propose them on new entries and on ones already in your books.
+`delete_tag`, and can put tags and links on what they add. One with
+`ledger:stage` can propose them on new entries and on ones already in your
+books. That is about 2,300 tokens at `ledger:read`, 4,400 at `ledger:stage` and
+13,700 at `ledger:write`.
 
-**An entry can keep up to five links**, to a receipt or anything else on the web.
-Each opens in a new tab that is not told where it came from, and this server
-never opens one. They travel in a CSV and in a Simple Balance file.
+**An entry can keep up to five links**, to a receipt or anything else on the
+web. Each opens in a new tab that is not told where it came from, and this
+server never opens one. They travel in a CSV and in a Simple Balance file.
 
 **Export to another finance program.** Import/Export writes the ledger, or the
 accounts and dates you choose, in any of the same four formats. Each leaves
@@ -331,6 +355,9 @@ row there. Changing an entry's type swapped the account you had chosen for
 another. Both now leave the account alone. An edit keeps the template an entry
 was made from, which it used to take off. Correcting the notes of a transaction
 you kept beside one like it no longer asks whether it is a duplicate.
+
+**A day in an account's register opens that account's transactions.** Its link
+opened everybody's from that day, whichever account they were on.
 
 **A refund stays a refund.** Letting a category hold income as well as spending,
 and then correcting the notes on a refund filed under it, turned the refund into

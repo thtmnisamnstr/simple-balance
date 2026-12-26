@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { PLAN_LABELS, reportNames } from "../../src/shared/domain.js";
+import { PLAN_LABELS, savedReportViews } from "../../src/shared/domain.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { visitImportStates } from "./support/ledger-file-import.js";
 import { connectedAgent } from "./support/agent.js";
@@ -119,8 +119,8 @@ async function post(page: Page, path: string, data: unknown) {
  * a template, and an entry with a staged copy of itself, which is what puts a
  * pair in the duplicate review. Only the entry is filed, so the staged copy is
  * offered its category. The pair has a payee of its own so the register check
- * below still counts the controls of the row `seedOneRow` made. Every report kind comes from `reportNames`, the list the report tabs
- * are drawn from.
+ * below still counts the controls of the row `seedOneRow` made. Every report kind comes from `savedReportViews`, the
+ * list the report tabs are drawn from.
  */
 async function seedDetails(page: Page): Promise<Fill> {
   const accounts = (await (await page.request.get("/api/v1/accounts")).json()) as {
@@ -157,11 +157,16 @@ async function seedDetails(page: Page): Promise<Fill> {
       clientId: [clientId],
       templateId: [template.id],
       id: [staged.id],
-      report: reportNames,
+      report: savedReportViews,
     },
     // The payee page reads its subject from the query, and without one it is
-    // a register filtered to a payee called nothing.
-    search: { "/payees/transactions": `?name=${encodeURIComponent(payee)}` },
+    // a register filtered to a payee called nothing. A statement is of one
+    // account and asks for it until the address names one, and a report is at
+    // its widest beside the year before.
+    search: {
+      "/payees/transactions": `?name=${encodeURIComponent(payee)}`,
+      "/reports/:report": `?accounts=${accountId}&compare=1`,
+    },
   };
 }
 
