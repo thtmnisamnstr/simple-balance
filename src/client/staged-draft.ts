@@ -8,6 +8,7 @@ import {
   type TransactionType,
 } from "../shared/domain.js";
 import { compareMoney } from "./money.js";
+import { joinedTags, tagChoice, tagsSent, type TagChoice } from "./tag-choice.js";
 
 type StageAccount = {
   id: string;
@@ -44,6 +45,7 @@ export type TransactionFormLeg = {
   categoryKind?: string;
   amount: string;
   note: string;
+  tags: TagChoice;
 };
 
 export type TransactionFormDraft = {
@@ -74,6 +76,8 @@ export type TransactionFormDraft = {
   // Carried the same way, so editing a staged row keeps the record of which
   // template it came from.
   templateId: string;
+  tags: TagChoice;
+  links: string[];
 };
 
 /**
@@ -96,14 +100,29 @@ export type RecurrenceShapeSeed = {
     categoryName?: string;
     amount?: string;
     note?: string;
+    tagIds?: string[];
+    tagNames?: string[];
   }[];
   description?: string;
   notes?: string;
+  tagIds?: string[];
+  tagNames?: string[];
 };
 
 export function stagedString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
+
+/** A stored list of text, without whatever in it is not text. */
+export const stagedStrings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : [];
+
+const stagedTags = (draft: Record<string, unknown>) =>
+  tagChoice({ tagIds: stagedStrings(draft.tagIds), tagNames: stagedStrings(draft.tagNames) });
+
+/** Every tag a stored row has: its own, and the ones on its parts. */
+export const stagedRowTags = (draft: Record<string, unknown>): TagChoice =>
+  stagedLegs(draft.legs).reduce((all, leg) => joinedTags(all, leg.tags), stagedTags(draft));
 
 function stagedType(value: unknown): TransactionType | null {
   if (typeof value !== "string") return null;
@@ -138,6 +157,7 @@ export function stagedLegs(value: unknown): TransactionFormLeg[] {
     categoryKind: stagedString(leg.categoryKind),
     amount: stagedString(leg.amount),
     note: stagedString(leg.note),
+    tags: stagedTags(leg),
   }));
 }
 
@@ -162,6 +182,8 @@ export function draftForTransactionForm(input: unknown): TransactionFormDraft {
     destinationAmount: type === "transfer" ? stagedString(draft.destinationAmount) : "",
     externalId: stagedString(draft.externalId),
     templateId: stagedString(draft.templateId),
+    tags: stagedTags(draft),
+    links: stagedStrings(draft.links),
   };
 }
 
@@ -261,6 +283,7 @@ export function templateDraftFromDraft(
         : {}),
       ...(keep(leg.amount) ? { amount: keep(leg.amount) } : {}),
       ...(keep(leg.note) ? { note: keep(leg.note) } : {}),
+      ...tagsSent(leg.tags),
     }));
   } else {
     const categoryId = keep(draft.categoryId);
@@ -270,6 +293,7 @@ export function templateDraftFromDraft(
   if (description) template.description = description;
   const notes = keep(draft.notes);
   if (notes) template.notes = notes;
+  if (draft.tags) Object.assign(template, tagsSent(draft.tags));
   return template;
 }
 
@@ -325,6 +349,7 @@ export function recurrenceShapeFromDraft(
         : {}),
       ...(keep(leg.amount) ? { amount: keep(leg.amount) } : {}),
       ...(keep(leg.note) ? { note: keep(leg.note) } : {}),
+      ...tagsSent(leg.tags),
     }));
   } else {
     const categoryId = keep(draft.categoryId);
@@ -338,5 +363,6 @@ export function recurrenceShapeFromDraft(
   if (description) shape.description = description;
   const notes = keep(draft.notes);
   if (notes) shape.notes = notes;
+  if (draft.tags) Object.assign(shape, tagsSent(draft.tags));
   return shape;
 }

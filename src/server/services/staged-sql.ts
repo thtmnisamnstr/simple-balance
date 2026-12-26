@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { LIKELY_DUPLICATE_DAYS, TRANSFER_MATCH_DAYS } from "../../shared/domain.js";
 import { stagedTransactions } from "../db/schema.js";
 import { foldedPayee } from "./payee-sql.js";
@@ -23,6 +24,39 @@ export const draftAmount = (field: string, draft: SQL = sql`${stagedTransactions
       then (${draft} ->> ${field})::numeric
   end
 )`;
+
+/** Every tag a draft names, by id and by name, on the whole of it or on a part. */
+export const DRAFT_TAG_IDS = sql`'$.**.tagIds[*]'`;
+export const DRAFT_TAG_NAMES = sql`'$.**.tagNames[*]'`;
+
+/**
+ * Whether a draft carries any of these tags. By name as well as by id, because
+ * the rows of a file that brought a new tag all name it, and committing the
+ * first of them is what makes it.
+ */
+export const draftCarriesTag = (
+  draft: SQL | AnyPgColumn,
+  userId: string,
+  tagIds: readonly string[],
+) => {
+  const ids = sql.join(
+    tagIds.map((id) => sql`${id}::text`),
+    sql`, `,
+  );
+  return sql`(
+    coalesce(jsonb_path_query_array(${draft}, ${DRAFT_TAG_IDS}) ?| array[${ids}], false)
+    or exists (
+      select 1
+      from jsonb_array_elements_text(
+        jsonb_path_query_array(${draft}, ${DRAFT_TAG_NAMES})
+      ) as named (name)
+      join tag t
+        on t.user_id = ${userId}
+        and ${foldedPayee(sql`t.name`)} = ${foldedPayee(sql`named.name`)}
+      where t.id::text in (${ids})
+    )
+  )`;
+};
 
 /** The account a draft that is not a transfer moves. */
 const accountOf = (draft: SQL) => sql`(

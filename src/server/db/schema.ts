@@ -35,6 +35,7 @@ import {
   recurrenceFrequencies,
   recurrenceMonthPolicies,
   recurrenceWeekendPolicies,
+  savedFilterPages,
   proposalKinds,
   stagedStatuses,
   themes,
@@ -404,6 +405,7 @@ export const budgetGroupPolicyEnum = pgEnum("budget_group_policy", budgetGroupPo
 export const planEnum = pgEnum("billing_plan", plans);
 export const billingOperationStateEnum = pgEnum("billing_operation_state", billingOperationStates);
 export const importBatchKindEnum = pgEnum("import_batch_kind", importBatchKinds);
+export const savedFilterPageEnum = pgEnum("saved_filter_page", savedFilterPages);
 
 export const userPreferences = pgTable(
   "user_preferences",
@@ -622,6 +624,32 @@ export const categoryGroups = pgTable(
   ],
 );
 
+/**
+ * A word somebody puts on entries: a trip, a client, "owed to me".
+ *
+ * It has no kind, no group and no budget, because a category already says what
+ * the money was for and this must not become a second way to say it. An entry
+ * names its tags by id, so renaming one is this row and nothing else.
+ */
+export const tags = pgTable(
+  "tag",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** The name with case and spacing set aside, as a category group keeps it. */
+    normalizedName: text("normalized_name").notNull(),
+    version: integer("version").default(1).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    unique("tag_user_normalized_unique").on(table.userId, table.normalizedName),
+    check("tag_version_check", sql`${table.version} >= 1`),
+  ],
+);
+
 export const importBatches = pgTable(
   "import_batch",
   {
@@ -662,6 +690,12 @@ export const transactions = pgTable(
     description: text("description"),
     payee: text("payee").notNull(),
     categoryId: uuid("category_id"),
+    // Its tags, in the order they were typed, and null for none. An array rather
+    // than a table between the two, so an entry's tags are read, compared,
+    // versioned and audited with the entry, as its category is. No foreign key
+    // can hold an array: `services/tags.ts` takes a tag off everything in the
+    // transaction that deletes it, under the lock every write naming one takes.
+    tagIds: uuid("tag_ids").array(),
     // Which template this came from, if any. Provenance rather than current
     // state, so it carries no foreign key: deleting a template is allowed and
     // leaves the transactions made from it untouched, which a restricting key
@@ -678,6 +712,11 @@ export const transactions = pgTable(
     // page shows it.
     importOrigin: uuid("import_origin"),
     notes: text("notes"),
+    // Where the papers behind this entry are: a receipt, a document in somebody's
+    // own archive. Addresses and nothing else, and nothing here ever opens one.
+    // Null rather than an empty list where there is none, so the entries without
+    // any — nearly all of them — hold no bytes for it.
+    links: text("links").array(),
     externalId: text("external_id"),
     // A transfer is a line on two statements, and each bank numbers its own.
     // `external_id` is the only reference of an entry one file brought, and
@@ -736,6 +775,12 @@ export const transactions = pgTable(
     index("transaction_user_destination_account_idx").on(table.userId, table.destinationAccountId),
     index("transaction_user_category_idx").on(table.userId, table.categoryId),
     index("transaction_user_template_idx").on(table.userId, table.templateId),
+    // Every entry with one tag. The owner is not in it because GIN has no
+    // operator for text here, and need not be: a tag's id belongs to one person.
+    // Asking for a tag implies there are some, so the planner uses it unprompted.
+    index("transaction_tags_idx")
+      .using("gin", table.tagIds)
+      .where(sql`${table.tagIds} is not null`),
     index("transaction_external_id_idx").on(table.userId, table.externalId),
     index("transaction_destination_external_id_idx")
       .on(table.userId, table.destinationExternalId)
@@ -865,6 +910,8 @@ export const transactionLegs = pgTable(
     // Null is a real answer here, not a missing one: it is the share of the
     // receipt the person chose to leave unfiled.
     categoryId: uuid("category_id"),
+    // The tags on this share alone. One on the whole entry is on the entry.
+    tagIds: uuid("tag_ids").array(),
     // The order the legs were entered in, which is the order they are shown in.
     // Nothing sorts them by amount or by name, because reordering them is an
     // edit the person made on purpose.
@@ -901,6 +948,9 @@ export const transactionLegs = pgTable(
       table.categoryId,
       table.transactionId,
     ),
+    index("transaction_leg_tags_idx")
+      .using("gin", table.tagIds)
+      .where(sql`${table.tagIds} is not null`),
     check("transaction_leg_ordinal_check", sql`${table.ordinal} >= 0`),
     check("transaction_leg_amount_check", sql`${table.amount} >= 0`),
     check(
@@ -1255,6 +1305,35 @@ export const changeProposals = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index("change_proposal_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+/**
+ * A view of Transactions or Reports somebody named to come back to.
+ *
+ * What it narrows by is JSON checked on the way in, and the accounts, category
+ * and tags it names carry no foreign key, for the reason a template's do not: a
+ * key would take the view with an old account. One that names something gone
+ * says so when it is opened, and shows nothing in its place.
+ */
+export const savedFilters = pgTable(
+  "saved_filter",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    page: savedFilterPageEnum("page").notNull(),
+    name: text("name").notNull(),
+    /** The name with case and spacing set aside, which is what two of them share. */
+    normalizedName: text("normalized_name").notNull(),
+    filters: jsonb("filters").notNull(),
+    version: integer("version").default(1).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    unique("saved_filter_user_page_name_unique").on(table.userId, table.page, table.normalizedName),
+    check("saved_filter_version_check", sql`${table.version} >= 1`),
+  ],
 );
 
 /**
@@ -1738,6 +1817,7 @@ export const budgetEntries = pgTable(
 );
 
 export type CategoryRow = typeof categories.$inferSelect;
+export type TagRow = typeof tags.$inferSelect;
 export type TransactionRow = typeof transactions.$inferSelect;
 export type TransactionLegRow = typeof transactionLegs.$inferSelect;
 export type StagedTransactionRow = typeof stagedTransactions.$inferSelect;

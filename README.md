@@ -300,7 +300,7 @@ Do not cut a version. Releases are the owner's.
 Bank sync, account sharing, attachments, and reconciliation. What is planned, in
 what order, and the evidence behind each is in the
 [roadmap](docs/roadmap.md), which also says what is deliberately not planned and
-why, market prices among it. Tags are planned and not built.
+why, market prices among it.
 
 ## More
 

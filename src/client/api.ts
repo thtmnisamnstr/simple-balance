@@ -712,6 +712,28 @@ export type TransactionLeg = {
   category: Category | null;
   amount: string;
   note: string | null;
+  /** Missing from a 0.2.2 server, which can answer while a release rolls out. */
+  tags?: TagReference[];
+};
+
+export type TagReference = { id: string; name: string };
+export type Tag = TagReference & { version: number };
+export type TagSummary = Tag & {
+  transactionCount: number;
+  stagedTransactionCount: number;
+  totalCount: number;
+};
+
+export type TagMergeResult = {
+  targetTag: Tag;
+  mergedSourceTagIds: string[];
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
+};
+
+export type TagDeleteResult = {
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
 };
 
 export type Transaction = {
@@ -724,6 +746,8 @@ export type Transaction = {
   category?: Category | null;
   notes?: string | null;
   externalId?: string | null;
+  tags?: TagReference[];
+  links?: string[];
   /** The template it was started from, which an edit has to send back to keep. */
   templateId?: string | null;
   sourceAccountId?: string | null;
@@ -787,6 +811,9 @@ export type TransactionBulkEditPatch = {
   description?: string | null;
   notes?: string | null;
   type?: EntryType;
+  addTagIds?: string[];
+  addTagNames?: string[];
+  removeTagIds?: string[];
 };
 
 export type StagedTransaction = {
@@ -858,6 +885,9 @@ export type StagedBulkEditPatch = {
   description?: string | null;
   notes?: string | null;
   type?: EntryType;
+  addTagIds?: string[];
+  addTagNames?: string[];
+  removeTagIds?: string[];
 };
 
 /**

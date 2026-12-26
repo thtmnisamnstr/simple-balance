@@ -387,7 +387,7 @@ describe("the programs whose exports are known", () => {
   });
 
   it("reads Sure's spending, which it writes without a minus, as spending", () => {
-    const { program, said } = guessed(
+    const { program, said, mapping } = guessed(
       lines(
         "date,account_name,amount,name,category,tags,notes,currency",
         "2026-01-21,Rewards Card,20.0,Hotel,Travel,,,USD",
@@ -395,6 +395,7 @@ describe("the programs whose exports are known", () => {
       ),
     );
     expect(program?.id).toBe("sure");
+    expect(mapping.tags).toBe("tags");
     expect(said.map(([type]) => type)).toEqual(["withdrawal", "deposit"]);
   });
 
@@ -407,7 +408,11 @@ describe("the programs whose exports are known", () => {
       ),
     );
     expect(program?.id).toBe("monarch");
-    expect(mapping).toMatchObject({ payee: "Merchant", description: "Original Statement" });
+    expect(mapping).toMatchObject({
+      payee: "Merchant",
+      description: "Original Statement",
+      tags: "Tags",
+    });
     expect(notMoved).toBe(1);
   });
 

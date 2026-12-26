@@ -329,12 +329,15 @@ async function readHalves(db: Executor, actor: Actor, { stagedId, other }: Pair)
  *
  * The record that stays decides everything only one can say: an entry's own
  * date and payee, because balances have been read off it, and otherwise the
- * withdrawal's, because that is the day the money left. Notes are the exception
- * and both are kept, since somebody may have written them.
+ * withdrawal's, because that is the day the money left. Notes, tags and links
+ * are the exception and both are kept, since somebody may have written them.
  */
 function transferOf(withdrawal: Withdrawal, deposit: Deposit, kept: EntryHalf): TransactionDraft {
   const gone = kept.type === "withdrawal" ? deposit : withdrawal;
   const notes = [...new Set([kept.notes, gone.notes].filter(Boolean))].join("\n\n");
+  const both = (field: "tagIds" | "tagNames" | "links") => [
+    ...new Set([...(kept[field] ?? []), ...(gone[field] ?? [])]),
+  ];
   return {
     type: "transfer",
     date: kept.date,
@@ -344,6 +347,9 @@ function transferOf(withdrawal: Withdrawal, deposit: Deposit, kept: EntryHalf): 
     externalId: withdrawal.externalId ?? null,
     destinationExternalId: deposit.externalId ?? null,
     templateId: kept.templateId ?? gone.templateId ?? null,
+    tagIds: both("tagIds"),
+    tagNames: both("tagNames"),
+    links: both("links"),
     fromAccountId: withdrawal.fromAccountId,
     toAccountId: deposit.toAccountId,
     sourceAmount: withdrawal.amount,
@@ -717,7 +723,13 @@ export async function undoTransferJoin(
         actor,
         transfer.row.id,
         {
-          draft: await withCategoryFound(tx, actor, before),
+          draft: {
+            ...(await withCategoryFound(tx, actor, before)),
+            // Said outright, because an edit that says nothing of them keeps
+            // the ones the transfer has from both halves.
+            tagIds: before.tagIds ?? [],
+            links: before.links ?? [],
+          },
           expectedVersion,
           // What it goes back to was in the books before anybody joined it.
           allowDuplicate: true,

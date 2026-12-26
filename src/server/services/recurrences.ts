@@ -44,6 +44,8 @@ import {
 } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { insertRecurringStages } from "./staging.js";
+import { keptTags } from "./tags.js";
+import { withWhatItKeeps } from "./transactions.js";
 import { log } from "../log.js";
 
 /** The schedule as the date arithmetic wants it. */
@@ -572,9 +574,7 @@ export async function createRecurrence(
     // that lock; without it an account could be deleted while a recurrence
     // naming it was being created, and every occurrence after was flagged.
     await lockAccountReferences(tx, actor, shapeAccountIds(parsed.shape));
-    if (parsed.shape.categoryId || parsed.shape.legs?.some((leg) => leg.categoryId)) {
-      await lockCategoryNamespace(tx, actor);
-    }
+    await lockCategoryNamespace(tx, actor);
     await lockRecurrenceNamespace(tx, actor);
     await assertNameAvailable(tx, actor, parsed.name);
     await assertReferencesAreOwned(tx, actor, parsed.shape);
@@ -595,7 +595,7 @@ export async function createRecurrence(
       .values({
         userId: actor.userId,
         name: parsed.name,
-        shape: parsed.shape,
+        shape: await keptTags(tx, actor, parsed.shape),
         notifyOnCreate: parsed.notifyOnCreate,
         ...columns,
         proposesFrom,
@@ -619,12 +619,12 @@ export async function updateRecurrence(
   input: unknown,
   transaction?: DbTransaction,
 ) {
-  const changes = recurrenceUpdateSchema.parse(input);
+  const { shape: said, ...changes } = recurrenceUpdateSchema.parse(input);
   return withTransaction(transaction, async (tx) => {
     // Same order as the create, for the same race. A patch with no shape
     // names no account or category and needs neither lock.
-    if (changes.shape) await lockAccountReferences(tx, actor, shapeAccountIds(changes.shape));
-    if (changes.shape?.categoryId || changes.shape?.legs?.some((leg) => leg.categoryId)) {
+    if (said) {
+      await lockAccountReferences(tx, actor, shapeAccountIds(said));
       await lockCategoryNamespace(tx, actor);
     }
     await lockRecurrenceNamespace(tx, actor);
@@ -640,9 +640,8 @@ export async function updateRecurrence(
     if (changes.name !== undefined) {
       await assertNameAvailable(tx, actor, changes.name, id);
     }
-    if (changes.shape !== undefined) {
-      await assertReferencesAreOwned(tx, actor, changes.shape);
-    }
+    const shape = said && (await keptTags(tx, actor, withWhatItKeeps(before.shape, said)));
+    if (shape) await assertReferencesAreOwned(tx, actor, shape);
     // Merged onto what is stored and re-parsed, so leaving a field out keeps
     // it and every refusal the full schema makes still applies to the result.
     const schedule = recurrenceScheduleSchema.parse({
@@ -662,7 +661,7 @@ export async function updateRecurrence(
     if (
       patchChangesNothing(before, {
         name: changes.name,
-        shape: changes.shape,
+        shape,
         notifyOnCreate: changes.notifyOnCreate,
         ...columns,
       })
@@ -676,7 +675,7 @@ export async function updateRecurrence(
       .update(recurrences)
       .set({
         ...(changes.name !== undefined ? { name: changes.name } : {}),
-        ...(changes.shape !== undefined ? { shape: changes.shape } : {}),
+        ...(shape ? { shape } : {}),
         ...(changes.notifyOnCreate !== undefined ? { notifyOnCreate: changes.notifyOnCreate } : {}),
         ...columns,
         nextOccurrenceDate: nextOccurrenceDateFor({

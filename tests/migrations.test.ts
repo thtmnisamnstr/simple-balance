@@ -483,6 +483,52 @@ describe("migration baseline", () => {
   });
 
   /**
+   * Links, tags and saved filters only add: columns with no default, which
+   * rewrite no row and which a 0.2.2 replica writes entries without, and new
+   * tables, each distributed in its own file as `0030`'s is.
+   */
+  it.each([
+    ["0036_entry_links.sql", [], [`"ledger_transaction" ADD COLUMN "links" text[]`]],
+    [
+      "0037_tags.sql",
+      ["tag"],
+      [
+        `"transaction_leg" ADD COLUMN "tag_ids" uuid[]`,
+        `"ledger_transaction" ADD COLUMN "tag_ids" uuid[]`,
+      ],
+    ],
+    ["0038_saved_filters.sql", ["saved_filter"], []],
+  ])("adds what %s adds and rewrites nothing", async (file, tables, columns) => {
+    const statements = (await readFile(path.join(migrationDirectory, file), "utf8"))
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    expect([...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1])).toEqual(
+      tables,
+    );
+    expect(
+      [...statements.matchAll(/ALTER TABLE ("[a-z_]+" ADD COLUMN [^;]*);/g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual(columns);
+    expect(statements).not.toMatch(/\bDROP\b(?! constraint (tag|saved_filter)_pkey)/i);
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+    for (const table of tables) {
+      expect(statements).toContain(
+        `create_distributed_table('${table}', 'user_id', colocate_with => 'user_preferences')`,
+      );
+      expect(statements.indexOf(`create_distributed_table('${table}'`)).toBeLessThan(
+        statements.indexOf(`ADD CONSTRAINT "${table}_user_id_auth_user_id_fk"`),
+      );
+      expect(statements).toContain("ON DELETE cascade");
+    }
+    for (const [index] of statements.matchAll(/CREATE INDEX [^;]*;/g)) {
+      expect(index).toMatch(/WHERE "\w+"\."tag_ids" is not null;$/);
+    }
+  });
+
+  /**
    * 0026 is written and unreleased, so it can still be regenerated, and a
    * regeneration is where its two promises break without anybody meaning
    * them to. The columns are metadata-only: two nullable origins and a kind

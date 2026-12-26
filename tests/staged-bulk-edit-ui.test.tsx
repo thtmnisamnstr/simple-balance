@@ -239,6 +239,19 @@ describe("editing staged rows in bulk", () => {
     expect(Object.keys((bulkBodies[0] as { patch: object }).patch)).toEqual(["categoryId"]);
   });
 
+  it("adds a tag by name, which nothing here has until the rows are committed", async () => {
+    const bulkBodies = stubQueue([withdrawal, deposit]);
+    renderStaging();
+    expect(await screen.findByText("Market")).toBeInTheDocument();
+    select("Market");
+    const dialog = within(await openEditor());
+    fireEvent.click(dialog.getByText("Add tags"));
+    fireEvent.change(dialog.getByLabelText("Tag to add"), { target: { value: "Italy" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Apply changes" }));
+    await waitFor(() => expect(bulkBodies).toHaveLength(1));
+    expect(bulkBodies[0]!.patch).toEqual({ addTagNames: ["Italy"] });
+  });
+
   it("represents an emptied field as an explicit clear", async () => {
     const bulkBodies = stubQueue([withdrawal]);
     renderStaging();

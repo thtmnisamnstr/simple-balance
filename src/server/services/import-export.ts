@@ -19,6 +19,8 @@ import {
   APP_CSV_EXTERNAL_ID_COLUMN,
   APP_CSV_FORMAT,
   APP_CSV_LEGS_COLUMN,
+  APP_CSV_LINKS_COLUMN,
+  APP_CSV_TAGS_COLUMN,
   csvCell,
   csvFileLine,
   csvMappingSchema,
@@ -30,6 +32,7 @@ import {
   isAppExportCsv,
   normalizeCsvRows,
   parseExportedLegs,
+  readCsvTags,
   restoreNeutralizedCell,
   rowsToCsv,
   suggestCsvAccountColumn,
@@ -429,7 +432,21 @@ function appExportDraft(
       categoryName: z.string().trim().min(1).max(120).nullable().optional(),
     })
     .safeParse(roundtripJson);
-  const legs = parseExportedLegs(row[APP_CSV_LEGS_COLUMN]);
+  const names = z.array(z.string());
+  const { tagNames, legTagNames, links } = z
+    .object({
+      tagNames: names.optional().catch(undefined),
+      legTagNames: z.array(names).optional().catch(undefined),
+      links: names.optional().catch(undefined),
+    })
+    .catch({})
+    .parse(roundtripJson);
+  const split = parseExportedLegs(row[APP_CSV_LEGS_COLUMN]);
+  const legs =
+    split &&
+    split.map((leg, index) =>
+      legTagNames?.[index]?.length ? { ...leg, tagNames: legTagNames[index] } : leg,
+    );
   // An unreadable split costs the split, not the row. Returning here threw away
   // the date, payee, amount and account the file stated perfectly clearly, and
   // left somebody an empty row and one complaint; every other unreadable field
@@ -480,6 +497,8 @@ function appExportDraft(
       (roundtripExtras.success ? roundtripExtras.data.externalId : undefined) ||
       restoreNeutralizedCell(row[APP_CSV_EXTERNAL_ID_COLUMN] || "") ||
       null,
+    tagNames: tagNames ?? readCsvTags(csvCell(row, APP_CSV_TAGS_COLUMN)),
+    links: links ?? csvCell(row, APP_CSV_LINKS_COLUMN).split(/\s+/).filter(Boolean),
   };
   // The JSON alone, because a column of its own would be blank on every row of
   // a file from a release that has none.
@@ -1842,6 +1861,8 @@ const APP_CSV_EXPORT_COLUMNS = [
   "notes",
   "roundtrip_text_json",
   APP_CSV_ACCOUNT_COLUMN,
+  APP_CSV_TAGS_COLUMN,
+  APP_CSV_LINKS_COLUMN,
   "source_account_id",
   "source_account_name",
   "source_amount",
@@ -1863,6 +1884,8 @@ const APP_CSV_EXPORT_COLUMNS = [
  * `roundtrip_text_json`, so a hundred rows can be a hundred times a hundred
  * rows.
  */
+const tagNamesOf = (tagged: { tags: { name: string }[] }) => tagged.tags.map((tag) => tag.name);
+
 export async function exportTransactionsCsv(
   actor: Actor,
   query: unknown,
@@ -1930,8 +1953,15 @@ export async function exportTransactionsCsv(
       ...(transaction.destinationExternalId
         ? { destinationExternalId: transaction.destinationExternalId }
         : {}),
+      ...(transaction.tags.length ? { tagNames: tagNamesOf(transaction) } : {}),
+      ...(transaction.legs.some((leg) => leg.tags.length)
+        ? { legTagNames: transaction.legs.map(tagNamesOf) }
+        : {}),
+      ...(transaction.links.length ? { links: transaction.links } : {}),
     }),
     [APP_CSV_ACCOUNT_COLUMN]: (transaction.sourceAccount ?? transaction.destinationAccount)?.name,
+    [APP_CSV_TAGS_COLUMN]: tagNamesOf(transaction).join(", "),
+    [APP_CSV_LINKS_COLUMN]: transaction.links.join(" "),
     source_account_id: transaction.sourceAccountId,
     source_account_name: transaction.sourceAccount?.name,
     source_amount: transaction.sourceAmount,
@@ -1951,6 +1981,8 @@ export async function exportTransactionsCsv(
       APP_CSV_EXTERNAL_ID_COLUMN,
       "notes",
       APP_CSV_ACCOUNT_COLUMN,
+      APP_CSV_TAGS_COLUMN,
+      APP_CSV_LINKS_COLUMN,
       "source_account_name",
       "destination_account_name",
     ],

@@ -26,6 +26,8 @@ const DISTRIBUTION = [
   "drizzle/0028_oauth_provider_tables.sql",
   "drizzle/0030_change_proposals.sql",
   "drizzle/0032_transfer_joins.sql",
+  "drizzle/0037_tags.sql",
+  "drizzle/0038_saved_filters.sql",
 ];
 
 /**

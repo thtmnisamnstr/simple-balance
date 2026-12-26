@@ -188,12 +188,13 @@ describe("choosing a field from the sort menu", () => {
     cleanup();
   });
 
-  it("gives every count and money field on the three menus a descending lean", () => {
+  it("gives every count and money field on every menu a descending lean", () => {
     const menus = client.filter((file) => /SortFields = \[/.test(file.code));
     expect(menus.map((file) => file.path).sort()).toEqual([
       "src/client/pages/AccountsPage.tsx",
       "src/client/pages/CategoriesPage.tsx",
       "src/client/pages/PayeesPage.tsx",
+      "src/client/pages/TagsPage.tsx",
     ]);
     const unleaned = menus.flatMap((file) =>
       [...file.code.matchAll(/\{ field: "(balance|committed|staged|total)"[^}]*\}/g)]

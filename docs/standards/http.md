@@ -281,6 +281,19 @@ stolen from (`src/server/api.ts:2163-2171`).
 | `GET /api/v1/payees/duplicates` | `ledger:read` |
 | `POST /api/v1/payees/merge` | `ledger:write` |
 
+### Tags
+
+| Route | Scope |
+| --- | --- |
+| `GET /api/v1/tags` | `ledger:read` |
+| `GET /api/v1/tags/summaries` | `ledger:read` |
+| `PUT /api/v1/tags/{id}` | `ledger:write` |
+| `DELETE /api/v1/tags/{id}` | `ledger:write` |
+| `POST /api/v1/tags:merge` | `ledger:write` |
+
+There is no create. Naming one in `tagNames` on an entry is what makes it, as a
+payee is made by being written.
+
 ### Transactions
 
 | Route | Scope |
@@ -826,6 +839,13 @@ only for template mass edits.
 - **`null`** means clear it. It is only accepted where the field is nullable.
 - **`""`** is refused. An empty string is what an unfilled form control sends,
   and reading it as "clear this" turns a mis-click into a data loss.
+
+A transaction or a staged row is sent whole, and three things on it are read the
+first way and not as cleared when they are missing: its tags, on it and on each
+part of a split, its links, and a transfer's `destinationExternalId`. Each arrived
+after clients that send the whole entry back, and one of those had never heard of
+it. An empty list or `null` takes tags or links off (`withWhatItKeeps`,
+`src/server/services/transactions.ts`).
 
 The budgeting schemas already follow it: `activeTo` present and null ends a
 plan, absent leaves it alone (`src/shared/domain.ts:2028-2059`). So does the

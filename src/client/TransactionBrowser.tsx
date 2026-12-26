@@ -68,7 +68,9 @@ import {
   largestStagedLeg,
   recurrenceShapeFromDraft,
   stagedLegs,
+  stagedRowTags,
   stagedString,
+  stagedStrings,
   summarizeStagedDraft,
   templateDraftFromDraft,
 } from "./staged-draft.js";
@@ -92,13 +94,17 @@ import {
   BulkEditDescriptionField,
   BulkEditNotesField,
   BulkEditPayeeField,
+  BulkEditTagFields,
   bulkEditFields,
+  bulkTagPatch,
   emptyBulkEditEnabled,
   emptyBulkEditValues,
   type BulkEditField,
   type BulkEditValues,
 } from "./bulk-edit.js";
 import { useDateRange } from "./date-range.js";
+import { everyTag, shownDraftTags } from "./tag-choice.js";
+import { EntryMarks, useTags } from "./tags.js";
 import {
   RecurrenceForm,
   TemplateForm,
@@ -164,6 +170,7 @@ export function TransactionBrowser({
   fixedCategoryId,
   fixedTemplateId,
   fixedPayee,
+  fixedTagId,
   initialType,
   allowCreate = true,
   createRefusal,
@@ -195,6 +202,7 @@ export function TransactionBrowser({
   fixedCategoryId?: string;
   fixedTemplateId?: string;
   fixedPayee?: string;
+  fixedTagId?: string;
   initialType?: TransactionType;
   allowCreate?: boolean;
   /**
@@ -262,6 +270,7 @@ export function TransactionBrowser({
     categoryId: fixedCategoryId || undefined,
     templateId: fixedTemplateId || undefined,
     payee: fixedPayee || undefined,
+    tagIds: fixedTagId || undefined,
     includeDeleted: showDeleted ? "true" : undefined,
   };
   // What this view is narrowed BY, which is never what it is ABOUT. The four
@@ -303,6 +312,7 @@ export function TransactionBrowser({
     ...(fixedCategoryId ? { categoryId: fixedCategoryId } : {}),
     ...(fixedTemplateId ? { templateId: fixedTemplateId } : {}),
     ...(fixedPayee ? { payee: fixedPayee } : {}),
+    ...(fixedTagId ? { tagIds: [fixedTagId] } : {}),
     includeDeleted: showDeleted,
   };
   const selectionConstraintKey = JSON.stringify(bulkFilter);
@@ -336,6 +346,7 @@ export function TransactionBrowser({
     categoryId: fixedCategoryId,
     templateId: fixedTemplateId,
     payee: fixedPayee,
+    tagIds: fixedTagId,
     accountId: selectedAccountId || undefined,
     type: type || undefined,
     search: settledSearch || undefined,
@@ -351,7 +362,8 @@ export function TransactionBrowser({
           limit: "100",
         })}`,
       ),
-    enabled: includeStaged && Boolean(fixedCategoryId || fixedTemplateId || fixedPayee),
+    enabled:
+      includeStaged && Boolean(fixedCategoryId || fixedTemplateId || fixedPayee || fixedTagId),
   });
   const accounts = useQuery({
     queryKey: ["accounts"],
@@ -585,6 +597,8 @@ export function TransactionBrowser({
   const typeChangeUnavailable =
     explicitSelectionHasMissingRows || selectionContainsTransfers || selectionContainsSplits;
   const typeChangeBlocked = bulkEnabled.type && typeChangeUnavailable;
+  const { tags } = useTags();
+  const bulkTags = bulkTagPatch(bulkEnabled, bulkValues, tags);
   const hasEnabledBulkField = bulkEditFields.some((field) => bulkEnabled[field]);
   const filterSelectionReady =
     selection.mode === "ids" ||
@@ -602,6 +616,7 @@ export function TransactionBrowser({
     filterSelectionReady &&
     hasEnabledBulkField &&
     enabledRequiredValuesAreValid &&
+    !bulkTags.blockedBecause &&
     !accountChangeBlocked &&
     !categoryChangeBlocked &&
     !typeChangeBlocked;
@@ -623,29 +638,31 @@ export function TransactionBrowser({
         ? "Change at least one field above."
         : !enabledRequiredValuesAreValid
           ? "Fill in the fields you switched on."
-          : accountChangeBlocked
-            ? // Each cause its own sentence. One fixed "more than one currency"
-              // was false for a selection holding a transfer, one with rows
-              // off screen, and one in a single currency where the account
-              // simply had not been chosen yet.
-              explicitSelectionHasMissingRows
-              ? "Account cannot be edited across the selection until every selected row is visible."
-              : selectionContainsTransfers
-                ? "Account cannot be edited across the selection while a transfer is in it."
-                : selectedCurrencies.length !== 1
-                  ? "Account cannot be edited across a selection in more than one currency."
-                  : `Choose an account in ${selectedCurrencies[0]}.`
-            : categoryChangeBlocked
-              ? explicitSelectionHasMissingRows
-                ? "Category cannot be edited across the selection until every selected row is visible."
-                : "A split cannot be flattened into one category."
-              : typeChangeBlocked
+          : bulkTags.blockedBecause
+            ? bulkTags.blockedBecause
+            : accountChangeBlocked
+              ? // Each cause its own sentence. One fixed "more than one currency"
+                // was false for a selection holding a transfer, one with rows
+                // off screen, and one in a single currency where the account
+                // simply had not been chosen yet.
+                explicitSelectionHasMissingRows
+                ? "Account cannot be edited across the selection until every selected row is visible."
+                : selectionContainsTransfers
+                  ? "Account cannot be edited across the selection while a transfer is in it."
+                  : selectedCurrencies.length !== 1
+                    ? "Account cannot be edited across a selection in more than one currency."
+                    : `Choose an account in ${selectedCurrencies[0]}.`
+              : categoryChangeBlocked
                 ? explicitSelectionHasMissingRows
-                  ? "Type cannot be edited across the selection until every selected row is visible."
-                  : selectionContainsTransfers
-                    ? "A transfer cannot become a deposit or a withdrawal."
-                    : "A split cannot change direction, because each leg's category was chosen for the way it runs."
-                : undefined;
+                  ? "Category cannot be edited across the selection until every selected row is visible."
+                  : "A split cannot be flattened into one category."
+                : typeChangeBlocked
+                  ? explicitSelectionHasMissingRows
+                    ? "Type cannot be edited across the selection until every selected row is visible."
+                    : selectionContainsTransfers
+                      ? "A transfer cannot become a deposit or a withdrawal."
+                      : "A split cannot change direction, because each leg's category was chosen for the way it runs."
+                  : undefined;
   // The selection bar's two buttons, in the same first-unmet order.
   const bulkActionBlockedBecause = !filterSelectionReady
     ? "Wait for the selection to be counted."
@@ -745,6 +762,7 @@ export function TransactionBrowser({
         queryClient.invalidateQueries({ queryKey: ["forecast"] }),
         queryClient.invalidateQueries({ queryKey: ["audit-events"] }),
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
         queryClient.invalidateQueries({ queryKey: ["payees"] }),
       ]);
     },
@@ -864,6 +882,7 @@ export function TransactionBrowser({
     ...(bulkEnabled.description ? { description: bulkValues.description.trim() || null } : {}),
     ...(bulkEnabled.notes ? { notes: bulkValues.notes.trim() || null } : {}),
     ...(bulkEnabled.type ? { type: bulkValues.type } : {}),
+    ...bulkTags.patch,
   });
 
   /** The same selection contract backs both the bulk edit and the bulk delete. */
@@ -1250,6 +1269,11 @@ export function TransactionBrowser({
                             <span>{stagedPayee}</span>
                             <Badge tone="amber">Staged</Badge>
                           </div>
+                          <EntryMarks
+                            payee={stagedPayee}
+                            tags={shownDraftTags(stagedRowTags(draft), tags)}
+                            links={stagedStrings(draft.links)}
+                          />
                         </th>
                         <td>{stagedSummary.account}</td>
                         {/* The draft's own category, not a literal dash. This cell
@@ -1385,6 +1409,11 @@ export function TransactionBrowser({
                                 </Link>
                               </strong>
                               <span>{transaction.description || meta.label}</span>
+                              <EntryMarks
+                                payee={transaction.payee}
+                                tags={everyTag(transaction)}
+                                links={transaction.links ?? []}
+                              />
                             </div>
                             {/* In words as well as struck through: a line through
                               the text is a style, and a screen reader read a
@@ -1642,6 +1671,7 @@ export function TransactionBrowser({
             initialAccountId={fixedAccountId}
             initialCategoryId={fixedCategoryId}
             initialPayee={fixedPayee}
+            initialTagId={fixedTagId}
             initialType={initialType}
             onDone={() => setEditing(null)}
           />
@@ -1882,6 +1912,13 @@ export function TransactionBrowser({
             />
 
             <BulkEditNotesField
+              values={bulkValues}
+              enabled={bulkEnabled}
+              onEnabled={setBulkFieldEnabled}
+              onValue={setBulkFieldValues}
+            />
+
+            <BulkEditTagFields
               values={bulkValues}
               enabled={bulkEnabled}
               onEnabled={setBulkFieldEnabled}

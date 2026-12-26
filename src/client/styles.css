@@ -1310,6 +1310,107 @@ input[type="radio"] {
   gap: 7px;
 }
 
+/* Tags on a row, and in the field that gives them. Not badges: a badge says a
+   state the row is in, and these are what somebody typed. A name is broken
+   rather than cut short, because two that start alike are told apart by the
+   end. */
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 400;
+  list-style: none;
+}
+
+.tag-list > li {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+}
+
+:is(td, th) .tag-list {
+  margin-top: 5px;
+}
+
+/* The link is the whole chip, so it is as tall as what somebody aims at. */
+.tag > a,
+.tag:not(:has(> :is(a, button))) {
+  padding: 3px 7px;
+}
+
+.tag > a {
+  color: inherit;
+}
+
+.tag:has(> button) {
+  padding-left: 7px;
+}
+
+.tag-remove {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.tag-remove:hover {
+  color: var(--ink);
+  background: var(--fill-subtle);
+}
+
+.entry-link {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 4px;
+}
+
+.tags-input,
+.links-input {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+
+.tags-input > small,
+.links-input-footer > small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.links-input-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
 .empty-state {
   display: grid;
   min-height: 250px;
@@ -3316,7 +3417,7 @@ input[type="radio"] {
 
 .category-legs {
   display: grid;
-  gap: 8px;
+  gap: 12px;
 }
 
 /* Category, amount, note, remove. The category takes the slack because it is
@@ -3324,8 +3425,12 @@ input[type="radio"] {
 .category-leg {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.5fr) auto;
-  gap: 8px;
+  gap: 6px 8px;
   align-items: start;
+}
+
+.category-leg-tags {
+  grid-column: 1 / -1;
 }
 
 .category-legs-footer {

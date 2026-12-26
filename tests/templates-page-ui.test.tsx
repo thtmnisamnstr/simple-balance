@@ -269,6 +269,18 @@ describe("the templates screen", () => {
    * parity register carried them as "declared rather than argued" — a gap with
    * nothing behind it but that nobody had added the controls.
    */
+  it("adds a tag across the selection", async () => {
+    const posts = stubApi([rent, coffee]);
+    await renderPage([rent, coffee]);
+    fireEvent.click(screen.getByLabelText("Select Rent"));
+    fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
+    fireEvent.click(screen.getByText("Add tags"));
+    fireEvent.change(screen.getByLabelText("Tag to add"), { target: { value: "Flat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect((posts[0]!.body as { patch: unknown }).patch).toEqual({ addTagNames: ["Flat"] });
+  });
+
   it("sets a description and notes across the selection", async () => {
     const posts = stubApi([rent, coffee]);
     await renderPage([rent, coffee]);

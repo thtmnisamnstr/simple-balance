@@ -20,6 +20,7 @@ const SERVICES = path.join(import.meta.dirname, "..", "src/server/services");
 const ALWAYS_A_CHANGE: Record<string, string> = {
   mergeCategories: "rewrites only rows that name a category being merged away, so each one moves",
   mergePayees: "rewrites only rows that carry a payee being merged away, so each one moves",
+  replaceTags: "rewrites only entries that carry a tag being merged away or deleted",
   deleteStageBatch: "takes rows still in the queue out of it, which changes their status",
   commitBatch: "turns queued rows into transactions, which changes their status",
   voidTransactions: "passes over a row already deleted and voids the rest",

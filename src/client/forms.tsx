@@ -85,6 +85,15 @@ import {
   type RecurrenceShapeSeed,
   type TransactionFormLeg,
 } from "./staged-draft.js";
+import {
+  hasTags,
+  joinedTags,
+  linksSent,
+  tagChoice,
+  tagsSent,
+  type TagChoice,
+} from "./tag-choice.js";
+import { LinksInput, TagsInput } from "./tags.js";
 import { currencyOptionLabel, currencyOptions } from "./select-options.js";
 import { calendarDateInTimezone, useTimezone, useToday } from "./timezone.js";
 import { newIdempotencyKey } from "./idempotency.js";
@@ -435,10 +444,13 @@ export function draftFromTransaction(transaction: Transaction): TransactionDraft
             categoryId: part.categoryId,
             amount: leg(part.amount),
             note: part.note,
+            tagIds: part.tags?.map((tag) => tag.id),
           })),
         }
       : {}),
     notes: transaction.notes,
+    tagIds: transaction.tags?.map((tag) => tag.id),
+    links: transaction.links,
     externalId: transaction.externalId,
     // Not shown and not edited, and sent back all the same: the save replaces
     // the entry whole, so one it left out was one the edit took off.
@@ -861,6 +873,7 @@ function CategoryLegs({
   onCategoryChange,
   legs,
   onLegsChange,
+  onUnsplit,
   total,
   requireBalance = true,
   currency,
@@ -871,6 +884,8 @@ function CategoryLegs({
   onCategoryChange: (categoryId: string, categoryName: string) => void;
   legs: TransactionFormLeg[];
   onLegsChange: (legs: TransactionFormLeg[]) => void;
+  /** Hands back the tags of the one part left when a split is a split no more. */
+  onUnsplit: (tags: TagChoice) => void;
   total: string;
   // A template's amounts are optional by design, so its split is not asked to
   // add up to anything until it is used.
@@ -890,7 +905,12 @@ function CategoryLegs({
     categoryName: "",
     amount: "",
     note: "",
+    tags: tagChoice(),
   });
+  // The parts whose tag box somebody opened. One each under up to fifty parts
+  // would be fifty boxes nobody asked for.
+  const [tagging, setTagging] = useState<ReadonlySet<string>>(new Set());
+  const openTags = (formKey: string) => setTagging(new Set([...tagging, formKey]));
   const replace = (index: number, changes: Partial<TransactionFormLeg>) =>
     onLegsChange(legs.map((leg, at) => (at === index ? { ...leg, ...changes } : leg)));
   const remainderId = useId();
@@ -922,10 +942,7 @@ function CategoryLegs({
             // A total nobody has settled yet stays the total's question: the
             // leg would show the text as an amount and not ask about it.
             const amount = isMoney(total) ? total : "";
-            onLegsChange([
-              { id: "", formKey: nextLegKey(), categoryId, categoryName, amount, note: "" },
-              blank(),
-            ]);
+            onLegsChange([{ ...blank(), categoryId, categoryName, amount }, blank()]);
           }}
         >
           Split across categories
@@ -997,11 +1014,36 @@ function CategoryLegs({
               // dropped along with the row.
               const [only] = rest;
               onCategoryChange(only?.categoryId ?? "", only?.categoryName ?? "");
+              if (only) onUnsplit(only.tags);
               onLegsChange([]);
             }}
           >
             Remove
           </button>
+          <div className="category-leg-tags">
+            {tagging.has(leg.formKey) || hasTags(leg.tags) ? (
+              <TagsInput
+                autoFocus={tagging.has(leg.formKey)}
+                label={`Add a tag to category ${index + 1}`}
+                value={leg.tags}
+                onChange={(tags) => {
+                  // Kept open, or taking the last tag off would take the box
+                  // and the focus in it away.
+                  openTags(leg.formKey);
+                  replace(index, { tags });
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="link-button"
+                aria-label={`Add tags to category ${index + 1}`}
+                onClick={() => openTags(leg.formKey)}
+              >
+                Add tags
+              </button>
+            )}
+          </div>
         </div>
       ))}
       <div className="category-legs-footer">
@@ -1039,6 +1081,30 @@ function CategoryLegs({
         </small>
       </div>
     </div>
+  );
+}
+
+/** The tags field of every form that has one, asked in the same words. */
+function TagsField({
+  path,
+  value,
+  onChange,
+}: {
+  /** What the request calls the thing the tags are on. */
+  path: "draft" | "shape";
+  value: TagChoice;
+  onChange: (next: TagChoice) => void;
+}) {
+  return (
+    <Field
+      label="Tags"
+      optional
+      hint="Mark entries across categories, such as a trip or money somebody owes you."
+      as="group"
+      name={[`${path}.tagIds`, `${path}.tagNames`]}
+    >
+      <TagsInput value={value} onChange={onChange} />
+    </Field>
   );
 }
 
@@ -1249,10 +1315,12 @@ export function TemplateForm({
         "",
       amount: leg.amount ?? "",
       note: leg.note ?? "",
+      tags: tagChoice(leg),
     })),
   );
   const [description, setDescription] = useState(source.description ?? "");
   const [notes, setNotes] = useState(source.notes ?? "");
+  const [tags, setTags] = useState(() => tagChoice(source));
   const queryClient = useQueryClient();
 
   // The same rule the transaction form applies. Only a transfer clears the
@@ -1337,11 +1405,13 @@ export function TemplateForm({
               : {}),
           ...(trimmed(leg.amount) ? { amount: trimmed(leg.amount) } : {}),
           ...(trimmed(leg.note) ? { note: trimmed(leg.note) } : {}),
+          ...tagsSent(leg.tags, source.legs?.some(hasTags)),
         }));
       } else if (categoryId) draft.categoryId = categoryId;
       else keep("categoryName", categoryName);
       keep("description", description);
       keep("notes", notes);
+      Object.assign(draft, tagsSent(tags, hasTags(source)));
       const body = { name: name.trim(), draft, notification: reminderInput };
       return template
         ? api<TransactionTemplate>(`/api/v1/transaction-templates/${template.id}`, {
@@ -1351,7 +1421,10 @@ export function TemplateForm({
         : api<TransactionTemplate>("/api/v1/transaction-templates", json(body));
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["transaction-templates"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["transaction-templates"] }),
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
+      ]);
       onDone();
     },
   });
@@ -1472,11 +1545,13 @@ export function TemplateForm({
             }}
             legs={legs}
             onLegsChange={setLegs}
+            onUnsplit={(kept) => setTags(joinedTags(tags, kept))}
             total={amount}
             requireBalance={false}
           />
         </Field>
       )}
+      <TagsField path="draft" value={tags} onChange={setTags} />
       <Field label="Description" optional name="draft.description">
         <Input
           value={description}
@@ -1798,6 +1873,7 @@ export function TransactionForm({
   initialAccountId,
   initialCategoryId,
   initialPayee,
+  initialTagId,
   initialType,
   initialMode = "commit",
   autoFocus = true,
@@ -1818,6 +1894,7 @@ export function TransactionForm({
   initialAccountId?: string;
   initialCategoryId?: string;
   initialPayee?: string;
+  initialTagId?: string;
   initialType?: TransactionType;
   initialMode?: SaveMode;
   /**
@@ -1841,6 +1918,9 @@ export function TransactionForm({
         // Provenance is the source's, not the copy's: this row was made by
         // cloning, not by the template that made the original.
         templateId: "",
+        // A receipt is for the one purchase, which is why a recurrence holds
+        // none. The tags stay, because the next one is usually the same trip.
+        links: [],
         legs: source.legs.map((leg) => ({ ...leg, id: "" })),
       };
     }
@@ -1903,6 +1983,9 @@ export function TransactionForm({
     })),
   );
   const [notes, setNotes] = useState(initial?.notes ?? "");
+  const startingTags = () => tagChoice({ tagIds: initialTagId ? [initialTagId] : [] });
+  const [tags, setTags] = useState(() => initial?.tags ?? startingTags());
+  const [links, setLinks] = useState<string[]>(initial?.links ?? []);
   const [fromAccountId, setFromAccountId] = useState(initialAccountIds.fromAccountId);
   const [toAccountId, setToAccountId] = useState(initialAccountIds.toAccountId);
   const [amount, setAmount] = useState(initial?.amount ?? "");
@@ -1960,6 +2043,7 @@ export function TransactionForm({
     ...initialAccountIds,
     amount: initial?.amount ?? "",
     destinationAmount: initial?.destinationAmount ?? "",
+    tags,
   });
   const [templateNotice, setTemplateNotice] = useState("");
   const queryClient = useQueryClient();
@@ -2180,6 +2264,8 @@ export function TransactionForm({
     setLegs([]);
     setCategoryPickerVersion((version) => version + 1);
     setNotes("");
+    setTags(startingTags());
+    setLinks([]);
     setFromAccountId(accountIds.fromAccountId);
     setToAccountId(accountIds.toAccountId);
     setAmount("");
@@ -2233,6 +2319,9 @@ export function TransactionForm({
       setDestinationAmount,
     );
 
+    if (hasTags(draft)) setTags(tagChoice(draft));
+    else if (previous.has("tagIds") || previous.has("tagNames")) setTags(base.tags);
+
     // An account is taken only if it is still one the select can show.
     // Otherwise the field holds an id with no matching option: it looks empty,
     // passes the browser's own required check, and posts money to an account
@@ -2281,6 +2370,7 @@ export function TransactionForm({
             categoryName: category?.name ?? (leg.categoryId ? "" : (leg.categoryName ?? "")),
             amount: leg.amount ?? "",
             note: leg.note ?? "",
+            tags: tagChoice(leg),
           };
         }),
       );
@@ -2365,11 +2455,17 @@ export function TransactionForm({
                   ...(kind ? { categoryKind: kind } : {}),
                   amount: leg.amount,
                   note: leg.note.trim() || null,
+                  ...tagsSent(
+                    leg.tags,
+                    initial?.legs.some((held) => hasTags(held.tags)),
+                  ),
                 };
               }),
             }
           : {}),
         notes: notes || null,
+        ...tagsSent(tags, hasTags(initial?.tags)),
+        ...linksSent(links, initial?.links),
         // Carried through rather than edited. This is the reference the row
         // arrived with from a bank file, and it is what stops the same
         // statement being imported twice. Dropping it on an edit would let the
@@ -2447,6 +2543,7 @@ export function TransactionForm({
         // the lists that show them are out of date the moment this returns.
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
         queryClient.invalidateQueries({ queryKey: ["payees"] }),
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
       ]);
       if (!transaction && !staged && createAnother) {
         if (resetAfterSave) resetCreateDraft();
@@ -2633,6 +2730,7 @@ export function TransactionForm({
             }}
             legs={legs}
             onLegsChange={setLegs}
+            onUnsplit={(kept) => setTags(joinedTags(tags, kept))}
             total={amount}
             currency={(type === "deposit" ? destination : source)?.currency}
           />
@@ -2649,8 +2747,18 @@ export function TransactionForm({
           ) : null}
         </Field>
       )}
+      <TagsField path="draft" value={tags} onChange={setTags} />
       <Field label="Notes" optional name="draft.notes">
         <Textarea rows={3} value={notes ?? ""} onChange={(event) => setNotes(event.target.value)} />
+      </Field>
+      <Field
+        label="Links"
+        optional
+        hint="Web addresses of things kept elsewhere, such as a receipt."
+        as="group"
+        name="draft.links"
+      >
+        <LinksInput value={links} onChange={setLinks} />
       </Field>
       {staged ? <ArrivedAs rawData={staged.rawData} /> : null}
       {!transaction && !staged ? (
@@ -2922,10 +3030,12 @@ export function RecurrenceForm({
       categoryKind: asCategoryKind("categoryKind" in leg ? leg.categoryKind : undefined),
       amount: leg.amount ?? "",
       note: leg.note ?? "",
+      tags: tagChoice(leg),
     })),
   );
   const [description, setDescription] = useState(shape?.description ?? "");
   const [notes, setNotes] = useState(shape?.notes ?? "");
+  const [tags, setTags] = useState(() => tagChoice(shape));
   const [frequency, setFrequency] = useState<RecurrenceFrequencyName>(
     recurrence?.frequency ?? "monthly",
   );
@@ -3092,6 +3202,7 @@ export function RecurrenceForm({
                     ...(kind ? { categoryKind: kind } : {}),
                     amount: trimmed(leg.amount),
                     ...(trimmed(leg.note) ? { note: trimmed(leg.note) } : {}),
+                    ...tagsSent(leg.tags, shape?.legs?.some(hasTags)),
                   };
                 }),
               }
@@ -3102,6 +3213,7 @@ export function RecurrenceForm({
                 : {}),
           ...(trimmed(description) ? { description: trimmed(description) } : {}),
           ...(trimmed(notes) ? { notes: trimmed(notes) } : {}),
+          ...tagsSent(tags, hasTags(shape)),
           // Only where it decides something: a name that already exists keeps
           // the kind it has, so sending one there would be noise.
           // Sent as the form shows it, for the reason the transaction form does.
@@ -3120,7 +3232,10 @@ export function RecurrenceForm({
         : api<Recurrence>("/api/v1/recurrences", json(body));
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["recurrences"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["recurrences"] }),
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
+      ]);
       onDone();
     },
   });
@@ -3343,6 +3458,7 @@ export function RecurrenceForm({
             }}
             legs={legs}
             onLegsChange={setLegs}
+            onUnsplit={(kept) => setTags(joinedTags(tags, kept))}
             total={amount}
             currency={(type === "deposit" ? receivingAccount : sendingAccount)?.currency}
           />
@@ -3359,6 +3475,7 @@ export function RecurrenceForm({
           ) : null}
         </Field>
       )}
+      <TagsField path="shape" value={tags} onChange={setTags} />
 
       <fieldset className="form-fieldset">
         <legend>Schedule</legend>

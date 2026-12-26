@@ -1328,6 +1328,8 @@ export function ledgerEntryDraft(
     ...present("description", entry.description),
     ...present("notes", entry.notes),
     ...present("externalId", entry.externalId),
+    ...present("tagNames", entry.tagNames),
+    ...present("links", entry.links),
     ...present(
       "templateId",
       entry.template === undefined ? undefined : idOf(ref("template", entry.template)),
@@ -1360,6 +1362,7 @@ export function ledgerEntryDraft(
               : categoryFields(leg.category, ref, true, false)),
             amount: leg.amount,
             ...present("note", leg.note),
+            ...present("tagNames", leg.tagNames),
           })),
         }),
   };
@@ -1518,6 +1521,8 @@ function portable(node: Record<string, unknown>, names: Names): Record<string, u
       out[field] = typeof value === "string" ? foldOrNull(names.account(value)) : null;
     } else if (field === "category") {
       out[field] = typeof value === "string" ? foldOrNull(names.category(value)) : null;
+    } else if (field === "tagNames" && Array.isArray(value)) {
+      out[field] = value.length ? [...new Set(value.map(fold))].sort() : null;
     } else if (field === "legs" && Array.isArray(value)) {
       out[field] = value.map((leg) => portable(leg as Record<string, unknown>, names));
     } else if (MONEY_FIELDS.has(field) && typeof value === "string") {

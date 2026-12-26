@@ -39,6 +39,7 @@ import {
   isoDateSchema,
   listQuerySchema,
   MAX_BULK_SELECTION_ENTRIES,
+  MAX_ENTRY_TAGS,
   positiveDecimalStringSchema,
   resolveEntrySide,
   reversesEntry,
@@ -56,6 +57,7 @@ import {
   ledgerAccounts,
   postings,
   stagedTransactions,
+  tags,
   transactionLegs,
   transactionTemplates,
   transactions,
@@ -102,6 +104,19 @@ import { isPayee } from "./payee-sql.js";
 import { resolveCanonicalPayee } from "./payees.js";
 import { ledgerWrites } from "../metrics.js";
 import { draftAmount } from "./staged-sql.js";
+import {
+  assertTagsHere,
+  loadTags,
+  namesATag,
+  patchesTags,
+  patchTags,
+  pruneOrphanedTags,
+  resolveDraftTags,
+  settleTagPatch,
+  tagIdsIn,
+  type TagsHere,
+  tagsReleasedBy,
+} from "./tags.js";
 import { auditedTransaction, legsByTransaction } from "./transaction-legs.js";
 
 /**
@@ -113,6 +128,7 @@ type LegSeed = {
   categoryId: string | null;
   amount: string;
   note: string | null;
+  tagIds: string[] | null;
 };
 
 /**
@@ -141,18 +157,24 @@ type PostingAccount = {
 export type TransactionView = ReturnType<typeof transactionView>;
 
 type CategoryLabel = { id: string; name: string; kind: string };
+type TagLabel = { id: string; name: string };
+
+/** Tags in the order they were typed, each spelled out. */
+const tagLabels = (ids: readonly string[] | null, named: ReadonlyMap<string, TagLabel>) =>
+  (ids ?? []).flatMap((id) => named.get(id) ?? []);
 
 /**
  * One leg as a reader sees it: the id it has to send back to keep editing that
  * same leg, and the category spelled out rather than referenced.
  */
-function legView(leg: TransactionLegRow, category: CategoryLabel | null) {
+function legView(leg: TransactionLegRow, category: CategoryLabel | null, tags: TagLabel[]) {
   return {
     id: leg.id,
     categoryId: leg.categoryId,
     category,
     amount: canonicalDecimal(leg.amount),
     note: leg.note,
+    tags,
   };
 }
 
@@ -165,12 +187,13 @@ function transactionView(
   category?: CategoryLabel | null,
   legs: TransactionLegView[] = [],
   joinId: string | null = null,
+  tags: TagLabel[] = [],
 ) {
   // An origin is how a ledger recognizes an entry it was handed in a Simple
   // Balance file. No form or tool can act on it, so it is not part of what an
   // entry looks like to anybody, and a field published by accident is one a
   // later release could only take away behind a deprecation.
-  const { importOrigin: _importOrigin, ...shown } = row;
+  const { importOrigin: _importOrigin, tagIds: _tagIds, links, ...shown } = row;
   return {
     ...serializeRow(shown),
     sourceAmount: row.sourceAmount ? canonicalDecimal(row.sourceAmount) : null,
@@ -179,6 +202,8 @@ function transactionView(
     sourceAccount: sourceAccount ?? null,
     destinationAccount: destinationAccount ?? null,
     category: category ?? null,
+    tags,
+    links: links ?? [],
     legs,
     joinId,
   };
@@ -194,11 +219,18 @@ function transactionView(
 function legViews(
   legs: readonly TransactionLegRow[] | undefined,
   categoryMap: ReadonlyMap<string, CategoryLabel>,
+  tagMap: ReadonlyMap<string, TagLabel>,
 ): TransactionLegView[] {
   if (!legs) return [];
   return legs
     .filter((leg) => !decimal(leg.amount).isZero())
-    .map((leg) => legView(leg, leg.categoryId ? (categoryMap.get(leg.categoryId) ?? null) : null));
+    .map((leg) =>
+      legView(
+        leg,
+        leg.categoryId ? (categoryMap.get(leg.categoryId) ?? null) : null,
+        tagLabels(leg.tagIds, tagMap),
+      ),
+    );
 }
 
 /**
@@ -326,6 +358,8 @@ export type LedgerReferences = {
   accounts: ReadonlyMap<string, AccountReference>;
   categories: ReadonlyMap<string, CategoryReference>;
   templateIds: ReadonlySet<string>;
+  /** Grows as a batch makes tags, so that the entries after the first find them. */
+  tags: TagsHere;
   /**
    * Which accounts a limited plan has put out of reach, read once here.
    *
@@ -360,7 +394,8 @@ export async function loadLedgerReferences(
     accounts,
     categories: new Map(categoryRows.map((row) => [row.id, row])),
     templateIds: new Set(templateRows.map((row) => row.id)),
-    // From the rows already in hand rather than a fifth query.
+    tags: await loadTags(tx, actor),
+    // From the rows already in hand rather than a query of its own.
     freeze: await accountFreeze(tx, actor, accounts),
   };
 }
@@ -485,12 +520,17 @@ function counterPostings(
   );
 }
 
+/** A list as it is stored: each thing in it once, and null rather than none. */
+const storedList = (values: readonly string[] | null | undefined) =>
+  values?.length ? [...new Set(values)] : null;
+
 function legSeeds(draft: TransactionDraft): LegSeed[] {
   return (draft.legs ?? []).map((leg) => ({
     ...(leg.id ? { id: leg.id } : {}),
     categoryId: leg.categoryId ?? null,
     amount: canonicalDecimal(leg.amount),
     note: leg.note ?? null,
+    tagIds: storedList(leg.tagIds),
   }));
 }
 
@@ -514,6 +554,8 @@ export function buildPreparedTransaction(
     templateId: draft.templateId ?? null,
     notes: draft.notes ?? null,
     externalId: draft.externalId ?? null,
+    tagIds: storedList(draft.tagIds),
+    links: storedList(draft.links),
   };
   const entries = (seeds: PostingSeed[]): PreparedPosting[] =>
     seeds.map((seed) => ({ ...seed, date: common.date }));
@@ -693,8 +735,13 @@ function transactionShapeColumns(values: typeof transactions.$inferInsert) {
     // Editing a split down to one category has to clear this, or the check
     // constraint holds the row to a shape it no longer has.
     legCount: values.legCount ?? 0,
+    tagIds: values.tagIds ?? null,
+    links: values.links ?? null,
   };
 }
+
+/** Tags in an order of their own, because the order they were typed in is not a change. */
+const asSet = (ids: readonly string[] | null | undefined) => storedList(ids)?.sort() ?? null;
 
 /**
  * Whether saving this draft would leave the entry exactly as it is.
@@ -715,11 +762,12 @@ function changesNothing(
   beforeLegs: readonly TransactionLegRow[],
   prepared: PreparedTransaction,
 ) {
-  const next = {
-    ...transactionShapeColumns(prepared.transaction),
-    externalId: prepared.transaction.externalId ?? null,
-  };
-  const current = { ...transactionShapeColumns(before), externalId: before.externalId ?? null };
+  const compared = (entry: typeof transactions.$inferInsert) => ({
+    ...transactionShapeColumns(entry),
+    externalId: entry.externalId ?? null,
+    tagIds: asSet(entry.tagIds),
+  });
+  const [current, next] = [compared(before), compared(prepared.transaction)];
   if (!patchChangesNothing(current, next, ["sourceAmount", "destinationAmount", "effectiveRate"])) {
     return false;
   }
@@ -731,7 +779,8 @@ function changesNothing(
       leg.id === stored.id &&
       leg.categoryId === stored.categoryId &&
       sameStoredValue(leg.amount, stored.amount, true) &&
-      sameStoredValue(leg.note, stored.note)
+      sameStoredValue(leg.note, stored.note) &&
+      sameStoredValue(asSet(leg.tagIds), asSet(stored.tagIds))
     );
   });
 }
@@ -787,6 +836,7 @@ async function resyncLegs(
           categoryId: leg.categoryId,
           amount: leg.amount,
           note: leg.note,
+          tagIds: leg.tagIds,
           ordinal,
           updatedAt: new Date(),
         })
@@ -802,6 +852,7 @@ async function resyncLegs(
         categoryId: leg.categoryId,
         amount: leg.amount,
         note: leg.note,
+        tagIds: leg.tagIds,
         ordinal,
       })
       .returning({ id: transactionLegs.id });
@@ -811,13 +862,13 @@ async function resyncLegs(
 
   const dropped = existing.filter((leg) => !named.has(leg.id) && !decimal(leg.amount).isZero());
   if (dropped.length) {
-    // The category goes with the amount. A leg worth nothing belongs to no
-    // category, and leaving the label behind would keep a foreign key on a
+    // The category and the tags go with the amount. A leg worth nothing belongs
+    // to no category, and leaving the label behind would keep a foreign key on a
     // category every screen already reports as unused, so it could never be
     // deleted and nothing on screen would say why.
     await tx
       .update(transactionLegs)
-      .set({ amount: "0", categoryId: null, updatedAt: new Date() })
+      .set({ amount: "0", categoryId: null, tagIds: null, updatedAt: new Date() })
       .where(
         and(
           eq(transactionLegs.userId, actor.userId),
@@ -1091,7 +1142,7 @@ export async function prepareTransaction(
         ? [draft.fromAccountId]
         : [draft.fromAccountId, draft.toAccountId];
   await lockAccountReferences(tx, actor, accountIds);
-  if (draft.categoryId || draft.legs?.some((leg) => leg.categoryId)) {
+  if (draft.categoryId || draft.legs?.some((leg) => leg.categoryId) || namesATag(draft)) {
     await lockCategoryNamespace(tx, actor);
   }
   await lockPayeeNamespace(tx, actor);
@@ -1140,6 +1191,10 @@ export async function prepareTransaction(
       );
     }
     namedKinds.add(category.kind);
+  }
+
+  if (tagIdsIn(draft).length) {
+    assertTagsHere(draft, options.references?.tags ?? (await loadTags(tx, actor)));
   }
 
   // An entry nobody is recategorizing keeps the side it is on, unless one of
@@ -1232,7 +1287,7 @@ export async function createTransactionWithinTx(
     allowArchived?: { accounts: ReadonlySet<string>; categories: ReadonlySet<string> };
   } = {},
 ) {
-  // A named category becomes a real one here rather than inside
+  // A named category or tag becomes a real one here rather than inside
   // prepareTransaction, which is also how a staged row is checked and must
   // stay free of side effects.
   //
@@ -1242,7 +1297,12 @@ export async function createTransactionWithinTx(
   // lock ahead of them is the one path that could deadlock against every other
   // write.
   await lockAccountReferences(tx, actor, draftAccountIds(input));
-  const draft = await resolveDraftCategory(tx, actor, input);
+  const draft = await resolveDraftTags(
+    tx,
+    actor,
+    await resolveDraftCategory(tx, actor, input),
+    options.references?.tags,
+  );
   const named = input.categoryName ?? input.legs?.some((leg) => leg.categoryName);
   const prepared = await prepareTransaction(tx, actor, draft, {
     freeze: options.references?.freeze,
@@ -1341,10 +1401,9 @@ async function joinIdsOf(tx: DbTransaction, actor: Actor, ids: readonly string[]
 }
 
 /**
- * Names for a whole page of rows in two queries rather than two per row.
+ * Names for a whole page of rows in one query for each kind of name.
  *
- * hydrateTransaction is right for the one row a write returns. Mapping it over
- * a page is not: the rows are read inside one transaction, so they share a
+ * Asking per row would be a query each: the rows are read inside one transaction, so they share a
  * single connection and the lookups run one after another rather than at once.
  * A fifty-row page meant a hundred sequential round trips to say what fifty
  * accounts and categories are called.
@@ -1377,6 +1436,10 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
     ),
   ];
 
+  const tagIds = [
+    ...new Set([...rows, ...[...legs.values()].flat()].flatMap((labeled) => labeled.tagIds ?? [])),
+  ];
+
   const accountRows = accountIds.length
     ? await tx
         .select({
@@ -1394,8 +1457,16 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
         .where(and(eq(categories.userId, actor.userId), inArray(categories.id, categoryIds)))
     : [];
 
+  const tagRows = tagIds.length
+    ? await tx
+        .select({ id: tags.id, name: tags.name })
+        .from(tags)
+        .where(and(eq(tags.userId, actor.userId), inArray(tags.id, tagIds)))
+    : [];
+
   const accountMap = new Map(accountRows.map((account) => [account.id, account]));
   const categoryMap = new Map(categoryRows.map((category) => [category.id, category]));
+  const tagMap = new Map(tagRows.map((tag) => [tag.id, tag]));
   const joins = await joinIdsOf(
     tx,
     actor,
@@ -1407,53 +1478,15 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
       row.sourceAccountId ? accountMap.get(row.sourceAccountId) : null,
       row.destinationAccountId ? accountMap.get(row.destinationAccountId) : null,
       row.categoryId ? categoryMap.get(row.categoryId) : undefined,
-      legViews(legs.get(row.id), categoryMap),
+      legViews(legs.get(row.id), categoryMap, tagMap),
       joins.get(row.id),
+      tagLabels(row.tagIds, tagMap),
     ),
   );
 }
 
-async function hydrateTransaction(tx: DbTransaction, actor: Actor, row: TransactionRow) {
-  const accountIds = [row.sourceAccountId, row.destinationAccountId].filter(
-    (value): value is string => Boolean(value),
-  );
-  const accountRows = accountIds.length
-    ? await tx
-        .select({
-          id: ledgerAccounts.id,
-          name: ledgerAccounts.name,
-          currency: ledgerAccounts.currency,
-        })
-        .from(ledgerAccounts)
-        .where(and(eq(ledgerAccounts.userId, actor.userId), inArray(ledgerAccounts.id, accountIds)))
-    : [];
-  const accountMap = new Map(accountRows.map((account) => [account.id, account]));
-  const legs = row.legCount
-    ? ((await legsByTransaction(tx, actor, [row.id])).get(row.id) ?? [])
-    : [];
-  const categoryIds = [
-    ...new Set(
-      [row.categoryId, ...legs.map((leg) => leg.categoryId)].filter((value): value is string =>
-        Boolean(value),
-      ),
-    ),
-  ];
-  const categoryRows = categoryIds.length
-    ? await tx
-        .select({ id: categories.id, name: categories.name, kind: categories.kind })
-        .from(categories)
-        .where(and(eq(categories.userId, actor.userId), inArray(categories.id, categoryIds)))
-    : [];
-  const categoryMap = new Map(categoryRows.map((category) => [category.id, category]));
-  return transactionView(
-    row,
-    row.sourceAccountId ? accountMap.get(row.sourceAccountId) : null,
-    row.destinationAccountId ? accountMap.get(row.destinationAccountId) : null,
-    row.categoryId ? categoryMap.get(row.categoryId) : undefined,
-    legViews(legs, categoryMap),
-    (await joinIdsOf(tx, actor, [row.id])).get(row.id),
-  );
-}
+const hydrateTransaction = async (tx: DbTransaction, actor: Actor, row: TransactionRow) =>
+  (await hydrateTransactions(tx, actor, [row]))[0]!;
 
 export async function getTransaction(actor: Actor, id: string) {
   return getDb().transaction(async (tx) => {
@@ -1729,6 +1762,34 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
       )!,
     );
   }
+  if (query.accountIds) {
+    conditions.push(
+      or(
+        inArray(transactions.sourceAccountId, query.accountIds),
+        inArray(transactions.destinationAccountId, query.accountIds),
+      )!,
+    );
+  }
+  if (query.tagIds) {
+    // An exists for the reason the category's is: a receipt with the tag on two
+    // of its parts is one row, and one toward a mass edit's count.
+    const wanted = sql`array[${sql.join(
+      query.tagIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )}]`;
+    conditions.push(
+      or(
+        sql`${transactions.tagIds} && ${wanted}`,
+        sql`exists (
+          select 1 from transaction_leg l
+          where l.user_id = ${transactions.userId}
+            and l.transaction_id = ${transactions.id}
+            and l.tag_ids && ${wanted}
+            and l.amount <> 0
+        )`,
+      )!,
+    );
+  }
   if (query.currency) {
     conditions.push(
       or(
@@ -1874,7 +1935,19 @@ export function applyBulkPatch(
     });
   }
 
-  const current = transactionToDraft(row, legs);
+  const current = patchTags(transactionToDraft(row, legs), patch);
+  if ((current.tagIds?.length ?? 0) > MAX_ENTRY_TAGS) {
+    throw validationError(
+      `That would put more than ${MAX_ENTRY_TAGS} tags on the ${row.payee} transaction of ${row.date}. Take some off it first, or leave it out.`,
+      {
+        transactionId: row.id,
+        payee: row.payee,
+        date: row.date,
+        limit: MAX_ENTRY_TAGS,
+        fields: ["addTagIds", "addTagNames"],
+      },
+    );
+  }
   // A split already says which categories the money went to, one per leg, so
   // there is no single category to set it to and no honest way to guess which
   // leg was meant. Changing the type is refused from the other end: flipping
@@ -1907,6 +1980,10 @@ export function applyBulkPatch(
     // those two branches drop.
     templateId: current.templateId,
     legs: current.legs,
+    tagIds: current.tagIds,
+    // Named only where the edit is being described; one being written has none.
+    tagNames: current.tagNames,
+    links: current.links,
   };
 
   if (!patch.type) {
@@ -2269,7 +2346,7 @@ async function planBulkEdits(
   tx: DbTransaction,
   actor: Actor,
   refs: readonly SelectedTransaction[],
-  { patch, allowDuplicates }: BulkTransactionEditInput,
+  { patch: asked, allowDuplicates }: BulkTransactionEditInput,
   claims: BulkEditClaims,
   write: boolean,
 ) {
@@ -2281,7 +2358,7 @@ async function planBulkEdits(
   );
   const snapshotDrafts = snapshotRows.map((row) => ({
     row,
-    draft: applyBulkPatch(row, patch, snapshotLegs.get(row.id)),
+    draft: applyBulkPatch(row, asked, snapshotLegs.get(row.id)),
   }));
 
   const editedAccountIds = snapshotDrafts.flatMap(({ row, draft }) => [
@@ -2298,9 +2375,12 @@ async function planBulkEdits(
   // then took it per row *after* the payee lock below: the ABBA inversion
   // the ordering comment in helpers.ts exists to prevent.
   if (
+    patchesTags(asked) ||
     snapshotDrafts.some(
       ({ row, draft }) =>
-        Boolean(row.categoryId || draft.categoryId) || draft.legs?.some((leg) => leg.categoryId),
+        Boolean(row.categoryId || draft.categoryId) ||
+        draft.legs?.some((leg) => leg.categoryId) ||
+        namesATag(draft),
     )
   ) {
     await lockCategoryNamespace(tx, actor);
@@ -2327,6 +2407,7 @@ async function planBulkEdits(
   // row cannot change underneath the loop, and looking it up per row was
   // three round trips each for an answer already in hand.
   const references = await loadLedgerReferences(tx, actor);
+  const patch = await settleTagPatch(tx, actor, asked, references.tags, write);
   assertNoneBecomeRefunds(asPatched(rows, patch, references), patch);
   const sides = await heldSides(
     tx,
@@ -2473,6 +2554,16 @@ async function writeBulkEdits(tx: DbTransaction, actor: Actor, plans: readonly B
       ),
     ),
   );
+  await pruneOrphanedTags(
+    tx,
+    actor,
+    changing.flatMap(({ before, legs }, index) =>
+      tagsReleasedBy(
+        { ...before, legs },
+        { ...updatedRows[index]!, legs: editedLegs.get(before.id) ?? [] },
+      ),
+    ),
+  );
 }
 
 type BulkItem = ReturnType<typeof bulkEditItem>;
@@ -2498,9 +2589,11 @@ export async function bulkEditTransactions(
       const described = await describeBulkSelection(tx, actor, selection);
       const ids = described.refs.map((ref) => ref.id);
       const legs = await legsByTransaction(tx, actor, ids);
-      // For its refusals of a transfer and a split, over the whole selection.
-      for (const row of described.rows) applyBulkPatch(row, patch, legs.get(row.id));
       const references = await loadLedgerReferences(tx, actor);
+      const settled = await settleTagPatch(tx, actor, patch, references.tags, false);
+      // For its refusals of a transfer, a split and too many tags, over the
+      // whole selection.
+      for (const row of described.rows) applyBulkPatch(row, settled, legs.get(row.id));
       assertNoneBecomeRefunds(asPatched(described.rows, patch, references), patch);
       return described;
     });
@@ -2808,9 +2901,15 @@ export async function updateTransaction(
     // lock `prepareTransaction` takes — and a create naming a category takes
     // the two the other way round: the ABBA inversion helpers.ts orders against,
     // which `bulkEditTransactions` already closed for the rows it reads.
-    if (allowedArchivedCategoryIds.size) await lockCategoryNamespace(tx, actor);
     const stored = transactionToDraft(before, beforeLegs);
-    const resolvedDraft = await resolveDraftCategory(tx, actor, withKeptReference(stored, draft));
+    if (allowedArchivedCategoryIds.size || namesATag(stored)) {
+      await lockCategoryNamespace(tx, actor);
+    }
+    const resolvedDraft = await resolveDraftTags(
+      tx,
+      actor,
+      await resolveDraftCategory(tx, actor, withWhatItKeeps(stored, draft)),
+    );
     const prepared = await prepareTransaction(tx, actor, resolvedDraft, {
       allowedArchivedAccountIds,
       allowedArchivedCategoryIds,
@@ -2875,8 +2974,8 @@ export async function updateTransaction(
       before: auditedTransaction(before, beforeLegs ?? []),
       after: auditedTransaction(updated, afterLegs),
     });
-    // A category this entry has stopped using, and that nothing else uses, goes
-    // with the edit. Only what it moved off is considered, so a category
+    // A category or a tag this entry has stopped using, and that nothing else
+    // uses, goes with the edit. Only what it moved off is considered, so a category
     // standing empty on purpose is left where it is.
     await pruneOrphanedCategories(
       tx,
@@ -2885,6 +2984,11 @@ export async function updateTransaction(
         { categoryId: before.categoryId, legs: beforeLegs ?? [] },
         { categoryId: updated.categoryId, legs: afterLegs },
       ),
+    );
+    await pruneOrphanedTags(
+      tx,
+      actor,
+      tagsReleasedBy({ ...before, legs: beforeLegs ?? [] }, { ...updated, legs: afterLegs }),
     );
     return hydrateTransaction(tx, actor, updated);
   });
@@ -2947,7 +3051,11 @@ export async function setTransactionDeleted(
     await lockAccountReferences(tx, actor, entryAccountIds);
     if (!deleted) {
       const storedLegs = (await legsByTransaction(tx, actor, [id])).get(id) ?? [];
-      if (before.categoryId || storedLegs.some((leg) => leg.categoryId)) {
+      if (
+        before.categoryId ||
+        storedLegs.some((leg) => leg.categoryId) ||
+        namesATag({ ...before, legs: storedLegs })
+      ) {
         await lockCategoryNamespace(tx, actor);
       }
       await lockPayeeNamespace(tx, actor);
@@ -3307,22 +3415,53 @@ export async function assertKeepsJoinedHalf(
 }
 
 /**
- * A transfer's second reference, kept where an edit says nothing about it.
+ * What an edit that says nothing about it leaves as it was: the tags on the
+ * entry and on each part of its split, its links, and a transfer's second
+ * reference.
  *
- * Any other field left out of a draft is cleared. A client written before this
- * one existed sends a transfer back without it, and clearing it there would
- * take away what the receiving account's statement is recognized by. Null
- * clears it.
+ * Any other field left out of a draft is cleared. These arrived after clients
+ * that send a whole draft back without them, and clearing them there would take
+ * off what somebody put on, over a corrected note. An empty list takes them off,
+ * and null does.
  */
-export function withKeptReference<T extends object>(before: unknown, draft: T): T {
-  const kept = (before as { destinationExternalId?: unknown } | null)?.destinationExternalId;
-  const { type, destinationExternalId } = draft as {
-    type?: unknown;
-    destinationExternalId?: unknown;
+export function withWhatItKeeps<T extends object>(before: unknown, draft: T): T {
+  type Loose = Record<string, unknown>;
+  const was = (before ?? {}) as Loose;
+  const now = draft as Loose;
+  const keptTags = (held: Loose | undefined, said: Loose) =>
+    held && said.tagIds === undefined && said.tagNames === undefined
+      ? { tagIds: held.tagIds, tagNames: held.tagNames }
+      : {};
+  const heldLegs = Array.isArray(was.legs) ? (was.legs as Loose[]) : [];
+  const keptLeg = (leg: Loose, index: number, all: readonly unknown[]) => ({
+    ...leg,
+    // By its id, or by its place among as many where the parts have none, which
+    // is how a waiting row holds them.
+    ...keptTags(
+      heldLegs.find((held) => held?.id !== undefined && held.id === leg.id) ??
+        (heldLegs.length === all.length && heldLegs[index]?.id === undefined
+          ? heldLegs[index]
+          : undefined),
+      leg,
+    ),
+  });
+  return {
+    ...draft,
+    ...keptTags(was, now),
+    ...(now.links === undefined ? { links: was.links } : {}),
+    ...(Array.isArray(now.legs)
+      ? {
+          legs: now.legs.map((leg: unknown, index, all) =>
+            leg && typeof leg === "object" ? keptLeg(leg as Loose, index, all) : leg,
+          ),
+        }
+      : {}),
+    ...(was.destinationExternalId &&
+    now.type === "transfer" &&
+    now.destinationExternalId === undefined
+      ? { destinationExternalId: was.destinationExternalId }
+      : {}),
   };
-  return kept && type === "transfer" && destinationExternalId === undefined
-    ? { ...draft, destinationExternalId: kept }
-    : draft;
 }
 
 /** The references a file or a bank gave this money: a transfer has one from each end. */
@@ -3518,6 +3657,8 @@ export function transactionToDraft(
     templateId: row.templateId,
     notes: row.notes,
     externalId: row.externalId,
+    tagIds: row.tagIds ?? [],
+    links: row.links ?? [],
     ...(live.length
       ? {
           legs: live.map((leg) => ({
@@ -3525,6 +3666,7 @@ export function transactionToDraft(
             categoryId: leg.categoryId,
             amount: canonicalDecimal(leg.amount),
             note: leg.note,
+            tagIds: leg.tagIds ?? [],
           })),
         }
       : {}),

@@ -1,4 +1,4 @@
-import { csvCell, type CsvRowAccount, type CsvSampleRow } from "../shared/csv.js";
+import { csvCell, readCsvTags, type CsvRowAccount, type CsvSampleRow } from "../shared/csv.js";
 import { readCsvAmount, readCsvDay, withoutFormulaGuard } from "../shared/csv-cells.js";
 import { cleanHumanName } from "../shared/names.js";
 import type { CsvOpening } from "./csv-layout.js";
@@ -87,7 +87,9 @@ export function fireflyCandidate(
   const payee = (named && other.name) || said;
   const group = text(row, "group_title");
   const notes = [text(row, "notes"), group && `Part of "${group}"`].filter(Boolean).join("\n");
+  const tagNames = readCsvTags(csvCell(row, "tags"));
   const common = {
+    ...(tagNames.length ? { tagNames } : {}),
     date: fireflyDate(row),
     payee,
     description: said === payee ? null : said || null,

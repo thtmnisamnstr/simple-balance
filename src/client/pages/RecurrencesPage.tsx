@@ -1,3 +1,6 @@
+import { stagedRowTags } from "../staged-draft.js";
+import { shownDraftTags } from "../tag-choice.js";
+import { EntryMarks, useTags } from "../tags.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -70,6 +73,8 @@ export default function RecurrencesPage() {
     queryKey: ["categories", true],
     queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
+
+  const { tags } = useTags();
 
   const deletion = useMutation({
     mutationFn: (recurrence: Recurrence) =>
@@ -281,6 +286,10 @@ export default function RecurrencesPage() {
                       <span className="table-subtitle">
                         {transactionTypeLabels[recurrence.shape.type]} · {recurrence.shape.payee}
                       </span>
+                      <EntryMarks
+                        payee={recurrence.name}
+                        tags={shownDraftTags(stagedRowTags(recurrence.shape), tags)}
+                      />
                     </th>
                     <td>{scheduleSentence(recurrence)}</td>
                     <td

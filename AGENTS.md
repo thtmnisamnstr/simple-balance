@@ -551,8 +551,9 @@
   `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
   `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
   `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
-  `0034_starter_categories_answered.sql` and `0035_agent_access.sql` are written
-  and unreleased; the next schema change after them starts at `0036`.
+  `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
+  `0036_entry_links.sql`, `0037_tags.sql` and `0038_saved_filters.sql` are written
+  and unreleased; the next schema change after them starts at `0039`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -589,7 +590,11 @@
   adds a check to every shard, and a table name in one is no shard's. `0033` adds
   one column with a constant default to `user_preferences`, on `0024`'s terms, and
   `0034` another. `0035` adds a nullable column to `auth_agent_consent` and one
-  partial index to `audit_event`, whose cost its header measures.
+  partial index to `audit_event`, whose cost its header measures. `0036` adds one
+  nullable column. `0037` adds one empty table, of tags, one nullable column to
+  the entries and one to their legs, and an index on each that is partial on it;
+  `0038` adds one empty table, of saved filters. Both tables are distributed as
+  `0030`'s is.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
@@ -597,7 +602,7 @@
   machine runs a plain PostgreSQL 18 — records it as run and keeps the schema it
   had, and so does any deployment pointed at a database of its own. That gate is
   what let the profile grow a database of its own with no migration at all. But
-  for the four tables `0028` adds and the one `0030` does, it is also the only
+  for the tables `0028`, `0030`, `0032`, `0037` and `0038` add, it is also the only
   place the cluster's schema is written down, which is why `deploy/citus/` no longer holds a second
   copy — `docs/citus-runbook.md` points an operator at the migration itself for
   the by-hand path. Two references

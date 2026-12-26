@@ -705,7 +705,15 @@ counting guard (`countCategoryUses`) and the merge must agree about what a
 reference is; when the counter learns a new table, the merge learns it in the
 same change.
 
-*Checked by:* `tests/integration/categories.integration.test.ts` ("rewrites
+Tags are the third thing merged this way, and deleting one is the same rewrite
+with nothing in its place. What names a tag is the entry, its parts, a waiting
+row and what a joined row says of its other half, a template, a recurring
+transaction and a saved filter. Drafts name one by id or by name, so both are
+looked for: a row staged before the tag existed knows it only by name.
+
+*Checked by:* `tests/integration/tags.integration.test.ts` ("merging puts the
+target on everything once, and says how many"), and
+`tests/integration/categories.integration.test.ts` ("rewrites
 template drafts when merging" and the recurrence twin) and
 `tests/integration/payees.integration.test.ts` ("rewrites recurrence shapes
 and template drafts to the merged spelling"). That the counter and the merge

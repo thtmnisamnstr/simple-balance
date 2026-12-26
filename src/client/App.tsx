@@ -3,6 +3,7 @@ import {
   Bot,
   CircleDollarSign,
   FileUp,
+  Hash,
   History,
   Landmark,
   LayoutDashboard,
@@ -46,6 +47,8 @@ import CategoriesPage from "./pages/CategoriesPage.js";
 import CategoryDetailPage from "./pages/CategoryDetailPage.js";
 import PayeeDetailPage from "./pages/PayeeDetailPage.js";
 import PayeesPage from "./pages/PayeesPage.js";
+import TagDetailPage from "./pages/TagDetailPage.js";
+import TagsPage from "./pages/TagsPage.js";
 import DashboardPage from "./pages/DashboardPage.js";
 import DuplicateReviewPage from "./pages/DuplicateReviewPage.js";
 import TransferMatchesPage from "./pages/TransferMatchesPage.js";
@@ -87,6 +90,7 @@ const nav = [
   { to: "/staged", label: "Staged", icon: Sparkles },
   { to: "/categories", label: "Categories", icon: Tags },
   { to: "/payees", label: "Payees", icon: UserRound },
+  { to: "/tags", label: "Tags", icon: Hash },
   { to: "/templates", label: "Templates", icon: LayoutTemplate },
   { to: "/recurrences", label: "Recurring", icon: Repeat },
   { to: "/budgets", label: "Budgets", icon: Target },
@@ -1218,6 +1222,8 @@ function Shell({ session }: { session: Session }) {
               <Route path="/categories/:categoryId" element={<CategoryDetailPage />} />
               <Route path="/payees" element={<PayeesPage />} />
               <Route path="/payees/transactions" element={<PayeeDetailPage />} />
+              <Route path="/tags" element={<TagsPage />} />
+              <Route path="/tags/:tagId" element={<TagDetailPage />} />
               <Route path="/templates" element={<TemplatesPage />} />
               <Route path="/templates/:templateId" element={<TemplateDetailPage />} />
               <Route path="/recurrences" element={<RecurrencesPage />} />

@@ -99,6 +99,9 @@ function captureRequests(bodies: Record<string, unknown>[]) {
       if (init?.body) {
         bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       }
+      if (url.pathname === "/api/v1/tags") {
+        return Response.json({ items: [], nextCursor: null });
+      }
       if (url.pathname === "/api/v1/payees/suggestions") {
         return new Response("[]", {
           status: 200,

@@ -99,7 +99,9 @@ every account usable.
    type.
 4. Optionally pick a **category** (type to search; typing a new name creates
    it), and add a description or notes.
-5. Press **Commit transaction**.
+5. Optionally type **tags**, and add **links** to things kept elsewhere, such as
+   a receipt. See [below](#mark-entries-with-tags).
+6. Press **Commit transaction**.
 
 That is the whole job. Categories are what the reports and budgets group
 spending by, so the more consistently you categorize, the more the rest of the
@@ -147,6 +149,34 @@ Each part is reported under its own category, and the parts always add up to
 exactly what left the account. Transfers cannot be split, because they have no
 category side to divide.
 
+## Mark entries with tags
+
+A category says what money was for, and an entry has one. A tag says anything
+else about it, and an entry can have up to 20: a trip, a client, "owed to me",
+"for the tax return".
+
+1. In the transaction form, type a name under **Tags** and press Enter, or put a
+   comma after it. Tags you have used before are offered as you type. A new name
+   is made when you save.
+2. For a split, press **Add tags** on the part it is about. A tag under **Tags**
+   covers the whole entry.
+3. To tag many at once, check the rows on **Transactions**, press **Edit
+   selected** and turn on **Add tags** or **Remove tags**.
+
+Press a tag on a transaction's row, or open it from **Tags** in the sidebar, for
+every entry that has it. **Tags** is also where you rename one, merge two that
+mean the same thing, or delete one. Your entries stay as they are.
+
+A tag moves no money and changes no total. It has no budget either: that is what
+a category is for.
+
+## Keep a link with an entry
+
+Under **Links** in the transaction form, press **Add link** and paste a web
+address, such as a receipt in your cloud storage. An entry can have five. The
+link opens in a new tab from the transaction's row. Simple Balance never opens
+one itself, and the site it leads to is not told where you came from.
+
 ## Fix a mistake
 
 - **Edit**: press the pencil button on the row. Change anything and save. The
@@ -165,8 +195,8 @@ category side to divide.
   the change will touch. If one of them can't take it, none are changed.
 - **Repeat something similar**: open the row's ⋯ menu and choose **Clone
   transaction**. The staging form opens prefilled with everything the original
-  carried, ready to adjust; saving puts the copy on **Staged** for review
-  rather than straight into the books. (For something you repeat often, a
+  carried except its links, ready to adjust; saving puts the copy on **Staged**
+  for review rather than straight into the books. (For something you repeat often, a
   template is the better tool. See below.)
 - **Check what an agent wants to change**: open **Staged** and look under
   **Proposed changes**. Press **Review change** to see it before and after, then
@@ -316,7 +346,8 @@ rows** and commit them from **Staged**.
 A few things are the same for all of them:
 
 - Only transactions come across, with their dates, payees, categories, notes and
-  accounts. Budgets, rules, tags and attachments do not.
+  accounts. Tags do too, from the programs whose files have them: Firefly III,
+  Monarch and Sure. Budgets, rules and attachments do not.
 - Each part of a split arrives as an entry of its own.
 - From every program but Firefly III, a transfer arrives as two rows, the money
   leaving and the money arriving. Staged marks them **Possible transfer**. Press
@@ -332,8 +363,7 @@ something like `2026_12_24_transaction_export.csv`.
 
 Every entry goes to the account of yours it names, and a transfer goes to both.
 An account you create here from the file opens with the balance Firefly III says
-it opened with. Budgets, bills, tags and attachments do not come across. The
-title of a split is kept in the notes of each of its parts.
+it opened with. Budgets, bills and attachments do not come across. The title of a split is kept in the notes of each of its parts.
 
 ### Actual Budget
 
@@ -363,15 +393,15 @@ than one file.
 The merchant becomes the payee, and the bank's own wording is kept as the
 description. The file has no currencies and no opening balances in it, so set
 each account's opening balance afterward. Pending rows are left out and counted.
-Tags, goals, budgets and rules do not come across.
+Goals, budgets and rules do not come across.
 
 ### Sure
 
 Open **Settings**, then **Exports**, and make a new export. The download is a
 ZIP. Open it and choose the file called `transactions.csv`.
 
-The file has no opening balances in it, so set each account's afterward. Tags,
-budgets, rules and trades do not come across.
+The file has no opening balances in it, so set each account's afterward.
+Budgets, rules and trades do not come across.
 
 ## Take your ledger with you
 

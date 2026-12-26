@@ -453,7 +453,7 @@ integration("a change proposed for somebody to decide", () => {
     const names = async () => (await listCategories(owner)).map((category) => category.name);
     expect(await names()).not.toContain("Pets");
     expect((await getProposal(owner, proposal.id)).transactions[0]!.changes).toEqual([
-      { field: "category", before: [], after: [{ text: "Pets", newCategory: true }] },
+      { field: "category", before: [], after: [{ text: "Pets", isNew: true }] },
     ]);
     await commit(proposal.id);
     expect(await names()).toContain("Pets");
@@ -513,7 +513,7 @@ integration("a change proposed for somebody to decide", () => {
         before: [],
         after: [
           { text: "Food: Lunch", amount: "20", currency: "USD" },
-          { text: "Soap", newCategory: true, amount: "10", currency: "USD" },
+          { text: "Soap", isNew: true, amount: "10", currency: "USD" },
         ],
       },
     });

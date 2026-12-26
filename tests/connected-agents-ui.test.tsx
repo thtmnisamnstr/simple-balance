@@ -127,6 +127,8 @@ function show(
           return Response.json([account]);
         case "/api/v1/categories":
           return Response.json([]);
+        case "/api/v1/tags":
+          return items([]);
         case "/api/v1/audit-events":
           return items([event("a"), event("b", { clientId: "gone", clientName: null })]);
         case "/api/v1/staged-transactions":

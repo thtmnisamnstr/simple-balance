@@ -143,6 +143,18 @@ afterEach(() => {
 });
 
 describe("how a file's dates and amounts are read", () => {
+  it("finds a column of tags, and reads another when it is chosen", async () => {
+    const { sent, choose } = open(
+      lines("Date,Payee,Amount,Tags,Labels", '2026-04-25,Shop,-1.00,"Italy, Work",Trip'),
+    );
+    await choose();
+    expect(screen.getByLabelText("Tags")).toHaveValue("Tags");
+    pick("Tags", "Labels");
+    await run();
+    await waitFor(() => expect(sent.stages).toHaveLength(1));
+    expect(sent.stages[0]!.mapping).toMatchObject({ tags: "Labels" });
+  });
+
   it("asks nothing when the file settles both", async () => {
     const { sent, choose } = open(lines("Date;Payee;Amount", "25/04/2026;Shop;-1.234,50"));
     await choose();

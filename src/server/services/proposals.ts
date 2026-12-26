@@ -23,7 +23,7 @@ import {
   proposalCreateSchema,
   resolveEntrySide,
 } from "../../shared/domain.js";
-import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
+import { cleanHumanName, listed, normalizeHumanName } from "../../shared/names.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
   auditEvents,
@@ -32,6 +32,7 @@ import {
   ledgerAccounts,
   oauthClient,
   stagedTransactions,
+  tags,
   transactions,
   transactionTemplates,
   type ChangeProposalRow,
@@ -64,8 +65,9 @@ import {
   selectBulkSnapshot,
   transactionToDraft,
   updateTransaction,
-  withKeptReference,
+  withWhatItKeeps,
 } from "./transactions.js";
+import { knownTagPatch, loadTags, type TagsHere, withTagsFound } from "./tags.js";
 import { describeProposedJoin, joinTransfer } from "./transfer-matches.js";
 import { legsByTransaction } from "./transaction-legs.js";
 
@@ -174,11 +176,11 @@ async function namedRows(
 }
 
 /**
- * A category named in words becomes its id where one in use here answers to it,
- * so renaming that one before anybody decides does not make a second. A name
- * nothing answers to stays a name, and committing makes the category.
+ * A category or a tag named in words becomes its id where one in use here
+ * answers to it, so renaming that one before anybody decides does not make a
+ * second. A name nothing answers to stays a name, and committing makes it.
  */
-async function withKnownCategories(
+async function withKnownLabels(
   tx: DbTransaction,
   actor: Actor,
   draft: TransactionDraft,
@@ -202,7 +204,10 @@ async function withKnownCategories(
     const { categoryName: _name, categoryKind: _kind, ...rest } = named;
     return { ...rest, categoryId: known.id } as T;
   };
-  return { ...settled(draft), ...(draft.legs ? { legs: draft.legs.map(settled) } : {}) };
+  return withTagsFound(
+    { ...settled(draft), ...(draft.legs ? { legs: draft.legs.map(settled) } : {}) },
+    await loadTags(tx, actor),
+  );
 }
 
 /** What is asked for, in the terms it is stored and shown in. */
@@ -213,9 +218,15 @@ async function settled(
 ): Promise<ProposedChange> {
   const change: ProposedChange =
     "selection" in asked
-      ? { ...asked, selection: await namedRows(tx, actor, asked.selection) }
+      ? {
+          ...asked,
+          ...("patch" in asked
+            ? { patch: knownTagPatch(asked.patch, await loadTags(tx, actor)) }
+            : {}),
+          selection: await namedRows(tx, actor, asked.selection),
+        }
       : asked.kind === "update_transaction"
-        ? { ...asked, draft: await withKnownCategories(tx, actor, asked.draft) }
+        ? { ...asked, draft: await withKnownLabels(tx, actor, asked.draft) }
         : asked;
   const written = await undone(tx, (within) =>
     // Whether it repeats another entry is a question for whoever commits it.
@@ -362,6 +373,8 @@ export async function listProposals(actor: Actor): Promise<Page<ProposalSummary>
 type Names = {
   accounts: ReadonlyMap<string, { name: string; currency: string }>;
   categories: ReadonlyMap<string, string>;
+  tags: ReadonlyMap<string, string>;
+  tagsHere: TagsHere;
   templates: ReadonlyMap<string, string>;
   kindsNamed: Awaited<ReturnType<typeof categoryKindsNamed>>;
 };
@@ -381,6 +394,10 @@ async function namesHere(tx: DbTransaction, actor: Actor): Promise<Names> {
     .select({ id: categories.id, name: categories.name })
     .from(categories)
     .where(eq(categories.userId, actor.userId));
+  const tagRows = await tx
+    .select({ id: tags.id, name: tags.name, normalizedName: tags.normalizedName })
+    .from(tags)
+    .where(eq(tags.userId, actor.userId));
   const templates = await tx
     .select({ id: transactionTemplates.id, name: transactionTemplates.name })
     .from(transactionTemplates)
@@ -388,6 +405,11 @@ async function namesHere(tx: DbTransaction, actor: Actor): Promise<Names> {
   return {
     accounts: new Map(accounts.map((row) => [row.id, row])),
     categories: new Map(categoryRows.map((row) => [row.id, row.name])),
+    tags: new Map(tagRows.map((row) => [row.id, row.name])),
+    tagsHere: {
+      ids: new Set(tagRows.map((row) => row.id)),
+      byName: new Map(tagRows.map((row) => [row.normalizedName, row.id])),
+    },
     templates: new Map(templates.map((row) => [row.id, row.name])),
     kindsNamed: await categoryKindsNamed(tx, actor),
   };
@@ -419,8 +441,12 @@ function sideOf(
     named.categoryId
       ? name(names.categories, named.categoryId)
       : named.categoryName
-        ? [{ text: named.categoryName, newCategory: true }]
+        ? [{ text: named.categoryName, isNew: true }]
         : [];
+  const tagsOn = (tagged: Pick<TransactionDraft, "tagIds" | "tagNames">): ProposalValue[] => [
+    ...(tagged.tagIds ?? []).map((id) => ({ text: names.tags.get(id) ?? GONE })),
+    ...(tagged.tagNames ?? []).map((text) => ({ text, isNew: true as const })),
+  ];
   const money = (amount: string | undefined, accountId: string | undefined): ProposalValue[] => {
     if (amount === undefined || accountId === undefined) return [];
     const currency = names.accounts.get(accountId)?.currency;
@@ -456,14 +482,22 @@ function sideOf(
     sourceAmount: asTransfer ? money(sent, from) : [],
     destinationAmount: asTransfer ? money(received, to) : [],
     category: category(draft),
+    tags: tagsOn(draft),
     split: (draft.legs ?? []).map((leg) => {
       const [filed = {}] = category(leg);
-      const label = [filed.text, leg.note].filter(Boolean).join(": ");
+      const tagged = tagsOn(leg).map((tag) => tag.text);
+      const label = [
+        [filed.text, leg.note].filter(Boolean).join(": "),
+        tagged.length ? `(${listed(tagged as string[])})` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
       return { ...filed, ...(label ? { text: label } : {}), ...money(leg.amount, from ?? to)[0] };
     }),
     countsAs: draft.type === "transfer" ? [] : countsAs(draft.type),
     description: text(draft.description),
     notes: text(draft.notes),
+    links: (draft.links ?? []).map((link) => ({ text: link })),
     reference: text(draft.externalId),
     destinationReference: draft.type === "transfer" ? text(draft.destinationExternalId) : [],
     template: name(names.templates, draft.templateId),
@@ -479,7 +513,7 @@ function changesBetween(
   const asTransfer = before.type === "transfer" || after.type === "transfer";
   const from = sideOf(before, names, asTransfer, held);
   // One still named in words is new here, or put away: a proposal is stored
-  // with the id of any other (`withKnownCategories`).
+  // with the id of any other (`withKnownLabels`).
   const renamed = [after, ...(after.legs ?? [])].some(
     (named) => !named.categoryId && named.categoryName,
   );
@@ -533,7 +567,7 @@ async function proposedTransactions(
     const after = stale
       ? before
       : change.kind === "update_transaction"
-        ? withKeptReference(before, change.draft)
+        ? withWhatItKeeps(before, change.draft)
         : change.kind === "bulk_edit_transactions"
           ? applyBulkPatch(row, change.patch, legs.get(row.id))
           : before;
@@ -545,7 +579,13 @@ async function proposedTransactions(
       amount: canonicalDecimal(row.sourceAmount ?? row.destinationAmount!),
       currency: row.sourceCurrency ?? row.destinationCurrency!,
       stale,
-      changes: changesBetween(before, after, names, held.get(row.id)),
+      // A tag made since this was proposed is one here now, and no longer new.
+      changes: changesBetween(
+        before,
+        withTagsFound(after, names.tagsHere),
+        names,
+        held.get(row.id),
+      ),
     };
   });
   // One at least, however long its notes.

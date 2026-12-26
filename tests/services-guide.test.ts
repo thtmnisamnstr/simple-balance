@@ -219,6 +219,11 @@ const VERSION_LEFT_ALONE = new Map([
   ],
   ["payees.ts mergePayees transactionTemplates", "The same, for the template's standing reference"],
   [
+    "tags.ts retagDrafts transactionTemplates",
+    "The category merge's reason: the template says what it was told to say, and which record that is was settled elsewhere",
+  ],
+  ["tags.ts retagDrafts recurrences", "The same, for the recurrence's standing reference"],
+  [
     "recurrences.ts proposeDueOccurrences recurrences",
     "A tick advancing a watermark is not a change to what they configured",
   ],

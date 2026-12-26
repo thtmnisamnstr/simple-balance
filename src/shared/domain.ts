@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { plainAmount, readTypedAmount } from "./amounts.js";
+import { cleanHumanName } from "./names.js";
 
 /**
  * A UUID, published as a format and not also as a 166-character regex.
@@ -407,6 +408,148 @@ export const atMost = (what: string, max: number) => ({
   error: () => `${what} must be ${max.toLocaleString("en-US")} characters or fewer`,
 });
 
+/** The most accounts, or tags, one filter may name. */
+export const MAX_FILTER_IDS = 100;
+
+/**
+ * Sets of accounts and of tags, to narrow a list or a report by. Any one of
+ * them is enough for a row to match, and the set is never empty: no accounts at
+ * all is what leaving it out says.
+ */
+export const accountSetSchema = z
+  .array(uuid())
+  .min(1)
+  .max(MAX_FILTER_IDS, `At most ${MAX_FILTER_IDS} accounts`)
+  .optional();
+export const tagSetSchema = z
+  .array(uuid())
+  .min(1)
+  .max(MAX_FILTER_IDS, `At most ${MAX_FILTER_IDS} tags`)
+  .optional();
+
+/** The most tags one entry, or one share of a split, may carry. */
+export const MAX_ENTRY_TAGS = 20;
+
+/**
+ * A tag's name. No comma, because a comma is what goes between two of them: in
+ * the field they are typed in, and in the one cell a CSV has for them.
+ */
+export const tagNameSchema = oneLine(
+  z.string().trim().min(1, enter("a tag")).max(120, atMost("A tag", 120)),
+)
+  // Asked of the name as it is kept: a full-width comma is written as this one.
+  .refine((name) => !cleanHumanName(name).includes(","), "A tag cannot have a comma in it")
+  .refine((name) => cleanHumanName(name).length <= 120, atMost("A tag", 120));
+
+/**
+ * The tags on an entry or on one share of it: the ones here by id and new ones
+ * by name, which are one list between them.
+ *
+ * Leaving both out says nothing about its tags, so a client from before there
+ * were any does not take them off by saving. An empty list takes them off.
+ */
+const tagFields = {
+  tagIds: z
+    .array(uuid())
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .nullable()
+    .describe(
+      "Its tags, by id, together with any in tagNames: the two are one list and it is the whole of it. Leave both out of an edit to keep the tags it has; send an empty list to take them all off.",
+    ),
+  tagNames: z
+    .array(tagNameSchema)
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .nullable()
+    .describe(
+      'Tags by name, matched to the ones here ignoring case and spacing, and made where none matches, for example ["Italy trip"]. A tag moves no money and is not a category: use it for a trip, a client, or money somebody owes.',
+    ),
+};
+
+/**
+ * Ids and names are one list, so it is the two together that are held to the
+ * most an entry may carry. Each part of a split is asked as well.
+ */
+function checkTagCount(
+  shape: {
+    tagIds?: readonly string[] | null;
+    tagNames?: readonly string[] | null;
+    legs?: readonly unknown[];
+  },
+  context: z.RefinementCtx,
+) {
+  type Tagged = Pick<typeof shape, "tagIds" | "tagNames">;
+  const check = (tagged: Tagged, path: (string | number)[]) => {
+    if ((tagged.tagIds?.length ?? 0) + (tagged.tagNames?.length ?? 0) <= MAX_ENTRY_TAGS) return;
+    context.addIssue({
+      code: "custom",
+      path: [...path, "tagNames"],
+      message: `At most ${MAX_ENTRY_TAGS} tags`,
+    });
+  };
+  check(shape, []);
+  shape.legs?.forEach((leg, index) => check((leg ?? {}) as Tagged, ["legs", index]));
+}
+
+/**
+ * What a mass edit may do to tags. Unlike its other fields these do not set the
+ * whole of it: a selection holds entries with different tags, and one answer for
+ * all of them would take off tags nobody was looking at.
+ */
+const bulkTagFields = {
+  addTagIds: z
+    .array(uuid())
+    .min(1)
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .describe("Puts these tags on every selected row, beside the ones it has."),
+  addTagNames: z
+    .array(tagNameSchema)
+    .min(1)
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .describe("The same by name, making a tag where none here has that name."),
+  removeTagIds: z
+    .array(uuid())
+    .min(1)
+    .max(MAX_FILTER_IDS)
+    .optional()
+    .describe("Takes these tags off every selected row, and off each part of one that is split."),
+};
+
+/** The most links one entry may hold, and how long one may be. */
+export const MAX_ENTRY_LINKS = 5;
+export const MAX_LINK_LENGTH = 2_000;
+
+/**
+ * The address of something kept elsewhere: a receipt, a document.
+ *
+ * `http` and `https` alone, because it is rendered as a link and `javascript:`
+ * is an address too. One with a name or password in it is refused: it would put
+ * a password in the books, and `https://bank.example@elsewhere.example` reads as
+ * a bank and is not one. Kept as the parser writes it, so the host shown is the
+ * host it opens.
+ */
+export const entryLinkSchema = z
+  .string()
+  .trim()
+  .max(MAX_LINK_LENGTH, atMost("A link", MAX_LINK_LENGTH))
+  .transform((value, context) => {
+    const url = URL.canParse(value) ? new URL(value) : undefined;
+    const refusal =
+      !url?.hostname || !["http:", "https:"].includes(url.protocol)
+        ? "A link starts with http:// or https://"
+        : url.username || url.password
+          ? "A link cannot have a user name or a password in it"
+          : url.href.length > MAX_LINK_LENGTH
+            ? `A link must be ${MAX_LINK_LENGTH.toLocaleString("en-US")} characters or fewer`
+            : undefined;
+    if (refusal === undefined) return url!.href;
+    context.addIssue({ code: "custom", message: refusal });
+    return z.NEVER;
+  });
+
 /**
  * How long a sign-in password may be, written once.
  *
@@ -498,8 +641,9 @@ export const transactionLegSchema = z
       .optional()
       .nullable()
       .describe(
-        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category.",
+        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category or a tag.",
       ),
+    ...tagFields,
   })
   .strict();
 
@@ -567,10 +711,13 @@ function checkTransactionLegs(
     legs?: TransactionLegInput[];
     categoryId?: string | null;
     categoryName?: string | null;
+    tagIds?: string[] | null;
+    tagNames?: string[] | null;
   },
   context: z.RefinementCtx,
 ) {
   checkLegs(draft, context);
+  checkTagCount(draft, context);
   const named = draft.legs?.map((leg) => leg.id).filter((id) => id !== undefined);
   if (named && new Set(named).size !== named.length) {
     context.addIssue({
@@ -640,6 +787,7 @@ const transactionShapeCommon = {
       'Which kind to create the category as when categoryName names one that does not exist yet. Left out, a deposit creates an income category and a withdrawal an expense one. Set it to "expense" on a deposit to record a refund into a spending category that is new, which is otherwise impossible to express. Ignored when the category already exists or when categoryId is set.',
     ),
   legs: legsField,
+  ...tagFields,
   notes: freeText(z.string().trim().max(4_000, atMost("Notes", 4_000)))
     .optional()
     .nullable()
@@ -657,6 +805,16 @@ const transactionCommon = {
     .nullable()
     .describe(
       "The reference this row carried in the file it was imported from, if any. It is what keeps the same bank statement from being imported twice, so treat it as bank-supplied text rather than as anything a person wrote — it arrives from outside this ledger and nothing here validates its meaning.",
+    ),
+  // On an entry and not on the shape a recurrence holds: a receipt is for one
+  // purchase, and one carried onto the next would be the wrong receipt.
+  links: z
+    .array(entryLinkSchema)
+    .max(MAX_ENTRY_LINKS, `At most ${MAX_ENTRY_LINKS} links`)
+    .optional()
+    .nullable()
+    .describe(
+      "Up to five http or https addresses of something kept elsewhere, such as a receipt. They are stored and shown and never fetched. Leave the field out of an edit to keep the ones it has; send an empty list to remove them.",
     ),
   // Which template this was made from, kept so a template can report what came
   // of it. Provenance only: nothing reads it back into the entry.
@@ -792,6 +950,20 @@ const stagedDraftSchema = z
       .describe(
         'Which kind to create the category as when categoryName names one that does not exist yet: "income", "expense" or "both". Left out, the category takes what another waiting row naming it says, or else the way most of them run: income for deposits, expense for withdrawals. Set it to "expense" on a deposit to stage a refund into a new spending category. Ignored when the category already exists or categoryId is set. A split carries its own answer on each leg instead.',
       ),
+    tagIds: z
+      .unknown()
+      .optional()
+      .describe("Its tags, by id, together with any in tagNames, as on a committed entry."),
+    tagNames: z
+      .unknown()
+      .optional()
+      .describe(
+        "Tags by name, for a proposal naming one this ledger may not have yet. Matched when the row commits, and made then where none matches.",
+      ),
+    links: z
+      .unknown()
+      .optional()
+      .describe("Up to five http or https addresses, as on a committed entry."),
     notes: z.unknown().optional().describe("Anything longer that should stay with the entry."),
     externalId: z
       .unknown()
@@ -839,7 +1011,7 @@ const stagedDraftSchema = z
       .unknown()
       .optional()
       .describe(
-        "The split, if the proposal came with one: an array shaped like `create_transaction`'s legs — amount, and categoryId or categoryName with its own categoryKind, plus an optional note. The legs have to add up to the amount before the row can commit, and a transfer may not carry any. Leaving it out of an update clears the split, because an update replaces the draft whole.",
+        "The split, if the proposal came with one: an array shaped like `create_transaction`'s legs — amount, and categoryId or categoryName with its own categoryKind, plus an optional note and tags. The legs have to add up to the amount before the row can commit, and a transfer may not carry any. Leaving it out of an update clears the split, because an update replaces the draft whole.",
       ),
   })
   .catchall(z.unknown());
@@ -903,6 +1075,7 @@ export const transactionTemplateLegSchema = z
     note: blankToAbsent(freeText(z.string().trim().max(240, atMost("A note", 240)))).describe(
       "A word about this share alone, distinct from the entry's own description and notes, which cover the whole transaction. Left out, the leg is prefilled without one.",
     ),
+    ...tagFields,
   })
   .strict();
 
@@ -967,9 +1140,13 @@ export const transactionTemplateDraftSchema = z
     notes: blankToAbsent(freeText(z.string().trim().max(4_000, atMost("Notes", 4_000)))).describe(
       "The longer note to prefill, for something every entry made from this carries. Left out, the field keeps whatever the form already had, which is what you want when the note differs every time.",
     ),
+    ...tagFields,
   })
   .strict()
-  .superRefine(checkLegs);
+  .superRefine((draft, context) => {
+    checkLegs(draft, context);
+    checkTagCount(draft, context);
+  });
 
 export type TransactionTemplateDraft = z.infer<typeof transactionTemplateDraftSchema>;
 
@@ -1100,6 +1277,7 @@ export const transactionTemplateBulkPatchSchema = z
       .describe(
         "The notes every selected template fills into the form, or null to leave them blank. They are copied into every entry made from it, so anything true of one occasion only belongs on the entry.",
       ),
+    ...bulkTagFields,
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -1284,6 +1462,31 @@ export const categoryMergeSchema = z.object({
       "Optional. A key you choose to make this merge safe to retry: sending the same key again returns the original result instead of merging twice. Leave it out and the merge behaves as it always has.",
     ),
 });
+
+export const tagUpdateSchema = z
+  .object({
+    name: tagNameSchema.describe(
+      "What the tag is called from now on, on everything that carries it. Refused where another tag here has the name, ignoring case and spacing: merge the two instead.",
+    ),
+    expectedVersion: expectedVersionSchema,
+  })
+  .strict();
+
+export const tagMergeSchema = z
+  .object({
+    sourceTagIds: z
+      .array(uuid())
+      .min(1)
+      .max(100)
+      .describe("The tags to merge away. What carries one of them carries the target instead."),
+    targetTagId: uuid().describe("The tag to keep."),
+    expectedVersions: z
+      .record(z.string(), z.number().int().positive())
+      .describe("The `version` you last read for each source tag, keyed by its id."),
+    targetExpectedVersion: expectedVersionSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict();
 
 // Payees are intentionally derived from transaction text rather than stored in
 // a separate table. Source names preserve their exact spelling so variants
@@ -1547,6 +1750,10 @@ export const LIKELY_DUPLICATE_DAYS = 3;
  * weekend and whatever days it takes to clear.
  */
 export const TRANSFER_MATCH_DAYS = 10;
+
+/** The pages a set of filters can be saved from. */
+export const savedFilterPages = ["transactions", "reports"] as const;
+export type SavedFilterPage = (typeof savedFilterPages)[number];
 
 export const reportNames = [
   "net-worth",
@@ -2331,7 +2538,11 @@ export const listQuerySchema = dateRangeSchema.extend({
     .default(50)
     .describe("Rows per page, 1 to 200. Defaults to 50."),
   accountId: uuid().optional().describe("Only rows touching this account."),
+  accountIds: accountSetSchema.describe("Only rows touching any of these accounts."),
   categoryId: uuid().optional().describe("Only rows filed under this category."),
+  tagIds: tagSetSchema.describe(
+    "Only rows carrying any of these tags, on the entry or on one part of a split.",
+  ),
   templateId: uuid()
     .optional()
     .describe(
@@ -2532,6 +2743,7 @@ const bulkTransactionPatchSchema = z
       .describe(
         "Flips every selected entry between deposit and withdrawal, keeping its amount and carrying its account to the side the new type reads. A selection holding a transfer or a split is refused: flipping direction under several legs would make every one a refund.",
       ),
+    ...bulkTagFields,
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -2784,10 +2996,12 @@ export const proposalChangeFields = [
   "sourceAmount",
   "destinationAmount",
   "category",
+  "tags",
   "split",
   "countsAs",
   "description",
   "notes",
+  "links",
   "reference",
   "destinationReference",
   "template",
@@ -2799,8 +3013,8 @@ export type ProposalValue = {
   text?: string;
   amount?: string;
   currency?: string;
-  /** Nothing here has this name yet, so committing makes the category. */
-  newCategory?: true;
+  /** Nothing here has this name yet, so committing makes it. */
+  isNew?: true;
 };
 /** A blank is an empty list, and only a split has more than one value. */
 export type ProposalFieldChange = {
@@ -3121,6 +3335,7 @@ const bulkStagePatchSchema = z
       .describe(
         "Flips every selected draft between deposit and withdrawal, carrying whatever account it had to the side the new type reads. A selection holding a transfer or a split is refused. Set it with accountId to finish a row that never said which way the money went.",
       ),
+    ...bulkTagFields,
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -3330,8 +3545,9 @@ export const recurrenceLegSchema = z
     note: freeText(z.string().trim().max(240, atMost("A note", 240)))
       .optional()
       .describe(
-        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category.",
+        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category or a tag.",
       ),
+    ...tagFields,
   })
   .strict();
 
@@ -3364,10 +3580,13 @@ function checkRecurrenceShape(
     amount?: string;
     categoryId?: string | null;
     categoryName?: string | null;
+    tagIds?: string[] | null;
+    tagNames?: string[] | null;
   },
   context: z.RefinementCtx,
 ) {
   checkLegs(shape, context);
+  checkTagCount(shape, context);
   if (!shape.legs?.length) return;
   if (shape.amount === undefined) {
     context.addIssue({

@@ -26,9 +26,9 @@ change is everything below, and only to *distribute* it.
 `drizzle/0023_citus_distribution.sql` is the procedure, and it applies as one
 atomic transaction. After it: **17 distributed tables, 14 reference tables, all 46
 foreign keys restored.** `0028_oauth_provider_tables.sql` adds four more
-reference tables, and hands them to Citus itself. `0030_change_proposals.sql`
-and `0032_transfer_joins.sql` each add one more distributed table and do the
-same.
+reference tables, and hands them to Citus itself. `0030_change_proposals.sql`,
+`0032_transfer_joins.sql`, `0037_tags.sql` and `0038_saved_filters.sql` each add
+one more distributed table and do the same.
 
 ## The shape
 

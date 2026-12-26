@@ -24,6 +24,8 @@ import {
   bulkTransactionFilterSelectionRequestSchema,
   categoryCreateSchema,
   categoryMergeSchema,
+  tagMergeSchema,
+  tagUpdateSchema,
   categoryUpdateSchema,
   commitStageSchema,
   dateRangeSchema,
@@ -98,6 +100,13 @@ import {
   listPayeeSuggestions,
   mergePayees,
 } from "./services/payees.js";
+import {
+  deleteTag,
+  expectTagged,
+  listTagSummaries,
+  mergeTags,
+  updateTag,
+} from "./services/tags.js";
 import {
   createTransactionTemplate,
   bulkDeleteTransactionTemplates,
@@ -256,7 +265,11 @@ import {
   duplicateCategoriesResultSchema,
   duplicatePayeesResultSchema,
   mcpOutputSchema,
+  deletedTagResultSchema,
   mergedCategoriesResultSchema,
+  mergedTagsResultSchema,
+  tagResultSchema,
+  tagSummaryResultSchema,
   mergedPayeesResultSchema,
   payeeResultSchema,
   cursorPageResultSchema,
@@ -500,6 +513,7 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["preview_bulk_transaction_selection", "ledger:read"],
   ["get_account", "ledger:read"],
   ["get_category", "ledger:read"],
+  ["list_tags", "ledger:read"],
   ["whoami", "ledger:read"],
   ["get_preferences", "ledger:read"],
   ["list_payee_suggestions", "ledger:read"],
@@ -577,6 +591,9 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["bulk_delete_transaction_templates", "ledger:write"],
   ["delete_category", "ledger:write"],
   ["merge_categories", "ledger:write"],
+  ["update_tag", "ledger:write"],
+  ["delete_tag", "ledger:write"],
+  ["merge_tags", "ledger:write"],
   ["merge_payees", "ledger:write"],
   ["create_transaction", "ledger:write"],
   ["update_transaction", "ledger:write"],
@@ -917,6 +934,18 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         annotations: readAnnotations,
       },
       ({ id }) => runTool(() => getCategory(actor, id)),
+    );
+    server.registerTool(
+      "list_tags",
+      {
+        title: "List tags",
+        description:
+          "List tags with how many committed and staged transactions carry each. A tag marks entries across categories, such as a trip or money somebody owes, and an entry can have several. There is no tool to make one: name it in `tagNames` on an entry, and reuse one from here rather than spelling it a second way.",
+        inputSchema: toolInput({}),
+        outputSchema: mcpOutputSchema(cursorPageResultSchema(tagSummaryResultSchema)),
+        annotations: readAnnotations,
+      },
+      () => runTool(() => listTagSummaries(actor)),
     );
     server.registerTool(
       "whoami",
@@ -1524,7 +1553,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: toolInput({
           id: recordIdSchema,
           input: stageUpdateSchema.describe(
-            "The staged row's replacement draft, whole. Fields you leave out are cleared, not kept.",
+            "The staged row's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags and links.",
           ),
           idempotencyKey: idempotencyKeySchema,
         }),
@@ -2255,7 +2284,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Update transaction template",
         description:
-          "Rename a template or replace what it remembers, using the expected record version. Sending a draft replaces it whole rather than merging, so a field left out of the new draft is dropped from the template. Confirm it with the person when they did not ask for this exact change. Transactions already made from it are untouched.",
+          "Rename a template or replace what it remembers, using the expected record version. Sending a draft replaces it whole rather than merging, so a field left out of the new draft is dropped from the template, but for its tags. Confirm it with the person when they did not ask for this exact change. Transactions already made from it are untouched.",
         inputSchema: toolInput({
           id: recordIdSchema,
           input: transactionTemplateUpdateSchema.describe("The template's new definition."),
@@ -2371,6 +2400,65 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         ),
     );
     server.registerTool(
+      "update_tag",
+      {
+        title: "Rename tag",
+        description:
+          "Rename a tag everywhere it is used. No entry changes. Refused where another tag has the name already: `merge_tags` makes the two one.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          input: tagUpdateSchema.describe("The tag's new name."),
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(tagResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, input, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "tag.update", idempotencyKey, { id, input }, (tx) =>
+            updateTag(actor, id, input, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "delete_tag",
+      {
+        title: "Delete tag",
+        description:
+          "Permanently delete a tag and take it off every transaction, staged row, template and recurrence that has it. They otherwise stay as they are, and no money moves. Refused where one of the transactions is on a frozen account. There is no undo, so confirm it with the person first.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(deletedTagResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(async () => {
+          await expectTagged(actor, [id]);
+          return runIdempotentMcpMutation(
+            actor,
+            "tag.delete",
+            idempotencyKey,
+            { id, expectedVersion },
+            (tx) => deleteTag(actor, id, expectedVersion, tx),
+          );
+        }),
+    );
+    server.registerTool(
+      "merge_tags",
+      {
+        title: "Merge tags",
+        description:
+          "Put one tag in place of the others on every transaction, staged row, template and recurrence, and remove the others. Refused where one of the transactions is on a frozen account. Confirm it with the person first: the source tags are gone afterward and there is no undo.",
+        inputSchema: tagMergeSchema.strict(),
+        outputSchema: mcpOutputSchema(mergedTagsResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      (input) => runTool(() => mergeTags(actor, input)),
+    );
+    server.registerTool(
       "merge_payees",
       {
         title: "Merge payees",
@@ -2409,7 +2497,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: toolInput({
           id: recordIdSchema,
           input: transactionUpdateSchema.describe(
-            "The transaction's replacement draft, whole. Fields you leave out are cleared, not kept, so read the transaction first and send it back changed.",
+            "The transaction's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags and links, so read the transaction first and send it back changed.",
           ),
           idempotencyKey: idempotencyKeySchema,
         }),

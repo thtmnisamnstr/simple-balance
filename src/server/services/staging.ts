@@ -63,6 +63,7 @@ import {
 import { type SortPlan, keysetAfter, ordered } from "./sorting.js";
 import {
   draftAmount,
+  draftCarriesTag,
   joinedRowOf,
   likelyDuplicateOfId,
   possibleTransferIds,
@@ -86,6 +87,16 @@ import { filedAsSuggested, suggestCategories } from "./category-suggestions.js";
 import { isPayee } from "./payee-sql.js";
 import { canonicalizeStagedDraftPayee } from "./payees.js";
 import {
+  knownTagPatch,
+  loadTags,
+  namesATag,
+  patchTags,
+  pruneOrphanedTags,
+  tagsReleasedBy,
+  tidyTags,
+  withTagsFound,
+} from "./tags.js";
+import {
   assertNoneBecomeRefunds,
   createTransactionWithinTx,
   assertKeepsJoinedHalf,
@@ -99,7 +110,7 @@ import {
   originBehind,
   stagedDuplicateKey,
   prepareTransaction,
-  withKeptReference,
+  withWhatItKeeps,
 } from "./transactions.js";
 
 export type StageView = ReturnType<typeof stageView>;
@@ -179,7 +190,7 @@ export async function lockStagedDraftReferences(
   await lockAccountReferences(tx, actor, accountIds);
   // A split names its categories on the legs rather than in the column, so both
   // are looked at. Without the lock, two rows staged at once naming the same new
-  // category by name would each create it.
+  // category or tag by name would each create it.
   const namesACategory = (draft: unknown) =>
     Boolean(referenceValue(draft, "categoryId")) ||
     // A name and no id is a category this commit may create, which takes the
@@ -190,7 +201,7 @@ export async function lockStagedDraftReferences(
         (leg) =>
           referenceValue(leg, "categoryId") ?? (leg as { categoryName?: unknown })?.categoryName,
       ));
-  if (drafts.some(namesACategory)) {
+  if (drafts.some((draft) => namesACategory(draft) || namesATag(draft))) {
     await lockCategoryNamespace(tx, actor);
   }
   await lockPayeeNamespace(tx, actor);
@@ -376,19 +387,29 @@ const withPlainAmount = (holder: Record<string, unknown>, field: string) =>
 
 /**
  * A proposed draft in the form the queue keeps it: the payee as this ledger
- * already spells it, and each amount as a plain decimal string.
+ * already spells it, each tag that is one here by its id, and each amount as a
+ * plain decimal string.
  *
  * A draft may say anything, so "8,40" would otherwise wait here as it was typed.
  * It would commit, because the commit reads it the same way, but the queue sorts
  * it as no amount at all and the browser cannot add it up. What reads two ways
  * is left as it came, with the issue that asks about it.
  */
-async function storedStagedDraft(tx: DbTransaction, actor: Actor, input: unknown) {
-  const draft = await canonicalizeStagedDraftPayee(tx, actor, input);
+async function storedStagedDraft(
+  tx: DbTransaction,
+  actor: Actor,
+  input: unknown,
+  known?: LedgerReferences,
+) {
+  const named = await canonicalizeStagedDraftPayee(tx, actor, input);
+  const draft = tidyTags(
+    namesATag(named) ? withTagsFound(named, known?.tags ?? (await loadTags(tx, actor))) : named,
+  );
   if (!draft || typeof draft !== "object" || Array.isArray(draft)) return draft;
-  const said = draft as Record<string, unknown>;
+  const { links, ...said } = draft as Record<string, unknown>;
   return {
     ...said,
+    ...(Array.isArray(links) && !links.length ? {} : { links }),
     ...Object.assign({}, ...DRAFT_AMOUNTS.map((field) => withPlainAmount(said, field))),
     ...(Array.isArray(said.legs)
       ? {
@@ -410,7 +431,7 @@ async function prepareGeneratedStage(
   references: LedgerReferences,
 ) {
   await lockStagedDraftReferences(tx, actor, [input.draft]);
-  const canonicalDraft = await storedStagedDraft(tx, actor, input.draft);
+  const canonicalDraft = await storedStagedDraft(tx, actor, input.draft, references);
   const importOrigin = input.importOrigin ?? null;
   const draftValidation = await validateDraft(tx, actor, canonicalDraft, {
     references,
@@ -644,8 +665,10 @@ export type StageFilterQuery = Pick<
   | "clientId"
   | "search"
   | "accountId"
+  | "accountIds"
   | "type"
   | "categoryId"
+  | "tagIds"
   | "templateId"
   | "payee"
   | "start"
@@ -705,6 +728,19 @@ export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
       sql`(${stagedTransactions.draft} ->> 'fromAccountId' = ${query.accountId}
         or ${stagedTransactions.draft} ->> 'toAccountId' = ${query.accountId})`,
     );
+  }
+  if (query.accountIds) {
+    const among = sql.join(
+      query.accountIds.map((id) => sql`${id}`),
+      sql`, `,
+    );
+    conditions.push(
+      sql`(${stagedTransactions.draft} ->> 'fromAccountId' in (${among})
+        or ${stagedTransactions.draft} ->> 'toAccountId' in (${among}))`,
+    );
+  }
+  if (query.tagIds) {
+    conditions.push(draftCarriesTag(stagedTransactions.draft, actor.userId, query.tagIds));
   }
   if (query.type) {
     conditions.push(sql`${stagedTransactions.draft}->>'type' = ${query.type}`);
@@ -984,11 +1020,7 @@ export async function updateStage(
       .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
       .limit(1);
     await lockStagedDraftReferences(tx, actor, prior ? [draft, prior.draft] : [draft]);
-    const canonicalDraft = await storedStagedDraft(
-      tx,
-      actor,
-      withKeptReference(prior?.draft, draft),
-    );
+    const canonicalDraft = await storedStagedDraft(tx, actor, withWhatItKeeps(prior?.draft, draft));
     const [before] = await tx
       .select()
       .from(stagedTransactions)
@@ -1032,7 +1064,7 @@ export async function updateStage(
       before: stageView(before),
       after: stageView(updated),
     });
-    // Only for a caller who could delete the category outright. A queue token
+    // Only for a caller who could delete the category or the tag outright. A queue token
     // proposes and never decides, and removing one of the ledger's own records
     // is a decision however small it looks.
     if (options.mayEditLedgerRecords !== false) {
@@ -1041,6 +1073,7 @@ export async function updateStage(
         actor,
         draftCategoriesReleasedBy(before.draft, canonicalDraft),
       );
+      await pruneOrphanedTags(tx, actor, tagsReleasedBy(before.draft, canonicalDraft));
     }
     return viewWithSuggestion(tx, actor, updated);
   });
@@ -1367,6 +1400,7 @@ async function readyToCommit(
       tx,
       actor,
       filedAsSuggested(row, suggestedCategories?.[row.id], references),
+      references,
     );
     // Validity only. Whether this row duplicates a committed one is asked by
     // `assertNoneRepeats`, once the duplicate lock is held and the answer can
@@ -1786,7 +1820,7 @@ function patchedStageDraft(draft: Record<string, unknown>, patch: BulkStagePatch
     });
   }
 
-  const next: Record<string, unknown> = { ...draft };
+  const next: Record<string, unknown> = { ...patchTags(draft, patch) };
   if (patch.date !== undefined) next.date = patch.date;
   if (patch.payee !== undefined) next.payee = patch.payee;
   // A transfer has no category and its form shows none, so one set here would
@@ -1975,8 +2009,6 @@ async function planStageEdits(
 ) {
   const ids = refs.map((ref) => ref.id);
   const versions = Object.fromEntries(refs.map((ref) => [ref.id, ref.version]));
-  const patched = (rows: readonly StagedTransactionRow[]) =>
-    rows.map((row) => patchedStageDraft(row.draft as Record<string, unknown>, patch));
 
   // Read WITHOUT row locks first. The advisory namespace locks have to come
   // before any FOR UPDATE, because every other staged path — createStage,
@@ -1986,21 +2018,31 @@ async function planStageEdits(
   // updateStage held the namespace and waited on the row.
   let rows = await stagedRowsNamed(tx, actor, ids);
   assertRowsAsRead(ids, versions, rows);
-  let drafts = patched(rows);
   // The rows' stored drafts too, for the reason `updateStage` gives.
-  await lockStagedDraftReferences(tx, actor, [...drafts, ...rows.map((row) => row.draft)]);
+  await lockStagedDraftReferences(
+    tx,
+    actor,
+    rows.flatMap(({ draft }) => [
+      patchedStageDraft(draft as Record<string, unknown>, patch),
+      draft,
+    ]),
+  );
   if (write) {
     // Now the rows, under the locks, and held to their versions again: one
     // edited between the read and here is stale, not a row to silently edit on
     // top of.
     rows = await stagedRowsNamed(tx, actor, ids).for("update");
     assertRowsAsRead(ids, versions, rows);
-    drafts = patched(rows);
   }
   const references = await loadLedgerReferences(tx, actor);
+  // A tag nobody has made stays a name, because a waiting row makes nothing.
+  // One a row has by a name that is a tag now is found first, or taking that
+  // tag off would leave the name on the row to make it again.
+  const known = knownTagPatch(patch, references.tags);
   const planned = [];
-  for (const [index, row] of rows.entries()) {
-    const draft = await storedStagedDraft(tx, actor, drafts[index]);
+  for (const row of rows) {
+    const held = withTagsFound(row.draft as Record<string, unknown>, references.tags);
+    const draft = await storedStagedDraft(tx, actor, patchedStageDraft(held, known), references);
     const { issues, duplicateOfId, duplicateKey } = await validateDraft(tx, actor, draft, {
       references,
       importOrigin: row.importOrigin,
@@ -2114,6 +2156,11 @@ async function writeStageEdits(
       tx,
       actor,
       planned.flatMap((entry) => draftCategoriesReleasedBy(entry.row.draft, entry.draft)),
+    );
+    await pruneOrphanedTags(
+      tx,
+      actor,
+      planned.flatMap((entry) => tagsReleasedBy(entry.row.draft, entry.draft)),
     );
   }
   return planned.map((entry) => stageEditItem(entry, true));

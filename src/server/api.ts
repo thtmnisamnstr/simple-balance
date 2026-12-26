@@ -23,6 +23,8 @@ import {
   categoryGroupCreateSchema,
   categoryGroupUpdateSchema,
   categoryMergeSchema,
+  tagMergeSchema,
+  tagUpdateSchema,
   categoryUpdateSchema,
   commitStageSchema,
   dateRangeSchema,
@@ -142,6 +144,7 @@ import {
   setCategoryArchived,
   updateCategory,
 } from "./services/categories.js";
+import { deleteTag, listTags, listTagSummaries, mergeTags, updateTag } from "./services/tags.js";
 import {
   bulkDeleteTransactionTemplates,
   bulkEditTransactionTemplates,
@@ -1995,6 +1998,18 @@ const pathId = (c: Context<{ Variables: Variables }>) => uuidPathSchema.parse(c.
 const pathReport = (c: Context<{ Variables: Variables }>) =>
   reportNameSchema.parse(c.req.param("report"));
 const query = (c: Context<{ Variables: Variables }>) => c.req.query();
+
+/** The parameters that carry a set, which an address writes as one value with commas in it. */
+const SET_PARAMETERS = ["accountIds", "tagIds"] as const;
+
+const filterQuery = (c: Context<{ Variables: Variables }>) => {
+  const sent: Record<string, string | string[] | undefined> = query(c);
+  for (const name of SET_PARAMETERS) {
+    const value = sent[name];
+    if (typeof value === "string") sent[name] = value.split(",").filter(Boolean);
+  }
+  return sent;
+};
 /**
  * A create answers with the row and with where the row now lives.
  *
@@ -2223,6 +2238,18 @@ app.get("/api/v1/categories/summaries", async (c) =>
 app.get("/api/v1/categories/:id", async (c) =>
   c.json(await getCategory(c.get("actor"), pathId(c))),
 );
+app.get("/api/v1/tags", async (c) => c.json(await listTags(c.get("actor"))));
+app.get("/api/v1/tags/summaries", async (c) => c.json(await listTagSummaries(c.get("actor"))));
+app.post("/api/v1/tags:merge", async (c) =>
+  c.json(await mergeTags(c.get("actor"), await parsedBody(c, tagMergeSchema))),
+);
+app.put("/api/v1/tags/:id", async (c) =>
+  c.json(await updateTag(c.get("actor"), pathId(c), await body(c, tagUpdateSchema))),
+);
+app.delete("/api/v1/tags/:id", async (c) => {
+  const parsed = await parsedBody(c, versionedMutationSchema);
+  return c.json(await deleteTag(c.get("actor"), pathId(c), parsed.expectedVersion));
+});
 app.get("/api/v1/recurrences", async (c) => c.json(await listRecurrences(c.get("actor"))));
 app.get("/api/v1/recurrences/:id", async (c) =>
   c.json(await getRecurrence(c.get("actor"), pathId(c))),
@@ -2379,7 +2406,7 @@ app.delete("/api/v1/categories/:id", async (c) => {
 });
 
 app.get("/api/v1/transactions", async (c) =>
-  c.json(await listTransactions(c.get("actor"), query(c))),
+  c.json(await listTransactions(c.get("actor"), filterQuery(c))),
 );
 app.post("/api/v1/transactions/bulk-selection", async (c) =>
   c.json(
@@ -2434,7 +2461,7 @@ app.post("/api/v1/transactions/:id/deleted", async (c) => {
 });
 
 app.get("/api/v1/staged-transactions", async (c) =>
-  c.json(await listStages(c.get("actor"), query(c))),
+  c.json(await listStages(c.get("actor"), filterQuery(c))),
 );
 app.get("/api/v1/staged-transactions/:id", async (c) =>
   c.json(await getStage(c.get("actor"), pathId(c))),
@@ -2586,7 +2613,7 @@ app.get("/api/v1/import-batches", async (c) =>
   c.json(await listActiveImportBatches(c.get("actor"), query(c))),
 );
 app.get("/api/v1/csv/export", async (c) => {
-  const result = await exportTransactionsCsv(c.get("actor"), query(c));
+  const result = await exportTransactionsCsv(c.get("actor"), filterQuery(c));
   c.header("Content-Type", CSV_MEDIA_TYPE);
   // The service names the file, dated by today where the person lives, so
   // this download and `export_transactions_csv` carry one name.
@@ -2681,7 +2708,7 @@ app.get("/api/v1/reports/:report", async (c) =>
   c.json(
     await getReport(
       c.get("actor"),
-      { ...c.req.query(), report: pathReport(c) },
+      { ...filterQuery(c), report: pathReport(c) },
       includeArchivedFlag(c),
     ),
   ),

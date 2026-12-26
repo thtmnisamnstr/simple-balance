@@ -164,7 +164,7 @@ const programs: readonly (CsvProgram & {
     name: "Firefly III",
     headings: ["journal_id", "type", "amount", "source_name", "source_type", "destination_type"],
     leavesOut:
-      "Budgets, bills, tags and attachments are not in it. Each part of a split arrives as an entry of its own.",
+      "Budgets, bills and attachments are not in it. Each part of a split arrives as an entry of its own.",
   },
   {
     id: "actual",
@@ -194,15 +194,14 @@ const programs: readonly (CsvProgram & {
     headings: ["merchant", "category", "account", "original statement", "amount", "tags"],
     mapping: { payee: "Merchant", description: "Original Statement" },
     leavesOut:
-      "It names no currency and has no opening balances. Tags, budgets, goals and rules are not brought across.",
+      "It names no currency and has no opening balances. Budgets, goals and rules are not in it.",
   },
   {
     id: "sure",
     name: "Sure",
     headings: ["date", "account_name", "amount", "name", "category", "tags", "notes", "currency"],
     mapping: { payee: "name", positiveAmount: "out" },
-    leavesOut:
-      "It has no opening balances, and tags, budgets, rules and trades are not brought across.",
+    leavesOut: "It has no opening balances, and budgets, rules and trades are not brought across.",
   },
 ];
 

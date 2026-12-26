@@ -65,6 +65,7 @@ type Seed = {
   stage: Record_;
   recurrence: Record_;
   template: Record_;
+  tag: Record_;
   proposal: { id: string };
   join: { id: string; transfer: Record_ };
   clientId: string;
@@ -168,6 +169,11 @@ const PROBES: Record<string, Probe> = {
     body: { name: "Taken over", expectedVersion: seed.template.version },
   }),
   "DELETE /api/v1/transaction-templates/:id": (seed) => versioned(seed.template),
+  "PUT /api/v1/tags/:id": (seed) => ({
+    id: seed.tag.id,
+    body: { name: "Taken over", expectedVersion: seed.tag.version },
+  }),
+  "DELETE /api/v1/tags/:id": (seed) => versioned(seed.tag),
   "DELETE /api/v1/connected-apps/:clientId": (seed) => ({ id: seed.clientId, body: {} }),
 };
 
@@ -292,12 +298,15 @@ integration("another person's record, by every route that names one", () => {
       payee: "Owner Only Payee",
       fromAccountId: account.id,
       categoryId: category.id,
+      tagNames: ["Owner only tag"],
       amount: "40.00",
     };
     const transaction = await created<Record_>("/api/v1/transactions", {
       idempotencyKey: "tenant-routes-transaction",
       draft,
     });
+    const tags = (await (await request("owner", "/api/v1/tags")).json()) as { items: Record_[] };
+    const tag = tags.items[0]!;
     const stage = await created<Record_>("/api/v1/staged-transactions", {
       idempotencyKey: "tenant-routes-stage",
       draft: { ...draft, amount: "41.00" },
@@ -380,6 +389,7 @@ integration("another person's record, by every route that names one", () => {
       stage,
       recurrence,
       template,
+      tag,
       proposal,
       join,
       clientId,
@@ -440,6 +450,8 @@ integration("another person's record, by every route that names one", () => {
     expect(await versionOf(`/api/v1/transaction-templates/${seed.template.id}`)).toBe(
       seed.template.version,
     );
+    const tags = (await (await request("owner", "/api/v1/tags")).json()) as { items: Record_[] };
+    expect(tags.items).toEqual([seed.tag]);
     const groups = (await (await request("owner", "/api/v1/category-groups")).json()) as Record_[];
     expect(groups.find((group) => group.id === seed.group.id)?.version).toBe(seed.group.version);
     const entries = (await (await request("owner", "/api/v1/budget-entries")).json()) as Record_[];

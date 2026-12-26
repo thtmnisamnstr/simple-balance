@@ -45,10 +45,12 @@ const FIELD_LABELS: Record<ProposalChangeField, string> = {
   sourceAmount: "Amount sent",
   destinationAmount: "Amount received",
   category: "Category",
+  tags: "Tags",
   split: "Split",
   countsAs: "Counts as",
   description: "Description",
   notes: "Notes",
+  links: "Links",
   reference: "Bank reference",
   destinationReference: "Receiving bank’s reference",
   template: "Template",
@@ -57,7 +59,7 @@ const FIELD_LABELS: Record<ProposalChangeField, string> = {
 function shown(field: ProposalChangeField, values: ProposalValue[]) {
   if (!values.length) return "None";
   return values
-    .map(({ text, amount, currency, newCategory }) => {
+    .map(({ text, amount, currency, isNew }) => {
       const words =
         text === undefined
           ? null
@@ -67,7 +69,7 @@ function shown(field: ProposalChangeField, values: ProposalValue[]) {
               ? formatDate(text)
               : text;
       const money = amount === undefined ? null : shownMoney(amount, currency);
-      return [words, newCategory ? "(new category)" : null, money].filter(Boolean).join(" ");
+      return [words, isNew ? "(new)" : null, money].filter(Boolean).join(" ");
     })
     .join(", ");
 }

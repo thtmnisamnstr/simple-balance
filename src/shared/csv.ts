@@ -24,6 +24,7 @@ import {
   type CsvAmount,
   type CsvDateFormat,
 } from "./csv-cells.js";
+import { cleanHumanName } from "./names.js";
 
 export { csvDateFormats, type CsvDateFormat };
 
@@ -95,6 +96,17 @@ export const APP_CSV_EXTERNAL_ID_COLUMN = "external_id";
  * list for the reason `legs_json` is.
  */
 export const APP_CSV_ACCOUNT_COLUMN = "account_name";
+
+/**
+ * The entry's own tags with a comma between them, which no tag's name holds, and
+ * its links with a space between them, which no address does. Outside the
+ * recognition list for the reason `legs_json` is, and read from
+ * `roundtrip_text_json` first for the reason `external_id` is. The tags on a
+ * split's parts are only there: 0.2.2 refuses a part of `legs_json` that says
+ * more than it knows, and would have lost the split over a tag.
+ */
+export const APP_CSV_TAGS_COLUMN = "tags";
+export const APP_CSV_LINKS_COLUMN = "links";
 
 export function isAppExportCsv(headers: readonly string[]) {
   const available = new Set(headers);
@@ -221,6 +233,12 @@ const csvMappingFields = {
     .describe(
       "The heading of the column holding the longer note for each entry. A heading the file lacks reads blank on every row without complaint, so check it against the headings `preview_csv` returned before staging four thousand rows with their notes missing.",
     ),
+  tags: z
+    .string()
+    .optional()
+    .describe(
+      "The heading of a column of tags, several to a cell with a comma, a semicolon or a bar between them. One nobody has used is made when its row is committed.",
+    ),
   externalId: z
     .string()
     .optional()
@@ -304,6 +322,7 @@ const csvHeadingGuesses: Readonly<Partial<Record<keyof CsvMapping, readonly stri
   ].flat(),
   category: ["category", "spending category", "kategorie"],
   notes: ["notes", "note", "notes and #tags", "notiz"],
+  tags: ["tags", "tag"],
   // The file's own column first. `transaction_id` is the primary key of the
   // ledger the export came from and means nothing here, so guessing it as a
   // bank reference fabricates one and keys the duplicate check on it.
@@ -592,6 +611,13 @@ export function csvCell(row: Record<string, string>, column: string | undefined)
 const csvText = (row: Record<string, string>, column: string | undefined) =>
   withoutFormulaGuard(csvCell(row, column).trim()).trim();
 
+/** The tags in one cell. */
+export const readCsvTags = (cell: string) =>
+  withoutFormulaGuard(cell)
+    .split(/[,;|]/)
+    .map((name) => cleanHumanName(name))
+    .filter(Boolean);
+
 const notANumber = {
   amount: "Amount must be a number. Check the decimal and thousands separators.",
   debit: "Debit must be a number. Check the decimal and thousands separators.",
@@ -649,6 +675,7 @@ export function normalizeCsvRows(
     const description = csvText(row, mapping.description) || null;
     const notes = csvText(row, mapping.notes) || null;
     const externalId = csvText(row, mapping.externalId) || null;
+    const tagNames = readCsvTags(csvCell(row, mapping.tags));
 
     const money = (field: "amount" | "debit" | "credit"): CsvAmount | null => {
       // The amount wins outright, so the pair is not read beside it.
@@ -762,6 +789,7 @@ export function normalizeCsvRows(
           ...(description ? { description } : {}),
           ...(notes ? { notes } : {}),
           ...(externalId ? { externalId } : {}),
+          ...(tagNames.length ? { tagNames } : {}),
           ...(accountId && !other
             ? type === "deposit"
               ? { toAccountId: accountId }
@@ -771,7 +799,14 @@ export function normalizeCsvRows(
       };
     }
 
-    const common = { date, payee, description, notes, externalId };
+    const common = {
+      date,
+      payee,
+      description,
+      notes,
+      externalId,
+      ...(tagNames.length ? { tagNames } : {}),
+    };
 
     const draft: TransactionDraft =
       type === "deposit"

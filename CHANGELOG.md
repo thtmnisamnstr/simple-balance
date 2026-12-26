@@ -176,6 +176,28 @@ A QIF does not say which way round its dates are. Where nothing in the file
 settles it, you are asked. Investment lines are left out, because this ledger
 does not keep them, and a file of nothing else is refused.
 
+**Entries can have tags.** A category says what money was for, and an entry has
+one. A tag says anything else: a trip, a client, "owed to me", "for the tax
+return". An entry can have up to 20, and so can each part of a split. Type a
+name in the transaction form and it is made when you save, as a payee is.
+
+Press a tag to see every entry that has it. The new **Tags** page renames,
+merges and deletes them, and the entries stay as they are. A mass edit can add
+tags to thousands of rows at once or take them off. A tag moves no money,
+changes no total and has no budget.
+
+They go with your data: in a CSV, in a Simple Balance file, on templates and
+recurring transactions, and they now come across from Firefly III, Monarch and
+Sure. Any other CSV can say which of its columns holds them.
+
+Agents have four new tools, `list_tags`, `update_tag`, `merge_tags` and
+`delete_tag`, and can put tags on what they add. One with `ledger:stage` can
+propose them on new entries and on ones already in your books.
+
+**An entry can keep up to five links**, to a receipt or anything else on the web.
+Each opens in a new tab that is not told where it came from, and this server
+never opens one. They travel in a CSV and in a Simple Balance file.
+
 **Export to another finance program.** Import/Export writes the ledger, or the
 accounts and dates you choose, in any of the same four formats. Each leaves
 something out, and the form says what: only QIF carries categories and splits,

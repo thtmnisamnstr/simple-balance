@@ -412,6 +412,7 @@ export async function lockAccountNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `accounts:${actor.userId}`);
 }
 
+/** Serialize changes to the tenant's category names, and to its tags' names as well. */
 export async function lockCategoryNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `categories:${actor.userId}`);
 }

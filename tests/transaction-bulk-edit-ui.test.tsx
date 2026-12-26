@@ -392,6 +392,48 @@ describe("transaction mass selection", () => {
     expect(String(bulkBodies[0]?.idempotencyKey)).toHaveLength(36);
   });
 
+  it("adds and removes tags, and waits until each one can be named", async () => {
+    const bulkBodies: Record<string, unknown>[] = [];
+    const work = { id: "99999999-9999-4999-8999-999999999999", name: "Work", version: 1 };
+    vi.stubGlobal(
+      "fetch",
+      baseFetch((url, init) => {
+        if (url.pathname === "/api/v1/tags")
+          return jsonResponse({ items: [work], nextCursor: null });
+        if (url.pathname === "/api/v1/transactions/bulk-edit") {
+          bulkBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return jsonResponse(successfulBulkResult(2));
+        }
+        return undefined;
+      }),
+    );
+    renderBrowser();
+
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Select all transactions on this page" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit selected" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit selected transactions" }));
+    const apply = dialog.getByRole("button", { name: "Apply changes" });
+    fireEvent.click(dialog.getByText("Add tags"));
+    expect(apply).toHaveAccessibleDescription("Type a tag to add.");
+    fireEvent.change(dialog.getByLabelText("Tag to add"), { target: { value: "Italy, WORK" } });
+
+    fireEvent.click(dialog.getByText("Remove tags"));
+    fireEvent.change(dialog.getByLabelText("Tag to remove"), { target: { value: "Wrok" } });
+    expect(apply).toBeDisabled();
+    expect(apply).toHaveAccessibleDescription("There is no tag called “Wrok”.");
+    fireEvent.change(dialog.getByLabelText("Tag to remove"), { target: { value: "work" } });
+    fireEvent.click(apply);
+
+    await waitFor(() => expect(bulkBodies).toHaveLength(1));
+    expect(bulkBodies[0]!.patch).toEqual({
+      addTagIds: [work.id],
+      addTagNames: ["Italy"],
+      removeTagIds: [work.id],
+    });
+  });
+
   it("keeps common edits available but disables account and type for transfers", async () => {
     vi.stubGlobal(
       "fetch",

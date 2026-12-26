@@ -44,6 +44,8 @@ import {
   writeAudit,
 } from "./helpers.js";
 import { normalizeHumanName } from "../../shared/names.js";
+import { keptTags, knownTagPatch, loadTags, namesATag, patchesTags, patchTags } from "./tags.js";
+import { withWhatItKeeps } from "./transactions.js";
 
 /**
  * A template is a saved starting point for the transaction form. Nothing here
@@ -346,8 +348,9 @@ function applyTemplateBulkPatch(
   draft: TransactionTemplateDraft,
   patch: TransactionTemplateBulkPatch,
 ): TransactionTemplateDraft {
+  const { addTagIds, addTagNames, removeTagIds, ...fields } = patch;
   const next: Record<string, unknown> = { ...draft };
-  for (const [field, value] of Object.entries(patch)) {
+  for (const [field, value] of Object.entries(fields)) {
     if (value === null) delete next[field];
     else if (value !== undefined) next[field] = value;
   }
@@ -370,7 +373,9 @@ function applyTemplateBulkPatch(
     delete next.categoryId;
     delete next.categoryName;
   }
-  return transactionTemplateDraftSchema.parse(next);
+  return transactionTemplateDraftSchema.parse(
+    patchTags(next, { addTagIds, addTagNames, removeTagIds }),
+  );
 }
 
 /**
@@ -508,7 +513,12 @@ export async function bulkEditTransactionTemplates(
         Boolean(id),
       ),
     );
-    if (parsed.patch.categoryId || parsed.patch.legs?.some((leg) => leg.categoryId)) {
+    if (
+      parsed.patch.categoryId ||
+      parsed.patch.legs?.some((leg) => leg.categoryId) ||
+      patchesTags(parsed.patch) ||
+      namesATag(parsed.patch)
+    ) {
       await lockCategoryNamespace(tx, actor);
     }
     await lockTransactionTemplateNamespace(tx, actor);
@@ -524,9 +534,10 @@ export async function bulkEditTransactionTemplates(
     // orders jsonb keys by length and Zod returns them in the order the schema
     // declares, so comparing a stored draft against a parsed one reports every
     // row changed however little was asked for.
+    const patch = knownTagPatch(await keptTags(tx, actor, parsed.patch), await loadTags(tx, actor));
     const planned = rows.map((row) => {
       const before = transactionTemplateDraftSchema.parse(row.draft);
-      return { row, before, draft: applyTemplateBulkPatch(before, parsed.patch) };
+      return { row, before, draft: applyTemplateBulkPatch(before, patch) };
     });
     // Only what the patch introduces. A template outlives the account it names,
     // so checking the whole draft would make every old template refuse an edit
@@ -805,12 +816,11 @@ export async function createTransactionTemplate(
     // under: without it an account deleted while this was being created left a
     // template naming an account that is gone.
     await lockAccountReferences(tx, actor, draftAccountIds(parsed.draft));
-    if (parsed.draft.categoryId || parsed.draft.legs?.some((leg) => leg.categoryId)) {
-      await lockCategoryNamespace(tx, actor);
-    }
+    await lockCategoryNamespace(tx, actor);
     await lockTransactionTemplateNamespace(tx, actor);
     await assertNameAvailable(tx, actor, parsed.name);
     await assertReferencesAreOwned(tx, actor, parsed.draft);
+    const draft = await keptTags(tx, actor, parsed.draft);
     const [{ count }] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(transactionTemplates)
@@ -823,7 +833,7 @@ export async function createTransactionTemplate(
     }
     const [created] = await tx
       .insert(transactionTemplates)
-      .values({ userId: actor.userId, name: parsed.name, draft: parsed.draft })
+      .values({ userId: actor.userId, name: parsed.name, draft })
       .returning();
     const notification = await writeNotification(
       tx,
@@ -849,11 +859,11 @@ export async function updateTransactionTemplate(
   transaction?: DbTransaction,
 ) {
   const parsed = transactionTemplateUpdateSchema.parse(input);
-  const { expectedVersion, ...changes } = parsed;
+  const { expectedVersion, draft: said, ...changes } = parsed;
   return withTransaction(transaction, async (tx) => {
     // Same order as the create, for the same race.
-    if (changes.draft) await lockAccountReferences(tx, actor, draftAccountIds(changes.draft));
-    if (changes.draft?.categoryId || changes.draft?.legs?.some((leg) => leg.categoryId)) {
+    if (said) {
+      await lockAccountReferences(tx, actor, draftAccountIds(said));
       await lockCategoryNamespace(tx, actor);
     }
     await lockTransactionTemplateNamespace(tx, actor);
@@ -867,8 +877,9 @@ export async function updateTransactionTemplate(
       throw staleVersion({ currentVersion: before.version });
     }
     const beforeNotification = (await readNotifications(tx, actor, [id])).get(id) ?? null;
+    const draft = said && (await keptTags(tx, actor, withWhatItKeeps(before.draft, said)));
     if (
-      patchChangesNothing(before, { name: changes.name, draft: changes.draft }) &&
+      patchChangesNothing(before, { name: changes.name, draft }) &&
       notificationChangesNothing(beforeNotification, changes.notification)
     ) {
       return templateView(before, beforeNotification);
@@ -876,15 +887,13 @@ export async function updateTransactionTemplate(
     if (changes.name !== undefined) {
       await assertNameAvailable(tx, actor, changes.name, id);
     }
-    if (changes.draft !== undefined) {
-      await assertReferencesAreOwned(tx, actor, changes.draft);
-    }
+    if (draft) await assertReferencesAreOwned(tx, actor, draft);
     const notification = await writeNotification(tx, actor, id, changes.notification);
     const [updated] = await tx
       .update(transactionTemplates)
       .set({
         ...(changes.name !== undefined ? { name: changes.name } : {}),
-        ...(changes.draft !== undefined ? { draft: changes.draft } : {}),
+        ...(draft ? { draft } : {}),
         version: before.version + 1,
         updatedAt: new Date(),
       })

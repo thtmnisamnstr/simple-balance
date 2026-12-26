@@ -100,9 +100,9 @@ client holds for that person is revoked, so the person has to sign it in again.
 
 ## Scopes
 
-- `ledger:read`: accounts, categories, payees, transactions, staging, proposed
-  changes, summaries, CSV export, the Simple Balance file export and its
-  preview, audit history, and the money guides.
+- `ledger:read`: accounts, categories, payees, tags, transactions, staging,
+  proposed changes, summaries, reports, saved filters, CSV export, the Simple
+  Balance file export and its preview, audit history, and the money guides.
 - `ledger:stage`: read access plus staged transactions, staging a CSV or a
   bank's file, and proposing a change to what is already in the books.
 - `ledger:write`: every ledger operation, including direct and staged commits,
@@ -252,6 +252,41 @@ before it asks. A transfer in the selection is left without a category, and a
 category or type that would make refunds of rows nobody looked at is refused, in
 the queue as in the books.
 
+## Tags and links
+
+A category says what money was for, and an entry has one. A tag says anything
+else about it, such as a trip, a client or money somebody owes, and an entry can
+have up to twenty. Each part of a split can have its own as well. A tag moves no
+money, has no kind and holds no budget.
+
+Name tags in `tagNames`, or cite them in `tagIds`. The two are one list, and it is
+the whole of what the entry carries afterward: leave both out of an edit to keep
+the tags it has, and send an empty `tagIds` to take them all off. A name is
+matched to the tags already there, ignoring case and spacing, and a new one is
+made when the entry goes into the books. A waiting row keeps a new name as text
+until then, so an agent with `ledger:stage` can propose a tag and make none. A name
+cannot have a comma in it. An entry comes back with `tags`, each with its `id` and
+`name`, and each leg with its own.
+
+`list_tags` gives every tag with how many transactions and waiting rows carry it.
+Read it before naming one, for the reason to read categories first.
+`update_tag` renames one, and nothing that carries it is touched. `merge_tags`
+folds several into one and `delete_tag` takes one off everything that has it: both
+leave the entries as they are otherwise, both are refused whole where one of the
+entries is on a frozen account, and neither can be undone. As with a category, a
+tag whose last entry an edit takes it off is deleted by that edit, unless
+something else still names it.
+
+`bulk_edit_transactions` and `bulk_edit_staged_transactions` take `addTagIds`,
+`addTagNames` and `removeTagIds`, which change the tags each row has rather than
+replacing them. One added goes on the entry, and one removed comes off every part
+of a split too. They work on transfers and on splits.
+
+`links` holds up to five `http` or `https` addresses of something kept elsewhere,
+such as a receipt. The server stores them and never opens one. Leave the field out
+of an edit to keep what is there, and send an empty list to remove them. A
+template and a recurring transaction hold tags and no links.
+
 ## Changing many rows at once
 
 There are two ways to say which rows you mean. An explicit selection lists each
@@ -265,8 +300,9 @@ moved in between, the request is refused rather than quietly covering a
 different set of rows than you were shown.
 
 `bulk_edit_transactions` changes the date, payee, category, account,
-description, notes, or deposit/withdrawal type. Fields you leave out stay as
-they are. Transfers accept only the shared text, date, and category fields, and
+description, notes, tags, or deposit/withdrawal type. Fields you leave out stay
+as they are. Transfers accept only the shared text, date, category, and tag
+fields, and
 moving a transaction to another account cannot change its currency. Duplicate
 checks run against the final state of the whole selection before a single row is
 written.

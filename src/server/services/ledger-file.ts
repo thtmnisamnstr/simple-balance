@@ -123,6 +123,7 @@ import {
   postings,
   recurrences,
   stagedTransactions,
+  tags,
   templateNotifications,
   transactionLegs,
   transactionTemplates,
@@ -218,6 +219,8 @@ export type LedgerSnapshot = {
   readonly frozen: ReadonlySet<string>;
   readonly groups: readonly CategoryGroupRow[];
   readonly categories: readonly CategoryRow[];
+  /** Each tag's name by its id. */
+  readonly tags: ReadonlyMap<string, string>;
   readonly templates: readonly TemplateRow[];
   readonly notifications: ReadonlyMap<string, NotificationRow>;
   readonly recurrences: readonly RecurrenceRow[];
@@ -396,6 +399,10 @@ async function readLedgerSnapshot(
     .from(categories)
     .where(eq(categories.userId, actor.userId))
     .orderBy(asc(categories.createdAt), asc(categories.id));
+  const tagRows = await tx
+    .select({ id: tags.id, name: tags.name })
+    .from(tags)
+    .where(eq(tags.userId, actor.userId));
   // Every template, even with templates left out, because an entry made from
   // one still names it and the file carries that name as a reference.
   const templates = await tx
@@ -502,6 +509,7 @@ async function readLedgerSnapshot(
     ),
     groups,
     categories: categoryRows,
+    tags: new Map(tagRows.map((row) => [row.id, row.name])),
     templates,
     notifications: new Map(notifications.map((row) => [row.templateId, row])),
     recurrences: recurrenceRows,
@@ -655,7 +663,7 @@ async function countRows(
     const [row] = await tx
       .select({
         total: count(),
-        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0) + coalesce(octet_length(${transactions.destinationExternalId}), 0)), 0)::text`,
+        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0) + coalesce(octet_length(${transactions.destinationExternalId}), 0) + coalesce(octet_length(${transactions.links}::text), 0) + coalesce(octet_length(${transactions.tagIds}::text), 0)), 0)::text`,
       })
       .from(transactions)
       .where(and(...entryScope));
@@ -896,6 +904,7 @@ const STAGED_PASSTHROUGH = [
   "notes",
   "externalId",
   "destinationExternalId",
+  "links",
 ] as const;
 const STAGED_AMOUNTS = ["amount", "sourceAmount", "destinationAmount"] as const;
 
@@ -978,6 +987,13 @@ export function assembleLedgerFile(
   const group = naming(groupKeys, named.groups);
   const template = naming(templateKeys, named.templates);
 
+  /** The tags a record carries by name, whether it holds them by id or by name. */
+  const tagged = ({ tagIds, tagNames }: { tagIds?: unknown; tagNames?: unknown }) => {
+    const ids = Array.isArray(tagIds) ? tagIds.flatMap((id) => snapshot.tags.get(id) ?? []) : [];
+    const names = Array.isArray(tagNames) ? [...ids, ...tagNames] : (tagNames ?? ids);
+    return Array.isArray(names) && !names.length ? {} : { tagNames: names };
+  };
+
   const entries = snapshot.entries.map((row) => {
     const draft = transactionToDraft(row, snapshot.legs.get(row.id) ?? []);
     const common = {
@@ -992,6 +1008,8 @@ export function assembleLedgerFile(
       ...present("description", draft.description),
       ...present("notes", draft.notes),
       ...present("externalId", draft.externalId),
+      ...tagged(draft),
+      ...(draft.links?.length ? { links: draft.links } : {}),
       ...present("template", template(draft.templateId)),
       ...(row.deletedAt === null ? {} : { deleted: true }),
       ...present("category", category(draft.categoryId)),
@@ -1011,6 +1029,7 @@ export function assembleLedgerFile(
       category: category(leg.categoryId) ?? null,
       amount: leg.amount,
       ...present("note", leg.note),
+      ...tagged(leg),
     }));
     const side =
       draft.type === "deposit"
@@ -1058,6 +1077,7 @@ export function assembleLedgerFile(
       ...present("to", account(stored.toAccountId)),
       ...present("category", category(stored.categoryId)),
       ...present("template", template(stored.templateId)),
+      ...tagged(stored),
     };
     for (const field of STAGED_AMOUNTS) {
       if (stored[field] !== undefined) draft[field] = stagedAmount(stored[field]);
@@ -1068,6 +1088,7 @@ export function assembleLedgerFile(
       draft.legs = stored.legs.map((leg) => ({
         ...pick(leg, ["categoryName", "categoryKind", "note"]),
         ...present("category", category(leg.categoryId)),
+        ...tagged(leg),
         ...(leg.amount === undefined ? {} : { amount: stagedAmount(leg.amount) }),
       }));
     }
@@ -1090,11 +1111,13 @@ export function assembleLedgerFile(
             ...present("from", account(stored.fromAccountId)),
             ...present("to", account(stored.toAccountId)),
             ...present("category", category(stored.categoryId)),
+            ...tagged(stored),
             ...(Array.isArray(stored.legs)
               ? {
                   legs: stored.legs.filter(isRecord).map((leg) => ({
                     ...pick(leg, ["categoryName", "amount", "note"]),
                     ...present("category", category(leg.categoryId)),
+                    ...tagged(leg),
                   })),
                 }
               : {}),
@@ -1161,11 +1184,13 @@ export function assembleLedgerFile(
                   "notes",
                 ]),
                 ...present("category", category(shape.categoryId)),
+                ...tagged(shape),
                 ...(Array.isArray(shape.legs)
                   ? {
                       legs: shape.legs.filter(isRecord).map((leg) => ({
                         ...pick(leg, ["categoryName", "amount", "note"]),
                         ...present("category", category(leg.categoryId)),
+                        ...tagged(leg),
                       })),
                     }
                   : {}),
@@ -2649,6 +2674,7 @@ async function rehearseMove(
           ...newCategories.map((row) => [row.id, row] as const),
         ]),
         templateIds: new Set([...here.templateIds, ...newTemplates]),
+        tags: here.tags,
         freeze: here.freeze,
       };
       for (const entry of chunk) {

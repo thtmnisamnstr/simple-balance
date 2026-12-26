@@ -45,7 +45,7 @@ const editDetail: ProposalDetail = {
           before: [{ amount: "10", currency: "USD" }],
           after: [{ amount: "11", currency: "USD" }],
         },
-        { field: "category", before: [], after: [{ text: "Treats", newCategory: true }] },
+        { field: "category", before: [], after: [{ text: "Treats", isNew: true }] },
         {
           field: "split",
           before: [
@@ -188,7 +188,7 @@ describe("the changes an agent proposed", () => {
     expect(fields).toEqual([
       ["Date", "Mar 1, 2026becomesMar 2, 2026"],
       ["Amount", "$10.00becomes$11.00"],
-      ["Category", "NonebecomesTreats (new category)"],
+      ["Category", "NonebecomesTreats (new)"],
       ["Split", "Food $4.00, $6.00becomesNone"],
     ]);
   });

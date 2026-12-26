@@ -29,10 +29,11 @@ distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
 0.2.2. `0028_oauth_provider_tables.sql`, `0029_statement_import_kind.sql`,
 `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
 `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
-`0034_starter_categories_answered.sql` and `0035_agent_access.sql` are written
-and unreleased, so they are the eight files that may still change, under 1.5's
-condition; the next schema change after them starts at `0036`. A change to what has shipped is a new
-forward-only migration, generated with `npm run db:generate`.
+`0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
+`0036_entry_links.sql`, `0037_tags.sql` and `0038_saved_filters.sql` are written
+and unreleased, so they are the eleven files that may still change, under 1.5's
+condition; the next schema change after them starts at `0039`. A change to what
+has shipped is a new forward-only migration, generated with `npm run db:generate`.
 
 The freeze line moves at every cut and this paragraph has to move with it. It
 did not, once: it went on naming `0013` through `0021` as the regenerable set

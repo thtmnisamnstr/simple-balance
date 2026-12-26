@@ -93,6 +93,7 @@ function stubQueue(rows: StagedTransaction[], now = rows) {
           : [];
       if (url.pathname === "/api/v1/accounts") return json([checking]);
       if (url.pathname === "/api/v1/categories") return json([groceries, household]);
+      if (url.pathname === "/api/v1/tags") return json({ items: [], nextCursor: null });
       if (url.pathname === "/api/v1/connected-apps") return json([]);
       return json({ items, nextCursor: null, page: 1, totalCount: items.length, totalPages: 1 });
     }),

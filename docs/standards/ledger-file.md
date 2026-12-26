@@ -133,24 +133,24 @@ it rather than copied from it.
 | Account, reference | `key`, `name`, `detail`, `type`, `currency` |
 | Template, whole | `key`, `name`, `detail`, `draft`, `notification?` |
 | Template, reference | `key`, `name`, `detail` |
-| Template draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `legs?`, `notes?` |
-| Template draft leg | `category?`, `categoryName?`, `amount?`, `note?` |
+| Template draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `legs?`, `notes?`, `tagNames?` |
+| Template draft leg | `category?`, `categoryName?`, `amount?`, `note?`, `tagNames?` |
 | Reminder | `frequency?`, `interval?`, `anchorDate`, `monthPolicy?`, `weekendPolicy?`, `position?`, `time`, `repeats?`, `lastNotifiedDate?`, `nextNotificationDate?` |
 | Recurring transaction | `key`, `name`, `shape`, `schedule`, `notifyOnCreate`, `lastOccurrenceDate` |
-| Shape of a recurring deposit | `type`, `to`, `amount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?` |
-| Shape of a recurring withdrawal | `type`, `from`, `amount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?` |
-| Shape of a recurring transfer | `type`, `from`, `to`, `amount?`, `destinationAmount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?` |
-| Recurring leg | `category?`, `categoryName?`, `amount`, `note?` |
+| Shape of a recurring deposit | `type`, `to`, `amount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `tagNames?` |
+| Shape of a recurring withdrawal | `type`, `from`, `amount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `tagNames?` |
+| Shape of a recurring transfer | `type`, `from`, `to`, `amount?`, `destinationAmount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `tagNames?` |
+| Recurring leg | `category?`, `categoryName?`, `amount`, `note?`, `tagNames?` |
 | Schedule | `frequency`, `interval?`, `anchorDate`, `monthPolicy?`, `weekendPolicy?`, `position?` |
 | Budget plan | `category?`, `group?`, `currency`, `periodUnit`, `amount`, `activeFrom`, `activeTo?`, `rollover?`, `rolloverCap?`, `targetAmount?`, `targetDate?`, `lookbackPeriods?`, `percentOfPrevious?`, `percentOfIncome?`, `priority?` |
 | Budget amount | `category?`, `group?`, `currency`, `periodUnit`, `periodStart`, `amount` |
-| Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `template?`, `deleted?`, `postedAs?` |
-| Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `template?`, `deleted?`, `postedAs?` |
-| Transfer | `id`, `type`, `date`, `from`, `to`, `sourceAmount`, `destinationAmount`, `payee`, `description?`, `category?`, `notes?`, `externalId?`, `destinationExternalId?`, `template?`, `deleted?` |
-| Entry leg | `category`, `amount`, `note?` |
+| Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `template?`, `deleted?`, `postedAs?` |
+| Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `template?`, `deleted?`, `postedAs?` |
+| Transfer | `id`, `type`, `date`, `from`, `to`, `sourceAmount`, `destinationAmount`, `payee`, `description?`, `category?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `destinationExternalId?`, `template?`, `deleted?` |
+| Entry leg | `category`, `amount`, `note?`, `tagNames?` |
 | Staged row | `id`, `draft`, `rawData?` |
-| Staged draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `sourceAmount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `externalId?`, `destinationExternalId?`, `template?` |
-| Staged leg | `category?`, `categoryName?`, `categoryKind?`, `amount?`, `note?` |
+| Staged draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `sourceAmount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `externalId?`, `destinationExternalId?`, `tagNames?`, `links?`, `template?` |
+| Staged leg | `category?`, `categoryName?`, `categoryKind?`, `amount?`, `note?`, `tagNames?` |
 | History event | `createdAt`, `actorSource`, `entityType`, `entityId`, `operation`, `before?`, `after?`, and anything else |
 
 What the names alone do not say:
@@ -166,6 +166,11 @@ What the names alone do not say:
   says where each comes from and when it is there.
 - **A template's draft is the template draft's own schema**, blank meaning
   absent, so a template that never mentioned a field still does not.
+- **A tag travels as its name, and there is no kind for tags.** A name is the
+  whole of one, so a tag here under the same name is the same tag and there is
+  nothing for a preview to ask. `tagNames` and `links` are new in 0.2.3 and are
+  written only where there are some. 0.2.2 refuses a file with either, and still
+  reads one from somebody who uses neither.
 - **The reminder is the API's `notification`, read-back fields and all**, under
   that name rather than a second word for one concept. The exporter writes the
   rule and `lastNotifiedDate` and never `repeats` or `nextNotificationDate`: one

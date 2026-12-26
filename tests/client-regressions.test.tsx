@@ -667,8 +667,9 @@ describe("transaction drill-down links", () => {
 });
 
 /**
- * The clone path: a copy lands on the QUEUE, prefilled, minus the two things
- * a copy must not carry. Leg ids belong to the source's legs, and the
+ * The clone path: a copy lands on the QUEUE, prefilled, minus the three things
+ * a copy must not carry. Leg ids belong to the source's legs, a link is the
+ * receipt for the one purchase, and the
  * externalId is a bank file's identity for one real row — a copy carrying it
  * would be swallowed by the next import as already-seen, which is why a
  * template refuses one too.
@@ -693,7 +694,14 @@ describe("cloning a transaction to the staged queue", () => {
         }
         if (url.pathname === "/api/v1/transactions") {
           return json({
-            items: [{ ...groceryTransaction, externalId: "STMT-4021-88" }],
+            items: [
+              {
+                ...groceryTransaction,
+                externalId: "STMT-4021-88",
+                links: ["https://files.example.com/receipt-88"],
+                tags: [{ id: "00000000-0000-4000-8000-0000000000a1", name: "Italy trip" }],
+              },
+            ],
             nextCursor: null,
             page: 1,
             pageSize: 50,
@@ -751,8 +759,10 @@ describe("cloning a transaction to the staged queue", () => {
       amount: "12.34",
       categoryId: groceriesCategory.id,
     });
-    // The one field a copy must not carry.
+    expect(staged!.draft).toMatchObject({ tagIds: ["00000000-0000-4000-8000-0000000000a1"] });
+    // What belongs to the one entry, and a copy must not carry.
     expect(staged!.draft).toMatchObject({ externalId: null });
+    expect(staged!.draft!["links"] ?? []).toEqual([]);
   });
 });
 

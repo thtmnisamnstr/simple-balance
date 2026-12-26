@@ -1374,6 +1374,7 @@ describe("a filtered list with nothing in it", () => {
       "src/client/pages/TransferMatchesPage.tsx#No other half to offer",
       "src/client/pages/ImportPage.tsx#Every account is frozen",
       "src/client/pages/ImportPage.tsx#No file yet",
+      "src/client/pages/TagsPage.tsx#No tags match",
     ]);
     const whole = emptyStates.filter((state) => !state.compact);
     expect(whole.length).toBeGreaterThan(NO_GUIDE.size);

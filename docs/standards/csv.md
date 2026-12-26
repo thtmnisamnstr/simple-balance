@@ -567,6 +567,8 @@ unrecognizable.
 | `notes` | A person, formula-neutralized | Fallback only |
 | `roundtrip_text_json` | The reader | Yes, first |
 | `account_name` | Both, formula-neutralized | When the import reads accounts |
+| `tags` | A person, formula-neutralized | Fallback only |
+| `links` | A person, formula-neutralized | Fallback only |
 | `source_account_id` | A person | No |
 | `source_account_name` | A person, formula-neutralized | No |
 | `source_amount` | Both | Yes, for a withdrawal and a transfer |
@@ -589,6 +591,14 @@ what a script written before then still gets. Section 9 has what a name does
 when it is read. The ids are read by nobody: they name accounts in the ledger
 the file came from, and nothing anywhere else.
 
+**House.** **`tags` and `links` are lists in a cell.** Tags have a comma between
+them, which no tag's name may hold, and links a space, which no address holds.
+They are the entry's own. The tags on a part of a split are in
+`roundtrip_text_json` alone, under `legTagNames`, and not in `legs_json`: 0.2.2
+refuses a part there that says more than it knows, and would have lost the split
+over a tag. A row with neither writes neither into that JSON, so a file from
+somebody who uses none is what it was.
+
 **House.** **A column may be output-only, and this table says which.** The two
 account ids are, and so is `source_account_name`, since `account_name` says the
 same thing. `transaction_id` identifies nothing here either: it is compared only
@@ -608,7 +618,7 @@ into one account").
 (`src/shared/csv.ts:99-102`) returns true when every name in `APP_CSV_COLUMNS`
 is present. That list is the recognition test, so adding to it would stop every
 file written by an earlier version from being recognized. `legs_json`,
-`external_id` and `account_name` are deliberately outside it. **New data goes in
+`external_id`, `account_name`, `tags` and `links` are deliberately outside it. **New data goes in
 a column outside the recognition set, read when present and missed when
 absent.**
 
@@ -1279,9 +1289,9 @@ and never neutralize the channel.**
   is a two-line wrapper around. The citation used to open at that docblock and
   close at this function, bracketing a neighbour, while the next bullet spelled
   its own as doc-comment-plus-function — one guide, one list, two rules.
-- It is applied to exactly eight columns, named at the call site
+- It is applied to exactly ten columns, named at the call site
   (`src/server/services/import-export.ts:1945-1957`): `payee`, `description`,
-  `category_name`, `external_id`, `notes`, `account_name`,
+  `category_name`, `external_id`, `notes`, `account_name`, `tags`, `links`,
   `source_account_name`, `destination_account_name`. Free text a person reads,
   and nothing else.
 - It is **not** applied to an amount, a rate, a date or an id. A negative amount

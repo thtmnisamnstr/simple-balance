@@ -72,6 +72,7 @@ const TWINS: Readonly<Record<string, Twin>> = {
     zod: "expectedVersionSchema",
     why: SERVER_ASSIGNED_VERSION,
   },
+  tag_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   recurrence_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   budget_plan_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   budget_entry_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },

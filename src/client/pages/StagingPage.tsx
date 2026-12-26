@@ -95,7 +95,9 @@ import {
   largestStagedLeg,
   recurrenceShapeFromDraft,
   stagedLegs,
+  stagedRowTags,
   stagedString,
+  stagedStrings,
   summarizeStagedDraft,
   templateDraftFromDraft,
 } from "../staged-draft.js";
@@ -105,13 +107,17 @@ import {
   BulkEditDescriptionField,
   BulkEditNotesField,
   BulkEditPayeeField,
+  BulkEditTagFields,
   bulkEditFields,
+  bulkTagPatch,
   emptyBulkEditEnabled,
   emptyBulkEditValues,
   type BulkEditField,
   type BulkEditValues,
 } from "../bulk-edit.js";
 import { useDebounced } from "../debounce.js";
+import { shownDraftTags } from "../tag-choice.js";
+import { EntryMarks, useTags } from "../tags.js";
 import { emptyScreen, waysOut, noAccountReason } from "../list-filters.js";
 import { transactionTypeLabels } from "./TemplatesPage.js";
 import { ProposedChanges } from "../ProposedChanges.js";
@@ -525,12 +531,15 @@ export default function StagingPage() {
     (accountChangeUnavailable || accountNeedsType || !bulkValues.accountId);
   const typeChangeUnavailable = selectionContainsTransfers || selectionContainsSplits;
   const typeChangeBlocked = bulkEnabled.type && typeChangeUnavailable;
+  const { tags } = useTags();
+  const bulkTags = bulkTagPatch(bulkEnabled, bulkValues, tags);
   const hasEnabledBulkField = bulkEditFields.some((field) => bulkEnabled[field]);
   const canSubmitBulkEdit =
     selectedRows.length > 0 &&
     hasEnabledBulkField &&
     (!bulkEnabled.date || /^\d{4}-\d{2}-\d{2}$/.test(bulkValues.date)) &&
     (!bulkEnabled.payee || Boolean(bulkValues.payee.trim())) &&
+    !bulkTags.blockedBecause &&
     !accountChangeBlocked &&
     !categoryChangeBlocked &&
     !typeChangeBlocked;
@@ -550,22 +559,24 @@ export default function StagingPage() {
           ? "Give the date as YYYY-MM-DD."
           : bulkEnabled.payee && !bulkValues.payee.trim()
             ? "Give the payee a name."
-            : accountChangeBlocked
-              ? // Each cause its own sentence. One about currency, copied from the
-                // register, was false on the ordinary path of turning the field
-                // on before choosing an account.
-                accountChangeUnavailable
-                ? accountUnavailableBecause
-                : accountNeedsType
-                  ? "Some selected rows have no type yet. Turn on Change type to set an account on them."
-                  : "Choose an account."
-              : categoryChangeBlocked
-                ? "A split cannot be flattened into one category."
-                : typeChangeBlocked
-                  ? selectionContainsTransfers
-                    ? "A transfer cannot become a deposit or a withdrawal."
-                    : "A split cannot change direction, because each leg's category was chosen for the way it runs."
-                  : undefined;
+            : bulkTags.blockedBecause
+              ? bulkTags.blockedBecause
+              : accountChangeBlocked
+                ? // Each cause its own sentence. One about currency, copied from the
+                  // register, was false on the ordinary path of turning the field
+                  // on before choosing an account.
+                  accountChangeUnavailable
+                  ? accountUnavailableBecause
+                  : accountNeedsType
+                    ? "Some selected rows have no type yet. Turn on Change type to set an account on them."
+                    : "Choose an account."
+                : categoryChangeBlocked
+                  ? "A split cannot be flattened into one category."
+                  : typeChangeBlocked
+                    ? selectionContainsTransfers
+                      ? "A transfer cannot become a deposit or a withdrawal."
+                      : "A split cannot change direction, because each leg's category was chosen for the way it runs."
+                    : undefined;
 
   const bulkEditMutation = useMutation<
     StagedBulkEditResult,
@@ -600,6 +611,7 @@ export default function StagingPage() {
         queryClient.invalidateQueries({ queryKey: ["staged"] }),
         queryClient.invalidateQueries({ queryKey: ["payees"] }),
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
       ]);
     },
     // Otherwise a selection that went stale stays on screen and every retry
@@ -658,6 +670,7 @@ export default function StagingPage() {
         ...(bulkEnabled.description ? { description: bulkValues.description.trim() || null } : {}),
         ...(bulkEnabled.notes ? { notes: bulkValues.notes.trim() || null } : {}),
         ...(bulkEnabled.type ? { type: bulkValues.type } : {}),
+        ...bulkTags.patch,
       },
       idempotencyKey,
       dryRun: false,
@@ -836,6 +849,7 @@ export default function StagingPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["staged"] }),
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
         queryClient.invalidateQueries({ queryKey: ["payees"] }),
       ]);
     },
@@ -1658,6 +1672,11 @@ export default function StagingPage() {
                             }`}
                           </small>
                         ) : null}
+                        <EntryMarks
+                          payee={payee}
+                          tags={shownDraftTags(stagedRowTags(draft), tags)}
+                          links={stagedStrings(draft.links)}
+                        />
                       </th>
                       <td>{summary.account}</td>
                       <td>
@@ -2213,6 +2232,13 @@ export default function StagingPage() {
             />
 
             <BulkEditNotesField
+              values={bulkValues}
+              enabled={bulkEnabled}
+              onEnabled={setBulkFieldEnabled}
+              onValue={setBulkFieldValues}
+            />
+
+            <BulkEditTagFields
               values={bulkValues}
               enabled={bulkEnabled}
               onEnabled={setBulkFieldEnabled}

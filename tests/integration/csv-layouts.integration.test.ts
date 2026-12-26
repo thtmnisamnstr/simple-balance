@@ -296,7 +296,7 @@ integration("files laid out by somebody else", () => {
     const actor = await person();
     const csv = firefly(
       "1,1,1,,,,Opening balance,EUR,250.00,,,Initial balance,2026-01-01T00:00:00+01:00,Initial balance account of Checking,Initial balance account,Checking,Asset account,,,,,,,",
-      "1,2,2,,,,Withdrawal,EUR,'-23.45,,,Weekly shop,2026-01-03T09:00:00+01:00,Checking,Asset account,Market,Expense account,,Food,,,,,ref-2",
+      '1,2,2,,,,Withdrawal,EUR,\'-23.45,,,Weekly shop,2026-01-03T09:00:00+01:00,Checking,Asset account,Market,Expense account,,Food,,,"Home, For tax",,ref-2',
       "1,3,3,,,,Transfer,EUR,'-40.00,,,Card bill,2026-01-04T00:00:00+01:00,Checking,Asset account,My card,Asset account,,,,,,,",
       "1,4,4,,,,Deposit,EUR,'-900.00,,,Payday,2026-01-05T00:00:00+01:00,Employer,Revenue account,Checking,Asset account,,Salary,,,,,",
       "1,5,5,,,Big shop,Withdrawal,EUR,'-6.00,,,Soap,2026-01-06T00:00:00+01:00,My card,Asset account,Market,Expense account,,Home,,,,,",
@@ -319,6 +319,10 @@ integration("files laid out by somebody else", () => {
       ]),
     );
     expect(items.find(({ date }) => date === "2026-01-06")?.notes).toContain("Big shop");
+    expect(items.flatMap(({ date, tags }) => tags.map(({ name }) => [date, name]))).toEqual([
+      ["2026-01-03", "Home"],
+      ["2026-01-03", "For tax"],
+    ]);
   });
 
   it("starts an account where a program says it did, once", async () => {

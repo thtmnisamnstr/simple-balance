@@ -27,6 +27,7 @@ describe("the sidebar", () => {
       "Staged",
       "Categories",
       "Payees",
+      "Tags",
       "Templates",
       "Recurring",
       // Both after Recurring: they answer questions about a ledger somebody has

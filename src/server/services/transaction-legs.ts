@@ -34,6 +34,7 @@ export function auditedTransaction(row: TransactionRow, legs: readonly Transacti
       categoryId: leg.categoryId,
       amount: canonicalDecimal(leg.amount),
       note: leg.note,
+      tagIds: leg.tagIds,
       ordinal: leg.ordinal,
     })),
   };

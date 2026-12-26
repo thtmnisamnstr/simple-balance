@@ -105,9 +105,13 @@ import { formatDate, formatMoney, movementSign } from "../money.js";
 import {
   largestStagedLeg,
   stagedLegs,
+  stagedRowTags,
   stagedString,
+  stagedStrings,
   summarizeStagedDraft,
 } from "../staged-draft.js";
+import { shownDraftTags } from "../tag-choice.js";
+import { EntryMarks } from "../tags.js";
 
 type StageResult = {
   rowCount: number;
@@ -531,6 +535,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
         stageIdempotencyKey.current = newIdempotencyKey();
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["categories"] }),
+          queryClient.invalidateQueries({ queryKey: ["tags"] }),
           queryClient.invalidateQueries({ queryKey: ["payees"] }),
           queryClient.invalidateQueries({ queryKey: ["staged"] }),
           queryClient.invalidateQueries({ queryKey: ["import-batches"] }),
@@ -1205,6 +1210,12 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                               its columns are whatever the file had. */}
                             <th scope="row">
                               {stagedString(draft.payee).trim() || "Incomplete row"}
+                              <EntryMarks
+                                payee={stagedString(draft.payee).trim() || "Incomplete row"}
+                                // A file has the names of tags and never their ids.
+                                tags={shownDraftTags(stagedRowTags(draft), [])}
+                                links={stagedStrings(draft.links)}
+                              />
                             </th>
                             <td className={`align-right money ${className}`}>
                               {/* A decimal string throughout, never through

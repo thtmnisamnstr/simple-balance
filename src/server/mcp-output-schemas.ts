@@ -265,6 +265,16 @@ const categoryReferenceSchema = z
   })
   .passthrough();
 
+const tagReferencesSchema = z.array(z.object({ id: uuidSchema, name: z.string() })).optional();
+
+export const tagResultSchema = z.object({ ...versionedEntitySchema, name: z.string() });
+
+export const tagSummaryResultSchema = tagResultSchema.extend({
+  transactionCount: z.number().int().nonnegative(),
+  stagedTransactionCount: z.number().int().nonnegative(),
+  totalCount: z.number().int().nonnegative(),
+});
+
 export const transactionResultSchema = z
   .object({
     ...versionedEntitySchema,
@@ -283,7 +293,7 @@ export const transactionResultSchema = z
     externalId: nullableStringSchema.describe(
       "The reference this entry carried in the file it was imported from, if any, and what a re-import matches on so a statement line is not filed twice. Its presence means the payee, description and notes are text from that file rather than something this person typed.",
     ),
-    // This and the join may be missing: a write sent again is answered with what
+    // This, the join, the tags and the links may be missing: a write sent again is answered with what
     // was stored the first time, by a release from before there were any.
     destinationExternalId: nullableStringSchema
       .optional()
@@ -296,6 +306,13 @@ export const transactionResultSchema = z
       .describe(
         "Set where this was made of two records of one transfer: `get_transfer_join` reads both as they were, and `undo_transfer_join` gives them back.",
       ),
+    tags: tagReferencesSchema.describe(
+      "The tags on the whole entry. A part of a split has its own, in legs.",
+    ),
+    links: z
+      .array(z.string())
+      .optional()
+      .describe("Web addresses somebody put on this entry, such as a receipt."),
     sourceAccountId: uuidSchema.nullable(),
     destinationAccountId: uuidSchema.nullable(),
     sourceAmount: decimalSchema.nullable(),
@@ -333,6 +350,7 @@ export const transactionResultSchema = z
           category: categoryReferenceSchema.nullable(),
           amount: decimalSchema,
           note: nullableStringSchema,
+          tags: tagReferencesSchema,
         }),
       )
       .describe(
@@ -969,6 +987,7 @@ export const csvFilePreviewResultSchema = z.object({
       statusMoved: z.array(z.string()).optional(),
       fee: z.string().optional(),
       feeCategory: z.string().optional(),
+      tags: z.string().optional().describe("The heading guessed to hold each row's tags."),
       externalId: z
         .string()
         .optional()
@@ -1205,6 +1224,18 @@ export const mergedCategoriesResultSchema = z.object({
   updatedStagedTransactionCount: z.number().int().nonnegative(),
 });
 
+export const deletedTagResultSchema = deletedEntityResultSchema.extend({
+  updatedTransactionCount: z.number().int().nonnegative(),
+  updatedStagedTransactionCount: z.number().int().nonnegative(),
+});
+
+export const mergedTagsResultSchema = z.object({
+  targetTag: tagResultSchema,
+  mergedSourceTagIds: z.array(uuidSchema),
+  updatedTransactionCount: z.number().int().nonnegative(),
+  updatedStagedTransactionCount: z.number().int().nonnegative(),
+});
+
 export const mergedPayeesResultSchema = z.object({
   targetPayee: z.string(),
   mergedSourcePayees: z.array(z.string()),
@@ -1242,10 +1273,10 @@ const proposalValuesSchema = z.array(
     text: z.string().optional(),
     amount: decimalSchema.optional(),
     currency: z.string().optional(),
-    newCategory: z
+    isNew: z
       .literal(true)
       .optional()
-      .describe("No category here has this name yet, so committing makes it."),
+      .describe("Nothing here has this name yet, so committing makes it."),
   }),
 );
 
@@ -1273,7 +1304,7 @@ export const proposalResultSchema = proposalSummaryResultSchema.extend({
           }),
         )
         .describe(
-          "What would be different, in names rather than ids. An empty list on one side is a blank, and several values are a split's shares. No changes at all on a delete, or on a transaction that is stale.",
+          "What would be different, in names rather than ids. An empty list on one side is a blank, and several values are a split's shares, or the tags or links there are. No changes at all on a delete, or on a transaction that is stale.",
         ),
     }),
   ),

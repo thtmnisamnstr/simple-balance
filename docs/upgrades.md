@@ -5,7 +5,7 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** Eight migrations, which run themselves, no new
+**Nothing to do by hand so far.** Eleven migrations, which run themselves, no new
 setting, and a deployment that changes nothing starts and serves what it did.
 Every agent connected before the upgrade stays connected after it. This note is
 written as work lands rather than when the release is cut.
@@ -51,7 +51,7 @@ columns and two indexes over them to the staged rows and the transactions, two
 values to the kinds of thing they may be, and one empty table, distributed with
 the rest on a cluster. Building the indexes reads both tables once, about what
 `0026` cost on the way to 0.2.2. Nobody can read or write either table from then
-until the last of the eight is done, because all eight are one transaction. That
+until the last of the eleven is done, because all eleven are one transaction. That
 was a third of a second with 400,000 transactions and 690,000 entries of
 history.
 
@@ -79,6 +79,17 @@ column to the agents' approvals and an index over what agents did to the
 history. Building the index reads the history once, and nobody can write to it
 until it is done: 0.4 seconds for a million entries that were already in memory,
 and longer where they have to be read from disk.
+
+**The ninth, `0036_entry_links.sql`, rewrites no row.** It adds one empty column
+to the transactions, for links.
+
+**The tenth, `0037_tags.sql`, rewrites no row** either. It adds one empty table of
+tags, and an empty column to the transactions and to the parts of a split, with
+an index over each. Building the indexes reads both tables once, as `0032` does.
+
+**The eleventh, `0038_saved_filters.sql`, adds one empty table**, of the filters
+people save by name. It and the table of tags are distributed with the rest on a
+cluster.
 
 **Wait for the last 0.2.2 server to stop before importing a file or using what
 is new**, on a rolling update or after going back. Four things go wrong where a
@@ -193,15 +204,16 @@ period in the budget report has a new figure, `againstBudget`, which is what to
 use for whether the period is over: `spent` beside it has always counted
 categories nobody budgeted.
 
-**An exported CSV has one more column, `account_name`.** It comes after
-`roundtrip_text_json`. Every other column keeps its name and meaning, but a
-script that reads the file by position rather than by heading needs a look.
-Older exports still import, and 0.2.2 can import a file this release writes.
+**An exported CSV has three more columns, `account_name`, `tags` and `links`.**
+They come after `roundtrip_text_json`, in that order. Every other column keeps
+its name and meaning, but a script that reads the file by position rather than by
+heading needs a look. Older exports still import. 0.2.2 can import a file this
+release writes, and leaves the tags and links out.
 
-**0.2.2 refuses a Simple Balance file with a joined transfer in it** where both
-of its records had a bank reference, because it does not know the field the
-second one is kept in. It says which field, and reads nothing. A copy you are
-moving to has to be on this release first.
+**0.2.2 refuses some Simple Balance files this release writes**, because it does
+not know a field in them: one with a tag or a link anywhere in it, or with a
+joined transfer whose two records both had a bank reference. It says which field,
+and reads nothing. A copy you are moving to has to be on this release first.
 
 **Reading a large CSV takes memory for a moment.** It always did, and still does
 for one file at a time in each server: about 740 MB at the default 10 MB limit,
