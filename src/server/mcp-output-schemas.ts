@@ -15,6 +15,7 @@ import {
   bulkTransactionSelectionSnapshotSchema,
   categoryKinds,
   isoDateSchema,
+  postingAdjustments,
   recurrenceFrequencies,
   recurrenceMonthPolicies,
   recurrenceWeekendPolicies,
@@ -790,10 +791,17 @@ export const accountRegisterResultSchema = z.object({
       postingId: uuidSchema,
       transactionId: uuidSchema.nullable(),
       date: z.string(),
+      payee: nullableStringSchema.describe("The entry's payee. Null on an opening or a closing."),
       amount: decimalSchema,
       balanceBefore: decimalSchema,
       balanceAfter: decimalSchema,
       origin: z.string(),
+      adjustment: z
+        .enum(postingAdjustments)
+        .optional()
+        .describe(
+          "Set when this row was written later, over something already here, so it is on no bank statement as a line of its own: `correction` put an amount, a date or an account right, `reversal` took an entry out when it was deleted (or a closing back when the account was restored), and `restore` put a deleted entry back.",
+        ),
     }),
   ),
 });
@@ -947,6 +955,10 @@ const csvReferenceResolutionSchema = z.object({
       inputPayee: z.string(),
       resolvedPayee: z.string(),
       resolution: z.enum(payeeResolutions),
+      renamedFrom: z
+        .array(z.string())
+        .optional()
+        .describe("Other spellings in the file, whose rows are filed under resolvedPayee."),
     }),
   ),
 });
@@ -954,8 +966,21 @@ const csvReferenceResolutionSchema = z.object({
 const csvPreviewSchema = z.object({
   fileName: z.string(),
   rowCount: z.number().int().nonnegative(),
-  validCount: z.number().int().nonnegative(),
+  validCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("Rows with nothing to put right, duplicateCount among them."),
   invalidCount: z.number().int().nonnegative(),
+  // Optional as `skippedCount` is.
+  duplicateCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe(
+      "Rows in validCount that look like an entry or a waiting row already here, or like each other. The rest of validCount is ready to commit.",
+    ),
   skippedCount: z
     .number()
     .int()
@@ -1262,6 +1287,11 @@ export const identityResultSchema = z.object({
     .describe(
       `Which plan these books are on, or null when this deployment sells none and nothing is limited. The value is an identifier, not the plan's name: a person reads ${plans.map((plan) => `${plan} as ${PLAN_LABELS[plan]}`).join(" and ")}, so use that word with them.`,
     ),
+  // The same word as a value, because a client seldom hands a model the output
+  // schema the sentence above is in, and the reply is all it is sure to see.
+  planLabel: nullableStringSchema.describe(
+    "The plan's name as the person reads it. Null where `plan` is.",
+  ),
   accountLimit: z
     .number()
     .int()
@@ -1746,7 +1776,9 @@ export const budgetReportResultSchema = z.object({
               .describe(
                 "Where the limit came from. `sum` means it is the group's categories added up rather than a budget somebody set on the group.",
               ),
-            carriedIn: nullableStringSchema,
+            carriedIn: nullableStringSchema.describe(
+              "What earlier periods left to this one: the group's own budget's, or its categories' added up. Null when nothing in it rolls over.",
+            ),
             available: nullableStringSchema,
             carriedOut: nullableStringSchema,
             priority: z.number().int(),

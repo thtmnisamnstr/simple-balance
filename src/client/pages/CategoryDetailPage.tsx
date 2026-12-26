@@ -1,10 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarCheck, History, Tags } from "lucide-react";
 import { api, queryString, type Category, type Report } from "../api.js";
-import { Alert, Badge, DateRangeBar, MetricTile, Note, PageHeader } from "../components.js";
+import {
+  Badge,
+  DateRangeBar,
+  MetricTile,
+  Note,
+  PageHeader,
+  ReadFailures,
+  Skeleton,
+} from "../components.js";
 import { formatDate, formatMoney, isNegativeMoney, isZeroMoney } from "../money.js";
 import { useDateRange } from "../date-range.js";
-import { Link, useLocation, useParams } from "../router.js";
+import { namesRecord, recordFailure } from "../record-address.js";
+import { betweenPages, Link, useLocation, useParams } from "../router.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 import { categoryKindLabels } from "../select-options.js";
 
@@ -43,7 +52,7 @@ export default function CategoryDetailPage() {
   const category = useQuery({
     queryKey: ["categories", categoryId],
     queryFn: () => api<Category>(`/api/v1/categories/${categoryId}`),
-    enabled: Boolean(categoryId),
+    enabled: namesRecord(categoryId),
   });
 
   /**
@@ -76,7 +85,7 @@ export default function CategoryDetailPage() {
       api<Report>(
         `/api/v1/reports/categories?${queryString({ start, end, bucket: "none", includeArchived: "true" })}`,
       ),
-    enabled: Boolean(categoryId),
+    enabled: namesRecord(categoryId),
   });
   const allTime = useQuery({
     queryKey: ["summary", "category", "all-time"],
@@ -84,7 +93,7 @@ export default function CategoryDetailPage() {
       api<Report>(
         `/api/v1/reports/categories?${queryString({ bucket: "none", includeArchived: "true" })}`,
       ),
-    enabled: Boolean(categoryId),
+    enabled: namesRecord(categoryId),
   });
 
   /**
@@ -104,7 +113,10 @@ export default function CategoryDetailPage() {
    */
   const header = (
     <>
-      <Link className="back-link" to={{ pathname: "/categories", search: location.search }}>
+      <Link
+        className="back-link"
+        to={{ pathname: "/categories", search: betweenPages(location.search) }}
+      >
         <ArrowLeft size={16} /> All categories
       </Link>
       <PageHeader
@@ -125,18 +137,20 @@ export default function CategoryDetailPage() {
     </>
   );
 
-  if (category.error)
+  const known = category.data;
+  const failure = known
+    ? null
+    : recordFailure({
+        id: categoryId,
+        error: category.error,
+        what: "category",
+        list: { to: "/categories", label: "Categories" },
+      });
+  if (failure)
     return (
       <>
         {header}
-        <Alert>{category.error.message}</Alert>
-      </>
-    );
-  if (!category.data)
-    return (
-      <>
-        {header}
-        <p role="status">Loading category…</p>
+        {failure}
       </>
     );
 
@@ -155,7 +169,7 @@ export default function CategoryDetailPage() {
   const suffix = (currency: string) => (spans ? ` (${currency})` : "");
   // The side is named where it could be either. The badge beside the title
   // already says it for a category that only runs one way.
-  const named = category.data.kind === "both" || new Set(tiles.map((tile) => tile.side)).size > 1;
+  const named = known?.kind === "both" || new Set(tiles.map((tile) => tile.side)).size > 1;
   const label = (side: Side, when: string, currency: string) =>
     `${named ? `${sideNoun[side]}, ${when.toLowerCase()}` : when}${suffix(currency)}`;
   // A figure that did not load is not zero (`common.md`, "Zero is a value"):
@@ -177,13 +191,22 @@ export default function CategoryDetailPage() {
   return (
     <>
       {header}
-      {inRange.error ? <Alert>{inRange.error.message}</Alert> : null}
       {/* The all-time read can fail on its own, and its tile showed $0.00 with
           nothing saying so. */}
-      {allTime.error ? <Alert>{allTime.error.message}</Alert> : null}
+      <ReadFailures
+        reads={[
+          ["total for this range", inRange.error],
+          ["all-time total", allTime.error],
+        ]}
+      />
       <DateRangeBar />
-      {tiles.length ? (
-        <section className="metric-grid" aria-label="What this category holds">
+      {known ? null : <Skeleton height={112} label="Loading category…" />}
+      {known && tiles.length ? (
+        <section
+          className="metric-grid"
+          aria-label="What this category holds"
+          aria-busy={inRange.isFetching || allTime.isFetching}
+        >
           {tiles.map((tile) => {
             const total = totalIn(ranged, tile);
             return (
@@ -218,24 +241,27 @@ export default function CategoryDetailPage() {
           yet, because that money has not moved.
         </Note>
       ) : null}
+      {/* Before the category has arrived as well as after, as on an account's
+          page: its list needs only the id in the address. */}
       <section className="account-transactions">
         <TransactionBrowser
           heading={{
             kind: "section",
             title: "Transactions",
             // "Or add" only where adding is offered, as on an account's page.
-            description: category.data.archivedAt
-              ? "Filter, search, or export activity in this category."
-              : "Filter, search, export, or add activity in this category.",
+            description:
+              known && !known.archivedAt
+                ? "Filter, search, export, or add activity in this category."
+                : "Filter, search, or export activity in this category.",
           }}
           includeStaged
           fixedCategoryId={categoryId}
-          initialType={category.data.kind === "income" ? "deposit" : "withdrawal"}
-          allowCreate={!category.data.archivedAt}
+          initialType={known?.kind === "income" ? "deposit" : "withdrawal"}
+          allowCreate={Boolean(known) && !known?.archivedAt}
           // The empty register's way out, where it would otherwise offer the
           // add this page withholds. Restore is on the list in the sidebar.
           createRefusal={
-            category.data.archivedAt
+            known?.archivedAt
               ? "This category is archived. Restore it from Categories to file entries under it."
               : undefined
           }

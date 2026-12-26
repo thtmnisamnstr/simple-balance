@@ -91,6 +91,7 @@ const WORDS: Record<number, string> = {
   46: "forty-six",
   49: "forty-nine",
   57: "fifty-seven",
+  58: "fifty-eight",
 };
 
 const word = (count: number): string => {
@@ -105,6 +106,19 @@ const capitalized = (count: number): string => {
   const spelled = word(count);
   return `${spelled[0]!.toUpperCase()}${spelled.slice(1)}`;
 };
+
+/** The selectors of a list, with the commas inside `:is()` and `:has()` left where they are. */
+function selectorsIn(list: string): string[] {
+  const found = [""];
+  let depth = 0;
+  for (const character of list) {
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    if (character === "," && depth === 0) found.push("");
+    else found[found.length - 1] += character;
+  }
+  return found.map((selector) => selector.trim());
+}
 
 /**
  * Every top-level construct of the stylesheet, in source order.
@@ -315,7 +329,9 @@ describe("web.md's stylesheet censuses", () => {
       "@media (max-width: 980px)",
       "@media (max-width: 780px)",
       "@media (max-width: 560px)",
+      "@media (pointer: coarse)",
       "@media (prefers-reduced-motion: reduce)",
+      "@media (forced-colors: active)",
       "@media print",
     ]);
 
@@ -323,22 +339,46 @@ describe("web.md's stylesheet censuses", () => {
     const rules = topLevel(print.body);
     // What a sheet of paper leaves out, whole: the ad is a promise
     // (`docs/monetization.md`), and the rest is what paper cannot use.
-    // `tests/browser/narrow-screens.spec.ts` prints a report and measures it.
+    // `tests/browser/stylesheet.spec.ts` prints the pages and looks for them,
+    // and `tests/browser/narrow-screens.spec.ts` measures a report.
     const hidden = rules
       .filter((one) => /display:\s*none/.test(one.body))
-      .flatMap((one) => one.selector.split(",").map((selector) => selector.trim()));
-    expect(hidden, "what the print block hides").toEqual([
+      .flatMap((one) => selectorsIn(one.selector));
+    expect(
+      hidden.filter((selector) => !selector.startsWith(":is(.option-bar")),
+      "what the print block hides",
+    ).toEqual([
       ".ad-slot",
       ".sidebar",
       ".mobile-header",
       ".skip-link",
+      ".button",
+      ".icon-button",
+      ".link-button",
+      ".pagination-pages",
+      ".selection-bar",
+      ".merge-panel",
+      ".report-tabs",
+      ".sort-menu",
+      ".sort-header svg",
+      ".page-actions:not(:has(> .badge))",
+      ":is(.table-card, .stacked-rows) .data-table tr > .checkbox-cell",
+      '.record-row input[type="checkbox"]',
+      ".record-row a:has(> svg:only-child)",
+      ".record-row .row-actions",
+      ".menu",
+      ".panel:has(> .budget-form)",
+      ".panel:not(:has(> :not(form)))",
       ".data-table tbody tr > td.row-actions",
       ".data-table thead tr > th:last-child:has(> .sr-only)",
       ".data-table tfoot td:empty",
-      "body:has(.print-alone) .report-tabs",
+      '.option-bar:has(option[value="all-time"]:checked) .option-bar-range',
+      ".select-wrap > svg",
+      "form",
       "body:has(.print-alone) .option-bar",
-      "body:has(.print-alone) .page-actions",
     ]);
+    // The two that decide what a bar prints: a control in it, and the bar.
+    expect(hidden.filter((selector) => selector.startsWith(":is(.option-bar"))).toHaveLength(2);
     expect(guide(), "15 says what the print block is for").toContain("a report prints whole");
   });
 });
@@ -388,9 +428,9 @@ describe("web.md's client censuses", () => {
       `**${word(propped)} fields are marked optional**, all through the prop`,
     );
 
-    // The definition and its own recursive call are not call sites: 9.3 is about
-    // the places that would adopt `.amount`.
-    const money = occurrences(/\bformatMoney\(/g) - 2;
+    // The definition is not a call site: 9.3 is about the places that would
+    // adopt `.amount`.
+    const money = occurrences(/\bformatMoney\(/g) - 1;
     expect(flat, `there are ${money} formatMoney call sites`).toContain(
       `the ${money} \`formatMoney\` call sites`,
     );

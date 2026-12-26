@@ -150,8 +150,13 @@ describe("the stacking order", () => {
     // it, so a layer there and a layer in the app never meet and their values
     // are free to coincide.
     const AUTH = /^\.auth-/;
+    // The bar over a selection and the panel that merges one are the same
+    // thing on different pages: the payee, category and tag pages merge, and
+    // the three lists that edit in bulk do not.
+    const ONE_PER_PAGE = new Set([".merge-panel, .selection-bar"]);
     const shared = [...declared.entries()]
       .map(([value, selectors]) => [value, [...new Set(selectors)]] as const)
+      .filter(([, selectors]) => !ONE_PER_PAGE.has(selectors.join(", ")))
       .filter(([, selectors]) => selectors.filter((one) => !AUTH.test(one)).length > 1)
       .map(([value, selectors]) => `${value}: ${selectors.join(", ")}`);
     expect(shared, "two layers on one value, and DOM order deciding").toEqual([]);

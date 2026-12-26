@@ -266,6 +266,7 @@ function stub(
   budget: BudgetReport | "error" = report,
   overview: Summary = summary,
   plans: unknown[] = [{}],
+  categories: unknown[] = [],
 ) {
   vi.stubGlobal(
     "fetch",
@@ -278,13 +279,14 @@ function stub(
         return Response.json(budget);
       }
       if (url.pathname === "/api/v1/budget-plans") return Response.json(plans);
+      if (url.pathname === "/api/v1/categories") return Response.json(categories);
       return Response.json([]);
     }),
   );
 }
 
-function renderOverview() {
-  window.history.replaceState(null, "", "/?start=2026-03-01&end=2026-03-31");
+function renderOverview(search = "?start=2026-03-01&end=2026-03-31") {
+  window.history.replaceState(null, "", `/${search}`);
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -329,7 +331,7 @@ afterEach(() => {
  */
 /**
  * The figure tiles: each is named by its label, and a balance below zero says
- * so the way the net cash flow beside it always did (`web.md` 10.1).
+ * so the way the net beside it always did (`web.md` 10.1).
  */
 describe("the Overview's figures", () => {
   it("names each tile and marks a balance below zero", async () => {
@@ -340,6 +342,85 @@ describe("the Overview's figures", () => {
     renderOverview();
     const balance = await screen.findByRole("article", { name: "Balance" });
     expect(within(balance).getByText("-$250.00")).toHaveClass("money-negative");
+  });
+
+  it("names income and spending as the reports do, and says where refunds went", async () => {
+    // "Deposits" and "Withdrawals" are what the register calls its rows, and a
+    // refund is a deposit there and money off the expenses here, so the two
+    // never agreed. "Net cash flow" was not the cash flow report's net either.
+    stub();
+    renderOverview();
+    const income = await screen.findByRole("article", { name: "Income" });
+    expect(within(income).getByText("Refunds not counted")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("article", { name: "Expenses" })).getByText("After refunds"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("article", { name: "Net" })).getByText("Income less expenses"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/net cash flow/i)).not.toBeInTheDocument();
+  });
+
+  it("calls a card's debt an amount owed, and marks only an overdraft", async () => {
+    stub(report, {
+      ...summary,
+      currencies: [
+        {
+          ...summary.currencies[0]!,
+          accounts: [
+            { id: "a1", name: "Current", type: "checking", balance: "-20", archivedAt: null },
+            { id: "a2", name: "Visa", type: "credit_card", balance: "-713.6", archivedAt: null },
+          ],
+        },
+      ],
+    });
+    renderOverview();
+    const card = await screen.findByRole("link", { name: /Visa/ });
+    expect(card).toHaveTextContent("Amount owed $713.60");
+    expect(card.querySelector(".money-negative")).toBeNull();
+    const overdrawn = screen.getByRole("link", { name: /Current/ });
+    expect(overdrawn).toHaveTextContent("-$20.00");
+    expect(overdrawn.querySelector(".money-negative")).not.toBeNull();
+  });
+});
+
+describe("the Overview's spending", () => {
+  const spent = (count: number) => ({
+    ...summary,
+    currencies: [
+      {
+        ...summary.currencies[0]!,
+        spendingByCategory: [
+          ...Array.from({ length: count }, (_, at) => ({
+            categoryId: `dddddddd-${String(at).padStart(4, "0")}-4000-8000-000000000000`,
+            category: `Category ${at + 1}`,
+            amount: String(100 - at),
+          })),
+          { categoryId: null, category: "Uncategorized", amount: "5" },
+        ],
+      },
+    ],
+  });
+
+  it("says how many categories it left out, what they come to and where they are", async () => {
+    stub(report, spent(9));
+    renderOverview();
+    const more = await screen.findByRole("link", { name: "2 more categories" });
+    expect(more).toHaveAttribute("href", "/reports/categories?start=2026-03-01&end=2026-03-31");
+    // The eighth and the ninth, 93 and 92.
+    expect(more.closest(".spending-row")).toHaveTextContent("$185.00");
+    expect(screen.queryByText("Category 8")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Uncategorized" })).toHaveAttribute(
+      "href",
+      "/transactions?start=2026-03-01&end=2026-03-31&type=withdrawal&uncategorized=1",
+    );
+  });
+
+  it("says nothing about more where there are none", async () => {
+    stub(report, spent(7));
+    renderOverview();
+    expect(await screen.findByRole("link", { name: "Category 7" })).toBeInTheDocument();
+    expect(screen.queryByText(/more categor/)).not.toBeInTheDocument();
   });
 });
 
@@ -435,6 +516,56 @@ describe("the Overview's budget panel", () => {
     renderOverview();
     expect(await screen.findByRole("heading", { name: "Budget" })).toBeInTheDocument();
     expect(screen.getByText(/No budget in this range/)).toBeInTheDocument();
+  });
+
+  it("says where the budgets are when none of them is monthly", async () => {
+    stub({ ...nothingBudgeted, otherPeriodUnits: ["week", "year"] });
+    renderOverview();
+    const panel = await budgetPanel();
+    expect(await within(panel).findByText("No monthly budget in this range")).toBeInTheDocument();
+    expect(
+      within(panel).getByText(/You have budgets set by the week and year/),
+    ).toBeInTheDocument();
+    const there = within(panel).getByRole("link", { name: "Show budgets by the week" });
+    expect(there).toHaveAttribute("href", "/budgets?start=2026-03-01&end=2026-03-31&period=week");
+  });
+
+  it("opens a category on the month its figure is for, not on the whole range", async () => {
+    stub(twoPeriods);
+    renderOverview("?preset=year-to-date");
+    const panel = await budgetPanel();
+    const link = await within(panel).findByRole("link", { name: "Groceries" });
+    const { searchParams } = new URL((link as HTMLAnchorElement).href);
+    expect(Object.fromEntries(searchParams)).toEqual({
+      start: "2026-03-01",
+      end: "2026-03-31",
+      preset: "custom",
+    });
+  });
+
+  it("says which categories a group's spending is on", async () => {
+    const group = "aaaaaaaa-1111-4111-8111-111111111111";
+    stub(
+      unspent,
+      summary,
+      [{}],
+      [
+        { id: rent, name: "Rent", kind: "expense", groupId: group, version: 1 },
+        {
+          id: groceries,
+          name: "Phone",
+          kind: "expense",
+          groupId: group,
+          // Put away, and what was spent on it still counts.
+          archivedAt: "2026-01-01T00:00:00.000Z",
+          version: 1,
+        },
+        { id: "c3", name: "Travel", kind: "expense", groupId: null, version: 1 },
+      ],
+    );
+    renderOverview();
+    const panel = await budgetPanel();
+    expect(await within(panel).findByText("Rent, Phone")).toBeInTheDocument();
   });
 
   it("shows the period and what it stands at", async () => {
@@ -602,11 +733,17 @@ describe("what the overview's budget panel leaves out", () => {
   });
 
   it("says when the carry was folded from as far back as it looks", async () => {
-    stub({ ...report, rollover: { from: "2025-01-01", clipped: true } });
+    // Once, however many currencies there are: it is one fold behind them all.
+    stub(
+      { ...report, rollover: { from: "2025-01-01", clipped: true } },
+      {
+        ...summary,
+        currencies: [summary.currencies[0]!, { ...summary.currencies[0]!, currency: "EUR" }],
+      },
+    );
     renderOverview();
-    const panel = await budgetPanel();
-    await within(panel).findByRole("link", { name: "Groceries" });
-    expect(within(panel).getByText(/as far back as this looks/)).toBeInTheDocument();
+    await screen.findAllByRole("heading", { name: "Budget" });
+    expect(await screen.findAllByText(/as far back as this looks/)).toHaveLength(1);
   });
 
   it("stays quiet when the carry reached the beginning", async () => {
@@ -614,6 +751,6 @@ describe("what the overview's budget panel leaves out", () => {
     renderOverview();
     const panel = await budgetPanel();
     await within(panel).findByRole("link", { name: "Groceries" });
-    expect(within(panel).queryByText(/as far back as this looks/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/as far back as this looks/)).not.toBeInTheDocument();
   });
 });

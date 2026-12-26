@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type {
   Actor,
   FlowReportName,
+  PostingAdjustment,
   ReportAccumulation,
   ReportBucket,
   ReportName,
@@ -19,7 +20,7 @@ import {
 import { daysInMonth, todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { notFound, validationError } from "./errors.js";
-import { canonicalDecimal, decimal } from "./helpers.js";
+import { assertRangeInOrder, canonicalDecimal, decimal } from "./helpers.js";
 import { assertHere } from "./narrowing.js";
 import { getPreferences } from "./preferences.js";
 import {
@@ -241,9 +242,7 @@ export function yearBefore(day: string, closes = false): string {
  * thousand columns before reaching anything anybody posted.
  */
 export async function daysAsked(actor: Actor, range: { start?: string; end?: string }) {
-  if (range.start && range.end && range.start > range.end) {
-    throw validationError("Start date must be on or before end date");
-  }
+  assertRangeInOrder(range);
   const { timezone, defaultCurrency } = await getPreferences(actor);
   const today = todayIn(timezone);
   const requestedEnd = range.end ?? "9999-12-31";
@@ -713,14 +712,130 @@ async function cashFlowCells(
 }
 
 /**
+ * What each later posting did to the thing it is about, by that thing and when
+ * it was written. What an entry, an opening or a closing put on this account
+ * the first time has no key here.
+ *
+ * Postings are never edited, so an entry put right is two or three rows, and
+ * under one label a row that is on no statement could not be told from one that
+ * is. Nothing stores which is which. It is worked out from what the entry held
+ * before and after each write, on every account the write touched: this account
+ * alone would call an entry moved to another account a deleted one.
+ *
+ * Writes are told apart by `created_at`, which is the transaction's own clock
+ * and so the same on every posting of one write. An entry a Simple Balance file
+ * brought in deleted was written and voided in one of them, so it is told by
+ * itself, in `bornVoid`: which of its postings undoes the other is for whoever
+ * reads the postings to say.
+ */
+async function registerAdjustments(
+  actor: Actor,
+  id: string,
+  { start, asOf }: { readonly start: string; readonly asOf: string },
+): Promise<{ adjustments: Map<string, PostingAdjustment>; bornVoid: Set<string> }> {
+  const written = await getDb().execute(sql`
+    select w.about, w.account_id, w.written, w.amount::text as amount
+    from (
+      select
+        p.transaction_id::text as about,
+        p.account_id,
+        p.created_at::text as written,
+        p.created_at,
+        sum(p.amount) as amount,
+        min(p.created_at) over (partition by p.transaction_id) as first_written,
+        max(p.created_at) over (partition by p.transaction_id) as last_written
+      from posting p
+      where p.user_id = ${actor.userId}
+        and p.transaction_id in (
+          select here.transaction_id from posting here
+          where here.user_id = ${actor.userId}
+            and here.account_id = ${id}::uuid
+            and here.transaction_id is not null
+            and here.date between ${start}::date and ${asOf}::date
+        )
+      group by p.transaction_id, p.account_id, p.created_at
+      union all
+      select
+        case when p.opening_account_id is null then 'closing' else 'opening' end as about,
+        p.account_id,
+        p.created_at::text as written,
+        p.created_at,
+        sum(p.amount) as amount,
+        null as first_written,
+        null as last_written
+      from posting p
+      where p.user_id = ${actor.userId}
+        and p.account_id = ${id}::uuid
+        and p.transaction_id is null
+      group by 1, p.account_id, p.created_at
+    ) w
+    -- Most entries were written once and have nothing to say.
+    where w.first_written is distinct from w.last_written or w.first_written is null
+      or w.amount = 0
+    order by w.about, w.created_at
+  `);
+
+  const writes = new Map<string, Map<string, { account: string; amount: string }[]>>();
+  for (const row of written.rows) {
+    const about = String(row.about);
+    const byTime = writes.get(about) ?? new Map<string, { account: string; amount: string }[]>();
+    writes.set(about, byTime);
+    const at = String(row.written);
+    byTime.set(at, [
+      ...(byTime.get(at) ?? []),
+      { account: String(row.account_id), amount: String(row.amount) },
+    ]);
+  }
+
+  const adjustments = new Map<string, PostingAdjustment>();
+  const bornVoid = new Set<string>();
+  for (const [about, byTime] of writes) {
+    const held = new Map<string, ReturnType<typeof decimal>>();
+    for (const [at, moved] of byTime) {
+      const first = !held.has(id);
+      const fromNothing = moved.every(({ account }) => held.get(account)?.isZero() ?? true);
+      for (const { account, amount } of moved) {
+        held.set(account, (held.get(account) ?? decimal(ZERO)).plus(amount));
+      }
+      const toNothing = moved.every(({ account }) => held.get(account)!.isZero());
+      if (first) {
+        const here = moved.find(({ account }) => account === id);
+        if (here && decimal(here.amount).isZero()) bornVoid.add(`${about} ${at}`);
+        continue;
+      }
+      const adjustment =
+        about === "opening"
+          ? "correction"
+          : toNothing
+            ? "reversal"
+            : !fromNothing
+              ? "correction"
+              : // Archived again, which is a closing like the first one.
+                about === "closing"
+                ? null
+                : "restore";
+      if (adjustment) adjustments.set(`${about} ${at}`, adjustment);
+    }
+  }
+  return { adjustments, bornVoid };
+}
+
+/**
  * One account's postings with the balance before and after each of them.
  *
  * The running total is ordered by `(date, created_at, id)` rather than by date
  * alone. Two postings can share a day, and `id` is a random uuid, so ordering
  * on it alone is a coin flip: a correction's reversal could be listed before
  * the posting it reverses, walking the balance through a figure the account
- * never held. Writing order settles it, and the uuid only breaks a remaining
- * tie so the answer stays stable between two calls.
+ * never held. Writing order settles it. An entry brought in deleted was written
+ * and reversed at one instant, so the posting going the entry's own way comes
+ * first, and the uuid only breaks a remaining tie so the answer stays stable
+ * between two calls.
+ *
+ * Opening postings come before the rest of their day, in writing order among
+ * themselves. One written when somebody put the opening balance right a year on
+ * is still where the account began, and left where writing order puts it, it
+ * made every balance above it on that day wrong by the correction.
  *
  * Closing postings stay in. They are what an archived account's register ends
  * on, and leaving them out would show it still holding money it has already
@@ -738,9 +853,7 @@ export async function getAccountRegister(
   maxEntries: number = MAX_REGISTER_ENTRIES,
 ) {
   const range = dateRangeSchema.parse(input);
-  if (range.start && range.end && range.start > range.end) {
-    throw validationError("Start date must be on or before end date");
-  }
+  assertRangeInOrder(range);
 
   const { timezone } = await getPreferences(actor);
   const today = todayIn(timezone);
@@ -790,6 +903,14 @@ export async function getAccountRegister(
     );
   }
 
+  const undoes = sql`(
+    case
+      when e.source_account_id = p.account_id then p.amount > 0
+      when e.destination_account_id = p.account_id then p.amount < 0
+      else false
+    end
+  )`;
+  const inOrder = sql`p.date, p.opening_account_id is null, p.created_at, ${undoes}, p.id`;
   const entries = await getDb().execute(sql`
     select
       p.id,
@@ -797,34 +918,48 @@ export async function getAccountRegister(
       p.transaction_id,
       p.opening_account_id,
       p.closing_account_id,
+      p.created_at::text as written,
+      ${undoes} as undoes,
+      e.payee,
       p.amount::text as amount,
       (sum(p.amount) over (
-        order by p.date, p.created_at, p.id
+        order by ${inOrder}
         rows between unbounded preceding and current row
       ))::text as running
     from posting p
+    left join ledger_transaction e
+      on e.user_id = p.user_id and e.id = p.transaction_id
     where p.user_id = ${actor.userId}
       and p.account_id = ${id}::uuid
       and p.date <= ${asOf}::date
       and (${!hasStart} or p.date >= ${start}::date)
-    order by p.date, p.created_at, p.id
+    order by ${inOrder}
   `);
+  const { adjustments, bornVoid } = await registerAdjustments(actor, id, { start, asOf });
 
   const rows = entries.rows.map((row) => {
     const after = canonicalDecimal(decimal(openingBalance).plus(String(row.running)));
     const amount = canonicalDecimal(String(row.amount));
+    const origin = row.opening_account_id
+      ? "opening"
+      : row.closing_account_id
+        ? "closing"
+        : "transaction";
+    const write = `${row.transaction_id ?? origin} ${row.written}`;
+    const adjustment =
+      bornVoid.has(write) && row.undoes === true ? "reversal" : adjustments.get(write);
     return {
       postingId: String(row.id),
       transactionId: row.transaction_id ? String(row.transaction_id) : null,
       date: String(row.date),
+      payee: row.payee === null ? null : String(row.payee),
       amount,
       balanceBefore: canonicalDecimal(decimal(after).minus(amount)),
       balanceAfter: after,
-      origin: row.opening_account_id
-        ? "opening"
-        : row.closing_account_id
-          ? "closing"
-          : "transaction",
+      origin,
+      // Left out rather than null on the postings that are not one, which is
+      // nearly all of them: a tool reply carries two hundred.
+      ...(adjustment ? { adjustment } : {}),
     };
   });
 

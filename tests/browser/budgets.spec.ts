@@ -711,6 +711,25 @@ test.describe("the budgets page in a browser", () => {
     // The amount column says what it is rather than showing a zero somebody
     // would read as "budget nothing".
     await expect(row).toContainText("Calculated");
+    await expect(page.getByText(`Saving $600.00 for ${fund} by December 2026`)).toBeVisible();
+
+    // Retuned where it stands. Only this tier shows the server taking the pair
+    // the form sends.
+    await row.getByRole("button", { name: `Actions for ${fund}` }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Budget for ${fund}` });
+    await expect(dialog.getByLabel(/^Amount/)).toHaveCount(0);
+    await dialog.getByLabel(/^Saving up for/).fill("900.00");
+    await dialog.getByLabel(/^Needed by/).fill("2026-05-20");
+    await dialog.getByRole("button", { name: "Save budget" }).click();
+    // Refused where it was typed, in periods, with everything still in it.
+    await expect(dialog.getByRole("alert")).toContainText(
+      "This one starts in July 2026 and is needed by May 2026.",
+    );
+    await expect(dialog.getByLabel(/^Saving up for/)).toHaveValue("900.00");
+    await dialog.getByLabel(/^Needed by/).fill("2027-03-20");
+    await submitDialog(dialog, "Save budget");
+    await expect(row).toContainText("Saving $900.00 by March 2027");
   });
 
   /**
@@ -741,6 +760,14 @@ test.describe("the budgets page in a browser", () => {
     const row = standing.getByRole("row", { name: new RegExp(share) });
     await expect(row).toContainText("15% of income");
     await expect(row).toContainText("Calculated");
+
+    await row.getByRole("button", { name: `Actions for ${share}` }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Budget for ${share}` });
+    await expect(dialog.getByLabel(/^Share of income/)).toBeFocused();
+    await dialog.getByLabel(/^Share of income/).fill("12.5");
+    await submitDialog(dialog, "Save budget");
+    await expect(row).toContainText("12.5% of income");
   });
 
   /**
@@ -792,6 +819,7 @@ test.describe("the budgets page in a browser", () => {
       .getByRole("table", { name: /^Groups for/ })
       .getByRole("row", { name: new RegExp(groupName) });
     await expect(groupRow).toContainText("Own budget");
+    await expect(groupRow.getByRole("link", { name: rent })).toBeVisible();
     await expect(groupRow).toContainText("$1,200.00");
   });
 
@@ -842,6 +870,8 @@ test.describe("the budgets page in a browser", () => {
     await expect(page.getByText(/left to assign/i)).toBeVisible();
     await expect(page.getByText(/out of \$\d/).first()).toBeVisible();
     await expect(page.getByText(/out of \$5[01],\d{3}/)).toHaveCount(0);
+    // By name, because nothing else on the page says which account it was.
+    await expect(page.getByText(`because ${pension} is not in the budget`)).toBeVisible();
   });
 
   /**
@@ -960,7 +990,7 @@ test.describe("the budgets page in a browser", () => {
     // The horizon is the person's to choose, and changing it re-reads.
     await page.getByLabel(/Months ahead/).selectOption("12");
     // Budgets, which this ledger does have, put something in the columns.
-    await page.getByLabel("Counting").selectOption({ label: "Recurring plus what budgets intend" });
+    await page.getByLabel("Counting").selectOption({ label: "Recurring and budgets" });
     await expect(page.getByRole("columnheader", { name: "Projected balance" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Budgets intend" })).toBeVisible();
   });

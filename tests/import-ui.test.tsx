@@ -292,7 +292,7 @@ describe("what the preview says about the file", () => {
     stubApi({
       delimiter: ",",
       headers: ["When", "Who", "How much"],
-      rows: [],
+      rows: [{ When: "2026-07-31", Who: "ACME", "How much": "-1" }],
       errors: [],
       simpleBalanceExport: false,
       suggestedMapping: { date: "When", payee: "Who", amount: "How much" },
@@ -402,6 +402,54 @@ describe("the interpreted preview", () => {
     expect(screen.getByText("Date could not be parsed")).toBeInTheDocument();
   });
 
+  it("counts a row that looks recorded already apart from the ready ones", async () => {
+    stubApi(preview, [checking], {
+      rowCount: 8,
+      validCount: 7,
+      invalidCount: 1,
+      duplicateCount: 2,
+      sample: [{ ...withdrawal(), possibleDuplicate: true }],
+      referenceResolution: {
+        categories: [],
+        payees: [
+          {
+            inputPayee: "ACME MARKET",
+            resolvedPayee: "ACME Market",
+            resolution: "existing",
+            renamedFrom: ["ACME MARKET", "Acme market"],
+          },
+        ],
+      },
+    });
+    await chooseFile(csv, "bank.csv");
+    await dryRun();
+
+    const said = (await screen.findByText(/needing attention/)).textContent;
+    expect(said).toContain(
+      "5 ready, 2 possible duplicates, and 1 needing attention out of 8 rows.",
+    );
+    expect(screen.getByText("Possible duplicate")).toBeInTheDocument();
+    expect(screen.queryByText("Ready")).toBeNull();
+    expect(
+      screen.getByText(/“ACME MARKET” to “ACME Market” and “Acme market” to “ACME Market”/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the amount of a row whose account is not settled yet", async () => {
+    stubApi(preview, [checking], {
+      sample: [
+        {
+          draft: null,
+          partial: { type: "withdrawal", payee: "Somewhere", amount: "64.2" },
+          issues: [{ field: "fromAccountId", message: "Choose an account" }],
+        },
+      ],
+    });
+    await chooseFile(csv, "bank.csv");
+    await dryRun();
+    expect(await screen.findByText("−64.2")).toBeInTheDocument();
+  });
+
   it("names a category the file will create", async () => {
     // The case the dry run used to get wrong in the only direction that
     // matters: nothing has been created, so there is no id, and the panel
@@ -442,13 +490,13 @@ describe("the interpreted preview", () => {
     await screen.findByRole("heading", { name: "Map the columns" });
     fireEvent.click(screen.getByRole("button", { name: "Stage all rows" }));
 
-    await screen.findByRole("link", { name: /Review these 1 rows/ });
+    await screen.findByRole("link", { name: "Review this row" });
     fireEvent.change(screen.getByLabelText("Date format"), { target: { value: "DMY" } });
 
     // Rows already written are history, not a prediction, so they never go
     // stale — but the reading they were written under no longer describes the
     // controls, so the interpreted table goes.
-    expect(screen.getByRole("link", { name: /Review these 1 rows/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review this row" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "As it will be read" })).toBeNull();
   });
 
@@ -556,6 +604,59 @@ describe("the bank reference column", () => {
  * been previewed, so "choose a file" was never the condition while they were on
  * screen, and our own export has nothing to map.
  */
+/** The rows may be in the queue already, which nobody here can know. */
+describe("a stage whose answer was lost", () => {
+  it("is finished by the same press, and is another import with another account", async () => {
+    const csv = "date,payee,amount\n2026-07-31,ACME Market,-12.34";
+    const bodies: { idempotencyKey: string; defaultAccountId: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), window.location.origin);
+        if (url.pathname === "/api/v1/accounts") return Response.json([checking, card]);
+        if (url.pathname === "/api/v1/csv/preview") {
+          return Response.json({
+            delimiter: ",",
+            headers: ["date", "payee", "amount"],
+            rows: [{ date: "2026-07-31", payee: "ACME Market", amount: "-12.34" }],
+            errors: [],
+          });
+        }
+        if (url.pathname === "/api/v1/csv/stage") {
+          bodies.push(JSON.parse(String(init?.body)));
+          if (bodies.length < 3) throw new TypeError("Failed to fetch");
+          return Response.json(
+            { error: { code: "ACCOUNT_ARCHIVED", message: "Other Card is archived." } },
+            { status: 409 },
+          );
+        }
+        return Response.json([]);
+      }),
+    );
+    await chooseFile(csv, "bank.csv");
+    const account = await screen.findByRole("combobox", { name: "Account" });
+    const press = async (times: number) => {
+      await waitFor(() => expect(screen.getByRole("button", { name: /^Stage/ })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: /^Stage/ }));
+      await waitFor(() => expect(bodies).toHaveLength(times));
+    };
+    fireEvent.change(account, { target: { value: checking.id } });
+    await press(1);
+    await press(2);
+    fireEvent.change(account, { target: { value: card.id } });
+    await press(3);
+    expect(bodies.map((body) => body.defaultAccountId)).toEqual([
+      checking.id,
+      checking.id,
+      card.id,
+    ]);
+    expect(bodies[1]!.idempotencyKey).toBe(bodies[0]!.idempotencyKey);
+    expect(bodies[2]!.idempotencyKey).not.toBe(bodies[0]!.idempotencyKey);
+    const refused = await screen.findByText(/Other Card is archived\./);
+    expect(refused).not.toHaveTextContent("Nothing was staged");
+  });
+});
+
 describe("why the stage buttons are gray", () => {
   const reasonOf = (name: string) => {
     const button = screen.getByRole("button", { name });
@@ -588,7 +689,7 @@ describe("why the stage buttons are gray", () => {
     stubApi({
       delimiter: ",",
       headers: ["When", "Who", "How much"],
-      rows: [],
+      rows: [{ When: "2026-07-31", Who: "ACME", "How much": "-1" }],
       errors: [],
       simpleBalanceExport: false,
       suggestedMapping: { date: "When", amount: "How much" },
@@ -596,6 +697,43 @@ describe("why the stage buttons are gray", () => {
     await chooseFile("When,Who,How much\n", "bank.csv");
     await screen.findByRole("heading", { name: "Map the columns" });
     expect(reasonOf("Dry run")).toBe("Map the payee column.");
+  });
+
+  it("says a file of headings has no transactions in it, and stages nothing", async () => {
+    stubApi({ delimiter: ",", headers: ["date", "payee", "amount"], rows: [], errors: [] });
+    await chooseFile("date,payee,amount\n", "bank.csv");
+    expect(await screen.findByRole("heading", { name: "No rows in this file" })).toBeVisible();
+    expect(screen.queryByText("No file yet")).toBeNull();
+    const because = "This file has no transactions in it. Choose another.";
+    expect(reasonOf("Dry run")).toBe(because);
+    expect(reasonOf("Stage all rows")).toBe(because);
+  });
+
+  it("holds a file already staged until it is read another way or chosen again", async () => {
+    const bodies = stubApi(
+      {
+        delimiter: ",",
+        headers: ["date", "payee", "amount"],
+        rows: [{ date: "2026-07-31", payee: "ACME", amount: "-1" }],
+        errors: [],
+      },
+      [checking],
+      { importBatchId: "44444444-4444-4444-8444-444444444444" },
+    );
+    await chooseFile("date,payee,amount\n2026-07-31,ACME,-1", "bank.csv");
+    await screen.findByRole("heading", { name: "Map the columns" });
+    fireEvent.click(screen.getByRole("button", { name: "Stage all rows" }));
+    await waitFor(() =>
+      expect(reasonOf("Stage all rows")).toBe(
+        "These rows are in Staged. To stage them again, choose the file again or change how it is read.",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stage all rows" }));
+    expect(bodies).toHaveLength(1);
+    expect(reasonOf("Dry run")).toBe("");
+
+    fireEvent.change(screen.getByLabelText("Date format"), { target: { value: "DMY" } });
+    expect(reasonOf("Stage all rows")).toBe("");
   });
 });
 
@@ -610,6 +748,25 @@ function held() {
   });
   return { gate, release: () => release() };
 }
+
+it("names a file that could not be read, beside the one still on the page", async () => {
+  stubApi({
+    delimiter: ",",
+    headers: ["date", "payee", "amount"],
+    rows: [{ date: "2026-07-31", payee: "ACME", amount: "-1" }],
+    errors: [],
+  });
+  await chooseFile("date,payee,amount\n2026-07-31,ACME,-1", "bank.csv");
+  await screen.findByRole("heading", { name: "Map the columns" });
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [new File([""], "april.csv", { type: "text/csv" })] },
+  });
+  expect(
+    await screen.findByText(
+      "“april.csv” was not read. This file is empty. Export it again, or choose another.",
+    ),
+  ).toBeInTheDocument();
+});
 
 describe("the CSV import while it works", () => {
   const csv = ["date,payee,amount", "2026-07-31,ACME Market,-12.34"].join("\n");
@@ -758,7 +915,7 @@ it("groups the thousands in the payee and category counts", async () => {
     {
       delimiter: ",",
       headers: ["date", "payee", "amount"],
-      rows: [],
+      rows: [{ date: "2026-07-31", payee: "ACME", amount: "-1" }],
       errors: [],
     },
     [checking],

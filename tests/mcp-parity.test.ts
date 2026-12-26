@@ -6,7 +6,12 @@ import { renamedRoutes } from "./support/routes.js";
 import { ROUTE_QUERIES, ROUTE_SCOPES } from "../src/server/http-scopes.js";
 import { createMcpServer, TOOL_SCOPES } from "../src/server/mcp.js";
 import { csvMappingSchema } from "../src/shared/csv.js";
-import { listQuerySchema, stageListQuerySchema } from "../src/shared/domain.js";
+import {
+  listQuerySchema,
+  stageListQuerySchema,
+  transactionDraftSchema,
+  transactionLegSchema,
+} from "../src/shared/domain.js";
 import {
   blankComments,
   sourceFiles,
@@ -638,7 +643,7 @@ describe("what an agent can reach compared with the browser", () => {
    * one that does not. Written on all 42 gated tools it would be about 4,200
    * characters of one convention repeated per tool, for a reader who cannot
    * benefit. What a description owes is the behavior that differs by scope,
-   * which is these five and nothing else — so this is set equality rather than
+   * which is these six and nothing else — so this is set equality rather than
    * a floor, and it fails both when one of them loses its sentence and when
    * somebody starts pasting the scope onto the rest.
    */
@@ -651,6 +656,7 @@ describe("what an agent can reach compared with the browser", () => {
     expect(naming).toEqual([
       "bulk_edit_staged_transactions",
       "create_budget_plan",
+      "delete_staged_transactions",
       "stage_csv",
       "stage_statement_file",
       "update_staged_transaction",
@@ -720,7 +726,8 @@ const AGENT_ONLY: Record<string, string> = {
  * hid that way behind the edit forms that share their URL. So each place the
  * path appears is followed out to the call it sits in, and the method is what
  * that call says — a `method:` it names, `json(…)` for the POST that helper
- * makes, and otherwise the GET `fetch` defaults to.
+ * makes, whatever `useSaveOver` handed the form for the PUT that one makes, and
+ * otherwise the GET `fetch` defaults to.
  */
 function callMethods(client: string, pattern: RegExp): Set<string> {
   const methods = new Set<string>();
@@ -737,9 +744,15 @@ function callMethods(client: string, pattern: RegExp): Set<string> {
       if (built !== -1) call += client.slice(built, client.indexOf(";", built));
     }
     const method = /method:\s*"([A-Z]+)"/.exec(call);
-    methods.add(method ? method[1]! : /\bjson\(/.test(call) ? "POST" : "GET");
+    const over = savesOver(client, open);
+    methods.add(method ? method[1]! : over ? "PUT" : /\bjson\(/.test(call) ? "POST" : "GET");
   }
   return methods;
+}
+
+function savesOver(client: string, open: number): boolean {
+  const called = /([A-Za-z_$][\w$]*)$/.exec(client.slice(0, open))?.[1];
+  return !!called && new RegExp(`\\bconst ${called} = useSaveOver\\b`).test(client);
 }
 
 /** Where the call holding the URL at `at` opens, and the `)` that closes it. */
@@ -1426,11 +1439,7 @@ describe("what the browser can reach compared with an agent", () => {
       beside: tagsIn("src/client/pages/TemplatesPage.tsx"),
       unoffered: {
         date: "Left out of the panel on purpose: a template's date is a prefill stored as typed and never moved on, which the tool's own description warns quietly backdates every entry made from it, and one date across a selection multiplies that. The tool still offers it, so the two surfaces disagree, and that is recorded in docs/acceptance.md rather than resolved here: taking it from the tool would narrow a capability, which needs a deprecation first (writing.md §Versioning).",
-        destinationAmount:
-          "Not offered yet, and the earlier reason for it was false: the panel does hold every account and draft and could offer it when the selection shares one currency pair. An outstanding gap, recorded in docs/acceptance.md.",
         legs: "Left out of the panel on purpose, as one division of money across many templates is the mirror of flattening a split into one category in bulk. The tool still offers it; the disagreement is recorded in docs/acceptance.md for the reason the date's entry gives.",
-        categoryName:
-          "Not offered yet. The patch stores a name as typed and creates nothing — a category is made only when an entry is — so the earlier reason, that offering it would create one, was false. The panel picks from the categories it has loaded and has no free-text option; an outstanding gap, recorded in docs/acceptance.md.",
       },
     },
     {
@@ -1462,16 +1471,6 @@ describe("what the browser can reach compared with an agent", () => {
       unoffered: {
         activeFrom:
           "A carry is folded at read time rather than stored, so moving a plan's start date re-folds every period it has ever reported. The dialog adjusts a budget that is running; a budget that starts somewhere else is a different budget, made new.",
-        targetAmount:
-          "Setting or clearing it changes what kind of budget the plan is, which the dialog does not do and should not. Retuning it within a sinking fund keeps the kind, and the service accepts that in place; the dialog has no control for it yet. An outstanding gap, recorded in docs/acceptance.md.",
-        targetDate:
-          "The other half of the sinking fund, on the same terms: setting or clearing it changes the kind, retuning it does not, and the dialog has no control for retuning it yet. Recorded in docs/acceptance.md.",
-        lookbackPeriods:
-          "Setting or clearing it changes the plan's kind; changing a lookback from three periods to six does not, and the dialog has no control for it — it offers the plan's amount, which a trailing average works out for itself. Recorded in docs/acceptance.md.",
-        percentOfPrevious:
-          "The same for an incremental plan: the step is retunable in place by the service and not by the dialog yet. Recorded in docs/acceptance.md.",
-        percentOfIncome:
-          "And the same for a percent-of-income plan: the share is retunable in place by the service and not by the dialog yet. Recorded in docs/acceptance.md.",
       },
     },
   ];
@@ -1515,10 +1514,13 @@ describe("what the browser can reach compared with an agent", () => {
         const { open, end } = enclosingCall(file.code, match.index);
         const call = file.code.slice(open, end + 1);
         const body = requestBody(file, open, call);
-        const sends = /method:\s*"([A-Z]+)"/.exec(call)?.[1] ?? (body ? "POST" : "GET");
+        const over = savesOver(file.code, open);
+        const otherwise = over ? "PUT" : body ? "POST" : "GET";
+        const sends = /method:\s*"([A-Z]+)"/.exec(call)?.[1] ?? otherwise;
         if (sends !== method) continue;
         calls += 1;
         for (const field of body ?? []) fields.add(field);
+        if (over) fields.add("expectedVersion");
       }
     }
     return { calls, fields };
@@ -1527,9 +1529,15 @@ describe("what the browser can reach compared with an agent", () => {
   /**
    * What one call sends: the argument of the `json(…)` it makes, or of the
    * one that built a request it is handed by name — the import and the staged
-   * commit each build one request for a plain call and a streamed one.
+   * commit each build one request for a plain call and a streamed one. A form
+   * that saves over the record it opened passes the request third.
    */
   function requestBody(file: SourceFile, open: number, call: string): Set<string> | undefined {
+    if (savesOver(file.code, open)) {
+      const opened = /^\(\s*`(?:[^`$]|\$\{[^}]*\})*`,\s*\w+,\s*/.exec(call);
+      if (!opened) throw new Error(`${file.path}: a save over is not written path, record, body`);
+      return argumentFields(file, open + opened[0].length);
+    }
     const direct = call.indexOf("json(");
     if (direct !== -1) return argumentFields(file, open + direct + "json(".length);
     const named = /,\s*([A-Za-z_$][\w$]*)\s*[,)]/.exec(call)?.[1];
@@ -1556,7 +1564,7 @@ describe("what the browser can reach compared with an agent", () => {
     const rest = file.code.slice(index);
     const literal = /^\s*[{[]/.exec(rest);
     if (literal) return literalFields(file, index + literal[0].length - 1, new Set());
-    const name = /^\s*([A-Za-z_$][\w$]*)\s*\)/.exec(rest)?.[1];
+    const name = /^\s*([A-Za-z_$][\w$]*)\s*[,)]/.exec(rest)?.[1];
     if (!name) return undefined;
     const before = file.code.slice(0, index);
     const nearest = (pattern: RegExp) => [...before.matchAll(pattern)].at(-1)?.index ?? -1;
@@ -1681,6 +1689,41 @@ describe("what the browser can reach compared with an agent", () => {
     // Under today's 187, so a field retired on purpose fails nowhere but in
     // the form that stopped sending it.
     expect(compared).toBeGreaterThanOrEqual(150);
+  });
+
+  /**
+   * The one record opened a level down, because it is the one people edit most.
+   * The comparison above sees `draft` as a field the form sends, so a transfer's
+   * second bank reference was an agent's alone and nothing here said so.
+   */
+  it("sends every field an entry's draft and its parts can hold", () => {
+    const form = sourceFiles("src/client").find((file) => file.path === "src/client/forms.tsx")!;
+    const shapes = transactionDraftSchema.options.map((option) => Object.keys(option.shape));
+    const declared = new Set(shapes.flat());
+    expect(declared.size).toBeGreaterThanOrEqual(18);
+    // Written by a helper each, which this cannot read a field name out of.
+    const helpers = { tagIds: "tagsSent(", tagNames: "tagsSent(", links: "linksSent(" };
+    const byHelper = (field: string, code: string) =>
+      code.includes(`...${helpers[field as keyof typeof helpers]}`);
+    const at = form.code.indexOf("const draft: TransactionDraft =");
+    const built = form.code.slice(at, form.code.indexOf("};", at));
+    // The `common` this draft spreads, and not the one an entry is read into.
+    const start = literalNamed(form, "common", at)!;
+    const sent = literalFields(form, start, new Set());
+    const common = balanced(form, start);
+    expect(
+      [...declared].filter(
+        (field) => !sent.has(field) && !built.includes(field) && !byHelper(field, common),
+      ),
+    ).toEqual([]);
+
+    const legs = /legs: legs\.map\(\(leg\) => \{/.exec(form.code)!;
+    const part = balanced(form, legs.index + legs[0].length - 1);
+    expect(
+      Object.keys(transactionLegSchema.shape).filter(
+        (field) => !part.includes(field) && !byHelper(field, part),
+      ),
+    ).toEqual([]);
   });
 
   /**

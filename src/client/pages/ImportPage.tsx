@@ -32,6 +32,7 @@ import {
   type LedgerFileKind,
   type LedgerFileSelection,
 } from "../../shared/ledger-file.js";
+import { listed } from "../../shared/names.js";
 import { progressFraction, type ProgressEvent } from "../../shared/progress.js";
 import {
   decodeStatementBytes,
@@ -98,10 +99,10 @@ import {
   type CsvAccountAnswers,
   type NewAccountAnswer,
 } from "../CsvAccounts.js";
-import { newIdempotencyKey } from "../idempotency.js";
+import { newIdempotencyKey, retainedIdempotencyKey } from "../idempotency.js";
 import { LedgerFileImport } from "../LedgerFileImport.js";
 import { StatementFileExport } from "../StatementFileExport.js";
-import { formatDate, formatMoney, movementSign } from "../money.js";
+import { formatDate, movementSign, signedMoney } from "../money.js";
 import {
   largestStagedLeg,
   stagedLegs,
@@ -117,6 +118,8 @@ type StageResult = {
   rowCount: number;
   validCount: number;
   invalidCount: number;
+  /** How many of the valid ones look recorded already. Absent from a server before 0.2.3. */
+  duplicateCount?: number;
   /** Absent from a server that cannot read accounts, which skips nothing. */
   skippedCount?: number;
   /** Absent for a statement, and from a server that leaves no row of a CSV out. */
@@ -138,6 +141,7 @@ type StageResult = {
       inputPayee: string;
       resolvedPayee: string;
       resolution: PayeeResolution;
+      renamedFrom?: string[];
     }[];
   };
 };
@@ -180,6 +184,20 @@ const statementColumns: readonly { field: keyof StatementRow; heading: string }[
   { field: "category", heading: "Category" },
   { field: "description", heading: "Description" },
 ];
+
+/** How many payees are named one by one before the rest are counted. */
+const RENAMES_NAMED = 3;
+
+/** The payees whose spelling in the file is not the one they go in under. */
+function renamedSentence(payees: StageResult["referenceResolution"]["payees"]) {
+  const renamed = payees.flatMap(({ renamedFrom = [], resolvedPayee }) =>
+    renamedFrom.map((name) => `“${name}” to “${resolvedPayee}”`),
+  );
+  if (!renamed.length) return null;
+  const named = renamed.slice(0, RENAMES_NAMED);
+  const others = renamed.length - named.length;
+  return `Renamed: ${listed([...named, ...(others ? [`${formatCount(others)} more`] : [])])}.`;
+}
 
 /** What the file holds that stays out, and why, a sentence for each kind. */
 function leftOutSentences(leftOut: StatementPreview["leftOut"]) {
@@ -257,7 +275,16 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   );
   const [result, setResult] = useState<StageResult | null>(null);
   const [resultReading, setResultReading] = useState("");
-  const stageIdempotencyKey = useRef(newIdempotencyKey());
+  // The reading whose rows are in the queue already, so that a second press
+  // does not put them there again. True from the answer until the page has
+  // settled on what the import opened, which is part of the reading too.
+  const [stagedReading, setStagedReading] = useState<string | true | null>(null);
+  // One per reading, so that pressing again after an answer was lost finishes
+  // that import, and pressing with another account chosen is another one.
+  const stageKeys = useRef(new Map<string, string>());
+  // A stage of this file went out and no answer came back, so its rows may be
+  // in the queue whatever is said of the next one.
+  const [unanswered, setUnanswered] = useState(false);
 
   const accounts = useQuery({
     queryKey: ["accounts"],
@@ -460,7 +487,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       setResult(null);
       setResultReading("");
       stageMutation.reset();
-      stageIdempotencyKey.current = newIdempotencyKey();
+      stageKeys.current.clear();
+      setUnanswered(false);
     },
   });
 
@@ -478,13 +506,13 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       const stamped = reading;
       const about = {
         fileName,
-        idempotencyKey: stageIdempotencyKey.current,
+        idempotencyKey: retainedIdempotencyKey(stageKeys.current, reading),
         defaultAccountId: accountForRows || undefined,
         newAccount,
         dryRun,
       };
-      // A dry run stages nothing and does no per-row work, so there is
-      // nothing to report and it never asks. A real stage always asks: how
+      // A dry run of the most rows a file may hold is a second or two, so it
+      // never asks. A real stage always asks: how
       // many rows this file holds is not known until the server has parsed
       // it, and the alternative — parsing it a second time in the browser to
       // decide — is two readings of one file, which is the thing this app
@@ -532,7 +560,9 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
       setResult(value);
       setResultReading(stamped);
       if (!dryRun) {
-        stageIdempotencyKey.current = newIdempotencyKey();
+        setStagedReading(stamped === reading ? true : stamped);
+        stageKeys.current.clear();
+        setUnanswered(false);
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["categories"] }),
           queryClient.invalidateQueries({ queryKey: ["tags"] }),
@@ -573,8 +603,13 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
         }
       }
     },
+    onError: (error, dryRun) => {
+      if (!dryRun && !writeDidNotHappen(error)) setUnanswered(true);
+    },
     onSettled: () => setStageProgress(null),
   });
+
+  if (stagedReading === true && !stageMutation.isPending) setStagedReading(reading);
 
   // A column the server refuses is answered by another. Anything else is no
   // fault of the column's, and the same request may go through.
@@ -605,21 +640,30 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
   // A file that names its own fields has one way to write them and lists none.
   const unsettled = (field: "dateFormats" | "decimalSeparators", way: string) =>
     !readsItself && (questions?.[field].length ?? 0) > 1 && !way;
-  const stageBlockedBecause = previewMutation.isPending
+  const fileRows: readonly Record<string, string>[] = statement?.rows ?? preview?.rows ?? [];
+  const noRows = !fileRows.length;
+  const readBlockedBecause = previewMutation.isPending
     ? "The file is still being read."
-    : named.error && preview
-      ? unreadBecause
-      : accountsBlockedBecause
-        ? accountsBlockedBecause
-        : named.isFetching && preview
-          ? "The file is still being read."
-          : columnsBlockedBecause
-            ? columnsBlockedBecause
-            : unsettled("dateFormats", dateFormat)
-              ? "Choose how the file writes its dates."
-              : unsettled("decimalSeparators", decimalSeparator)
-                ? "Choose how the file writes its amounts."
-                : undefined;
+    : noRows
+      ? "This file has no transactions in it. Choose another."
+      : named.error && preview
+        ? unreadBecause
+        : accountsBlockedBecause
+          ? accountsBlockedBecause
+          : named.isFetching && preview
+            ? "The file is still being read."
+            : columnsBlockedBecause
+              ? columnsBlockedBecause
+              : unsettled("dateFormats", dateFormat)
+                ? "Choose how the file writes its dates."
+                : unsettled("decimalSeparators", decimalSeparator)
+                  ? "Choose how the file writes its amounts."
+                  : undefined;
+  const stageBlockedBecause =
+    readBlockedBecause ??
+    (stagedReading === reading
+      ? "These rows are in Staged. To stage them again, choose the file again or change how it is read."
+      : undefined);
   // One per distinct name, so a large statement's payees run to four digits
   // and group like every other count on the page (`common.md` §Prose).
   const resolved = (items: readonly { resolution: string }[], resolution: string) =>
@@ -628,7 +672,6 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     ...(accounts.data ?? []),
     ...openedAccounts(accountDecisions, newAccount),
   ];
-  const fileRows: readonly Record<string, string>[] = statement?.rows ?? preview?.rows ?? [];
   const sampleColumns = useMemo(
     () =>
       statement
@@ -801,7 +844,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
           <EmptyState
             icon={FileSpreadsheet}
             title="Every account is frozen"
-            body="An import needs an account its rows can be posted against, and a frozen account accepts no rows. One comes back into use when an account in use is archived or deleted, or if you upgrade."
+            body="An import needs an account its rows can be posted against, and a frozen account accepts no rows. Choose which ones to use on Accounts, or upgrade."
             action={
               <Link className="button button-primary" to="/accounts">
                 Go to Accounts
@@ -837,10 +880,16 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                   onChange={chooseFile}
                 />
               </label>
-              {previewMutation.error ? <Alert>{previewMutation.error.message}</Alert> : null}
+              {/* Named, because the file read before it, if there was one, is
+                  still the one on the page. */}
+              {previewMutation.error ? (
+                <Alert>
+                  “{previewMutation.variables.name}” was not read. {previewMutation.error.message}
+                </Alert>
+              ) : null}
               {preview?.errors.length ? (
                 <Alert kind="info">
-                  The parser could not read some rows cleanly. These are the first of them.
+                  Some lines of the file did not read cleanly. These are the first of them.
                   <ul>
                     {preview.errors.slice(0, 5).map((message, index) => (
                       // Keyed on the index as well as the message: an undetectable
@@ -1021,8 +1070,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                       pressed one's spinner is the answer. */}
                     <Button
                       variant="secondary"
-                      disabled={Boolean(stageBlockedBecause) || stageMutation.isPending}
-                      disabledReason={stageMutation.isPending ? undefined : stageBlockedBecause}
+                      disabled={Boolean(readBlockedBecause) || stageMutation.isPending}
+                      disabledReason={stageMutation.isPending ? undefined : readBlockedBecause}
                       loading={stageMutation.isPending && stageMutation.variables === true}
                       onClick={() => stageMutation.mutate(true)}
                     >
@@ -1052,11 +1101,14 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                       {stageMutation.error.message}
                       {/* A stage refused before its first row was written
                         leaves the queue exactly as it was, and somebody who
-                        watched a bar climb has no other way to know that. Two
+                        watched a bar climb has no other way to know that. Three
                         cases it would be wrong for: a dry run stages nothing to
-                        begin with, and a failure that says nothing about whether
-                        the rows landed, or that counts the ones that did. */}
-                      {stageMutation.variables === false && writeDidNotHappen(stageMutation.error)
+                        begin with, a failure that says nothing about whether the
+                        rows landed, or that counts the ones that did, and one
+                        after an earlier press of either kind. */}
+                      {stageMutation.variables === false &&
+                      !unanswered &&
+                      writeDidNotHappen(stageMutation.error)
                         ? " Nothing was staged."
                         : null}
                     </Alert>
@@ -1066,10 +1118,21 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                     written, so it is history and cannot. */}
                   {result && (result.importBatchId || !stale) ? (
                     <>
-                      <Alert kind={result.invalidCount ? "info" : "success"}>
-                        <strong>{formatCount(result.validCount)}</strong> ready and{" "}
-                        <strong>{formatCount(result.invalidCount)}</strong> needing attention out of{" "}
-                        {formatCount(result.rowCount)} rows.
+                      <Alert
+                        kind={result.invalidCount || result.duplicateCount ? "info" : "success"}
+                      >
+                        <strong>
+                          {formatCount(result.validCount - (result.duplicateCount ?? 0))}
+                        </strong>{" "}
+                        ready
+                        {result.duplicateCount ? (
+                          <>
+                            , <strong>{formatCount(result.duplicateCount)}</strong> possible{" "}
+                            {result.duplicateCount === 1 ? "duplicate" : "duplicates"},
+                          </>
+                        ) : null}{" "}
+                        and <strong>{formatCount(result.invalidCount)}</strong> needing attention
+                        out of {formatCount(result.rowCount)} rows.
                         {result.skippedCount
                           ? ` ${statement ? countOf(result.skippedCount, "row", "rows") : countOf(result.skippedCount, "transfer", "transfers")} left out, because another file already brought ${result.skippedCount === 1 ? "it" : "them"}.`
                           : null}
@@ -1095,7 +1158,9 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                                 }),
                               }}
                             >
-                              Review these {formatCount(result.rowCount)} rows
+                              {result.rowCount === 1
+                                ? "Review this row"
+                                : `Review these ${formatCount(result.rowCount)} rows`}
                             </Link>
                             .
                           </>
@@ -1117,7 +1182,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                           matched, {resolved(result.referenceResolution.categories, "new")} new, and{" "}
                           {resolved(result.referenceResolution.categories, "updated")} updated.
                           Payees: {resolved(result.referenceResolution.payees, "existing")} matched
-                          and {resolved(result.referenceResolution.payees, "new")} new.
+                          and {resolved(result.referenceResolution.payees, "new")} new.{" "}
+                          {renamedSentence(result.referenceResolution.payees)}
                         </Alert>
                       ) : null}
                     </>
@@ -1133,7 +1199,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                   // Says what is on screen rather than what came back: twelve rows
                   // are rendered out of a sample of twenty-five out of the file.
                   <Badge tone="blue">
-                    {Math.min(interpreted.sample.length, PREVIEW_ROWS)} of{" "}
+                    {formatCount(Math.min(interpreted.sample.length, PREVIEW_ROWS))} of{" "}
                     {formatCount(interpreted.rowCount)} rows
                   </Badge>
                 ) : fileRows.length ? (
@@ -1219,10 +1285,9 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                             </th>
                             <td className={`align-right money ${className}`}>
                               {/* A decimal string throughout, never through
-                                `Number`. A row missing either half has no figure
-                                to show rather than a wrong one. */}
-                              {summary.amount && summary.currency
-                                ? `${sign}${formatMoney(summary.amount, summary.currency)}`
+                                `Number`. */}
+                              {summary.amount
+                                ? signedMoney(sign, summary.amount, summary.currency)
                                 : "—"}
                             </td>
                             <td className="preview-issue">
@@ -1231,6 +1296,8 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                                   <Badge tone="red">Needs attention</Badge>
                                   <div className="issue-tooltip">{issue}</div>
                                 </>
+                              ) : row.possibleDuplicate ? (
+                                <Badge tone="amber">Possible duplicate</Badge>
                               ) : (
                                 <Badge tone="green">Ready</Badge>
                               )}
@@ -1301,6 +1368,17 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                   </div>
                   <Note>Run a dry run to see how these rows will be read.</Note>
                 </>
+              ) : preview || statement ? (
+                <EmptyState
+                  icon={FileSpreadsheet}
+                  title="No rows in this file"
+                  body={
+                    preview?.headers.length
+                      ? "The file has headings and nothing under them. Export it again for dates that have transactions, or choose another."
+                      : "Nothing in the file reads as a transaction. Choose another."
+                  }
+                  level={4}
+                />
               ) : (
                 <EmptyState
                   // The subject, like every other empty state here. A checkmark

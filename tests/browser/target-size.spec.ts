@@ -56,7 +56,7 @@ const TAG = "Sicily trip";
 const today = todayIn(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 
 /** The same sign-up the other two specs do, and for the reason they give. */
-async function signUp(page: Page) {
+async function signUp(page: Page, email = person.email) {
   await page.goto("/");
   const toggle = page.getByRole("button", { name: "Sign up" });
   const heading = page.getByRole("heading", { name: "Create your account" });
@@ -64,7 +64,7 @@ async function signUp(page: Page) {
   if (await toggle.isVisible()) await toggle.click();
   await expect(heading).toBeVisible();
   await page.getByLabel("Your name").fill(person.name);
-  await page.getByLabel("Email address").fill(person.email);
+  await page.getByLabel("Email address").fill(email);
   await page.getByLabel(/^Password/).fill(person.password);
   await page.getByLabel(/^Confirm password/).fill(person.password);
   await page.getByRole("button", { name: "Create account" }).click();
@@ -369,6 +369,67 @@ test.describe("every target in a browser", () => {
       if (pattern === "/import") await measureExportStates(page);
     }
     await measureImportStates(page);
+  });
+
+  /**
+   * Size is not enough where targets touch. A row's icon buttons answer a press
+   * 7px past their edge, and a menu opened from the row took that on: its items
+   * were 31px tall and passed above, and the foot of each one pressed the next,
+   * which under "Edit" is "Delete". Asked of the page at each pixel, because no
+   * box says what is drawn over it.
+   */
+  test("in a menu answers for the whole of itself", async ({ page }) => {
+    test.setTimeout(120_000);
+    await signUp(page, `menus-${Date.now()}@example.com`);
+    await seedOneRow(page);
+    await seedDetails(page);
+
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const url of ["/transactions", "/staged", "/templates", "/categories", "/accounts"]) {
+        await page.goto(url);
+        await page.waitForLoadState("networkidle");
+        await page.locator("main .menu > summary").first().click();
+        await expect(page.locator(".menu[open] .menu-popover")).toBeVisible();
+        // Retried, because the menu is placed beside its row a frame after it
+        // opens, and the first read can be of where it was before that.
+        await expect(async () => {
+          const items = await page.evaluate(() =>
+            [...document.querySelectorAll(".menu[open] .menu-popover :is(button, a)")].map(
+              (item) => {
+                const box = item.getBoundingClientRect();
+                const elsewhere: string[] = [];
+                for (let y = Math.ceil(box.top); y < Math.floor(box.bottom); y += 1) {
+                  const at = document
+                    .elementFromPoint(box.left + box.width / 2, y)
+                    ?.closest("button, a");
+                  if (at !== item) {
+                    elsewhere.push(
+                      `${Math.round(box.bottom - y)}px up: ${at?.textContent ?? "nothing"}`,
+                    );
+                  }
+                }
+                return { name: item.textContent, height: box.height, elsewhere };
+              },
+            ),
+          );
+          expect(items.length, `${url} at ${width}px has a menu`).toBeGreaterThan(0);
+          for (const { name, height, elsewhere } of items) {
+            expect(elsewhere, `${url} at ${width}px: presses on "${name}" taken`).toEqual([]);
+            expect(height, `${url} at ${width}px: "${name}"`).toBeGreaterThanOrEqual(24);
+          }
+        }).toPass({ timeout: 5000 });
+      }
+    }
+
+    await page.goto("/templates");
+    await page.locator("main .menu > summary").first().click();
+    const edit = (await page
+      .locator(".menu[open]")
+      .getByRole("button", { name: /^Edit/ })
+      .boundingBox())!;
+    await page.mouse.click(edit.x + edit.width / 2, edit.y + edit.height - 1);
+    await expect(page.getByRole("dialog", { name: /^Edit/ })).toBeVisible();
   });
 });
 

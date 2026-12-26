@@ -353,6 +353,7 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
       transactionRowsBefore.flatMap((row) =>
         [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
       ),
+      sourcePayees.length > 1 ? "payees" : undefined,
     );
     const stagedRowsBefore = stagedRows.filter((row) =>
       sourcePayees.includes(String((row.draft as Record<string, unknown>).payee)),

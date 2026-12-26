@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Session } from "../src/client/api.js";
+import App, { returnAddress } from "../src/client/App.js";
+import SettingsPage from "../src/client/pages/SettingsPage.js";
+import { BrowserRouter } from "../src/client/router.js";
+import { TimezoneProvider } from "../src/client/timezone.js";
+
+// Mocked whole: the real client is a proxy, so it has no method to spy on.
+const auth = vi.hoisted(() => ({
+  signIn: { social: vi.fn() },
+  resetPassword: vi.fn(),
+  changePassword: vi.fn(),
+}));
+vi.mock("../src/client/auth-client.js", () => ({ authClient: auth }));
+
+/**
+ * The screens somebody meets on the way in: signing in, choosing a password
+ * from a reset link, and adding one to an account that never had one.
+ */
+const methods = {
+  mode: "both",
+  localEnabled: true,
+  googleEnabled: true,
+  localRegistrationOpen: true,
+  minimumPasswordLength: 12,
+};
+
+function show(path: string, page = <App />, session: unknown = null) {
+  window.history.replaceState({}, "", path);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), window.location.origin);
+      if (pathname === "/api/auth/methods") return Response.json(methods);
+      if (pathname === "/api/v1/session") return Response.json(session);
+      if (pathname === "/api/v1/auth/local-password") return Response.json({});
+      return Response.json([]);
+    }),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <BrowserRouter>
+        <TimezoneProvider timezone="UTC">{page}</TimezoneProvider>
+      </BrowserRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState({}, "", "/");
+});
+
+describe("where signing in goes back to", () => {
+  const at = (address: string) => returnAddress(new URL(address, "https://books.example"));
+
+  it("is the page it stands on, without the fragment that would stop it loading", () => {
+    expect(at("/transactions?q=rent&page=2#main")).toBe("/transactions?q=rent&page=2");
+    expect(at("/#main")).toBe("/");
+    // Better Auth refuses to return to an address holding one.
+    expect(at("/transactions?q=a\\b")).toBe("/transactions?q=a%5Cb");
+  });
+
+  it("is the authorization an agent started, whole, and never another site", () => {
+    const asked = "client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcb&state=x";
+    expect(at(`/sign-in?${asked}`)).toBe(`/api/auth/mcp/authorize?${asked}`);
+    expect(at("/sign-in?auth_error=google")).toBe("/");
+    expect(returnAddress({ pathname: "//elsewhere.example/steal", search: "" })).toBe("/");
+  });
+});
+
+describe("signing in with Google", () => {
+  it("says so when it could not start, and can be pressed again", async () => {
+    auth.signIn.social.mockResolvedValue({
+      data: null,
+      error: { status: 403, message: "INVALID_CALLBACK_URL" },
+    });
+    show("/transactions#main");
+    const button = await screen.findByRole("button", { name: "Continue with Google" });
+    fireEvent.click(button);
+    expect(await screen.findByText(/Google sign-in could not start/)).toBeInTheDocument();
+    expect(screen.queryByText(/INVALID_CALLBACK_URL/)).toBeNull();
+    expect(auth.signIn.social.mock.calls[0]![0]).toMatchObject({ callbackURL: "/transactions" });
+    expect(button).toBeEnabled();
+  });
+});
+
+describe("choosing a new password from a reset link", () => {
+  it("puts a mismatch on the field it is about, and moves focus there", () => {
+    show("/reset-password?token=abc");
+    fireEvent.change(screen.getByLabelText(/^New password/), {
+      target: { value: "first-password-long-enough" },
+    });
+    const confirm = screen.getByLabelText("Confirm new password");
+    fireEvent.change(confirm, { target: { value: "second-password-long-enough" } });
+    fireEvent.submit(confirm.closest("form")!);
+    expect(confirm).toHaveAttribute("aria-invalid", "true");
+    expect(confirm).toHaveAccessibleDescription("Passwords do not match");
+    expect(confirm).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(auth.resetPassword).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Only changing a password signs anybody out. The set branch showed the same
+ * two sentences, so somebody who signs in with Google was told their agents
+ * had been cut off while every one of them still had access.
+ */
+describe("a first password, on an account that had none", () => {
+  const session = (localPasswordConfigured: boolean) =>
+    ({
+      user: { id: "u1", name: "Ada", email: "ada@example.com" },
+      preferences: { timezone: "UTC", defaultCurrency: "USD", chosen: true, theme: "system" },
+      auth: {
+        localEnabled: true,
+        googleEnabled: true,
+        googleLinked: true,
+        localPasswordConfigured,
+      },
+    }) as unknown as Session;
+  const fill = (button: string) => {
+    for (const [label, value] of [
+      [/^(New|Set a) password/, "a-password-long-enough"],
+      ["Confirm new password", "a-password-long-enough"],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.submit(screen.getByRole("button", { name: button }).closest("form")!);
+  };
+
+  it("says that sessions and agents stay as they are, before and after", async () => {
+    show("/settings", <SettingsPage session={session(false)} />);
+    expect(screen.getByRole("button", { name: "Set password" })).toHaveAccessibleDescription(
+      /connected agents stay as they are/,
+    );
+    fill("Set password");
+    expect(await screen.findByText(/^Password set\./)).toBeInTheDocument();
+    expect(screen.queryByText(/been disconnected/)).toBeNull();
+  });
+
+  it("still says what changing one does", async () => {
+    auth.changePassword.mockResolvedValue({ data: {}, error: null });
+    show("/settings", <SettingsPage session={session(true)} />);
+    expect(screen.getByRole("button", { name: "Change password" })).toHaveAccessibleDescription(
+      /disconnects every MCP client/,
+    );
+    fill("Change password");
+    expect(await screen.findByText(/agents have been disconnected/)).toBeInTheDocument();
+  });
+});

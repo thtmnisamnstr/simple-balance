@@ -31,7 +31,7 @@ describe("a version conflict tells each caller something it can act on", () => {
   });
 
   /**
-   * Thirteen of the fifty-three throw sites carry no details. Naming a field
+   * Thirteen of the fifty-eight throw sites carry no details. Naming a field
    * that is not in the payload is the same fault as telling an agent to
    * refresh: advice it cannot follow.
    */

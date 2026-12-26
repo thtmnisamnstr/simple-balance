@@ -25,7 +25,7 @@ check's sentences. `src/server/services/ledger-file.ts` reads a ledger and
 writes the file, adds a file to a ledger, and moves one into a ledger that
 holds nothing else. `GET /api/v1/ledger-file`,
 `POST /api/v1/ledger-file:preview`, `POST /api/v1/ledger-file:add` and
-`POST /api/v1/ledger-file:move` (`src/server/api.ts:2637-2688`), and the
+`POST /api/v1/ledger-file:move` (`src/server/api.ts:2705-2756`), and the
 `export_ledger_file`, `preview_ledger_file`, `add_ledger_file` and
 `move_ledger_file` tools, are the ways in, and the Import a Simple Balance file
 and Export sections of **Import/Export** are the page that uses them. A
@@ -816,7 +816,7 @@ history is the easy one to miss, because it is sent too — over both transports
 and inside every file that carries it — and the two merges and the mass delete
 snapshot the raw row rather than a view, so the views' omission never reached
 them. Every snapshot of an entry or a staged row goes through `auditedRow`
-(`src/server/services/helpers.ts:542-548`), which leaves the origin out.
+(`src/server/services/helpers.ts:588-594`), which leaves the origin out.
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,

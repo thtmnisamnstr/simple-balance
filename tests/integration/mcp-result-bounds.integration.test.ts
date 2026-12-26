@@ -6,6 +6,7 @@ import { user } from "../../src/server/db/schema.js";
 import {
   MCP_CSV_EXPORT_MAX_CHARACTERS,
   MCP_CSV_EXPORT_MAX_ROWS,
+  MCP_PROPOSAL_MAX_CHARACTERS,
   MCP_REGISTER_MAX_ENTRIES,
 } from "../../src/server/config-limits.js";
 import { createMcpServer } from "../../src/server/mcp.js";
@@ -122,6 +123,9 @@ describe.skipIf(!connection)("how much one MCP reply carries", () => {
     const within = await call("get_account_register", { id: accountId, start: "2025-02-01" });
     expect(within.isError).toBe(false);
     expect(within.result.entries).toHaveLength(MCP_REGISTER_MAX_ENTRIES);
+    // Each row names its payee, and the two hundred still land where the other
+    // lists that carry names are held.
+    expect(JSON.stringify(within.result).length).toBeLessThan(MCP_PROPOSAL_MAX_CHARACTERS);
     // The browser's register lists the same range whole.
     expect((await getAccountRegister(actor, accountId, {})).entries).toHaveLength(
       MCP_REGISTER_MAX_ENTRIES + 1,

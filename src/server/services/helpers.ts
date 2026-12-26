@@ -4,7 +4,7 @@ import { MAX_BULK_SELECTION_ENTRIES, type Actor } from "../../shared/domain.js";
 import { getDb, type Database, type DbTransaction } from "../db/client.js";
 import { auditEvents, idempotencyRecords } from "../db/schema.js";
 import { and, eq, lt, or, sql } from "drizzle-orm";
-import { conflict } from "./errors.js";
+import { conflict, validationError } from "./errors.js";
 import { idempotencyReplays } from "../metrics.js";
 import { IDEMPOTENCY_SWEEP_BATCH, configuredIdempotencyRetentionHours } from "../config-limits.js";
 
@@ -74,6 +74,36 @@ export function patchChangesNothing(
     ([key, value]) =>
       value === undefined || sameStoredValue(stored[key], value, numericKeys.includes(key)),
   );
+}
+
+const DRAFT_AMOUNT = /^-?\d{1,44}(?:\.\d{1,18})?$/;
+const DRAFT_AMOUNT_FIELDS = new Set(["amount", "sourceAmount", "destinationAmount"]);
+
+/**
+ * A draft in the form two of them are compared in, for `patchChangesNothing`.
+ *
+ * A draft is JSON kept the way whoever wrote it sent it. A form sends every
+ * field, the blank ones as null, and a file or an agent leaves those out, so the
+ * two said the same thing and a save nobody had typed into still wrote a version.
+ * Null, blank and an empty list are dropped as absent, an amount is one number
+ * however many places it has, and a transfer that received what was sent says so
+ * by saying nothing. Between two currencies that last one is a real difference,
+ * and the row's own issues change with it.
+ */
+export function comparableDraft(draft: unknown): unknown {
+  if (Array.isArray(draft)) return draft.map(comparableDraft);
+  if (!draft || typeof draft !== "object") return draft;
+  const said: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(draft)) {
+    if (value === null || value === undefined || value === "") continue;
+    if (Array.isArray(value) && !value.length) continue;
+    said[field] =
+      DRAFT_AMOUNT_FIELDS.has(field) && typeof value === "string" && DRAFT_AMOUNT.test(value)
+        ? canonicalDecimal(value)
+        : comparableDraft(value);
+  }
+  if (said.sourceAmount === said.destinationAmount) delete said.destinationAmount;
+  return said;
 }
 
 export function canonicalDecimal(value: string | Decimal): string {
@@ -344,6 +374,22 @@ async function takeTransactionLock(tx: DbTransaction, lockKey: string) {
  */
 export function likePattern(search: string) {
   return `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
+/**
+ * Refuses a range that ends before it starts.
+ *
+ * Every read over a range asks this. The transaction list, the queue and the
+ * summary did not, and answered with an empty list or with zeros, which reads
+ * as a fact about the ledger rather than as two dates the wrong way round.
+ */
+export function assertRangeInOrder(range: {
+  readonly start?: string | undefined;
+  readonly end?: string | undefined;
+}) {
+  if (range.start && range.end && range.start > range.end) {
+    throw validationError("Start date must be on or before end date");
+  }
 }
 
 /**

@@ -424,7 +424,7 @@ describe("radio groups", () => {
       "a category nobody has made yet",
       <CategoryKindQuestion
         key="CategoryKindQuestion"
-        names={["Gadgets"]}
+        name="Gadgets"
         type="deposit"
         kind="income"
         onChange={() => {}}

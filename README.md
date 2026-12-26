@@ -39,7 +39,7 @@ is nobody to bill you. Where an operator configures billing, a free plan keeps
 three accounts in use and carries ads, and the paid plan lifts both;
 [monetization](docs/monetization.md) is the whole of it.
 
-![The Simple Balance overview: balance, deposits, withdrawals and net cash flow for a month, then accounts and spending by category, reported separately for each currency the ledger holds](docs/images/dashboard.png)
+![The Simple Balance overview: balance, income, expenses and what is left between them for a month, then accounts and spending by category, reported separately for each currency the ledger holds](docs/images/dashboard.png)
 
 ## Everything else it does
 

@@ -130,6 +130,19 @@ export const withTagsFound = <T>(draft: T, here: TagsHere): T =>
     };
   });
 
+/**
+ * A stored draft as a save of it would keep its tags, for comparing the two.
+ *
+ * A name is kept until there is a tag that answers to it, so a draft written
+ * before that tag was made says by name what its next save says by id. That is
+ * the same tag, and nobody changed anything.
+ */
+export async function withStoredTagsFound<T>(tx: DbTransaction, actor: Actor, stored: T) {
+  return allNamedIn(stored).some((named) => named.names.length)
+    ? withTagsFound(stored, await loadTags(tx, actor))
+    : stored;
+}
+
 /** A draft's tags as the queue keeps them, where no list and an empty one are the same. */
 export const tidyTags = <T>(draft: T): T => retagEach(draft, (named) => ({ ...named }));
 
@@ -578,6 +591,7 @@ async function replaceTags(
     before
       .flatMap((row) => [row.sourceAccountId, row.destinationAccountId])
       .filter((id): id is string => id !== null),
+    targetId !== null && sources.length > 1 ? "tags" : undefined,
   );
   if (before.length) {
     const splitIds = before.filter((row) => row.legCount > 0).map((row) => row.id);

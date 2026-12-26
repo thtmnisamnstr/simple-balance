@@ -17,6 +17,18 @@
 export const ledgerTiers = ["ledger:read", "ledger:stage", "ledger:write"] as const;
 export type LedgerTier = (typeof ledgerTiers)[number];
 
+/**
+ * What an agent calls itself, without the characters that turn text around.
+ *
+ * Registration is open, and the name is drawn inside this product's own
+ * sentences, the one asking for access among them. Isolating it is not enough:
+ * a U+2069 in the name closes the isolate, and a U+202E after it reverses the
+ * rest of the sentence all the same. Letters that run right to left need none
+ * of these and are left as they are.
+ */
+export const readableAgentName = (name: string) =>
+  name.replace(/[\u202A-\u202E\u2066-\u2069]/g, "");
+
 /** How long an agent stays signed in without being used. Every refresh starts it again. */
 export const AGENT_SIGN_IN_DAYS = 90;
 

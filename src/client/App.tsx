@@ -35,9 +35,10 @@ import {
   useSearchParams,
 } from "./router.js";
 import { ACCESS_LEVELS, isLedgerScope, STARTING_LEVEL } from "./agent-access.js";
-import { api, ApiClientError, json, type AuthPublicOptions, type Session } from "./api.js";
+import { answered, api, json, signedOut, type AuthPublicOptions, type Session } from "./api.js";
 import { authClient } from "./auth-client.js";
-import { Alert, Button, Field, Input, Note } from "./components.js";
+import { Alert, Button, Field, iconName, Input, Note } from "./components.js";
+import { PageBoundary } from "./error-boundary.js";
 import AccountsPage from "./pages/AccountsPage.js";
 import AccountDetailPage from "./pages/AccountDetailPage.js";
 import ActivityPage from "./pages/ActivityPage.js";
@@ -112,6 +113,24 @@ const nav = [
  */
 export function samePagePath(path: string) {
   return /^\/[^/\\]/.test(path) ? path : "/";
+}
+
+/**
+ * Where signing in goes back to: the authorization an agent started, or the
+ * page the sign-in screen is standing on.
+ *
+ * Without the fragment. The skip link leaves `#main` in the address, and
+ * `location.assign` to the address a page is already at loads nothing when
+ * there is a `#` in it, so the right password left somebody looking at the
+ * form. A backslash is legal in a query, and Better Auth refuses to come back
+ * to an address with one.
+ */
+export function returnAddress({ pathname, search }: { pathname: string; search: string }) {
+  if (pathname !== "/sign-in") return samePagePath(pathname + search.replaceAll("\\", "%5C"));
+  const asked = new URLSearchParams(search);
+  return asked.has("client_id") && asked.has("redirect_uri")
+    ? `/api/auth/mcp/authorize${search}`
+    : "/";
 }
 
 /**
@@ -194,7 +213,14 @@ function TermsAcceptance({
   );
 }
 
-function SignIn({ error }: { error?: Error }) {
+function SignIn({
+  error,
+  interrupted,
+}: {
+  error?: Error;
+  /** Whether a ledger was open on this page until a moment ago. */
+  interrupted: boolean;
+}) {
   const location = useLocation();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -221,11 +247,7 @@ function SignIn({ error }: { error?: Error }) {
     location.pathname === "/sign-in" &&
     oauthParams.has("client_id") &&
     oauthParams.has("redirect_uri");
-  const pageReturnTo =
-    location.pathname === "/sign-in"
-      ? "/"
-      : samePagePath(`${location.pathname}${location.search}${location.hash}`);
-  const returnTo = isMcpAuthorization ? `/api/auth/mcp/authorize${location.search}` : pageReturnTo;
+  const returnTo = returnAddress(location);
   const canRegister = options.data?.localRegistrationOpen ?? false;
   const setup = canRegister && (registering ?? options.data?.awaitingFirstAccount ?? false);
   const localAuth = useMutation({
@@ -236,12 +258,14 @@ function SignIn({ error }: { error?: Error }) {
       if (!options.data) throw new Error("Authentication options are unavailable");
       if (setup) {
         if (password !== confirmation) throw new Error("Passwords do not match");
-        const response = await fetch("/api/auth/sign-up/email", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, email, password, setupToken }),
-        });
+        const response = await answered(
+          fetch("/api/auth/sign-up/email", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, email, password, setupToken }),
+          }),
+        );
         if (!response.ok) {
           // The envelope first. Every route sends it, and the flat `message`
           // beside it is only for clients from 0.1.5; `app.onError`, the origin
@@ -266,11 +290,13 @@ function SignIn({ error }: { error?: Error }) {
           return;
         }
       } else {
-        const result = await authClient.signIn.email({
-          email,
-          password,
-          rememberMe: true,
-        });
+        const result = await answered(
+          authClient.signIn.email({
+            email,
+            password,
+            rememberMe: true,
+          }),
+        );
         if (result.error) {
           // The password was right; the address has just never been confirmed.
           // Saying so, on the same panel as after signing up, is more use than
@@ -292,17 +318,47 @@ function SignIn({ error }: { error?: Error }) {
           );
         }
       }
-      window.location.assign(returnTo);
+      // Assigning the address already open is a move to its `#` when it has one,
+      // and the skip link leaves one behind: the page would stay as it is, on
+      // this screen, signed in.
+      const target = new URL(returnTo, window.location.href);
+      if (target.href === window.location.href) window.location.reload();
+      else window.location.assign(returnTo);
+    },
+  });
+  const googleAuth = useMutation({
+    mutationFn: async () => {
+      const { error: refused } = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: returnTo,
+        // Carries the authorization parameters back, so a failed attempt
+        // returns to a page that can still finish the flow rather than to a
+        // bare sign-in screen.
+        errorCallbackURL: `/sign-in${
+          isMcpAuthorization ? `${location.search}&auth_error=google` : "?auth_error=google"
+        }`,
+      });
+      // The client goes to Google by itself when it may. What it is refused
+      // with is worded for whoever wrote the request, so it is not repeated.
+      if (refused) {
+        throw new Error(
+          refused.status === 429
+            ? "That was too many tries in a row. Wait a moment, then try again."
+            : "Google sign-in could not start. Reload this page and try again.",
+        );
+      }
     },
   });
   const requestReset = useMutation({
     mutationFn: async () => {
       // The answer is the same whether or not the address is known here, so
       // that asking is not a way to find out who has an account.
-      await authClient.requestPasswordReset({
-        email,
-        redirectTo: "/reset-password",
-      });
+      await answered(
+        authClient.requestPasswordReset({
+          email,
+          redirectTo: "/reset-password",
+        }),
+      );
       setResetRequested(true);
     },
   });
@@ -343,9 +399,13 @@ function SignIn({ error }: { error?: Error }) {
             ? " No advertising from other companies."
             : null}
         </p>
-        {error && !(error instanceof ApiClientError && error.code === "UNAUTHORIZED") ? (
-          <Alert>{error.message}</Alert>
+        {interrupted ? (
+          <Alert kind="info" takeFocus>
+            You are signed out. Anything you were typing was not saved. Sign in to come back to the
+            page you were on.
+          </Alert>
         ) : null}
+        {error && !signedOut(error) ? <Alert>{error.message}</Alert> : null}
         {options.isPending ? <p role="status">Loading sign-in options…</p> : null}
         {options.error ? <Alert>{options.error.message}</Alert> : null}
         {oauthParams.has("auth_error") ? (
@@ -599,23 +659,12 @@ function SignIn({ error }: { error?: Error }) {
                 admits and nobody has seen yet is signing up. Above the button
                 and its description, as the email form's is. */}
             <TermsAcceptance id={googleTermsNotice} withGoogle documents={options.data} />
+            {googleAuth.error ? <Alert>{googleAuth.error.message}</Alert> : null}
             <Button
               className="google-button"
               aria-describedby={options.data.termsOfUseUrl ? googleTermsNotice : undefined}
-              onClick={() =>
-                authClient.signIn.social({
-                  provider: "google",
-                  callbackURL: returnTo,
-                  // Carries the authorization parameters back, so a failed
-                  // attempt returns to a page that can still finish the flow
-                  // rather than to a bare sign-in screen.
-                  errorCallbackURL: `/sign-in${
-                    isMcpAuthorization
-                      ? `${location.search}&auth_error=google`
-                      : "?auth_error=google"
-                  }`,
-                })
-              }
+              loading={googleAuth.isPending}
+              onClick={() => googleAuth.mutate()}
             >
               <svg aria-hidden viewBox="0 0 24 24">
                 <path
@@ -791,16 +840,18 @@ export function OAuthConsent() {
   const decide = async (accept: boolean) => {
     setDeciding(accept);
     try {
-      const response = await fetch("/api/auth/oauth2/consent", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          accept,
-          consent_code: consentCode,
-          ...(access ? { access } : {}),
+      const response = await answered(
+        fetch("/api/auth/oauth2/consent", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accept,
+            consent_code: consentCode,
+            ...(access ? { access } : {}),
+          }),
         }),
-      });
+      );
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "Consent failed");
       window.location.assign(payload.redirectURI);
@@ -826,7 +877,14 @@ export function OAuthConsent() {
         <span className="eyebrow">Agent authorization</span>
         <h1>Allow access to your ledger?</h1>
         {unavailable ? (
-          <Alert>{unavailable}</Alert>
+          <>
+            <Alert>{unavailable}</Alert>
+            {/* There is no answer to give, so without this the page had
+                nothing on it to press. */}
+            <Button type="button" onClick={() => window.location.assign("/")}>
+              Go to {APP_NAME}
+            </Button>
+          </>
         ) : !request.data ? (
           <p>Checking what this client is asking for…</p>
         ) : (
@@ -834,7 +892,12 @@ export function OAuthConsent() {
             {/* One paragraph: the screen's stack gives consecutive paragraphs no
                 gap, so a second one read as a line break in the first. */}
             <p className="consent-request">
-              <strong>{request.data.clientName}</strong> is requesting access to{" "}
+              {/* Isolated, so a name written right to left does not carry the
+                  sentence after it along. */}
+              <strong>
+                <bdi>{request.data.clientName}</bdi>
+              </strong>{" "}
+              is requesting access to{" "}
               {request.data.accountEmail ? (
                 <>
                   the private ledger of <strong>{request.data.accountEmail}</strong>.
@@ -1080,7 +1143,7 @@ function Shell({ session }: { session: Session }) {
           anchor rather than a `Link`, so the browser moves focus to the
           fragment itself; `<main>` is not focusable on its own, which is why it
           carries `tabIndex={-1}`. */}
-      <a className="skip-link" href="#main">
+      <a className="skip-link" href="#main" inert={mobileNav}>
         Skip to main content
       </a>
       <aside
@@ -1099,7 +1162,7 @@ function Shell({ session }: { session: Session }) {
           <button
             ref={drawerClose}
             className="mobile-close"
-            aria-label="Close navigation"
+            {...iconName("Close navigation")}
             onClick={() => setMobileNav(false)}
           >
             <X size={19} />
@@ -1141,14 +1204,16 @@ function Shell({ session }: { session: Session }) {
           <button
             type="button"
             className="theme-toggle"
-            aria-label={theme.resolved === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            {...iconName(
+              theme.resolved === "dark" ? "Switch to light mode" : "Switch to dark mode",
+            )}
             onClick={() => theme.setTheme(theme.resolved === "dark" ? "light" : "dark")}
           >
             {theme.resolved === "dark" ? <Sun size={17} /> : <Moon size={17} />}
           </button>
           <button
             className="sign-out"
-            aria-label="Sign out"
+            {...iconName("Sign out")}
             onClick={() => {
               // Before the reload, so the boot script does not paint the next
               // person's sign-in screen in this person's theme.
@@ -1188,7 +1253,7 @@ function Shell({ session }: { session: Session }) {
           <button
             ref={hamburger}
             onClick={() => setMobileNav(true)}
-            aria-label="Open navigation"
+            {...iconName("Open navigation")}
             aria-expanded={mobileNav}
             aria-controls="app-navigation"
           >
@@ -1203,58 +1268,60 @@ function Shell({ session }: { session: Session }) {
         </header>
         <main className="content" id="main" tabIndex={-1} ref={main}>
           <TimezoneProvider timezone={session.preferences.timezone}>
-            <Routes>
-              <Route
-                path="/"
-                element={<DashboardPage defaultCurrency={session.preferences.defaultCurrency} />}
-              />
-              <Route path="/accounts" element={<AccountsPage session={session} />} />
-              <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
-              <Route path="/budgets" element={<BudgetsPage session={session} />} />
-              <Route path="/reports" element={<ReportsPage />} />
-              <Route path="/reports/:report" element={<ReportsPage />} />
-              <Route path="/transactions" element={<TransactionsPage />} />
-              <Route path="/staged" element={<StagingPage />} />
-              {/* Without an id it starts the run at the first flagged row,
-                  which is how the queue is entered from the list. */}
-              <Route path="/staged/duplicates" element={<DuplicateReviewPage />} />
-              <Route path="/staged/duplicates/:id" element={<DuplicateReviewPage />} />
-              <Route path="/staged/transfers" element={<TransferMatchesPage />} />
-              <Route path="/staged/transfers/:id" element={<TransferMatchesPage />} />
-              <Route path="/categories" element={<CategoriesPage />} />
-              <Route path="/categories/:categoryId" element={<CategoryDetailPage />} />
-              <Route path="/payees" element={<PayeesPage />} />
-              <Route path="/payees/transactions" element={<PayeeDetailPage />} />
-              <Route path="/tags" element={<TagsPage />} />
-              <Route path="/tags/:tagId" element={<TagDetailPage />} />
-              <Route path="/templates" element={<TemplatesPage />} />
-              <Route path="/templates/:templateId" element={<TemplateDetailPage />} />
-              <Route path="/recurrences" element={<RecurrencesPage />} />
-              <Route
-                path="/import"
-                element={<ImportPage defaultCurrency={session.preferences.defaultCurrency} />}
-              />
-              <Route path="/activity" element={<ActivityPage />} />
-              {/* Reached from the first screen: a look at somebody else’s money, and
-                  so not one of the places in the sidebar that hold your own. */}
-              <Route path="/example" element={<ExamplePage />} />
-              <Route path="/settings" element={<SettingsPage session={session} />} />
-              <Route path="/settings/agents/:clientId" element={<AgentPage />} />
-              {/* A separate document, not a tab rendered in place, and the
-                  reason is the content security policy: the payment form loads
-                  a script and an iframe from Stripe, which every other page in
-                  this app forbids. A policy belongs to the document it was
-                  served with, so reaching this by a client-side push would keep
-                  the strict one and Elements would fail to load with nothing to
-                  say why. The link into it is a plain anchor for that reason. */}
-              <Route
-                path="/settings/plan"
-                element={
-                  <PlanPage session={session} termsOfUseUrl={deployment.data?.termsOfUseUrl} />
-                }
-              />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <PageBoundary>
+              <Routes>
+                <Route
+                  path="/"
+                  element={<DashboardPage defaultCurrency={session.preferences.defaultCurrency} />}
+                />
+                <Route path="/accounts" element={<AccountsPage session={session} />} />
+                <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
+                <Route path="/budgets" element={<BudgetsPage session={session} />} />
+                <Route path="/reports" element={<ReportsPage />} />
+                <Route path="/reports/:report" element={<ReportsPage />} />
+                <Route path="/transactions" element={<TransactionsPage />} />
+                <Route path="/staged" element={<StagingPage />} />
+                {/* Without an id it starts the run at the first flagged row,
+                    which is how the queue is entered from the list. */}
+                <Route path="/staged/duplicates" element={<DuplicateReviewPage />} />
+                <Route path="/staged/duplicates/:id" element={<DuplicateReviewPage />} />
+                <Route path="/staged/transfers" element={<TransferMatchesPage />} />
+                <Route path="/staged/transfers/:id" element={<TransferMatchesPage />} />
+                <Route path="/categories" element={<CategoriesPage />} />
+                <Route path="/categories/:categoryId" element={<CategoryDetailPage />} />
+                <Route path="/payees" element={<PayeesPage />} />
+                <Route path="/payees/transactions" element={<PayeeDetailPage />} />
+                <Route path="/tags" element={<TagsPage />} />
+                <Route path="/tags/:tagId" element={<TagDetailPage />} />
+                <Route path="/templates" element={<TemplatesPage />} />
+                <Route path="/templates/:templateId" element={<TemplateDetailPage />} />
+                <Route path="/recurrences" element={<RecurrencesPage />} />
+                <Route
+                  path="/import"
+                  element={<ImportPage defaultCurrency={session.preferences.defaultCurrency} />}
+                />
+                <Route path="/activity" element={<ActivityPage />} />
+                {/* Reached from the first screen: a look at somebody else’s money, and
+                    so not one of the places in the sidebar that hold your own. */}
+                <Route path="/example" element={<ExamplePage />} />
+                <Route path="/settings" element={<SettingsPage session={session} />} />
+                <Route path="/settings/agents/:clientId" element={<AgentPage />} />
+                {/* A separate document, not a tab rendered in place, and the
+                    reason is the content security policy: the payment form loads
+                    a script and an iframe from Stripe, which every other page in
+                    this app forbids. A policy belongs to the document it was
+                    served with, so reaching this by a client-side push would keep
+                    the strict one and Elements would fail to load with nothing to
+                    say why. The link into it is a plain anchor for that reason. */}
+                <Route
+                  path="/settings/plan"
+                  element={
+                    <PlanPage session={session} termsOfUseUrl={deployment.data?.termsOfUseUrl} />
+                  }
+                />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </PageBoundary>
           </TimezoneProvider>
         </main>
         {/* Outside `<main>`, and that is an accessibility decision rather than a
@@ -1304,7 +1371,8 @@ function ResetPassword() {
   const rejected = params.get("error");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const [formError, setFormError] = useState("");
+  const [confirmError, setConfirmError] = useState("");
+  const confirmInput = useRef<HTMLInputElement>(null);
   const [done, setDone] = useState(false);
   const submit = useMutation({
     mutationFn: async () => {
@@ -1352,9 +1420,14 @@ function ResetPassword() {
               className="local-auth-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                setFormError("");
-                if (password !== confirmation) {
-                  setFormError("Passwords do not match");
+                const mismatch = password !== confirmation;
+                setConfirmError(mismatch ? "Passwords do not match" : "");
+                if (mismatch) {
+                  // As Settings' password form does, and for its reason: a
+                  // field's error is not a live region, so focus is what
+                  // gets it read out.
+                  submit.reset();
+                  confirmInput.current?.focus();
                   return;
                 }
                 submit.mutate();
@@ -1371,8 +1444,9 @@ function ResetPassword() {
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </Field>
-              <Field label="Confirm new password">
+              <Field label="Confirm new password" error={confirmError || undefined}>
                 <Input
+                  ref={confirmInput}
                   required
                   type="password"
                   minLength={PASSWORD_MIN_LENGTH}
@@ -1382,7 +1456,6 @@ function ResetPassword() {
                   onChange={(event) => setConfirmation(event.target.value)}
                 />
               </Field>
-              {formError ? <Alert>{formError}</Alert> : null}
               {submit.error ? <Alert>{submit.error.message}</Alert> : null}
               <Button type="submit" loading={submit.isPending}>
                 Change password
@@ -1456,6 +1529,10 @@ export default function App() {
     queryFn: () => api<Session | null>("/api/v1/session?optional=true"),
     retry: false,
   });
+  // Whether this page has had a ledger open, which is what makes the sign-in
+  // screen an interruption rather than a front door.
+  const [opened, setOpened] = useState(false);
+  if (session.data && !opened) setOpened(true);
   // Answered before anything is decided about the session, because somebody
   // resetting a password is by definition unable to sign in. The query above
   // stays unconditional so the hooks do not change shape under a navigation.
@@ -1472,10 +1549,10 @@ export default function App() {
       </div>
     );
   }
-  if (
-    session.error &&
-    !(session.error instanceof ApiClientError && session.error.code === "UNAUTHORIZED")
-  ) {
+  // Only with no session to show the app by. A read that failed over one that
+  // was good is a dropped connection, and swapping the whole app for this
+  // screen would throw away whatever somebody was typing in it.
+  if (session.error && !session.data && !signedOut(session.error)) {
     return (
       <main className="auth-shell consent-shell">
         <section className="auth-card">
@@ -1492,7 +1569,9 @@ export default function App() {
       </main>
     );
   }
-  if (!session.data) return <SignIn error={session.error ?? undefined} />;
+  if (!session.data || signedOut(session.error)) {
+    return <SignIn error={session.error ?? undefined} interrupted={opened} />;
+  }
   if (window.location.pathname === "/oauth/consent") return <OAuthConsent />;
   return <Shell session={session.data} />;
 }

@@ -241,6 +241,19 @@ describe("the empty register on a subject that refuses a new entry", () => {
     expect(screen.queryByText(offersAdding)).toBeNull();
   });
 
+  it("goes to Accounts where there is no account to add to", async () => {
+    // "Add an account first" was all it said, on a page that adds none.
+    stub({ accounts: [] });
+    renderRegister();
+
+    const body = await emptyBody();
+    await waitFor(() => expect(body).toHaveTextContent(/Add an account first/));
+    expect(screen.getByRole("link", { name: "Go to Accounts" })).toHaveAttribute(
+      "href",
+      "/accounts",
+    );
+  });
+
   it("still offers adding where the page does", async () => {
     stub();
     renderRegister();

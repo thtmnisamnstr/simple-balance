@@ -272,7 +272,7 @@ export function Navigate({ to, replace = false }: { to: To; replace?: boolean })
 }
 /** The payee detail view is the transaction list filtered to one name. */
 export function payeeDetailSearch(search: string, payee: string) {
-  const params = new URLSearchParams(search);
+  const params = new URLSearchParams(withoutListFilters(search));
   params.set("name", payee);
   return params.toString();
 }
@@ -298,8 +298,25 @@ export function withoutLedgerText(search: string): string {
   return params.toString();
 }
 
-/** What a page is narrowed to, by id: the filter it opened, its accounts and its tags. */
-const NARROWING_PARAMETERS = ["view", "accounts", "tags"];
+/** What a list of entries is narrowed by, and no page about anything else reads. */
+const LIST_PARAMETERS = ["type", "uncategorized"];
+
+/**
+ * A query string for a page about something an entry names, its payee or its
+ * category.
+ *
+ * Somebody working through the uncategorized ones opens a payee to see how it
+ * was filed before, and with the filter carried along that page would show only
+ * the entries that say nothing about it.
+ */
+export function withoutListFilters(search: string): string {
+  const params = new URLSearchParams(withoutLedgerText(search));
+  for (const key of LIST_PARAMETERS) params.delete(key);
+  return params.toString();
+}
+
+/** What a page is narrowed to: the filter it opened, its accounts, its tags, and the two above. */
+const NARROWING_PARAMETERS = ["view", "accounts", "tags", ...LIST_PARAMETERS];
 
 /**
  * The query string a link in the sidebar carries: the range, without what the

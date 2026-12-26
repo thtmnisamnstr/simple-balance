@@ -333,3 +333,210 @@ describe("the create buttons while a row's change is in flight", () => {
     await waitFor(() => expect(add).not.toHaveAttribute("aria-busy"));
   });
 });
+
+/**
+ * A server that holds these and answers each write as it is told to, so the
+ * page is read against what a refusal or a save really leaves behind.
+ */
+function serveCategories(
+  state: { categories: CategorySummary[]; groups: CategoryGroup[] },
+  answer: (path: string, method: string, body: Record<string, unknown>) => Response,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), window.location.origin);
+      if (init?.method && init.method !== "GET") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        writes.push({ path: pathname, method: init.method, body });
+        return answer(pathname, init.method, body);
+      }
+      if (pathname === "/api/v1/category-groups") return Response.json(state.groups);
+      if (pathname === "/api/v1/categories/summaries") return Response.json(state.categories);
+      return Response.json([]);
+    }),
+  );
+}
+
+const refusal = (message: string) =>
+  Response.json({ error: { code: "DUPLICATE", message } }, { status: 409 });
+
+/**
+ * The dialog used to close on the press, so a name already taken threw away the
+ * kind and the group chosen beside it, and the refusal was read on a row that
+ * said nothing of what had been asked for.
+ */
+describe("editing a category in its dialog", () => {
+  const editDialog = () => screen.queryByRole("dialog", { name: /Edit category/, hidden: true });
+  const openGroceries = async () => {
+    renderCategories();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Groceries" }));
+    return within(editDialog()!);
+  };
+
+  it("stays open with what was typed when the server refuses it", async () => {
+    serveCategories({ categories: [groceries, rent], groups: [household] }, () =>
+      refusal("A category called Rent already exists."),
+    );
+    const dialog = await openGroceries();
+    fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "rent" } });
+    fireEvent.change(dialog.getByLabelText(/Applies to/), { target: { value: "both" } });
+    fireEvent.change(dialog.getByLabelText(/^Group/), { target: { value: household.id } });
+    fireEvent.submit(dialog.getByLabelText("Name").closest("form")!);
+
+    expect(await dialog.findByText("A category called Rent already exists.")).toBeInTheDocument();
+    // Said once, and where it was asked.
+    expect(screen.getAllByText(/already exists/)).toHaveLength(1);
+    expect(dialog.getByLabelText("Name")).toHaveValue("rent");
+    expect(dialog.getByLabelText(/Applies to/)).toHaveValue("both");
+    expect(dialog.getByLabelText(/^Group/)).toHaveValue(household.id);
+
+    // Given up on, it is over: the next one opened says nothing of it.
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel", hidden: true }));
+    expect(screen.queryByText(/already exists/)).not.toBeInTheDocument();
+  });
+
+  it("closes when the save has worked, and leaves a name half typed elsewhere alone", async () => {
+    const state = { categories: [groceries, rent], groups: [] as CategoryGroup[] };
+    serveCategories(state, () => {
+      state.categories = [{ ...groceries, name: "Food", version: 2 }, rent];
+      return Response.json({ ...groceries, name: "Food", version: 2 });
+    });
+    renderCategories();
+    fireEvent.change(await screen.findByLabelText("Category name"), { target: { value: "Wat" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Groceries" }));
+    const name = within(editDialog()!).getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Food" } });
+    fireEvent.submit(name.closest("form")!);
+
+    expect(await screen.findByText("Food")).toBeInTheDocument();
+    await waitFor(() => expect(editDialog()?.hasAttribute("open") ?? false).toBe(false));
+    expect(screen.getByLabelText("Category name")).toHaveValue("Wat");
+  });
+});
+
+describe("a group's name, edited where it stands", () => {
+  const pets: CategoryGroup = {
+    ...household,
+    id: "88888888-8888-4888-8888-888888888888",
+    name: "Pets",
+    policy: "standalone",
+    categoryCount: 3,
+  };
+
+  it("saves on Enter and keeps focus on the field", async () => {
+    const state = { categories: [groceries], groups: [household] };
+    serveCategories(state, (_path, _method, body) => {
+      state.groups = [{ ...household, name: String(body["name"]), version: 2 }];
+      return Response.json(state.groups[0]);
+    });
+    renderCategories();
+    const field = await screen.findByLabelText("Name of Household");
+    field.focus();
+    fireEvent.change(field, { target: { value: "Home" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    const saved = await screen.findByLabelText("Name of Home");
+    expect(saved).toHaveValue("Home");
+    expect(saved).toHaveFocus();
+    // And leaving it is not a second rename.
+    fireEvent.blur(saved);
+    expect(writes).toHaveLength(1);
+  });
+
+  it("does not ask twice when the field is left before the answer comes", async () => {
+    const state = { categories: [groceries], groups: [household] };
+    serveCategories(state, () => refusal("A group called Pets already exists."));
+    renderCategories();
+    const field = await screen.findByLabelText("Name of Household");
+    fireEvent.change(field, { target: { value: "pets" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.blur(field);
+    await screen.findByText(/A group called Pets already exists\./);
+    expect(writes).toHaveLength(1);
+  });
+
+  it("sends one rename for Enter pressed twice, and another once that is answered", async () => {
+    const state = { categories: [groceries], groups: [household] };
+    serveCategories(state, (_path, _method, body) => {
+      if (writes.length === 1) return refusal("A group called Pets already exists.");
+      state.groups = [{ ...household, name: String(body["name"]), version: 2 }];
+      return Response.json(state.groups[0]);
+    });
+    renderCategories();
+    const field = await screen.findByLabelText("Name of Household");
+    fireEvent.change(field, { target: { value: "Pets" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByText(/A group called Pets already exists\./);
+    expect(writes).toHaveLength(1);
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByLabelText("Name of Pets")).toHaveValue("Pets");
+    expect(writes).toHaveLength(2);
+  });
+
+  it("keeps a refused name to be changed, and Escape puts the stored one back", async () => {
+    serveCategories({ categories: [groceries], groups: [household, pets] }, () =>
+      refusal("A group called Pets already exists."),
+    );
+    renderCategories();
+    const field = await screen.findByLabelText("Name of Household");
+    fireEvent.change(field, { target: { value: "pets" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(field).toHaveAccessibleDescription(
+        "“Household” was not renamed. A group called Pets already exists.",
+      ),
+    );
+    expect(field).toHaveValue("pets");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+
+    fireEvent.keyDown(field, { key: "Escape" });
+    await waitFor(() => expect(field).not.toHaveAttribute("aria-invalid"));
+    expect(field).toHaveValue("Household");
+    expect(screen.queryByText(/was not renamed/)).not.toBeInTheDocument();
+  });
+
+  /** A list the browser holds whole is sorted here, by any column it shows. */
+  it("sorts the groups by any of their columns", async () => {
+    stubCategories([groceries], { groups: [household, pets] });
+    renderCategories();
+    await screen.findByLabelText("Name of Household");
+    const names = () =>
+      screen.getAllByLabelText(/^Name of/).map((field) => (field as HTMLInputElement).value);
+    expect(names()).toEqual(["Household", "Pets"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Categories/ }));
+    expect(names()).toEqual(["Pets", "Household"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Budgeted as/ }));
+    // "Adds up its categories' budgets" before "Has a budget of its own".
+    expect(names()).toEqual(["Household", "Pets"]);
+  });
+
+  it("sorts the categories by the group they are in, and those in none last", async () => {
+    stubCategories(
+      [groceries, { ...rent, groupId: pets.id }, { ...unused, groupId: household.id }],
+      {
+        groups: [household, pets],
+      },
+    );
+    renderCategories();
+    await screen.findByText("Groceries");
+    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "group" } });
+    expect(listedNames()).toEqual(["Unused", "Rent", "Groceries"]);
+  });
+});
+
+/**
+ * The count beside a name is of everything ever filed there, and the link kept
+ * whatever range the page was opened with, so it opened on a shorter list.
+ */
+it("opens a category over all time, because that is what its count is of", async () => {
+  stubCategories([groceries]);
+  renderCategories();
+  expect(await screen.findByRole("link", { name: "Groceries" })).toHaveAttribute(
+    "href",
+    `/categories/${groceries.id}?preset=all-time`,
+  );
+});

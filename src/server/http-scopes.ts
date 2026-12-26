@@ -159,6 +159,7 @@ export const ROUTE_QUERIES: ReadonlyMap<string, readonly string[]> = new Map([
       "accountId",
       "accountIds",
       "categoryId",
+      "uncategorized",
       "tagIds",
       "templateId",
       "payee",

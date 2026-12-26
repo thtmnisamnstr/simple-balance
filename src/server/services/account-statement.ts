@@ -3,7 +3,7 @@ import { MAX_REGISTER_ENTRIES, dateRangeSchema, type Actor } from "../../shared/
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { notFound, validationError } from "./errors.js";
-import { canonicalDecimal, decimal } from "./helpers.js";
+import { assertRangeInOrder, canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 
 /**
@@ -16,7 +16,8 @@ import { getPreferences } from "./preferences.js";
  *
  * Opening an account with a balance and archiving one are neither money in nor
  * money out: nobody was paid. They are figures of their own, so the statement
- * still adds up across a window that holds either.
+ * still adds up across a window that holds either. The opening comes before the
+ * rest of its day, for the reason the register gives.
  */
 export async function getAccountStatement(
   actor: Actor,
@@ -25,9 +26,7 @@ export async function getAccountStatement(
   maxEntries: number = MAX_REGISTER_ENTRIES,
 ) {
   const range = dateRangeSchema.parse(input);
-  if (range.start && range.end && range.start > range.end) {
-    throw validationError("Start date must be on or before end date");
-  }
+  assertRangeInOrder(range);
   const { timezone } = await getPreferences(actor);
   const today = todayIn(timezone);
   const requestedEnd = range.end ?? "9999-12-31";
@@ -90,7 +89,7 @@ export async function getAccountStatement(
       s.date::text as date,
       s.amount::text as amount,
       (sum(s.amount) over (
-        order by s.date, s.written, s.transaction_id
+        order by s.date, not s.opens, s.written, s.transaction_id
         rows between unbounded preceding and current row
       ))::text as running,
       e.payee,
@@ -110,7 +109,7 @@ export async function getAccountStatement(
     left join category c
       on c.user_id = ${actor.userId} and c.id = e.category_id and e.leg_count = 0
     left join filed on filed.transaction_id = s.transaction_id
-    order by s.date, s.written, s.transaction_id
+    order by s.date, not s.opens, s.written, s.transaction_id
     limit ${maxEntries}
   `);
   const total = Number(found.rows[0]?.entry_count ?? 0);

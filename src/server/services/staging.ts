@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, count, eq, inArray, notInArray, sql, type SQL, getTableColumns } from "drizzle-orm";
 import { z, ZodError } from "zod";
 import type {
@@ -18,6 +19,7 @@ import {
   bulkStageFilterSelectionRequestSchema,
   bulkStageSelectionSnapshotSchema,
   commitStageSchema,
+  frozenAccountRefusal,
   MAX_BULK_SELECTION_ENTRIES,
   resolveEntrySide,
   stageCreateSchema,
@@ -36,6 +38,7 @@ import {
   conflict,
   duplicate,
   notFound,
+  retold,
   staleVersion,
   validationError,
   zodIssues,
@@ -43,6 +46,7 @@ import {
 } from "./errors.js";
 import { collectionFingerprint, decodeCursor, encodeCursor } from "./cursor.js";
 import {
+  assertRangeInOrder,
   type Executor,
   exceedsBulkSelectionCap,
   getIdempotent,
@@ -53,6 +57,7 @@ import {
   lockCategoryNamespace,
   lockIdempotencyKey,
   lockPayeeNamespace,
+  comparableDraft,
   patchChangesNothing,
   selectionFingerprint,
   serializeRow,
@@ -64,11 +69,15 @@ import { type SortPlan, keysetAfter, ordered } from "./sorting.js";
 import {
   draftAmount,
   draftCarriesTag,
+  draftUncategorized,
+  hasIssues,
   joinedRowOf,
+  isAmong,
   likelyDuplicateOfId,
   possibleTransferIds,
-  possiblyDuplicate,
-  repeatsAnotherStagedRow,
+  possibleDuplicateIds,
+  possibleDuplicatesProposed,
+  repeatedInQueueIds,
   stagedRowRepeated,
 } from "./staged-sql.js";
 import { ledgerWrites, stagedRowsCommitted } from "../metrics.js";
@@ -76,10 +85,17 @@ import { plainAmount } from "../../shared/amounts.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
 import { normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
+import {
+  accountFreeze,
+  type AccountFreeze,
+  NOTHING_FROZEN,
+  readAccountFreeze,
+} from "./accounts.js";
 import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
 import {
   categoryKindsHere,
   categoryKindsNamed,
+  pruneImportedCategories,
   pruneOrphanedCategories,
   settleNewCategoryKinds,
 } from "./categories.js";
@@ -95,6 +111,7 @@ import {
   pruneOrphanedTags,
   tagsReleasedBy,
   tidyTags,
+  withStoredTagsFound,
   withTagsFound,
 } from "./tags.js";
 import {
@@ -111,6 +128,7 @@ import {
   originBehind,
   stagedDuplicateKey,
   prepareTransaction,
+  referencesHere,
   withWhatItKeeps,
 } from "./transactions.js";
 
@@ -171,6 +189,31 @@ export function stageView(
   };
 }
 
+/**
+ * A waiting row with what a limited plan says of it now among its issues.
+ *
+ * A freeze is worked out and never stored, because plans change with nobody
+ * present: a verdict kept from when the row was staged went on reading Ready
+ * after a downgrade, for a row the commit then refused.
+ */
+export function withFreeze<
+  Row extends { status: string; draft: unknown; validationIssues: unknown },
+>({ frozen, limit, wayBack }: AccountFreeze, row: Row): Row {
+  if (limit === null || row.status !== "staged") return row;
+  const { fromAccountId, toAccountId } = row.draft as Record<string, unknown>;
+  const name = [fromAccountId, toAccountId]
+    .map((id) => frozen.get(id as string))
+    .find((held) => held !== undefined);
+  if (name === undefined) return row;
+  const message = frozenAccountRefusal(limit, name, wayBack);
+  // Releases before this one stored the freeze, so a row of theirs may say it,
+  // and in the words it had then.
+  const stored = (row.validationIssues as ValidationIssue[]).filter(
+    (issue) => !issue.message.startsWith(`"${name}" is frozen. `),
+  );
+  return { ...row, validationIssues: [...stored, { field: "draft", message }] };
+}
+
 function referenceValue(draft: unknown, field: "fromAccountId" | "toAccountId" | "categoryId") {
   if (!draft || typeof draft !== "object" || Array.isArray(draft)) return null;
   const value = (draft as Record<string, unknown>)[field];
@@ -216,12 +259,17 @@ export async function validateDraft(
     withDuplicate?: boolean;
     references?: LedgerReferences;
     importOrigin?: string | null;
+    /** For a row that goes on waiting, whose freeze `withFreeze` adds as it is read. */
+    keepsWaiting?: boolean;
+    storedTemplateId?: string;
   } = {},
 ): Promise<{
   draft: TransactionDraft | null;
   issues: ValidationIssue[];
   duplicateOfId: string | null;
   duplicateKey: string | null;
+  /** The refusal an issue stands for, where it has something of its own to tell an agent. */
+  refusal?: AppError;
 }> {
   // A staged row always becomes a NEW transaction, so a leg identity carried in
   // its draft names nothing. Left in, the ledger refuses it with "Leg is
@@ -270,7 +318,13 @@ export async function validateDraft(
     // balance, and a question about the books should not add to them.
     await prepareTransaction(tx, actor, parsed.data, {
       systemAccounts: "lookup",
-      references: options.references,
+      ...(options.keepsWaiting
+        ? {
+            references: options.references && { ...options.references, freeze: NOTHING_FROZEN },
+            freeze: NOTHING_FROZEN,
+          }
+        : { references: options.references }),
+      storedTemplateId: options.storedTemplateId,
     });
     // Skipped where the caller is about to take the duplicate lock and ask
     // again under it. The unlocked answer is a badge for the queue, not a
@@ -301,10 +355,42 @@ export async function validateDraft(
         issues: [{ field: "draft", message: error.message }],
         duplicateOfId: null,
         duplicateKey,
+        refusal: error.agentMessage === undefined ? undefined : error,
       };
     }
     throw error;
   }
+}
+
+/**
+ * The template a waiting row goes on naming once it is deleted: the one it names
+ * already, if it was ever this person's.
+ *
+ * Asked of the history, because the row cannot say. A draft may name anything,
+ * and the issue that says a template is nobody's here is missing whenever
+ * something else was wrong with the row first.
+ */
+export async function templateHeldBy(
+  tx: DbTransaction,
+  actor: Actor,
+  draft: unknown,
+  references?: LedgerReferences,
+): Promise<string | undefined> {
+  const id = (draft as { templateId?: unknown } | null)?.templateId;
+  if (!referenceUuidSchema.safeParse(id).success) return undefined;
+  if (references?.templateIds.has(id as string)) return id as string;
+  const [had] = await tx
+    .select({ id: auditEvents.entityId })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.userId, actor.userId),
+        eq(auditEvents.entityType, "transaction_template"),
+        eq(auditEvents.entityId, id as string),
+      ),
+    )
+    .limit(1);
+  return had?.id;
 }
 
 export async function createStage(actor: Actor, input: unknown, transaction?: DbTransaction) {
@@ -325,7 +411,7 @@ export async function createStage(actor: Actor, input: unknown, transaction?: Db
     if (existing) return existing;
     await lockStagedDraftReferences(tx, actor, [parsed.draft]);
     const canonicalDraft = await storedStagedDraft(tx, actor, parsed.draft);
-    const validation = await validateDraft(tx, actor, canonicalDraft);
+    const validation = await validateDraft(tx, actor, canonicalDraft, { keepsWaiting: true });
     const [created] = await tx
       .insert(stagedTransactions)
       .values({
@@ -337,7 +423,7 @@ export async function createStage(actor: Actor, input: unknown, transaction?: Db
         duplicateKey: validation.duplicateKey,
       })
       .returning();
-    const view = await viewWithSuggestion(tx, actor, created);
+    const view = await viewWithSuggestion(tx, actor, created, await accountFreeze(tx, actor));
     await writeAudit(tx, actor, {
       entityType: "staged_transaction",
       entityId: created.id,
@@ -424,12 +510,49 @@ async function storedStagedDraft(
   };
 }
 
+/** Whether an edit would leave a waiting row, and what is said about it, as it is. */
+const sameStagedRow = (
+  before: StagedTransactionRow,
+  next: Pick<StagedTransactionRow, "draft" | "validationIssues" | "duplicateOfId" | "duplicateKey">,
+) =>
+  patchChangesNothing(
+    { ...before, draft: comparableDraft(before.draft) },
+    { ...next, draft: comparableDraft(next.draft) },
+  );
+
+/** The draft fields that what a reader said about a file's own column is about. */
+const COLUMN_IS_ABOUT: Readonly<Record<string, readonly string[]>> = {
+  amount: DRAFT_AMOUNTS,
+  debit: DRAFT_AMOUNTS,
+  credit: DRAFT_AMOUNTS,
+  account: ["fromAccountId", "toAccountId"],
+};
+
+/**
+ * What the reader said about a row, then what checking it adds.
+ *
+ * A field the reader could not make out is missing from the draft, so checking
+ * it asks for a date to somebody whose file has one, beside the sentence that
+ * says what was wrong with it.
+ */
+function withoutRepeats(
+  said: readonly ValidationIssue[],
+  found: readonly ValidationIssue[],
+  draft: unknown,
+) {
+  const about = new Set(said.flatMap(({ field }) => COLUMN_IS_ABOUT[field] ?? [field]));
+  const missing = (field: string) =>
+    (draft as Record<string, unknown> | null)?.[field] === undefined;
+  return [...said, ...found.filter(({ field }) => !(about.has(field) && missing(field)))];
+}
+
 /** Everything a staged row needs decided, with nothing written yet. */
 async function prepareGeneratedStage(
   tx: DbTransaction,
   actor: Actor,
   input: GeneratedStageInput,
   references: LedgerReferences,
+  options: { withDuplicate?: boolean } = {},
 ) {
   await lockStagedDraftReferences(tx, actor, [input.draft]);
   const canonicalDraft = await storedStagedDraft(tx, actor, input.draft, references);
@@ -437,6 +560,8 @@ async function prepareGeneratedStage(
   const draftValidation = await validateDraft(tx, actor, canonicalDraft, {
     references,
     importOrigin,
+    keepsWaiting: true,
+    ...options,
   });
   return {
     userId: actor.userId,
@@ -446,7 +571,11 @@ async function prepareGeneratedStage(
     recurrenceId: input.recurrenceId,
     occurrenceDate: input.occurrenceDate,
     importOrigin,
-    validationIssues: [...(input.initialIssues ?? []), ...draftValidation.issues],
+    validationIssues: withoutRepeats(
+      input.initialIssues ?? [],
+      draftValidation.issues,
+      canonicalDraft,
+    ),
     duplicateOfId: draftValidation.duplicateOfId,
     duplicateKey: draftValidation.duplicateKey,
   };
@@ -567,14 +696,124 @@ export async function insertImportedStages(
   return created;
 }
 
+export type ForeseenStage = {
+  draft: unknown;
+  issues: ValidationIssue[];
+  duplicateKey: string | null;
+  /** Whether it brings a bank's reference that something here has already. */
+  referenceUsed: boolean;
+};
+
+/** What staging these rows would find wrong with each, with nothing written. */
+export async function foreseeImportedStages(
+  tx: DbTransaction,
+  actor: Actor,
+  inputs: readonly Pick<GeneratedStageInput, "draft" | "initialIssues">[],
+  /** The accounts and categories here now, as the import would leave them. */
+  asLeft: (here: LedgerReferences) => LedgerReferences,
+): Promise<ForeseenStage[]> {
+  if (!inputs.length) return [];
+  const drafts = inputs.map((input) => input.draft);
+  const references = asLeft(await referencesForBatch(tx, actor, drafts));
+  const referenceUsed = await referencesHere(tx, actor, drafts);
+  const foreseen: ForeseenStage[] = [];
+  for (const input of inputs) {
+    const row = await prepareGeneratedStage(
+      tx,
+      actor,
+      { ...input, rawData: null, importBatchId: null, recurrenceId: null, occurrenceDate: null },
+      references,
+      { withDuplicate: false },
+    );
+    foreseen.push({
+      draft: row.draft,
+      issues: withFreeze(references.freeze, { ...row, status: "staged" }).validationIssues,
+      duplicateKey: row.duplicateKey,
+      referenceUsed: referenceUsed(row.draft),
+    });
+  }
+  return foreseen;
+}
+
+/**
+ * Which rows of an import, by place, the queue would mark as recorded already.
+ *
+ * Asked of the whole file at once, as the queue asks it of itself: a row at a
+ * time is minutes for ten thousand of them, with somebody waiting and no bar to
+ * watch. That finds everything `findDuplicate` does but a bank's reference used
+ * before for other money, and only a row with one of those goes on to it.
+ */
+export async function foreseenDuplicates(
+  tx: DbTransaction,
+  actor: Actor,
+  foreseen: readonly ForeseenStage[],
+): Promise<Set<number>> {
+  const rows = foreseen.map((row) => ({ ...row, id: randomUUID() }));
+  const { rows: alike } = await tx.execute<{ id: string }>(
+    possibleDuplicatesProposed(actor.userId, rows),
+  );
+  const ids = new Set(alike.map(({ id }) => id));
+  const places = new Set<number>();
+  for (const [place, { id, draft, issues, referenceUsed }] of rows.entries()) {
+    const repeats =
+      ids.has(id) ||
+      (referenceUsed &&
+        !issues.length &&
+        (await findDuplicate(tx, actor, draft as TransactionDraft)) !== null);
+    if (repeats) places.add(place);
+  }
+  return places;
+}
+
+/** How an import's rows stand in the queue, and what it says of the first of them. */
+export async function importedStagesStand(
+  tx: DbTransaction,
+  actor: Actor,
+  importBatchId: string,
+  firstIds: readonly string[],
+) {
+  const freeze = await accountFreeze(tx, actor);
+  const mine = and(
+    eq(stagedTransactions.userId, actor.userId),
+    eq(stagedTransactions.importBatchId, importBatchId),
+  );
+  const stood = await tx
+    .select({
+      id: stagedTransactions.id,
+      wrong: sql<boolean>`${hasIssues([...freeze.frozen.keys()])}`,
+      possibleDuplicate: isAmong(possibleDuplicateIds(actor.userId)),
+    })
+    .from(stagedTransactions)
+    .where(mine);
+  const first = firstIds.length
+    ? await tx
+        .select()
+        .from(stagedTransactions)
+        .where(and(mine, inArray(stagedTransactions.id, [...firstIds])))
+    : [];
+  const standing = new Map(stood.map((row) => [row.id, row]));
+  const shown = new Map(first.map((row) => [row.id, withFreeze(freeze, row)]));
+  return {
+    invalidCount: stood.filter(({ wrong }) => wrong).length,
+    duplicateCount: stood.filter(({ wrong, possibleDuplicate }) => !wrong && possibleDuplicate)
+      .length,
+    first: firstIds.map((id) => ({
+      issues: (shown.get(id)?.validationIssues ?? []) as ValidationIssue[],
+      possibleDuplicate: standing.get(id)?.possibleDuplicate ?? false,
+    })),
+  };
+}
+
 /**
  * A staged row is a draft, so the columns the queue shows live inside unvalidated
  * JSON. Every expression here reads that JSON as text and compares it as text,
  * which keeps a malformed draft from turning a sort into a cast error.
  */
 function stageSortPlan(
+  userId: string,
   sort: StageSortField,
   direction: SortDirection,
+  frozen: readonly string[],
 ): SortPlan<StagedTransactionRow> {
   const id = sql`${stagedTransactions.id}`;
   const tie = ordered(id, direction);
@@ -600,12 +839,37 @@ function stageSortPlan(
             ${draft} ->> 'toAccountId'
           )
       )`);
-    case "category":
-      return paged(sql`(
-        select lower(name) from category
-        where category.user_id = ${stagedTransactions.userId}
-          and category.id::text = ${draft} ->> 'categoryId'
-      )`);
+    case "category": {
+      // What the queue shows (`stagedCategoryLabel`): the category by its id, or
+      // the name a draft gives one nobody has made yet, from the largest part of
+      // a split. By the id alone those two sorted in among the blank rows. A
+      // transfer is filed under nothing, whatever its draft says.
+      // Said twice rather than selected once and read by name, because a cluster
+      // refuses a subquery like this one whose own `from` holds a bare `select`.
+      const shown = sql`coalesce(
+        (
+          select leg.part
+          from jsonb_array_elements(
+            case jsonb_typeof(${draft} -> 'legs')
+              when 'array' then ${draft} -> 'legs'
+              else '[]'::jsonb
+            end
+          ) with ordinality as leg(part, place)
+          where jsonb_typeof(leg.part) = 'object'
+          order by ${draftAmount("amount", sql`leg.part`)} desc nulls first, leg.place
+          limit 1
+        ),
+        ${draft}
+      )`;
+      return paged(sql`case when coalesce(${draft} ->> 'type', '') <> 'transfer' then lower(coalesce(
+        (
+          select category.name from category
+          where category.user_id = ${stagedTransactions.userId}
+            and category.id::text = ${shown} ->> 'categoryId'
+        ),
+        nullif(btrim(${shown} ->> 'categoryName'), '')
+      )) end`);
+    }
     case "status":
       // The order the queue reads in: what needs a person, then what might be a
       // repeat, then what is ready to go.
@@ -616,8 +880,8 @@ function stageSortPlan(
       // match sorted a badged row in among the ready ones.
       return paged(
         sql`case
-        when jsonb_array_length(${stagedTransactions.validationIssues}) > 0 then 0
-        when ${possiblyDuplicate} then 1
+        when ${hasIssues(frozen)} then 0
+        when ${isAmong(possibleDuplicateIds(userId))} then 1
         else 2
       end`,
         false,
@@ -669,6 +933,7 @@ export type StageFilterQuery = Pick<
   | "accountIds"
   | "type"
   | "categoryId"
+  | "uncategorized"
   | "tagIds"
   | "templateId"
   | "payee"
@@ -685,7 +950,12 @@ export type StageFilterQuery = Pick<
  * rows you are looking at", and the day they drift is the day a mass edit
  * touches something that was never on screen.
  */
-export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
+export function stageFilterConditions(
+  actor: Actor,
+  query: StageFilterQuery,
+  frozen: readonly string[],
+) {
+  assertRangeInOrder(query);
   const conditions: SQL[] = [
     eq(stagedTransactions.userId, actor.userId),
     eq(stagedTransactions.status, "staged"),
@@ -770,6 +1040,7 @@ export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
       )`,
     );
   }
+  if (query.uncategorized) conditions.push(draftUncategorized(stagedTransactions.draft));
   if (query.templateId) {
     conditions.push(sql`${stagedTransactions.draft}->>'templateId' = ${query.templateId}`);
   }
@@ -785,15 +1056,15 @@ export function stageFilterConditions(actor: Actor, query: StageFilterQuery) {
 
   if (query.validity === "valid") {
     conditions.push(
-      sql`jsonb_array_length(${stagedTransactions.validationIssues}) = 0`,
-      sql`not ${possiblyDuplicate}`,
+      sql`not ${hasIssues(frozen)}`,
+      sql`not ${isAmong(possibleDuplicateIds(actor.userId))}`,
     );
   } else if (query.validity === "invalid") {
-    conditions.push(sql`jsonb_array_length(${stagedTransactions.validationIssues}) > 0`);
+    conditions.push(hasIssues(frozen));
   } else if (query.validity === "duplicate") {
-    conditions.push(possiblyDuplicate);
+    conditions.push(isAmong(possibleDuplicateIds(actor.userId)));
   } else if (query.validity === "transfer") {
-    conditions.push(sql`${stagedTransactions.id} in ${possibleTransferIds(actor.userId)}`);
+    conditions.push(isAmong(possibleTransferIds(actor.userId, frozen)));
   }
   return conditions;
 }
@@ -819,9 +1090,11 @@ export async function listStages(actor: Actor, input: unknown): Promise<Paginate
   const query = stageListQuerySchema.parse(input);
   // Keep the cursor window out of `conditions` until the filters are complete,
   // so the total can be counted against the filters alone.
-  const conditions = stageFilterConditions(actor, query);
+  const freeze = await readAccountFreeze(actor);
+  const frozen = [...freeze.frozen.keys()];
+  const conditions = stageFilterConditions(actor, query, frozen);
   const filters = [...conditions];
-  const plan = stageSortPlan(query.sort, query.direction);
+  const plan = stageSortPlan(actor.userId, query.sort, query.direction, frozen);
   if (query.cursor) {
     if (!plan.keyset) {
       throw validationError("This sort order pages by number rather than by cursor.", {
@@ -851,9 +1124,9 @@ export async function listStages(actor: Actor, input: unknown): Promise<Paginate
       // Whether this row repeats another that is still waiting. It depends on
       // the rest of the queue, not on the row, so it is answered here rather
       // than stored.
-      repeatsStagedRow: sql<boolean>`${repeatsAnotherStagedRow}`,
+      repeatsStagedRow: isAmong(repeatedInQueueIds(actor.userId)),
       // Whether its other half is here, waiting or in the books.
-      possibleTransfer: sql<boolean>`${stagedTransactions.id} in ${possibleTransferIds(actor.userId)}`,
+      possibleTransfer: isAmong(possibleTransferIds(actor.userId, frozen)),
       joinId: sql<string | null>`${joinedRowOf}`,
       // Which committed transaction it looks like, so the review can open the
       // pair without asking again.
@@ -872,7 +1145,7 @@ export async function listStages(actor: Actor, input: unknown): Promise<Paginate
   const last = pageRows.at(-1);
   const suggestions = await suggestCategories(db, actor, pageRows);
   return {
-    items: pageRows.map((row) => stageView(row, suggestions)),
+    items: pageRows.map((row) => stageView(withFreeze(freeze, row), suggestions)),
     nextCursor:
       hasMore && last && plan.cursorValue
         ? encodeCursor({
@@ -904,7 +1177,7 @@ export async function getStage(actor: Actor, id: string) {
     .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
     .limit(1);
   if (!row) throw notFound("Staged transaction not found");
-  return viewWithSuggestion(getDb(), actor, row);
+  return viewWithSuggestion(getDb(), actor, row, await readAccountFreeze(actor));
 }
 
 /** One waiting row as a list of them shows it, less what only a list can compare. */
@@ -912,9 +1185,10 @@ async function viewWithSuggestion(
   executor: Executor,
   actor: Actor,
   row: Parameters<typeof stageView>[0],
+  freeze: AccountFreeze,
 ) {
   if (row.status !== "staged") return stageView(row);
-  return stageView(row, await suggestCategories(executor, actor, [row]));
+  return stageView(withFreeze(freeze, row), await suggestCategories(executor, actor, [row]));
 }
 
 /**
@@ -949,7 +1223,8 @@ export async function getStagedDuplicateReview(actor: Actor, id: string) {
     throw notFound("Staged transaction not found");
   }
 
-  const subject = stageView(row);
+  const freeze = await readAccountFreeze(actor);
+  const subject = stageView(withFreeze(freeze, row));
   const committedId = row.duplicateOfId ?? row.likelyDuplicateOfId ?? null;
   const committed = committedId
     ? await getTransaction(actor, committedId).catch((error: unknown) => {
@@ -986,7 +1261,7 @@ export async function getStagedDuplicateReview(actor: Actor, id: string) {
     };
   }
 
-  const other = stageView(sibling);
+  const other = stageView(withFreeze(freeze, sibling));
   const subjectIsOlder =
     row.createdAt.getTime() === sibling.createdAt.getTime()
       ? row.id < sibling.id
@@ -1034,6 +1309,8 @@ export async function updateStage(
     await assertKeepsJoinedHalf(tx, actor, joined, canonicalDraft);
     const validation = await validateDraft(tx, actor, canonicalDraft, {
       importOrigin: before.importOrigin,
+      keepsWaiting: true,
+      storedTemplateId: await templateHeldBy(tx, actor, before.draft),
     });
     const next = {
       draft: canonicalDraft,
@@ -1041,7 +1318,9 @@ export async function updateStage(
       duplicateOfId: validation.duplicateOfId,
       duplicateKey: validation.duplicateKey,
     };
-    if (patchChangesNothing(before, next)) return viewWithSuggestion(tx, actor, before);
+    const freeze = await accountFreeze(tx, actor);
+    const stored = { ...before, draft: await withStoredTagsFound(tx, actor, before.draft) };
+    if (sameStagedRow(stored, next)) return viewWithSuggestion(tx, actor, before, freeze);
     const [updated] = await tx
       .update(stagedTransactions)
       .set({
@@ -1077,7 +1356,7 @@ export async function updateStage(
       );
       await pruneOrphanedTags(tx, actor, tagsReleasedBy(before.draft, canonicalDraft));
     }
-    return viewWithSuggestion(tx, actor, updated);
+    return viewWithSuggestion(tx, actor, updated, freeze);
   });
 }
 
@@ -1215,6 +1494,7 @@ export async function deleteStages(
   // The tool's own key and the payload it is recorded against. The route takes
   // none, so a request that is divided is told from another by what it asks for.
   retry?: { key: string; payload: unknown },
+  options: { mayEditLedgerRecords?: boolean } = {},
 ) {
   const parsed = bulkDeleteStageSchema.parse(input);
   requireExpectedVersionForEach(parsed);
@@ -1250,7 +1530,14 @@ export async function deleteStages(
       const deletedIds = await writeRows(
         batches,
         rows,
-        (tx, batch) => deleteStageBatch(tx, actor, batch, parsed.expectedVersions),
+        (tx, batch) =>
+          deleteStageBatch(
+            tx,
+            actor,
+            batch,
+            parsed.expectedVersions,
+            options.mayEditLedgerRecords !== false,
+          ),
         {
           rows: "staged rows",
           done: "deleted",
@@ -1268,8 +1555,11 @@ async function deleteStageBatch(
   actor: Actor,
   batch: readonly { id: string }[],
   expectedVersions: Record<string, number>,
+  mayEditLedgerRecords: boolean,
 ) {
   const ids = batch.map((row) => row.id);
+  // Before the rows, as every other staged write takes it.
+  if (mayEditLedgerRecords) await lockCategoryNamespace(tx, actor);
   const rows = await stagedRowsNamed(tx, actor, ids).for("update");
   assertRowsAsRead(ids, expectedVersions, rows);
   const now = new Date();
@@ -1302,6 +1592,13 @@ async function deleteStageBatch(
     })),
   );
   await settleJoinedHalves(tx, actor, new Map(rows.map((row) => [row.id, null])));
+  if (mayEditLedgerRecords) {
+    await pruneImportedCategories(
+      tx,
+      actor,
+      rows.flatMap((row) => draftCategoriesReleasedBy(row.draft, null)),
+    );
+  }
   return ids;
 }
 
@@ -1363,6 +1660,7 @@ type StageToCommit = {
   row: StagedTransactionRow;
   draft: TransactionDraft;
   canonicalStagedDraft: unknown;
+  storedTemplateId: string | undefined;
 };
 
 /**
@@ -1407,17 +1705,25 @@ async function readyToCommit(
     // Validity only. Whether this row duplicates a committed one is asked by
     // `assertNoneRepeats`, once the duplicate lock is held and the answer can
     // be acted on.
+    const storedTemplateId = await templateHeldBy(tx, actor, row.draft, references);
     const result = await validateDraft(tx, actor, canonicalStagedDraft, {
       withDuplicate: false,
       references,
+      storedTemplateId,
     });
     if (!result.draft || result.issues.length) {
-      throw validationError("Every selected row must be complete before it can commit.", {
-        id: row.id,
-        issues: result.issues,
-      });
+      const about = { id: row.id, issues: result.issues };
+      // A row on a frozen account is complete, and what would let it commit is in
+      // the refusal's own two sentences rather than in this one.
+      if (result.refusal) {
+        throw retold(result.refusal, (said) => said, {
+          ...(result.refusal.details as object | undefined),
+          ...about,
+        });
+      }
+      throw validationError("Every selected row must be complete before it can commit.", about);
     }
-    checked.push({ row, draft: result.draft, canonicalStagedDraft });
+    checked.push({ row, draft: result.draft, canonicalStagedDraft, storedTemplateId });
     onChecked();
   }
   // Every id of the commit, which is what the versions are keyed by, so each
@@ -1542,7 +1848,7 @@ async function commitBatch(
   onPosted: () => void,
 ) {
   const committed: { stagedId: string; transactionId: string }[] = [];
-  for (const { row, draft, canonicalStagedDraft } of ready) {
+  for (const { row, draft, canonicalStagedDraft, storedTemplateId } of ready) {
     // The row's origin goes onto the entry it becomes, which is what lets
     // the next import of the same file recognize the entry as already here
     // once the row that carried it is gone from the queue.
@@ -1552,7 +1858,7 @@ async function commitBatch(
       draft,
       "create_from_stage",
       allowDuplicates,
-      { references, importOrigin: row.importOrigin },
+      { references, importOrigin: row.importOrigin, storedTemplateId },
     ).catch((error: unknown) => {
       // The entry's unique origin index refusing it: another path put the
       // same entry in the books first. Rare under the locks — an import
@@ -1751,14 +2057,17 @@ export async function commitStages(
   return answer;
 }
 
-function stageSelectionSummary(rows: readonly (typeof stagedTransactions.$inferSelect)[]) {
+function stageSelectionSummary(
+  rows: readonly (typeof stagedTransactions.$inferSelect)[],
+  alike: ReadonlySet<string>,
+) {
   let invalidCount = 0;
   let duplicateCount = 0;
   let transferCount = 0;
   let splitCount = 0;
   for (const row of rows) {
     if ((row.validationIssues as unknown[]).length) invalidCount += 1;
-    if (row.duplicateOfId) duplicateCount += 1;
+    if (alike.has(row.id)) duplicateCount += 1;
     const draft = row.draft as { type?: unknown; legs?: unknown };
     if (draft.type === "transfer") transferCount += 1;
     if (Array.isArray(draft.legs) && draft.legs.length) splitCount += 1;
@@ -1770,22 +2079,20 @@ async function selectStageFilterRows(
   runner: DbTransaction | Database,
   actor: Actor,
   request: { filter: StageFilterQuery; excludedIds: string[] },
-  lockRows = false,
+  { frozen }: AccountFreeze,
 ) {
-  const conditions = stageFilterConditions(actor, request.filter);
+  const conditions = stageFilterConditions(actor, request.filter, [...frozen.keys()]);
   if (request.excludedIds.length) {
     conditions.push(notInArray(stagedTransactions.id, request.excludedIds));
   }
-  const query = runner
+  const rows = await runner
     .select()
     .from(stagedTransactions)
     .where(and(...conditions))
     .orderBy(stagedTransactions.id)
     // One past the cap, so an oversized queue is refused by PostgreSQL rather
-    // than after every row has been read, and — on the write path — rather
-    // than after every row has been locked `for update`.
+    // than after every row has been read.
     .limit(MAX_BULK_SELECTION_ENTRIES + 1);
-  const rows = await (lockRows ? query.for("update") : query);
   if (rows.length > MAX_BULK_SELECTION_ENTRIES) {
     throw validationError(exceedsBulkSelectionCap("staged rows"), {
       field: "filter",
@@ -1801,11 +2108,16 @@ async function selectStageFilterRows(
  */
 export async function previewBulkStageSelection(actor: Actor, input: unknown) {
   const parsed = bulkStageFilterSelectionRequestSchema.parse(input);
-  const rows = await selectStageFilterRows(getDb(), actor, parsed);
+  const freeze = await readAccountFreeze(actor);
+  const rows = await selectStageFilterRows(getDb(), actor, parsed, freeze);
+  const marked = await getDb().execute<{ id: string }>(possibleDuplicateIds(actor.userId));
   return bulkStageSelectionSnapshotSchema.parse({
     count: rows.length,
     fingerprint: selectionFingerprint(rows),
-    ...stageSelectionSummary(rows),
+    ...stageSelectionSummary(
+      rows.map((row) => withFreeze(freeze, row)),
+      new Set(marked.rows.map(({ id }) => id)),
+    ),
   });
 }
 
@@ -1952,7 +2264,7 @@ async function selectStagesToEdit(
       rows,
     );
   } else {
-    rows = await selectStageFilterRows(tx, actor, selection);
+    rows = await selectStageFilterRows(tx, actor, selection, await accountFreeze(tx, actor));
     const fingerprint = selectionFingerprint(rows);
     if (rows.length !== selection.expectedCount || fingerprint !== selection.expectedFingerprint) {
       throw staleVersion({
@@ -2049,16 +2361,20 @@ async function planStageEdits(
     const { issues, duplicateOfId, duplicateKey } = await validateDraft(tx, actor, draft, {
       references,
       importOrigin: row.importOrigin,
+      keepsWaiting: true,
+      storedTemplateId: await templateHeldBy(tx, actor, row.draft, references),
     });
     planned.push({
       row,
       draft,
       issues,
+      issuesNow: withFreeze(references.freeze, { ...row, draft, validationIssues: issues })
+        .validationIssues as ValidationIssue[],
       duplicateOfId,
       duplicateKey,
       // A row the patch leaves as it was, issues and all, is not written: the
       // same rule a single unchanged save follows, for the same reason.
-      changes: !patchChangesNothing(row, {
+      changes: !sameStagedRow(row, {
         draft,
         validationIssues: issues,
         duplicateOfId,
@@ -2074,7 +2390,7 @@ type PlannedStageEdit = Awaited<ReturnType<typeof planStageEdits>>[number];
 const stageEditItem = (entry: PlannedStageEdit, written: boolean) => ({
   id: entry.row.id,
   version: entry.row.version + (written && entry.changes ? 1 : 0),
-  issueCount: entry.issues.length,
+  issueCount: entry.issuesNow.length,
   possiblyDuplicate: entry.duplicateOfId !== null,
   changed: entry.changes,
 });

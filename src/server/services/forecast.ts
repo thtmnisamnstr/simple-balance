@@ -7,6 +7,7 @@ import type {
   RecurrenceShape,
 } from "../../shared/domain.js";
 import {
+  compareCurrencies,
   forecastQuerySchema,
   MAX_FORECAST_PERIODS,
   resolveEntrySide,
@@ -36,7 +37,14 @@ import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { ruleOf } from "./recurrences.js";
 import { gridQuery, PERIOD_UNITS } from "./report-sql.js";
-import { duplicateClaims, type MovedMoney } from "./transactions.js";
+import {
+  duplicateClaims,
+  halvesOfTransfer,
+  joinedHalvesOf,
+  transactionHeuristicDuplicateKey,
+  transferHalfKey,
+  type MovedMoney,
+} from "./transactions.js";
 
 /**
  * What the balances do next, if nothing changes.
@@ -207,7 +215,7 @@ function amountOf(shape: RecurrenceShape): string | null {
 
 export async function getForecast(actor: Actor, input: unknown): Promise<ForecastView> {
   const parsed = forecastQuerySchema.parse(input);
-  const { timezone } = await getPreferences(actor);
+  const { timezone, defaultCurrency } = await getPreferences(actor);
   const from = todayIn(timezone);
   const unit = PERIOD_UNITS[parsed.periodUnit];
 
@@ -610,7 +618,12 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   // beside the recurrence that will propose it. An entry that has stood for an
   // occurrence is spoken for, so it answers for one and not for every schedule
   // that happens to share its date, payee, account and amount.
-  const typedAhead = new Map<string, { spoken: boolean }[]>();
+  //
+  // A transfer is two payments, one out of an account and one into another, and
+  // each may be expected by a schedule of its own. So it is spoken for half by
+  // half.
+  type Half = { spoken: boolean };
+  const typedAhead = new Map<string, Half[][]>();
   if (active.length > 0) {
     const rows = await getDb()
       .select({
@@ -628,16 +641,16 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
           lte(stagedTransactions.occurrenceDate, windowEnd),
         ),
       );
+    const proposed = new Map<string, typeof rows>();
     for (const row of rows) {
+      if (row.entryId !== null) {
+        proposed.set(row.entryId, [...(proposed.get(row.entryId) ?? []), row]);
+      }
       // One joined to another as a transfer is wherever that transfer is.
       const status =
         row.status === "joined" ? (row.entryId === null ? "staged" : "committed") : row.status;
       decided.set(`${row.recurrenceId}:${row.occurrenceDate}`, status);
     }
-    // One that came out of a schedule's own row has stood for that occurrence
-    // already, and may not stand for another schedule's as well.
-    const linked = new Set(rows.map((row) => row.entryId));
-
     const entries = await getDb()
       .select({
         id: transactions.id,
@@ -658,16 +671,45 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
           lte(transactions.date, windowEnd),
         ),
       );
+    // One joined out of two records says one half's day and payee, and the
+    // schedule that expects the other half knows it by the ones it had.
+    const joined = await joinedHalvesOf(getDb(), actor, {
+      column: "committedTransactionId",
+      origins: new Map(
+        entries.filter(({ type }) => type === "transfer").map(({ id }) => [id, null]),
+      ),
+    });
     for (const entry of entries) {
       const left = entry.sourceAmount ?? entry.destinationAmount;
       const arrived = entry.destinationAmount ?? entry.sourceAmount;
-      if (left === null || arrived === null || linked.has(entry.id)) continue;
-      const typed = { spoken: false };
-      for (const key of duplicateClaims(movedMoney({ ...entry, amount: left, arrives: arrived }))
-        .claims) {
+      if (left === null || arrived === null) continue;
+      const out: Half = { spoken: false };
+      const into: Half = entry.type === "transfer" ? { spoken: false } : out;
+      const halfOf = (type: string) => (type === "deposit" ? into : out);
+      const [went, stayed] = (joined.get(entry.id) ?? []).map(({ draft }) => draft);
+      // One that came out of a schedule's own row has stood for that occurrence
+      // already, and may not stand for another schedule's as well. Where that
+      // row was joined to another record, it stood for the half it was.
+      for (const row of proposed.get(entry.id) ?? []) {
+        const was = row.status === "joined" ? went : stayed;
+        for (const half of was ? [halfOf(was.type)] : [out, into]) half.spoken = true;
+      }
+      const standFor = (key: string, halves: Half[]) => {
         const alike = typedAhead.get(key);
-        if (alike) alike.push(typed);
-        else typedAhead.set(key, [typed]);
+        if (alike) alike.push(halves);
+        else typedAhead.set(key, [halves]);
+      };
+      for (const words of [entry, went, stayed]) {
+        if (!words) continue;
+        const { date, payee } = words;
+        const money = movedMoney({ ...entry, date, payee, amount: left, arrives: arrived });
+        standFor(transactionHeuristicDuplicateKey(money), [out, into]);
+        if (money.type !== "transfer") continue;
+        for (const half of halvesOfTransfer(money)) {
+          if (words === entry || words.type === half.type) {
+            standFor(transferHalfKey(half), [halfOf(half.type)]);
+          }
+        }
       }
     }
   }
@@ -768,9 +810,9 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       );
       const standing = repeats
         .flatMap((key) => typedAhead.get(key) ?? [])
-        .find((entry) => !entry.spoken);
+        .find((halves) => halves.every(({ spoken }) => !spoken));
       if (standing) {
-        standing.spoken = true;
+        for (const half of standing) half.spoken = true;
         continue;
       }
       if (shape.type === "deposit" || shape.type === "withdrawal") {
@@ -912,7 +954,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   ]);
 
   const result: ForecastCurrency[] = [];
-  for (const currency of [...currencies].sort()) {
+  for (const currency of [...currencies].sort(compareCurrencies(defaultCurrency))) {
     const opening = String(
       balances.rows.find((row) => String(row.currency) === currency)?.balance ?? ZERO,
     );

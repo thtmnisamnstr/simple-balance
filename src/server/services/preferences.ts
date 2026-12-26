@@ -2,10 +2,11 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Actor } from "../../shared/domain.js";
 import { preferencesSchema } from "../../shared/domain.js";
+import { canonicalTimezone } from "../../shared/timezones.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import { userPreferences } from "../db/schema.js";
 import { validationError } from "./errors.js";
-import { serializeRow, writeAudit, type Executor } from "./helpers.js";
+import { patchChangesNothing, serializeRow, writeAudit, type Executor } from "./helpers.js";
 
 /**
  * What a person gets before they have chosen anything. One copy, because the
@@ -105,6 +106,15 @@ export async function setPreferences(actor: Actor, input: unknown, transaction?:
     // which permanently stops the browser offering the timezone it detected.
     if (!Object.keys(patch).length) {
       throw validationError("Choose at least one preference to change");
+    }
+    // `Intl` ignores case, so `america/los_angeles` passed the check and was
+    // stored that way, which the Settings page then listed beside the real one.
+    if (patch.timezone !== undefined) patch.timezone = canonicalTimezone(patch.timezone);
+    // The rule every edit here keeps: one that changes nothing writes nothing.
+    // Not on a first write, whatever it says: choosing the defaults is still
+    // choosing, and the row is what records it.
+    if (before && patchChangesNothing(before, patch)) {
+      return { ...serializeRow(before), chosen: true };
     }
     // Merged by PostgreSQL, not here. Reading the row first and writing back
     // both fields made every partial change a read-modify-write: two callers

@@ -203,6 +203,7 @@ export function SavedFilters({
       <FilterMenu
         label="Saved filters"
         summary={opened ? `${opened.name}${changed ? " (changed)" : ""}` : "Saved filters"}
+        narrows={Boolean(opened)}
       >
         <ReadFailures reads={[["saved filters", saved.error]]} />
         {saved.isPending ? <Skeleton height={28} label="Loading saved filters…" /> : null}

@@ -1,10 +1,18 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useRef, type ReactNode } from "react";
 import { Bot, CalendarClock, History, Monitor, Terminal } from "lucide-react";
 import type { ActorSource } from "../shared/domain.js";
+import { listed } from "../shared/names.js";
 import { agentPath } from "./agent-access.js";
-import { api, queryString, type AuditEvent, type Page } from "./api.js";
-import { Alert, Badge, Button, Skeleton } from "./components.js";
+import {
+  api,
+  queryString,
+  type AuditEvent,
+  type Category,
+  type CategoryGroup,
+  type Page,
+} from "./api.js";
+import { Alert, Badge, Button, formatCount, Skeleton } from "./components.js";
 import { formatTimestamp } from "./money.js";
 import { Link } from "./router.js";
 import { useTimezone } from "./timezone.js";
@@ -110,19 +118,41 @@ const entityWords: Record<string, string> = {
  * snapshot is the record as it was stored, so this is its name as written, and
  * a record deleted since still has one.
  */
-function recordName(snapshot: unknown): string | null {
+function recordName(snapshot: unknown, names?: ReadonlyMap<string, string>): string | null {
   if (!snapshot || typeof snapshot !== "object") return null;
   const record = snapshot as Record<string, unknown>;
   const draft =
     record.draft && typeof record.draft === "object"
       ? (record.draft as Record<string, unknown>)
       : {};
-  const name = [record.name, record.payee, draft.payee, record.fileName, record.clientName].find(
-    (value): value is string => typeof value === "string" && value.trim() !== "",
-  );
-  if (!name) return null;
+  // A budget has no name of its own: it is the category or the group it is for.
+  const target = [record.categoryId, record.groupId].find((id) => typeof id === "string");
+  const name = [
+    record.name,
+    record.payee,
+    draft.payee,
+    record.fileName,
+    record.clientName,
+    names?.get(String(target)),
+  ].find((value): value is string => typeof value === "string" && value.trim() !== "");
+  return name ? shortened(name) : null;
+}
+
+const shortened = (name: string) => {
   const trimmed = name.trim();
   return trimmed.length > 80 ? `${trimmed.slice(0, 79)}…` : trimmed;
+};
+
+/** Which spellings a payee merge joined, and what they became. */
+function payeeMerge({ before, after }: Partial<Pick<AuditEvent, "before" | "after">>) {
+  const sources = (before as { sourcePayees?: unknown } | null | undefined)?.sourcePayees;
+  const target = (after as { targetPayee?: unknown } | null | undefined)?.targetPayee;
+  if (!Array.isArray(sources) || !sources.length || typeof target !== "string") return null;
+  const named = sources.slice(0, 3).map((source) => `“${shortened(String(source))}”`);
+  const more = sources.length - named.length;
+  return `${sources.length === 1 ? "payee" : "payees"} ${listed(
+    more ? [...named, `${formatCount(more)} more`] : named,
+  )} merged into “${shortened(target)}”`;
 }
 
 /**
@@ -138,7 +168,12 @@ function recordName(snapshot: unknown): string | null {
 export function activitySentence(
   event: Pick<AuditEvent, "operation" | "entityType"> &
     Partial<Pick<AuditEvent, "before" | "after">>,
+  /** What each category and group is called, by id, for a budget's line. */
+  names?: ReadonlyMap<string, string>,
 ) {
+  const merged =
+    event.entityType === "payee" && event.operation === "merge" ? payeeMerge(event) : null;
+  if (merged) return merged;
   const operation = event.operation.slice(event.operation.lastIndexOf(".") + 1);
   const verb =
     operationWords[operation] ??
@@ -147,7 +182,7 @@ export function activitySentence(
       .replaceAll("_", " ")
       .toLowerCase();
   const noun = entityWords[event.entityType] ?? event.entityType.replaceAll("_", " ");
-  const name = recordName(event.after) ?? recordName(event.before);
+  const name = recordName(event.after, names) ?? recordName(event.before, names);
   return `${noun}${name ? ` “${name}”` : ""} ${verb}`;
 }
 
@@ -203,6 +238,23 @@ export function ActivityList({
     staleTime: 0,
   });
   const items = events.data?.pages.flatMap((page) => page.items) ?? [];
+  // A budget's entry holds the id of what it is for, so its name is looked up,
+  // and only where a budget is on the list. One deleted since keeps the line it
+  // had without it.
+  const aboutBudgets = items.some((event) => event.entityType.startsWith("budget_"));
+  const categories = useQuery({
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
+    enabled: aboutBudgets,
+  });
+  const groups = useQuery({
+    queryKey: ["category-groups"],
+    queryFn: () => api<CategoryGroup[]>("/api/v1/category-groups"),
+    enabled: aboutBudgets,
+  });
+  const names = new Map(
+    [...(categories.data ?? []), ...(groups.data ?? [])].map(({ id, name }) => [id, name] as const),
+  );
   // Where the rows a "Show older" press brings in begin. When that press was
   // the last one there is, the button goes with them and focus would fall to
   // `<body>` (`web.md` 13.3), so it lands on the first of them instead: where
@@ -234,7 +286,7 @@ export function ActivityList({
                 <Icon size={17} />
               </span>
               <div>
-                <strong>{activitySentence(event)}</strong>
+                <strong>{activitySentence(event, names)}</strong>
                 <small>
                   {/* In the account's stored timezone, not the browser's:
                     an audit trail read while traveling must agree with
@@ -246,7 +298,9 @@ export function ActivityList({
                     <>
                       {" · "}
                       <Link to={agentPath(event.clientId)}>
-                        {event.clientName ?? "An unnamed agent"}
+                        {/* An agent chose this name, and one written right to
+                            left would carry the date beside it along. */}
+                        <bdi>{event.clientName ?? "An unnamed agent"}</bdi>
                       </Link>
                     </>
                   ) : null}

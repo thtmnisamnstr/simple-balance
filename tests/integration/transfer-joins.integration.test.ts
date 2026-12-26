@@ -522,6 +522,43 @@ integration("the two halves of a transfer", () => {
       await createTransaction(actor, typed(savings), key());
     });
 
+    // The dry run counted none of these, and the import after it marked one.
+    it("marks a transfer on the half's own day, before a file is staged and after", async () => {
+      await join(
+        await stage(arrived("210", { date: "2026-03-12" })),
+        await enter(left("210")),
+        "committed",
+      );
+      const { csv } = await exportTransactionsCsv(actor, {});
+      const [head, line] = csv.trim().split(/\r?\n/);
+      const from = (account: string) =>
+        [
+          head,
+          line!
+            .replace("2026-03-03", "2026-03-12")
+            .replaceAll("CARD AUTOPAY", "Payment received")
+            .replaceAll("Checking", account)
+            .replaceAll(checking, account === "Checking" ? checking : savings),
+        ].join("\n");
+      const load = (account: string, dryRun: boolean) =>
+        stageCsv(actor, {
+          csv: from(account),
+          fileName: "copy.csv",
+          idempotencyKey: key(),
+          accountColumn: "account_name",
+          dryRun,
+        });
+      for (const [account, alike] of [
+        ["Checking", 1],
+        // Money from somewhere else is another payment.
+        ["Savings", 0],
+      ] as const) {
+        expect(await load(account, true)).toMatchObject({ validCount: 1, duplicateCount: alike });
+        expect(await load(account, false)).toMatchObject({ validCount: 1, duplicateCount: alike });
+      }
+      expect(await queued("duplicate")).toHaveLength(1);
+    });
+
     it("is refused when an edit of many would make a row into it", async () => {
       await join(await stage(arrived("210")), await enter(left("210")), "committed");
       const [later, whole] = [
@@ -800,6 +837,27 @@ integration("the two halves of a transfer", () => {
       await undoTransferJoin(actor, made.id, made.transfer.version);
       expect(await sides()).toEqual(before);
       expect(await getTransaction(actor, booked.id)).toMatchObject({ templateId: template.id });
+    });
+
+    it("joins a row whose template has been deleted, to a row and to an entry", async () => {
+      const template = await createTransactionTemplate(actor, {
+        name: "Card payment",
+        draft: { type: "withdrawal" },
+      });
+      const waiting = await stage(left("210", { templateId: template.id }));
+      const other = await stage(left("55", { templateId: template.id }));
+      const booked = await enter(arrived("55"));
+      await deleteTransactionTemplate(actor, template.id, template.version);
+      const made = await join(waiting, await stage(arrived("210")));
+      expect((await getStage(actor, made.transfer.id)).draft).toMatchObject({
+        type: "transfer",
+        templateId: template.id,
+      });
+      await join(other, booked, "committed");
+      expect(await getTransaction(actor, booked.id)).toMatchObject({
+        type: "transfer",
+        templateId: template.id,
+      });
     });
 
     it("follows a category and a payee merged while it was joined", async () => {

@@ -266,6 +266,17 @@ integration("a list of domains and addresses admits exactly those", () => {
     });
   });
 
+  // The status and the code are what a program reads, so only the sentence says
+  // which of the two it was.
+  it("says there was no address, rather than that it is not allowed", async () => {
+    const response = await signUp(app, { name: "Nobody", password: "a-perfectly-good-password" });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      code: "REGISTRATION_CLOSED",
+      message: "Registering needs an email address, and this request carried none.",
+    });
+  });
+
   // A subdomain is a different domain, and may be under someone else's control.
   it("does not admit a subdomain of an allowed domain", async () => {
     const response = await signUp(app, {

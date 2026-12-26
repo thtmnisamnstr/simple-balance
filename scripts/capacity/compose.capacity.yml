@@ -26,6 +26,9 @@ services:
   postgres:
     image: ${CAPACITY_POSTGRES_IMAGE:-postgres:18}
     restart: unless-stopped
+    # The deployment's, from deploy/compose/single/compose.postgres.yml. Without
+    # it a run at the `large` settings measures reports failing.
+    shm_size: 2gb
     command:
       - postgres
       # The `small` row of docs/deployment-sizing.md.

@@ -202,6 +202,19 @@ The defaults describe a spinning disk: `random_page_cost` of 4.0 tells the
 planner a random read costs four sequential ones, and it is why an untuned
 PostgreSQL prefers a sequential scan over the index that would have answered.
 
+**`/dev/shm` is 2 GB at every size, and it is the container's setting rather
+than PostgreSQL's.** A parallel hash join keeps the table its workers share
+there, and Docker and Kubernetes both give a container 64 MB of it whatever the
+machine has. A report over two million entries is past that at `medium`'s and
+`large`'s `work_mem`, and it fails with `could not resize shared memory segment`
+rather than running slower. Eleven of them at once, one for every connection the
+application and its maintenance hold, took 253 MB at `small`'s setting, 403 MB
+at `medium`'s and 1,535 MB at `large`'s. It is a ceiling and reserves nothing,
+so the smaller sizes carry the same one. The compose file says `shm_size: 2gb`
+and the Helm chart mounts an in-memory volume with the same limit; the trial in
+`compose.distributed.yml`, which leaves `work_mem` at PostgreSQL's own 4 MB, has
+256 MB.
+
 `max_connections` is the sixth, and it is a setting rather than a column because
 it does not move with the machine's memory in the same way:
 `simple-balance:databaseMaxConnections`, default 50, floor 10. See
@@ -210,7 +223,8 @@ it does not move with the machine's memory in the same way:
 **A database you bring yourself takes the same table.** Set these wherever that
 server takes its configuration — a managed service's parameter group, or
 `postgresql.conf` and `ALTER SYSTEM` on one you keep — and pick the column by
-that server's memory rather than by this machine's.
+that server's memory rather than by this machine's. One you run in a container
+of your own needs `--shm-size=2g` as well.
 
 ### `small` on Oracle Cloud
 

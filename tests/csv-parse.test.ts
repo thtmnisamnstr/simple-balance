@@ -1,7 +1,7 @@
 import Papa from "papaparse";
 import { describe, expect, it } from "vitest";
 import { parseCsvFile, previewCsvFile } from "../src/server/csv-parse.js";
-import { describeCsv } from "../src/shared/csv.js";
+import { csvPreviewInputSchema, describeCsv, EMPTY_FILE } from "../src/shared/csv.js";
 
 /** Past the size a file is read in place, so these go through the worker. */
 const pad = "x".repeat(400);
@@ -57,6 +57,14 @@ describe("a CSV file parsed off the main thread", () => {
       [1, "TooManyFields"],
       [2, "TooFewFields"],
     ]);
+  });
+
+  it("says what is wrong with a file that has no columns in words", async () => {
+    const { errors } = await previewCsvFile("Date\n2026-01-01\n");
+    expect(errors).toEqual([expect.stringMatching(/^No comma, semicolon, tab or bar was found/)]);
+    expect((await previewCsvFile("\n\n\n")).errors).toEqual([EMPTY_FILE]);
+    const empty = csvPreviewInputSchema.safeParse({ csv: "" });
+    expect(empty.error?.issues.map(({ message }) => message)).toEqual([EMPTY_FILE]);
   });
 
   it("reads rows that end another way than the headings do", async () => {

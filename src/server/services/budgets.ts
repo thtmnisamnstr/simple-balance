@@ -27,6 +27,7 @@ import {
   type BudgetPlanRow,
 } from "../db/schema.js";
 import {
+  assertRangeInOrder,
   canonicalDecimal,
   decimal,
   lockCategoryNamespace,
@@ -403,6 +404,24 @@ async function requireBudgetableTarget(
 }
 
 /**
+ * A period in a refusal, as a person reads one: "June 2026", "the week of Jun
+ * 1, 2026". The stored dates are in the refusal's details, for a program.
+ */
+const periodInWords = (unit: BudgetPeriodUnit, start: string) => {
+  const [year, month, day] = start.split("-").map(Number);
+  const written = (options: Intl.DateTimeFormatOptions) =>
+    new Date(Date.UTC(year!, month! - 1, day!)).toLocaleDateString("en-US", {
+      year: "numeric",
+      timeZone: "UTC",
+      ...options,
+    });
+  if (unit === "month") return written({ month: "long" });
+  if (unit === "year") return String(year);
+  if (unit === "quarter") return `Q${Math.floor((month! - 1) / 3) + 1} ${year}`;
+  return `the week of ${written({ month: "short", day: "numeric" })}`;
+};
+
+/**
  * Two plans covering one period would make the amount depend on which row was
  * read first, so the windows for one target may not overlap.
  *
@@ -462,10 +481,10 @@ async function assertNoOverlap(
     const startsInSamePeriod = clash.activeFrom >= window.activeFrom;
     throw validationError(
       startsInSamePeriod
-        ? `That ${target.groupId != null ? "group" : "category"}'s budget already starts on ${clash.activeFrom}, which is this period or later. Change that budget's amount instead, or set an amount for one period only.`
-        : `Another budget for this ${target.groupId != null ? "group" : "category"} already covers the period starting ${clash.activeFrom}${
+        ? `That ${target.groupId != null ? "group" : "category"}'s budget already starts in ${periodInWords(target.periodUnit, clash.activeFrom)}, which is this period or later. Change that budget's amount instead, or set an amount for one period only.`
+        : `Another budget for this ${target.groupId != null ? "group" : "category"} already covers ${periodInWords(target.periodUnit, clash.activeFrom)}${
             clash.activeTo
-              ? ` through the one starting ${clash.activeTo}`
+              ? ` through ${periodInWords(target.periodUnit, clash.activeTo)}`
               : " and every period after it"
           }. Windows are whole periods, so end that one at the period before this one starts.`,
       {
@@ -510,7 +529,15 @@ export async function listBudgetPlans(actor: Actor) {
       ),
     )
     .where(eq(budgetPlans.userId, actor.userId))
-    .orderBy(asc(categories.name), asc(categoryGroups.name), asc(budgetPlans.activeFrom));
+    // The id last. One category can have a budget by the month and another by
+    // the year from the same day, and nothing before it tells those two apart,
+    // so an edit to either was enough to swap them.
+    .orderBy(
+      asc(categories.name),
+      asc(categoryGroups.name),
+      asc(budgetPlans.activeFrom),
+      asc(budgetPlans.id),
+    );
   return rows.map((row) => planView(row.plan, targetNameOf(row.categoryName, row.groupName)));
 }
 
@@ -645,7 +672,7 @@ export async function updateBudgetPlan(
     const activeFrom = parsed.activeFrom
       ? await truncatePeriod(tx, before.periodUnit, parsed.activeFrom)
       : before.activeFrom;
-    // Absent leaves the end alone, null ends it, a date moves it. The same
+    // Absent leaves the end alone, null takes it off, a date moves it. The same
     // three-way patch the templates already use, so it reads the same way.
     const activeTo =
       parsed.activeTo === undefined
@@ -655,7 +682,8 @@ export async function updateBudgetPlan(
           : await truncatePeriod(tx, before.periodUnit, parsed.activeTo);
     if (activeTo !== null && activeTo < activeFrom) {
       throw validationError(
-        `A budget cannot end before it starts. This one runs from ${activeFrom}, and ending it on ${activeTo} would be earlier than that. Move the start as well, or delete the budget.`,
+        `A budget cannot end before it starts. This one runs from ${periodInWords(before.periodUnit, activeFrom)}, and ending it in ${periodInWords(before.periodUnit, activeTo)} would be earlier than that. Choose a later end, or delete the budget.`,
+        { activeFrom, activeTo, fields: ["activeTo"] },
       );
     }
     await assertNoOverlap(
@@ -841,7 +869,8 @@ async function resolveCarry(
     : null;
   if (targetDate !== null && targetDate < activeFrom) {
     throw validationError(
-      `A sinking fund cannot be needed before it starts saving. This one starts in the period beginning ${activeFrom} and the target period begins ${targetDate}.`,
+      `A sinking fund cannot be needed before it starts saving. This one starts in ${periodInWords(periodUnit, activeFrom)} and is needed by ${periodInWords(periodUnit, targetDate)}.`,
+      { activeFrom, targetDate, fields: ["targetDate"] },
     );
   }
   // The rest are shared, because an import previews the budgets it is about
@@ -1054,7 +1083,13 @@ export async function listBudgetEntries(actor: Actor) {
       ),
     )
     .where(eq(budgetEntries.userId, actor.userId))
-    .orderBy(asc(budgetEntries.periodStart), asc(categories.name), asc(categoryGroups.name));
+    // The id last, as the plans above and for the same reason: two currencies.
+    .orderBy(
+      asc(budgetEntries.periodStart),
+      asc(categories.name),
+      asc(categoryGroups.name),
+      asc(budgetEntries.id),
+    );
   return rows.map((row) => entryView(row.entry, targetNameOf(row.categoryName, row.groupName)));
 }
 
@@ -1082,6 +1117,7 @@ export async function listBudgetEntries(actor: Actor) {
  */
 export async function getBudgetReport(actor: Actor, input: unknown): Promise<BudgetReportView> {
   const parsed = budgetReportQuerySchema.parse(input);
+  assertRangeInOrder(parsed);
   const { timezone } = await getPreferences(actor);
   const today = todayIn(timezone);
   const requestedEnd = parsed.end ?? today;
@@ -1093,12 +1129,6 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   // start that was asked for is honored as it stands, the way every other
   // report clips to the window rather than to the period.
   const start = parsed.start ?? (await truncatePeriod(getDb(), parsed.periodUnit, asOf));
-  // Refused rather than answered with nothing, the way every other report
-  // refuses it. An empty reply to a backwards range reads as "no budgets",
-  // which is a different and wrong answer.
-  if (parsed.start && parsed.end && parsed.start > parsed.end) {
-    throw validationError("Start date must be on or before end date");
-  }
   if (start > asOf) {
     return {
       periodUnit: parsed.periodUnit,
@@ -1511,7 +1541,11 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
       perimeter.get(`${period.periodStart}:${period.currency}`) ?? ZERO,
     );
     const envelopes = period.rows.filter((row) => row.carriedIn !== null);
-    const groupEnvelopes = period.groups.filter((row) => row.carriedIn !== null);
+    // A group that adds up its categories holds no envelope of its own. What it
+    // carries is theirs, which the rows above have claimed already.
+    const groupEnvelopes = period.groups.filter(
+      (row) => row.policy === "standalone" && row.carriedIn !== null,
+    );
     if (envelopes.length === 0 && groupEnvelopes.length === 0) continue;
     const positive = (row: { remaining: string | null }) =>
       decimal(row.remaining ?? ZERO).cmp(0) > 0 ? decimal(row.remaining ?? ZERO) : decimal(ZERO);
@@ -1739,6 +1773,16 @@ function sumChildBudgets(
       row.available = available;
       row.remaining = canonicalDecimal(decimal(available).minus(row.actual));
       row.source = "sum";
+      // And what they carried, or the row says a budget and an available that
+      // differ by a figure it does not give.
+      const carried = (of: "carriedIn" | "carriedOut") => {
+        const held = budgeted.flatMap((member) => member[of] ?? []);
+        return held.length === 0
+          ? null
+          : canonicalDecimal(held.reduce((sum, one) => sum.plus(one), decimal(ZERO)));
+      };
+      row.carriedIn = carried("carriedIn");
+      row.carriedOut = carried("carriedOut");
     }
   }
 }

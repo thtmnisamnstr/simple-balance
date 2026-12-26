@@ -250,6 +250,12 @@ describe("contrast, from the tokens", () => {
   const FADES_NO_TEXT: Record<string, string> = {
     '.button[aria-disabled="true"]':
       "A button that is working: disabled in all but focus (13.3), so the exemption a disabled control has is the one it needs.",
+    '.row-actions button[aria-disabled="true"], .icon-button[aria-disabled="true"]':
+      "The same in a row and on a dialog's Close, held while a save runs.",
+    '.table-wrap[aria-busy="true"], .metric-grid[aria-busy="true"], .register-body[aria-busy="true"]':
+      "Figures and rows still here from the last answer while the next one is read, which is text about to be replaced: for the length of one read, at a fade that leaves an amount in `--ink` at 6:1.",
+    "@keyframes updating-appear from":
+      "Where “Updating…” starts, so that an answer that comes at once never shows it.",
     "@keyframes busy-pulse 50%":
       "A step of the `busy-pulse` keyframes, which only `.animate-spin` uses: the spinner glyph inside a busy button, under reduced motion.",
     "@keyframes house-ad-drop from":
@@ -346,13 +352,14 @@ describe("a chart's series", () => {
     ] as const) {
       const series = Object.keys(palette).filter((token) => /^--series-\d+$/.test(token));
       expect(series.length, `${name} has its series`).toBeGreaterThanOrEqual(10);
-      for (const token of series) {
+      // And the gray everything past the tenth is added up in.
+      for (const token of [...series, "--line-strong"]) {
         measured += 1;
         const value = ratio(palette[token]!, palette["--surface"]!);
         if (value < 3) failures.push(`${name} ${token} ${value.toFixed(2)}:1`);
       }
     }
-    expect(measured).toBeGreaterThanOrEqual(20);
+    expect(measured).toBeGreaterThanOrEqual(22);
     expect(failures).toEqual([]);
   });
 });
@@ -370,6 +377,16 @@ describe("a link inside an alert", () => {
     expect(rule, ".alert a").toBeDefined();
     expect(rule!.body).toMatch(/text-decoration:\s*underline/);
     expect(rule!.body).toMatch(/color:\s*inherit/);
+  });
+});
+
+describe("a link in a sentence", () => {
+  // Green on the ink around it is 2.50:1 in light and 1.77:1 in dark, and a
+  // sentence is where nothing else says which words are the link.
+  it("is underlined", () => {
+    const rule = blocks(css).find((block) => block.selector.trim() === ":is(p, small) a");
+    expect(rule, ":is(p, small) a").toBeDefined();
+    expect(rule!.body).toMatch(/text-decoration:\s*underline/);
   });
 });
 

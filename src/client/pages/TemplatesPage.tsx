@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutTemplate, Pencil, Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useMemo, useRef, useState } from "react";
 import { api, json, type Account, type Category, type TransactionTemplate } from "../api.js";
 import {
   Alert,
@@ -27,20 +27,21 @@ import {
   useConfirm,
 } from "../components.js";
 import {
+  compareMoney,
   formatDate,
   formatTime,
-  compareMoney,
-  formatMoney,
   moneyLabel,
   movementSign,
+  signedMoney,
 } from "../money.js";
-import { TemplateForm } from "../forms.js";
+import { CategoryPicker, TemplateForm, useNotificationsAvailable } from "../forms.js";
 import { MoneyInput } from "../MoneyInput.js";
 import { Link, useLocation } from "../router.js";
 import { allTimeSearch } from "../date-range.js";
-import { newIdempotencyKey } from "../idempotency.js";
+import { retainedIdempotencyKey } from "../idempotency.js";
 import type { TransactionTemplateBulkPatch, DraftAccountField } from "../../shared/domain.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
+import { type Notice, NoticeAlert, type SavedAs, tellSaved } from "../notice.js";
 import { BulkEditTagFields, bulkTagPatch } from "../bulk-edit.js";
 import { shownDraftTags, tagChoice } from "../tag-choice.js";
 import { EntryMarks, useTags } from "../tags.js";
@@ -62,21 +63,28 @@ type TemplateSortField =
  * Which fields a mass edit offers.
  *
  * `name` is missing on purpose: names are unique per person, so one name across
- * many rows is a request that cannot be satisfied. `type` is set-only, because
- * a draft has to have one.
+ * many rows is a request that cannot be satisfied. So are the date and the
+ * split: the parity register in `tests/mcp-parity.test.ts` says why for each.
  */
 const BULK_FIELDS = [
-  { key: "type", label: "Type", clearable: false },
-  { key: "payee", label: "Payee", clearable: true },
-  { key: "fromAccountId", label: "From account", clearable: true },
-  { key: "toAccountId", label: "To account", clearable: true },
-  { key: "amount", label: "Amount", clearable: true },
-  { key: "categoryId", label: "Category", clearable: true },
-  { key: "description", label: "Description", clearable: true },
-  { key: "notes", label: "Notes", clearable: true },
+  { key: "type", label: "Type" },
+  { key: "payee", label: "Payee" },
+  { key: "fromAccountId", label: "From account" },
+  { key: "toAccountId", label: "To account" },
+  { key: "amount", label: "Amount" },
+  { key: "destinationAmount", label: "Amount received" },
+  { key: "categoryId", label: "Category" },
+  // Sent from the Category control, which takes a name nothing here answers to.
+  { key: "categoryName", label: "Category" },
+  { key: "description", label: "Description" },
+  { key: "notes", label: "Notes" },
 ] as const;
 
 type BulkField = (typeof BULK_FIELDS)[number]["key"];
+const bulkFieldValues = <T,>(value: T) =>
+  Object.fromEntries(BULK_FIELDS.map(({ key }) => [key, value])) as Record<BulkField, T>;
+const noBulkActions = () => bulkFieldValues<BulkAction>("leave");
+const emptyBulkValues = () => ({ ...bulkFieldValues(""), type: "withdrawal" });
 const noBulkTags = () => ({ addTags: false, removeTags: false });
 const emptyBulkTags = () => ({ addTags: tagChoice(), removeTags: tagChoice() });
 type BulkAction = "leave" | "set" | "clear";
@@ -116,13 +124,27 @@ const categoryName = (categories: Category[] | undefined, id: string | undefined
 
 /**
  * What a template's category column says, whether it holds one category or a
- * split. A template's legs carry no amounts of their own, so the first is as
- * good a name for the row as any and the badge carries the rest.
+ * split, or undefined for blank. A template's legs carry no amounts of their
+ * own, so the first is as good a name for the row as any and the badge carries
+ * the rest. A transfer is filed under nothing, whatever an earlier mass edit
+ * stored on it, and using the template leaves that out.
  */
-function categoryLabel(categories: Category[] | undefined, template: TransactionTemplate) {
-  const legs = template.draft.legs;
-  if (!legs?.length) return categoryName(categories, template.draft.categoryId);
-  return categoryName(categories, legs[0]!.categoryId) ?? legs[0]!.categoryName ?? undefined;
+function categoryLabel(categories: Category[] | undefined, { draft }: TransactionTemplate) {
+  if (draft.type === "transfer") return undefined;
+  const held = draft.legs?.length ? draft.legs[0]! : draft;
+  const name = categoryName(categories, held.categoryId) ?? held.categoryName;
+  return name ?? (held.categoryId || draft.legs?.length ? "Unavailable" : undefined);
+}
+
+/** The frozen account a template or a recurrence would put an entry on, if one is. */
+export function frozenAccountNamed(
+  accounts: Account[] | undefined,
+  draft: { type?: string; fromAccountId?: string; toAccountId?: string },
+) {
+  const named = (["fromAccountId", "toAccountId"] as const)
+    .filter((side) => !draft.type || accountAllowed(side, draft.type))
+    .map((side) => draft[side]);
+  return accounts?.find((account) => account.frozen && named.includes(account.id));
 }
 
 function accountLabel(accounts: Account[] | undefined, template: TransactionTemplate) {
@@ -138,6 +160,15 @@ function accountLabel(accounts: Account[] | undefined, template: TransactionTemp
   if (!id) return null;
   return accountName(accounts, id) ?? "Unavailable";
 }
+
+/** Whether the search and the type filter leave a template in the list. */
+const found = ({ name, draft }: TransactionTemplate, search: string, type: string) => {
+  const term = search.trim().toLowerCase();
+  return (
+    (!type || draft.type === type) &&
+    [name, draft.payee, draft.notes].some((value) => (value ?? "").toLowerCase().includes(term))
+  );
+};
 
 export default function TemplatesPage() {
   const queryClient = useQueryClient();
@@ -162,30 +193,13 @@ export default function TemplatesPage() {
   const [bulkEditing, setBulkEditing] = useState(false);
   // A value the panel refuses before sending, in the panel's own words.
   const [bulkProblem, setBulkProblem] = useState("");
-  const [notice, setNotice] = useState("");
-  const [actions, setActions] = useState<Record<BulkField, BulkAction>>({
-    type: "leave",
-    payee: "leave",
-    fromAccountId: "leave",
-    toAccountId: "leave",
-    amount: "leave",
-    categoryId: "leave",
-    description: "leave",
-    notes: "leave",
-  });
-  const [values, setValues] = useState<Record<BulkField, string>>({
-    type: "withdrawal",
-    payee: "",
-    fromAccountId: "",
-    toAccountId: "",
-    amount: "",
-    categoryId: "",
-    description: "",
-    notes: "",
-  });
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [actions, setActions] = useState(noBulkActions);
+  const [values, setValues] = useState(emptyBulkValues);
   const [tagsEnabled, setTagsEnabled] = useState(noBulkTags);
   const [tagValues, setTagValues] = useState(emptyBulkTags);
   const { tags } = useTags();
+  const notificationsAvailable = useNotificationsAvailable();
   const bulkTags = bulkTagPatch(tagsEnabled, tagValues, tags);
   const removal = useConfirm<TransactionTemplate>();
   const bulkRemoval = useConfirm<number>();
@@ -198,9 +212,11 @@ export default function TemplatesPage() {
     queryKey: ["accounts"],
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
+  // The archived ones too: a template goes on naming a category that was put
+  // away, and the column said "Unavailable" of one that is still here.
   const categories = useQuery({
-    queryKey: ["categories"],
-    queryFn: () => api<Category[]>("/api/v1/categories"),
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
 
   const currencyFor = (template: TransactionTemplate) => {
@@ -214,14 +230,7 @@ export default function TemplatesPage() {
   };
 
   const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const rows = (templates.data ?? []).filter((template) => {
-      if (typeFilter && template.draft.type !== typeFilter) return false;
-      if (!term) return true;
-      return [template.name, template.draft.payee, template.draft.notes]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(term));
-    });
+    const rows = (templates.data ?? []).filter((template) => found(template, search, typeFilter));
     const key = (template: TransactionTemplate) => {
       switch (sort.field) {
         case "name":
@@ -234,11 +243,10 @@ export default function TemplatesPage() {
           return accountLabel(accounts.data, template);
         case "used":
           return template.totalTransactionCount ?? 0;
-        // Ranked rather than alphabetical: a reminder still to come outranks one
-        // that has already gone, which outranks no reminder at all. Sorting this
-        // column is somebody asking what they are going to be told about.
-        case "reminder":
-          return template.notification ? (template.notification.nextNotificationDate ? 2 : 1) : 0;
+        case "reminder": {
+          const { nextNotificationDate, time } = template.notification ?? {};
+          return nextNotificationDate ? `${nextNotificationDate} ${time}` : null;
+        }
         default:
           return categoryLabel(categories.data, template) ?? null;
       }
@@ -252,7 +260,12 @@ export default function TemplatesPage() {
             ? (sort.direction === "asc" ? 1 : -1) *
               compareMoney(left.draft.amount, right.draft.amount)
             : compareForSort(left.draft.amount ?? null, right.draft.amount ?? null, sort.direction)
-          : compareForSort(key(left), key(right), sort.direction);
+          : compareForSort(key(left), key(right), sort.direction) ||
+            // One that has already gone after every one still to come, and
+            // before no reminder at all, whichever way the dates run.
+            (sort.field === "reminder"
+              ? Number(right.notification !== null) - Number(left.notification !== null)
+              : 0);
       // Name breaks every tie, so a page of rows that match on the sorted
       // column keeps a stable order across renders.
       return order || left.name.localeCompare(right.name);
@@ -294,24 +307,27 @@ export default function TemplatesPage() {
   const selectAllMatching = () =>
     setSelection(Object.fromEntries(filtered.map((template) => [template.id, template.version])));
 
+  // By what was sent, so one whose answer was lost is sent again as itself.
+  const bulkKeys = useRef(new Map<string, string>());
+  const keyFor = (request: object) => retainedIdempotencyKey(bulkKeys.current, request);
+
   const afterBulk = async (message: string) => {
+    bulkKeys.current.clear();
     clearSelection();
     setBulkEditing(false);
-    setNotice(message);
+    setNotice({ kind: "success", message });
     await queryClient.invalidateQueries({ queryKey: ["transaction-templates"] });
   };
 
   const bulkEdit = useMutation({
-    mutationFn: (patch: TransactionTemplateBulkPatch) =>
-      api<{ changedCount: number }>(
+    mutationFn: (patch: TransactionTemplateBulkPatch) => {
+      const request = { selection: { items: selectionItems }, patch };
+      return api<{ changedCount: number }>(
         "/api/v1/transaction-templates/bulk-edit",
-        json({
-          selection: { items: selectionItems },
-          patch,
-          idempotencyKey: newIdempotencyKey(),
-        }),
-      ),
-    onMutate: () => setNotice(""),
+        json({ ...request, idempotencyKey: keyFor(request) }),
+      );
+    },
+    onMutate: () => setNotice(null),
     onSuccess: (result) =>
       afterBulk(
         `${formatCount(result.changedCount)} template${result.changedCount === 1 ? "" : "s"} changed.`,
@@ -319,15 +335,14 @@ export default function TemplatesPage() {
   });
 
   const bulkDelete = useMutation({
-    mutationFn: () =>
-      api<{ changedCount: number }>(
+    mutationFn: () => {
+      const request = { selection: { items: selectionItems } };
+      return api<{ changedCount: number }>(
         "/api/v1/transaction-templates/bulk-delete",
-        json({
-          selection: { items: selectionItems },
-          idempotencyKey: newIdempotencyKey(),
-        }),
-      ),
-    onMutate: () => setNotice(""),
+        json({ ...request, idempotencyKey: keyFor(request) }),
+      );
+    },
+    onMutate: () => setNotice(null),
     onSuccess: (result) =>
       afterBulk(
         `${formatCount(result.changedCount)} template${result.changedCount === 1 ? "" : "s"} deleted.`,
@@ -345,15 +360,26 @@ export default function TemplatesPage() {
     // (`web.md` 13.3). The page's notice takes focus, as a bulk delete's does.
     // And it is cleared when the next press starts, because it is about the
     // last one: left up, it sat beside the next delete's refusal.
-    onMutate: () => setNotice(""),
+    onMutate: () => setNotice(null),
     onSuccess: async (_result, template) => {
       clearSelection();
-      setNotice(`Template “${template.name}” deleted.`);
+      setNotice({ kind: "success", message: `Template “${template.name}” deleted.` });
       await queryClient.invalidateQueries({
         queryKey: ["transaction-templates"],
       });
     },
   });
+
+  const templateSaved = (saved: TransactionTemplate, verb: SavedAs) => {
+    for (const last of [bulkEdit, bulkDelete, deletion]) last.reset();
+    tellSaved(setNotice, `Template “${saved.name}”`, verb, {
+      shown: found(saved, search, typeFilter),
+      show: () => {
+        setSearch("");
+        setTypeFilter("");
+      },
+    });
+  };
 
   // The one currency every selected template's account shares, which is the
   // only one the mass edit's "New amount" can honestly name. A mixed selection
@@ -361,38 +387,56 @@ export default function TemplatesPage() {
   const selectedCurrencies = new Set(selectedTemplates.map((template) => currencyFor(template)));
   const selectionCurrency =
     selectedCurrencies.size === 1 ? ([...selectedCurrencies][0] ?? undefined) : undefined;
-  const selectedTypes = new Set(
-    selectedTemplates.map((template) =>
-      actions.type === "set" ? values.type : template.draft.type,
-    ),
-  );
+  /** What a selected template will hold once the choices above are applied. */
+  const afterEdit = (template: TransactionTemplate, field: "type" | DraftAccountField) =>
+    actions[field] === "leave"
+      ? template.draft[field]
+      : actions[field] === "set"
+        ? values[field]
+        : undefined;
+  const selectedTypes = new Set(selectedTemplates.map((template) => afterEdit(template, "type")));
   const sideUnavailable = (field: DraftAccountField) =>
     [...selectedTypes].some((type) => type && !accountAllowed(field, type));
+  // One received amount says one rate, so it is offered only where every
+  // template moves money between the same two currencies.
+  const currencyPairs = new Set(
+    selectedTemplates.map((template) => {
+      const [sent, received] = (["fromAccountId", "toAccountId"] as const).map(
+        (side) =>
+          accounts.data?.find((account) => account.id === afterEdit(template, side))?.currency,
+      );
+      return afterEdit(template, "type") === "transfer" && sent && received && sent !== received
+        ? `${sent} ${received}`
+        : "";
+    }),
+  );
+  const [receivedPair = ""] = currencyPairs.size === 1 ? currencyPairs : [];
+  const transfersSelected = selectedTypes.has("transfer");
+  /** Why "Set to" is not offered for a field, or nothing where it is. */
+  const cannotSet = (field: BulkField) => {
+    if (field === "fromAccountId" && sideUnavailable(field)) {
+      return "A deposit has no source account, so this cannot be set for everything selected.";
+    }
+    if (field === "toAccountId" && sideUnavailable(field)) {
+      return "A withdrawal has no destination account, so this cannot be set for everything selected.";
+    }
+    if (field === "destinationAmount" && !receivedPair) {
+      return "This can be set only when everything selected is a transfer between the same two currencies.";
+    }
+    if (field === "categoryId" && transfersSelected && selectedTypes.size === 1) {
+      return "A transfer has no category, so there is nothing here to set one on.";
+    }
+    return undefined;
+  };
+  const actionFor = (field: BulkField): BulkAction =>
+    actions[field] === "set" && cannotSet(field) ? "leave" : actions[field];
 
   const resetBulkForm = () => {
     setBulkProblem("");
     setTagsEnabled(noBulkTags());
     setTagValues(emptyBulkTags());
-    setActions({
-      type: "leave",
-      payee: "leave",
-      fromAccountId: "leave",
-      toAccountId: "leave",
-      amount: "leave",
-      categoryId: "leave",
-      description: "leave",
-      notes: "leave",
-    });
-    setValues({
-      type: "withdrawal",
-      payee: "",
-      fromAccountId: "",
-      toAccountId: "",
-      amount: "",
-      categoryId: "",
-      description: "",
-      notes: "",
-    });
+    setActions(noBulkActions());
+    setValues(emptyBulkValues());
   };
 
   const setTargetType = (type: string) => {
@@ -416,7 +460,16 @@ export default function TemplatesPage() {
     if (bulkTags.blockedBecause) return;
     const patch: Record<string, unknown> = { ...bulkTags.patch };
     for (const field of BULK_FIELDS) {
-      const action = actions[field.key];
+      // The Category control's answer is an id where the name is one of this
+      // ledger's, and the name where it is not. Clearing the id clears both.
+      const byName =
+        actionFor("categoryId") === "set" && !values.categoryId && values.categoryName.trim();
+      if (field.key === "categoryName") {
+        if (byName) patch[field.key] = byName;
+        continue;
+      }
+      if (field.key === "categoryId" && byName) continue;
+      const action = actionFor(field.key);
       if (action === "leave") continue;
       if (action === "clear") {
         patch[field.key] = null;
@@ -442,7 +495,7 @@ export default function TemplatesPage() {
   const anyChange =
     tagsEnabled.addTags ||
     tagsEnabled.removeTags ||
-    BULK_FIELDS.some((field) => actions[field.key] !== "leave");
+    BULK_FIELDS.some((field) => actionFor(field.key) !== "leave");
   /**
    * Split in two, because the two belong in different places and one of them
    * was blanking the list.
@@ -483,9 +536,15 @@ export default function TemplatesPage() {
             : actionError.message}
         </Alert>
       ) : null}
-      {notice ? (
-        <Alert kind="success" takeFocus>
-          {notice}
+      {notice ? <NoticeAlert notice={notice} /> : null}
+
+      {/* Once for the list rather than on every badge: it is one fact about the
+          deployment, and it makes every send time below it untrue. */}
+      {notificationsAvailable === false &&
+      templates.data?.some((template) => template.notification?.nextNotificationDate) ? (
+        <Alert kind="info">
+          This deployment has no mail server configured, so none of the reminders below will be sent
+          until one is.
         </Alert>
       ) : null}
 
@@ -567,6 +626,7 @@ export default function TemplatesPage() {
         <Skeleton height={120} label="Loading templates…" />
       ) : filtered.length === 0 ? (
         <EmptyState
+          level={2}
           icon={LayoutTemplate}
           title={templates.data?.length ? "No templates match" : "No templates yet"}
           body={
@@ -618,13 +678,7 @@ export default function TemplatesPage() {
                     sort={sort}
                     onSort={setSort}
                   />
-                  <SortableHeader
-                    field="reminder"
-                    label="Reminder"
-                    lean="descending"
-                    sort={sort}
-                    onSort={setSort}
-                  />
+                  <SortableHeader field="reminder" label="Reminder" sort={sort} onSort={setSort} />
                   <th scope="col">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -633,7 +687,8 @@ export default function TemplatesPage() {
               <tbody>
                 {visible.map((template) => {
                   const account = accountLabel(accounts.data, template);
-                  const category = categoryName(categories.data, template.draft.categoryId);
+                  const category = categoryLabel(categories.data, template);
+                  const uses = template.totalTransactionCount ?? 0;
                   return (
                     <tr key={template.id}>
                       <td className="checkbox-cell">
@@ -660,36 +715,41 @@ export default function TemplatesPage() {
                       <td>
                         {template.draft.payee ?? <span className="template-blank">blank</span>}
                       </td>
-                      <td>{account ? account : <span className="template-blank">blank</span>}</td>
+                      <td>
+                        {account ? (
+                          <div className="cell-with-badge">
+                            <span>{account}</span>
+                            {frozenAccountNamed(accounts.data, template.draft) ? (
+                              <Badge tone="amber">Frozen</Badge>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="template-blank">blank</span>
+                        )}
+                      </td>
                       <td>
                         {template.draft.legs?.length ? (
                           <div className="cell-with-badge">
-                            <span>{categoryLabel(categories.data, template) ?? "Unavailable"}</span>
+                            <span>{category}</span>
                             <Badge tone="blue">
                               Split · {formatCount(template.draft.legs.length)}
                             </Badge>
                           </div>
-                        ) : template.draft.categoryId ? (
-                          (category ?? "Unavailable")
                         ) : (
-                          <span className="template-blank">blank</span>
+                          (category ?? <span className="template-blank">blank</span>)
                         )}
                       </td>
                       <td
                         className={`align-right money ${movementSign(template.draft.type).className}`}
                       >
                         {template.draft.amount ? (
-                          <>
-                            {movementSign(template.draft.type).sign}
-                            {(() => {
-                              const currency = currencyFor(template);
-                              // The bare number when the account is gone: a
-                              // currency symbol nobody chose is a claim.
-                              return currency
-                                ? formatMoney(template.draft.amount, currency)
-                                : template.draft.amount;
-                            })()}
-                          </>
+                          // The bare number when the account is gone: a
+                          // currency symbol nobody chose is a claim.
+                          signedMoney(
+                            movementSign(template.draft.type).sign,
+                            template.draft.amount,
+                            currencyFor(template),
+                          )
                         ) : (
                           <span className="template-blank">blank</span>
                         )}
@@ -709,9 +769,9 @@ export default function TemplatesPage() {
                             pathname: `/templates/${template.id}`,
                             search: allTimeSearch(location.search),
                           }}
-                          aria-label={`Transactions from ${template.name}`}
+                          aria-label={`${formatCount(uses)} transaction${uses === 1 ? "" : "s"} from ${template.name}`}
                         >
-                          {template.totalTransactionCount ?? 0}
+                          {formatCount(uses)}
                         </Link>
                         {template.stagedTransactionCount ? (
                           <span className="table-subtitle">
@@ -766,7 +826,7 @@ export default function TemplatesPage() {
             totalCount={filtered.length}
             totalPages={totalPages}
             onPageChange={setPage}
-            itemLabel="templates"
+            itemLabel={{ one: "template", many: "templates" }}
           />
         </div>
       )}
@@ -782,6 +842,7 @@ export default function TemplatesPage() {
             accounts={accounts.data ?? []}
             categories={categories.data ?? []}
             initialDraft={{ type: "withdrawal" }}
+            onSaved={(saved) => templateSaved(saved, "added")}
             onDone={() => setCreating(false)}
           />
         ) : null}
@@ -798,6 +859,7 @@ export default function TemplatesPage() {
             accounts={accounts.data ?? []}
             categories={categories.data ?? []}
             template={editing}
+            onSaved={(saved) => templateSaved(saved, "saved")}
             onDone={() => {
               setEditing(null);
               clearSelection();
@@ -832,10 +894,10 @@ export default function TemplatesPage() {
           {bulkProblem ? <Alert takeFocus>{bulkProblem}</Alert> : null}
           {bulkEdit.error ? <Alert takeFocus>{bulkEdit.error.message}</Alert> : null}
           <div className="bulk-edit-fields">
-            {BULK_FIELDS.map((field) => {
-              const action = actions[field.key];
+            {BULK_FIELDS.filter(({ key }) => key !== "categoryName").map((field) => {
+              const action = actionFor(field.key);
               const isAccount = field.key === "fromAccountId" || field.key === "toAccountId";
-              const blocked = isAccount && sideUnavailable(field.key as DraftAccountField);
+              const blocked = cannotSet(field.key);
               return (
                 <div
                   key={field.key}
@@ -847,11 +909,10 @@ export default function TemplatesPage() {
                   <Field
                     label={field.label}
                     hint={
-                      blocked
-                        ? field.key === "fromAccountId"
-                          ? "A deposit has no source account, so this cannot be set for everything selected."
-                          : "A withdrawal has no destination account, so this cannot be set for everything selected."
-                        : undefined
+                      blocked ??
+                      (field.key === "categoryId" && transfersSelected
+                        ? "A transfer has no category, so the transfers selected are left as they are."
+                        : undefined)
                     }
                   >
                     <Select
@@ -869,12 +930,10 @@ export default function TemplatesPage() {
                       }}
                     >
                       <option value="leave">Leave alone</option>
-                      <option value="set" disabled={blocked}>
+                      <option value="set" disabled={Boolean(blocked)}>
                         Set to
                       </option>
-                      {field.clearable ? (
-                        <option value="clear">Clear so it is filled in on use</option>
-                      ) : null}
+                      <option value="clear">Clear so it is filled in on use</option>
                     </Select>
                   </Field>
                   {field.key === "type" ? (
@@ -902,32 +961,28 @@ export default function TemplatesPage() {
                       }
                     >
                       <option value="">Choose an account</option>
-                      {accounts.data?.map((account) => (
-                        <option key={account.id} value={account.id}>
-                          {account.name}
-                        </option>
-                      ))}
+                      {/* The ones the template form offers: an entry made
+                          from a template on a frozen account is refused. */}
+                      {accounts.data
+                        ?.filter((account) => !account.archivedAt && !account.frozen)
+                        .map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name}
+                          </option>
+                        ))}
                     </Select>
                   ) : field.key === "categoryId" ? (
-                    <Select
-                      aria-label="New category"
-                      value={values.categoryId}
+                    <CategoryPicker
+                      ariaLabel="New category"
+                      addedBy="templates"
+                      categories={categories.data ?? []}
+                      categoryId={values.categoryId}
+                      categoryName={values.categoryName}
                       disabled={action !== "set"}
-                      required={action === "set"}
-                      onChange={(event) =>
-                        setValues((current) => ({
-                          ...current,
-                          categoryId: event.target.value,
-                        }))
+                      onChange={(categoryId, categoryName) =>
+                        setValues((current) => ({ ...current, categoryId, categoryName }))
                       }
-                    >
-                      <option value="">Choose a category</option>
-                      {categories.data?.map((category) => (
-                        <option key={category.id} value={category.id}>
-                          {category.name}
-                        </option>
-                      ))}
-                    </Select>
+                    />
                   ) : field.key === "notes" ? (
                     <Textarea
                       aria-label="New notes"
@@ -939,13 +994,18 @@ export default function TemplatesPage() {
                         setValues((current) => ({ ...current, notes: event.target.value }))
                       }
                     />
-                  ) : field.key === "amount" ? (
+                  ) : field.key === "amount" || field.key === "destinationAmount" ? (
                     <MoneyInput
-                      aria-label={moneyLabel("New amount", selectionCurrency)}
-                      value={values.amount}
+                      aria-label={moneyLabel(
+                        `New ${field.label.toLowerCase()}`,
+                        field.key === "amount" ? selectionCurrency : receivedPair.split(" ")[1],
+                      )}
+                      value={values[field.key]}
                       disabled={action !== "set"}
                       required={action === "set"}
-                      onChange={(amount) => setValues((current) => ({ ...current, amount }))}
+                      onChange={(next) =>
+                        setValues((current) => ({ ...current, [field.key]: next }))
+                      }
                     />
                   ) : (
                     <Input

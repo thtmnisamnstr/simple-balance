@@ -166,15 +166,16 @@ integration("files laid out by somebody else", () => {
     expect(await balances(actor)).toEqual({ Euros: -101.25 });
     const { items } = await listTransactions(actor, { limit: 10 });
     expect(
-      items.map(({ sourceAmount, description, categoryId }) => [
+      items.map(({ sourceAmount, payee, description, categoryId }) => [
         Number(sourceAmount),
+        payee,
         description,
         categoryId === null,
       ]),
     ).toEqual(
       expect.arrayContaining([
-        [1.25, "Fee", false],
-        [100, "Exchanged", true],
+        [1.25, "Exchanged", "Fee", false],
+        [100, "Exchanged", null, true],
       ]),
     );
   });

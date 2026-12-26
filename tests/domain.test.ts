@@ -70,8 +70,11 @@ describe("boundary schemas", () => {
       expect.arrayContaining(["BTC", "ETH", "SOL", "USDC", "USDT"]),
     );
     expect(currencyOptionLabel("USDT")).toBe("Tether (USDT)");
+    // The place and its offset, and no abbreviation between them: for most of
+    // the world that is "GMT+3", which the offset says again, and on a phone it
+    // took the room and the offset was what got cut.
     expect(timezoneOptionLabel("America/Los_Angeles")).toMatch(
-      /America \/ Los Angeles.*\(UTC[+-]\d{2}:\d{2}\)/,
+      /^America \/ Los Angeles \(UTC-0[78]:00\)$/,
     );
   });
 

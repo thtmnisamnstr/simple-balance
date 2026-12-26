@@ -172,6 +172,27 @@ describe("what is requested from Google", () => {
 });
 
 /**
+ * An ad blocker, a policy that was never widened, a network that cannot reach
+ * Google. Google never marks the unit `unfilled` then, so the rule that
+ * collapses an empty one never matched, and a landmark called "Advertisement"
+ * with nothing in it stayed on every page.
+ */
+describe("a script that never arrives", () => {
+  it("takes the landmark with it, for this slot and for the next one", async () => {
+    const placement = placementFor();
+    const slot = <AdSlot placement={placement} slotId="9876543210" label="Advertisement" />;
+    render(slot);
+    const script = document.head.querySelector(`script[src*="${placement.clientId}"]`)!;
+    expect(screen.getByRole("complementary", { name: "Advertisement" })).toBeInTheDocument();
+    script.dispatchEvent(new Event("error"));
+    await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    cleanup();
+    render(slot);
+    await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+  });
+});
+
+/**
  * A slot that empties and comes back.
  *
  * `session.ads` can go from a placement to null and back within one document:

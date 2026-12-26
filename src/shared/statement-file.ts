@@ -8,6 +8,7 @@
  */
 import { z } from "zod";
 import {
+  EMPTY_FILE,
   csvAccountDecisionsSchema,
   csvDateFormats,
   csvDecimalSeparators,
@@ -72,6 +73,7 @@ export function detectStatementFormat(text: string): StatementFormat | null {
  * says it is. Read as a CSV instead, each came out as a table of nonsense.
  */
 export function unreadableFileAdvice(text: string): string | null {
+  if (!text.trim()) return EMPTY_FILE;
   const head = text.slice(0, HEAD_CHARACTERS).trimStart();
   if (head.startsWith("PK\u0003\u0004")) {
     return "This is a compressed file or a spreadsheet. Open a compressed file and choose the statement inside it, or save a spreadsheet as CSV.";

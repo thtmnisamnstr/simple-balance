@@ -66,6 +66,8 @@ describe("every exported service write", () => {
       "Resolves a draft into the rows a transaction needs, including creating a category somebody named. It is reached only from a create or an edit, and both audit the transaction and the category creation inside it with the operation that says how it happened.",
     validateDraft:
       "Checks a draft and says what is wrong with it. The only write it reaches is the server's own exchange account, which ensureSystemAccount above answers for.",
+    foreseeImportedStages:
+      "What a dry run says an import would find. It asks validateDraft above about each row, has it look the exchange account up rather than open one, and writes nothing.",
     runDueNotifications:
       "A sweep with no Actor. What it writes is a watermark recording what was sent, which is the mail system's own bookkeeping rather than a change to anybody's books — and it writes nothing at all when there is no mail server.",
     pruneAbandonedClients:

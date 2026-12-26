@@ -215,7 +215,7 @@ afterEach(() => {
 describe("a report on some of the accounts", () => {
   it("asks for the accounts in the address, and says which there are", async () => {
     open(`/reports/categories?preset=all-time&accounts=${CHECKING},${SAVINGS}`);
-    await screen.findByRole("rowheader", { name: "Rent" });
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
     expect(asked("/api/v1/reports/categories")).toEqual([{ accountIds: `${CHECKING},${SAVINGS}` }]);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Filter by account/ })).toHaveTextContent(
@@ -226,7 +226,7 @@ describe("a report on some of the accounts", () => {
 
   it("keeps the choice in the address, so every report and the entries behind them share it", async () => {
     open("/reports/categories?preset=all-time");
-    await screen.findByRole("rowheader", { name: "Rent" });
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
     fireEvent.click(screen.getByRole("button", { name: /^Filter by account/ }));
     fireEvent.click(await screen.findByRole("checkbox", { name: "Checking" }));
     await waitFor(() =>
@@ -267,7 +267,7 @@ describe("a report on some of the accounts", () => {
 
   it("narrows to a tag the reports whose figures are entries, and offers it on no other", async () => {
     open("/reports/categories?preset=all-time");
-    await screen.findByRole("rowheader", { name: "Rent" });
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
     fireEvent.click(await screen.findByRole("button", { name: /^Filter by tag/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Work" }));
     await waitFor(() =>
@@ -289,7 +289,7 @@ describe("a report on some of the accounts", () => {
   it("links a tag to its page where that lists what the figure counted", async () => {
     open("/reports/tags?preset=all-time");
     const pageOf = async () =>
-      within(await screen.findByRole("rowheader", { name: "Rent" })).queryByRole("link");
+      within(await screen.findByRole("rowheader", { name: "Rent (expense)" })).queryByRole("link");
     expect(await pageOf()).toHaveAttribute("href", expect.stringContaining(`/tags/${RENT}?`));
     expect(screen.queryByRole("link", { name: "Uncategorized" })).toBeNull();
     cleanup();
@@ -300,9 +300,21 @@ describe("a report on some of the accounts", () => {
     expect(await pageOf()).toBeNull();
   });
 
+  it.each(["categories", "year-summary"])(
+    "opens the entries nobody has filed from their row on %s",
+    async (report) => {
+      open(`/reports/${report}?preset=last-year&accounts=${SAVINGS}`);
+      const row = await screen.findByRole("rowheader", { name: /^Uncategorized/ });
+      expect(within(row).getByRole("link")).toHaveAttribute(
+        "href",
+        `/transactions?preset=last-year&accounts=${SAVINGS}&type=withdrawal&uncategorized=1`,
+      );
+    },
+  );
+
   it("draws no total under tags, and says why", async () => {
     open("/reports/tags");
-    await screen.findByRole("rowheader", { name: "Rent" });
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
     expect(document.querySelector("tfoot")).toBeNull();
     expect(screen.getByText(/An entry with two tags is counted under both/)).toBeInTheDocument();
   });
@@ -313,7 +325,7 @@ describe("a report on some of the accounts", () => {
     expect(asked("/api/v1/reports/trial-balance")).toEqual([{}]);
     cleanup();
     open("/reports/categories?preset=all-time&tags=t1");
-    await screen.findByRole("rowheader", { name: "Rent" });
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
     expect(asked("/api/v1/reports/categories")).toEqual([{ tagIds: "t1" }]);
   });
 });
@@ -321,7 +333,7 @@ describe("a report on some of the accounts", () => {
 describe("the year before", () => {
   it("is a column of its own beside each column, and not another line of text in one", async () => {
     open("/reports/categories?preset=all-time");
-    await screen.findByRole("rowheader", { name: "Rent" });
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
     expect(screen.getAllByRole("columnheader")).toHaveLength(4);
     fireEvent.click(screen.getByRole("checkbox", { name: "Compare with the year before" }));
     await waitFor(() => expect(screen.getAllByRole("columnheader")).toHaveLength(6));
@@ -336,7 +348,7 @@ describe("the year before", () => {
       "Total",
       "Total (year before)",
     ]);
-    const rent = screen.getByRole("rowheader", { name: "Rent" }).closest("tr")!;
+    const rent = screen.getByRole("rowheader", { name: "Rent (expense)" }).closest("tr")!;
     expect(
       within(rent)
         .getAllByRole("cell")
@@ -348,7 +360,7 @@ describe("the year before", () => {
 
   it("is withheld by week with the reason, and never sent", async () => {
     open("/reports/categories?preset=all-time&bucket=week&compare=1");
-    await screen.findByRole("rowheader", { name: "Rent" });
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
     const box = screen.getByRole("checkbox", { name: /Compare with the year before/ });
     expect(box).toBeDisabled();
     expect(box).not.toBeChecked();
@@ -360,8 +372,8 @@ describe("the year before", () => {
 describe("the entries behind a figure", () => {
   it("are asked for by the row, narrowed as the report is", async () => {
     open(`/reports/categories?preset=all-time&accounts=${CHECKING}`);
-    await screen.findByRole("rowheader", { name: "Rent" });
-    press("Rent", "Show entries");
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
+    press("Rent (expense)", "Show entries");
     const dialog = await screen.findByRole("dialog", { name: "Entries behind Rent" });
     expect(await within(dialog).findByRole("rowheader", { name: /Landlord/ })).toBeInTheDocument();
     expect(dialog).toHaveTextContent("They add up to $900.00, the figure on the report.");
@@ -382,8 +394,8 @@ describe("the entries behind a figure", () => {
         { status: 422 },
       );
     open("/reports/categories");
-    await screen.findByRole("rowheader", { name: "Rent" });
-    press("Rent", "Show entries");
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
+    press("Rent (expense)", "Show entries");
     expect(await screen.findByText(/Ask for a shorter range/)).toBeInTheDocument();
   });
 });
@@ -391,8 +403,8 @@ describe("the entries behind a figure", () => {
 describe("downloading a report", () => {
   it("hands over what is on screen, without the category left out of it", async () => {
     open("/reports/categories");
-    await screen.findByRole("rowheader", { name: "Rent" });
-    press("Rent", "Exclude from this view");
+    await screen.findByRole("rowheader", { name: "Rent (expense)" });
+    press("Rent (expense)", "Exclude from this view");
     const { name, text } = await downloaded(() =>
       fireEvent.click(screen.getByRole("button", { name: "Download CSV" })),
     );
@@ -401,9 +413,14 @@ describe("downloading a report", () => {
     const drawn = [...document.querySelectorAll("tbody tr, tfoot tr")].map(
       (line) => line.querySelector("th")!.textContent,
     );
-    expect(drawn).not.toContain("Rent");
+    expect(drawn).toEqual([
+      "Uncategorized (expense)",
+      "Pay (income)",
+      "Total income",
+      "Total spending",
+    ]);
     expect(lines.slice(1).map((line) => line.split(",")[1])).toEqual(drawn);
-    expect(lines.at(-1)).toBe("USD,Total filed,2005,2005");
+    expect(lines.slice(-2)).toEqual(["USD,Total income,2000,2000", "USD,Total spending,5,5"]);
   });
 });
 
@@ -498,7 +515,9 @@ describe("the year summary", () => {
 describe("an account statement", () => {
   it("asks which account when the address names none, or several", async () => {
     open(`/reports/account-statement?accounts=${CHECKING},${SAVINGS}`);
-    expect(await screen.findByText("Choose an account", { selector: "h3" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Choose an account" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Print" })).toBeDisabled();
     expect(asked(`/api/v1/accounts/${CHECKING}/statement`)).toEqual([]);
   });

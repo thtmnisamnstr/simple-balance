@@ -5,7 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.js";
-import { ErrorBoundary } from "./error-boundary.js";
+import { PageBoundary } from "./error-boundary.js";
 import { createQueryClient } from "./query-client.js";
 import { BrowserRouter } from "./router.js";
 import "./styles.css";
@@ -16,9 +16,9 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <ErrorBoundary>
+        <PageBoundary>
           <App />
-        </ErrorBoundary>
+        </PageBoundary>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,

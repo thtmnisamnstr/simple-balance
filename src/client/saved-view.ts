@@ -32,6 +32,8 @@ export function savedFilterSearch({ id, filters }: SavedFilter): string {
   }
   if (filters.accountIds?.length) params.set("accounts", filters.accountIds.join(","));
   if (filters.tagIds?.length) params.set("tags", filters.tagIds.join(","));
+  if (filters.type) params.set("type", filters.type);
+  if (filters.uncategorized) params.set("uncategorized", "1");
   if (filters.bucket) params.set("bucket", filters.bucket);
   if (filters.compare) params.set("compare", "1");
   if (filters.includeArchived) params.set("archived", "1");

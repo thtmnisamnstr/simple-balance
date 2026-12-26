@@ -3,7 +3,7 @@ import { Unlink } from "lucide-react";
 import type { JoinedHalf, TransferJoin } from "../shared/domain.js";
 import { api, json } from "./api.js";
 import { Alert, Button, Modal, Skeleton } from "./components.js";
-import { formatDate, movementSign, shownMoney } from "./money.js";
+import { formatDate, movementSign, signedMoney } from "./money.js";
 
 /** One record of a payment, in the words a statement would use for it. */
 export function HalfFacts({ half }: { half: JoinedHalf }) {
@@ -31,7 +31,7 @@ export function HalfFacts({ half }: { half: JoinedHalf }) {
 
 /** Signed, as every movement is (`web.md` 10.1), because which way each went is the question. */
 export const halfAmount = (half: JoinedHalf) =>
-  `${movementSign(half.type).sign}${shownMoney(half.amount, half.currency)}`;
+  signedMoney(movementSign(half.type).sign, half.amount, half.currency);
 
 /** Both records a transfer is made of, the money out first. */
 export function TransferHalves({ from, to }: { from: JoinedHalf | null; to: JoinedHalf | null }) {

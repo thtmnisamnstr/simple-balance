@@ -230,7 +230,7 @@ describe("saving what a page is narrowed to", () => {
 
   it("keeps the report, its grouping and its comparison", async () => {
     open(`/reports/categories?preset=last-year&accounts=${CHECKING}&bucket=quarter&compare=1`);
-    await screen.findByRole("rowheader", { name: "Uncategorized" });
+    await screen.findByRole("rowheader", { name: /^Uncategorized/ });
     choose("Save as a new filter");
     await nameIt("Last year", "Save filter");
     await screen.findByText("Saved as “Last year”.");
@@ -299,7 +299,7 @@ describe("opening a saved filter", () => {
       }),
     ];
     open("/reports/categories?view=f1");
-    await screen.findByRole("rowheader", { name: "Uncategorized" });
+    await screen.findByRole("rowheader", { name: /^Uncategorized/ });
     fireEvent.click(menu());
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     fireEvent.click(menu());
@@ -351,7 +351,7 @@ describe("opening a saved filter", () => {
       }),
     ];
     open("/reports/categories?view=f1");
-    await screen.findByRole("rowheader", { name: "Uncategorized" });
+    await screen.findByRole("rowheader", { name: /^Uncategorized/ });
     fireEvent.click(screen.getByRole("link", { name: "Income and expenses" }));
     await screen.findByRole("heading", { name: "Income and expenses" });
     await waitFor(() =>

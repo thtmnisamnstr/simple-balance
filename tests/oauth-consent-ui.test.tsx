@@ -131,6 +131,14 @@ describe("the MCP consent screen", () => {
     await waitFor(() => expect(screen.getByText(/not one this server issued/)).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
+    // An old link leads somewhere: this was a sentence with nothing to press.
+    expect(screen.getByRole("button", { name: /^Go to / })).toBeEnabled();
+  });
+
+  it("keeps the name's own direction out of the sentence around it", async () => {
+    renderConsent("?consent_code=abc");
+    const name = await screen.findByText("Some Unfamiliar Agent");
+    expect(name.tagName).toBe("BDI");
   });
 });
 
@@ -226,7 +234,7 @@ describe("how much of what was asked is given", () => {
 });
 
 describe("where signing in is allowed to land", () => {
-  it.each(["/transactions", "/staged?page=2", "/accounts#top"])("keeps the path %s", (path) => {
+  it.each(["/transactions", "/staged?page=2"])("keeps the path %s", (path) => {
     expect(samePagePath(path)).toBe(path);
   });
 

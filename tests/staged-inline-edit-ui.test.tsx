@@ -311,6 +311,72 @@ describe("editing staged fields in place", () => {
     expect(puts[1]!.body).toMatchObject({ draft: { amount: "1234" } });
   });
 
+  it("keeps an amount that is not one open, and says so", async () => {
+    const puts = stubQueue();
+    renderStaging();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /edit the amount of Corner shop$/i }),
+    );
+    const editor = screen.getByLabelText("Amount of Corner shop (USD)");
+    fireEvent.change(editor, { target: { value: "abc" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    fireEvent.blur(editor);
+    expect(screen.getByLabelText("Amount of Corner shop (USD)")).toHaveAccessibleDescription(
+      "“abc” is not an amount. Write it like 1234.56.",
+    );
+    expect(puts).toEqual([]);
+  });
+
+  it("shows the amount of a row whose account it cannot find", async () => {
+    stubQueue({
+      rows: [
+        {
+          ...plainRow,
+          draft: { ...(plainRow.draft as object), fromAccountId: crypto.randomUUID() },
+        } as unknown as StagedTransaction,
+      ],
+    });
+    renderStaging();
+    const trigger = await screen.findByRole("button", { name: /edit the amount of Corner shop$/ });
+    expect(trigger).toHaveAccessibleName("−10.00, edit the amount of Corner shop");
+    expect(trigger).toHaveTextContent(/^−10\.00$/);
+  });
+
+  /**
+   * A split naming its categories read "Uncategorized", and nothing on any row
+   * said that committing it makes a category.
+   */
+  it("lists a row under the category it names, and says when that is a new one", async () => {
+    const named = (draft: object, id: string) =>
+      ({
+        ...plainRow,
+        id,
+        draft: { ...(plainRow.draft as object), ...draft },
+      }) as unknown as StagedTransaction;
+    stubQueue({
+      rows: [
+        named({ payee: "Known", categoryName: "groceries" }, "row-known"),
+        named({ payee: "Single", categoryName: "Gadgets" }, "row-single"),
+        named(
+          {
+            payee: "Split",
+            legs: [
+              { categoryId: groceries.id, amount: "3.00" },
+              { categoryName: "Gadgets", amount: "7.00" },
+            ],
+          },
+          "row-split",
+        ),
+      ],
+    });
+    renderStaging();
+    const cellOf = async (payee: string) =>
+      within((await screen.findByText(payee)).closest("tr")!).getAllByRole("cell")[3]!;
+    expect(await cellOf("Known")).toHaveTextContent(/^groceries$/);
+    expect(await cellOf("Single")).toHaveTextContent(/^GadgetsCommit adds this category$/);
+    expect(await cellOf("Split")).toHaveTextContent(/^GadgetsSplit · 2Commit adds a new category$/);
+  });
+
   /**
    * A commit sends the row as it is stored, and an amount with a question under
    * it is still only on screen: "1,250" over ten dollars, Commit, and ten
@@ -341,17 +407,17 @@ describe("editing staged fields in place", () => {
       const sent = stubQueue({ rows: [plainRow, other] });
       renderStaging();
       await leaveHalfTyped();
-      fireEvent.click(screen.getByRole("button", { name: "Commit Corner shop" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Commit Corner shop,/ }));
       stillAsking();
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Settle the amount of Corner shop first. Nothing was committed.",
       );
-      fireEvent.click(screen.getByLabelText("Select Corner shop"));
+      fireEvent.click(screen.getByLabelText(/^Select Corner shop,/));
       fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
       stillAsking();
       expect(sent).toEqual([]);
       // The rest of the queue has no question over it.
-      fireEvent.click(screen.getByRole("button", { name: "Commit Bakery" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Commit Bakery,/ }));
       await waitFor(() => expect(sent).toHaveLength(1));
       expect(sent[0]!.body).toMatchObject({ stagedIds: [other.id] });
     });
@@ -373,7 +439,7 @@ describe("editing staged fields in place", () => {
       await leaveHalfTyped();
       fireEvent.click(screen.getByRole("button", { name: "Use 1250.00" }));
       fireEvent.blur(screen.getByLabelText("Amount of Corner shop (USD)"));
-      fireEvent.click(screen.getByRole("button", { name: "Commit Corner shop" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Commit Corner shop,/ }));
       expect(screen.getByRole("alert")).toHaveTextContent(/still being saved/);
       await waitFor(() => expect(sent).toHaveLength(1));
       expect(sent[0]!.body).toMatchObject({ draft: { amount: "1250" } });
@@ -521,7 +587,7 @@ describe("editing staged fields in place", () => {
   it("clones a staged row into the stage form, prefilled", async () => {
     stubQueue();
     renderStaging();
-    const menu = await screen.findByRole("button", { name: "Actions for Corner shop" });
+    const menu = await screen.findByRole("button", { name: /^Actions for Corner shop,/ });
     fireEvent.click(menu);
     // Scoped to the row: a details-based menu keeps its items in the document
     // for every row, open or not.

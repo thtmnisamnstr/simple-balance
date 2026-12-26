@@ -214,6 +214,15 @@ describe("splitting a transaction in the form", () => {
     );
   });
 
+  it.each([
+    [null, "Groceries"],
+    ["Card ending 41", "Card ending 41\nGroceries"],
+  ])("keeps the note of the part that is left, beside notes of %j", (notes, kept) => {
+    renderForm({ transaction: { ...split, notes } });
+    fireEvent.click(screen.getByLabelText("Remove category 2"));
+    expect(screen.getByLabelText(/^Notes/)).toHaveValue(kept);
+  });
+
   it("sends the legs and no single category", async () => {
     const bodies: Record<string, unknown>[] = [];
     captureRequests(bodies);

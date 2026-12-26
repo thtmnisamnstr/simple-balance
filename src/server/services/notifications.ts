@@ -5,7 +5,7 @@ import {
   calendarDayIn,
   clockTimeIn,
   latestOwed,
-  nextOccurrenceAfter,
+  nextKeptOccurrenceAfter,
   type RecurrenceMonthPolicy,
   type RecurrencePosition,
   type RecurrenceWeekendPolicy,
@@ -35,17 +35,6 @@ export type NotificationRule = {
   position: RecurrencePosition | null;
 };
 
-/**
- * How far ahead to look past occurrences a policy passed over.
- *
- * A monthly rule on the 31st with `skip` misses seven months of a year, and a
- * weekend policy of `skip` can miss several in a row for a weekly rule that
- * lands on a Saturday. Beyond a year of consecutive skips there is no schedule
- * left to speak of, and the bound is what stops a rule nobody can satisfy
- * spinning inside a scheduler tick.
- */
-const MAX_SKIPPED_LOOKAHEAD = 400;
-
 export type NotificationOccurrence = {
   /** The instance's identity in the schedule, which the watermark records. */
   occurrenceDate: string;
@@ -71,19 +60,11 @@ function nextNotificationAfter(
   // The day before the anchor, so the anchor itself is the first thing owed. The
   // shared helper is strictly-after by design, because for a recurrence the
   // cursor is always something already decided.
-  let after = cursor ?? addDays(rule.anchorDate, -1);
-  const repeating = { ...rule, frequency: rule.frequency };
-  for (let step = 0; step < MAX_SKIPPED_LOOKAHEAD; step += 1) {
-    const occurrence = nextOccurrenceAfter(repeating, after);
-    if (occurrence.postedDate !== null) {
-      return {
-        occurrenceDate: occurrence.occurrenceDate,
-        sendDate: occurrence.postedDate,
-      };
-    }
-    after = occurrence.occurrenceDate;
-  }
-  return null;
+  const next = nextKeptOccurrenceAfter(
+    { ...rule, frequency: rule.frequency },
+    cursor ?? addDays(rule.anchorDate, -1),
+  );
+  return next && { occurrenceDate: next.occurrenceDate, sendDate: next.postedDate };
 }
 
 /**

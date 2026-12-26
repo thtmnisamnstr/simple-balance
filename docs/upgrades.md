@@ -5,10 +5,28 @@ keep, so upgrading is swapping it for a newer one.
 
 ## Before you upgrade to 0.2.3
 
-**Nothing to do by hand so far.** Eleven migrations, which run themselves, no new
-setting, and a deployment that changes nothing starts and serves what it did.
-Every agent connected before the upgrade stays connected after it. This note is
-written as work lands rather than when the release is cut.
+**One thing to do by hand, and only on a `single` deployment whose database
+machine is `medium` or `large`.** The rest is eleven migrations, which run
+themselves, and no new setting: a deployment that changes nothing starts and
+serves what it did. Every agent connected before the upgrade stays connected
+after it. This note is written as work lands rather than when the release is
+cut.
+
+**Give the `single` profile's database room for a large report.** A container
+gets 64 MB of shared memory from Docker, whatever the machine has, and at
+`medium` and `large` a report over a couple of million entries needs more and
+fails with `could not resize shared memory segment`. The new
+`deploy/compose/single/compose.postgres.yml` allows 2 GB, which reserves
+nothing. `pulumi up` and a new image do not carry it to a machine that is
+already running, so copy the file to `/opt/simple-balance/` on the database
+machine and run
+
+```sh
+cd /opt/simple-balance && sudo docker compose -f compose.postgres.yml up -d --wait
+```
+
+PostgreSQL restarts once, for a few seconds. At `small` it does no harm and can
+wait. The chart gives its own database the same with the upgrade.
 
 **It closes forty-five dependency advisories**, and one is a reason not to leave the
 upgrade long if people you do not know can sign up: before it, anybody signed in
@@ -113,9 +131,10 @@ is new**, on a rolling update or after going back. Six things go wrong where a
   either, and a split, a template or a recurring transaction it edits loses the
   tags it had. An ordinary transaction it edits keeps both.
 - It cannot narrow a report to some of your accounts, or anything to several
-  accounts or a tag, or set a year beside the one before. It leaves the choice
-  out and answers for everything, under a page that still shows what you chose.
-  Transactions and Staged on one account are right from either server.
+  accounts, a tag or what is uncategorized, or set a year beside the one before.
+  It leaves the choice out and answers for everything, under a page that still
+  shows what you chose. Transactions and Staged on one account are right from
+  either server.
 
 **The Overview no longer shows an empty Budget panel** to somebody who has never
 set a budget. Budgets is still in the sidebar, and the panel is there as soon as
@@ -170,7 +189,8 @@ and 800 above it. Ten more are for tags, account statements, the entries behind
 a report and saved filters: four at `ledger:read` and all ten at `ledger:write`.
 With the tags and links every tool that carries an entry now names, that is
 about 6,000 tokens at `ledger:read`, 8,000 at `ledger:stage` and 22,000 at
-`ledger:write`.
+`ledger:write`. The filter for what has no category, and descriptions that now
+say more, add about 800, 1,500 and 1,800.
 
 **`get_report` can answer with one more report, `tags`,** and only when asked for
 it. The report routes and tools take more choices, all of them optional, and a
@@ -198,6 +218,12 @@ transactions already was. It says which rows are the reason, and nothing is
 written. A mass edit that names a category no longer puts it on the transfers in
 the selection, and counts only the rows it changed.
 
+**A range of dates that ends before it starts is refused, `422`,** by everything
+that reads one, over the HTTP API and to an agent. Reports always refused it.
+The summary and the lists of transactions and staged rows answered with zeros or
+an empty list, as if nothing had happened between the two days. A script that
+can send the dates the wrong way round needs to put them in order.
+
 **One side of a transfer that is already in the books is now a duplicate of
 it**: the same account, day, amount and payee, or the same bank reference. The
 two were never compared, so a script that records card payments could put one in
@@ -211,6 +237,41 @@ affected.
 as `8.40`, over the API and by an agent's tools. `"1,234"` could be either of
 two amounts and is still refused, now with both of them in the message. A plain
 `1234.56` is what to send, and means what it always did.
+
+**An address of the server's own with a doubled slash in it, such as
+`//api/v1/accounts`, is a 404.** It never reached the API: it was answered with
+the app's page and a 200, whatever was asked for. A page's address may still
+have one.
+
+**Some answers change for a request that has not.** Nothing below is refused,
+and every field is where it was.
+
+- `validCount` on a CSV import or its preview leaves out rows whose account is
+  frozen or archived, or that name something that is not here. They were counted
+  and could not be committed.
+- Sorting transactions by `amount` with one account or category asked for uses
+  that account's side of a transfer or that category's part of a split, and
+  sorting by `category` puts a split under its largest one.
+- `bulk_edit_transaction_templates` with a category leaves the transfers in the
+  selection alone and does not count them in `changedCount`, and making a
+  template a transfer takes its category off.
+- Deleting staged rows with `ledger:write` also deletes a category their import
+  made, where nothing else uses it and nobody has changed it.
+- `suggestedMapping` on a CSV preview no longer gives one column as both the
+  payee and the description.
+- An account's register lists its opening balance first on its day.
+- When `set_active_accounts` is refused for naming too many, `details.current`
+  is the number of places in use, as it is on every other refusal of that limit.
+  How many were named is `details.named`.
+- A budget group that adds up its categories says what they carried over, in
+  `carriedIn` and `carriedOut`, where both were null.
+- `get_forecast` and `/api/v1/forecast` list the currency chosen in Settings
+  first, as the summary does. They were in alphabetical order.
+- A waiting row whose bank reference is in the books already is marked
+  `possibleDuplicate` and matched by the `duplicate` filter, and
+  `duplicateCount` on the preview of a mass edit counts every row so marked.
+- `payees` in what `summarize_own_data` counts leaves out those only deleted
+  entries name, and includes those only waiting rows do.
 
 **Some forecast and budget figures change, with the books as they were.** The
 forecast now counts transactions already dated ahead and budgets set on a group,

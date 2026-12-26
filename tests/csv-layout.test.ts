@@ -197,6 +197,37 @@ describe("what a file's columns are guessed to be", () => {
     expect(mapping.payee).toBe("Description");
   });
 
+  it.each([
+    ["one column of words", "Date,Description,Amount", "2026-01-02,Shop,-1.00", "Description"],
+    ["a name beside a memo", "Date,Name,Memo,Amount", "2026-01-02,Shop,Card 1,-1.00", "Name"],
+    [
+      "a column that says debit or credit",
+      "Details,Posting Date,Description,Amount",
+      "DEBIT,09/30/2026,Shop,-1.00",
+      "Description",
+    ],
+    [
+      "a merchant that is mostly blank",
+      "Date,Merchant,Description,Amount",
+      "2026-01-02,,Shop,-1.00",
+      "Description",
+    ],
+  ])("offers one column for one field, given %s", (_, headings, row, payee) => {
+    const { mapping } = guessed(lines(headings, row));
+    expect(mapping.payee).toBe(payee);
+    expect(mapping.description).toBe(headings.includes("Memo") ? "Memo" : undefined);
+  });
+
+  // 1.500 is one and a half or fifteen hundred, and a file of whole amounts
+  // from Germany has nothing else in it to say which.
+  it("leaves the decimal mark to a person where every amount reads both ways", () => {
+    const { headers, rows } = read(
+      lines("Date;Payee;Amount", "01/10/2026;RND-Miete;-1.500", "02/10/2026;RND-Markt;-20"),
+    );
+    const { mapping } = suggestCsvLayout(headers, rows);
+    expect(readCsvLayout(rows, mapping).decimalSeparators).toEqual([".", ","]);
+  });
+
   it("points at a column of fees and never maps it by itself", () => {
     const { mapping, feeColumn } = guessed(
       lines(

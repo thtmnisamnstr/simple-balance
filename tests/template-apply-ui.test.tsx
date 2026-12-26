@@ -155,13 +155,14 @@ function stubApi(templates: TransactionTemplate[]) {
   return requests;
 }
 
-function renderForm() {
+function renderForm(accounts: Account[] = [checking, savings], clone?: unknown) {
   render(
     <QueryClientProvider client={queryClient()}>
       <TimezoneProvider timezone="UTC">
         <TransactionForm
-          accounts={[checking, savings]}
+          accounts={accounts}
           categories={[groceries, salaryCategory]}
+          clone={clone}
           onDone={() => {}}
         />
       </TimezoneProvider>
@@ -310,6 +311,43 @@ describe("starting a transaction from a template", () => {
   });
 
   /**
+   * A transfer is filed under nothing. Told its category was no longer
+   * available and to choose again, somebody went looking for a field the form
+   * does not show and a category that was there all along.
+   */
+  it("says a transfer leaves the template's category out, not that it has gone", async () => {
+    stubApi([
+      {
+        ...rent,
+        draft: {
+          type: "transfer",
+          fromAccountId: checking.id,
+          toAccountId: savings.id,
+          categoryId: groceries.id,
+        },
+      },
+    ]);
+    renderForm();
+    fireEvent.change(await screen.findByLabelText(/^Start from a template/), {
+      target: { value: rent.id },
+    });
+    expect(
+      screen.getByText("A transfer has no category, so this template's was left out."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/no longer available/)).toBeNull();
+  });
+
+  it("says beside the account that a clone put a frozen one there", async () => {
+    const frozen = [{ ...checking, frozen: true }, savings];
+    const said = "“Checking” is frozen, so nothing on it can be committed. Choose another account.";
+    stubApi([rent]);
+    renderForm(frozen, rent.draft);
+    expect(field("Account")).toHaveAccessibleDescription(said);
+    fireEvent.change(field("Account"), { target: { value: savings.id } });
+    expect(field("Account")).not.toHaveAccessibleDescription(said);
+  });
+
+  /**
    * Same failure as the account and the single category, one branch down: a leg
    * left holding an id with no matching option shows an empty picker, so the
    * split looks merely unfinished rather than wrong, and nothing says which leg
@@ -339,6 +377,74 @@ describe("starting a transaction from a template", () => {
     fireEvent.change(control, { target: { value: "" } });
     expect(field(/^Payee/)).toHaveValue("");
     expect(field(/^Amount/)).toHaveValue("");
+  });
+
+  /**
+   * Put back to what the form opened with, it threw away whatever had been typed
+   * before the choice, which is most of what a mistaken choice costs.
+   */
+  it("goes back to what was typed when the choice is cleared", async () => {
+    stubApi([rent]);
+    renderForm();
+    const control = await screen.findByLabelText(/^Start from a template/);
+    fireEvent.change(field(/^Payee/), { target: { value: "Dr Alvarez" } });
+    fireEvent.change(field(/^Amount/), { target: { value: "85.40" } });
+    fireEvent.change(field(/^Notes/), { target: { value: "Claim by March" } });
+    fireEvent.change(field(/^Category/), { target: { value: "Consulting" } });
+    fireEvent.click(screen.getByLabelText("Paying back money you earned"));
+
+    fireEvent.change(control, { target: { value: rent.id } });
+    fireEvent.change(control, { target: { value: "" } });
+    expect(field(/^Payee/)).toHaveValue("Dr Alvarez");
+    expect(field(/^Amount/)).toHaveValue("85.40");
+    expect(field(/^Notes/)).toHaveValue("Claim by March");
+    expect(field(/^Category/)).toHaveValue("Consulting");
+    expect(screen.getByLabelText("Paying back money you earned")).toBeChecked();
+  });
+
+  it("gives a split back when the choice is cleared", async () => {
+    const parts = [
+      { id: "f1f1f1f1-1111-4111-8111-111111111111", categoryId: groceries.id, amount: "60.00" },
+      { id: "f2f2f2f2-2222-4222-8222-222222222222", categoryId: salaryCategory.id, amount: "40" },
+    ];
+    stubApi([rent]);
+    renderForm([checking, savings], {
+      type: "withdrawal",
+      date: "2026-07-30",
+      payee: "Market",
+      fromAccountId: checking.id,
+      amount: "100.00",
+      legs: parts,
+    });
+    const shares = () =>
+      screen
+        .queryAllByLabelText(/^Amount for category/)
+        .map((input) => (input as HTMLInputElement).value);
+    expect(shares()).toEqual(["60.00", "40"]);
+
+    const control = await screen.findByLabelText(/^Start from a template/);
+    fireEvent.change(control, { target: { value: rent.id } });
+    expect(shares()).toEqual([]);
+    fireEvent.change(control, { target: { value: "" } });
+    expect(shares()).toEqual(["60.00", "40"]);
+  });
+
+  it("leaves the other account to be chosen where a transfer would be to itself", async () => {
+    stubApi([
+      { ...rent, draft: { type: "transfer", payee: "Sweep", fromAccountId: savings.id } },
+      { ...coffee, draft: { type: "transfer", payee: "Top up", toAccountId: checking.id } },
+    ]);
+    renderForm();
+    fireEvent.click(screen.getByRole("radio", { name: /Transfer/ }));
+    expect(field("From account")).toHaveValue(checking.id);
+    expect(field("To account")).toHaveValue(savings.id);
+    const control = await screen.findByLabelText(/^Start from a template/);
+    fireEvent.change(control, { target: { value: rent.id } });
+    expect(field("From account")).toHaveValue(savings.id);
+    expect(field("To account")).toHaveValue("");
+    fireEvent.change(control, { target: { value: coffee.id } });
+    expect(field("From account")).toHaveValue("");
+    expect(field("To account")).toHaveValue(checking.id);
   });
 
   /**

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ClipboardList, History } from "lucide-react";
 import type { ProposalSummary } from "../../shared/domain.js";
 import { ActivityList } from "../ActivityList.js";
-import { accessLabel } from "../agent-access.js";
+import { accessLabel, identityAccess } from "../agent-access.js";
 import {
   api,
   queryString,
@@ -15,7 +15,7 @@ import {
 } from "../api.js";
 import { Alert, Button, EmptyState, formatCount, PageHeader, Skeleton } from "../components.js";
 import { useConnectedApps, useRevokeAgent } from "../ConnectedAgents.js";
-import { formatDate, formatTimestamp, movementSign, shownMoney } from "../money.js";
+import { formatDate, formatTimestamp, movementSign, signedMoney } from "../money.js";
 import { proposalHeadline } from "../ProposedChanges.js";
 import { Link, useParams } from "../router.js";
 import { stagedString, summarizeStagedDraft } from "../staged-draft.js";
@@ -58,9 +58,12 @@ export default function AgentPage() {
           app
             ? [
                 `${accessLabel(app.scopes)}.`,
+                identityAccess(app.scopes),
                 app.authorizedAt ? `Approved ${formatTimestamp(app.authorizedAt, timezone)}.` : "",
                 signedIn(app, timezone),
-              ].join(" ")
+              ]
+                .filter(Boolean)
+                .join(" ")
             : gone
               ? "It has no access to this ledger."
               : undefined
@@ -131,7 +134,7 @@ function StagedRow({ stage, accounts }: { stage: StagedTransaction; accounts?: A
         </span>
       </div>
       {amount ? (
-        <span className={`money ${className}`}>{`${sign}${shownMoney(amount, currency)}`}</span>
+        <span className={`money ${className}`}>{signedMoney(sign, amount, currency)}</span>
       ) : (
         <span className="subtle">No amount yet</span>
       )}

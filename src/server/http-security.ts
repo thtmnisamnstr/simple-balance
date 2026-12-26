@@ -185,6 +185,29 @@ const ADS_CONNECT_SOURCES = ["https:"];
 const ADS_STYLE_SOURCES = ["'unsafe-inline'", "https:"];
 const ADS_FONT_SOURCES = ["'self'", "https:", "data:"];
 
+/**
+ * Browser features no page here uses, turned off for the page and for every
+ * frame in it. Without this a script the ad policy lets in could ask somebody
+ * for their camera or location with this application's own address in the
+ * question.
+ *
+ * Only what reaches a device or asks a person. The features Google's ad frames
+ * are given — attribution reporting, topics, the auction ones, autoplay,
+ * fullscreen, storage access — are left alone, because one turned off here
+ * fails as an ad that does not fill, with nothing on screen to say why.
+ */
+const DENIED_FEATURES = {
+  bluetooth: false,
+  camera: false,
+  displayCapture: false,
+  geolocation: false,
+  hid: false,
+  microphone: false,
+  midi: false,
+  serial: false,
+  usb: false,
+} as const;
+
 const STRIPE_CONNECT_HOSTS = [
   "https://api.stripe.com",
   "https://m.stripe.com",
@@ -328,6 +351,12 @@ export const securityHeaderOptions = (
     // the files it serves, and the two have to agree or the shell and the API
     // answer differently about the same application.
     xFrameOptions: "DENY",
+    // `payment` is off everywhere but the plan tab, and there it is left out
+    // rather than granted: Stripe's frame is given the feature by its own
+    // `allow` attribute, and `payment=(self)` would name this origin and so
+    // refuse Stripe's.
+    permissionsPolicy:
+      surface === "stripe" ? DENIED_FEATURES : { ...DENIED_FEATURES, payment: false },
     strictTransportSecurity: isProduction ? "max-age=31536000; includeSubDomains" : false,
   };
 };

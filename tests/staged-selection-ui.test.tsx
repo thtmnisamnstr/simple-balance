@@ -111,8 +111,8 @@ function stubStagedQueue(duplicates: string[] = []) {
   return stageCursors;
 }
 
-function renderStaging() {
-  window.history.replaceState(null, "", "/staged?start=2026-07-01&end=2026-07-31");
+function renderStaging(path = "/staged?start=2026-07-01&end=2026-07-31") {
+  window.history.replaceState(null, "", path);
   return render(
     <QueryClientProvider client={queryClient()}>
       <TimezoneProvider timezone="UTC">
@@ -128,7 +128,8 @@ const pageCheckbox = () =>
   screen.getByRole("checkbox", {
     name: "Select all staged transactions on this page",
   }) as HTMLInputElement;
-const rowCheckbox = (payee: string) => screen.getByRole("checkbox", { name: `Select ${payee}` });
+const rowCheckbox = (payee: string) =>
+  screen.getByRole("checkbox", { name: new RegExp(`^Select ${payee}`) });
 const selectAllMatching = () => screen.queryByRole("button", { name: "Select all 3 matching" });
 
 afterEach(() => {
@@ -150,8 +151,19 @@ describe("getting to the duplicate comparisons", () => {
     const start = await screen.findByRole("link", {
       name: /review 4 possible duplicates/i,
     });
-    // No row named, so the run starts at the first one that needs looking at.
-    expect(start).toHaveAttribute("href", "/staged/duplicates");
+    // No row named, so the run starts at the first one that needs looking at,
+    // and it carries the range the list was on.
+    expect(start).toHaveAttribute("href", "/staged/duplicates?start=2026-07-01&end=2026-07-31");
+  });
+
+  it("tells the run which list to come back to", async () => {
+    stubStagedQueue(["dup-1", "dup-2"]);
+    renderStaging("/staged?preset=last-month&importBatchId=batch-1");
+    await screen.findByText("Visible one");
+    expect(await screen.findByRole("link", { name: /review 2 possible/i })).toHaveAttribute(
+      "href",
+      "/staged/duplicates?preset=last-month&importBatchId=batch-1",
+    );
   });
 
   it("says one duplicate rather than one duplicates", async () => {

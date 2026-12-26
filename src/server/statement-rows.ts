@@ -117,12 +117,14 @@ const unsigned = (amount: string) => amount.replace(/^-/, "");
 const PAYEE_LIMIT = 160;
 const DESCRIPTION_LIMIT = 240;
 
-function wordsOf(line: ReadLine, transfer: boolean) {
+function wordsOf(line: ReadLine, transfer: boolean, own: boolean) {
   const memo = line.memo?.trim();
   const check = /^0*[1-9]\d*$/.test(line.number ?? "") ? `Check ${line.number}` : undefined;
   const said = line.payee?.trim() || memo || (transfer ? "Transfer" : (check ?? ""));
   const payee = cutText(said, PAYEE_LIMIT).trim();
-  const rest = memo && memo !== said ? memo : undefined;
+  // A bank repeats the payee where it has nothing more to say. A file of ours
+  // has a description only where somebody wrote one.
+  const rest = memo && (memo !== said || (own && line.payee)) ? memo : undefined;
   const notes = [
     line.through ? `Through ${line.through}` : undefined,
     check === said ? undefined : check,
@@ -251,7 +253,14 @@ export function interpretStatement(
     const place = line.account === null ? null : accounts[line.account]!;
     const problems: StatementProblem[] = [];
     const date = line.date ? dayOf(line.date) : null;
-    if (!date) problems.push({ field: "date", message: "Date could not be parsed" });
+    if (!date) {
+      problems.push({
+        field: "date",
+        message: line.date
+          ? `The date "${cutText(line.date, 40)}" could not be read. Enter the date yourself.`
+          : "The file has no date for this row. Enter one.",
+      });
+    }
     const read = line.amount ? amountOf(line.amount) : null;
     // A sign beside a direction is two answers to one question.
     const figure = line.direction && read?.startsWith("-") ? null : read;
@@ -288,7 +297,7 @@ export function interpretStatement(
       currency: place?.currency || line.currency,
       date: date ?? line.date,
       amount: amount ?? line.amount,
-      ...wordsOf(line, elsewhere && outright),
+      ...wordsOf(line, elsewhere && outright, own),
       bank_reference: noReference.test(line.reference ?? "") ? undefined : line.reference,
     };
     const add = ({ row, problems }: InterpretedRow, to: string | null) => {

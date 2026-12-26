@@ -276,6 +276,13 @@ const SPINNER_IS_RIGHT: { binding: string; why: string }[] = [
     // the attribute spelling and so never saw it.
     why: "the averaging rule's window is a count of periods, not an amount",
   },
+  {
+    binding: "priority",
+    // "Funded first", a place in an order from 0 to 9999. As text it was sent
+    // through `Number`, and a word typed into it came back as a complaint about
+    // null.
+    why: "a place in the funding order is a whole number, not an amount",
+  },
 ];
 
 /**

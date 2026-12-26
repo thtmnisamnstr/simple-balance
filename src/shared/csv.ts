@@ -24,7 +24,7 @@ import {
   type CsvAmount,
   type CsvDateFormat,
 } from "./csv-cells.js";
-import { cleanHumanName } from "./names.js";
+import { cleanHumanName, cutText } from "./names.js";
 
 export { csvDateFormats, type CsvDateFormat };
 
@@ -316,7 +316,7 @@ const csvHeadingGuesses: Readonly<Partial<Record<keyof CsvMapping, readonly stri
   debit: ["debit", "withdrawal", "money out", "debit amount", "paid out", "outflow", "withdrawals"],
   credit: ["credit", "deposit", "money in", "credit amount", "paid in", "inflow", "deposits"],
   payee: [
-    ["payee", "merchant", "description", "memo", "details", "name", "transaction description"],
+    ["payee", "merchant", "description", "name", "memo", "details", "transaction description"],
     ["counter party", "payee name", "partner name", "name of sender/receiver"],
     ["auftraggeber/empfänger", "zahlungsempfänger*in", "empfänger", "naam / omschrijving"],
   ].flat(),
@@ -349,23 +349,28 @@ export const csvHeadingKey = (heading: string) =>
  * A mapping guessed from the headings alone: each field whose heading this
  * recognizes, and nothing for one it does not.
  *
- * A guess rather than a reading — it never looks at a cell, so a "Description"
- * column holding the merchant is offered as both the payee and the
- * description, and somebody confirms it against the rows before staging.
+ * A guess rather than a reading: it never looks at a cell, and somebody confirms
+ * it against the rows before staging. One heading is offered for one field, the
+ * payee choosing first, or a bank's only column of words files every entry under
+ * its own payee twice.
  */
 export function suggestCsvMapping(headers: readonly string[]): Partial<CsvMapping> {
   const byLowercase = new Map(headers.map((header) => [header.toLowerCase(), header]));
   // The first of two that read alike, so a file with two amount columns is
   // guessed by the one that comes first.
   const byKey = new Map([...headers].reverse().map((header) => [csvHeadingKey(header), header]));
-  return Object.fromEntries(
-    Object.entries(csvHeadingGuesses).flatMap(([field, candidates]) => {
-      const match = candidates
-        .map((candidate) => byLowercase.get(candidate) ?? byKey.get(candidate))
-        .find(Boolean);
-      return match ? [[field, match]] : [];
-    }),
-  );
+  const taken = new Set<string>();
+  const guess = (candidates: readonly string[]) => {
+    const match = candidates
+      .map((candidate) => byLowercase.get(candidate) ?? byKey.get(candidate))
+      .find((header) => header !== undefined && !taken.has(header));
+    if (match) taken.add(match);
+    return match;
+  };
+  const { payee = [], ...others } = csvHeadingGuesses;
+  const mapped = { payee: guess(payee) } as Record<string, string | undefined>;
+  for (const [field, candidates] of Object.entries(others)) mapped[field] = guess(candidates);
+  return Object.fromEntries(Object.entries(mapped).filter(([, heading]) => heading));
 }
 
 /**
@@ -517,11 +522,18 @@ export function csvFileLine(error: { type?: string; row?: number }, linesAbove =
   return linesAbove + (error.type === "FieldMismatch" ? error.row + 2 : error.row + 1);
 }
 
+/** What a file with nothing in it is told, wherever it was chosen. */
+export const EMPTY_FILE = "This file is empty. Export it again, or choose another.";
+
+/** What a file with nothing between its columns is told, which is about no one row. */
+const ONE_COLUMN =
+  "No comma, semicolon, tab or bar was found between columns, so each line was read as one column. If it should have more, export the file again as CSV.";
+
 export function describeCsv(read: {
   headers: string[];
   delimiter: string;
   rows: Record<string, string>[];
-  errors: { type?: string; row?: number; message: string }[];
+  errors: { type?: string; code?: string; row?: number; message: string }[];
   linesAbove?: number;
 }): CsvPreview {
   const { headers, delimiter, rows, errors, linesAbove } = read;
@@ -533,7 +545,13 @@ export function describeCsv(read: {
     delimiter,
     headers,
     rows,
-    errors: errors.map((error) => `Row ${csvFileLine(error, linesAbove) ?? "?"}: ${error.message}`),
+    errors: errors.map((error) =>
+      error.code === "UndetectableDelimiter"
+        ? headers.length
+          ? ONE_COLUMN
+          : EMPTY_FILE
+        : `Row ${csvFileLine(error, linesAbove) ?? "?"}: ${error.message}`,
+    ),
     simpleBalanceExport,
     suggestedMapping: simpleBalanceExport ? {} : suggestCsvMapping(headers),
   };
@@ -589,6 +607,8 @@ export type NormalizedCsvRow = {
  */
 export type CsvSampleRow = Pick<NormalizedCsvRow, "draft" | "issues" | "partial"> & {
   rawData?: Record<string, string>;
+  /** Whether it looks like something here already, or like another row of the file. */
+  possibleDuplicate?: boolean;
 };
 
 /**
@@ -617,6 +637,12 @@ export const readCsvTags = (cell: string) =>
     .split(/[,;|]/)
     .map((name) => cleanHumanName(name))
     .filter(Boolean);
+
+/** Names the date, because a column of them that will not read is one wrong setting. */
+const unreadDate = (written: string) =>
+  written
+    ? `The date "${written.length > 40 ? `${cutText(written, 40)}…` : written}" could not be read. Check the date format, or enter the date yourself.`
+    : "The file has no date for this row. Enter one.";
 
 const notANumber = {
   amount: "Amount must be a number. Check the decimal and thousands separators.",
@@ -668,7 +694,9 @@ export function normalizeCsvRows(
     if ("issue" in account) issues.push(account.issue);
     const accountId = "id" in account ? account.id : undefined;
     const date = csvRowDate(row, options);
-    if (!date) issues.push({ field: "date", message: "Date could not be parsed" });
+    if (!date) {
+      issues.push({ field: "date", message: unreadDate(csvCell(row, mapping.date).trim()) });
+    }
 
     const payee = csvText(row, mapping.payee);
     if (!payee) issues.push({ field: "payee", message: "Payee is required" });
@@ -894,7 +922,7 @@ export function rowsToCsv(
 }
 
 export const csvPreviewInputSchema = z.object({
-  csv: z.string().min(1).describe("The file's text."),
+  csv: z.string().min(1, EMPTY_FILE).describe("The file's text."),
   accountColumn: z
     .string()
     .min(1, enter("a column heading"))
@@ -1024,7 +1052,7 @@ export const csvStageInputSchema = z
   .object({
     csv: z
       .string()
-      .min(1)
+      .min(1, EMPTY_FILE)
       .describe("The file's text, decoded. Send the whole file; rows are not streamed."),
     fileName: z
       .string()

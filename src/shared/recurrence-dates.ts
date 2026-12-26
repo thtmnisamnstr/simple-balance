@@ -415,6 +415,38 @@ export function nextOccurrenceAfter(rule: RecurrenceRule, after: string): Occurr
 }
 
 /**
+ * How far ahead to look past occurrences a policy passed over.
+ *
+ * A monthly rule on the 31st with `skip` misses seven months of a year, and a
+ * weekend policy of `skip` can miss several in a row for a weekly rule that
+ * lands on a Saturday. Beyond a year of consecutive skips there is no schedule
+ * left to speak of, and the bound is what stops a rule nobody can satisfy
+ * spinning inside a scheduler tick.
+ */
+const MAX_SKIPPED_LOOKAHEAD = 400;
+
+/**
+ * The first occurrence strictly after `after` that no policy passes over, or
+ * null when the rule passes over every one: weekly on a Saturday, skipping
+ * weekends, is a schedule that saves and never does anything.
+ */
+export function nextKeptOccurrenceAfter(
+  rule: RecurrenceRule,
+  after: string,
+): { occurrenceDate: string; postedDate: string } | null {
+  let cursor = after;
+  for (let step = 0; step < MAX_SKIPPED_LOOKAHEAD; step += 1) {
+    const { occurrenceDate, postedDate } = nextOccurrenceAfter(rule, cursor);
+    // Dates are compared as text, which stops working at a fifth digit: every
+    // twenty years for four hundred occurrences found one in the year 99866.
+    if (occurrenceDate.length > "9999-12-31".length) return null;
+    if (postedDate !== null) return { occurrenceDate, postedDate };
+    cursor = occurrenceDate;
+  }
+  return null;
+}
+
+/**
  * Every occurrence strictly after `after` and no later than `through`, in order.
  *
  * `after` is a watermark, so "already decided" is a comparison rather than a

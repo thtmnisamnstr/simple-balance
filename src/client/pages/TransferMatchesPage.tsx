@@ -173,7 +173,7 @@ export default function TransferMatchesPage() {
       description="Money moved between two of your accounts is on both statements, so until the two are one it counts as spending and as income. Nothing is joined until you say so."
       actions={
         id && !queue.advanceTo ? (
-          <ReviewQueueNav previous={queue.previous} next={queue.next} />
+          <ReviewQueueNav previous={queue.previous} next={queue.next} back={queue.back} />
         ) : undefined
       }
     />
@@ -185,7 +185,7 @@ export default function TransferMatchesPage() {
       title="No transfers left to review"
       body="Nothing waiting in the queue looks like half of a transfer."
       action={
-        <Link className="button button-primary" to="/staged">
+        <Link className="button button-primary" to={queue.back}>
           Back to queue
         </Link>
       }
@@ -319,7 +319,7 @@ export default function TransferMatchesPage() {
                       Next possible transfer <ChevronRight size={15} />
                     </Link>
                   ) : (
-                    <Link className="button button-primary" to="/staged">
+                    <Link className="button button-primary" to={queue.back}>
                       Back to queue
                     </Link>
                   ))
@@ -330,8 +330,8 @@ export default function TransferMatchesPage() {
             )}
             {matches.data!.matchesTruncated ? (
               <Note>
-                More records than these could match. The closest {matches.data!.matches.length} are
-                shown.
+                More records than these could match. The closest{" "}
+                {formatCount(matches.data!.matches.length)} are shown.
               </Note>
             ) : null}
           </div>

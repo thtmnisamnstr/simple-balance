@@ -19,6 +19,7 @@ import type {
   PaginatedPage,
   Page,
   PlanChangeInvoice,
+  PostingAdjustment,
   RecurrenceFrequencyName,
   RecurrenceSchedule,
   RecurrenceShape,
@@ -59,6 +60,8 @@ export class ApiClientError extends Error {
    * this used to drop once it had deduplicated on it.
    */
   issues: { path: string; message: string }[];
+  /** What it was answered with, or nothing where no answer came or it came in a stream. */
+  status?: number;
 
   constructor(
     code: string,
@@ -66,17 +69,107 @@ export class ApiClientError extends Error {
     details?: unknown,
     messages?: string[],
     issues: { path: string; message: string }[] = [],
+    status?: number,
   ) {
     super(message);
     this.code = code;
     this.details = details;
     this.messages = messages?.length ? messages : [message];
     this.issues = issues;
+    this.status = status;
   }
 }
 
+/**
+ * A request that got no answer, or none that can be read. Client-side,
+ * deliberately, like `STREAM_TRUNCATED`: nothing on the wire names these.
+ *
+ * The browser says "Failed to fetch" for the first and "Unexpected token '<'"
+ * for the last, and neither says what a person wants to know, which is whether
+ * what they were saving was saved. Nobody knows, so a write says that.
+ */
+const NO_ANSWER = "HTTP_NO_ANSWER";
+const TIMED_OUT = "HTTP_TIMED_OUT";
+const UNREADABLE = "HTTP_UNREADABLE";
+
+const writes = (init?: RequestInit) => (init?.method ?? "GET").toUpperCase() !== "GET";
+
+function noAnswer(cause: unknown, init?: RequestInit) {
+  const name = (cause as { name?: string } | null)?.name;
+  // Ours: a read called off because something newer replaced it.
+  if (name === "AbortError") return cause;
+  if (name === "TimeoutError") return tookTooLong(init);
+  return new ApiClientError(
+    NO_ANSWER,
+    writes(init)
+      ? "The server could not be reached, so this may not have been saved. Check your connection and try again."
+      : "The server could not be reached. Check your connection and try again.",
+  );
+}
+
+const tookTooLong = (init?: RequestInit, status?: number) =>
+  new ApiClientError(
+    TIMED_OUT,
+    writes(init)
+      ? "The server took too long to answer, so this may or may not have been saved. Check whether it was before you try again."
+      : "The server took too long to answer. Try again in a moment.",
+    undefined,
+    undefined,
+    undefined,
+    status,
+  );
+
+const ask = (path: string, init: RequestInit) =>
+  fetch(path, init).catch((cause: unknown) => {
+    throw noAnswer(cause, init);
+  });
+
+/** For the few requests something else sends: the same sentence when none came back. */
+export const answered = <T>(asked: Promise<T>): Promise<T> =>
+  asked.catch((cause: unknown) => {
+    throw noAnswer(cause);
+  });
+
+/** The body of an answer that says it went well. */
+async function read<T>(response: Response, init?: RequestInit): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiClientError(
+      UNREADABLE,
+      writes(init)
+        ? "The server's answer could not be read, so this may or may not have been saved. Reload the page to see whether it was."
+        : "The server's answer could not be read. Reload the page, and if it keeps happening, tell whoever runs this server.",
+    );
+  }
+}
+
+/** Every status a proxy gives for a server that had not answered in time. */
+const TIMEOUT_STATUSES = new Set([408, 504, 522, 524]);
+
+/**
+ * What an answer that is not a success says. Every refusal of this server's
+ * comes in the envelope, so one without it is from something in front of the
+ * server, whose status text is a phrase like "Bad Gateway" or, over HTTP/2,
+ * nothing at all.
+ */
+async function refused(response: Response, init?: RequestInit): Promise<ApiClientError> {
+  const payload: unknown = await response.json().catch(() => null);
+  const { status } = response;
+  if (TIMEOUT_STATUSES.has(status) && !hasEnvelope(payload)) return tookTooLong(init, status);
+  return refusalFrom(
+    payload,
+    status >= 500
+      ? writes(init)
+        ? `The server is not answering (error ${status}), so this may not have been saved. Try again in a moment, and if it keeps happening, tell whoever runs this server.`
+        : `The server is not answering (error ${status}). Try again in a moment, and if it keeps happening, tell whoever runs this server.`
+      : `The server refused this (error ${status}) and did not say why. Reload the page, and if it keeps happening, tell whoever runs this server.`,
+    status,
+  );
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
+  const response = await ask(path, {
     credentials: "include",
     ...init,
     headers: {
@@ -84,14 +177,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   });
-  if (!response.ok) {
-    throw refusalFrom(
-      await response.json().catch(() => null),
-      response.statusText,
-      response.status,
-    );
-  }
-  return response.json() as Promise<T>;
+  if (!response.ok) throw await refused(response, init);
+  return read<T>(response, init);
 }
 
 /**
@@ -107,16 +194,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
  * picks in the person's own timezone survives the detour.
  */
 export async function download(path: string, fallbackName = "export.csv"): Promise<void> {
-  const response = await fetch(path, { credentials: "include" });
-  if (!response.ok) {
-    throw refusalFrom(
-      await response.json().catch(() => null),
-      response.statusText,
-      response.status,
-    );
-  }
+  const response = await ask(path, { credentials: "include" });
+  if (!response.ok) throw await refused(response);
   const named = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "");
-  const url = URL.createObjectURL(await response.blob());
+  const url = URL.createObjectURL(await answered(response.blob()));
   const link = document.createElement("a");
   link.href = url;
   link.download = named?.[1] ?? fallbackName;
@@ -132,6 +213,9 @@ export async function download(path: string, fallbackName = "export.csv"): Promi
  * is read here rather than twice, because everything below is hard-won and a
  * second copy would be the copy that stops being updated.
  */
+const hasEnvelope = (payload: unknown) =>
+  typeof (payload as { error?: { message?: unknown } } | null)?.error?.message === "string";
+
 function refusalFrom(payload: unknown, fallbackMessage: string, status?: number): ApiClientError {
   const envelope = payload as { error?: { code?: string; message?: string; details?: unknown } };
   const details = envelope?.error?.details;
@@ -172,6 +256,12 @@ function refusalFrom(payload: unknown, fallbackMessage: string, status?: number)
     seen.add(key);
     kept.push({ path, message: issue.message });
   }
+  // A service names the field its refusal is about as `field`, where a schema
+  // gives a path for each of several.
+  const field = (details as { field?: unknown } | null | undefined)?.field;
+  if (typeof field === "string" && envelope.error?.message) {
+    kept.push({ path: field, message: envelope.error.message });
+  }
   const messages = kept.map((issue) => issue.message);
   return new ApiClientError(
     envelope?.error?.code ?? (status === undefined ? "HTTP_ERROR" : `HTTP_${status}`),
@@ -179,14 +269,15 @@ function refusalFrom(payload: unknown, fallbackMessage: string, status?: number)
     details,
     messages,
     kept,
+    status,
   );
 }
 
 /**
  * Every sentence a failure carried, for the one component that renders them all.
  *
- * An `ApiClientError` kept the whole set; anything else — a network failure, a
- * thrown string — has one sentence and no `details` to have carried more.
+ * An `ApiClientError` kept the whole set; anything else has one sentence and no
+ * `details` to have carried more.
  */
 const errorMessages = (error: unknown): string[] =>
   error instanceof ApiClientError ? error.messages : error instanceof Error ? [error.message] : [];
@@ -239,7 +330,33 @@ export const leftRowsOut = (error: unknown): boolean =>
  * a guess, and the wrong one more often than not.
  */
 export const writeDidNotHappen = (error: unknown) =>
-  error instanceof ApiClientError && error.code !== STREAM_TRUNCATED && !wroteInPart(error);
+  error instanceof ApiClientError && !outcomeUnknown(error) && !wroteInPart(error);
+
+/**
+ * Whether a write may be in the books although no answer said so: the
+ * connection went, or what answered was not this server.
+ */
+export const outcomeUnknown = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  ([STREAM_TRUNCATED, NO_ANSWER, TIMED_OUT, UNREADABLE].includes(error.code) ||
+    error.code.startsWith("HTTP_5"));
+
+/** Whether the record had moved on since this page read it. */
+export const changedSinceRead = (error: unknown): boolean =>
+  error instanceof ApiClientError && error.code === "STALE_VERSION";
+
+/** Whether nobody is signed in anymore, which every request says once one does. */
+export const signedOut = (error: unknown): boolean =>
+  error instanceof ApiClientError && error.code === "UNAUTHORIZED";
+
+/**
+ * Whether asking again could be answered differently. A request the server
+ * looked at and refused gets the same refusal, so a missing account said
+ * "Loading" for a second longer than the server took to say it was missing.
+ */
+export const worthAskingAgain = (error: unknown): boolean =>
+  !(error instanceof ApiClientError && error.status !== undefined && error.status < 500) ||
+  error.code === TIMED_OUT;
 
 export const json = (value: unknown): RequestInit => ({
   method: "POST",
@@ -265,7 +382,7 @@ export async function apiStreamed<T>(
   init: RequestInit,
   onProgress: (event: ProgressEvent) => void,
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await ask(path, {
     credentials: "include",
     ...init,
     headers: {
@@ -276,15 +393,9 @@ export async function apiStreamed<T>(
   });
   const framed = (response.headers.get("Content-Type") ?? "").includes(PROGRESS_MEDIA_TYPE);
   if (!response.ok || !framed || !response.body) {
-    if (!response.ok) {
-      throw refusalFrom(
-        await response.json().catch(() => null),
-        response.statusText,
-        response.status,
-      );
-    }
+    if (!response.ok) throw await refused(response, init);
     if (response.status === 204) return undefined as T;
-    return response.json() as Promise<T>;
+    return read<T>(response, init);
   }
 
   // `getReader`, not `for await`. Asynchronous iteration over a body is newer
@@ -295,7 +406,9 @@ export async function apiStreamed<T>(
   const frames = createProgressDecoder();
   let terminal: ProgressFrame | null = null;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch((cause: unknown) => {
+      throw noAnswer(cause, init);
+    });
     // `stream: true` keeps a multi-byte character split across two chunks
     // whole. A payee named in any alphabet but this one would otherwise arrive
     // as a replacement character on exactly the frames a person is watching.
@@ -492,7 +605,11 @@ export type BillingStatus = {
      */
     cancelAt?: string | null;
   } | null;
-  /** `plan` is the wire value; `PLAN_LABELS` is the word a person reads. */
+  /**
+   * `plan` is the wire value; `PLAN_LABELS` is the word a person reads. The
+   * browser has that table, so it draws the word from there and has no use for
+   * `planLabel`, which `whoami` sends to an agent because an agent does not.
+   */
   override: { plan: Plan; expiresAt: string | null } | null;
 };
 
@@ -753,6 +870,8 @@ export type Transaction = {
   category?: Category | null;
   notes?: string | null;
   externalId?: string | null;
+  /** What the receiving account's bank calls a transfer. */
+  destinationExternalId?: string | null;
   tags?: TagReference[];
   links?: string[];
   /** The template it was started from, which an edit has to send back to keep. */
@@ -830,7 +949,7 @@ export type StagedTransaction = {
   draft: StagedDraft;
   validationIssues: ValidationIssue[];
   duplicateOfId?: string | null;
-  /** Another row still waiting in the queue carries the same fingerprint. */
+  /** Another row still waiting in the queue says the same thing. */
   repeatsStagedRow?: boolean;
   /** Its other half, on another account, is waiting here or in the books. */
   possibleTransfer?: boolean;
@@ -1155,10 +1274,14 @@ export type AccountRegister = {
     postingId: string;
     transactionId: string | null;
     date: string;
+    /** The entry's payee. Null on an opening or a closing. */
+    payee: string | null;
     amount: string;
     balanceBefore: string;
     balanceAfter: string;
     origin: PostingOrigin;
+    /** Left out on what an entry put here the first time. */
+    adjustment?: PostingAdjustment;
   }[];
 };
 

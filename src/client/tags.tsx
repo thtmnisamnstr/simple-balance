@@ -3,7 +3,7 @@ import { ExternalLink, X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { MAX_ENTRY_LINKS, MAX_ENTRY_TAGS, entryLinkSchema } from "../shared/domain.js";
 import { api, type Page, type Tag } from "./api.js";
-import { Input, useFieldDescribedBy } from "./components.js";
+import { iconName, Input, useFieldDescribedBy } from "./components.js";
 import { allTimeSearch } from "./date-range.js";
 import { betweenPages, Link, useLocation } from "./router.js";
 import { typedNames, withNames, type ShownTag, type TagChoice } from "./tag-choice.js";
@@ -105,7 +105,7 @@ export function TagsInput({
                 <button
                   type="button"
                   className="tag-remove"
-                  aria-label={`Remove tag ${tag.name}`}
+                  {...iconName(`Remove tag ${tag.name}`)}
                   onClick={() => {
                     onChange(tag.rest);
                     // The button goes with its tag, and focus would go to `<body>`.

@@ -501,20 +501,21 @@ touches the same page.
 | --- | --- |
 | Group and order accounts, one level, with a subtotal | [152 votes at Actual][actual-groups], 207 at Simplifi |
 | An entry's history, on the entry, and Activity by record | Monarch shipped the first as a headline in July. An agent can read what an edit changed and a person cannot |
-| Filters, sort and page in the address | Going back to a list loses them, and a link cannot open one account's entries |
-| What a downgrade tells people | Nothing says a paid plan ended, the choice of accounts to keep saves on one press, and a refusal never mentions the choice |
-| The queue after a downgrade | A waiting row keeps the verdict it was staged with, so one that reads Ready can fail to commit |
+| Sort, page and deleted entries in the address | Going back to a list loses the three. What it is narrowed to is kept |
+| Saying when a paid plan ended | The Overview asks which accounts to keep, and nothing says what ended or when: no mail, and nothing in Activity |
+| What a recurring transaction has made | Its page counts what was committed and discarded, and neither number opens anything. It needs a filter on `list_transactions` |
 | Skip one occurrence of an expected bill | 209 votes, first on Lunch Money's recurring board. Makes the forecast honest |
 | What people owe you, as a list | Small and steady in Sure and Actual; a view over SB-044 |
 | Hide amounts | Monarch and YNAB both shipped it this year |
 | Undo, after a delete or a mass edit | 65 votes and 53, and everything needed is in the books already |
 | Bulk restore | The one mass action with no way back |
+| A refund marked as one, in the lists and the CSV | It reads as a deposit like any other, and only the reports count it against spending. The CSV half is a new column |
 | Keyboard shortcuts for the queue | 126 votes at Lunch Money |
 | A weekly or monthly email | Three rivals send one. No vote counts found |
 | A plain page on who can read what | Whether a bank password is needed, who sees the books, how to leave |
 | A feed of what is coming, for a calendar | [2 votes at Actual][actual-calendar], against 67 for a calendar inside the app |
 | Amounts typed the way a page here writes them in India, Switzerland and in Arabic digits | `12,34,567.89` and `1'234.56` are refused, never misread, beside the same figure shown that way |
-| The last cramped places on a small window | A chart's dates run together at 320px, category names have little room between 561 and 780px, and the import preview's status needs a swipe between about 1050 and 1200 |
+| The last cramped places on a phone | The import preview's status takes a swipe to see, and at 320px the picker that says a group adds up its categories' budgets is cut short |
 | A stated screen reader promise, tested | Blind users choose on it, and no rival read makes one |
 
 ## Deliberately not planned
@@ -986,12 +987,30 @@ medium.
 
 **What is left**
 
-Eight medium findings, on purpose. Seven are in the list of smaller things
-above, because each is something to add rather than something to mend. The
-eighth is a choice: an agent may still register an address that is not
-encrypted on another machine, because refusing one would disconnect agents that
-work today, and the consent screen names the address. What is left of the 188
-low findings is worked through as the page they are on is next opened.
+Seven medium findings, on purpose. Six are in the list of smaller things above,
+because each is something to add rather than something to mend. The seventh is a
+choice: an agent may still register an address that is not encrypted on another
+machine, because refusing one would disconnect agents that work today, and the
+consent screen names the address.
+
+The low findings were gone through as well, one page at a time, and all but
+these are closed:
+
+- *Would refuse, or answer differently, something 0.2.2 took.* An amount in
+  dollars may still carry a fraction of a cent. A sign-up sent with no email
+  address is a 403 where it should be a 400, though it now says why. A program
+  whose JSON escapes slashes is told a tool does not exist where it should be
+  told its token lacks the scope. An import of a file with nothing under its
+  headings still makes an empty batch over the API. And what Better Auth refuses
+  is still in Better Auth's shape rather than this API's.
+- *Not ours.* The MCP SDK answers a parse error to JSON that parses and lacks a
+  `jsonrpc` field.
+- *Needs a live Stripe account.* What switching from monthly to annual will
+  cost, shown before the press.
+- *In the table above.* Undo, what a recurring transaction has made, and a
+  refund marked as one.
+- *Not needed for now.* A figure under the pointer on a chart, because the table
+  under every chart has them all.
 
 ## SB-030 — Programmatic HTTP access
 

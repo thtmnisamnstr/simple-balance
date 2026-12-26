@@ -22,6 +22,7 @@ import { notFound, validationError } from "./errors.js";
 import { log } from "../log.js";
 import { closeBillingForDeletion, hasLiveSubscription } from "./billing.js";
 import { listConnectedApps } from "./connected-apps.js";
+import { payeeSummaries } from "./payees.js";
 
 /**
  * Deleting an account, and everything that was in it.
@@ -154,14 +155,11 @@ export async function summarizeOwnData(actor: Actor): Promise<OwnDataSummary> {
     ],
   );
 
-  // Payees are canonical text on transactions rather than rows of their own, so
-  // they are counted the way the payee list derives them.
-  const payees = await countOf(
-    getDb()
-      .select({ count: sql<number>`count(distinct lower(btrim(payee)))::int` })
-      .from(transactions)
-      .where(eq(transactions.userId, actor.userId)),
-  );
+  // Payees are text on transactions rather than rows of their own, so the
+  // payee list is what says how many there are. A count written out here once
+  // took deleted entries in and left waiting ones out, and named a number the
+  // Payees page did not show.
+  const payees = (await payeeSummaries(getDb(), actor)).length;
   const connectedAgents = (await listConnectedApps(actor)).length;
 
   return {

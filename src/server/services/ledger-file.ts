@@ -138,7 +138,7 @@ import {
   type TransactionRow,
 } from "../db/schema.js";
 import { ledgerFileRowsMoved, ledgerFileRowsStaged, ledgerWrites } from "../metrics.js";
-import { createAccount, listAccounts, postClosingBalance } from "./accounts.js";
+import { accountFreeze, createAccount, listAccounts, postClosingBalance } from "./accounts.js";
 import { type Batches, chunksOf, inBatches, type Reading, undone, writeRows } from "./batches.js";
 import { getEntitlement } from "./billing.js";
 import { createBudgetPlan, planView, setBudgetEntry } from "./budgets.js";
@@ -163,7 +163,7 @@ import {
 import { getPreferences, setPreferences } from "./preferences.js";
 import { createRecurrence, ruleOf } from "./recurrences.js";
 import { DRAFT_TAG_IDS } from "./staged-sql.js";
-import { insertImportedStages } from "./staging.js";
+import { insertImportedStages, withFreeze } from "./staging.js";
 import { createTransactionTemplate } from "./transaction-templates.js";
 import {
   type AccountReference,
@@ -2229,11 +2229,14 @@ async function stageFileRows(
         });
         // Rows placed in the queue, for the reasons `stageCsv` counts its own.
         if (staged.length) countAfterCommit(tx, () => ledgerFileRowsStaged.inc(staged.length));
+        const freeze = await accountFreeze(tx, actor);
         return {
           staged: staged.length,
-          needsReview: staged.filter(
-            (row) => (row.validationIssues as unknown[]).length > 0 || row.duplicateOfId !== null,
-          ).length,
+          needsReview: staged
+            .map((row) => withFreeze(freeze, row))
+            .filter(
+              (row) => (row.validationIssues as unknown[]).length > 0 || row.duplicateOfId !== null,
+            ).length,
         };
       },
       { rows: (written) => written.staged },

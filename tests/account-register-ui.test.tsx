@@ -8,6 +8,7 @@ import type { Account, AccountBalanceSnapshot, AccountRegister } from "../src/cl
 import AccountDetailPage from "../src/client/pages/AccountDetailPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
+import { frozenAccountRefusal, MAX_FREE_ACCOUNTS } from "../src/shared/domain.js";
 
 const accountId = "11111111-1111-4111-8111-111111111111";
 
@@ -49,6 +50,7 @@ const register: AccountRegister = {
       postingId: "p1",
       transactionId: null,
       date: "2026-01-01",
+      payee: null,
       amount: "1000",
       balanceBefore: "0",
       balanceAfter: "1000",
@@ -58,6 +60,7 @@ const register: AccountRegister = {
       postingId: "p2",
       transactionId: "22222222-2222-4222-8222-222222222222",
       date: "2026-02-01",
+      payee: "Corner shop",
       amount: "-100",
       balanceBefore: "1000",
       balanceAfter: "900",
@@ -65,6 +68,9 @@ const register: AccountRegister = {
     },
   ],
 };
+
+/** A range the register's own `asOf` is inside, whatever month this runs in. */
+const PAST_RANGE = "?preset=custom&start=2026-08-01&end=2026-08-31";
 
 /** Counted so the test can prove the register is not fetched until it is asked for. */
 let registerRequests = 0;
@@ -148,9 +154,9 @@ describe("an account's register", () => {
     const cells = within(row)
       .getAllByRole("cell")
       .map((cell) => cell.textContent);
-    // Origin, amount, before, after — the balance either side of the row is the
-    // whole reason the register exists.
-    expect(cells).toEqual(["Transaction", "-$100.00", "$1,000.00", "$900.00"]);
+    // Entry, amount, before, after — the balance either side of the row is the
+    // whole reason the register exists, and the payee is which entry it was.
+    expect(cells).toEqual(["Corner shop", "-$100.00", "$1,000.00", "$900.00"]);
 
     expect(
       within(await screen.findByRole("row", { name: /Jan 1, 2026/ })).getByText("Opening balance"),
@@ -182,7 +188,7 @@ describe("an account's register", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show register" }));
 
     const link = await screen.findByRole("link", {
-      name: /Transactions on Feb 1, 2026 in Checking/,
+      name: "Corner shop: transactions on Feb 1, 2026 in Checking",
     });
     const href = link.getAttribute("href")!;
     const asked = new URL(href, window.location.origin).searchParams;
@@ -229,7 +235,7 @@ describe("an account's register", () => {
     await screen.findByRole("heading", { name: "Register" });
     fireEvent.click(screen.getByRole("button", { name: "Show register" }));
 
-    expect(await screen.findByText("That range holds too many postings")).toBeInTheDocument();
+    expect(await screen.findByText(/That range holds too many postings/)).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
@@ -248,7 +254,7 @@ describe("an account's register", () => {
    */
   it("says the postings are outside the range when the account was not empty before it", async () => {
     stub({ ...register, entries: [], openingBalance: "900", closingBalance: "900" });
-    renderPage();
+    renderPage(PAST_RANGE);
     await screen.findByRole("heading", { name: "Register" });
     fireEvent.click(screen.getByRole("button", { name: "Show register" }));
 
@@ -267,7 +273,7 @@ describe("an account's register", () => {
    */
   it("says nothing has posted in this range when a range is set", async () => {
     stub({ ...register, entries: [], openingBalance: "0", closingBalance: "0" });
-    renderPage();
+    renderPage(PAST_RANGE);
     await screen.findByRole("heading", { name: "Register" });
     fireEvent.click(screen.getByRole("button", { name: "Show register" }));
 
@@ -277,6 +283,77 @@ describe("an account's register", () => {
     expect(
       screen.queryByRole("heading", { name: "Nothing posted to this account yet" }),
     ).toBeNull();
+  });
+
+  /**
+   * The list above it shows what is dated in the range, and the register said
+   * there was nothing in it and to widen the dates.
+   */
+  it("says the register stops at today when the range has not started", async () => {
+    stub({ ...register, entries: [], openingBalance: "900", closingBalance: "900" });
+    renderPage("?preset=custom&start=2026-11-01&end=2026-11-30");
+    await screen.findByRole("heading", { name: "Register" });
+    fireEvent.click(screen.getByRole("button", { name: "Show register" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Nothing has moved in this range yet" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/The register stops at today, Aug 21, 2026/)).toBeInTheDocument();
+    expect(screen.queryByText(/widen the dates/i)).toBeNull();
+  });
+
+  /**
+   * Postings are never edited, so one line of a statement is several rows once
+   * it has been put right. Under one label nobody could tell which was which.
+   */
+  it("says which rows put right, took out or put back what was there", async () => {
+    const row = (postingId: string, over: Partial<AccountRegister["entries"][number]>) => ({
+      ...register.entries[1]!,
+      postingId,
+      ...over,
+    });
+    stub({
+      ...register,
+      entries: [
+        row("o1", { origin: "opening", payee: null, transactionId: null }),
+        row("o2", {
+          origin: "opening",
+          payee: null,
+          transactionId: null,
+          adjustment: "correction",
+        }),
+        row("t1", {}),
+        row("t2", { adjustment: "correction" }),
+        row("t3", { adjustment: "reversal" }),
+        row("t4", { adjustment: "restore" }),
+        row("c1", { origin: "closing", payee: null, transactionId: null }),
+        row("c2", {
+          origin: "closing",
+          payee: null,
+          transactionId: null,
+          adjustment: "reversal",
+        }),
+      ],
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Register" });
+    fireEvent.click(screen.getByRole("button", { name: "Show register" }));
+
+    const table = await screen.findByRole("table", { name: /in date order/ });
+    const said = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((line) => within(line).getAllByRole("cell")[0]!.textContent);
+    expect(said).toEqual([
+      "Opening balance",
+      "Opening balance (correction)",
+      "Corner shop",
+      "Corner shop (correction)",
+      "Corner shop (deleted)",
+      "Corner shop (restored)",
+      "Closing balance",
+      "Restored from the archive",
+    ]);
   });
 
   it("says nothing has posted yet when the range hides nothing", async () => {
@@ -290,5 +367,69 @@ describe("an account's register", () => {
     ).toBeInTheDocument();
     // And it does not tell them to change a range that is not the problem.
     expect(screen.queryByText(/widen the dates/i)).toBeNull();
+  });
+});
+
+/**
+ * Edit was the only place an account's notes could be read, and a frozen
+ * account's Edit is gray.
+ */
+describe("an account's own page", () => {
+  async function open(over: Partial<Account>) {
+    stub();
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const { pathname } = new URL(String(input), window.location.origin);
+      if (pathname.endsWith("/balances")) return Response.json(balances);
+      if (pathname === `/api/v1/accounts/${accountId}`)
+        return Response.json({ ...account, ...over });
+      return Response.json([]);
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Checking" });
+  }
+
+  it("shows the notes and the opening date", async () => {
+    await open({ notes: "Card ends 4412.\nClose in March.", frozen: true });
+    expect(screen.getByText("Opening date").nextElementSibling).toHaveTextContent("Jan 1, 2026");
+    expect(screen.getByText("Notes").nextElementSibling).toHaveTextContent(
+      "Card ends 4412. Close in March.",
+    );
+  });
+
+  it("leaves the notes out where there are none", async () => {
+    await open({});
+    expect(screen.queryByText("Notes")).toBeNull();
+  });
+
+  /** With entries on it, the page said this with a badge and a gray button. */
+  it("says in a sentence why nothing can change, and where the way back is", async () => {
+    await open({ frozen: true });
+    const why = screen.getByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        Boolean(
+          element.textContent?.startsWith(frozenAccountRefusal(MAX_FREE_ACCOUNTS, "Checking")),
+        ),
+    );
+    expect(within(why).getByRole("link", { name: "Go to Accounts" })).toHaveAttribute(
+      "href",
+      "/accounts",
+    );
+    cleanup();
+
+    await open({ archivedAt: "2026-02-01T00:00:00.000Z" });
+    const away = screen.getByText(/This account is archived/);
+    expect(away).toHaveTextContent(
+      "This account is archived, so nothing can be added to it or changed. Restore it from Accounts first.",
+    );
+    // The list hides archived accounts unless it is asked for them.
+    expect(within(away).getByRole("link", { name: "Accounts" })).toHaveAttribute(
+      "href",
+      "/accounts?archived=1",
+    );
+    cleanup();
+
+    await open({});
+    expect(screen.queryByRole("link", { name: "Accounts" })).toBeNull();
   });
 });

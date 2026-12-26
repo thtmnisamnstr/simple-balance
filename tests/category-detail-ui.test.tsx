@@ -119,7 +119,7 @@ describe("a category's figures", () => {
    */
   it("says a figure did not load rather than calling it zero", async () => {
     renderPage({ ranged: spent("42.50"), ever: () => null });
-    expect(await screen.findByText("The report could not be read.")).toBeInTheDocument();
+    expect(await screen.findByText(/The report could not be read\./)).toBeInTheDocument();
     const allTime = screen.getByRole("article", { name: "All time" });
     expect(allTime).toHaveTextContent("—");
     expect(allTime).not.toHaveTextContent("$0.00");
@@ -186,6 +186,43 @@ describe("a category's figures", () => {
     expect(
       await screen.findByRole("article", { name: "Spending, in this range" }),
     ).toBeInTheDocument();
+  });
+
+  /**
+   * A split is listed under each category its parts are in. The amount was
+   * already this category's part and the name beside it was the biggest part's,
+   * so a $30 Household line sat on the Groceries page as "Household $12.50".
+   */
+  it("names a split by the part this page is about", async () => {
+    const leg = (id: string, categoryId: string, name: string, amount: string) => ({
+      id,
+      categoryId,
+      category: { id: categoryId, name, kind: "expense" },
+      amount,
+      note: null,
+    });
+    const market = {
+      id: "44444444-4444-4444-8444-000000000002",
+      type: "withdrawal",
+      date: "2026-07-10",
+      payee: "Market",
+      description: null,
+      sourceAccountId: ACCOUNT,
+      sourceAccount: { id: ACCOUNT, name: "Checking", currency: "USD" },
+      sourceAmount: "42.50",
+      sourceCurrency: "USD",
+      version: 3,
+      legs: [
+        leg("leg-1", "55555555-5555-4555-8555-555555555555", "Household", "30.00"),
+        leg("leg-2", CATEGORY, "Groceries", "12.50"),
+      ],
+    } as unknown as Transaction;
+    renderPage({ ranged: spent("12.50"), ever: spent("12.50") }, { items: () => [market] });
+    const row = within(await screen.findByRole("row", { name: /Market/ }));
+    expect(row.getByRole("link", { name: "Groceries" })).toBeInTheDocument();
+    expect(row.getByText("Split · 2")).toBeInTheDocument();
+    expect(row.queryByText("Household")).not.toBeInTheDocument();
+    expect(row.getByText(/12\.50/)).toBeInTheDocument();
   });
 
   it("follows an entry deleted from the list on the same page", async () => {

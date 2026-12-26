@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArchiveRestore,
@@ -10,7 +10,7 @@ import {
   Trash2,
   WalletCards,
 } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "../router.js";
 import {
   accountTypeLabels,
@@ -21,11 +21,12 @@ import {
   activeChoicePending,
   ARCHIVED_ACCOUNT_DELETE_REFUSAL,
   frozenAccountRefusal,
+  frozenWayBack,
   MAX_FREE_ACCOUNTS,
   restoreAllowance,
 } from "../../shared/domain.js";
 import { listed } from "../../shared/names.js";
-import { api, json, type Account, type Session } from "../api.js";
+import { api, ApiClientError, json, type Account, type Session } from "../api.js";
 import {
   Alert,
   Badge,
@@ -45,10 +46,14 @@ import {
   type SortState,
   useConfirm,
 } from "../components.js";
+import { LongFigure } from "../LongFigure.js";
 import { formatMoney, isNegativeMoney, isPositiveMoney, compareMoney } from "../money.js";
 import { AccountForm } from "../forms.js";
 import { useToday } from "../timezone.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
+import { allTimeSearch } from "../date-range.js";
+import { onAccount } from "../narrowing.js";
+import { type Notice, NoticeAlert, tellSaved } from "../notice.js";
 
 const iconFor = (type: AccountType) => {
   if (type === "cash" || type === "crypto_wallet") return WalletCards;
@@ -65,8 +70,55 @@ const accountSortFields = [
 ] as const;
 type AccountSortField = (typeof accountSortFields)[number]["field"];
 
+/** What an archived account is closed with, in the words its card uses. */
+const CLOSING_WORDS: Record<string, string> = {
+  Balance: "a balance",
+  "Amount owed": "an amount owed",
+  "Credit balance": "a credit balance",
+};
+
 /** Non-zero without turning a decimal string into a float. */
 const hasBalance = (amount: string) => isPositiveMoney(amount) || isNegativeMoney(amount);
+
+/**
+ * Reads the accounts and the session again after a refusal.
+ *
+ * A refusal is the moment this page learns that its picture was out of date:
+ * another tab or an agent took the last place, or changed the account. It read
+ * nothing, so New account stayed offered, Edit reopened on the old notes, and
+ * every press sent the same old version and was refused again.
+ */
+async function rereadAccounts(queryClient: QueryClient) {
+  await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+  await queryClient.invalidateQueries({ queryKey: ["session"] });
+}
+
+/**
+ * Where to find what a refused archive or delete counted.
+ *
+ * All dates, because the count was: Staged opens on this month, and would have
+ * answered "2 staged rows name this account" with an empty list.
+ */
+function whatNamesIt(error: Error, accountId: string) {
+  const counts = (error instanceof ApiClientError ? error.details : undefined) as
+    | Partial<Record<string, number>>
+    | undefined;
+  const search = allTimeSearch(onAccount("", accountId));
+  return [
+    {
+      count: counts?.transactionCount,
+      label: "Transactions",
+      to: { pathname: "/transactions", search },
+    },
+    { count: counts?.stagedTransactionCount, label: "Staged", to: { pathname: "/staged", search } },
+    { count: counts?.recurrenceCount, label: "Recurring", to: { pathname: "/recurrences" } },
+    { count: counts?.templateCount, label: "Templates", to: { pathname: "/templates" } },
+  ].filter(({ count }) => count);
+}
+
+/** Whether a search leaves an account in the list. */
+const found = (name: string, search: string) =>
+  name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
 
 export default function AccountsPage({ session }: { session: Session }) {
   const [editing, setEditing] = useState<Account | "new" | null>(null);
@@ -150,10 +202,7 @@ export default function AccountsPage({ session }: { session: Session }) {
     };
     // Filtered before grouping, so a type whose every card is filtered out
     // takes its heading with it rather than leaving an empty band.
-    const term = search.trim().toLocaleLowerCase();
-    const matching = term
-      ? (accounts.data ?? []).filter((account) => account.name.toLocaleLowerCase().includes(term))
-      : (accounts.data ?? []);
+    const matching = (accounts.data ?? []).filter((account) => found(account.name, search));
     return groupAccountsByType(matching).map((group) => ({
       ...group,
       accounts: [...group.accounts].sort(compare),
@@ -186,7 +235,7 @@ export default function AccountsPage({ session }: { session: Session }) {
    * happened. The two dialogs keep their own focus return, and a refusal is
    * already an `Alert` a line below this one.
    */
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const mutation = useMutation({
     mutationFn: ({ account, action }: { account: Account; action: "archive" | "delete" }) =>
@@ -203,15 +252,21 @@ export default function AccountsPage({ session }: { session: Session }) {
           }),
     // The last notice is about the last press. Left up, it sat beside this
     // press's refusal saying the opposite.
-    onMutate: () => setNotice(""),
+    onMutate: () => setNotice(null),
     onSuccess: async (_result, { account, action }) => {
-      setNotice(
-        action === "delete"
-          ? `${account.name} deleted.`
-          : account.archivedAt
-            ? `${account.name} restored.`
-            : `${account.name} archived.`,
-      );
+      setNotice({
+        kind: "success",
+        message:
+          action === "delete"
+            ? `${account.name} deleted.`
+            : account.archivedAt
+              ? `${account.name} restored.`
+              : `${account.name} archived.${
+                  activeLimit !== null && account.frozen
+                    ? " It was frozen, so no place was freed."
+                    : ""
+                }`,
+      });
       await queryClient.invalidateQueries({ queryKey: ["accounts"] });
       await queryClient.invalidateQueries({ queryKey: ["summary"] });
       // The session carries how many accounts the plan has left, so without
@@ -223,7 +278,12 @@ export default function AccountsPage({ session }: { session: Session }) {
       await queryClient.invalidateQueries({ queryKey: ["budgets"] });
       await queryClient.invalidateQueries({ queryKey: ["forecast"] });
     },
+    onError: () => rereadAccounts(queryClient),
   });
+  const naming =
+    mutation.error && mutation.variables
+      ? whatNamesIt(mutation.error, mutation.variables.account.id)
+      : [];
 
   return (
     <>
@@ -256,13 +316,16 @@ export default function AccountsPage({ session }: { session: Session }) {
                 ? "restored"
                 : "archived"
           }. ${mutation.error.message}`}
+          {naming.map(({ label, to }, index) => (
+            <Fragment key={label}>
+              {index ? ", " : " Open "}
+              <Link to={to}>{label}</Link>
+            </Fragment>
+          ))}
+          {naming.length ? "." : null}
         </Alert>
       ) : null}
-      {notice ? (
-        <Alert kind="success" takeFocus>
-          {notice}
-        </Alert>
-      ) : null}
+      {notice ? <NoticeAlert notice={notice} /> : null}
       <div className="filter-bar">
         <SearchBox
           label="Search accounts"
@@ -305,7 +368,11 @@ export default function AccountsPage({ session }: { session: Session }) {
                 // The Restore wiring never meets this: an archived account is
                 // never frozen.
                 const frozenReason = account.frozen
-                  ? frozenAccountRefusal(activeLimit ?? MAX_FREE_ACCOUNTS, account.name)
+                  ? frozenAccountRefusal(
+                      activeLimit ?? MAX_FREE_ACCOUNTS,
+                      account.name,
+                      frozenWayBack(activeLimit ?? MAX_FREE_ACCOUNTS, accounts.data),
+                    )
                   : null;
                 const frozenId = `${reasonId}-frozen-${account.id}`;
                 const describedBy = frozenReason ? frozenId : undefined;
@@ -322,6 +389,11 @@ export default function AccountsPage({ session }: { session: Session }) {
                         <Icon size={20} />
                       </span>
                       <div className="account-card-actions">
+                        {/* Chosen in the edit form and shown nowhere else, so
+                            what Budgets says is left to assign differed from
+                            these balances with nothing to say which account
+                            made the difference. */}
+                        {account.inBudget === false ? <Badge>Not in the budget</Badge> : null}
                         {account.archivedAt ? <Badge>Archived</Badge> : null}
                         {account.frozen ? <Badge tone="amber">Frozen</Badge> : null}
                         <RowMenu label={`Actions for ${account.name}`}>
@@ -403,7 +475,7 @@ export default function AccountsPage({ session }: { session: Session }) {
                     >
                       <div className="account-card-main">
                         <span>{accountTypeLabels[account.type]}</span>
-                        <h2>{account.name}</h2>
+                        <h3>{account.name}</h3>
                         {account.institution ? <p>{account.institution}</p> : null}
                       </div>
                       <footer>
@@ -414,7 +486,9 @@ export default function AccountsPage({ session }: { session: Session }) {
                               !liability && isNegativeMoney(account.balance) ? "money-negative" : ""
                             }
                           >
-                            {formatMoney(account.balancePresentation.amount, account.currency)}
+                            <LongFigure>
+                              {formatMoney(account.balancePresentation.amount, account.currency)}
+                            </LongFigure>
                           </strong>
                         </div>
                         <Badge tone="blue">{account.currency}</Badge>
@@ -432,6 +506,7 @@ export default function AccountsPage({ session }: { session: Session }) {
         <Alert>{accounts.error.message}</Alert>
       ) : (
         <EmptyState
+          level={2}
           icon={Landmark}
           // Two screens, `web.md` 12.1, and this list needs the distinction more
           // than most: archived accounts are hidden by default, so somebody who
@@ -489,6 +564,13 @@ export default function AccountsPage({ session }: { session: Session }) {
           <AccountForm
             account={editing === "new" ? undefined : editing}
             defaultCurrency={session.preferences.defaultCurrency}
+            onSaved={({ name }) => {
+              mutation.reset();
+              tellSaved(setNotice, `“${name}”`, editing === "new" ? "added" : "saved", {
+                shown: found(name, search),
+                show: () => setSearch(""),
+              });
+            }}
             onDone={() => setEditing(null)}
           />
         ) : null}
@@ -498,7 +580,13 @@ export default function AccountsPage({ session }: { session: Session }) {
         title="Archive this account?"
         description={
           closing.value
-            ? `${formatMoney(closing.value.balance, closing.value.currency)} is posted out of “${closing.value.name}” to Opening Balances, so the account ends at zero and that amount stops counting toward your totals. The books stay balanced and its history stays readable. Restoring the account posts the balance back.`
+            ? `“${closing.value.name}” has ${CLOSING_WORDS[closing.value.balancePresentation.label] ?? "a balance"} of ${formatMoney(closing.value.balancePresentation.amount, closing.value.currency)}, which is posted out to Opening Balances, so the account ends at zero and that amount stops counting toward your totals. The books stay balanced and its history stays readable. Restoring the account posts it back.${
+                activeLimit === null
+                  ? ""
+                  : closing.value.frozen
+                    ? " It is frozen and holds no place, so archiving it frees none."
+                    : " It is in use, so archiving it frees its place."
+              }`
             : undefined
         }
         confirmLabel="Archive account"
@@ -511,7 +599,13 @@ export default function AccountsPage({ session }: { session: Session }) {
         title="Restore this account?"
         description={
           restoring.value
-            ? `Whatever “${restoring.value.name}” held when it was archived is posted back from Opening Balances, and starts counting toward your totals again. Its history was readable all along; this changes the money, not the record.`
+            ? `Whatever “${restoring.value.name}” held when it was archived is posted back from Opening Balances, and starts counting toward your totals again. Its history was readable all along; this changes the money, not the record.${
+                activeLimit === null
+                  ? ""
+                  : ` It takes one of the ${countInWords(activeLimit)} places on your plan, and ${formatCount(
+                      session.plan?.accountsUsed ?? 0,
+                    )} of them are in use now.`
+              }`
             : undefined
         }
         confirmLabel="Restore account"
@@ -526,7 +620,7 @@ export default function AccountsPage({ session }: { session: Session }) {
         title="Delete this account?"
         description={
           removal.value
-            ? `An account can only be deleted while it has no transactions and no ledger history. If “${removal.value.name}” has either, this is refused and nothing changes. To put a used account out of the way, archive it instead.`
+            ? `An account can only be deleted while nothing has used it. If a transaction, a staged row, a recurring transaction or a template names “${removal.value.name}”, this is refused and nothing changes. To put a used account out of the way, archive it instead.`
             : undefined
         }
         onConfirm={removal.confirm}
@@ -633,7 +727,9 @@ export function ActiveAccountChooser({
       await queryClient.invalidateQueries({ queryKey: ["transactions"] });
       await queryClient.invalidateQueries({ queryKey: ["session"] });
     },
+    onError: () => rereadAccounts(queryClient),
   });
+  const confirming = useConfirm<ReadonlySet<string>>();
 
   const anyFrozen = live.some((account) => account.frozen);
   if (limit === null) return null;
@@ -657,6 +753,13 @@ export function ActiveAccountChooser({
   const choosing = activeChoicePending(limit, live);
   const free = limit - selection.size;
   const over = selection.size > limit;
+  const keepsNone = confirming.value?.size === 0;
+  const asking = (which: boolean) => ({
+    open: confirming.open && which,
+    description: confirming.value ? consequence(confirming.value) : undefined,
+    onConfirm: confirming.confirm,
+    onCancel: confirming.cancel,
+  });
   // The sets, not their sizes. Sizes are the same shape as a swap, and during
   // the one-time choice the default already holds exactly `limit` accounts —
   // so comparing sizes disabled every full first choice and told the person
@@ -665,6 +768,37 @@ export function ActiveAccountChooser({
   // choice is open it holds more than the limit and no savable selection
   // does, so any selection within the limit is a change, the default included.
   const unchanged = selection.size === stored.size && [...selection].every((id) => stored.has(id));
+  // About what is saved and never about the boxes: ticking an account into the
+  // one free place said that every place was in use, before anything was.
+  const placesTaken = current.size >= limit;
+
+  /** What the save will do, in the names and numbers it will do it to. */
+  const consequence = (picked: ReadonlySet<string>) => {
+    const named = (accounts: readonly Account[]) => listed(accounts.map(({ name }) => name));
+    const stays = "until you archive or delete";
+    if (!choosing) {
+      const back = live.filter((account) => picked.has(account.id) && account.frozen);
+      const one = back.length === 1;
+      return `${named(back)} ${one ? "comes" : "come"} back into use, and ${one ? "stays" : "stay"} in use ${stays} ${one ? "it" : "them"}.`;
+    }
+    const kept = live.filter((account) => picked.has(account.id));
+    const freezing = live.length - kept.length;
+    const spare = limit - kept.length;
+    return [
+      kept.length
+        ? `${named(kept)} ${kept.length === 1 ? "stays" : "stay"} in use, and ${formatCount(freezing)} ${freezing === 1 ? "account freezes" : "accounts freeze"}.`
+        : `No account stays in use, and all ${formatCount(freezing)} freeze.`,
+      "A frozen account can be read and still counts in every total, and refuses changes.",
+      spare > 0
+        ? `Your plan keeps ${countInWords(limit)}, so ${countInWords(spare)} ${spare === 1 ? "place is" : "places are"} left free, and a frozen account can take ${spare === 1 ? "it" : "one"} later.`
+        : "",
+      kept.length
+        ? `You pick once: an account in use stays in use ${stays} it, and cannot be swapped for another.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
 
   return (
     <section className="panel panel-stack">
@@ -704,7 +838,14 @@ export function ActiveAccountChooser({
                     setChosen(next);
                   }}
                 />
-                {account.name}
+                <span className="active-account-choice">
+                  {account.name}
+                  {/* What it is and what it holds, because the names alone are
+                      little to pick by, and this is picked once. */}
+                  <span className="subtle">
+                    {`${accountTypeLabels[account.type]} · ${account.currency} · ${account.balancePresentation.label} ${formatMoney(account.balancePresentation.amount, account.currency)}`}
+                  </span>
+                </span>
                 {account.frozen ? <Badge tone="amber">Frozen</Badge> : null}
                 {fixed ? <span className="subtle">In use</span> : null}
               </label>
@@ -714,8 +855,10 @@ export function ActiveAccountChooser({
       </ul>
       {!choosing && free <= 0 ? (
         <Note>
-          {`All ${limit} places are in use. Archiving or deleting an account you are using frees ` +
-            "one, and then a frozen account can take it."}
+          {placesTaken
+            ? `All ${limit} places are in use. Archiving or deleting an account you are using frees ` +
+              "one, and then a frozen account can take it."
+            : "What you have ticked fills every place. Clear one to pick another."}
         </Note>
       ) : null}
       {save.error ? <Alert>{save.error.message}</Alert> : null}
@@ -725,9 +868,9 @@ export function ActiveAccountChooser({
         </Alert>
       ) : null}
       <div className="form-actions">
-        <span className="subtle">{`${selection.size} of ${limit} in use`}</span>
+        <span className="subtle">{`${selection.size} selected; your plan keeps ${limit}`}</span>
         <Button
-          onClick={() => save.mutate([...selection])}
+          onClick={() => confirming.ask(selection, () => save.mutate([...selection]))}
           loading={save.isPending}
           disabled={over || unchanged}
           disabledReason={
@@ -741,6 +884,25 @@ export function ActiveAccountChooser({
           {choosing ? "Save which accounts are usable" : "Bring these back"}
         </Button>
       </div>
+      {/* The server takes any set within the limit, and one press used to send
+          whatever was ticked, which nothing afterward can swap. */}
+      <ConfirmDialog
+        {...asking(choosing && !keepsNone)}
+        title="Keep these accounts in use?"
+        confirmLabel="Keep these accounts"
+        confirmVariant="primary"
+      />
+      <ConfirmDialog
+        {...asking(choosing && keepsNone)}
+        title="Freeze every account?"
+        confirmLabel="Freeze every account"
+      />
+      <ConfirmDialog
+        {...asking(!choosing)}
+        title="Bring these accounts back into use?"
+        confirmLabel="Bring accounts back"
+        confirmVariant="primary"
+      />
     </section>
   );
 }

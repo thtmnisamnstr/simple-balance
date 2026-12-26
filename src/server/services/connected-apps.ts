@@ -1,6 +1,11 @@
 import { and, arrayOverlaps, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { generateRandomString } from "better-auth/crypto";
-import { ledgerTiers, tiersWithin, withheldTiers } from "../../shared/agent-access.js";
+import {
+  ledgerTiers,
+  readableAgentName,
+  tiersWithin,
+  withheldTiers,
+} from "../../shared/agent-access.js";
 import type { Actor } from "../../shared/domain.js";
 import { getDb, type DbTransaction } from "../db/client.js";
 import { oauthDb, oauthTransaction } from "../db/oauth-transaction.js";
@@ -106,7 +111,7 @@ export async function listConnectedApps(actor: Actor): Promise<ConnectedApp[]> {
   for (const consent of consents) {
     byClient.set(consent.clientId, {
       clientId: consent.clientId,
-      name: consent.name ?? "Unnamed MCP client",
+      name: readableAgentName(consent.name ?? "") || "Unnamed MCP client",
       scopes: [...consent.scopes],
       authorizedAt: iso(consent.authorizedAt),
       lastIssuedAt: null,
@@ -428,14 +433,14 @@ export async function clientHoldsSecret(tx: DbTransaction, clientId: string) {
   return Boolean(client?.clientSecret);
 }
 
-/** The name a client gave itself, for the consent screen. */
+/** The name a client gave itself, for the consent screen. One from before 0.2.3 is as it was sent. */
 export async function clientName(clientId: string) {
   const [client] = await oauthDb()
     .select({ name: oauthClient.name })
     .from(oauthClient)
     .where(eq(oauthClient.clientId, clientId))
     .limit(1);
-  return client?.name ?? null;
+  return readableAgentName(client?.name ?? "") || null;
 }
 
 /**

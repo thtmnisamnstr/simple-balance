@@ -38,13 +38,23 @@ import {
   lockCategoryNamespace,
   lockIdempotencyKey,
   lockTransactionTemplateNamespace,
+  comparableDraft,
   patchChangesNothing,
+  sameStoredValue,
   serializeRow,
   setIdempotent,
   writeAudit,
 } from "./helpers.js";
 import { normalizeHumanName } from "../../shared/names.js";
-import { keptTags, knownTagPatch, loadTags, namesATag, patchesTags, patchTags } from "./tags.js";
+import {
+  keptTags,
+  knownTagPatch,
+  loadTags,
+  namesATag,
+  patchesTags,
+  patchTags,
+  withStoredTagsFound,
+} from "./tags.js";
 import { withWhatItKeeps } from "./transactions.js";
 
 /**
@@ -342,7 +352,9 @@ const accountSides = {
  * A key the patch leaves out is left alone, a value sets it, and `null` removes
  * it. Changing the type drops whichever side the new type will never read,
  * because a template holding an account nothing looks at is worse than a blank
- * the person fills in on use.
+ * the person fills in on use. A transfer is filed under nothing, so a category
+ * leaves one as it is and becoming one drops the category it had: kept, it was
+ * listed on Templates and thrown away by the form every time it was used.
  */
 function applyTemplateBulkPatch(
   draft: TransactionTemplateDraft,
@@ -365,6 +377,13 @@ function applyTemplateBulkPatch(
   if (patch.categoryId !== undefined || patch.categoryName !== undefined) {
     if (patch.categoryId === undefined) delete next.categoryId;
     if (patch.categoryName === undefined) delete next.categoryName;
+  }
+  if (next.type === "transfer" && draft.type !== "transfer") {
+    delete next.categoryId;
+    delete next.categoryName;
+  } else if (next.type === "transfer" && (patch.categoryId ?? patch.categoryName)) {
+    next.categoryId = draft.categoryId;
+    next.categoryName = draft.categoryName;
   }
   // Legs and a single category cannot both be stored, so asking for legs is
   // also asking for the single category to go. Nothing is lost the other way
@@ -530,10 +549,6 @@ export async function bulkEditTransactionTemplates(
     assertPatchFitsType(selected, parsed.patch);
     assertPatchKeepsSplits(selected, parsed.patch);
 
-    // Both sides go through the schema before they are compared. Postgres
-    // orders jsonb keys by length and Zod returns them in the order the schema
-    // declares, so comparing a stored draft against a parsed one reports every
-    // row changed however little was asked for.
     const patch = knownTagPatch(await keptTags(tx, actor, parsed.patch), await loadTags(tx, actor));
     const planned = rows.map((row) => {
       const before = transactionTemplateDraftSchema.parse(row.draft);
@@ -550,7 +565,7 @@ export async function bulkEditTransactionTemplates(
     });
 
     const changed = planned.filter(
-      ({ before, draft }) => JSON.stringify(before) !== JSON.stringify(draft),
+      ({ before, draft }) => !sameStoredValue(comparableDraft(before), comparableDraft(draft)),
     );
     if (parsed.dryRun) {
       return {
@@ -879,7 +894,13 @@ export async function updateTransactionTemplate(
     const beforeNotification = (await readNotifications(tx, actor, [id])).get(id) ?? null;
     const draft = said && (await keptTags(tx, actor, withWhatItKeeps(before.draft, said)));
     if (
-      patchChangesNothing(before, { name: changes.name, draft }) &&
+      patchChangesNothing(
+        {
+          ...before,
+          draft: comparableDraft(await withStoredTagsFound(tx, actor, before.draft)),
+        },
+        { name: changes.name, draft: comparableDraft(draft) },
+      ) &&
       notificationChangesNothing(beforeNotification, changes.notification)
     ) {
       return templateView(before, beforeNotification);

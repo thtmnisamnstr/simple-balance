@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { api, queryString, type PaginatedPage, type StagedTransaction } from "./api.js";
 import { Button, formatCount } from "./components.js";
-import { Link } from "./router.js";
+import { Link, useLocation } from "./router.js";
 
 /**
  * The staged rows flagged one way, walked one at a time.
@@ -35,10 +35,13 @@ export function useReviewQueue({
         })}`,
       ),
   });
+  // Carried from the list through every row and back, because the list opens on
+  // this month and every import where its address does not say otherwise.
+  const { search } = useLocation();
   const ids = query.data?.items.map((stage) => stage.id) ?? [];
   const position = id ? ids.indexOf(id) : -1;
   const total = query.data?.totalCount ?? 0;
-  const at = (index: number) => (ids[index] ? `${path}/${ids[index]}` : null);
+  const at = (index: number) => (ids[index] ? `${path}/${ids[index]}${search}` : null);
 
   /**
    * Where to go once the row on screen has been dealt with: the one after it, or
@@ -55,6 +58,7 @@ export function useReviewQueue({
 
   return {
     query,
+    back: `/staged${search}`,
     first: at(0),
     previous: at(position - 1),
     next: at(position + 1),
@@ -75,7 +79,7 @@ export function useReviewQueue({
           .slice(0, position + 1)
           .filter(open)
           .at(-1);
-      setHandled({ from, to: next ? `${path}/${next}` : "done" });
+      setHandled({ from, to: next ? `${path}/${next}${search}` : "done" });
       return next ?? null;
     },
   };
@@ -96,9 +100,11 @@ export function useReviewQueue({
 export function ReviewQueueNav({
   previous,
   next,
+  back,
 }: {
   previous: string | null;
   next: string | null;
+  back: string;
 }) {
   return (
     <>
@@ -120,7 +126,7 @@ export function ReviewQueueNav({
           Next <ChevronRight size={15} />
         </Button>
       )}
-      <Link className="button button-ghost" to="/staged">
+      <Link className="button button-ghost" to={back}>
         Back to queue
       </Link>
     </>

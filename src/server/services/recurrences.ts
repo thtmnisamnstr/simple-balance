@@ -38,13 +38,14 @@ import {
   lockAccountReferences,
   lockCategoryNamespace,
   lockRecurrenceNamespace,
+  comparableDraft,
   patchChangesNothing,
   serializeRow,
   writeAudit,
 } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { insertRecurringStages, lockStagedDraftReferences } from "./staging.js";
-import { keptTags } from "./tags.js";
+import { keptTags, withStoredTagsFound } from "./tags.js";
 import { withWhatItKeeps } from "./transactions.js";
 import { log } from "../log.js";
 
@@ -667,12 +668,18 @@ export async function updateRecurrence(
     });
     const columns = scheduleColumns(schedule);
     if (
-      patchChangesNothing(before, {
-        name: changes.name,
-        shape,
-        notifyOnCreate: changes.notifyOnCreate,
-        ...columns,
-      })
+      patchChangesNothing(
+        {
+          ...before,
+          shape: comparableDraft(await withStoredTagsFound(tx, actor, before.shape)),
+        },
+        {
+          name: changes.name,
+          shape: comparableDraft(shape),
+          notifyOnCreate: changes.notifyOnCreate,
+          ...columns,
+        },
+      )
     ) {
       return recurrenceRowView(before);
     }

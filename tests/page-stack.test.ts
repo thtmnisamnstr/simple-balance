@@ -284,7 +284,7 @@ describe("the page stack", () => {
     const content = parsed.find((rule) => selectorsOf(rule.selector).includes(".content"));
     expect(content!.body).not.toMatch(/display:\s*grid/);
     const sticky = parsed.filter((rule) => /position:\s*sticky/.test(rule.body));
-    expect(sticky.map((rule) => rule.selector)).toContain(".merge-panel");
+    expect(sticky.flatMap((rule) => selectorsOf(rule.selector))).toContain(".merge-panel");
   });
 
   it("lets no page-level block carry a vertical margin of its own", () => {
@@ -436,6 +436,10 @@ describe("focus and the sticky layers", () => {
     ".merge-panel": {
       by: "components.tsx",
       why: "Sticks to the top of the document, under the mobile header where there is one, at a height that changes with width, with the reason under Merge and with text spacing, so the top padding is measured rather than written.",
+    },
+    ".selection-bar": {
+      by: "components.tsx",
+      why: "Sticks where the merge panel does, over the rows it acts on, and is as many lines as its buttons need, so it is measured the same way.",
     },
     ":where(.table-wrap:not(.stacked-rows)) .data-table :where(tr > th:first-child:not(.checkbox-cell))":
       {
@@ -634,6 +638,28 @@ describe("a filter bar", () => {
       readFileSync(path, "utf8").includes('className="filter-bar"'),
     );
     expect(bars.length, "no filter bars found, so this examined nothing").toBeGreaterThan(6);
+  });
+
+  /** `web.md` 7.6. Staged had a checkbox put between two of its selects. */
+  it("puts its selects before its checkboxes", () => {
+    const offenders: string[] = [];
+    let withBoth = 0;
+    for (const path of globSync("src/client/**/*.tsx")) {
+      const source = readFileSync(path, "utf8");
+      for (const match of source.matchAll(/className="filter-bar"([\s\S]*?)\n {6}<\/div>/g)) {
+        const box = match[1]!.search(/type="checkbox"|<UncategorizedOnly/);
+        const select = Math.max(
+          ...["<Select", "<AccountFilter", "<TagFilter", "<SavedFilters"].map((control) =>
+            match[1]!.lastIndexOf(control),
+          ),
+        );
+        if (box < 0 || select < 0) continue;
+        withBoth += 1;
+        if (box < select) offenders.push(path);
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(withBoth, "no bar has both, so this examined nothing").toBeGreaterThan(1);
   });
 });
 

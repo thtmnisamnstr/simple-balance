@@ -44,6 +44,8 @@ describe("every sentence that reports a finished action", () => {
       "The same shape: the alert is inside the preferences form, one element above its own submit, and the form is still there to be submitted again. Nothing was removed, so there is nothing for focus to have lost.",
     "src/client/pages/SettingsPage.tsx#Password updated. Any connected agents have been disconnected.":
       "The same again, in the password form. The sentence matters enough that it carries the consequence rather than only the outcome, and it sits where the person who pressed the button is already reading.",
+    "src/client/pages/SettingsPage.tsx#Password set. You can sign in with it and your email address from now on.":
+      "The same form, where the account had no password. The form stays, now asking for the current password as well, and the sentence is directly above the button that produced it.",
     "src/client/pages/BudgetsPage.tsx#{notice}":
       "Reports the standing budget that was just created, immediately above the form that created it. The form clears and stays open because the next budget is the next thing somebody does, so the control is neither gone nor still disabled.",
   };
@@ -190,16 +192,22 @@ describe("every delete a row confirms", () => {
     }),
   );
 
-  /** Every identifier a focus-taking `Alert` in this file reads in its words. */
+  /**
+   * Every identifier a focus-taking `Alert` in this file reads in its words, or
+   * a `NoticeAlert`, which is one: held to that by the first check below.
+   */
   const focusedWords = (code: string) =>
     new Set(
-      [...code.matchAll(/<Alert\b[^>]*\btakeFocus\b[^>]*>([\s\S]*?)<\/Alert>/g)].flatMap((alert) =>
-        [...alert[1]!.matchAll(/[A-Za-z_$][\w$]*/g)].map((word) => word[0]),
-      ),
+      [
+        ...code.matchAll(/<Alert\b[^>]*\btakeFocus\b[^>]*>([\s\S]*?)<\/Alert>/g),
+        ...code.matchAll(/<NoticeAlert notice=\{(\w+)\}/g),
+      ].flatMap((alert) => [...alert[1]!.matchAll(/[A-Za-z_$][\w$]*/g)].map((word) => word[0])),
     );
 
   it("finds them", () => {
     expect(deletes.length).toBeGreaterThanOrEqual(8);
+    const notice = sourceFiles("src/client").find((file) => file.path.endsWith("/notice.tsx"));
+    expect(notice?.code).toContain("<Alert kind={notice.kind} takeFocus>");
   });
 
   it("says, where focus lands, that the row has gone", () => {
@@ -255,8 +263,6 @@ describe("every notice a press leaves", () => {
   const CLEARED_BEFORE: Record<string, string> = {
     "src/client/pages/BudgetsPage.tsx#createPlan#setNotice":
       "The form's submit handler calls `startAttempt`, which clears the notice and the error, before every `createPlan.mutate`.",
-    "src/client/pages/StagingPage.tsx#bulkEditMutation#setBulkEditNotice":
-      "Only the bulk editor submits it, and `openBulkEditor` clears the notice as the editor opens, which it has to before every edit because a successful one closes it.",
   };
 
   const presses = sourceFiles("src/client").flatMap((file) => {

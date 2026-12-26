@@ -21,7 +21,7 @@ import {
   Skeleton,
   useConfirm,
 } from "../components.js";
-import { formatDate, formatMoney, formatTimestamp, movementSign } from "../money.js";
+import { formatDate, formatTimestamp, movementSign, signedMoney } from "../money.js";
 import { useTimezone } from "../timezone.js";
 import { TransactionForm } from "../forms.js";
 import { summarizeStagedDraft } from "../staged-draft.js";
@@ -94,8 +94,9 @@ export default function DuplicateReviewPage() {
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
   const categories = useQuery({
-    queryKey: ["categories"],
-    queryFn: () => api<Category[]>("/api/v1/categories"),
+    // Archived ones as well, so the form can say that naming one restores it.
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
 
   const deletion = useMutation({
@@ -127,6 +128,8 @@ export default function DuplicateReviewPage() {
           predicate: (entry) => !(wasSubject && entry.queryKey[2] === "duplicate"),
         }),
         queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+        // The last row of an import takes the categories the import made with it.
+        queryClient.invalidateQueries({ queryKey: ["categories"] }),
       ]);
     },
   });
@@ -147,7 +150,7 @@ export default function DuplicateReviewPage() {
       title="No duplicates left to review"
       body="Nothing in the queue looks like a copy of anything else. Rows still waiting on you are on the queue itself."
       action={
-        <Link className="button button-primary" to="/staged">
+        <Link className="button button-primary" to={queue.back}>
           Back to queue
         </Link>
       }
@@ -224,7 +227,7 @@ export default function DuplicateReviewPage() {
         eyebrow={queue.place ? `Possible duplicate ${queue.place}` : "Review queue"}
         title="Two records of one payment"
         description="Correct either side and save it, or delete the copy that should not be there. Only a staged row can be deleted here: a committed transaction is already in the books."
-        actions={<ReviewQueueNav previous={queue.previous} next={queue.next} />}
+        actions={<ReviewQueueNav previous={queue.previous} next={queue.next} back={queue.back} />}
       />
 
       {error ? <Alert>{error.message}</Alert> : null}
@@ -243,6 +246,7 @@ export default function DuplicateReviewPage() {
             </Alert>
           ) : null}
           <EmptyState
+            level={2}
             icon={CheckCheck}
             title="Nothing repeats this anymore"
             body="Whatever it looked like a copy of has been changed, committed or deleted. This row is on its own now."
@@ -255,7 +259,7 @@ export default function DuplicateReviewPage() {
                   Next duplicate <ChevronRight size={15} />
                 </Link>
               ) : (
-                <Link className="button button-primary" to="/staged">
+                <Link className="button button-primary" to={queue.back}>
                   Back to queue
                 </Link>
               )
@@ -291,16 +295,19 @@ export default function DuplicateReviewPage() {
                     {committed
                       ? `${formatDate(committed.date)} · ${
                           (committed.sourceAmount ?? committed.destinationAmount)
-                            ? `${movementSign(committed.type).sign}${formatMoney(
+                            ? signedMoney(
+                                movementSign(committed.type).sign,
                                 committed.sourceAmount ?? committed.destinationAmount ?? "0",
                                 committed.sourceCurrency ?? committed.destinationCurrency ?? "",
-                              )}`
+                              )
                             : ""
                         }`
-                      : summary?.amount && summary.currency
-                        ? `${formatDate(String(staged?.draft.date ?? ""))} · ${
-                            movementSign(String(staged?.draft.type ?? "")).sign
-                          }${formatMoney(summary.amount, summary.currency)}`
+                      : summary?.amount
+                        ? `${formatDate(String(staged?.draft.date ?? ""))} · ${signedMoney(
+                            movementSign(String(staged?.draft.type ?? "")).sign,
+                            summary.amount,
+                            summary.currency,
+                          )}`
                         : formatDate(String(staged?.draft.date ?? ""))}
                   </span>
                 </div>

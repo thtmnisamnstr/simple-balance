@@ -175,6 +175,7 @@ describe("a hint that is not a Field's", () => {
           categories={[]}
           categoryId=""
           categoryName="Gifts"
+          addedBy="save"
           ariaLabel="Category"
           onChange={() => {}}
         />
@@ -521,7 +522,7 @@ describe("a disabled button", () => {
       // braces, so a compound predicate that merely ends in one is not excused.
       if (
         WORKING_NOT_BLOCKED.has(file) &&
-        /(?:^|\s)disabled=\{[^|&}]*(?:[Pp]ending|deciding)[^|&}]*\}/.test(tag)
+        /(?:^|\s)disabled=\{[^|&}]*(?:[Pp]ending|deciding|busy)[^|&}]*\}/.test(tag)
       )
         return false;
       return true;

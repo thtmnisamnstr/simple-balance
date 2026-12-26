@@ -15,6 +15,7 @@ import {
   listStages,
 } from "../../src/server/services/staging.js";
 import {
+  bulkEditTransactions,
   createTransaction,
   getTransaction,
   listTransactions,
@@ -742,5 +743,203 @@ integration("transaction duplicate protection", () => {
       limit: 50,
     });
     expect(afterRemoval.items.map((item) => item.id)).not.toContain(first.id);
+  });
+
+  // The reference is a field somebody can now correct, so a refusal about it
+  // says so and names it, and one that is not about it is not made.
+  it("asks about a changed bank reference and nothing else about the entry", async () => {
+    const coffee = {
+      type: "withdrawal",
+      date: "2026-08-20",
+      payee: "Two Coffees",
+      description: null,
+      fromAccountId: directAccountId,
+      amount: "3.10",
+    } as const;
+    const first = await createTransaction(
+      actor,
+      { ...coffee, externalId: "coffee-one" },
+      "reference-first",
+    );
+    const second = await createTransaction(
+      actor,
+      { ...coffee, externalId: "coffee-two" },
+      "reference-second",
+      true,
+    );
+    const edit = (version: number, externalId: string | null) =>
+      updateTransaction(actor, second.id, {
+        draft: { ...coffee, externalId },
+        expectedVersion: version,
+        allowDuplicate: false,
+      });
+
+    await expect(edit(second.version, "coffee-one")).rejects.toMatchObject({
+      code: "DUPLICATE",
+      message: expect.stringContaining("already has this bank reference"),
+      details: { duplicateOfId: first.id, field: "externalId" },
+    });
+    // The two look alike and were let in as two. Neither a corrected reference
+    // nor one taken off says anything new about that.
+    const corrected = await edit(second.version, "coffee-three");
+    expect(corrected.externalId).toBe("coffee-three");
+    const cleared = await edit(corrected.version, null);
+    expect(cleared.externalId).toBeNull();
+
+    // What an entry looks like is still asked about when that is what changed.
+    await updateTransaction(actor, second.id, {
+      draft: { ...coffee, payee: "Tea", externalId: null },
+      expectedVersion: cleared.version,
+      allowDuplicate: false,
+    });
+    await expect(edit(cleared.version + 1, null)).rejects.toMatchObject({
+      code: "DUPLICATE",
+      message: "This transaction appears to be a duplicate",
+      details: { duplicateOfId: first.id },
+    });
+  });
+
+  it("names the receiving bank's reference where that is the one taken", async () => {
+    const arrived = await createTransaction(
+      actor,
+      {
+        type: "deposit",
+        date: "2026-08-21",
+        payee: "Sweep in",
+        description: null,
+        toAccountId: stagedAccountId,
+        amount: "80",
+        externalId: "arrived-one",
+      },
+      "reference-arrived",
+    );
+    const draft = {
+      type: "transfer",
+      date: "2026-08-22",
+      payee: "Sweep",
+      description: null,
+      fromAccountId: directAccountId,
+      toAccountId: stagedAccountId,
+      sourceAmount: "90",
+      externalId: "left-one",
+    } as const;
+    const moved = await createTransaction(actor, draft, "reference-moved");
+    const edit = (version: number, destinationExternalId: string | null) =>
+      updateTransaction(actor, moved.id, {
+        draft: { ...draft, destinationExternalId },
+        expectedVersion: version,
+        allowDuplicate: false,
+      });
+    await expect(edit(moved.version, "arrived-one")).rejects.toMatchObject({
+      code: "DUPLICATE",
+      details: { duplicateOfId: arrived.id, field: "destinationExternalId" },
+    });
+    const set = await edit(moved.version, "arrived-two");
+    expect(set).toMatchObject({
+      externalId: "left-one",
+      destinationExternalId: "arrived-two",
+    });
+    expect(await edit(set.version, null)).toMatchObject({ destinationExternalId: null });
+  });
+
+  // Let in beside one another once, on purpose. The refusal was about the
+  // reference nobody had touched.
+  it("does not ask again about the reference beside the one that changed", async () => {
+    const draft = {
+      type: "transfer",
+      date: "2026-08-23",
+      payee: "Standing sweep",
+      description: null,
+      fromAccountId: directAccountId,
+      toAccountId: stagedAccountId,
+      sourceAmount: "91",
+      externalId: "shared-one",
+    } as const;
+    const first = await createTransaction(actor, draft, "shared-first");
+    const later = { ...draft, date: "2026-08-24" };
+    const second = await createTransaction(actor, later, "shared-second", true);
+    const edit = (version: number, change: object) =>
+      updateTransaction(actor, second.id, {
+        draft: { ...later, ...change },
+        expectedVersion: version,
+        allowDuplicate: false,
+      });
+    const set = await edit(second.version, { destinationExternalId: "D9" });
+    expect(set).toMatchObject({ externalId: "shared-one", destinationExternalId: "D9" });
+    const moved = await edit(set.version, { date: "2026-08-25", destinationExternalId: "D9" });
+    expect(moved.date).toBe("2026-08-25");
+    await expect(
+      edit(moved.version, { date: draft.date, destinationExternalId: "D9" }),
+    ).rejects.toMatchObject({ code: "DUPLICATE", details: { duplicateOfId: first.id } });
+  });
+
+  /**
+   * "Two selected transactions appear to be duplicates" was all a person was
+   * told over a selection of hundreds, beside a button that lets them through.
+   */
+  it("names both rows where an edit of several would make two alike", async () => {
+    const spent = (date: string, payee: string) =>
+      createTransaction(
+        actor,
+        {
+          type: "withdrawal",
+          date,
+          payee,
+          description: null,
+          fromAccountId: directAccountId,
+          amount: "6.50",
+        },
+        `alike-${date}-${payee}`,
+        false,
+      );
+    const [first, second, resting] = [
+      await spent("2026-11-01", "Tram"),
+      await spent("2026-11-01", "Bus"),
+      await spent("2026-11-01", "Ferry"),
+    ];
+    const rename = (payee: string, ...rows: (typeof first)[]) =>
+      bulkEditTransactions(actor, {
+        selection: {
+          mode: "ids",
+          items: rows.map(({ id, version }) => ({ id, expectedVersion: version })),
+        },
+        patch: { payee },
+        allowDuplicates: false,
+        dryRun: false,
+        idempotencyKey: `alike-rename-${payee}-${rows.length}`,
+      });
+    const alike = ({ id }: typeof first, payee: string) =>
+      expect.objectContaining({ id, date: "2026-11-01", payee, amount: "6.5", currency: "USD" });
+
+    const between = await rename("Transit", first, second).catch((error: unknown) => error);
+    expect(between).toMatchObject({ code: "DUPLICATE" });
+    expect((between as { details: { rows: unknown[] } }).details.rows).toHaveLength(2);
+    expect((between as { details: { rows: unknown[] } }).details.rows).toEqual(
+      expect.arrayContaining([alike(first, "Transit"), alike(second, "Transit")]),
+    );
+    // And one of them beside an entry that is not in the selection at all.
+    await expect(rename("Ferry", first)).rejects.toMatchObject({
+      code: "DUPLICATE",
+      details: { rows: expect.arrayContaining([alike(resting, "Ferry"), alike(first, "Ferry")]) },
+    });
+  });
+
+  it("says which account to change where a transfer names one twice", async () => {
+    await expect(
+      createTransaction(
+        actor,
+        {
+          type: "transfer",
+          date: "2026-11-02",
+          payee: "Nowhere",
+          fromAccountId: directAccountId,
+          toAccountId: directAccountId,
+          description: null,
+          sourceAmount: "1.00",
+        },
+        "transfer-to-itself",
+        false,
+      ),
+    ).rejects.toMatchObject({ details: { field: "toAccountId" } });
   });
 });

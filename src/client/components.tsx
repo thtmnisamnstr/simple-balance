@@ -24,21 +24,32 @@ import {
   createContext,
   forwardRef,
   isValidElement,
+  useCallback,
   useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { SortDirection } from "../shared/domain.js";
 import { APP_NAME } from "../shared/version.js";
 import { PROGRESS_VERB, type ProgressEvent } from "../shared/progress.js";
-import { errorIssues } from "./api.js";
+import { errorIssues, worthAskingAgain } from "./api.js";
 import type { DatePreset } from "./date-range.js";
-import { useDateRange } from "./date-range.js";
+import { rangeInWords, rangeIsReversed, useDateRange } from "./date-range.js";
 import { GUIDES, guideUrl, type Guide } from "./guides.js";
+import { LongFigure } from "./LongFigure.js";
+import { formatOrdinal, isolated } from "./money.js";
+
+/**
+ * What an icon-only control is called: read out, and shown to whoever hovers
+ * over a picture they cannot place.
+ */
+export const iconName = (name: string) => ({ "aria-label": name, title: name });
 
 export type SortState<Field extends string> = {
   field: Field;
@@ -80,6 +91,7 @@ export function SortableHeader<Field extends string>({
     ? { field, direction: sort.direction === "asc" ? "desc" : "asc" }
     : { field, direction };
   const Icon = !active ? ArrowUpDown : sort.direction === "asc" ? ArrowUp : ArrowDown;
+  const instruction = useId();
 
   return (
     // Every sortable column is a column header, and saying so is what lets a
@@ -94,16 +106,23 @@ export function SortableHeader<Field extends string>({
       <button
         type="button"
         className={`sort-header ${active ? "sorted" : ""}`}
+        // Said here because the stylesheet sets headings in capitals, and a
+        // name taken from the text comes out in them.
+        aria-label={label}
+        aria-describedby={instruction}
         onClick={() => onSort(next)}
       >
         <span>{label}</span>
         <Icon size={13} aria-hidden="true" />
-        <span className="sr-only">
-          {active
-            ? `Sorted ${sort.direction === "asc" ? "ascending" : "descending"}. Activate to sort ${next.direction === "asc" ? "ascending" : "descending"}.`
-            : `Activate to sort by ${label}.`}
-        </span>
       </button>
+      {/* Beside the button rather than in it, and hidden rather than visually
+          hidden: a header names every cell under it, and this would be read out
+          with each of them. */}
+      <span id={instruction} hidden>
+        {active
+          ? `Sorted ${sort.direction === "asc" ? "ascending" : "descending"}. Activate to sort ${next.direction === "asc" ? "ascending" : "descending"}.`
+          : `Activate to sort by ${label}.`}
+      </span>
     </th>
   );
 }
@@ -150,6 +169,9 @@ export function SortMenu<Field extends string>({
       <button
         type="button"
         className="sort-direction"
+        {...iconName(
+          `${active?.label ?? "Sort"} is ${sort.direction === "asc" ? "ascending" : "descending"}. Activate to reverse it.`,
+        )}
         onClick={() =>
           onSort({
             field: sort.field,
@@ -162,9 +184,6 @@ export function SortMenu<Field extends string>({
         ) : (
           <ArrowDown size={14} aria-hidden="true" />
         )}
-        <span className="sr-only">
-          {`${active?.label ?? "Sort"} is ${sort.direction === "asc" ? "ascending" : "descending"}. Activate to reverse it.`}
-        </span>
       </button>
     </div>
   );
@@ -223,6 +242,18 @@ function pageWindow(page: number, totalPages: number): (number | "gap")[] {
   );
 }
 
+/**
+ * Beside figures that are being read again and are still the last answer. The
+ * stylesheet holds it back for a moment, since most reads are over before
+ * anybody could take the old figures for the new. What it is beside carries
+ * `aria-busy`, which says the same without announcing every read.
+ */
+export const Updating = () => (
+  <span className="updating" aria-hidden="true">
+    Updating…
+  </span>
+);
+
 export function Pagination({
   page,
   pageSize,
@@ -237,7 +268,8 @@ export function Pagination({
   totalCount: number;
   totalPages: number;
   onPageChange: (page: number) => void;
-  itemLabel: string;
+  /** What is counted, as one of them and as several. */
+  itemLabel: { one: string; many: string };
   busy?: boolean;
 }) {
   /**
@@ -278,16 +310,17 @@ export function Pagination({
     onPageChange(to);
   };
   return (
-    <nav ref={bar} className="pagination" aria-label={`${itemLabel} pages`}>
+    <nav ref={bar} className="pagination" aria-label={`${itemLabel.many} pages`}>
       <p className="pagination-summary" aria-live="polite">
-        {`Showing ${formatCount(first)}–${formatCount(last)} of ${formatCount(totalCount)} ${itemLabel}`}
+        {`Showing ${formatCount(first)}–${formatCount(last)} of ${formatCount(totalCount)} ${totalCount === 1 ? itemLabel.one : itemLabel.many}`}
+        {busy ? <Updating /> : null}
       </p>
       {totalPages > 1 ? (
         <div className="pagination-pages">
           <button
             type="button"
             className="pagination-step"
-            aria-label="Previous page"
+            {...iconName("Previous page")}
             data-page-control="previous"
             disabled={page <= 1 || busy}
             onClick={() => turn(page - 1, "previous")}
@@ -304,20 +337,20 @@ export function Pagination({
                 key={entry}
                 type="button"
                 className="pagination-page"
-                aria-label={`Page ${entry}`}
+                aria-label={`Page ${formatOrdinal(entry)}`}
                 aria-current={entry === page ? "page" : undefined}
                 data-page-control={`page-${entry}`}
                 disabled={busy}
                 onClick={() => turn(entry, `page-${entry}`)}
               >
-                {entry}
+                {formatOrdinal(entry)}
               </button>
             ),
           )}
           <button
             type="button"
             className="pagination-step"
-            aria-label="Next page"
+            {...iconName("Next page")}
             data-page-control="next"
             disabled={page >= totalPages || busy}
             onClick={() => turn(page + 1, "next")}
@@ -330,11 +363,25 @@ export function Pagination({
   );
 }
 
+/**
+ * Whether something a dialog holds is being saved, and how a button in it says
+ * so. A save outlives the dialog it was pressed in, so one closed over it threw
+ * away the only place its refusal could be read, and the entry was not there
+ * with nothing having said why.
+ *
+ * It is kept here and not by each form because the buttons are the one thing
+ * every form has: whatever is at work in a dialog shows it on a `Button`, and
+ * the dialog's own way out, and every other button in it, wait for that one.
+ */
+const DialogWork = createContext<{ held: boolean; hold: () => () => void } | null>(null);
+
 export function Button({
   children,
   variant = "primary",
   loading,
   disabledReason,
+  reasonAt,
+  note,
   className = "",
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -362,10 +409,24 @@ export function Button({
    * Stripe's form loads, which is exactly when somebody is reading them.
    */
   disabledReason?: string;
+  /**
+   * The id of an element already saying `disabledReason`, for buttons side by
+   * side that share one: said under each, it read as two problems.
+   */
+  reasonAt?: string;
+  /** What to know before pressing one that works, said where the reason would be. */
+  note?: string;
 }) {
   const reasonId = useId();
   const explained = Boolean(disabledReason) && Boolean(props.disabled) && !loading;
+  const caption = explained ? (reasonAt ? undefined : disabledReason) : note;
   const { onClick } = props;
+  const dialog = useContext(DialogWork);
+  const hold = dialog?.hold;
+  // A ghost button reads more of a list. Nothing is lost by closing over that.
+  const saving = Boolean(loading) && variant !== "ghost";
+  useEffect(() => (saving ? hold?.() : undefined), [saving, hold]);
+  const waits = Boolean(dialog?.held) && !props.disabled;
   const button = (
     // A spinner is a picture of waiting, which is nothing at all to somebody who
     // cannot see it. `aria-busy` says the control is working and the `.sr-only`
@@ -382,9 +443,9 @@ export function Button({
     <button
       {...props}
       disabled={loading ? false : props.disabled}
-      aria-disabled={loading || undefined}
+      aria-disabled={loading || waits || undefined}
       onClick={(event) => {
-        if (loading) {
+        if (loading || waits) {
           event.preventDefault();
           return;
         }
@@ -392,8 +453,9 @@ export function Button({
       }}
       aria-busy={loading || undefined}
       aria-describedby={
-        [explained ? reasonId : null, props["aria-describedby"]].filter(Boolean).join(" ") ||
-        undefined
+        [caption ? reasonId : explained ? reasonAt : null, props["aria-describedby"]]
+          .filter(Boolean)
+          .join(" ") || undefined
       }
       className={`button button-${variant} ${className}`}
     >
@@ -411,9 +473,9 @@ export function Button({
   return (
     <span className="button-with-reason">
       {button}
-      {explained ? (
+      {caption ? (
         <small className="button-reason" id={reasonId}>
-          {disabledReason}
+          {caption}
         </small>
       ) : null}
     </span>
@@ -452,9 +514,13 @@ type FormErrorScope = {
 
 const FormErrorContext = createContext<FormErrorScope | null>(null);
 
-/** A field named `draft.legs` speaks for `draft.legs.2.amount` as well. */
+/**
+ * A field named `draft.legs` speaks for `draft.legs.2.amount` as well, and one
+ * named `draft.toAccountId` for the `toAccountId` a service refuses, which is
+ * handed the draft and never sees the body it came in.
+ */
 const claimsPath = (name: string, path: string | null) =>
-  path !== null && (path === name || path.startsWith(`${name}.`));
+  path !== null && (path === name || path.startsWith(`${name}.`) || name === `draft.${path}`);
 
 /**
  * Wraps a form so the refusal its submit got reaches both halves of GOV.UK's
@@ -783,12 +849,27 @@ export function useFieldDescribedBy(own: string | undefined) {
   return [field?.describedBy, own].filter(Boolean).join(" ") || undefined;
 }
 
+/**
+ * Every text field, and what puts the cursor in the first field of a dialog.
+ *
+ * React's `autoFocus` calls `focus()` as the field mounts and writes no
+ * attribute. In a dialog that is too early: the form mounts while the
+ * `<dialog>` is still closed, where nothing takes focus, and `showModal()` then
+ * picks for itself — the first thing it can, which is Close, unless a
+ * descendant carries `autofocus`. So the attribute is written as well, and
+ * `autoFocus` means the same thing in a dialog as it does on a page.
+ */
 export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   function Input(props, ref) {
     const field = useContext(FieldContext);
+    const input = useRef<HTMLInputElement>(null);
+    useImperativeHandle(ref, () => input.current as HTMLInputElement);
+    useLayoutEffect(() => {
+      input.current?.toggleAttribute("autofocus", Boolean(props.autoFocus));
+    }, [props.autoFocus]);
     return (
       <input
-        ref={ref}
+        ref={input}
         {...fieldProps(props, field)}
         {...props}
         className={`input ${props.className ?? ""}`}
@@ -921,11 +1002,14 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
       const rect = summary.current.getBoundingClientRect();
       // Open already, so the popover has been laid out and has a height.
       const height = popover.current?.offsetHeight ?? 0;
-      const header = document.querySelector(".mobile-header");
-      const ceiling =
-        header && getComputedStyle(header).display !== "none"
-          ? Math.max(0, header.getBoundingClientRect().bottom)
-          : 0;
+      // Under whatever is stuck over the list. One that is not displayed has
+      // no box, and so no bottom.
+      const ceiling = Math.max(
+        0,
+        ...[...document.querySelectorAll(".mobile-header, .merge-panel, .selection-bar")].map(
+          (bar) => bar.getBoundingClientRect().bottom,
+        ),
+      );
       const roomBelow = window.innerHeight - rect.bottom - 2 * MENU_GAP;
       const roomAbove = rect.top - ceiling - 2 * MENU_GAP;
       // Anchored by its right edge to the trigger's, and never past the
@@ -983,7 +1067,7 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
       {/* The role and expanded state are spelled out rather than left to the
           browser's own mapping for a summary, which assistive technology does
           not report consistently. What it does natively is exactly this. */}
-      <summary ref={summary} role="button" aria-expanded={Boolean(anchor)} aria-label={label}>
+      <summary ref={summary} role="button" aria-expanded={Boolean(anchor)} {...iconName(label)}>
         <MoreHorizontal size={18} />
       </summary>
       {/* A keyboard user activating one of the buttons inside dispatches a
@@ -1028,11 +1112,24 @@ export function Modal({
   footer?: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const [saves, setSaves] = useState(0);
+  const held = saves > 0;
+  const hold = useCallback(() => {
+    setSaves((count) => count + 1);
+    return () => setSaves((count) => count - 1);
+  }, []);
+  const work = useMemo(() => ({ held, hold }), [held, hold]);
   useEffect(() => {
     if (!dialog.current) return;
-    if (open && !dialog.current.open) dialog.current.showModal();
+    if (open && !dialog.current.open) {
+      dialog.current.showModal();
+      // One `<dialog>` serves New and Edit, and stays mounted between them, so
+      // it would open where the last form was left scrolled.
+      card.current?.scrollTo?.(0, 0);
+    }
     if (!open && dialog.current.open) dialog.current.close();
   }, [open]);
   return (
@@ -1043,22 +1140,31 @@ export function Modal({
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!held) onClose();
       }}
-      onClose={onClose}
+      // A second Escape closes a dialog whatever `cancel` said about the first,
+      // so one closed by the browser over a save is opened again.
+      onClose={() => (open && held ? dialog.current?.showModal() : onClose())}
     >
-      <div className="modal-card">
+      <div className="modal-card" ref={card}>
         <header className="modal-header">
           <div>
             <h2 id={titleId}>{title}</h2>
             {description ? <p id={descriptionId}>{description}</p> : null}
           </div>
-          <button className="icon-button" aria-label="Close" onClick={onClose}>
+          <button
+            className="icon-button"
+            {...iconName("Close")}
+            aria-disabled={held || undefined}
+            onClick={held ? undefined : onClose}
+          >
             <X size={19} />
           </button>
         </header>
-        {children ? <div className="modal-body">{children}</div> : null}
-        {footer ? <footer className="modal-footer">{footer}</footer> : null}
+        <DialogWork.Provider value={work}>
+          {children ? <div className="modal-body">{children}</div> : null}
+          {footer ? <footer className="modal-footer">{footer}</footer> : null}
+        </DialogWork.Provider>
       </div>
     </dialog>
   );
@@ -1153,8 +1259,38 @@ const presets: { value: DatePreset; label: string }[] = [
 ];
 
 export function DateRangeBar() {
-  const { start, end, preset, setPreset, setRange } = useDateRange();
-  return (
+  const { start, end, preset, reversed, setPreset, setRange, unreadable } = useDateRange();
+  const errorId = useId();
+  // What was typed, while its end is before its start or one of the two is
+  // blank. Held here and not sent to the address, so that the page goes on
+  // showing the last range that was one while the date is still to be put right.
+  // It says which range it was typed over, so that one set from anywhere else
+  // lets go of it.
+  const over = `${start}:${end}`;
+  const [typed, setTyped] = useState<{ start: string; end: string; over: string } | null>(null);
+  const held = typed?.over === over ? typed : null;
+  const wrong = held ? (rangeIsReversed(held) ? held : null) : reversed;
+  const shown = held ?? reversed ?? { start, end };
+  const change = (next: { start: string; end: string }, day: string) => {
+    // A date being typed reads as blank until its last part is in. Written to
+    // the address, a blank end is today, and the field was filled with that
+    // under whoever was typing: the rest of 01/15/2027 made it 2027-11-05.
+    if (!day || rangeIsReversed(next)) {
+      setTyped({ ...next, over });
+      return;
+    }
+    setTyped(null);
+    setRange({ ...next, preset: "custom" });
+  };
+  const leave = (field: HTMLInputElement) => {
+    if (!held || field.value) return;
+    setTyped(null);
+    // Half a date is not an answer, so the range is what it was. One cleared on
+    // purpose is.
+    if (!field.validity.badInput && !rangeIsReversed(held)) setRange({ ...held, preset: "custom" });
+  };
+  const marked = wrong ? { "aria-invalid": true as const, "aria-describedby": errorId } : {};
+  const bar = (
     <div className="option-bar" role="group" aria-label="Visible date range">
       <div className="option-bar-title">
         <CalendarDays size={17} />
@@ -1162,8 +1298,11 @@ export function DateRangeBar() {
       </div>
       <Select
         aria-label="Date preset"
-        value={preset}
-        onChange={(event) => setPreset(event.target.value as DatePreset)}
+        value={wrong ? "custom" : preset}
+        onChange={(event) => {
+          setTyped(null);
+          setPreset(event.target.value as DatePreset);
+        }}
       >
         {presets.map((option) => (
           <option key={option.value} value={option.value}>
@@ -1179,18 +1318,42 @@ export function DateRangeBar() {
         <Input
           aria-label="Start date"
           type="date"
-          value={start}
-          onChange={(event) => setRange({ start: event.target.value, end, preset: "custom" })}
+          value={shown.start}
+          onChange={({ target: { value } }) => change({ start: value, end: shown.end }, value)}
+          onBlur={(event) => leave(event.target)}
+          {...marked}
         />
         <span className="date-separator">to</span>
         <Input
           aria-label="End date"
           type="date"
-          value={end}
-          onChange={(event) => setRange({ start, end: event.target.value, preset: "custom" })}
+          value={shown.end}
+          onChange={({ target: { value } }) => change({ start: shown.start, end: value }, value)}
+          onBlur={(event) => leave(event.target)}
+          {...marked}
         />
       </div>
+      {/* Beside the dates rather than in an alert, as a field's error is, and
+          it says what the page below is showing meanwhile, because that is no
+          longer what the dates say. */}
+      {wrong ? (
+        <span className="field-error" id={errorId} role="status">
+          The end is before the start. Until one of them is changed, this page shows{" "}
+          {rangeInWords({ start, end })}.
+        </span>
+      ) : null}
     </div>
+  );
+  return (
+    <>
+      {bar}
+      {unreadable ? (
+        <Alert kind="info">
+          The dates in this address could not be read, so they were left out. Choose the ones you
+          want above.
+        </Alert>
+      ) : null}
+    </>
   );
 }
 
@@ -1373,31 +1536,21 @@ export function useFocusHomeOnUnmount<T extends HTMLElement>() {
 }
 
 /**
- * The panel a merge is set up in, which appears at two selected rows and goes
- * when the selection does. A component of its own so its unmount is its own:
- * the hook above has to run its cleanup before the panel leaves the document,
- * and a section rendered inline by the page is removed before the page's own
- * cleanup would run.
+ * SC 2.4.11: a row tabbed to is scrolled clear of a bar stuck over the list
+ * rather than under it. The document's `scroll-padding-top` is what the browser
+ * leaves free when it scrolls something into view, and the stylesheet's 80px is
+ * the sticky header's; these are taller than that on a phone and stack below
+ * the header there, so the checkbox somebody tabbed back to was behind one.
+ *
+ * Measured, for the reason `HouseAd` measures its bar: the height turns on the
+ * width, on whether a button is saying why it is disabled, and on how a reader
+ * spaces text. The offset is read from the bar too, so the stylesheet stays the
+ * one place that says where it sticks, and a window too short for it to stick
+ * at all leaves the padding as it was. Taken off again when the bar goes.
  */
-export function MergePanel({ children }: PropsWithChildren) {
-  const panel = useFocusHomeOnUnmount<HTMLElement>();
-
-  /*
-   * SC 2.4.11: a row tabbed to is scrolled clear of the panel rather than under
-   * it. The document's `scroll-padding-top` is what the browser leaves free
-   * when it scrolls something into view, and the stylesheet's 80px is the
-   * sticky header's; the panel is taller than that on a phone and stacks below
-   * the header there, so the checkbox somebody tabbed back to was behind it.
-   *
-   * Measured, for the reason `HouseAd` measures its bar: the height turns on
-   * the width, on whether Merge is saying why it is disabled, and on how a
-   * reader spaces text. The offset is read from the panel too, so the
-   * stylesheet stays the one place that says where it sticks, and a window too
-   * short for it to stick at all leaves the padding as it was. Taken off again
-   * when the panel goes.
-   */
+function useClearOfFocus(bar: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
-    const element = panel.current;
+    const element = bar.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     const root = document.documentElement;
     const measure = () => {
@@ -1418,7 +1571,19 @@ export function MergePanel({ children }: PropsWithChildren) {
       window.removeEventListener("resize", measure);
       root.style.removeProperty("scroll-padding-top");
     };
-  }, [panel]);
+  }, [bar]);
+}
+
+/**
+ * The panel a merge is set up in, which appears at two selected rows and goes
+ * when the selection does. A component of its own so its unmount is its own:
+ * `useFocusHomeOnUnmount` has to run its cleanup before the panel leaves the
+ * document, and a section rendered inline by the page is removed before the
+ * page's own cleanup would run.
+ */
+export function MergePanel({ children }: PropsWithChildren) {
+  const panel = useFocusHomeOnUnmount<HTMLElement>();
+  useClearOfFocus(panel);
 
   return (
     <section className="panel merge-panel" ref={panel}>
@@ -1509,9 +1674,18 @@ export function DuplicateGroups({
 export function SelectionBar({
   summary,
   notes,
+  reason,
+  reasonId,
   children,
-}: PropsWithChildren<{ summary: ReactNode; notes?: ReactNode }>) {
+}: PropsWithChildren<{
+  summary: ReactNode;
+  notes?: ReactNode;
+  /** Why the buttons in it are disabled, once for all that point here (`reasonAt`). */
+  reason?: string;
+  reasonId?: string;
+}>) {
   const bar = useFocusHomeOnUnmount<HTMLDivElement>();
+  useClearOfFocus(bar);
   return (
     <div className="selection-bar" aria-live="polite" ref={bar}>
       <div>
@@ -1519,7 +1693,14 @@ export function SelectionBar({
         <strong>{summary}</strong>
         {notes}
       </div>
-      <div className="selection-bar-actions">{children}</div>
+      <div className="selection-bar-actions">
+        {children}
+        {reason ? (
+          <small className="button-reason" id={reasonId}>
+            {reason}
+          </small>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1534,7 +1715,7 @@ export function SelectionBar({
  * edited", the notice after it "Deleted 4318", and the pages under the list
  * "of 12345". Every count in a sentence goes through it now.
  */
-export const formatCount = (count: number) => count.toLocaleString();
+export const formatCount = (count: number) => isolated(count.toLocaleString());
 
 /**
  * A count in words, for one that sits in a sentence rather than beside other
@@ -1632,7 +1813,9 @@ export function MetricTile({
       </span>
       <div>
         <span id={labelId}>{label}</span>
-        <strong className={negative ? "money-negative" : ""}>{figure}</strong>
+        <strong className={negative ? "money-negative" : ""}>
+          <LongFigure>{figure}</LongFigure>
+        </strong>
         {note ? <small>{note}</small> : null}
       </div>
     </article>
@@ -1822,6 +2005,7 @@ export function ReadFailures({
   /** Each read as `[what it holds, its error]`: "accounts", "import batches". */
   reads: readonly (readonly [subject: string, error: Error | null | undefined])[];
 }) {
+  const client = useQueryClient();
   const failed = reads.flatMap(([subject, error]) => (error ? [{ subject, error }] : []));
   if (!failed.length) return null;
   const subjects = new Intl.ListFormat("en", { type: "conjunction" }).format(
@@ -1829,7 +2013,29 @@ export function ReadFailures({
   );
   // An outage answers every read with one sentence, so it is said once.
   const messages = [...new Set(failed.map((read) => read.error.message))];
-  return <Alert>{`Your ${subjects} did not load. ${messages.join(" ")}`}</Alert>;
+  const errors = new Set<unknown>(failed.map((read) => read.error));
+  return (
+    <Alert>
+      {`Your ${subjects} did not load. ${messages.join(" ")}`}
+      {/* Not on a refusal, which would be the same refusal again. */}
+      {failed.some((read) => worthAskingAgain(read.error)) ? (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={(event) => {
+              // The alert goes while the read is under way, and this with it.
+              event.currentTarget.closest<HTMLElement>("main, dialog")?.focus();
+              void client.refetchQueries({ predicate: ({ state }) => errors.has(state.error) });
+            }}
+          >
+            Try again
+          </button>
+        </>
+      ) : null}
+    </Alert>
+  );
 }
 
 /**

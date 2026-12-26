@@ -914,7 +914,8 @@ Everything the Node processes read is in a table here and in an example file,
 and `tests/env-example.test.ts` holds the two to each other.
 
 nginx repeats every response header the API sets — the content security policy,
-`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, HSTS, the two
+`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`,
+`Permissions-Policy`, HSTS, the two
 `Cross-Origin-*` policies, `Origin-Agent-Cluster`, the legacy four and
 `X-Robots-Tag: noindex` — on the files it serves itself. The application shell
 never reaches the API process, so without this the document that runs the app

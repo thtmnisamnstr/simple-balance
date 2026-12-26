@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarCog, Pencil, Repeat, Target, Trash2, TrendingUp } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   api,
   json,
@@ -19,10 +19,13 @@ import {
   Alert,
   Badge,
   Button,
+  compareForSort,
   ConfirmDialog,
   DateRangeBar,
   EmptyState,
   Field,
+  formatCount,
+  iconName,
   Input,
   Modal,
   Note,
@@ -32,27 +35,50 @@ import {
   RowMenu,
   Select,
   Skeleton,
+  SortableHeader,
+  type SortState,
   useConfirm,
 } from "../components.js";
-import { MAX_REPORT_BUCKETS } from "../../shared/domain.js";
+import {
+  budgetPeriodUnits,
+  MAX_REPORT_BUCKETS,
+  type BudgetAmountRule,
+  type SortDirection,
+} from "../../shared/domain.js";
+import {
+  amountHint,
+  BudgetEditDialog,
+  FundingOrderField,
+  RuleValueField,
+} from "../BudgetEditDialog.js";
+import { listed } from "../../shared/names.js";
 import { MoneyInput } from "../MoneyInput.js";
-import { periodsBack, useDateRange } from "../date-range.js";
-import { Link, useLocation, useSearchParams } from "../router.js";
+import { periodSearch, periodsBack, useDateRange } from "../date-range.js";
+import { CategoryFigureLink } from "../CategoryFigureLink.js";
+import { betweenPages, Link, useLocation, useSearchParams } from "../router.js";
 import { useTimezone, useToday } from "../timezone.js";
 import {
+  budgetInWords,
+  budgetPeriodUnit,
+  budgetsSearch,
   fillPercent,
+  groupMembers,
   periodName,
   rowState,
+  runsInWords,
   stateLabel,
   stateTone,
   unitNoun,
   unitNounPlural,
+  unitNounTitle,
 } from "../budget-display.js";
 import {
   amountForInput,
   compareMoney,
   formatDate,
   formatMoney,
+  formatOrdinal,
+  formatPercent,
   isNegativeMoney,
   moneyLabel,
 } from "../money.js";
@@ -67,6 +93,33 @@ const periodUnits: { value: BudgetPeriodUnitName; label: string }[] = [
   { value: "year", label: "Yearly" },
 ];
 
+/** What the select calls each rule that decides an amount, against its stored name. */
+const amountRules = {
+  fixed: "fixed",
+  average: "trailing_average",
+  step: "incremental",
+  income: "percent_of_income",
+} as const satisfies Record<string, BudgetAmountRule>;
+
+type PlanSortField = "target" | "amount" | "every" | "runs";
+type EntrySortField = "target" | "amount" | "period";
+
+/** An amount worked out period by period has no figure of its own to sort by. */
+const statedAmount = (plan: BudgetPlan) =>
+  plan.amountRule === "fixed" || plan.amountRule === "incremental" ? plan.amount : null;
+
+/** What each column that is not an amount is ordered by, a week before a month. */
+const planOrder: Record<Exclude<PlanSortField, "amount">, (plan: BudgetPlan) => string | number> = {
+  target: (plan) => plan.targetName,
+  every: (plan) => budgetPeriodUnits.indexOf(plan.periodUnit),
+  runs: (plan) => plan.activeFrom,
+};
+
+const compareAmounts = (left: string | null, right: string | null, direction: SortDirection) =>
+  left === null || right === null
+    ? compareForSort(left, right, direction)
+    : (direction === "asc" ? 1 : -1) * compareMoney(left, right);
+
 /**
  * The name of the button that sets one period's amount, which says the row and
  * the period because the icon says neither.
@@ -76,14 +129,13 @@ const periodUnits: { value: BudgetPeriodUnitName; label: string }[] = [
  * identical entries — in a table whose standing budgets above it already used
  * icons named for their row (`web.md` 9.8).
  */
-const overrideLabel = (overridden: boolean, name: string, period: string) =>
-  `${overridden ? "Change" : "Set"} the amount for ${name} in ${period}`;
+const overrideLabel = (overridden: boolean, name: string, period: string, currency: string) =>
+  `${overridden ? "Change" : "Set"} the amount for ${name} in ${period}, ${currency}`;
 
 export default function BudgetsPage({ session }: { session: Session }) {
   const queryClient = useQueryClient();
   const location = useLocation();
   const { start, end } = useDateRange();
-  const [periodUnit, setPeriodUnit] = useState<BudgetPeriodUnitName>("month");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   /** What a row action in the single-periods table did, said where focus reaches it. */
@@ -99,6 +151,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
   // only the choice to leave archived spending out is written, as `0`, and a
   // `1` carried from the Overview or Reports means what it means there.
   const [params, setParams] = useSearchParams();
+  const periodUnit = budgetPeriodUnit(params);
+  const setPeriodUnit = (unit: BudgetPeriodUnitName) =>
+    setParams(new URLSearchParams(budgetsSearch(location.search, unit)), { replace: true });
   const includeArchived = params.get("archived") !== ARCHIVED_LEFT_OUT;
   const setIncludeArchived = (next: boolean) => {
     const updated = new URLSearchParams(params);
@@ -146,11 +201,14 @@ export default function BudgetsPage({ session }: { session: Session }) {
     existing: BudgetEntry | null;
   } | null>(null);
   const [overrideAmount, setOverrideAmount] = useState("");
-  const [editAmount, setEditAmount] = useState("");
-  const [editActiveTo, setEditActiveTo] = useState("");
-  const [editRollover, setEditRollover] = useState(false);
-  const [editRolloverCap, setEditRolloverCap] = useState("");
-  const [editPriority, setEditPriority] = useState("");
+  const [planSort, setPlanSort] = useState<SortState<PlanSortField>>({
+    field: "target",
+    direction: "asc",
+  });
+  const [entrySort, setEntrySort] = useState<SortState<EntrySortField>>({
+    field: "period",
+    direction: "asc",
+  });
 
   const plans = useQuery({
     queryKey: ["budgets", "plans"],
@@ -192,7 +250,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
         : firstBudgeted;
 
   /**
-   * Five fields of the report this page deliberately does not render, named
+   * Fields of the report this page deliberately does not render, named
    * here so the next reader can tell restraint from oversight (§11.9).
    *
    * `asOf` — the day the summary actually stopped at. Every period already
@@ -242,9 +300,11 @@ export default function BudgetsPage({ session }: { session: Session }) {
     queryKey: ["accounts", "list"],
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
+  // The archived ones too, because a group's spending counts what was spent on
+  // one before it was put away. The picker below leaves them out itself.
   const categories = useQuery({
-    queryKey: ["categories", "list"],
-    queryFn: () => api<Category[]>("/api/v1/categories"),
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
 
   const invalidate = () => {
@@ -292,14 +352,16 @@ export default function BudgetsPage({ session }: { session: Session }) {
             : {}),
           ...(rule === "step" && ruleValue !== "" ? { percentOfPrevious: ruleValue } : {}),
           ...(rule === "income" && ruleValue !== "" ? { percentOfIncome: ruleValue } : {}),
-          ...(priority !== "" ? { priority: Number(priority) } : {}),
+          // A group is asked for none, and one typed for a category chosen
+          // before it is still held.
+          ...(priority !== "" && !target.startsWith("group:")
+            ? { priority: Number(priority) }
+            : {}),
         }),
       ),
     onSuccess: (plan) => {
       setError("");
-      setNotice(
-        `Budgeting ${formatMoney(plan.amount, plan.currency)} for ${plan.targetName} every ${unitNoun[plan.periodUnit]}, from ${formatDate(plan.activeFrom)}.`,
-      );
+      setNotice(budgetInWords(plan));
       setTarget("");
       setAmount("");
       setActiveTo("");
@@ -313,37 +375,6 @@ export default function BudgetsPage({ session }: { session: Session }) {
       setRule("fixed");
       setRuleValue("");
       setPriority("");
-      invalidate();
-    },
-    onError: (cause: Error) => setError(cause.message),
-  });
-
-  const editPlan = useMutation({
-    mutationFn: (plan: BudgetPlan) =>
-      api<BudgetPlan>(`/api/v1/budget-plans/${plan.id}`, {
-        ...json({
-          amount: editAmount,
-          // An empty field means no end date, which is a clear rather than a
-          // skip, so it travels as null. Absent would leave the old end in
-          // place and the form would look as though it had done nothing.
-          activeTo: editActiveTo === "" ? null : editActiveTo,
-          rollover: editRollover,
-          // Same three-way patch, and the same reason: a cap somebody cleared
-          // has to travel as null or the old one stays.
-          rolloverCap: editRollover && editRolloverCap !== "" ? editRolloverCap : null,
-          // Blank is unranked, which is zero rather than absent: absent would
-          // leave a rank somebody had just cleared in place. Category budgets
-          // only, as on the create form, because a group's rank is never read.
-          ...(plan.categoryId === null
-            ? {}
-            : { priority: editPriority === "" ? 0 : Number(editPriority) }),
-          expectedVersion: plan.version,
-        }),
-        method: "PUT",
-      }),
-    onSuccess: () => {
-      setError("");
-      setEditing(null);
       invalidate();
     },
     onError: (cause: Error) => setError(cause.message),
@@ -444,6 +475,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
   // choosing what to ask for, not a change to what an unchanged request returns.
   const [forecastLookback, setForecastLookback] = useState("3");
   const [forecastBasis, setForecastBasis] = useState<Forecast["basis"]>("recurring_and_history");
+  // A period's own `openingBalance` is not drawn: it is the projected balance of
+  // the row above, and the first row's is what the caption starts from.
   const forecast = useQuery({
     queryKey: ["forecast", periodUnit, forecastPeriods, forecastBasis, forecastLookback],
     queryFn: () =>
@@ -462,6 +495,41 @@ export default function BudgetsPage({ session }: { session: Session }) {
   });
   const budgetable = (categories.data ?? []).filter(
     (category) => category.kind !== "income" && !category.archivedAt,
+  );
+  const budgetableGroups = (groups.data ?? []).filter((group) => group.policy === "standalone");
+  const nothingToBudget =
+    categories.isSuccess &&
+    groups.isSuccess &&
+    budgetable.length === 0 &&
+    budgetableGroups.length === 0;
+
+  // Both lists arrive whole, so they are put in order here. The id last,
+  // because one category can have two rows that agree on everything drawn.
+  const sortedPlans = [...(plans.data ?? [])].sort(
+    (left, right) =>
+      (planSort.field === "amount"
+        ? compareAmounts(statedAmount(left), statedAmount(right), planSort.direction)
+        : compareForSort(
+            planOrder[planSort.field](left),
+            planOrder[planSort.field](right),
+            planSort.direction,
+          )) ||
+      left.targetName.localeCompare(right.targetName) ||
+      left.activeFrom.localeCompare(right.activeFrom) ||
+      left.id.localeCompare(right.id),
+  );
+  const sortedEntries = [...(entries.data ?? [])].sort(
+    (left, right) =>
+      (entrySort.field === "amount"
+        ? compareAmounts(left.amount, right.amount, entrySort.direction)
+        : compareForSort(
+            entrySort.field === "target" ? left.targetName : left.periodStart,
+            entrySort.field === "target" ? right.targetName : right.periodStart,
+            entrySort.direction,
+          )) ||
+      left.targetName.localeCompare(right.targetName) ||
+      left.periodStart.localeCompare(right.periodStart) ||
+      left.id.localeCompare(right.id),
   );
 
   const entryFor = (
@@ -604,9 +672,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
         <header className="panel-header">
           <h2>Set a budget</h2>
         </header>
-        {error && editing === null && override === null ? (
-          <Alert kind="error">{error}</Alert>
-        ) : null}
+        {error && override === null ? <Alert kind="error">{error}</Alert> : null}
         {/* The three reads behind this form's pickers. Failed, each left its
             picker empty with nothing to say why, so a ledger with a dozen
             categories offered none to budget — a failure read as there being
@@ -619,6 +685,18 @@ export default function BudgetsPage({ session }: { session: Session }) {
           ]}
         />
         {notice ? <Alert kind="success">{notice}</Alert> : null}
+        {/* Said before anything is filled in. A ledger starts with no
+            categories, so the first thing a new person met here was a list of
+            nothing and the browser's "Please select an item in the list". */}
+        {nothingToBudget ? (
+          <Note>
+            A budget is about a category you spend on, and there is none here yet.{" "}
+            <Link to={{ pathname: "/categories", search: betweenPages(location.search) }}>
+              Add one on Categories
+            </Link>
+            , then set its budget here.
+          </Note>
+        ) : null}
         <form
           className="budget-form"
           onSubmit={(event) => {
@@ -641,26 +719,15 @@ export default function BudgetsPage({ session }: { session: Session }) {
               {/* Only the groups that hold a budget of their own. A group that
                   adds up its categories already has an amount, and offering it
                   here would ask for a second one with an equal claim. */}
-              {(groups.data ?? [])
-                .filter((group) => group.policy === "standalone")
-                .map((group) => (
-                  <option key={group.id} value={`group:${group.id}`}>
-                    {group.name} (group)
-                  </option>
-                ))}
+              {budgetableGroups.map((group) => (
+                <option key={group.id} value={`group:${group.id}`}>
+                  {group.name} (group)
+                </option>
+              ))}
             </Select>
           </Field>
           {targetAmount === "" && rule !== "income" ? (
-            <Field
-              label={moneyLabel("Amount", currency)}
-              hint={
-                rule === "step"
-                  ? "The first period's amount. The increase starts from the one after."
-                  : rule === "average"
-                    ? "Used until there are finished periods to average."
-                    : undefined
-              }
-            >
+            <Field label={moneyLabel("Amount", currency)} hint={amountHint[amountRules[rule]]}>
               <MoneyInput required value={amount} onChange={setAmount} placeholder="200.00" />
             </Field>
           ) : null}
@@ -680,29 +747,13 @@ export default function BudgetsPage({ session }: { session: Session }) {
               </Select>
             </Field>
           ) : null}
-          {targetAmount === "" && rule !== "fixed" ? (
-            <Field
-              label={
-                rule === "average"
-                  ? `${unitNounPlural[periodUnit]} to average`
-                  : rule === "step"
-                    ? "Increase each period by (%)"
-                    : "Share of income (%)"
-              }
-            >
-              <Input
-                required
-                // A whole number of periods where the rule counts periods, so
-                // the browser refuses "three" rather than the server refusing it
-                // after the fact.
-                {...(rule === "average"
-                  ? { type: "number", min: 1, max: 24, step: 1 }
-                  : { inputMode: "decimal" as const })}
-                value={ruleValue}
-                onChange={(event) => setRuleValue(event.target.value)}
-                placeholder={rule === "average" ? "3" : "10"}
-              />
-            </Field>
+          {targetAmount === "" ? (
+            <RuleValueField
+              rule={amountRules[rule]}
+              unit={periodUnit}
+              value={ruleValue}
+              onChange={setRuleValue}
+            />
           ) : null}
           <Field label="Currency">
             <Select required value={currency} onChange={(event) => setCurrency(event.target.value)}>
@@ -781,20 +832,14 @@ export default function BudgetsPage({ session }: { session: Session }) {
             </Field>
           ) : null}
           {target.startsWith("group:") ? null : (
-            <Field
-              label="Funded first"
-              optional
-              hint="Lower goes first when a period's income will not cover everything. Leave blank for unranked, which is funded last."
-            >
-              <Input
-                inputMode="numeric"
-                value={priority}
-                onChange={(event) => setPriority(event.target.value)}
-                placeholder="1"
-              />
-            </Field>
+            <FundingOrderField value={priority} onChange={setPriority} />
           )}
-          <Button type="submit" loading={createPlan.isPending}>
+          <Button
+            type="submit"
+            loading={createPlan.isPending}
+            disabled={nothingToBudget}
+            disabledReason="Add a category you spend on first."
+          >
             Set budget
           </Button>
         </form>
@@ -836,22 +881,44 @@ export default function BudgetsPage({ session }: { session: Session }) {
               <caption className="sr-only">Standing budgets</caption>
               <thead>
                 <tr>
-                  <th scope="col">Category</th>
-                  <th scope="col" className="align-right">
-                    Amount
-                  </th>
-                  <th scope="col">Every</th>
-                  <th scope="col">Runs</th>
+                  <SortableHeader
+                    field="target"
+                    label="Category or group"
+                    sort={planSort}
+                    onSort={setPlanSort}
+                  />
+                  <SortableHeader
+                    field="amount"
+                    label="Amount"
+                    lean="descending"
+                    className="align-right"
+                    sort={planSort}
+                    onSort={setPlanSort}
+                  />
+                  <SortableHeader
+                    field="every"
+                    label="Every"
+                    sort={planSort}
+                    onSort={setPlanSort}
+                  />
+                  <SortableHeader
+                    field="runs"
+                    label="Runs"
+                    lean="descending"
+                    sort={planSort}
+                    onSort={setPlanSort}
+                  />
                   <th scope="col">
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {(plans.data ?? []).map((plan) => (
+                {sortedPlans.map((plan) => (
                   <tr key={plan.id}>
                     <th scope="row">
                       {plan.targetName}{" "}
+                      {plan.groupId === null ? null : <Badge tone="neutral">Group</Badge>}{" "}
                       {plan.amountRule === "sinking_fund" ? (
                         <Badge tone="neutral">
                           Saving {formatMoney(plan.targetAmount ?? "0", plan.currency)} by{" "}
@@ -867,34 +934,43 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       ) : null}{" "}
                       {plan.amountRule === "trailing_average" ? (
                         <Badge tone="neutral">
-                          Average of {plan.lookbackPeriods} {unitNoun[plan.periodUnit]}
+                          Average of {formatCount(plan.lookbackPeriods ?? 0)}{" "}
+                          {unitNoun[plan.periodUnit]}
                           {plan.lookbackPeriods === 1 ? "" : "s"}
                         </Badge>
                       ) : plan.amountRule === "incremental" ? (
                         <Badge tone="neutral">
-                          {isNegativeMoney(plan.percentOfPrevious ?? "0") ? "" : "+"}
-                          {plan.percentOfPrevious}% each period
+                          {formatPercent(plan.percentOfPrevious ?? "0", true)} each period
                         </Badge>
                       ) : plan.amountRule === "percent_of_income" ? (
-                        <Badge tone="neutral">{plan.percentOfIncome}% of income</Badge>
+                        <Badge tone="neutral">
+                          {formatPercent(plan.percentOfIncome ?? "0")} of income
+                        </Badge>
                       ) : null}{" "}
                       {plan.priority === 0 ? null : (
-                        <Badge tone="neutral">Funded {plan.priority}</Badge>
+                        <Badge tone="neutral">Funded {formatOrdinal(plan.priority)}</Badge>
                       )}
                     </th>
                     <td className="align-right money">
-                      {plan.amountRule === "fixed" || plan.amountRule === "incremental"
-                        ? formatMoney(plan.amount, plan.currency)
-                        : "Calculated"}
+                      {statedAmount(plan) === null
+                        ? "Calculated"
+                        : formatMoney(plan.amount, plan.currency)}
                     </td>
                     <td>{unitNoun[plan.periodUnit]}</td>
                     <td>
-                      {periodName(plan.periodUnit, plan.activeFrom)}
-                      {plan.activeTo
-                        ? plan.activeTo === plan.activeFrom
-                          ? " only"
-                          : ` to ${periodName(plan.periodUnit, plan.activeTo)}`
-                        : " onward"}
+                      <span className="nowrap">{periodName(plan.periodUnit, plan.activeFrom)}</span>
+                      {plan.activeTo === null ? (
+                        " onward"
+                      ) : plan.activeTo === plan.activeFrom ? (
+                        " only"
+                      ) : (
+                        <>
+                          {" to "}
+                          <span className="nowrap">
+                            {periodName(plan.periodUnit, plan.activeTo)}
+                          </span>
+                        </>
+                      )}
                     </td>
                     {/* These were text buttons reading "Change Groceries" and
                         "Delete Groceries" in a row whose first cell already
@@ -906,21 +982,17 @@ export default function BudgetsPage({ session }: { session: Session }) {
                         the one list drawing a third shape. The name a screen
                         reader needs is on the menu's trigger. */}
                     <td className="row-actions">
-                      <RowMenu label={`Actions for ${plan.targetName}`}>
+                      {/* All of what tells it from the category's other
+                          budgets: one may have ended, be in euros, or be by
+                          the year. */}
+                      <RowMenu
+                        label={`Actions for ${plan.targetName}, ${plan.currency} every ${unitNoun[plan.periodUnit]}, ${runsInWords(plan)}`}
+                      >
                         <button
                           type="button"
                           onClick={() => {
-                            setError("");
+                            startAttempt();
                             setEditing(plan);
-                            setEditAmount(amountForInput(plan.amount, plan.currency));
-                            setEditActiveTo(plan.activeTo ?? "");
-                            setEditRollover(plan.rollover);
-                            setEditRolloverCap(
-                              plan.rolloverCap
-                                ? amountForInput(plan.rolloverCap, plan.currency)
-                                : "",
-                            );
-                            setEditPriority(plan.priority === 0 ? "" : String(plan.priority));
                           }}
                         >
                           <Pencil size={15} /> Edit
@@ -942,109 +1014,14 @@ export default function BudgetsPage({ session }: { session: Session }) {
         )}
       </section>
 
-      <Modal
-        open={editing !== null}
-        title={editing ? `Budget for ${editing.targetName}` : "Budget"}
-        description="Changing the amount changes every period this budget covers, past ones included. To leave what earlier periods intended alone, give it an end date and set a new budget starting after it."
-        onClose={() => {
-          setError("");
+      <BudgetEditDialog
+        plan={editing}
+        onClose={() => setEditing(null)}
+        onSaved={() => {
           setEditing(null);
+          invalidate();
         }}
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setError("");
-                setEditing(null);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" form="budget-edit" loading={editPlan.isPending}>
-              Save budget
-            </Button>
-          </>
-        }
-      >
-        {/* A form, so Enter submits from any field — every other field-bearing
-            dialog here is one, and this was two of the three that were not.
-            `form-grid` is what gives the fields their gap; without it they
-            touched, which is how the missing form looked from outside. */}
-        <form
-          id="budget-edit"
-          className="form-grid"
-          onSubmit={(event) => {
-            event.preventDefault();
-            startAttempt();
-            if (editing) editPlan.mutate(editing);
-          }}
-        >
-          {error ? <Alert kind="error">{error}</Alert> : null}
-          <RequiredNote />
-          {editing &&
-          editing.amountRule !== "fixed" &&
-          editing.amountRule !== "incremental" &&
-          editing.amountRule !== "trailing_average" ? (
-            <Note>
-              {editing.amountRule === "sinking_fund"
-                ? `This one is saving ${formatMoney(editing.targetAmount ?? "0", editing.currency)} by ${periodName(editing.periodUnit, editing.targetDate ?? editing.activeFrom)}, and works out its own amount each ${unitNoun[editing.periodUnit]}.`
-                : `This one takes ${editing.percentOfIncome}% of the income before it, so it works out its own amount and there is nothing here to type.`}{" "}
-              Delete it and set a plain budget if that is not what you want.
-            </Note>
-          ) : (
-            <>
-              {/* Required in fact and unmarked, with a marked sibling two
-                  fields away — which is what makes it a slip rather than a
-                  decision. 8.3's point is that the native half needs nothing:
-                  no form here sets `noValidate`, so the browser blocks the
-                  submit, focuses the field and says why, for one word. */}
-              <Field label={moneyLabel("Amount", editing?.currency)}>
-                <MoneyInput required value={editAmount} onChange={setEditAmount} />
-              </Field>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={editRollover}
-                  onChange={(event) => setEditRollover(event.target.checked)}
-                />
-                Carry what is left over into the next {unitNoun[editing?.periodUnit ?? periodUnit]}
-              </label>
-              {editRollover ? (
-                <Field
-                  label={moneyLabel("Most to carry", editing?.currency)}
-                  optional
-                  hint="Leave blank for no limit."
-                >
-                  <MoneyInput value={editRolloverCap} onChange={setEditRolloverCap} />
-                </Field>
-              ) : null}
-            </>
-          )}
-          {editing?.categoryId == null ? null : (
-            <Field
-              label="Funded first"
-              optional
-              hint="Lower goes first when a period's income will not cover everything. Leave blank for unranked, which is funded last."
-            >
-              <Input
-                inputMode="numeric"
-                value={editPriority}
-                onChange={(event) => setEditPriority(event.target.value)}
-                placeholder="1"
-              />
-            </Field>
-          )}
-          <Field label="Ends after" optional hint="Leave blank to keep running.">
-            <Input
-              type="date"
-              value={editActiveTo}
-              onChange={(event) => setEditActiveTo(event.target.value)}
-            />
-          </Field>
-        </form>
-      </Modal>
+      />
 
       <ConfirmDialog
         open={remove.open}
@@ -1079,31 +1056,52 @@ export default function BudgetsPage({ session }: { session: Session }) {
               </caption>
               <thead>
                 <tr>
-                  <th scope="col">Category</th>
-                  <th scope="col" className="align-right">
-                    Amount
-                  </th>
-                  <th scope="col">Period</th>
+                  <SortableHeader
+                    field="target"
+                    label="Category or group"
+                    sort={entrySort}
+                    onSort={setEntrySort}
+                  />
+                  <SortableHeader
+                    field="amount"
+                    label="Amount"
+                    lean="descending"
+                    className="align-right"
+                    sort={entrySort}
+                    onSort={setEntrySort}
+                  />
+                  <SortableHeader
+                    field="period"
+                    label="Period"
+                    lean="descending"
+                    sort={entrySort}
+                    onSort={setEntrySort}
+                  />
                   <th scope="col">
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {(entries.data ?? []).map((entry) => (
+                {sortedEntries.map((entry) => (
                   <tr key={entry.id}>
-                    <th scope="row">{entry.targetName}</th>
+                    <th scope="row">
+                      {entry.targetName}{" "}
+                      {entry.groupId === null ? null : <Badge tone="neutral">Group</Badge>}
+                    </th>
                     <td className="align-right money">
                       {formatMoney(entry.amount, entry.currency)}
                     </td>
-                    <td>{periodName(entry.periodUnit, entry.periodStart)}</td>
+                    <td className="nowrap">{periodName(entry.periodUnit, entry.periodStart)}</td>
                     {/* One action, so one icon (9.8): a text button naming the
                         row made the actions column the widest on the table and
                         said the name twice. */}
                     <td className="row-actions">
                       <button
                         type="button"
-                        aria-label={`Remove the override for ${entry.targetName}`}
+                        {...iconName(
+                          `Remove the override for ${entry.targetName} in ${periodName(entry.periodUnit, entry.periodStart)}, ${entry.currency}`,
+                        )}
                         disabled={clearEntry.isPending}
                         onClick={() => clearEntry.mutate(entry)}
                       >
@@ -1177,17 +1175,16 @@ export default function BudgetsPage({ session }: { session: Session }) {
             label={moneyLabel("Amount", override?.currency)}
             hint={`Applies to this ${unitNoun[periodUnit]} only.`}
           >
-            <MoneyInput required value={overrideAmount} onChange={setOverrideAmount} />
+            <MoneyInput autoFocus required value={overrideAmount} onChange={setOverrideAmount} />
           </Field>
         </form>
       </Modal>
 
       {(report.data?.otherPeriodUnits ?? []).length > 0 ? (
         <Alert kind="info">
-          You also budget by{" "}
-          {(report.data?.otherPeriodUnits ?? []).map((u) => unitNoun[u]).join(", ")}. Those budgets
-          are not in the figures below, because a budget belongs to one period. Change "Budgeting
-          by" above to see them.
+          You also budget by {listed((report.data?.otherPeriodUnits ?? []).map((u) => unitNoun[u]))}
+          . Those budgets are not in the figures below, because a budget belongs to one period.
+          Change "Budgeting by" above to see them.
         </Alert>
       ) : null}
 
@@ -1201,10 +1198,16 @@ export default function BudgetsPage({ session }: { session: Session }) {
           <Skeleton height={140} label="Loading budget figures…" />
         </section>
       ) : periods.length === 0 ? (
+        // Months that have not started are empty whatever is budgeted for them,
+        // and the standing budgets above may list one for these very days.
         <EmptyState
           icon={Target}
-          title="Nothing budgeted in this range"
-          body="Set a budget above and what you spend is shown against it here. If you have one already, widen the dates."
+          title={start > today ? "These dates are still to come" : "Nothing budgeted in this range"}
+          body={
+            start > today
+              ? `This compares budgets with what was spent, so it stops at today, ${formatDate(today)}. What is budgeted from here on is under Standing budgets.`
+              : "Set a budget above and what you spend is shown against it here. If you have one already, widen the dates."
+          }
           guide="make-a-budget"
         />
       ) : (
@@ -1213,6 +1216,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
           // dashes says a budget has a feature it does not have, and every
           // ledger that has never checked the box would grow two of them.
           const carries = period.rows.some((row) => row.carriedIn !== null);
+          const groupsCarry = period.groups.some((group) => group.carriedIn !== null);
+          const leftOut = accounts.data?.filter(
+            (account) => account.inBudget === false && account.currency === period.currency,
+          );
           // Same rule as the carry columns: the funded figure appears only
           // where somebody set an order, so a ledger that never did is not told
           // its budgets are unfunded because income landed in another period.
@@ -1246,7 +1253,15 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       </strong>
                       , out of {formatMoney(period.perimeter, period.currency)} in the accounts this
                       budget is about. It sits below your bank balance because envelopes have
-                      already claimed the rest, and because accounts can be left out.
+                      already claimed the rest
+                      {/* By name, because an account left out months ago is
+                          otherwise found by opening each one's Edit. */}
+                      {leftOut === undefined
+                        ? ", and because accounts can be left out"
+                        : leftOut.length
+                          ? `, and because ${listed(leftOut.map((account) => account.name))} ${leftOut.length === 1 ? "is" : "are"} not in the budget`
+                          : ""}
+                      .
                     </>
                   )}
                 </span>
@@ -1280,12 +1295,25 @@ export default function BudgetsPage({ session }: { session: Session }) {
                         <th scope="col" className="align-right">
                           Budget
                         </th>
+                        {groupsCarry ? (
+                          <>
+                            <th scope="col" className="align-right">
+                              Carried in
+                            </th>
+                            <th scope="col" className="align-right">
+                              Available
+                            </th>
+                          </>
+                        ) : null}
                         <th scope="col" className="align-right">
                           Spent
                         </th>
                         <th scope="col" className="align-right">
                           Remaining
                         </th>
+                        {/* Last, or a phone shows a group's name and its
+                            categories and none of its money. */}
+                        <th scope="col">Categories</th>
                         <th scope="col">
                           <span className="sr-only">Actions</span>
                         </th>
@@ -1309,6 +1337,20 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           <td className="align-right money">
                             {group.limit === null ? "—" : formatMoney(group.limit, period.currency)}
                           </td>
+                          {groupsCarry ? (
+                            <>
+                              <td className="align-right money">
+                                {group.carriedIn === null
+                                  ? "—"
+                                  : formatMoney(group.carriedIn, period.currency)}
+                              </td>
+                              <td className="align-right money">
+                                {group.available === null
+                                  ? "—"
+                                  : formatMoney(group.available, period.currency)}
+                              </td>
+                            </>
+                          ) : null}
                           <td className="align-right money">
                             {formatMoney(group.actual, period.currency)}
                           </td>
@@ -1330,6 +1372,22 @@ export default function BudgetsPage({ session }: { session: Session }) {
                               ? "—"
                               : formatMoney(group.remaining, period.currency)}
                           </td>
+                          <td>
+                            {groupMembers(categories.data, group.groupId).length === 0 ? "—" : null}
+                            {groupMembers(categories.data, group.groupId).map((member, index) => (
+                              <Fragment key={member.id}>
+                                {index === 0 ? null : ", "}
+                                <Link
+                                  to={{
+                                    pathname: `/categories/${member.id}`,
+                                    search: periodSearch(location.search, period),
+                                  }}
+                                >
+                                  {member.name}
+                                </Link>
+                              </Fragment>
+                            ))}
+                          </td>
                           <td className="row-actions">
                             {/* Only a group with a budget of its own has an
                                 amount to override; one that adds up its
@@ -1337,10 +1395,13 @@ export default function BudgetsPage({ session }: { session: Session }) {
                             {group.policy === "sum_of_children" ? null : (
                               <button
                                 type="button"
-                                aria-label={overrideLabel(
-                                  group.source === "entry",
-                                  group.name,
-                                  periodName(periodUnit, period.periodStart),
+                                {...iconName(
+                                  overrideLabel(
+                                    group.source === "entry",
+                                    group.name,
+                                    periodName(periodUnit, period.periodStart),
+                                    period.currency,
+                                  ),
                                 )}
                                 onClick={() =>
                                   openOverride(
@@ -1415,22 +1476,18 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           <th scope="row">
                             {/* §11.10: the row names a category the app has a
                                 page for, and "why is this one over?" is the
-                                question this table provokes. Unfiled spending
-                                has no id and stays plain text. */}
-                            {row.categoryId ? (
-                              <Link
-                                to={{
-                                  pathname: `/categories/${row.categoryId}`,
-                                  search: location.search,
-                                }}
-                              >
-                                {row.category}
-                              </Link>
-                            ) : (
-                              // Spending filed under no category, muted as the
-                              // register and the queue show the same word.
-                              <span className="subtle">{row.category}</span>
-                            )}{" "}
+                                question this table provokes. Over this period
+                                and not the page's range, so it opens on the
+                                figure that was pressed. */}
+                            <CategoryFigureLink
+                              categoryId={row.categoryId}
+                              search={periodSearch(location.search, period)}
+                              side="expense"
+                              currency={period.currency}
+                              countsArchived={includeArchived}
+                            >
+                              {row.category}
+                            </CategoryFigureLink>{" "}
                             {row.source === "entry" ? (
                               <Badge tone="neutral">This {unitNoun[periodUnit]} only</Badge>
                             ) : null}
@@ -1497,10 +1554,13 @@ export default function BudgetsPage({ session }: { session: Session }) {
                             {row.categoryId === null ? null : (
                               <button
                                 type="button"
-                                aria-label={overrideLabel(
-                                  row.source === "entry",
-                                  row.category,
-                                  periodName(periodUnit, period.periodStart),
+                                {...iconName(
+                                  overrideLabel(
+                                    row.source === "entry",
+                                    row.category,
+                                    periodName(periodUnit, period.periodStart),
+                                    period.currency,
+                                  ),
                                 )}
                                 onClick={() =>
                                   openOverride(
@@ -1574,7 +1634,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
           >
             {["3", "6", "12", "24"].map((count) => (
               <option key={count} value={count}>
-                {count}
+                {formatCount(Number(count))}
               </option>
             ))}
           </Select>
@@ -1586,9 +1646,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
             value={forecastBasis}
             onChange={(event) => setForecastBasis(event.target.value as Forecast["basis"])}
           >
-            <option value="recurring_and_history">Recurring plus what you usually spend</option>
-            <option value="recurring">Recurring transactions</option>
-            <option value="recurring_and_budgets">Recurring plus what budgets intend</option>
+            <option value="recurring_and_history">Recurring and typical</option>
+            <option value="recurring">Recurring only</option>
+            <option value="recurring_and_budgets">Recurring and budgets</option>
           </Select>
           {/* Only where it changes anything. `lookback` is the window the
               history basis averages over and the other two never read it, so
@@ -1608,7 +1668,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
               >
                 {["3", "6", "12"].map((count) => (
                   <option key={count} value={count}>
-                    {count} {unitNoun[periodUnit]}s
+                    {formatCount(Number(count))} {unitNoun[periodUnit]}s
                   </option>
                 ))}
               </Select>
@@ -1641,105 +1701,112 @@ export default function BudgetsPage({ session }: { session: Session }) {
           />
         ) : (
           (forecast.data?.currencies ?? []).map((currency) => (
-            <div
-              className="table-wrap"
-              key={currency.currency}
-              tabIndex={0}
-              role="region"
-              aria-label={`Projected balances in ${currency.currency}`}
-            >
-              <table className="data-table">
-                {/* On screen, not only to a screen reader. One of these per
-                    currency stacks up as identical tables of figures, and with
-                    the caption hidden nothing visible said which money each
-                    one was counting. */}
-                <caption className="table-caption">
-                  Projected balances in {currency.currency}
-                  {forecast.data ? `, from ${formatDate(forecast.data.from)}` : ""}
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{unitNoun[periodUnit]}</th>
-                    <th scope="col" className="align-right">
-                      Expected in
-                    </th>
-                    <th scope="col" className="align-right">
-                      Expected out
-                    </th>
-                    <th scope="col" className="align-right">
-                      Budgets intend
-                    </th>
-                    {/* Only under the pessimistic basis, where the figure is
+            <Fragment key={currency.currency}>
+              {/* On screen, not only to a screen reader. One of these per
+                  currency stacks up as identical tables of figures, and with
+                  only the hidden caption nothing visible said which money each
+                  one was counting. */}
+              <h3 className="table-caption">
+                Projected balances in {currency.currency}, starting from{" "}
+                {formatMoney(currency.openingBalance, currency.currency)}
+                {forecast.data ? ` on ${formatDate(forecast.data.from)}` : ""}
+              </h3>
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label={`Projected balances in ${currency.currency}`}
+              >
+                <table className="data-table">
+                  <caption className="sr-only">Projected balances in {currency.currency}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{unitNounTitle[periodUnit]}</th>
+                      <th scope="col" className="align-right">
+                        Expected in
+                      </th>
+                      <th scope="col" className="align-right">
+                        Expected out
+                      </th>
+                      <th scope="col" className="align-right">
+                        Budgets intend
+                      </th>
+                      {/* Only under the pessimistic basis, where the figure is
                         part of the arithmetic on screen: it is the slice of
                         each budget no recurrence covers, which is exactly what
                         that basis adds to the spending column. */}
-                    {forecastBasis === "recurring_and_budgets" ? (
-                      <th scope="col" className="align-right">
-                        Of that, unscheduled
-                      </th>
-                    ) : null}
-                    {/* The same rule one basis over: under the history basis
+                      {forecastBasis === "recurring_and_budgets" ? (
+                        <th scope="col" className="align-right">
+                          Of that, unscheduled
+                        </th>
+                      ) : null}
+                      {/* The same rule one basis over: under the history basis
                         this is the part of the two money columns that came from
                         an average rather than from a date, and a reader who
                         cannot separate the two cannot tell a projection from a
                         schedule. */}
-                    {forecastBasis === "recurring_and_history" ? (
+                      {forecastBasis === "recurring_and_history" ? (
+                        <th scope="col" className="align-right">
+                          Of that, typical
+                        </th>
+                      ) : null}
                       <th scope="col" className="align-right">
-                        Of that, typical
+                        Scheduled
                       </th>
-                    ) : null}
-                    <th scope="col" className="align-right">
-                      Scheduled
-                    </th>
-                    {/* Beside the count of what a schedule put here, for the
+                      {/* Beside the count of what a schedule put here, for the
                         same reason: money in the first two columns that no
                         column accounts for is money nobody can check. */}
-                    <th scope="col" className="align-right">
-                      Dated ahead
-                    </th>
-                    <th scope="col" className="align-right">
-                      Projected balance
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {currency.periods.map((period) => (
-                    <tr key={period.periodStart}>
-                      <th scope="row">{periodName(periodUnit, period.periodStart)}</th>
-                      <td className="align-right money">
-                        {formatMoney(period.expectedIncome, currency.currency)}
-                      </td>
-                      <td className="align-right money">
-                        {formatMoney(period.expectedSpending, currency.currency)}
-                      </td>
-                      <td className="align-right money">
-                        {formatMoney(period.budgetedSpending, currency.currency)}
-                      </td>
-                      {forecastBasis === "recurring_and_budgets" ? (
-                        <td className="align-right money">
-                          {formatMoney(period.uncoveredBudget, currency.currency)}
-                        </td>
-                      ) : null}
-                      {forecastBasis === "recurring_and_history" ? (
-                        <td className="align-right money money-pair">
-                          <span className="nowrap">
-                            {formatMoney(period.typicalSpending, currency.currency)} out,
-                          </span>{" "}
-                          <span className="nowrap">
-                            {formatMoney(period.typicalIncome, currency.currency)} in
-                          </span>
-                        </td>
-                      ) : null}
-                      <td className="align-right">{period.occurrences}</td>
-                      <td className="align-right">{period.datedEntries}</td>
-                      <td className="align-right money">
-                        {formatMoney(period.projectedBalance, currency.currency)}
-                      </td>
+                      <th scope="col" className="align-right">
+                        Dated ahead
+                      </th>
+                      <th scope="col" className="align-right">
+                        Projected balance
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {currency.periods.map((period) => (
+                      <tr key={period.periodStart}>
+                        <th scope="row">
+                          <span className="nowrap">
+                            {periodName(periodUnit, period.periodStart)}
+                          </span>
+                        </th>
+                        <td className="align-right money">
+                          {formatMoney(period.expectedIncome, currency.currency)}
+                        </td>
+                        <td className="align-right money">
+                          {formatMoney(period.expectedSpending, currency.currency)}
+                        </td>
+                        <td className="align-right money">
+                          {formatMoney(period.budgetedSpending, currency.currency)}
+                        </td>
+                        {forecastBasis === "recurring_and_budgets" ? (
+                          <td className="align-right money">
+                            {formatMoney(period.uncoveredBudget, currency.currency)}
+                          </td>
+                        ) : null}
+                        {forecastBasis === "recurring_and_history" ? (
+                          <td className="align-right money money-pair">
+                            <span className="nowrap">
+                              {formatMoney(period.typicalSpending, currency.currency)} out,
+                            </span>{" "}
+                            <span className="nowrap">
+                              {formatMoney(period.typicalIncome, currency.currency)} in
+                            </span>
+                          </td>
+                        ) : null}
+                        <td className="align-right">{formatCount(period.occurrences)}</td>
+                        <td className="align-right">{formatCount(period.datedEntries)}</td>
+                        <td className="align-right money">
+                          {formatMoney(period.projectedBalance, currency.currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Fragment>
           ))
         )}
         {(forecast.data?.unprojectable ?? []).length > 0 ? (
@@ -1760,7 +1827,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
         ) : null}
         {(forecast.data?.otherPeriodUnits ?? []).length > 0 ? (
           <Alert kind="info">
-            You also budget by {(forecast.data?.otherPeriodUnits ?? []).join(" and ")}, and this
+            You also budget by{" "}
+            {listed((forecast.data?.otherPeriodUnits ?? []).map((u) => unitNoun[u]))}, and this
             projection reads only {unitNoun[periodUnit].toLowerCase()}ly budgets. Change "Budgeting
             by" above to see what the others intend.
           </Alert>

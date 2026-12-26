@@ -410,6 +410,7 @@ describe("the owner id no agent can use", () => {
       scopes: ["ledger:read"],
       withheldScopes: [],
       plan: null,
+      planLabel: null,
       accountLimit: null,
       accountsUsed: null,
       activeChoicePending: false,

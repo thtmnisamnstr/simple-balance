@@ -1,5 +1,5 @@
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool, type PoolClient } from "pg";
+import { Pool, type ClientBase, type PoolClient } from "pg";
 import { readSecret } from "../config-files.js";
 import { configuredDatabasePoolSize } from "../config-limits.js";
 import {
@@ -17,6 +17,26 @@ let pool: Pool | undefined;
 let authBootstrapLockPool: Pool | undefined;
 let database: ReturnType<typeof drizzle<typeof schema>> | undefined;
 
+/**
+ * Have PostgreSQL run queries rather than compile them first.
+ *
+ * It compiles whatever it expects to be expensive, and it expects that of any
+ * query over rows no statistics cover yet, which is what a ledger is just after
+ * an import. The review queue at 13,800 rows spent eight seconds compiling a
+ * query that then ran in under two.
+ *
+ * Said on the connection rather than among its startup options, which PgBouncer
+ * refuses to pass on, and never a reason not to connect: this is speed, and a
+ * database that will not take it is still the database.
+ */
+async function withoutCompiling(client: ClientBase) {
+  try {
+    await client.query("set jit = off");
+  } catch (error) {
+    log.failure("Could not turn off query compilation", error);
+  }
+}
+
 export function getPool() {
   if (!pool) {
     // Through `readSecret` rather than `process.env`, so a value that arrived
@@ -29,6 +49,7 @@ export function getPool() {
       connectionString,
       max: configuredDatabasePoolSize(),
       connectionTimeoutMillis: 10_000,
+      onConnect: withoutCompiling,
     });
     // An idle client whose connection drops - a database restart, a network
     // blip, an idle timeout on a proxy - emits on the pool rather than on any

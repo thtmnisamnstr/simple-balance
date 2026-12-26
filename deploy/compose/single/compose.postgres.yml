@@ -35,6 +35,19 @@ services:
     # read, and the deployment would be down until somebody worked out why.
     image: postgres:18
     restart: unless-stopped
+    # PostgreSQL keeps the hash table a parallel join shares in /dev/shm, and
+    # Docker gives a container 64 MB of that whatever the machine has. With the
+    # `medium` or `large` row's work_mem one report over two million entries is
+    # past it and fails: `could not resize shared memory segment ... No space
+    # left on device`. Eleven at once, which is every connection the application
+    # and its maintenance hold, took 253 MB at `small`, 403 MB at `medium` and
+    # 1,535 MB at `large`, and 1 GB was not enough for the last.
+    #
+    # One number and not a column of the table, because it is a ceiling and
+    # reserves nothing: what is used of it is what work_mem already allowed. A
+    # name read from .env would also be missing on every machine whose .env was
+    # written before it.
+    shm_size: 2gb
     environment:
       POSTGRES_DB: simple_balance
       # The superuser, and it is *not* the account the application uses. The

@@ -159,7 +159,7 @@ conformance.
 
 **Binding, and already met by accident of the schema.** A subject cannot contain
 CR or LF. Recurrence and template names go through `oneLine`
-(`src/shared/domain.ts:385-391`), which refuses every character
+(`src/shared/domain.ts:413-419`), which refuses every character
 from U+0000 to U+001F and U+007F, so header injection through a subject is
 closed at the schema rather than at the mailer. Worth writing down precisely because the
 defense is nowhere near the code it defends.
@@ -183,7 +183,7 @@ fixture was wrong and all twelve refusals were passing for the wrong reason.
 subject.
 
 One policy about personal data in log lines, in one process.
-`account-deletion.ts:276-283` logs counts and no address, with the comment
+`account-deletion.ts:274-281` logs counts and no address, with the comment
 "Deliberately without the address: they asked to be gone." `sendMail` follows it:
 every `Message` carries `about`, a fixed phrase naming the kind of message
 (`src/server/mail.ts:97-107`), and that phrase is what the log line carries
@@ -206,7 +206,7 @@ relay's own sentence and may quote the address inside it; that is the relay
 talking, and an operator who cannot read it has to reproduce the failure by
 hand. A Drizzle error is narrowed for a harder reason, and it is narrowed in one
 place rather than at each transport: see §Logging below, which owns
-`log.failure` (`src/server/log.ts:76-102`). `src/server/api.ts:668-672` is the
+`log.failure` (`src/server/log.ts:76-102`). `src/server/api.ts:705-709` is the
 HTTP transport handing it over, with the comment saying why it stopped doing the
 narrowing itself.
 
@@ -615,12 +615,12 @@ the second is the load-bearing one. A Node diagnostic report serializes
 `process.env`, so a value that never enters it cannot appear in the dump this
 section exists to worry about. And a resolver that writes into the environment
 has to run before anything reads it, which is an ordering nobody can see:
-`getPool` and `directConnectionString` (`src/server/db/client.ts:20-62`,
-`:82-91`) read the connection string themselves, and `npm run db:migrate` never
-calls `getConfig` at all, so the write-back design needed a second call site
-bolted onto that script and would have needed a third for the next entrypoint.
-Resolving on first read removes the ordering entirely. `getConfig` calls the
-resolver eagerly all the same, for one reason only: an unreadable or
+`getPool` and `directConnectionString` (`src/server/db/client.ts:40-83`,
+`:103-112`) read the connection string themselves, and `npm run db:migrate`
+never calls `getConfig` at all, so the write-back design needed a second call
+site bolted onto that script and would have needed a third for the next
+entrypoint. Resolving on first read removes the ordering entirely. `getConfig`
+calls the resolver eagerly all the same, for one reason only: an unreadable or
 contradictory secret file then refuses at startup rather than at the first
 query, which is what the next section asks of everything else.
 
@@ -831,17 +831,17 @@ deployment carrying `CSV_MAX_ROWS=50000` since 0.1.4 was being quietly reduced t
 isolation and would have stopped that container on upgrade, which is the one
 thing this product promises not to do.
 
-So the warning carries what the refusal would have said — the variable, the value
-it was given, the range it had to be in, and the number in force instead — and it
-is printed once per name at startup, in front of whoever just deployed. What was
-kept from the first pass is the part that mattered most: all six are read at
-startup rather than at the call site. `configuredCsvMaxRows()` used to run inside
-an import (`src/server/services/import-export.ts:1222`) and the recurrence limits
-inside a tick, so a message about either arrived hours later in a log nobody was
-reading, or on a deployment that never imported a CSV, not at all.
-`assertConfiguredLimits()` (`src/server/config-limits.ts:296-308`) reads all seven
-and `getConfig()` calls it (`src/server/config.ts:254-266`), which every
-entrypoint runs before it serves anything.
+So the warning carries what the refusal would have said — the variable, the
+value it was given, the range it had to be in, and the number in force instead —
+and it is printed once per name at startup, in front of whoever just deployed.
+What was kept from the first pass is the part that mattered most: all six are
+read at startup rather than at the call site. `configuredCsvMaxRows()` used to
+run inside an import (`src/server/services/import-export.ts:1259`) and the
+recurrence limits inside a tick, so a message about either arrived hours later
+in a log nobody was reading, or on a deployment that never imported a CSV, not
+at all. `assertConfiguredLimits()` (`src/server/config-limits.ts:296-308`) reads
+all seven and `getConfig()` calls it (`src/server/config.ts:254-266`), which
+every entrypoint runs before it serves anything.
 
 **The seventh bounded integer was read at its call site until 0.2.1**, which
 made it the live instance of the defect the two paragraphs above are about. `IDEMPOTENCY_RETENTION_HOURS` is parsed by
@@ -851,7 +851,7 @@ is a real answer here — the honest spelling of "do not prune" — where on a c
 it would be a broken deployment. The sibling is right. What is missing is the
 line in `assertConfiguredLimits()`: the value is read inside a scheduler tick
 (`src/server/recurrence-scheduler.ts:215`) and inside the sweep itself
-(`src/server/services/helpers.ts:575`), so a typo in it warns on a timer rather
+(`src/server/services/helpers.ts:621`), so a typo in it warns on a timer rather
 than in front of whoever just deployed — and on a deployment that leaves
 retention off, which is the default, the warning says the value is having no
 effect in a log line nobody correlates with the deploy. `assertConfiguredLimits()`
@@ -1095,9 +1095,9 @@ absent because the bases were pinned by tag, and pinning by digest was refused
 while nothing watched Docker: `.github/dependabot.yml` covered npm and GitHub
 Actions only, so a pin would have frozen `node:24-alpine` on the day somebody
 typed it. That is the objection the fix has to answer rather than route around,
-so the watcher came first. `.github/dependabot.yml:89-100` now watches Docker over
-both directories, grouped into one pull request because all four images share a
-base and four bumps of one digest is four reviews of one decision.
+so the watcher came first. `.github/dependabot.yml:78-88` now watches Docker
+over both directories, grouped into one pull request because all four images
+share a base and four bumps of one digest is four reviews of one decision.
 
 Every `FROM` that names a registry image now carries its digest as well as its
 tag, build stages included: a label describes the stage that ships, and a build
@@ -1135,14 +1135,14 @@ returns 200 or 503, and both entrypoints answer it with one function
 answer where a scrape reads it — `docs/standards/code/observability.md` §1.13.
 Both are registered above every auth middleware and neither is authenticated.
 
-The rule that generalizes best is already written in `docs/deployment.md:1064`: "A
-process with the scheduler switched off is not an unhealthy one." A readiness
+The rule that generalizes best is already written in `docs/deployment.md:1065`:
+"A process with the scheduler switched off is not an unhealthy one." A readiness
 check that fails because an optional subsystem is off takes a working server out
 of rotation. Readiness must not consult mail, and it must not consult the
-scheduler. What the startup checks of the relay and Stripe found is published
-as `dependency_up` instead, which an alert can read without a probe taking a
-working server out of rotation over it
-(`docs/standards/code/observability.md` §1.15).
+scheduler. What the startup checks of the relay and Stripe found is published as
+`dependency_up` instead, which an alert can read without a probe taking a
+working server out of rotation over it (`docs/standards/code/observability.md`
+§1.15).
 
 **Binding.** `AGENTS.md`: "Startup must remain the only production migration path.
 Keep migrations safe under the advisory lock and fail readiness on migration
@@ -1157,7 +1157,7 @@ shutdown, is the slow half.** Migrations run at startup under advisory lock
 (`src/server/index.ts:29,80`; `src/server/scheduler.ts:70,100`), so readiness
 cannot open before they finish. The 0.1.5 notes record that the payee index
 "takes a moment to build while the container starts, before it opens readiness"
-(`docs/upgrades.md:2353-2354`). So the generous number is `--start-period`:
+(`docs/upgrades.md:2433-2434`). So the generous number is `--start-period`:
 300s in all three Node images, the same budget the compose recipe's
 `start_period` and the chart's startup probe give the same work, and the three
 are held to each other. It was 20s in the images, which reported a first start
@@ -1167,7 +1167,7 @@ still migrating as unhealthy. Not the shutdown deadline.
 `/health/ready` "says configuration, the database, and the migrations have all
 succeeded, and stays closed until they have", and readiness never knew anything
 about configuration or migrations. Both now say what it does:
-`docs/deployment.md:1050-1055` and `README.md:157-160` describe one statement
+`docs/deployment.md:1051-1056` and `README.md:157-160` describe one statement
 against the database and nothing else, and `src/server/readiness.ts:23-28` says
 the same beside the check. The difference matters to an operator designing
 alerting: a migration that succeeded on an older image leaves readiness green
@@ -1389,7 +1389,7 @@ carry the id and not the payee, the search term or the bound parameter.
 
 **House, and off unless asked for.** `GET /metrics` answers in the Prometheus
 text format, on the port everything else is served on, and only when
-`METRICS_ENABLED=true` (`src/server/api.ts:586-588`). Registered rather
+`METRICS_ENABLED=true` (`src/server/api.ts:623-625`). Registered rather
 than refused: a deployment that never asked has no such route, which is the same
 answer the MCP surface gives for a tool outside a token's scope.
 
@@ -1410,7 +1410,7 @@ neither half can report alone.** `billing_webhook_deliveries_total` is the API's
 and only the API's — every exit of the webhook route but the signature refusal
 replies `200 {"received":true}`, so `http_requests_total` cannot tell a
 delivery that granted or revoked an entitlement from one that was acknowledged
-and ignored (`src/server/api.ts:1514`, `:1529`). `billing_sweeps_total` is the
+and ignored (`src/server/api.ts:1578`, `:1593`). `billing_sweeps_total` is the
 scheduler's, and it is the twelve-hourly catch-up for the same subscriptions
 (`src/server/recurrence-scheduler.ts:236-251`). An operator scraping one half
 can be told that the webhook has been failing for hours, or that the sweep keeps
@@ -1818,7 +1818,7 @@ which is the case most implementations miss and the one that makes Ctrl-C twice
 behave the way a person expects. The compose file sets
 `stop_grace_period: 30s` with a comment saying it is "Longer than the 10s drain
 the process gives itself on SIGTERM (DEFAULT_SHUTDOWN_DEADLINE_MS), so it is not
-killed mid-drain" (`deploy/compose/compose.distributed.yml:278-280`), and the
+killed mid-drain" (`deploy/compose/compose.distributed.yml:284-286`), and the
 chart sets `terminationGracePeriodSeconds: 30`
 (`deploy/helm/simple-balance/values.yaml:268`).
 

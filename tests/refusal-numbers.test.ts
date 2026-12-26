@@ -24,15 +24,22 @@ const NOT_A_NUMBER: Record<string, string> = {
   kind: "A counter-account kind: income, expense, equity or exchange.",
   currency: "An ISO currency code.",
   name: "The account name the caller can already see.",
+  next: "What to do about a frozen account, in words. The one number in it is the limit, which is sent.",
+  "frozenNames(names)": "The frozen accounts' names, quoted and joined.",
+  leaveOut: "What a caller may leave out, in a word: transactions, payees, categories or tags.",
   "group.name": "A group's name.",
   "existing.name": "The name that clashed, which the caller sent.",
+  "row.name": "An account's name.",
   "clash.name": "The same, on rename.",
   "taken.name": "The saved filter that has the name.",
   "before.name": "A group's name.",
-  activeFrom: "A date the caller sent, echoed so the sentence can say which.",
-  activeTo: "The same.",
-  targetDate: "The same.",
-  "clash.activeFrom": "A date already stored, named so the caller can find the budget.",
+  "periodInWords(before.periodUnit, activeFrom)": "A budget period, by its name.",
+  "periodInWords(before.periodUnit, activeTo)": "The same.",
+  "periodInWords(periodUnit, activeFrom)": "The same.",
+  "periodInWords(periodUnit, targetDate)": "The same.",
+  "periodInWords(target.periodUnit, clash.activeFrom)":
+    "A period already stored, named so the caller can find the budget.",
+  "periodInWords(target.periodUnit, clash.activeTo)": "The same.",
   bucket: "A bucket name — week, month, quarter, year.",
   "parsed.periodUnit": "A period unit, the same closed set.",
   'named.join(" and ")': "Field names, joined.",
@@ -88,12 +95,17 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
   },
   PLAN_ENDING_REFUSAL: { because: "A constant sentence." },
   PLAN_GRANTED_REFUSAL: { because: "A constant sentence." },
+  CURRENCY_IN_USE_REFUSAL: {
+    because: "A constant sentence, said again in the details as the Currency field's.",
+  },
+  accountInUseRefusal: {
+    because: "Counts what names an account. The counts it is handed are the details, whole.",
+    carries: "used",
+  },
   ARCHIVED_ACCOUNT_DELETE_REFUSAL: {
     because: "A constant sentence, shared with the menu item it grays out.",
   },
-  ACCOUNT_UNAVAILABLE: {
-    because: "A constant sentence, shared with the CSV preview that predicts it for a whole file.",
-  },
+  ACCOUNT_UNAVAILABLE: { because: "A constant sentence." },
   "first.message": {
     because:
       "The first problem a Simple Balance file's reader or its import plan found, each a sentence from `src/shared`. Every problem travels in `issues`, and each one with a number in it carries that number as a field of its own — the places a free plan keeps, the template and recurring-transaction caps, a budget's conflicting periods, the rows waiting in Staged that stop a move, and a move's transactions still waiting in Staged, on a frozen account or filed so they would be both income and spending, as `count` — which `planRefusal` spreads beside the message.",
@@ -127,7 +139,7 @@ const CONSTRUCTORS: Record<
   validationError: { message: 0, details: 1, agentMessage: 2 },
   conflict: { message: 0, details: 1, agentMessage: 2 },
   notFound: { message: 0, details: 1 },
-  duplicate: { message: 0, details: 1 },
+  duplicate: { message: 0, details: 1, agentMessage: 2 },
   errorResponse: { message: 3, details: 4 },
 };
 

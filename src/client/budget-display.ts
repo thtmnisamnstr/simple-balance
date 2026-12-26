@@ -1,5 +1,19 @@
-import type { BudgetPeriodUnitName, BudgetReportRow } from "./api.js";
-import { compareMoney, formatDate, isNegativeMoney, moneyFromUnits, moneyUnits } from "./money.js";
+import { budgetPeriodUnits } from "../shared/domain.js";
+import type { BudgetPeriodUnitName, BudgetPlan, BudgetReportRow, Category } from "./api.js";
+import { formatCount } from "./components.js";
+import {
+  compareMoney,
+  formatDate,
+  formatMoney,
+  formatMonth,
+  formatPercent,
+  formatQuarter,
+  formatYear,
+  isNegativeMoney,
+  isZeroMoney,
+  moneyFromUnits,
+  moneyUnits,
+} from "./money.js";
 
 /**
  * How a budget figure is described, for the two pages that describe one.
@@ -19,16 +33,9 @@ import { compareMoney, formatDate, isNegativeMoney, moneyFromUnits, moneyUnits }
  * the name of a period rather than a boundary, so it is rendered as one.
  */
 export function periodName(unit: BudgetPeriodUnitName, isoDate: string) {
-  const [year, month, day] = isoDate.split("-").map(Number);
-  const at = new Date(Date.UTC(year!, month! - 1, day!));
-  const month_ = at.toLocaleDateString(undefined, {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  if (unit === "month") return month_;
-  if (unit === "year") return String(year);
-  if (unit === "quarter") return `Q${Math.floor((month! - 1) / 3) + 1} ${year}`;
+  if (unit === "month") return formatMonth(isoDate, "long");
+  if (unit === "year") return formatYear(isoDate);
+  if (unit === "quarter") return formatQuarter(isoDate);
   return `week of ${formatDate(isoDate)}`;
 }
 
@@ -62,6 +69,12 @@ export function fillPercent(limit: string, actual: string) {
  */
 export function rowState(row: BudgetReportRow, partial = false) {
   if (row.limit === null || row.remaining === null) return "unbudgeted" as const;
+  // A share of a month that earned nothing allows nothing. With nothing carried
+  // in and nothing spent either, there is no budget here to be all spent. An
+  // allowance a debt from last month used up is one, and stays "All spent".
+  if ([row.limit, row.available ?? row.limit, row.actual].every(isZeroMoney)) {
+    return "unbudgeted" as const;
+  }
   // Compared as money rather than as floats. Which side of a limit somebody is
   // on is a decision, and eighteen fractional digits do not survive a float.
   if (isNegativeMoney(row.remaining)) return "over" as const;
@@ -100,11 +113,95 @@ export const stateTone = {
   unbudgeted: "neutral",
 } as const;
 
+const PERIOD_PARAMETER = "period";
+
+/** What it reads as with nothing in the address, which is what it leaves out. */
+const DEFAULT_PERIOD: BudgetPeriodUnitName = "month";
+
+/**
+ * How the Budgets page is grouped, from its address.
+ *
+ * Its own key rather than the reports' `bucket`: that one can also be "none",
+ * and a year chosen for a report would open Budgets on yearly budgets that a
+ * ledger budgeted by the month does not have.
+ */
+export function budgetPeriodUnit(params: URLSearchParams): BudgetPeriodUnitName {
+  const asked = params.get(PERIOD_PARAMETER);
+  return budgetPeriodUnits.find((unit) => unit === asked) ?? DEFAULT_PERIOD;
+}
+
+export function budgetsSearch(search: string, unit: BudgetPeriodUnitName) {
+  const params = new URLSearchParams(search);
+  if (unit === DEFAULT_PERIOD) params.delete(PERIOD_PARAMETER);
+  else params.set(PERIOD_PARAMETER, unit);
+  return params.toString();
+}
+
+/**
+ * The categories a group's spending is the spending on.
+ *
+ * Archived ones among them, because what was spent on one still counts, and
+ * income ones not, because they are never spent on.
+ */
+export function groupMembers(categories: Category[] | undefined, groupId: string) {
+  return (categories ?? []).filter(
+    (category) => category.groupId === groupId && category.kind !== "income",
+  );
+}
+
 export const unitNoun: Record<BudgetPeriodUnitName, string> = {
   week: "week",
   month: "month",
   quarter: "quarter",
   year: "year",
+};
+
+/** When a budget runs, for a label, which holds no markup to keep a name whole. */
+export function runsInWords(
+  plan: Pick<BudgetPlan, "periodUnit" | "activeFrom" | "activeTo">,
+): string {
+  const from = periodName(plan.periodUnit, plan.activeFrom);
+  if (plan.activeTo === null) return `${from} onward`;
+  if (plan.activeTo === plan.activeFrom) return `${from} only`;
+  return `${from} to ${periodName(plan.periodUnit, plan.activeTo)}`;
+}
+
+/** A period inside a sentence, where a week needs its article. */
+const periodInSentence = (unit: BudgetPeriodUnitName, isoDate: string) =>
+  `${unit === "week" ? "the " : ""}${periodName(unit, isoDate)}`;
+
+/**
+ * What a budget will do, said once it has been set.
+ *
+ * By its rule and not by its amount: two of the rules hold an amount of zero
+ * that nothing reads, and setting one was answered "Budgeting $0.00".
+ */
+export function budgetInWords(plan: BudgetPlan): string {
+  const unit = unitNoun[plan.periodUnit];
+  const from = periodInSentence(plan.periodUnit, plan.activeFrom);
+  const amount = formatMoney(plan.amount, plan.currency);
+  if (plan.amountRule === "sinking_fund" && plan.targetAmount && plan.targetDate) {
+    return `Saving ${formatMoney(plan.targetAmount, plan.currency)} for ${plan.targetName} by ${periodInSentence(plan.periodUnit, plan.targetDate)}, some of it every ${unit} from ${from}.`;
+  }
+  if (plan.amountRule === "percent_of_income") {
+    return `Budgeting ${formatPercent(plan.percentOfIncome ?? "0")} of the income of the ${unit} before for ${plan.targetName}, every ${unit} from ${from}.`;
+  }
+  if (plan.amountRule === "trailing_average") {
+    const over = plan.lookbackPeriods ?? 1;
+    return `Budgeting what the last ${over === 1 ? unit : `${formatCount(over)} ${unit}s`} spent on ${plan.targetName}${over === 1 ? "" : ", on average"}, every ${unit} from ${from}.`;
+  }
+  if (plan.amountRule === "incremental") {
+    const step = plan.percentOfPrevious ?? "0";
+    return `Budgeting ${amount} for ${plan.targetName} in ${from}, and ${formatPercent(step.replace(/^-/, ""))} ${isNegativeMoney(step) ? "less" : "more"} each ${unit} after it.`;
+  }
+  return `Budgeting ${amount} for ${plan.targetName} every ${unit}, from ${from}.`;
+}
+
+export const unitNounTitle: Record<BudgetPeriodUnitName, string> = {
+  week: "Week",
+  month: "Month",
+  quarter: "Quarter",
+  year: "Year",
 };
 
 /** Only the plural is irregular enough to be worth a second map. */

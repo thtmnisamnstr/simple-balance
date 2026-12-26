@@ -172,7 +172,8 @@ integration("deleting an account takes everything in it", () => {
     expect(summary.transactions).toBe(1);
     expect(summary.categories).toBe(1);
     expect(summary.stagedTransactions).toBe(1);
-    expect(summary.payees).toBe(1);
+    // The posted entry's and the waiting row's, as the Payees page lists them.
+    expect(summary.payees).toBe(2);
     expect(summary.connectedAgents).toBe(1);
   });
 

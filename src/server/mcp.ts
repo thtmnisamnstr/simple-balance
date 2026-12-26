@@ -37,6 +37,7 @@ import {
   joinTransferSchema,
   listQuerySchema,
   MAX_BULK_SELECTION_ENTRIES,
+  PLAN_LABELS,
   payeeListQuerySchema,
   payeeMergeSchema,
   proposalCommitSchema,
@@ -722,7 +723,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // description. Saying it on every write tool would be the per-tool
         // convention this string exists to replace, and an agent that meets it
         // without this has been refused by a rule nothing warned it of.
-        "A plan may cap how many accounts stay active. The rest are frozen: still readable and counted in every total, closed to every change to what they hold, and no argument you can change gets past that. A frozen account can still be archived, or deleted while nothing is on it. `whoami` reports the plan and its ceiling, and `list_accounts` reports frozen on each account.",
+        "A plan may cap how many accounts stay active. The rest are frozen: readable and counted in every total, closed to every change, and no argument you can change gets past that except leaving their rows out. A frozen account can still be archived, or deleted while nothing is on it. `whoami` reports the plan and its ceiling, and `list_accounts` reports frozen on each account.",
         "",
         // Without this, "no such tool" and "not in your grant" are the same
         // message, character for character: gating is by non-registration, so a
@@ -939,7 +940,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Get account",
         description:
-          "Get one account by ID, with the balance the account page shows: every posting it holds, including any dated in the future. Use `get_account_balances` to separate what has already moved from what has not. An archived account comes back too, so read archivedAt rather than assuming a result means it is in use.",
+          "Get one account by ID. `balance` counts every posting it holds, any dated in the future included, which the account page calls Future balance; its Current balance, and the figure on the Accounts page, stop at today. `get_account_balances` returns both. An archived account comes back too, so read archivedAt rather than assuming a result means it is in use.",
         inputSchema: toolInput({ id: recordIdSchema }),
         outputSchema: mcpOutputSchema(accountResultSchema),
         annotations: readAnnotations,
@@ -975,7 +976,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Who this ledger belongs to",
         description:
-          "The name and email of the person whose books these are, each only where the person granted it (the profile and email scopes; null otherwise), and the client id this call is authorized under, which is how you tell yourself apart in `list_connected_agents`. It reports nothing about how they sign in. plan, accountLimit and accountsUsed say what these books are allowed and how much of it is gone, and activeChoicePending whether the one-time choice of accounts in use is open; plan is null where nothing is sold, and the two counts wherever no limit is in force, the paid plan included. notificationsAvailable says whether this deployment can send mail at all, which decides whether a recurrence set to email on proposal, or a template reminder, will ever arrive. scopes is what this token may do; a call needing more comes back as a 403 naming the scope, so you can say which one you are short of rather than guess. withheldScopes is what you asked for and the person chose not to give.",
+          "The name and email of the person whose books these are, each only where the person granted it (the profile and email scopes; null otherwise), and the client id this call is authorized under, which is how you tell yourself apart in `list_connected_agents`. It reports nothing about how they sign in. plan, accountLimit and accountsUsed say what these books are allowed and how much of it is gone, planLabel is the plan's name as the person reads it, and activeChoicePending is whether the one-time choice of accounts in use is open; plan and its label are null where nothing is sold, and the two counts wherever no limit is in force, the paid plan included. notificationsAvailable says whether this deployment can send mail at all, which decides whether a recurrence set to email on proposal, or a template reminder, will ever arrive. scopes is what this token may do; a call needing more comes back as a 403 naming the scope, so you can say which one you are short of rather than guess. withheldScopes is what you asked for and the person chose not to give.",
         inputSchema: toolInput({}),
         outputSchema: mcpOutputSchema(identityResultSchema),
         annotations: readAnnotations,
@@ -1006,6 +1007,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             // which list_accounts cannot be totaled into without applying the
             // entitlement to every row it returns.
             plan: entitlement.billing ? entitlement.plan : null,
+            planLabel: entitlement.billing ? PLAN_LABELS[entitlement.plan] : null,
             accountLimit: entitlement.billing ? entitlement.accountLimit : null,
             accountsUsed,
             // The same predicate `set_active_accounts` is refused or allowed
@@ -1642,7 +1644,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Delete staged transactions",
         description:
-          "Delete explicitly selected staged transactions. A staged row removed here is gone, not reversed, because nothing was ever posted, so there is no undo: confirm it with the person first.",
+          "Delete explicitly selected staged transactions. A staged row removed here is gone, not reversed, because nothing was ever posted, so there is no undo: confirm it with the person first. With ledger:write, dropping the last row that names a category an import created also removes that category when nothing else refers to it; one somebody made is kept.",
         inputSchema: bulkDeleteStageSchema
           .extend({
             idempotencyKey: idempotencyKeySchema,
@@ -1665,7 +1667,12 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         // then do it" flow the description asks for.
         if (selection.dryRun) return runTool(() => deleteStages(actor, selection));
         return runTool(() =>
-          deleteStages(actor, selection, { key: idempotencyKey, payload: input }),
+          deleteStages(
+            actor,
+            selection,
+            { key: idempotencyKey, payload: input },
+            { mayEditLedgerRecords: scopes.has("ledger:write") },
+          ),
         );
       },
     );
@@ -2272,7 +2279,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Delete unused account",
         description:
-          "Permanently delete an account, only when it is not archived and has no history or staged rows. Restore it first if it is archived. There is no undo, so confirm it with the person first.",
+          "Permanently delete an account, only when it is not archived, has no history, and no staged row, recurring transaction or template names it; a refusal counts the ones that do. Restore it first if it is archived. There is no undo, so confirm it with the person first.",
         inputSchema: toolInput({
           id: recordIdSchema,
           expectedVersion: expectedVersionSchema,

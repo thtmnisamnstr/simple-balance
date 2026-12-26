@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { getSessionCookie } from "better-auth/cookies";
 import { Hono, type Context, type Handler } from "hono";
+import { etag } from "hono/etag";
 import { routePath } from "hono/route";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -105,6 +106,7 @@ import { answerReadiness } from "./readiness.js";
 import { runAsBootstrapClaim } from "./registration-context.js";
 import { APP_VERSION } from "../shared/version.js";
 import { acceptsFrames, streamProgress } from "./stream.js";
+import { readableAgentName } from "../shared/agent-access.js";
 import type { ApiErrorEnvelope } from "../shared/progress.js";
 import {
   getMcpJwks,
@@ -360,31 +362,42 @@ const app = new Hono<AppEnv>();
  * deployment shipped a plan tab whose payment form could not load;
  * `tests/security-header-parity.test.ts` now compares both surfaces.
  *
- * `responseHeaders` is built per surface rather than per request: there are two
+ * `responseHeaders` is built per policy rather than per request: there are three
  * of them and the objects are constants, so building one on every request would
- * be work for nothing. Both say `X-Robots-Tag: noindex`, whatever the surface.
+ * be work for nothing. All say `X-Robots-Tag: noindex`, whatever the policy.
  */
-const appHeaders = responseHeaders(
-  securityHeaderOptions(getConfig().isProduction, {
-    surface: "app",
-    reportOnly: getConfig().cspReportOnly,
-    ads: adsEnabled(),
-  }),
-);
-const stripeHeaders = responseHeaders(
-  securityHeaderOptions(getConfig().isProduction, {
-    surface: "stripe",
-    reportOnly: getConfig().cspReportOnly,
-  }),
-);
-app.use("*", (c, next) =>
+const policies = {
+  strict: responseHeaders(securityHeaderOptions(getConfig().isProduction, { surface: "app" })),
+  ads: responseHeaders(
+    securityHeaderOptions(getConfig().isProduction, { surface: "app", ads: true }),
+  ),
+  stripe: responseHeaders(
+    securityHeaderOptions(getConfig().isProduction, {
+      surface: "stripe",
+      reportOnly: getConfig().cspReportOnly,
+    }),
+  ),
+};
+
+/**
+ * Which policy a request is answered under.
+ *
+ * The ads policy only where the browser sent a session cookie. An ad renders in
+ * the shell and nowhere else, so without one the page is the sign-in form, and
+ * that is the last page to let a script in from anywhere. Signing in loads the
+ * document again, so the page that can carry an ad is asked for with the
+ * cookie. Whether the session is any good is not asked: that is a read of the
+ * database on every file, to narrow the policy for somebody who was signed in
+ * a moment ago.
+ */
+const policyOf = (c: Context): keyof typeof policies => {
   // Only where Stripe is configured. A deployment that sells nothing cannot be
   // talked into the weaker policy by asking for a path whose page it does not
   // have.
-  getConfig().billing && isStripeSurfacePath(rawPathOf(c.req.url))
-    ? stripeHeaders(c, next)
-    : appHeaders(c, next),
-);
+  if (getConfig().billing && isStripeSurfacePath(rawPathOf(c.req.url))) return "stripe";
+  return adsEnabled() && getSessionCookie(c.req.raw) ? "ads" : "strict";
+};
+app.use("*", (c, next) => policies[policyOf(c)](c, next));
 
 setMetricsComponent("api");
 startDefaultMetrics();
@@ -464,6 +477,30 @@ app.use("*", async (c, next) => {
     if (settled) void settled.then(record);
     else record();
   }
+});
+
+// An address of the server's own with an empty segment in it is nobody's. The
+// router matches `//api/v1/accounts` as written, so it passed every guard and
+// catch-all under `/api` and came back as the application shell with a 200, and
+// as bare text for anything but a GET. Refused rather than collapsed to the
+// address it was probably meant to be, because each guard above and below reads
+// the path for itself and one that read the other spelling would let the request
+// around it. A page's is left alone: the browser's router ignores the empty
+// segment, so `//accounts` opens Accounts, as it always has.
+app.use("*", (c, next) => {
+  const path = rawPathOf(c.req.url);
+  const [first = ""] = path.split("/").filter(Boolean);
+  if (path.includes("//") && (KNOWN_PREFIXES as readonly string[]).includes(first)) {
+    throw notFound("No such endpoint");
+  }
+  return next();
+});
+
+// What nothing else answered: a method no route takes, or a hashed asset that
+// is not here. Hono's own answer is bare text, which a client reading this
+// product's refusals cannot.
+app.notFound(() => {
+  throw notFound("No such endpoint");
 });
 
 /**
@@ -789,7 +826,9 @@ app.post("/api/auth/sign-up/email", async (c) => {
         "REGISTRATION_CLOSED",
         isRegistrationClosed()
           ? "This instance is not accepting new accounts."
-          : "That email address is not allowed to register here.",
+          : typeof email === "string"
+            ? "That email address is not allowed to register here."
+            : "Registering needs an email address, and this request carried none.",
       ),
       403,
     );
@@ -937,7 +976,13 @@ function boundedRegistration(body: Record<string, unknown>) {
   const bounded: Record<string, unknown> = { ...body };
   // Without the one character PostgreSQL's text cannot hold.
   const text = (entry: unknown, limit: number) =>
-    typeof entry === "string" ? entry.replaceAll("\0", "").slice(0, limit) : entry;
+    typeof entry === "string"
+      ? entry
+          .replaceAll("\0", "")
+          .slice(0, limit)
+          // Or half of the character the cut fell in the middle of.
+          .replace(/[\uD800-\uDBFF]$/, "")
+      : entry;
   for (const [field, limit] of Object.entries(REGISTRATION_TEXT_LIMITS)) {
     const value = bounded[field];
     if (typeof value === "string") bounded[field] = text(value, limit);
@@ -958,6 +1003,9 @@ function boundedRegistration(body: Record<string, unknown>) {
   ) {
     const encoded = JSON.stringify(bounded.metadata);
     if (encoded.length > REGISTRATION_TEXT_LIMITS.metadata) delete bounded.metadata;
+  }
+  if (typeof bounded.client_name === "string") {
+    bounded.client_name = readableAgentName(bounded.client_name);
   }
   if (!bounded.client_name) bounded.client_name = "Unnamed MCP client";
   // Registration here is unauthenticated, so a secret would be handed to
@@ -1408,7 +1456,11 @@ app.all("/mcp/", (c) => mcpTransport(c));
 app.all("/mcp", (c) => mcpTransport(c));
 
 /** The refusals this endpoint makes itself are JSON-RPC, which is all an MCP client can parse. */
-async function refuseMcp(c: Context, status: 401 | 403, error: Record<string, unknown>) {
+async function refuseMcp(
+  c: Context,
+  status: 400 | 401 | 403 | 413,
+  error: Record<string, unknown>,
+) {
   await rejectRequestBody(c);
   return new Response(
     JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, ...error }, id: null }),
@@ -1438,7 +1490,10 @@ async function mcpTransport(c: Context<{ Variables: Variables }>) {
   // opaque token inside one, or a header with no scheme at all, is no way in.
   const presented = bearerToken(c);
   const session = presented ? await sessionForMcpToken(presented) : null;
-  if (!session) return unauthorizedMcp(c);
+  // `invalid_token` only where one was sent: it is what tells a client whose
+  // token ran out to use its refresh token rather than start over, and RFC 6750
+  // says a request that carried none is to be given no error at all.
+  if (!session) return unauthorizedMcp(c, presented ? "invalid_token" : undefined);
   const identity = await actorFromMcpSession(session);
   if (!identity) {
     return refuseMcp(c, 403, {
@@ -1451,15 +1506,24 @@ async function mcpTransport(c: Context<{ Variables: Variables }>) {
       handleMcpRequest(c.req.raw, identity.actor, identity.scopes),
     );
   });
-  return limited ?? handled ?? new Response(null, { status: 500 });
+  if (limited) {
+    // The limiter is shared with the REST routes and refuses in their envelope,
+    // which an MCP client cannot read. The same refusal and the same status.
+    const { error } = (await limited.json()) as ApiErrorEnvelope;
+    return refuseMcp(c, limited.status as 400 | 413, {
+      message: error.message,
+      data: { code: error.code, ...(error.details ? { details: error.details } : {}) },
+    });
+  }
+  return handled ?? new Response(null, { status: 500 });
 }
 
 /**
  * The 401 `/mcp` answers with. The body repeats the challenge for clients that
  * cannot read headers.
  */
-async function unauthorizedMcp(c: Context) {
-  const challenge = signInChallenge();
+async function unauthorizedMcp(c: Context, error?: "invalid_token") {
+  const challenge = signInChallenge(error);
   const response = await refuseMcp(c, 401, {
     message: "Unauthorized: Authentication required",
     "www-authenticate": challenge,
@@ -2510,7 +2574,11 @@ app.post("/api/v1/staged-transactions/bulk-edit", async (c) =>
 );
 
 const bulkDeleteStaged: Handler<AppEnv> = async (c) =>
-  c.json(await deleteStages(c.get("actor"), await parsedBody(c, bulkDeleteStageSchema)));
+  c.json(
+    await deleteStages(c.get("actor"), await parsedBody(c, bulkDeleteStageSchema), undefined, {
+      mayEditLedgerRecords: c.get("mayDecide"),
+    }),
+  );
 app.post("/api/v1/staged-transactions/bulk-delete", bulkDeleteStaged);
 app.post("/api/v1/staged-transactions/delete", bulkDeleteStaged);
 /**
@@ -2836,6 +2904,8 @@ if (getConfig().isProduction && existsSync("./dist/client")) {
     if (!c.res.headers.has("Cache-Control")) {
       c.res.headers.set("Cache-Control", "no-cache");
     }
+    // `policyOf` reads the cookie only here, and a browser may store the page.
+    if (adsEnabled()) c.res.headers.append("Vary", "Cookie");
     // Everything below this is the browser app: the bundle's root files — `/`
     // itself is `index.html` served from there — and the shell fallback. A
     // request that got past every route to here and came back without a
@@ -2845,6 +2915,16 @@ if (getConfig().isProduction && existsSync("./dist/client")) {
     // neither says whether it found a file except by answering.
     if (c.res.status < 400) c.set("servedShell", true);
   });
+  // So that asking whether one of these has changed costs a header and not the
+  // file. Over the bytes rather than the date, because two replicas built from
+  // one source disagree about a date, and weak because a proxy that compresses
+  // the file keeps the tag. The 304 carries the policy of the request it answers
+  // and a browser takes it, so signing in is not held to the policy the shell
+  // was first stored with.
+  //
+  // Not over a range, whose tag would be of the part and not of the file.
+  const revalidated = etag({ weak: true });
+  app.use("*", (c, next) => (c.req.header("Range") ? next() : revalidated(c, next)));
   // Anything the build actually produced at the root of the client bundle:
   // the icon, and whatever is added beside it later. Without this the only
   // static route was /assets/*, so a request for /favicon.svg fell through to

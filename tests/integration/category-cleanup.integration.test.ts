@@ -1,11 +1,24 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
 import { user } from "../../src/server/db/schema.js";
 import { createAccount } from "../../src/server/services/accounts.js";
-import { createCategory, listCategories } from "../../src/server/services/categories.js";
-import { bulkEditStages, createStage, updateStage } from "../../src/server/services/staging.js";
+import {
+  createCategory,
+  listCategories,
+  updateCategory,
+} from "../../src/server/services/categories.js";
+import { stageCsv } from "../../src/server/services/import-export.js";
+import {
+  bulkEditStages,
+  createStage,
+  deleteStages,
+  listStages,
+  updateStage,
+} from "../../src/server/services/staging.js";
 import { createTransactionTemplate } from "../../src/server/services/transaction-templates.js";
+import { commitProposal, createProposal } from "../../src/server/services/proposals.js";
 import { createRecurrence } from "../../src/server/services/recurrences.js";
 import {
   bulkEditTransactions,
@@ -521,5 +534,162 @@ integration("a category nothing points at any more", () => {
     const remaining = await names();
     expect(remaining).not.toContain("Bulk Emptied");
     expect(remaining).toContain("Bulk Destination");
+  });
+
+  describe("an import that is dropped", () => {
+    const imported = async (lines: readonly string[]) =>
+      (
+        (await stageCsv(actor, {
+          csv: ["Date,Payee,Amount,Category", ...lines].join("\n"),
+          fileName: "dropped.csv",
+          idempotencyKey: nextKey(),
+          defaultAccountId: checkingId,
+          mapping: { date: "Date", payee: "Payee", amount: "Amount", category: "Category" },
+          dryRun: false,
+        })) as { stagedIds: string[] }
+      ).stagedIds;
+    const drop = (stagedIds: string[], options?: { mayEditLedgerRecords?: boolean }) =>
+      deleteStages(
+        actor,
+        {
+          stagedIds,
+          expectedVersions: Object.fromEntries(stagedIds.map((id) => [id, 1])),
+          dryRun: false,
+        },
+        undefined,
+        options,
+      );
+
+    it("takes the categories it brought, and nothing somebody made", async () => {
+      await category("Made by hand");
+      const [first, ...rest] = await imported([
+        "2026-06-01,Vet,-20.00,Brought by the file",
+        "2026-06-02,Vet,-21.00,Brought by the file",
+        "2026-06-03,Cafe,-3.00,Made by hand",
+      ]);
+      await drop([first!]);
+      expect(await names()).toContain("Brought by the file");
+      await drop(rest);
+      const after = await names();
+      expect(after).not.toContain("Brought by the file");
+      expect(after).toContain("Made by hand");
+    });
+
+    it("leaves one somebody has changed since, and any for a caller that may only stage", async () => {
+      const changed = await imported(["2026-06-04,Vet,-22.00,Renamed since"]);
+      const brought = (await listCategories(actor)).find((row) => row.name === "Renamed since")!;
+      await updateCategory(actor, brought.id, {
+        name: "Pets",
+        expectedVersion: brought.version,
+      });
+      await drop(changed);
+      await drop(await imported(["2026-06-05,Vet,-23.00,Left by an agent"]), {
+        mayEditLedgerRecords: false,
+      });
+      const after = await names();
+      expect(after).toContain("Pets");
+      expect(after).toContain("Left by an agent");
+    });
+
+    it("holds across the batches of a large delete", async () => {
+      const rows = Array.from(
+        { length: 620 },
+        (_, row) => `2026-06-06,Shop ${row},-1.00,${row % 2 ? "Large odd" : "Large even"}`,
+      );
+      await drop(await imported(rows));
+      const after = await names();
+      expect(after).not.toContain("Large odd");
+      expect(after).not.toContain("Large even");
+    }, 60_000);
+
+    // A memo mapped as the category brings one a row. Asking about each of them
+    // read the whole ledger each time: nineteen seconds for a thousand rows.
+    it("asks about every category it brought at once", async () => {
+      const reads = async (rows: number, label: string) => {
+        const ids = await imported(
+          Array.from({ length: rows }, (_, row) => `2026-06-07,Shop,-1.00,${label} memo ${row}`),
+        );
+        const query = vi.spyOn(pg.Client.prototype, "query");
+        try {
+          await drop(ids);
+          return query.mock.calls.length;
+        } finally {
+          query.mockRestore();
+        }
+      };
+      const few = await reads(5, "Few");
+      expect(await reads(200, "Many")).toBe(few);
+      expect((await names()).filter((name) => name.includes(" memo "))).toEqual([]);
+    });
+
+    it("leaves one a proposed change still names", async () => {
+      const rows = await imported(["2026-06-08,Hotel,-50.00,Travel"]);
+      const travel = (await listCategories(actor)).find((row) => row.name === "Travel")!;
+      const draft = {
+        type: "withdrawal" as const,
+        date: "2026-06-08",
+        payee: "Train",
+        amount: "9",
+        fromAccountId: checkingId,
+      };
+      const entry = await createTransaction(actor, draft as never, nextKey());
+      const proposal = await createProposal(
+        { ...actor, source: "mcp", clientId: "proposer" },
+        {
+          kind: "update_transaction",
+          transactionId: entry.id,
+          expectedVersion: entry.version,
+          draft: { ...draft, categoryId: travel.id },
+          idempotencyKey: nextKey(),
+        },
+      );
+      await drop(rows);
+      await commitProposal(actor, { id: proposal.id, idempotencyKey: nextKey() });
+      expect((await getTransaction(actor, entry.id)).categoryId).toBe(travel.id);
+    });
+
+    it("brings them back when the import it interrupted is sent again", async () => {
+      const file = {
+        csv: [
+          "Date,Payee,Amount,Category",
+          ...Array.from({ length: 700 }, (_, row) => `2026-06-09,Stop ${row},-1.00,Interrupted`),
+        ].join("\n"),
+        fileName: "interrupted.csv",
+        idempotencyKey: nextKey(),
+        defaultAccountId: checkingId,
+        mapping: { date: "Date", payee: "Payee", amount: "Amount", category: "Category" },
+        dryRun: false,
+      };
+      const waiting = async () => {
+        const rows = [];
+        let cursor: string | undefined;
+        do {
+          const page = await listStages(actor, { search: "Stop", limit: 200, cursor });
+          rows.push(...page.items);
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+        return rows;
+      };
+      await expect(
+        stageCsv(actor, file, {
+          onProgress: ({ phase, done }) => {
+            if (phase === "staging" && done > 550) throw new Error("the replica was replaced");
+          },
+        }),
+      ).rejects.toThrow(/500 of 700 rows are in Staged/);
+      const first = await waiting();
+      expect(first).toHaveLength(500);
+      await drop(first.map((row) => row.id));
+      expect(await names()).not.toContain("Interrupted");
+
+      const again = await stageCsv(actor, file);
+      expect(again).toMatchObject({ validCount: 700, invalidCount: 0 });
+      const here = (await listCategories(actor)).find((row) => row.name === "Interrupted")!;
+      const rest = await waiting();
+      expect(rest).toHaveLength(200);
+      expect(rest.map((row) => row.draft.categoryId)).toEqual(rest.map(() => here.id));
+      expect(rest.filter((row) => row.validationIssues.length)).toEqual([]);
+      await drop(rest.map((row) => row.id));
+    }, 60_000);
   });
 });

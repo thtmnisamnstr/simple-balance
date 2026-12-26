@@ -16,6 +16,15 @@ import { sourceFiles, topLevelDeclarations } from "./support/source.js";
 /** Where the second audience has been argued for, and what the agent is given. */
 const SECOND_AUDIENCE = [
   {
+    where: "src/server/services/categories.ts",
+    declaration: "assertNormalizedNameAvailable",
+    raises: "duplicate",
+    times: 1,
+    because:
+      "The name is an archived category's, and Categories leaves those out. A person turns on " +
+      "Show archived to find it, and an agent calls archive_category to bring it back.",
+  },
+  {
     where: "src/server/services/accounts.ts",
     declaration: "assertAccountAllowance",
     raises: "conflict",
@@ -181,12 +190,14 @@ const EXPECTED_SITES = SECOND_AUDIENCE.reduce((total, known) => total + known.ti
 
 type Call = { where: string; declaration: string; raises: string };
 
-/** Every `conflict(…)`, `validationError(…)` or `notFound(…)` given a third argument. */
+/** Every refusal whose constructor takes a sentence for an agent, given one. */
 const secondAudienceCalls = (): Call[] => {
   const found: Call[] = [];
   for (const file of sourceFiles("src/server/services")) {
     for (const declaration of topLevelDeclarations(file)) {
-      for (const match of declaration.body.matchAll(/\b(conflict|validationError|notFound)\(/g)) {
+      for (const match of declaration.body.matchAll(
+        /\b(conflict|validationError|notFound|duplicate)\(/g,
+      )) {
         const open = match.index + match[0]!.length - 1;
         if (topLevelArguments(declaration.body, open) < 3) continue;
         found.push({
@@ -264,7 +275,7 @@ describe("a refusal that carries a sentence for an agent", () => {
    * The constraint the rule carries that the prose cannot: the agent half may
    * not name a field the refusal is not carrying.
    *
-   * Thirteen of the fifty-three `staleVersion` sites send no details, which is
+   * Thirteen of the fifty-eight `staleVersion` sites send no details, which is
    * why `carries` exists; pointing an agent at `details.currentVersion` when
    * nothing is there is the "offer the move that works" rule failing one field
    * deeper. So a sentence naming `details.x` has to sit in a declaration that
@@ -295,6 +306,8 @@ describe("a refusal that carries a sentence for an agent", () => {
    *
    * `batches.ts` reads it to write it on: a refusal met part-way through a bulk
    * write is raised again with how far the write got after each sentence.
+   * `staging.ts` asks only whether there is one: a commit raises that refusal
+   * itself, where its own sentence would say less.
    */
   it("is rendered by the MCP transport and by nothing else", () => {
     const readers = [
@@ -308,6 +321,7 @@ describe("a refusal that carries a sentence for an agent", () => {
       "src/server/mcp.ts",
       "src/server/services/batches.ts",
       "src/server/services/errors.ts",
+      "src/server/services/staging.ts",
     ]);
   });
 });

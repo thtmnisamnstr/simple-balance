@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { plainAmount, readTypedAmount } from "./amounts.js";
 import { datePresets } from "./date-presets.js";
-import { cleanHumanName } from "./names.js";
+import { cleanHumanName, listed } from "./names.js";
 
 /**
  * A UUID, published as a format and not also as a 166-character regex.
@@ -119,6 +119,34 @@ export const liabilityAccountTypes = new Set<UserAccountType>([
   "loan",
   "other_liability",
 ]);
+
+/**
+ * What an account's balance is called, and the figure that goes with the word.
+ *
+ * A card with $713.60 on it is a balance of -713.60 in the books and "Amount
+ * owed $713.60" to the person who has it. The service answers it for an
+ * account, and the pages that hold only a type and a signed balance ask here:
+ * two copies of this rule was one debt reading as an amount owed on Accounts
+ * and as a red minus on the Overview.
+ *
+ * A liability at zero owes nothing, and "Amount owed: $0.00" says so. It was
+ * labeled a credit balance, which a card paid off to the cent is not:
+ * `common.md`, "Zero is a value", and the word for it is the plain one.
+ *
+ * `balance` is a canonical decimal, so its sign is its first character and it is
+ * zero when it holds no other digit.
+ */
+export function presentBalance(
+  type: string,
+  balance: string,
+): { label: "Balance" | "Amount owed" | "Credit balance"; amount: string } {
+  if (!liabilityAccountTypes.has(type as UserAccountType)) {
+    return { label: "Balance", amount: balance };
+  }
+  return balance.startsWith("-") || !/[1-9]/.test(balance)
+    ? { label: "Amount owed", amount: balance.replace(/^-/, "") }
+    : { label: "Credit balance", amount: balance };
+}
 
 export const categoryKinds = ["income", "expense", "both"] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
@@ -410,7 +438,7 @@ export const atMost = (what: string, max: number) => ({
 });
 
 /** The most accounts, or tags, one filter may name. */
-const MAX_FILTER_IDS = 100;
+export const MAX_FILTER_IDS = 100;
 
 /**
  * Sets of accounts and of tags, to narrow a list or a report by. Any one of
@@ -801,7 +829,7 @@ const transactionCommon = {
   date: isoDateSchema.describe(
     "The day the money moved, in this person's own timezone. Dated after today, it counts toward no balance until the day arrives.",
   ),
-  externalId: oneLine(z.string().trim().max(200, atMost("An external reference", 200)))
+  externalId: oneLine(z.string().trim().max(200, atMost("A bank reference", 200)))
     .optional()
     .nullable()
     .describe(
@@ -1204,7 +1232,7 @@ export const transactionTemplateBulkPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "The type every selected template opens the form as, or null to leave the choice to whoever uses it. Setting it drops the account side the new type never reads, and anything but a transfer drops destinationAmount; transfer is refused on a template already split.",
+        "The type every selected template opens the form as, or null to leave the choice to whoever uses it. Setting it drops the account side the new type never reads, anything but a transfer drops destinationAmount, and transfer drops the category; transfer is refused on a template already split.",
       ),
     date: isoDateSchema
       .nullable()
@@ -1246,7 +1274,7 @@ export const transactionTemplateBulkPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "The category every selected template files under, or null to leave the choice to whoever uses it. Sent alongside legs it is dropped silently rather than refused, and it is refused outright when a selected template is already split.",
+        "The category every selected template files under, or null to leave the choice to whoever uses it. A transfer has no category, so a selected transfer is left as it is and not counted for this. Sent alongside legs it is dropped silently rather than refused, and it is refused outright when a selected template is already split.",
       ),
     categoryName: oneLine(
       z.string().trim().min(1, clearWithNull).max(120, atMost("A category name", 120)),
@@ -1254,7 +1282,7 @@ export const transactionTemplateBulkPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "A category named rather than picked, stored as typed and matched only when the template is used, so nothing is created now and a template may name a category this ledger does not have. Dropped when legs is sent, and ignored where a categoryId is stored.",
+        "A category named rather than picked, stored as typed and matched only when the template is used, so nothing is created now and a template may name a category this ledger does not have. Selected transfers are left as they are. Dropped when legs is sent, and ignored where a categoryId is stored.",
       ),
     // Legs move as a whole list or not at all. "Add a leg to thirty templates"
     // has no meaning when each of the thirty splits a different total.
@@ -1931,6 +1959,17 @@ const queryBoolean = (whenAbsent: boolean) =>
 export const queryBooleanSchema = queryBoolean(false);
 
 /**
+ * One added after a release has shipped, to something that is hashed whole.
+ *
+ * A list's cursor and a request sent again under its key are both recognized by
+ * a hash of the parsed filter, so a field that is `false` where the last release
+ * had no such field makes every one of them a different filter: a walk begun on
+ * the last release was refused on its next page, and so was the retry of a mass
+ * edit that had gone through. Absent says the same thing and hashes as it did.
+ */
+const laterQueryBoolean = queryBooleanSchema.transform((on) => on || undefined);
+
+/**
  * What a budget does with the difference at the end of a period.
  *
  * Shared by create and update so the two cannot drift, and written as one
@@ -2145,7 +2184,7 @@ export const budgetPlanCreateSchema = z
       .nullable()
       .optional()
       .describe(
-        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Present and null ends an open-ended budget; absent leaves whatever is there alone.",
+        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Null or left out, the budget keeps running.",
       ),
     ...budgetCarry,
     ...budgetRule,
@@ -2250,13 +2289,14 @@ export const budgetPlanUpdateSchema = z
     activeFrom: isoDateSchema
       .optional()
       .describe("Moves the first period the budget covers. Left out, the start stays where it is."),
-    // Present and null ends the plan, absent leaves it alone. The distinction
-    // is the one the templates already draw, so it reads the same way here.
+    // Present and null takes the end off the plan, absent leaves it alone. The
+    // distinction is the one the templates already draw, so it reads the same
+    // way here.
     activeTo: isoDateSchema
       .nullable()
       .optional()
       .describe(
-        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Present and null ends an open-ended budget; absent leaves whatever is there alone.",
+        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Null removes the end, so the budget keeps running; left out, whatever is there stays.",
       ),
     ...budgetCarry,
     ...budgetRule,
@@ -2589,6 +2629,9 @@ export const listQuerySchema = dateRangeSchema.extend({
   accountId: uuid().optional().describe("Only rows touching this account."),
   accountIds: accountSetSchema.describe("Only rows touching any of these accounts."),
   categoryId: uuid().optional().describe("Only rows filed under this category."),
+  uncategorized: laterQueryBoolean.describe(
+    "Only rows nobody has filed: a deposit or withdrawal with no category, or a split with a part that has none. A transfer is never one, because it is filed under nothing. False, or left out, narrows nothing.",
+  ),
   tagIds: tagSetSchema.describe(
     "Only rows carrying any of these tags, on the entry or on one part of a split.",
   ),
@@ -2647,6 +2690,10 @@ const savedRange = {
 const savedTransactionFields = {
   search: listQuerySchema.shape.search,
   type: listQuerySchema.shape.type,
+  uncategorized: z
+    .boolean()
+    .optional()
+    .describe("Only entries with no category, or with a part of a split that has none."),
   includeDeleted: z.boolean().optional().describe("Show deleted entries too."),
   sort: z.enum(transactionSortFields).optional().describe("Which column to order by."),
   direction: z.enum(sortDirections).optional().describe("Ascending or descending."),
@@ -2723,7 +2770,7 @@ const savedFilterName = oneLine(
   z.string().trim().min(1, enter("a name")).max(80, atMost("A name", 80)),
 );
 const savedFilterFields = savedFilterFieldsSchema.describe(
-  "What it narrows by. On transactions: search, type, includeDeleted, sort and direction. On reports: report, bucket, compare and includeArchived. On either: a range, accountIds and tagIds.",
+  "What it narrows by. On transactions: search, type, uncategorized, includeDeleted, sort and direction. On reports: report, bucket, compare and includeArchived. On either: a range, accountIds and tagIds.",
 );
 
 export const savedFilterCreateSchema = z
@@ -2879,6 +2926,16 @@ export const bulkTransactionSelectionSnapshotSchema = z
     transferCount: z.number().int().nonnegative(),
     splitCount: z.number().int().nonnegative(),
     currencies: z.array(currencyCodeSchema),
+    frozenCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .describe(
+        "How many of them are on an account the plan has frozen. A bulk edit or delete is refused whole while this is above zero.",
+      ),
+    frozenAccounts: z
+      .array(z.object({ id: uuid(), name: z.string() }).strict())
+      .describe("The frozen accounts those are on."),
   })
   .strict();
 
@@ -4521,6 +4578,11 @@ export function resolveEntitlement(input: {
  * Under the old counting policy archiving freed nothing and only upgrading was
  * worth naming — the cap counts the accounts in use now, which is what changed
  * it.
+ *
+ * It counts places rather than accounts, and says "an account that is in use".
+ * "This ledger has 3" stood beside five cards, and "archive one" sent somebody
+ * to the frozen one, which holds no place: its balance left the totals and
+ * nothing was freed.
  */
 export function accountAllowance(
   entitlement: Entitlement,
@@ -4541,8 +4603,8 @@ export function accountAllowance(
     limit,
     current,
     message:
-      `A free plan keeps ${limit} accounts active, and this ledger has ${current}. ` +
-      "Archive or delete one to free a place, or upgrade under Settings.",
+      `All ${limit} places on the free plan are in use. ` +
+      "Archive or delete an account that is in use to free one, or upgrade under Settings.",
   };
 }
 
@@ -4872,12 +4934,88 @@ export const ARCHIVED_ACCOUNT_DELETE_REFUSAL =
   "An archived account cannot be deleted. Restore it first.";
 
 /**
+ * Why an account cannot be deleted, and what to do instead.
+ *
+ * "In use" alone sent somebody looking through an account with no entries on
+ * it, when what named it was a template. So the sentence counts what does. The
+ * way out differs with what that is: entries stay in the books for good and
+ * leave only the archive, while a template can be pointed somewhere else. And
+ * a waiting row stops an archive too, so it is never offered over one.
+ *
+ * Here rather than in the service so that its cases can be tested without a
+ * database.
+ */
+export function accountInUseRefusal(used: {
+  readonly transactionCount: number;
+  readonly stagedTransactionCount: number;
+  readonly postingCount: number;
+  readonly recurrenceCount: number;
+  readonly templateCount: number;
+}): string {
+  const counted = (count: number, one: string, many: string) =>
+    count ? [`${count} ${count === 1 ? one : many}`] : [];
+  const changeable = used.stagedTransactionCount + used.recurrenceCount + used.templateCount;
+  const parts = [
+    ...counted(used.transactionCount, "transaction", "transactions"),
+    // An entry moved to another account leaves the postings that corrected it
+    // behind, so history can be all there is and no transaction names it.
+    ...(used.postingCount && !used.transactionCount
+      ? ["the history of transactions that have moved to another account"]
+      : []),
+    ...counted(used.stagedTransactionCount, "staged row", "staged rows"),
+    ...counted(used.recurrenceCount, "recurring transaction", "recurring transactions"),
+    ...counted(used.templateCount, "template", "templates"),
+  ];
+  const kept = used.transactionCount > 0 || used.postingCount > 0;
+  const waiting = used.stagedTransactionCount > 0;
+  const those = changeable === 1 ? "that" : "those";
+  return `This account is used by ${listed(parts)}. ${
+    kept
+      ? waiting
+        ? "Commit or discard what is staged, then archive the account instead of deleting it."
+        : "Archive it instead of deleting it."
+      : waiting
+        ? `Change ${those} first.`
+        : `Change ${those} first, or archive the account instead of deleting it.`
+  }`;
+}
+
+/**
+ * How a frozen account can come back into use, which depends on whether the
+ * one-time choice has been made and on whether a place is free.
+ */
+export type FrozenWayBack = "choose" | "place" | "full";
+
+/**
+ * Which of the three it is, from the live accounts and the limit in force.
+ *
+ * One sentence did for all of them and was wrong in two. Right after a
+ * downgrade, and again once a place had opened, it said to archive or delete an
+ * account in use, which moves that account's balance out of the totals and
+ * still brings nothing back; choosing the frozen one is what works there.
+ *
+ * `full` wherever the accounts fit or the list has not arrived: nothing is
+ * known to be open, so nothing is offered.
+ */
+export function frozenWayBack(
+  limit: number,
+  accounts: readonly {
+    readonly active?: boolean;
+    readonly archivedAt?: string | Date | null;
+  }[] = [],
+): FrozenWayBack {
+  const live = accounts.filter((account) => !account.archivedAt);
+  if (live.length <= limit) return "full";
+  if (activeChoicePending(limit, live)) return "choose";
+  return live.filter((account) => account.active !== false).length < limit ? "place" : "full";
+}
+
+/**
  * What a frozen account says when somebody tries to change it.
  *
  * One sentence, shared, because `docs/standards/code/errors.md` 4 asks that a
- * disabled control and a refusal say the same thing. It names both ways out —
- * a person can activate it, and that is a move an agent can make too, which
- * `accountAllowance`'s message deliberately cannot say.
+ * disabled control and a refusal say the same thing. It ends on what works now
+ * — `frozenWayBack` — and names the page that does it.
  *
  * `name` is the account the refusal is about, and it is what closes the last
  * divergence that section named. "This account" is unanswerable on a transfer,
@@ -4890,17 +5028,54 @@ export const ARCHIVED_ACCOUNT_DELETE_REFUSAL =
  * Optional, because one caller genuinely has no account to name: the Add button
  * that is dead because *every* account is frozen is about all of them, and a
  * sentence naming one of them would be worse than the general one.
+ *
+ * A write over many rows can meet several, so it names each, and `leaveOut` is
+ * what such a write may go ahead without.
  */
-export function frozenAccountRefusal(limit: number, name?: string) {
+export function frozenAccountRefusal(
+  limit: number,
+  names: string | readonly string[] = [],
+  wayBack: FrozenWayBack = "full",
+  leaveOut?: FrozenLeaveOut,
+) {
   // Straight quotes, not typographic ones: this string is composed on the
   // server as well as in the browser, and `src/server` and `src/shared` carry
   // no curly quotes anywhere — a refusal is JSON before it is prose.
-  const subject = name ? `"${name}" is frozen.` : "This account is frozen.";
+  const named = [names].flat();
+  const several = named.length > 1;
+  const subject = several
+    ? `${frozenNames(named)} are frozen.`
+    : named.length
+      ? `${frozenNames(named)} is frozen.`
+      : "This account is frozen.";
+  const next = {
+    choose: `You have not chosen which ${limit} to keep yet. Choose them on Accounts, or upgrade.`,
+    place: `A place is free, so you can bring ${several ? "one" : "it"} back into use on Accounts.`,
+    full: `${several ? "One" : "It"} can take the place of an account in use once that one is archived or deleted, or you can upgrade.`,
+  }[wayBack];
   return (
     `${subject} A free plan keeps ${limit} accounts active and the rest readable, ` +
-    "so its entries and details cannot change. It comes back into use when an account in use is archived or deleted, or if you upgrade."
+    `so ${several ? "their" : "its"} entries and details cannot change. ${next}` +
+    (leaveOut
+      ? ` ${FROZEN_LEFT_OUT[leaveOut](several ? "them" : "it")}, and the rest can go through.`
+      : "")
   );
 }
+
+export type FrozenLeaveOut = "transactions" | "payees" | "categories" | "tags";
+
+const FROZEN_LEFT_OUT: Record<FrozenLeaveOut, (them: "it" | "them") => string> = {
+  transactions: (them) => `Take the transactions on ${them} out of the selection`,
+  payees: (them) => `Leave the payees used on ${them} out of the merge`,
+  categories: (them) => `Leave the categories used on ${them} out of the merge`,
+  tags: (them) => `Leave the tags used on ${them} out of the merge`,
+};
+
+export const frozenNames = (names: readonly string[]) =>
+  new Intl.ListFormat("en", { type: "conjunction" }).format([
+    ...names.slice(0, 3).map((name) => `"${name}"`),
+    ...(names.length > 3 ? [`${names.length - 3} more`] : []),
+  ]);
 
 /**
  * Where a billing operation got to, so an ambiguous answer is recoverable.
@@ -5380,3 +5555,13 @@ export const preferencesSchema = z.object({
  */
 export const importBatchKinds = ["csv", "ledger_file", "statement"] as const;
 export type ImportBatchKind = (typeof importBatchKinds)[number];
+
+/**
+ * What a later posting did to what an entry, an opening or a closing had
+ * already put on an account. A posting with none of these is the first one.
+ *
+ * Beside `origin` and never in it: every value `origin` has is one a client
+ * already reads, and a fourth would reach a program that knows three.
+ */
+export const postingAdjustments = ["correction", "reversal", "restore"] as const;
+export type PostingAdjustment = (typeof postingAdjustments)[number];

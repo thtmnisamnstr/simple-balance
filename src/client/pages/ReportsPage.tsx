@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, Download } from "lucide-react";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { BarChart, ChartLegend, LineChart } from "../charts.js";
 import { api, queryString, type Account, type Report } from "../api.js";
 import {
@@ -24,20 +24,31 @@ import {
   ReportOptions,
   ReportTabs,
   REPORT_TITLES,
+  stillToCome,
   useReportControls,
+  usuallyBelowZero,
 } from "../ReportControls.js";
 import { EntriesDialog, type EntriesOf } from "../ReportEntries.js";
-import { columnName, reportColumns, reportCsv, reportTables, saveCsv } from "../report-csv.js";
+import {
+  columnName,
+  reportColumns,
+  reportCsv,
+  reportTables,
+  rowSide,
+  saveCsv,
+} from "../report-csv.js";
+import { CategoryFigureLink } from "../CategoryFigureLink.js";
+import { categoryOfRow } from "../narrowing.js";
 import { OpenedFilterNotes, SavedFilters, useOpenedFilter } from "../SavedFilters.js";
 import { savedFilterAddress } from "../saved-view.js";
 import AccountStatementPage from "./AccountStatementPage.js";
 import YearSummaryPage from "./YearSummaryPage.js";
 
 /**
- * Where a report row's subject lives, or null where it has none.
+ * Where a report row's subject is, or null where it has none.
  *
  * 11.10: a summary that names something the app has a page for links to it,
- * carrying `location.search` so the range travels. Every row on this page was a
+ * carrying `search` so the range travels. Every row on this page was a
  * plain heading, which is the same omission the overview's spending panel had
  * for a release — and the worse one here, because this is the page that
  * provokes "why is Groceries $182?" most often.
@@ -50,25 +61,25 @@ import YearSummaryPage from "./YearSummaryPage.js";
  *
  * The rows that link nowhere are absences rather than oversights. Income and
  * expenses buckets by kind alone, so its key is the word "income"; cash flow's
- * keys are segments of an arithmetic; an uncategorized row is the absence of a
- * category, so `/categories/uncategorized` would be a 404 — the condition 11.10
- * names — and so would a page for what has no tag; and on the trial balance the
- * ledger's own accounts and the row for transfers out of the accounts chosen
- * have none either. Nor does a tag on a report narrowed to others: its figure is
+ * keys are segments of an arithmetic; there is no page for what has no tag; and
+ * on the trial balance the ledger's own accounts and the row for transfers out
+ * of the accounts chosen have none either. Nor does a tag on a report narrowed to others: its figure is
  * what carries both, and its page lists everything that carries the one.
  */
 function rowSubject(
   report: Report,
   { key, kind }: { key: string; kind: string | null },
   tagIds: readonly string[],
-): string | null {
+  search: string,
+) {
   if (report.accumulation === "historical") {
-    return kind === "transfers" || kind?.startsWith("system:") ? null : `/accounts/${key}`;
+    return kind === "transfers" || kind?.startsWith("system:")
+      ? null
+      : { pathname: `/accounts/${key}`, search };
   }
   const id = key.slice(key.indexOf(":") + 1);
-  if (report.report === "categories") return id === "uncategorized" ? null : `/categories/${id}`;
   if (report.report !== "tags" || id === "untagged") return null;
-  return !tagIds.length || tagIds.includes(id) ? `/tags/${id}` : null;
+  return !tagIds.length || tagIds.includes(id) ? { pathname: `/tags/${id}`, search } : null;
 }
 
 /**
@@ -217,6 +228,7 @@ function ReportPage({
   });
 
   const data = query.data;
+  const ahead = stillToCome(data);
   // Asked only once the report has come back empty, and only to choose where
   // the empty state's button goes: with no account to post against, the
   // Transactions page it used to send everybody to has its Add button disabled
@@ -289,16 +301,19 @@ function ReportPage({
           which. On a balance it changes no figure — a closed account holds
           nothing, and its history is reported either way — it only decides
           whether a row flat at zero is listed. On a movement report it decides
-          whether a closed account's activity is counted at all. */}
+          whether a closed account's activity is counted at all. And on the trial
+          balance it decides nothing. */}
       {data ? (
         <Note>
-          {data.accumulation === "historical"
-            ? includeArchived
-              ? "Archived accounts are listed. What they held before they were archived is in these figures either way."
-              : "Archived accounts are left out of the list. What they held before they were archived is still in these figures."
-            : includeArchived
-              ? "What was earned and spent through archived accounts is counted here."
-              : "What was earned and spent through archived accounts is left out."}
+          {report === "trial-balance"
+            ? "Archived accounts are always listed here, because the total only comes to zero with every account in it."
+            : data.accumulation === "historical"
+              ? includeArchived
+                ? "Archived accounts are listed. What they held before they were archived is in these figures either way."
+                : "Archived accounts are left out of the list. What they held before they were archived is still in these figures."
+              : includeArchived
+                ? "What was earned and spent through archived accounts is counted here."
+                : "What was earned and spent through archived accounts is left out."}
         </Note>
       ) : null}
 
@@ -374,20 +389,25 @@ function ReportPage({
         </div>
       ) : query.error ? null : !data?.currencies.length ? (
         <EmptyState
+          level={2}
           icon={BarChart3}
           title={
-            narrowed
-              ? "Nothing matches this view"
-              : ways.length
-                ? "Nothing in this view to report"
-                : "Nothing to report yet"
+            ahead
+              ? ahead.title
+              : narrowed
+                ? "Nothing matches this view"
+                : ways.length
+                  ? "Nothing in this view to report"
+                  : "Nothing to report yet"
           }
           body={
-            narrowed
-              ? `Nothing in this date range is on what you narrowed it to. ${waysOut(ways)}`
-              : `This report is worked out from the transactions in this date range. Add some, or bring in a bank file, and it fills in.${
-                  ways.length ? ` ${waysOut(ways)}` : ""
-                }`
+            ahead
+              ? ahead.body
+              : narrowed
+                ? `Nothing in this date range is on what you narrowed it to. ${waysOut(ways)}`
+                : `This report is worked out from the transactions in this date range. Add some, or bring in a bank file, and it fills in.${
+                    ways.length ? ` ${waysOut(ways)}` : ""
+                  }`
           }
           action={
             // Named as the page it lands on (16): it was "Add transaction",
@@ -398,7 +418,13 @@ function ReportPage({
                 Go to Accounts
               </Link>
             ) : (
-              <Link className="button button-primary" to="/transactions">
+              <Link
+                className="button button-primary"
+                // With the dates, when what is entered for them is why to go.
+                to={
+                  ahead ? { pathname: "/transactions", search: location.search } : "/transactions"
+                }
+              >
                 Go to Transactions
               </Link>
             )
@@ -407,7 +433,7 @@ function ReportPage({
         />
       ) : (
         <div className="currency-sections">
-          {reportTables(data, excluded).map(({ currency, rows, footer }, position) => {
+          {reportTables(data, excluded).map(({ currency, rows, footers }, position) => {
             const reported = data.currencies[position]!.rows;
             const series = rows.map(({ entry }) => ({
               key: entry.key,
@@ -463,7 +489,12 @@ function ReportPage({
                         <th scope="col">{ROW_HEADINGS[report]}</th>
                         {columns.map((column) => (
                           <th scope="col" className="align-right" key={columnName(column)}>
-                            {column.heading}
+                            {column.parts.map((part, at) => (
+                              <Fragment key={part}>
+                                {at ? " " : null}
+                                <span className="nowrap">{part}</span>
+                              </Fragment>
+                            ))}
                             {column.yearBefore ? (
                               <span className="row-note"> (year before)</span>
                             ) : null}
@@ -478,23 +509,37 @@ function ReportPage({
                     </thead>
                     <tbody>
                       {rows.map(({ entry, cells }) => {
-                        const subject = rowSubject(data, entry, tagIds);
+                        const subject = rowSubject(data, entry, tagIds, location.search);
+                        const side = rowSide(data, entry);
                         return (
                           <tr key={entry.key}>
                             {/* A balance report keeps a closed account's
                                 history, so without saying so its past reads as
                                 money still held. */}
                             <th scope="row">
-                              {subject ? (
-                                <Link
+                              {data.report === "categories" ? (
+                                <CategoryFigureLink
                                   className="report-row-link"
-                                  to={{ pathname: subject, search: location.search }}
+                                  {...categoryOfRow(entry.key)}
+                                  search={location.search}
+                                  currency={currency}
+                                  countsArchived={includeArchived}
                                 >
+                                  {entry.label}
+                                </CategoryFigureLink>
+                              ) : subject ? (
+                                <Link className="report-row-link" to={subject}>
                                   {entry.label}
                                 </Link>
                               ) : (
                                 entry.label
                               )}
+                              {side ? (
+                                <>
+                                  {" "}
+                                  <span className="row-note">({side})</span>
+                                </>
+                              ) : null}
                               {entry.archived ? (
                                 <span className="row-note"> (archived)</span>
                               ) : null}
@@ -504,6 +549,9 @@ function ReportPage({
                                 key={columnName(columns[at]!)}
                                 value={value}
                                 currency={currency}
+                                expected={
+                                  data.accumulation === "historical" && usuallyBelowZero(entry.kind)
+                                }
                                 strong={columns[at]!.closing}
                                 yearBefore={columns[at]!.yearBefore}
                               />
@@ -551,21 +599,23 @@ function ReportPage({
                         );
                       })}
                     </tbody>
-                    {footer ? (
+                    {footers.length ? (
                       <tfoot>
-                        <tr>
-                          <th scope="row">{footer.label}</th>
-                          {footer.cells.map((value, at) => (
-                            <Figure
-                              key={columnName(columns[at]!)}
-                              value={value}
-                              currency={currency}
-                              strong
-                              yearBefore={columns[at]!.yearBefore}
-                            />
-                          ))}
-                          {hasMenu ? <td /> : null}
-                        </tr>
+                        {footers.map((footer) => (
+                          <tr key={footer.label}>
+                            <th scope="row">{footer.label}</th>
+                            {footer.cells.map((value, at) => (
+                              <Figure
+                                key={columnName(columns[at]!)}
+                                value={value}
+                                currency={currency}
+                                strong
+                                yearBefore={columns[at]!.yearBefore}
+                              />
+                            ))}
+                            {hasMenu ? <td /> : null}
+                          </tr>
+                        ))}
                       </tfoot>
                     ) : null}
                   </table>

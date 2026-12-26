@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, Category, Recurrence, StagedTransaction } from "../src/client/api.js";
 import { RecurrenceForm, TransactionForm } from "../src/client/forms.js";
@@ -215,19 +215,109 @@ describe("choosing what a new category is", () => {
     expect(draft.categoryKind).toBe("expense");
   });
 
-  // Every leg is a share of one movement, so there is one question, not one per
-  // row, and the answer covers all of them.
-  it("asks once for a split, however many new names it has", () => {
+  // Answered for one name and corrected to another, a bonus went in as money
+  // given back because the shoes had been.
+  it.each([
+    ["a transaction", renderForm],
+    ["a recurrence", renderRecurrence],
+  ])("asks again about the next name typed, on %s", (_, open) => {
+    open();
+    chooseType(/Deposit/);
+    fireEvent.change(picker(), { target: { value: "Returned shoes" } });
+    fireEvent.click(refundChoice()!);
+    fireEvent.change(picker(), { target: { value: "returned  SHOES" } });
+    expect(refundChoice()).toBeChecked();
+    fireEvent.change(picker(), { target: { value: "Bonus" } });
+    expect(refundChoice()).not.toBeChecked();
+    expect(screen.getByLabelText("Money you earned")).toBeChecked();
+  });
+
+  /** The names asked about, in order. */
+  const asked = () =>
+    screen
+      .queryAllByRole("radiogroup", { name: /^What kind of category is/ })
+      .map((group) => group.getAttribute("aria-labelledby")!)
+      .map((id) => document.getElementById(id)!.textContent);
+  const about = (name: string) =>
+    within(screen.getByRole("radiogroup", { name: `What kind of category is “${name}”?` }));
+  const split = (...names: string[]) => {
+    fireEvent.click(screen.getByText("Split across categories"));
+    for (let more = 2; more < names.length; more += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Add category" }));
+    }
+    names.forEach((name, index) =>
+      fireEvent.change(screen.getByLabelText(`Category ${index + 1}`), { target: { value: name } }),
+    );
+  };
+
+  it("asks about each new name in a split, once however many parts have it", () => {
+    renderForm();
+    chooseType(/Withdrawal/);
+    split("Vet", "Groceries", "Pet shop", " vet ");
+    expect(asked()).toEqual([
+      "What kind of category is “Vet”?",
+      "What kind of category is “Pet shop”?",
+    ]);
+  });
+
+  // `both` fits beside either kind, so it is the one answer that can differ from
+  // another part's in an entry the server takes.
+  it("sends each part the answer for its own name", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    captureRequests(bodies);
+    renderForm();
+    chooseType(/Withdrawal/);
+    fireEvent.change(screen.getByLabelText("Payee"), { target: { value: "Vet" } });
+    fireEvent.change(screen.getByLabelText("Amount (USD)"), { target: { value: "30" } });
+    split("Pet care", "Shared costs", "pet care");
+    ["10", "15", "5"].forEach((value, index) =>
+      fireEvent.change(screen.getByLabelText(`Amount for category ${index + 1} (USD)`), {
+        target: { value },
+      }),
+    );
+    fireEvent.click(about("Shared costs").getByLabelText("Either, depending on the transaction"));
+    expect(about("Pet care").getByLabelText("Money you spent")).toBeChecked();
+    fireEvent.submit(document.querySelector("form")!);
+    await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+    const { legs } = bodies.at(-1)!.draft as { legs: Record<string, unknown>[] };
+    expect(legs.map((leg) => leg.categoryKind)).toEqual(["expense", "both", "expense"]);
+  });
+
+  it("says beside the questions that two of the answers exclude each other", () => {
+    renderForm();
+    chooseType(/Withdrawal/);
+    split("Pet care", "Consulting");
+    const rule =
+      "“Money you spent” and “Paying back money you earned” cannot be in one transaction. If you need both, enter it as two.";
+    expect(screen.getByRole("radiogroup", { name: /Consulting/ })).toHaveAccessibleDescription(
+      rule,
+    );
+    const save = screen.getByRole("button", { name: /Commit transaction/ });
+    fireEvent.click(about("Consulting").getByLabelText("Paying back money you earned"));
+    expect(save).toHaveAccessibleDescription(/Fix the category above/);
+    // The third answer is a way out of it that keeps the entry whole.
+    fireEvent.click(about("Consulting").getByLabelText("Either, depending on the transaction"));
+    expect(save).not.toHaveAccessibleDescription(/Fix the category above/);
+  });
+
+  it("keeps the answer when the split is taken back to one category", () => {
     renderForm();
     chooseType(/Deposit/);
+    split("Gadgets", "Toys");
+    fireEvent.click(about("Gadgets").getByLabelText("A refund of money you spent"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove category 2" }));
+    expect(asked()).toEqual(["What kind of category is “Gadgets”?"]);
+    expect(refundChoice()).toBeChecked();
+  });
+
+  // One category alone files nothing the two answers cannot say.
+  it("offers the third answer in a split and nowhere else", () => {
+    renderForm();
+    chooseType(/Withdrawal/);
+    fireEvent.change(picker(), { target: { value: "Vet" } });
+    expect(screen.queryByLabelText("Either, depending on the transaction")).toBeNull();
     fireEvent.click(screen.getByText("Split across categories"));
-    const pickers = screen.getAllByPlaceholderText("Type to search or add");
-    fireEvent.change(pickers[0]!, { target: { value: "Returned Boots" } });
-    fireEvent.change(pickers[1]!, { target: { value: "Returned Coat" } });
-    expect(screen.getAllByLabelText("A refund of money you spent")).toHaveLength(1);
-    expect(
-      screen.getByRole("radiogroup", { name: "What kind of categories are these?" }),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Either, depending on the transaction")).toBeInTheDocument();
   });
 });
 
@@ -263,6 +353,18 @@ describe("choosing what a new category is, on a recurrence", () => {
     expect(
       screen.getByRole("radiogroup", { name: "What kind of category is “Bicycle repairs”?" }),
     ).toBeInTheDocument();
+  });
+
+  it("asks about each new name in a split, as the transaction form does", () => {
+    renderRecurrence();
+    chooseType(/Withdrawal/);
+    fireEvent.click(screen.getByText("Split across categories"));
+    fireEvent.change(screen.getByLabelText("Category 1"), { target: { value: "Vet" } });
+    fireEvent.change(screen.getByLabelText("Category 2"), { target: { value: "Pet shop" } });
+    expect(screen.getAllByRole("radiogroup", { name: /^What kind of category is/ })).toHaveLength(
+      2,
+    );
+    expect(screen.getAllByLabelText("Either, depending on the transaction")).toHaveLength(2);
   });
 
   it("sends the kind that was chosen, so a recurring refund is not filed as income", async () => {
@@ -369,50 +471,32 @@ describe("a stored category kind, opened in a form and saved", () => {
     expect(legs.map((leg) => leg.categoryKind)).toEqual(["expense", "expense"]);
   });
 
-  it("shows what the legs were given, and answers for all of them at once", async () => {
-    const answers = () =>
-      screen
-        .getAllByRole<HTMLInputElement>("radio")
-        .filter((radio) => radio.closest(".radio-row") && radio.checked)
-        .map((radio) => radio.closest("label")!.textContent);
-    const opened = (kinds: [string, string]) => {
-      const bodies: Record<string, unknown>[] = [];
-      captureRequests(bodies);
-      renderWith(
-        <TransactionForm
-          accounts={[checking]}
-          categories={[groceries]}
-          staged={stagedRow({
-            legs: [
-              { categoryName: "Gadgets", categoryKind: kinds[0], amount: "20.00" },
-              { categoryName: "Toys", categoryKind: kinds[1], amount: "10.00" },
-            ],
-          })}
-          onDone={vi.fn()}
-        />,
-      );
-      return bodies;
-    };
-    // A deposit's own answer is "Money you earned", and neither leg says that.
-    const bodies = opened(["expense", "expense"]);
-    expect(answers()).toContain("A refund of money you spent");
-    fireEvent.click(screen.getByLabelText("Money you earned"));
-    expect(answers()).toContain("Money you earned");
+  it("shows what each part was given, and changes one without the other", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    captureRequests(bodies);
+    renderWith(
+      <TransactionForm
+        accounts={[checking]}
+        categories={[groceries]}
+        staged={stagedRow({
+          legs: [
+            { categoryName: "Gadgets", categoryKind: "expense", amount: "20.00" },
+            { categoryName: "Toys", categoryKind: "both", amount: "10.00" },
+          ],
+        })}
+        onDone={vi.fn()}
+      />,
+    );
+    const about = (name: string) =>
+      within(screen.getByRole("radiogroup", { name: `What kind of category is “${name}”?` }));
+    // A deposit's own answer is "Money you earned", and neither part says that.
+    expect(about("Gadgets").getByLabelText("A refund of money you spent")).toBeChecked();
+    expect(about("Toys").getByLabelText("Either, depending on the transaction")).toBeChecked();
+    fireEvent.click(about("Toys").getByLabelText("A refund of money you spent"));
     fireEvent.submit(document.querySelector("form")!);
     await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(0));
-    const draft = bodies.at(-1)!.draft as {
-      categoryKind?: string;
-      legs: { categoryKind?: string }[];
-    };
-    expect(draft.categoryKind).toBe("income");
-    // The server takes a leg's own over the entry's, so none may be left.
-    expect(draft.legs.map((leg) => leg.categoryKind)).toEqual([undefined, undefined]);
-    cleanup();
-
-    // Two different answers have no one answer to show.
-    opened(["expense", "income"]);
-    expect(answers()).not.toContain("A refund of money you spent");
-    expect(answers()).not.toContain("Money you earned");
+    const { legs } = bodies.at(-1)!.draft as { legs: Record<string, unknown>[] };
+    expect(legs.map((leg) => leg.categoryKind)).toEqual(["expense", "expense"]);
   });
 
   it("keeps a recurring refund's kind", async () => {

@@ -286,6 +286,12 @@ export function suggestCsvLayout(every: readonly string[], rows: readonly CsvRow
       (column) => column && present(rows, column).length * 2 >= rows.length,
     );
     if (fuller) mapping.payee = fuller;
+    if (fuller === mapping.description) delete mapping.description;
+  }
+  // Chase has the word DEBIT or CREDIT under "Details".
+  const descriptions = present(rows, mapping.description);
+  if (descriptions.length && descriptions.every((value) => readCsvDirection(value))) {
+    delete mapping.description;
   }
   // Barclays calls the column that says DEBIT or CREDIT its category.
   const categories = present(rows, mapping.category);

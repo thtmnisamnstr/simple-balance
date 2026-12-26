@@ -138,12 +138,26 @@ describe("a link whose text is a count", () => {
     expect(countLinks.length, "no counted links read, so this examined nothing").toBeGreaterThan(2);
   });
 
+  /**
+   * A component handed the range of the page that draws it.
+   *
+   * It mounts no bar, so read alone it looks like a page with none. Named with
+   * its reason rather than worked out from who mounts it, because the example
+   * ledger mounts this one too and draws no links at all.
+   */
+  const HANDED_A_RANGE = new Map([
+    [
+      "src/client/CurrencyOverview.tsx",
+      "the Overview passes its own search in, and what the link counts is that range's spending",
+    ],
+  ]);
+
   it("opens the list on the rows it counted", () => {
     const unpinned = countLinks
       // A page with its own bar is already showing a range, and the right
       // answer there is to take it with you: the figures on it are the
       // figures for that range. The rule bites on a page that has none.
-      .filter((link) => !ranged.has(link.file))
+      .filter((link) => !ranged.has(link.file) && !HANDED_A_RANGE.has(link.file))
       // Either the parameter itself, or `allTimeSearch`, which is the one
       // helper in `date-range.ts` whose whole job is to set it — named here
       // rather than matched loosely, so a second helper has to come and say so.

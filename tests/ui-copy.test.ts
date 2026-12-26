@@ -265,8 +265,8 @@ describe("what the product says", () => {
    * a dialog with a verb in neither fails until somebody says which it is.
    */
   it("names the object of every confirmation, in red only when something goes", () => {
-    const TAKES_AWAY = new Set(["Delete", "Archive", "Merge", "Revoke"]);
-    const PUTS_IN_PLACE = new Set(["Restore", "Commit", "Switch"]);
+    const TAKES_AWAY = new Set(["Delete", "Archive", "Merge", "Revoke", "Freeze"]);
+    const PUTS_IN_PLACE = new Set(["Restore", "Commit", "Switch", "Keep", "Bring"]);
     const wrong: string[] = [];
     let dialogs = 0;
     for (const file of sourceFiles("src/client")) {
@@ -864,6 +864,9 @@ const CLOSE_IS_NOT_ARCHIVED = new Set([
  */
 const CLOSED_TO = /\bclosed to\b/i;
 
+/** A form saying what closing it does, about whatever it was editing. */
+const CLOSE_THIS_FORM = /\bor close this to (?:keep the change|leave it)\.$/;
+
 describe("the word for an account that has been put away", () => {
   /**
    * `web.md` 7.6: **`archived`, never `closed`**, for `ledger_account.archived_at`.
@@ -889,7 +892,7 @@ describe("the word for an account that has been put away", () => {
       for (const { text, line } of candidates) {
         if (!/\bclos(e|ed|es|ing)\b/i.test(text)) continue;
         if (CLOSE_IS_NOT_ARCHIVED.has(text.trim())) continue;
-        if (CLOSED_TO.test(text)) continue;
+        if (CLOSED_TO.test(text) || CLOSE_THIS_FORM.test(text.trim())) continue;
         offenders.push(`${path}:${line} "${text.trim().slice(0, 70)}"`);
       }
     }
@@ -1167,7 +1170,7 @@ describe("a filtered list with nothing in it", () => {
     // the spending beside them, which ask; the budget panel keeps the budgets
     // page's own default, which counts archived spending, so the box cannot be
     // why it is empty.
-    "src/client/pages/DashboardPage.tsx#No budget in this range":
+    "src/client/pages/DashboardPage.tsx#No monthly budget in this range":
       "the only narrowing is the shared date range",
     // One currency's spending, handed to whichever page draws it. The box that
     // narrows it is the page's, and so is the sentence naming it.
@@ -1204,6 +1207,8 @@ describe("a filtered list with nothing in it", () => {
     // narrowing anything, because there is nothing to narrow until a file is.
     "src/client/pages/ImportPage.tsx#Every account is frozen": "a precondition, not a list",
     "src/client/pages/ImportPage.tsx#No file yet": "a precondition, not a list",
+    "src/client/pages/ImportPage.tsx#No rows in this file":
+      "the file is empty, and nothing hides it",
     // The agents a person has approved. Nothing on the page narrows that set:
     // revoking removes one, which is a change to the set rather than a view
     // of it.
@@ -1380,6 +1385,7 @@ describe("a filtered list with nothing in it", () => {
       "src/client/pages/TransferMatchesPage.tsx#No other half to offer",
       "src/client/pages/ImportPage.tsx#Every account is frozen",
       "src/client/pages/ImportPage.tsx#No file yet",
+      "src/client/pages/ImportPage.tsx#No rows in this file",
       "src/client/pages/AccountStatementPage.tsx#Choose an account",
       "src/client/pages/TagsPage.tsx#No tags match",
     ]);
@@ -1457,9 +1463,9 @@ describe("a list whose query failed", () => {
     [
       "Nothing posted to this account yet",
       // Guarded at the head of the same chain rather than beside the slot:
-      // `AccountDetailPage.tsx:157` is `register.error ? <Alert> : …`, and the
+      // `AccountDetailPage.tsx` is `register.error && … ? <ReadFailures> : …`, and the
       // register's table sits ninety lines below it inside that same ternary.
-      /register\.error \?/,
+      /register\.error &&/,
     ],
     [
       "No spending in this range",
@@ -1483,6 +1489,8 @@ describe("a list whose query failed", () => {
       // to be behind.
       /const \[csv, setCsv\]|setCsv\(/,
     ],
+    // The same preview, of a file that was read and had none.
+    ["No rows in this file", /const fileRows:/],
   ]);
 
   /**
@@ -1587,7 +1595,21 @@ describe("a read whose failure nothing on the page says", () => {
         "on the page says the deployment has neither.",
     ],
     [
-      "src/client/TransactionBrowser.tsx TransactionBrowser session",
+      "src/client/ActivityList.tsx ActivityList categories",
+      "What a budget is for, by name. Without it the line says a budget plan was edited and " +
+        "not which, as it does for one whose category has since been deleted.",
+    ],
+    [
+      "src/client/ActivityList.tsx ActivityList groups",
+      "The same name where a budget is for a group, on the same terms.",
+    ],
+    [
+      "src/client/pages/AccountDetailPage.tsx AccountDetailPage accounts",
+      "What would bring a frozen account back. The transactions below read the same list under " +
+        "the same key and show its failure.",
+    ],
+    [
+      "src/client/writable-accounts.ts useFreeze session",
       "The shell's own session, served from its cache: the shell reads its failure and renders " +
         "no page without it, so this copy is never the one that failed.",
     ],

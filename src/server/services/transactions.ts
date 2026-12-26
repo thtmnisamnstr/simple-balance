@@ -68,6 +68,8 @@ import {
 import { conflict, duplicate, notFound, staleVersion, validationError } from "./errors.js";
 import { collectionFingerprint, decodeCursor, encodeCursor } from "./cursor.js";
 import {
+  assertRangeInOrder,
+  type Executor,
   auditedRow,
   canonicalDecimal,
   decimal,
@@ -93,6 +95,7 @@ import {
   type AccountFreeze,
   accountFreeze,
   assertAccountsWritable,
+  readAccountFreeze,
   ensureSystemAccount,
   findSystemAccount,
   postClosingBalance,
@@ -103,7 +106,7 @@ import { normalizeHumanName } from "../../shared/names.js";
 import { isPayee } from "./payee-sql.js";
 import { resolveCanonicalPayee } from "./payees.js";
 import { ledgerWrites } from "../metrics.js";
-import { draftAmount } from "./staged-sql.js";
+import { draftAmount, EXTERNAL_KEY } from "./staged-sql.js";
 import {
   assertTagsHere,
   loadTags,
@@ -233,12 +236,7 @@ function legViews(
     );
 }
 
-/**
- * What a draft naming an archived or missing account is told, kept as one
- * string because `stageCsv` predicts it for a whole file before any row reaches
- * this check, and its preview has to say what the stored rows will.
- */
-export const ACCOUNT_UNAVAILABLE =
+const ACCOUNT_UNAVAILABLE =
   "One or more of those accounts is archived or was not found. Choose an account you are using.";
 
 async function getOwnedAccounts(
@@ -368,6 +366,12 @@ export type LedgerReferences = {
    * per draft would be a whole-table read per row of an import.
    */
   freeze: AccountFreeze;
+  /**
+   * What looking for each counter-account came to, by `systemAccountKey`, for a
+   * batch that is only being checked: before a first entry there is none, and
+   * every row of a first file would ask again.
+   */
+  countersSeen?: Map<string, PostingAccount | null>;
 };
 
 /** Everything prepareTransaction would otherwise look up per draft. */
@@ -397,6 +401,7 @@ export async function loadLedgerReferences(
     tags: await loadTags(tx, actor),
     // From the rows already in hand rather than a query of its own.
     freeze: await accountFreeze(tx, actor, accounts),
+    countersSeen: new Map(),
   };
 }
 
@@ -632,7 +637,7 @@ export function buildPreparedTransaction(
   }
 
   if (draft.fromAccountId === draft.toAccountId) {
-    throw validationError("Transfer accounts must be different");
+    throw validationError("Transfer accounts must be different", { field: "toAccountId" });
   }
   const source = accountMap.get(draft.fromAccountId);
   const destination = accountMap.get(draft.toAccountId);
@@ -1225,15 +1230,15 @@ export async function prepareTransaction(
       needed.push({ kind: "exchange", currency: to });
     }
   }
+  const seen = options.references?.countersSeen ?? new Map<string, PostingAccount | null>();
   for (const { kind, currency } of needed) {
-    const account =
-      options.systemAccounts === "lookup"
-        ? ((await findSystemAccount(tx, actor, kind, currency)) ?? {
-            id: UNOPENED_ACCOUNT_ID,
-            currency,
-          })
-        : await ensureSystemAccount(tx, actor, kind, currency);
-    systemAccounts.set(systemAccountKey(kind, currency), account);
+    const key = systemAccountKey(kind, currency);
+    if (options.systemAccounts !== "lookup") {
+      systemAccounts.set(key, await ensureSystemAccount(tx, actor, kind, currency));
+      continue;
+    }
+    if (!seen.has(key)) seen.set(key, (await findSystemAccount(tx, actor, kind, currency)) ?? null);
+    systemAccounts.set(key, seen.get(key) ?? { id: UNOPENED_ACCOUNT_ID, currency });
   }
 
   // A template id carries no foreign key, so ownership is checked here. Without
@@ -1281,10 +1286,14 @@ export async function createTransactionWithinTx(
   // `references` is this ledger's records read once for a batch. A category
   // made for this draft by name is not among them, so such a draft is looked up
   // on its own.
+  //
+  // `storedTemplateId` is the template a waiting row already named, which may
+  // have been deleted while it waited (`templateHeldBy` in `staging.ts`).
   options: {
     references?: LedgerReferences;
     importOrigin?: string | null;
     allowArchived?: { accounts: ReadonlySet<string>; categories: ReadonlySet<string> };
+    storedTemplateId?: string;
   } = {},
 ) {
   // A named category or tag becomes a real one here rather than inside
@@ -1309,6 +1318,7 @@ export async function createTransactionWithinTx(
     references: named ? undefined : options.references,
     allowedArchivedAccountIds: options.allowArchived?.accounts,
     allowedArchivedCategoryIds: options.allowArchived?.categories,
+    storedTemplateId: options.storedTemplateId,
   });
   const importOrigin = options.importOrigin ?? null;
   await assertDuplicateAllowed(tx, actor, draft, allowDuplicate, undefined, importOrigin);
@@ -1501,22 +1511,65 @@ export async function getTransaction(actor: Actor, id: string) {
 }
 
 /**
+ * The amount a row shows in the list it is in, so that an order by amount is
+ * the order of the figures on screen.
+ *
+ * On its own that is what left an account, or what arrived where nothing did. A
+ * list of one account shows a transfer into it at what that account received,
+ * and a list of one category shows a split at that category's share.
+ */
+function shownAmount({ accountId, categoryId }: { accountId?: string; categoryId?: string }): SQL {
+  const whole = accountId
+    ? sql`case when ${transactions.destinationAccountId} = ${accountId}::uuid
+          then ${transactions.destinationAmount}
+          else ${transactions.sourceAmount} end`
+    : sql`coalesce(${transactions.sourceAmount}, ${transactions.destinationAmount})`;
+  if (!categoryId) return whole;
+  return sql`coalesce((
+    select sum(l.amount) from transaction_leg l
+    where l.user_id = ${transactions.userId}
+      and l.transaction_id = ${transactions.id}
+      and l.category_id = ${categoryId}::uuid
+      and l.amount <> 0
+  ), ${whole})`;
+}
+
+/**
+ * What a cursor is issued under. An order by amount depends on what the list is
+ * of, which it did not when 0.2.2 issued one as "amount", so that name still
+ * means the order it had then: a walk begun on that release ends in the order it
+ * began in, rather than skipping rows part-way or being refused.
+ */
+const cursorKey = (query: { sort: string; accountId?: string; categoryId?: string }) =>
+  query.sort === "amount" && (query.accountId || query.categoryId) ? "amount-shown" : query.sort;
+
+/**
  * The orderings the transaction list offers, one per column it shows.
  *
  * Account and category are reached through another table, so they order by a
  * correlated lookup and cannot be resumed by a keyset cursor. The rest sit on
  * the row itself and can.
  */
-function transactionSortPlan(
-  sort: TransactionSortField,
-  direction: SortDirection,
-): SortPlan<TransactionRow> {
+function transactionSortPlan({
+  sort,
+  direction,
+  accountId,
+  categoryId,
+}: {
+  sort: TransactionSortField;
+  direction: SortDirection;
+  accountId?: string;
+  categoryId?: string;
+}): SortPlan<TransactionRow> {
   const id = sql`${transactions.id}`;
   const tie = ordered(id, direction);
   const resumable = (expression: SQL, parseCursorValue?: (value: string) => void) => ({
     orderBy: [ordered(expression, direction), tie],
     keyset: keysetAfter(expression, id, direction),
-    sortValue: expression,
+    // In SQL of its own, because drizzle takes the table's name off a column it
+    // finds at the top of what a select reads, and "id" inside a subquery is
+    // then the subquery's.
+    sortValue: sql`${expression}`,
     cursorValue: (row: TransactionRow & { cursorSort?: unknown }) => String(row.cursorSort),
     parseCursorValue,
   });
@@ -1532,10 +1585,8 @@ function transactionSortPlan(
     case "payee":
       return resumable(sql`lower(${transactions.payee})`);
     case "amount":
-      // The magnitude the row shows: a deposit records only a destination
-      // amount, everything else records a source amount.
       return resumable(
-        sql`coalesce(${transactions.sourceAmount}, ${transactions.destinationAmount})`,
+        shownAmount({ accountId, categoryId }),
         // Compared against numeric(44,18).
         (value) => {
           decimalStringSchema.parse(value);
@@ -1551,23 +1602,20 @@ function transactionSortPlan(
           )
       )`);
     case "category":
-      // A split names several categories, so this sorts it under the first of
-      // them alphabetically. The min is not only about the order: a scalar
-      // subquery handed several rows is a hard runtime error, not a wrong
-      // answer, so a list sorted by category would break outright on the first
-      // split without it.
+      // A split names several categories and sorts under the one its row shows,
+      // which is its largest share's, and the first entered of two alike. One
+      // whose largest share is unfiled reads "Uncategorized" and sorts there.
       return paged(sql`(
-        select min(lower(c.name)) from category c
+        select lower(c.name) from category c
         where c.user_id = ${transactions.userId}
-          and (
-            c.id = ${transactions.categoryId}
-            or c.id in (
-              select l.category_id from transaction_leg l
-              where l.user_id = ${transactions.userId}
-                and l.transaction_id = ${transactions.id}
-                and l.amount <> 0
-            )
-          )
+          and c.id = case when ${transactions.legCount} = 0 then ${transactions.categoryId} else (
+            select l.category_id from transaction_leg l
+            where l.user_id = ${transactions.userId}
+              and l.transaction_id = ${transactions.id}
+              and l.amount <> 0
+            order by l.amount desc, l.ordinal
+            limit 1
+          ) end
       )`);
     default:
       // Compared against a date column.
@@ -1593,7 +1641,7 @@ export async function listAllTransactions(
 ): Promise<TransactionView[]> {
   const query = listQuerySchema.parse(queryInput);
   const filters = transactionFilterConditions(actor, query);
-  const plan = transactionSortPlan(query.sort, query.direction);
+  const plan = transactionSortPlan(query);
   if (!plan.keyset || !plan.cursorValue) {
     throw validationError("This sort order cannot be exported.", {
       sort: query.sort,
@@ -1647,7 +1695,8 @@ export async function listTransactions(
   // before any cursor or page window narrows it.
   const filters = transactionFilterConditions(actor, query);
   const conditions = [...filters];
-  const plan = transactionSortPlan(query.sort, query.direction);
+  let plan = transactionSortPlan(query);
+  let key = cursorKey(query);
   if (query.cursor) {
     if (!plan.keyset) {
       throw validationError("This sort order pages by number rather than by cursor.", {
@@ -1655,16 +1704,20 @@ export async function listTransactions(
       });
     }
     const cursor = decodeCursor(query.cursor, {
-      key: query.sort,
+      key: [key, query.sort],
       direction: query.direction,
       filters: collectionFingerprint(query),
     });
+    if (cursor.key !== key) {
+      key = cursor.key;
+      plan = transactionSortPlan({ sort: query.sort, direction: query.direction });
+    }
     try {
       plan.parseCursorValue?.(cursor.sort);
     } catch {
       throw validationError("This page marker cannot be read. Start again from the first page.");
     }
-    conditions.push(plan.keyset(cursor.sort, cursor.id));
+    conditions.push(plan.keyset!(cursor.sort, cursor.id));
   }
 
   const db = getDb();
@@ -1704,7 +1757,7 @@ export async function listTransactions(
     nextCursor:
       hasMore && last && plan.cursorValue
         ? encodeCursor({
-            key: query.sort,
+            key,
             direction: query.direction,
             sort: plan.cursorValue(last),
             id: last.id,
@@ -1728,6 +1781,7 @@ export async function listTransactions(
 }
 
 function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter) {
+  assertRangeInOrder(query);
   const conditions: SQL[] = [eq(transactions.userId, actor.userId)];
   if (!query.includeDeleted) conditions.push(isNull(transactions.deletedAt));
   if (query.start) conditions.push(sql`${transactions.date} >= ${query.start}::date`);
@@ -1748,6 +1802,22 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
             and l.amount <> 0
         )`,
       )!,
+    );
+  }
+  if (query.uncategorized) {
+    // What the reports call Uncategorized: a split with an unfiled part, and an
+    // entry with no parts at all, which is what null says here. The legs with an
+    // amount are asked rather than `leg_count`, as everywhere a selection for a
+    // mass edit rests on the answer.
+    conditions.push(
+      ne(transactions.type, "transfer"),
+      isNull(transactions.categoryId),
+      sql`coalesce((
+        select bool_or(l.category_id is null) from transaction_leg l
+        where l.user_id = ${transactions.userId}
+          and l.transaction_id = ${transactions.id}
+          and l.amount <> 0
+      ), true)`,
     );
   }
   if (query.templateId) conditions.push(eq(transactions.templateId, query.templateId));
@@ -1916,10 +1986,20 @@ export async function getBulkTransactionSelection(
 ): Promise<BulkTransactionSelectionSnapshot> {
   const parsed = bulkTransactionFilterSelectionRequestSchema.parse(input);
   const rows = await selectBulkFilterRows(getDb(), actor, parsed);
+  const { frozen } = await readAccountFreeze(actor);
+  const closed = new Set<string>();
+  let frozenCount = 0;
+  for (const row of rows) {
+    const held = heldAccountIds(row).filter((id) => frozen.has(id));
+    if (held.length) frozenCount += 1;
+    for (const id of held) closed.add(id);
+  }
   return bulkTransactionSelectionSnapshotSchema.parse({
     count: rows.length,
     fingerprint: selectionFingerprint(rows),
     ...(await bulkSelectionSummaryFor(getDb(), actor, rows)),
+    frozenCount,
+    frozenAccounts: [...closed].map((id) => ({ id, name: frozen.get(id)! })),
   });
 }
 
@@ -2132,7 +2212,30 @@ type BulkEditClaims = {
   // look alike — are not refused as one entry twice (`findDuplicate`).
   byKey: Map<string, BulkEditClaim>;
 };
-type BulkEditClaim = { id: string; origin: string | null; moved: boolean };
+type BulkEditClaim = { origin: string | null; moved: boolean; row: AlikeRow };
+
+type AlikeRow = {
+  id: string;
+  date: string;
+  payee: string;
+  amount: string;
+  currency: string;
+};
+
+/** The row, or one half of it where a transfer was joined from two (`said`). */
+const alikeRow = (
+  row: TransactionRow,
+  said: Pick<TransactionDraft, "type" | "date" | "payee"> = row,
+): AlikeRow => {
+  const arrived = row.sourceAmount === null || (said.type === "deposit" && row.destinationAmount);
+  return {
+    id: row.id,
+    date: said.date,
+    payee: said.payee,
+    amount: canonicalDecimal((arrived ? row.destinationAmount : row.sourceAmount)!),
+    currency: (arrived ? row.destinationCurrency : row.sourceCurrency)!,
+  };
+};
 
 async function assertBulkDuplicatesAllowed(
   tx: DbTransaction,
@@ -2159,16 +2262,18 @@ async function assertBulkDuplicatesAllowed(
           (moved || held.moved) &&
           !importOriginsDiffer(held.origin, before.importOrigin),
       );
+    const row = alikeRow(before, draft);
     if (seen && !allowDuplicates) {
       throw duplicate("Two selected transactions appear to be duplicates", {
         transactionId: before.id,
-        duplicateOfSelectedId: seen.id,
+        duplicateOfSelectedId: seen.row.id,
+        rows: [row, seen.row],
       });
     }
     for (const key of claims) {
       const held = selectedByKey.get(key);
       if (!held || (moved && !held.moved)) {
-        selectedByKey.set(key, { id: before.id, origin: before.importOrigin, moved });
+        selectedByKey.set(key, { row, origin: before.importOrigin, moved });
       }
     }
     // Every duplicate key begins with the draft's own date, so a row on any
@@ -2190,20 +2295,24 @@ async function assertBulkDuplicatesAllowed(
       ),
     )
     .orderBy(transactions.id);
-  const refuseAlike = (id: string, keys: readonly string[], origin: string | null) => {
+  const refuseAlike = (row: AlikeRow, keys: readonly string[], origin: string | null) => {
     const collided = keys
       .map((key) => selectedByKey.get(key))
-      .find((seen) => seen?.moved && seen.id !== id && !importOriginsDiffer(seen.origin, origin));
+      .find(
+        (seen) =>
+          seen?.moved && seen.row.id !== row.id && !importOriginsDiffer(seen.origin, origin),
+      );
     if (collided) {
       throw duplicate("A selected transaction matches another transaction", {
-        transactionId: collided.id,
-        duplicateOfId: id,
+        transactionId: collided.row.id,
+        duplicateOfId: row.id,
+        rows: [collided.row, row],
       });
     }
   };
   for (const row of activeRows) {
     if (selectedIds.has(row.id)) continue;
-    refuseAlike(row.id, duplicateClaims(transactionToDraft(row)).repeats, row.importOrigin);
+    refuseAlike(alikeRow(row), duplicateClaims(transactionToDraft(row)).repeats, row.importOrigin);
   }
   // And the halves that went into a transfer, which say a day and a payee that
   // no entry does (`findDuplicate`). The transfer may be selected itself: an
@@ -2232,7 +2341,7 @@ async function assertBulkDuplicatesAllowed(
     const said = half.draft as TransactionDraft;
     const whole = { ...transactionToDraft(entry), date: said.date, payee: said.payee };
     refuseAlike(
-      entry.id,
+      alikeRow(entry, said),
       [...transactionDuplicateKeys(said), transactionHeuristicDuplicateKey(whole)],
       half.importOrigin,
     );
@@ -2367,7 +2476,14 @@ async function planBulkEdits(
   ]);
   await lockAccountReferences(tx, actor, editedAccountIds);
   // Both ends of the move, and the whole request or none of it.
-  assertAccountsWritable(await accountFreeze(tx, actor), editedAccountIds);
+  const freeze = await accountFreeze(tx, actor);
+  const onto = asked.accountId;
+  assertAccountsWritable(
+    freeze,
+    editedAccountIds,
+    // No row left out makes an account they are all moved to a usable one.
+    onto && freeze.frozen.has(onto) ? undefined : "transactions",
+  );
   // A split row carries its categories on the legs, with `categoryId` null
   // on both the row and the draft — so the legs are part of the question,
   // exactly as `lockStagedDraftReferences` already reads them for staged
@@ -2699,7 +2815,7 @@ async function planBulkDelete(
   // Refused whole, never skipped: a mass delete that quietly left some rows
   // alone would report a count nobody could account for, and AGENTS.md asks
   // for a refusal rather than a partial.
-  assertAccountsWritable(await accountFreeze(tx, actor), accountIds);
+  assertAccountsWritable(await accountFreeze(tx, actor), accountIds, "transactions");
   return selectedTransactions(tx, actor, refs, write);
 }
 
@@ -2848,12 +2964,20 @@ export async function bulkDeleteTransactions(
  * `apart` is an undone join's alone: what the entry was before it was a
  * transfer, which its postings and its own row no longer say. It has the side
  * of the books it was on, and a template that may have been deleted since.
+ * `joinedTemplateId` is a join's alone: the template the waiting half named, for
+ * an entry that names none.
  */
 export async function updateTransaction(
   actor: Actor,
   id: string,
   input: unknown,
-  { apart }: { apart?: { heldSide: CounterKind | undefined; templateId: string | null } } = {},
+  {
+    apart,
+    joinedTemplateId,
+  }: {
+    apart?: { heldSide: CounterKind | undefined; templateId: string | null };
+    joinedTemplateId?: string;
+  } = {},
   transaction?: DbTransaction,
 ) {
   const { draft, expectedVersion, allowDuplicate } = transactionUpdateSchema.parse(input);
@@ -2913,7 +3037,7 @@ export async function updateTransaction(
     const prepared = await prepareTransaction(tx, actor, resolvedDraft, {
       allowedArchivedAccountIds,
       allowedArchivedCategoryIds,
-      storedTemplateId: apart ? apart.templateId : before.templateId,
+      storedTemplateId: apart ? apart.templateId : (before.templateId ?? joinedTemplateId),
       heldSide: apart
         ? apart.heldSide
         : sameLabels(stored, resolvedDraft)
@@ -2924,13 +3048,17 @@ export async function updateTransaction(
       wrote = false;
       return hydrateTransaction(tx, actor, before);
     }
-    // Asked only when what the question is about has changed. An entry that was
-    // let in beside one like it, or that is half of a transfer written before
-    // the two were compared, is not made a duplicate by a corrected note, and
-    // refusing it left such an entry with nothing about it that could be edited.
-    if (
-      transactionDuplicateKeys(stored).join() !== transactionDuplicateKeys(resolvedDraft).join()
-    ) {
+    // Asked only about what has changed. An entry that was let in beside one
+    // like it, or that is half of a transfer written before the two were
+    // compared, is not made a duplicate by a corrected note, and refusing it
+    // left such an entry with nothing about it that could be edited. Nor is it
+    // by a corrected reference, which can only repeat another reference, and not
+    // the one beside it that was here before.
+    const asked = new Set(transactionDuplicateKeys(stored));
+    const changed = new Set(
+      transactionDuplicateKeys(resolvedDraft).filter((key) => !asked.has(key)),
+    );
+    if (changed.size) {
       await assertDuplicateAllowed(
         tx,
         actor,
@@ -2938,6 +3066,7 @@ export async function updateTransaction(
         allowDuplicate,
         id,
         before.importOrigin,
+        changed,
       );
     }
     const [updated] = await tx
@@ -3185,6 +3314,9 @@ function categoriesReleasedBy(
  * from a CSV, is compared exactly as before, because nothing else can tell
  * the two apart (`importOriginsDiffer` in `src/shared/ledger-file-import.ts`,
  * which is the same rule written for two values in hand).
+ *
+ * `about` is the keys to ask about, as `transactionDuplicateKeys` has them, for
+ * an edit that changed only some. Left out, all of them.
  */
 export async function findDuplicate(
   tx: DbTransaction,
@@ -3192,17 +3324,20 @@ export async function findDuplicate(
   draft: TransactionDraft,
   excludeTransactionId?: string,
   importOrigin: string | null = null,
+  about?: ReadonlySet<string>,
 ) {
+  const asks = (key: string) => about === undefined || about.has(key);
+  const referencesOnly = !asks(transactionHeuristicDuplicateKey(draft));
   const exclusion = excludeTransactionId ? ne(transactions.id, excludeTransactionId) : sql`true`;
   const sameOrigin =
     importOrigin === null
       ? sql`true`
       : or(isNull(transactions.importOrigin), eq(transactions.importOrigin, importOrigin))!;
-  const references = referencesOf(draft);
+  const references = referencesOf(draft).filter((reference) => asks(externalKey(reference)));
   if (references.length) {
     // A transfer's origin is one record's, and what the receiving bank called it
     // was the other's before the two were joined (`originBehind`).
-    const arrival = arrivalReference(draft);
+    const arrival = references.find((reference) => reference === arrivalReference(draft));
     const samePair =
       draft.type === "deposit"
         ? and(
@@ -3235,6 +3370,7 @@ export async function findDuplicate(
       .limit(1);
     if (exact) return exact.id;
   }
+  if (referencesOnly && !references.length) return null;
   // What left an account and what reached one, as the row that would hold each.
   // A transfer is both at once, so it repeats a withdrawal of the same money
   // and is repeated by one: a statement has only ever its own account's half,
@@ -3267,21 +3403,23 @@ export async function findDuplicate(
             and(eq(transactions.type, "withdrawal"), left(draft.fromAccountId, draft.sourceAmount)),
             and(eq(transactions.type, "deposit"), reached(draft.toAccountId, received!)),
           );
-  const [match] = await tx
-    .select({ id: transactions.id })
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.userId, actor.userId),
-        isNull(transactions.deletedAt),
-        exclusion,
-        sameOrigin,
-        eq(transactions.date, draft.date),
-        isPayee(transactions.payee, draft.payee),
-        sameMoney,
-      ),
-    )
-    .limit(1);
+  const [match] = referencesOnly
+    ? []
+    : await tx
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.userId, actor.userId),
+            isNull(transactions.deletedAt),
+            exclusion,
+            sameOrigin,
+            eq(transactions.date, draft.date),
+            isPayee(transactions.payee, draft.payee),
+            sameMoney,
+          ),
+        )
+        .limit(1);
   if (match) return match.id;
   // The half of a transfer that went when somebody joined two records into it.
   // Its own day and payee are on no entry, so its statement is recognized by
@@ -3321,9 +3459,12 @@ export async function findDuplicate(
       and(
         eq(stagedTransactions.userId, actor.userId),
         eq(stagedTransactions.status, "joined"),
-        references.length
-          ? or(inArray(stagedTransactions.duplicateKey, references.map(externalKey)), sameLine)
-          : sameLine,
+        or(
+          references.length
+            ? inArray(stagedTransactions.duplicateKey, references.map(externalKey))
+            : undefined,
+          referencesOnly ? undefined : sameLine,
+        ),
         eq(transactions.type, "transfer"),
         isNull(transactions.deletedAt),
         exclusion,
@@ -3342,7 +3483,7 @@ export async function findDuplicate(
 /** A transfer somebody joined, by the row it waits as or by the entry it is. */
 type JoinedTransfer = { column: "joinedIntoId" | "committedTransactionId"; ids: readonly string[] };
 
-const joinedRowsOf = (tx: DbTransaction, actor: Actor, { column, ids }: JoinedTransfer) =>
+const joinedRowsOf = (tx: Executor, actor: Actor, { column, ids }: JoinedTransfer) =>
   ids.length
     ? tx
         .select()
@@ -3367,7 +3508,7 @@ const joinedRowsOf = (tx: DbTransaction, actor: Actor, { column, ids }: JoinedTr
  * transfer's own.
  */
 export async function joinedHalvesOf(
-  tx: DbTransaction,
+  tx: Executor,
   actor: Actor,
   transfer: { column: JoinedTransfer["column"]; origins: ReadonlyMap<string, string | null> },
 ) {
@@ -3473,13 +3614,56 @@ const referencesOf = (draft: {
     reference?.trim() ? [reference.trim()] : [],
   );
 
+/**
+ * Which of these references anything here has already, in the books or on a half
+ * that went into a transfer. A file's worth in one question, so that only a row
+ * with one of them has to be asked about on its own by `findDuplicate`.
+ */
+export async function referencesHere(
+  tx: DbTransaction,
+  actor: Actor,
+  drafts: readonly unknown[],
+): Promise<(draft: unknown) => boolean> {
+  const of = (draft: unknown) => referencesOf((draft ?? {}) as Parameters<typeof referencesOf>[0]);
+  const asked = [...new Set(drafts.flatMap(of))];
+  if (!asked.length) return () => false;
+  const used = await tx
+    .select({ left: transactions.externalId, reached: transactions.destinationExternalId })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, actor.userId),
+        isNull(transactions.deletedAt),
+        or(
+          inArray(transactions.externalId, asked),
+          inArray(transactions.destinationExternalId, asked),
+        ),
+      ),
+    );
+  const joined = await tx
+    .select({ key: stagedTransactions.duplicateKey })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        inArray(stagedTransactions.duplicateKey, asked.map(externalKey)),
+      ),
+    );
+  const here = new Set([
+    ...used.flatMap(({ left, reached }) => [left, reached]),
+    ...asked.filter((reference) => joined.some(({ key }) => key === externalKey(reference))),
+  ]);
+  return (draft) => of(draft).some((reference) => here.has(reference));
+}
+
 /** What the bank a transfer reached calls it, where the bank it left calls it something else. */
 const arrivalReference = (draft: MovedMoney) => {
   const reference = draft.type === "transfer" ? draft.destinationExternalId?.trim() : undefined;
   return reference && reference !== draft.externalId?.trim() ? reference : undefined;
 };
 
-const externalKey = (reference: string) => `external:${reference}`;
+const externalKey = (reference: string) => `${EXTERNAL_KEY}${reference}`;
 
 /**
  * Whose origin a key was given under, or null where nothing says.
@@ -3547,27 +3731,36 @@ export function transactionHeuristicDuplicateKey(draft: MovedMoney) {
 export function duplicateClaims(draft: MovedMoney) {
   const own = transactionDuplicateKeys(draft);
   if (draft.type !== "transfer") {
-    return { claims: own, repeats: [...own, `half:${transactionHeuristicDuplicateKey(draft)}`] };
+    return { claims: own, repeats: [...own, transferHalfKey(draft)] };
   }
+  const halves = halvesOfTransfer(draft);
+  return {
+    claims: [...own, ...halves.map(transferHalfKey)],
+    repeats: [...own, ...halves.map(transactionHeuristicDuplicateKey)],
+  };
+}
+
+/** What a transfer holds for the payment that is one half of it. */
+export const transferHalfKey = (half: MovedMoney) =>
+  `half:${transactionHeuristicDuplicateKey(half)}`;
+
+/** The payment out of one account and the one into the other, on the transfer's day. */
+export function halvesOfTransfer(draft: MovedMoney & { type: "transfer" }) {
   const common = { date: draft.date, payee: draft.payee };
-  const halves = [
-    transactionHeuristicDuplicateKey({
+  return [
+    {
       type: "withdrawal",
       ...common,
       fromAccountId: draft.fromAccountId,
       amount: draft.sourceAmount,
-    }),
-    transactionHeuristicDuplicateKey({
+    },
+    {
       type: "deposit",
       ...common,
       toAccountId: draft.toAccountId,
       amount: draft.destinationAmount ?? draft.sourceAmount,
-    }),
-  ];
-  return {
-    claims: [...own, ...halves.map((half) => `half:${half}`)],
-    repeats: [...own, ...halves],
-  };
+    },
+  ] as const satisfies readonly MovedMoney[];
 }
 
 export function transactionDuplicateKeys(draft: MovedMoney) {
@@ -3615,6 +3808,7 @@ async function assertDuplicateAllowed(
   allowDuplicate: boolean,
   excludeTransactionId?: string,
   importOrigin: string | null = null,
+  about?: ReadonlySet<string>,
 ) {
   await lockTransactionDuplicateKeys(tx, actor, [draft]);
   // Locked even when duplicates are allowed, so a write that does not allow
@@ -3623,12 +3817,36 @@ async function assertDuplicateAllowed(
   // `assertBulkDuplicatesAllowed` does: a move asked it ten thousand times a
   // part and threw every answer away.
   if (allowDuplicate) return;
-  const duplicateOfId = await findDuplicate(tx, actor, draft, excludeTransactionId, importOrigin);
-  if (duplicateOfId) {
-    throw duplicate("This transaction appears to be a duplicate", {
-      duplicateOfId,
-    });
-  }
+  const duplicateOfId = await findDuplicate(
+    tx,
+    actor,
+    draft,
+    excludeTransactionId,
+    importOrigin,
+    about,
+  );
+  if (!duplicateOfId) return;
+  const [other] = await tx
+    .select({
+      externalId: transactions.externalId,
+      destinationExternalId: transactions.destinationExternalId,
+    })
+    .from(transactions)
+    .where(and(eq(transactions.id, duplicateOfId), eq(transactions.userId, actor.userId)));
+  // Named where a reference is what matched, because that is a field somebody
+  // can correct and the look of the entry may be nothing like the other's.
+  const taken = new Set(other ? referencesOf(other) : []);
+  const field = (["externalId", "destinationExternalId"] as const).find((name) =>
+    referencesOf({ [name]: (draft as MovedMoney)[name] }).some(
+      (one) => taken.has(one) && (about === undefined || about.has(externalKey(one))),
+    ),
+  );
+  throw field
+    ? duplicate(
+        "Another transaction already has this bank reference, so this looks like the same money twice. Check that they are two transactions before keeping both.",
+        { duplicateOfId, field },
+      )
+    : duplicate("This transaction appears to be a duplicate", { duplicateOfId });
 }
 
 /**

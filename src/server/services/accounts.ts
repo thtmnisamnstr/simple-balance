@@ -3,6 +3,7 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Decimal } from "decimal.js";
 import {
   accountAllowance,
+  accountInUseRefusal,
   accountsToMarkActive,
   activeAccountChange,
   activeAccountsSchema,
@@ -12,6 +13,10 @@ import {
   frozenAccountIds,
   ARCHIVED_ACCOUNT_DELETE_REFUSAL,
   frozenAccountRefusal,
+  frozenWayBack,
+  type FrozenWayBack,
+  frozenNames,
+  type FrozenLeaveOut,
   restoreAllowance,
 } from "../../shared/domain.js";
 import {
@@ -19,10 +24,9 @@ import {
   accountUpdateSchema,
   dateRangeSchema,
   isoDateSchema,
-  liabilityAccountTypes,
+  presentBalance,
   type AccountType,
   type SystemAccountKind,
-  type UserAccountType,
 } from "../../shared/domain.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
@@ -35,6 +39,7 @@ import {
 } from "../db/schema.js";
 import { conflict, notFound, staleVersion, validationError, duplicate } from "./errors.js";
 import {
+  assertRangeInOrder,
   canonicalDecimal,
   decimal,
   lockAccountNamespace,
@@ -74,6 +79,8 @@ async function activeStagedAccountReferenceCount(
     );
   return count;
 }
+
+const CURRENCY_IN_USE_REFUSAL = "Currency cannot change after the account is in use.";
 
 const systemAccountNames: Record<SystemAccountKind, string> = {
   income: "Income",
@@ -451,21 +458,10 @@ export async function postClosingBalance(
 }
 
 export function presentAccountBalance(type: AccountType, balance: string) {
-  // Only user account types carry a liability presentation.
   const signedBalance = canonicalDecimal(balance);
-  const value = decimal(signedBalance);
-  const isLiability = liabilityAccountTypes.has(type as UserAccountType);
-  // A liability at zero owes nothing, and "Amount owed: $0.00" says so. It was
-  // labeled a credit balance, which a card paid off to the cent is not:
-  // `common.md`, "Zero is a value", and the word for it is the plain one.
   return {
     balance: signedBalance,
-    balancePresentation:
-      isLiability && (value.isNegative() || value.isZero())
-        ? { label: "Amount owed", amount: canonicalDecimal(value.abs()) }
-        : isLiability
-          ? { label: "Credit balance", amount: signedBalance }
-          : { label: "Balance", amount: signedBalance },
+    balancePresentation: presentBalance(type, signedBalance),
   };
 }
 
@@ -620,9 +616,7 @@ export async function getAccountBalances(
   input: { start?: string; end?: string },
 ) {
   const range = dateRangeSchema.parse(input);
-  if (range.start && range.end && range.start > range.end) {
-    throw validationError("Start date must be on or before end date");
-  }
+  assertRangeInOrder(range);
 
   const hasStart = Boolean(range.start);
   const start = range.start ?? "0001-01-01";
@@ -698,7 +692,11 @@ async function assertAccountNameAvailable(
   // reading the folded name as free.
   const wanted = normalizeHumanName(name);
   const rows = await tx
-    .select({ id: ledgerAccounts.id, name: ledgerAccounts.name })
+    .select({
+      id: ledgerAccounts.id,
+      name: ledgerAccounts.name,
+      archivedAt: ledgerAccounts.archivedAt,
+    })
     .from(ledgerAccounts)
     .where(
       and(
@@ -709,9 +707,15 @@ async function assertAccountNameAvailable(
     );
   const existing = rows.find((row) => normalizeHumanName(row.name) === wanted);
   if (existing) {
-    throw duplicate("An account with this name already exists", {
-      duplicateAccountId: existing.id,
-    });
+    // In the name's own spelling, because the one that was typed may differ
+    // from it, and saying when it is archived: the Accounts page hides those,
+    // so the name read as taken by an account that was nowhere on it.
+    throw duplicate(
+      existing.archivedAt
+        ? `An archived account called ${existing.name} already exists. Restore it, or choose another name.`
+        : `An account called ${existing.name} already exists. Choose another name.`,
+      { duplicateAccountId: existing.id },
+    );
   }
 }
 
@@ -781,9 +785,15 @@ export type AccountFreeze = {
    */
   readonly frozen: ReadonlyMap<string, string>;
   readonly limit: number | null;
+  /** What would bring one back now, for the sentence the refusal ends on. */
+  readonly wayBack: FrozenWayBack;
 };
 
-const NOTHING_FROZEN: AccountFreeze = { frozen: new Map(), limit: null };
+export const NOTHING_FROZEN: AccountFreeze = {
+  frozen: new Map(),
+  limit: null,
+  wayBack: "full",
+};
 
 /**
  * The frozen ids with the names the refusal quotes, from rows already read.
@@ -792,12 +802,17 @@ const NOTHING_FROZEN: AccountFreeze = { frozen: new Map(), limit: null };
  * all the rule depends on; the name is beside it in the row either way, so
  * carrying it here costs nothing and saves the refusal a second read.
  */
-function frozenWithNames(
+function freezeOf(
   entitlement: Entitlement,
+  limit: number,
   rows: readonly (typeof ledgerAccounts.$inferSelect)[],
-): ReadonlyMap<string, string> {
+): AccountFreeze {
   const frozen = frozenAccountIds(entitlement, rows);
-  return new Map(rows.filter((row) => frozen.has(row.id)).map((row) => [row.id, row.name]));
+  return {
+    frozen: new Map(rows.filter((row) => frozen.has(row.id)).map((row) => [row.id, row.name])),
+    limit,
+    wayBack: frozenWayBack(limit, rows),
+  };
 }
 
 /**
@@ -808,14 +823,14 @@ function frozenWithNames(
  * connection of its own commits independently of the caller that is about to
  * fail, and `tests/service-transactions.test.ts` holds that rule.
  */
-async function readAccountFreeze(actor: Actor): Promise<AccountFreeze> {
+export async function readAccountFreeze(actor: Actor): Promise<AccountFreeze> {
   const entitlement = await getEntitlement(actor);
   if (!entitlement.billing || entitlement.accountLimit === null) return NOTHING_FROZEN;
   const rows = await getDb()
     .select()
     .from(ledgerAccounts)
     .where(and(eq(ledgerAccounts.userId, actor.userId), isNull(ledgerAccounts.systemKind)));
-  return { frozen: frozenWithNames(entitlement, rows), limit: entitlement.accountLimit };
+  return freezeOf(entitlement, entitlement.accountLimit, rows);
 }
 
 export async function accountFreeze(
@@ -831,7 +846,7 @@ export async function accountFreeze(
         .select()
         .from(ledgerAccounts)
         .where(and(eq(ledgerAccounts.userId, actor.userId), isNull(ledgerAccounts.systemKind)));
-  return { frozen: frozenWithNames(entitlement, rows), limit: entitlement.accountLimit };
+  return freezeOf(entitlement, entitlement.accountLimit, rows);
 }
 
 /**
@@ -855,9 +870,8 @@ async function countActiveAccounts(tx: DbTransaction, actor: Actor): Promise<num
  * Refuses a change to an account a limited plan has put out of reach.
  *
  * `validationError` rather than `conflict`, and the choice decides behavior
- * two layers away: `validateDraft` catches a validation error and files it as
- * an issue on the staged row, so a frozen account makes an import row
- * repairable instead of killing the batch it arrived in. It is also what
+ * two layers away: `validateDraft` catches a validation error and hands it to
+ * the commit as that row's issue, so the refusal names the row. It is also what
  * archiving already throws, and a frozen account is the same kind of no.
  *
  * The refusal names the account. "This account is frozen" was unanswerable
@@ -866,24 +880,42 @@ async function countActiveAccounts(tx: DbTransaction, actor: Actor): Promise<num
  * the server would not, which is the divergence `errors.md` 4 exists to stop.
  *
  * `agentMessage` is the half a person never sees, and the diagnosis in it is
- * the same one: only the advice differs. The browser's advice is to make the
- * account active or to upgrade, and an MCP token can do neither — buying a plan
- * is one of the three things reachable only from a session, and the choice is
- * made once, so resending a list does not take a freeze back. What is left for
- * an agent is to work on an account that is not frozen and to say why.
+ * the same one: only the advice differs. The person's is to choose on Accounts
+ * or to upgrade. An agent cannot buy a plan, and can make the choice, which is
+ * made once: so while it is open the advice is to ask the person first, and
+ * once it is made and no place is free there is no call that helps.
+ *
+ * `leaveOut` is for a write over many rows, where going on without is nearly
+ * always possible: every frozen account in the way is named, and both sentences
+ * say the rest goes through without them.
  */
-export function assertAccountsWritable(freeze: AccountFreeze, ids: Iterable<string>) {
-  if (freeze.limit === null) return;
-  for (const id of ids) {
-    const name = freeze.frozen.get(id);
-    if (name !== undefined) {
-      throw validationError(
-        frozenAccountRefusal(freeze.limit, name),
-        { accountId: id, limit: freeze.limit },
-        `"${name}" is frozen: the plan in force keeps ${freeze.limit} accounts active and closes the rest to every change to what they hold. No argument you can change gets past this. whoami reports the plan and its ceiling, list_accounts reports \`frozen\` on each account, and a frozen one comes back into use only when somebody archives or deletes an account that is in use. Archiving the frozen account itself, or deleting it while nothing is on it, is allowed and frees no place.`,
-      );
-    }
-  }
+export function assertAccountsWritable(
+  { frozen, limit, wayBack }: AccountFreeze,
+  ids: Iterable<string>,
+  leaveOut?: FrozenLeaveOut,
+) {
+  if (limit === null) return;
+  const inTheWay = [...new Set(ids)].flatMap((id) => {
+    const name = frozen.get(id);
+    return name === undefined ? [] : [{ id, name }];
+  });
+  if (!inTheWay.length) return;
+  const names = inTheWay.map((account) => account.name);
+  const several = names.length > 1;
+  const next = {
+    choose: `Nobody has chosen which ${limit} to keep yet, and until somebody does the oldest stand in. The choice is made once and an account chosen cannot be swapped afterward, so ask the person which ${limit} they want and send those to set_active_accounts; do not send the ones in use now without asking.`,
+    place: `Fewer than ${limit} are in use, so a place is free: if the person wants ${several ? "one of these accounts" : "this account"} in it, call set_active_accounts with every account list_accounts reports as not frozen, and ${several ? "that" : "this"} one.`,
+    full: `${leaveOut ? "Nothing else you can change" : "No argument you can change"} gets past this. A frozen account comes back into use only when somebody archives or deletes an account that is in use.`,
+  }[wayBack];
+  throw validationError(
+    frozenAccountRefusal(limit, names, wayBack, leaveOut),
+    { accountId: inTheWay[0]!.id, accounts: inTheWay, limit },
+    `${frozenNames(names)} ${several ? "are" : "is"} frozen: the plan in force keeps ${limit} accounts active and closes the rest to every change to what they hold. ${
+      leaveOut
+        ? `details.accounts lists every one in the way: send this again without the ${leaveOut} on ${several ? "them" : "it"} and the rest go through. `
+        : ""
+    }${next} whoami reports the plan and its ceiling, and list_accounts reports \`frozen\` on each account. Archiving the frozen account itself, or deleting it while nothing is on it, is allowed and frees no place.`,
+  );
 }
 
 /**
@@ -968,11 +1000,14 @@ export async function setActiveAccounts(actor: Actor, input: unknown, transactio
     for (const id of wanted) {
       const row = byId.get(id);
       // Not found rather than forbidden, the way every other account read
-      // answers for an account somebody does not own.
-      if (!row) throw notFound("Account not found");
+      // answers for an account somebody does not own. Both say which: this is
+      // the one account call that takes a list, and "Account not found" left
+      // the caller to look every id up to learn which was wrong.
+      if (!row) throw notFound(`Account ${id} was not found.`, { accountId: id });
       if (row.archivedAt) {
         throw validationError(
-          "An archived account is already closed to changes and does not use up a place. Restore it first if you want it active.",
+          `"${row.name}" is archived, so it is already closed to changes and does not use up a place. Restore it first if you want it active.`,
+          { accountId: id },
         );
       }
     }
@@ -987,14 +1022,27 @@ export async function setActiveAccounts(actor: Actor, input: unknown, transactio
         change.message,
         // Null where nothing is sold, the way `whoami` says it: a deployment
         // with no plans has no "free" plan to name, and an agent repeats this.
-        { limit, current: wanted.size, plan: entitlement.billing ? entitlement.plan : null },
+        // `current` is places in use, as on every other refusal that carries
+        // it, and how many ids this call named is a field of its own.
+        {
+          limit,
+          current:
+            rows.filter((row) => row.archivedAt === null).length -
+            frozenAccountIds(entitlement, rows).size,
+          named: wanted.size,
+          plan: entitlement.billing ? entitlement.plan : null,
+        },
         // An agent can make this call, so the refusal has to say what a valid
         // one looks like rather than hand the job back to a person — and when
         // there is nothing to choose, that no list is valid, so it stops
         // trying different ones.
         change.reason === "nothing-frozen"
           ? `${change.message} whoami reports accountLimit and list_accounts reports \`frozen\` on every account; call set_active_accounts only while one of them is frozen.`
-          : `${change.message} list_accounts reports \`frozen\` on every account: name each one where it is false, and add a frozen account only where fewer than ${limit ?? 0} are in use.`,
+          : limit !== null && frozenWayBack(limit, rows) === "choose"
+            ? // Naming the ones in use now would close the one-time choice on
+              // the stand-in, which nobody picked.
+              `${change.message} Nobody has chosen which ${limit} to keep yet, and the choice is made once. Ask the person which ones they want, and name only those.`
+            : `${change.message} list_accounts reports \`frozen\` on every account: name each one where it is false, and add a frozen account only where fewer than ${limit ?? 0} are in use.`,
       );
     }
 
@@ -1206,7 +1254,13 @@ export async function updateAccount(
         .where(and(eq(postings.userId, actor.userId), eq(postings.accountId, id)));
       const stageCount = await activeStagedAccountReferenceCount(tx, actor, id);
       if (decimal(before.openingBalance).isZero() === false || postingCount > 0 || stageCount > 0) {
-        throw conflict("Currency cannot change after the account is in use");
+        // On the field, in the shape a schema's own refusal takes, so the form
+        // puts it beside the currency that was just picked. In the summary
+        // alone, the balance had already been relabeled in the new currency
+        // and nothing near it said that it was refused.
+        throw conflict(CURRENCY_IN_USE_REFUSAL, [
+          { path: ["currency"], message: CURRENCY_IN_USE_REFUSAL },
+        ]);
       }
     }
 
@@ -1282,9 +1336,13 @@ export async function setAccountArchived(
         frozen: (await accountFreeze(tx, actor)).frozen.has(id),
       };
     }
-    if (archived && (await activeStagedAccountReferenceCount(tx, actor, id)) > 0) {
+    const stageCount = archived ? await activeStagedAccountReferenceCount(tx, actor, id) : 0;
+    if (stageCount > 0) {
+      // How many, because Staged opens on this month and the rows may be
+      // older: a page showing none of them is not what "resolve" sounded like.
       throw conflict(
-        "Resolve staged transactions that reference this account before archiving it.",
+        `${stageCount} staged ${stageCount === 1 ? "row names" : "rows name"} this account. Commit or discard ${stageCount === 1 ? "it" : "them"}, or choose another account there, before archiving it.`,
+        { stagedTransactionCount: stageCount },
       );
     }
     if (!archived) {
@@ -1417,13 +1475,14 @@ export async function deleteAccount(
         ),
       );
     if (transactionCount || stageCount || postingCount || recurrenceCount || templateCount) {
-      throw conflict("This account is in use. Archive it instead of deleting it.", {
+      const used = {
         transactionCount,
         stagedTransactionCount: stageCount,
         postingCount,
         recurrenceCount,
         templateCount,
-      });
+      };
+      throw conflict(accountInUseRefusal(used), used);
     }
     // Deleting is only allowed while an account has no transactions, so the
     // opening pair and any closing pair are all it holds. An account that was

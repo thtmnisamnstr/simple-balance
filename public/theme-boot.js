@@ -9,9 +9,10 @@
  * looked fine locally, because `vite` serves the shell with no policy at all and
  * `npm run dev` never serves the shell. So: a separate same-origin file, and a
  * classic script rather than a module, because a module is deferred by
- * definition and would run after the document is parsed. Loading it costs
- * nothing measurable — the stylesheet in the same <head> is already blocking
- * paint, and the two requests overlap.
+ * definition and would run after the document is parsed. On a first visit it
+ * overlaps the stylesheet in the same <head>, which is already blocking paint,
+ * and after that both come out of the cache: the build gives this file a name
+ * with its content in it (`vite.config.ts`).
  *
  * Why it usually does nothing: `system` is handled entirely in CSS, by a
  * prefers-color-scheme query. That is the state almost everybody is in, it is

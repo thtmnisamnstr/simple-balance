@@ -355,6 +355,7 @@ export function CsvColumns({
                       categories={categories}
                       categoryId=""
                       categoryName={feeCategory}
+                      addedBy="stage"
                       onChange={(_, name) =>
                         onChange({ ...mapping, feeCategory: name.trimStart() || undefined })
                       }

@@ -126,8 +126,13 @@ export const staleVersion = (details?: unknown) =>
           : "This changed since you read it. Read it again and retry with the version it reports.",
   );
 
-export const duplicate = (message: string, details?: unknown) =>
-  new AppError("DUPLICATE", message, 409, details);
+/**
+ * `agentMessage` is here as it is on `conflict`: what is in the way of a name can
+ * be an archived record, which a person brings back on a page and an agent with
+ * a call.
+ */
+export const duplicate = (message: string, details?: unknown, agentMessage?: string) =>
+  new AppError("DUPLICATE", message, 409, details, agentMessage);
 
 /**
  * What a person or an agent is told when the server failed and nothing about

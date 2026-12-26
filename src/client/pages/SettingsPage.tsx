@@ -55,8 +55,13 @@ export default function SettingsPage({ session }: { session: Session }) {
   // Two instances of this page would otherwise share one radio group and fight
   // over which is checked.
   const themeGroup = useId();
-  const [timezone, setTimezone] = useState(session.preferences.timezone);
-  const [currency, setCurrency] = useState(session.preferences.defaultCurrency);
+  // What somebody has picked here and not saved, and nothing else. Both fields
+  // were copied out of the session once and both were always sent, so changing
+  // one put the other back to what it was when the page opened, over a change
+  // made on another device or by an agent.
+  const [picked, setPicked] = useState<{ timezone?: string; defaultCurrency?: string }>({});
+  const timezone = picked.timezone ?? session.preferences.timezone;
+  const currency = picked.defaultCurrency ?? session.preferences.defaultCurrency;
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
@@ -69,13 +74,33 @@ export default function SettingsPage({ session }: { session: Session }) {
   const consequence = useId();
 
   const preferencesMutation = useMutation({
-    mutationFn: () =>
-      api("/api/v1/preferences", {
-        ...json({ timezone, defaultCurrency: currency.toUpperCase() }),
+    mutationFn: async (saving: typeof picked) => {
+      const nothingPicked = !Object.keys(saving).length;
+      // What is on screen is what was chosen, or was until another device
+      // changed it, and sending it would undo that. The read below is enough.
+      if (nothingPicked && session.preferences.chosen) return;
+      await api("/api/v1/preferences", {
+        // Somebody who has never chosen says by saving that the guess is right,
+        // which is a choice to record.
+        ...json(nothingPicked ? { timezone, defaultCurrency: currency } : saving),
         method: "PUT",
-      }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["session"] }),
+      });
+    },
+    onSuccess: async (_, saved) => {
+      await queryClient.invalidateQueries({ queryKey: ["session"] });
+      // Only what was saved: a field changed while this was on its way stays.
+      setPicked(({ timezone: zone, defaultCurrency: code }) => ({
+        ...(zone === undefined || zone === saved.timezone ? {} : { timezone: zone }),
+        ...(code === undefined || code === saved.defaultCurrency ? {} : { defaultCurrency: code }),
+      }));
+    },
   });
+  // "Preferences saved." is about the last save, and stayed up beside a value
+  // that had not been saved.
+  const pick = (change: typeof picked) => {
+    if (!preferencesMutation.isPending) preferencesMutation.reset();
+    setPicked((current) => ({ ...current, ...change }));
+  };
   const passwordMutation = useMutation({
     mutationFn: async () => {
       if (session.auth.localPasswordConfigured) {
@@ -87,11 +112,14 @@ export default function SettingsPage({ session }: { session: Session }) {
         if (result.error) {
           throw new Error(result.error.message ?? "Password could not be changed");
         }
-        return result.data;
+        return { replaced: true };
       }
-      return api("/api/v1/auth/local-password", {
+      await api("/api/v1/auth/local-password", {
         ...json({ newPassword }),
       });
+      // Carried out of here rather than read off the session, which says there
+      // is a password by the time the sentence about this is drawn.
+      return { replaced: false };
     },
     onSuccess: async () => {
       setCurrentPassword("");
@@ -194,14 +222,14 @@ export default function SettingsPage({ session }: { session: Session }) {
               className="form-grid"
               onSubmit={(event) => {
                 event.preventDefault();
-                preferencesMutation.mutate();
+                preferencesMutation.mutate(picked);
               }}
             >
               <Field label="Timezone">
                 <Select
                   required
                   value={timezone}
-                  onChange={(event) => setTimezone(event.target.value)}
+                  onChange={(event) => pick({ timezone: event.target.value })}
                 >
                   {timezoneOptions(timezone).map((option) => (
                     <option key={option} value={option}>
@@ -214,7 +242,7 @@ export default function SettingsPage({ session }: { session: Session }) {
                 <Select
                   required
                   value={currency}
-                  onChange={(event) => setCurrency(event.target.value)}
+                  onChange={(event) => pick({ defaultCurrency: event.target.value })}
                 >
                   {currencyOptions(currency).map((option) => (
                     <option key={option} value={option}>
@@ -226,7 +254,7 @@ export default function SettingsPage({ session }: { session: Session }) {
               {preferencesMutation.error ? (
                 <Alert>{preferencesMutation.error.message}</Alert>
               ) : null}
-              {preferencesMutation.isSuccess ? (
+              {preferencesMutation.isSuccess && !Object.keys(picked).length ? (
                 <Alert kind="success">Preferences saved.</Alert>
               ) : null}
               <div className="form-actions">
@@ -376,15 +404,23 @@ export default function SettingsPage({ session }: { session: Session }) {
                 {/* Directly above the button it is about, and the button's
                     description, as the sign-up form's terms notice is: it was
                     a bare `<small>` in body ink, larger and darker than the
-                    panel's notes, and nothing pointed at it (8.1). */}
+                    panel's notes, and nothing pointed at it (8.1). A first
+                    password replaces nothing anybody could have, so it signs
+                    nobody out and says so. */}
                 <p className="note" id={consequence}>
-                  Changing your password signs out every other session and disconnects every MCP
-                  client, so an agent authorized before the change has to be authorized again.
+                  {session.auth.localPasswordConfigured
+                    ? "Changing your password signs out every other session and disconnects every MCP client, so an agent authorized before the change has to be authorized again."
+                    : "Setting a password adds a second way to sign in. Your other sessions and connected agents stay as they are."}
                 </p>
                 {passwordMutation.error ? <Alert>{passwordMutation.error.message}</Alert> : null}
-                {passwordMutation.isSuccess ? (
+                {passwordMutation.data?.replaced === true ? (
                   <Alert kind="success">
                     Password updated. Any connected agents have been disconnected.
+                  </Alert>
+                ) : null}
+                {passwordMutation.data?.replaced === false ? (
+                  <Alert kind="success">
+                    Password set. You can sign in with it and your email address from now on.
                   </Alert>
                 ) : null}
                 <div className="form-actions">

@@ -16,6 +16,7 @@ import type {
 import { TransactionForm } from "../src/client/forms.js";
 import AccountDetailPage from "../src/client/pages/AccountDetailPage.js";
 import AccountsPage from "../src/client/pages/AccountsPage.js";
+import DashboardPage from "../src/client/pages/DashboardPage.js";
 import ImportPage from "../src/client/pages/ImportPage.js";
 import StagingPage from "../src/client/pages/StagingPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
@@ -351,6 +352,8 @@ describe("entries on a frozen account, in the transaction list", () => {
   });
   // The server's sentence, naming the account it is about.
   const reason = frozenAccountRefusal(MAX_FREE_ACCOUNTS, FROZEN.name);
+  // Over a selection it says too what the rest can go ahead without.
+  const bulkReason = frozenAccountRefusal(MAX_FREE_ACCOUNTS, FROZEN.name, "full", "transactions");
 
   function mountList(
     items: readonly Transaction[],
@@ -383,18 +386,19 @@ describe("entries on a frozen account, in the transaction list", () => {
     // Named for their row, as the row menu beside them is: fifty identical
     // "Edit"s in a screen reader's list of buttons was the register's shape.
     for (const verb of ["Edit", "Delete"]) {
-      const button = frozen.getByRole("button", { name: `${verb} Frozen market` });
+      const button = frozen.getByRole("button", { name: new RegExp(`^${verb} Frozen market,`) });
       expect(button).toBeDisabled();
       expect(button).toHaveAccessibleDescription(reason);
     }
     expect(frozen.getByText("Frozen")).toBeInTheDocument();
 
-    // Beside it, an entry on an account in use keeps both, with nothing to explain.
+    // Beside it, an entry on an account in use keeps both, with nothing to
+    // explain: what hovering over the icon shows is only its name again.
     const live = await rowOf("Live market");
     for (const verb of ["Edit", "Delete"]) {
-      const button = live.getByRole("button", { name: `${verb} Live market` });
+      const button = live.getByRole("button", { name: new RegExp(`^${verb} Live market,`) });
       expect(button).toBeEnabled();
-      expect(button).not.toHaveAccessibleDescription();
+      expect(button).toHaveAccessibleDescription(button.getAttribute("aria-label")!);
     }
     expect(live.queryByText("Frozen")).not.toBeInTheDocument();
   });
@@ -444,7 +448,7 @@ describe("entries on a frozen account, in the transaction list", () => {
     for (const name of ["Delete selected", "Edit selected"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription(reason);
+      expect(button).toHaveAccessibleDescription(bulkReason);
     }
   });
 
@@ -475,6 +479,8 @@ describe("entries on a frozen account, in the transaction list", () => {
           transferCount: 0,
           splitCount: 0,
           currencies: ["USD"],
+          frozenCount: 0,
+          frozenAccounts: [],
         });
       }
       if (url.pathname.startsWith("/api/v1/transactions/bulk-")) bulkCalls.push(url.pathname);
@@ -488,7 +494,7 @@ describe("entries on a frozen account, in the transaction list", () => {
     for (const name of ["Delete selected", "Edit selected"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription(reason);
+      expect(button).toHaveAccessibleDescription(bulkReason);
     }
   };
   const expectBulkOffered = () => {
@@ -650,6 +656,85 @@ describe("a frozen account's card on the Accounts page", () => {
       expect(item).toBeEnabled();
       expect(item).not.toHaveAccessibleDescription();
     }
+  });
+});
+
+/**
+ * The chooser lets somebody keep no account in use. Overview and Staged
+ * counted accounts rather than the ones that can be written to, so their
+ * buttons opened a form whose account list was empty.
+ */
+describe("a button that adds an entry, with every account frozen", () => {
+  const pages = [
+    ["Overview", "Add transaction", <DashboardPage key="overview" defaultCurrency="USD" />],
+    ["Staged transactions", "Stage transaction", <StagingPage key="staged" />],
+  ] as const;
+
+  function mountPage(page: React.ReactNode, accounts: readonly Account[]) {
+    stubFetch(accounts, (url) =>
+      url.pathname === "/api/v1/summary"
+        ? Response.json({
+            range: { start: null, end: null },
+            asOf: "2026-03-31",
+            includesArchived: false,
+            currencies: [],
+          })
+        : url.pathname === "/api/v1/budget-report"
+          ? Response.json({ periods: [] })
+          : url.pathname === "/api/v1/import-batches"
+            ? Response.json({ ...emptyPage })
+            : undefined,
+    );
+    render(
+      <QueryClientProvider client={queryClient()}>
+        <TimezoneProvider timezone="UTC">
+          <BrowserRouter>{page}</BrowserRouter>
+        </TimezoneProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it.each(pages)("is disabled on %s with the frozen sentence", async (title, name, page) => {
+    mountPage(page, [FROZEN, { ...FROZEN, id: OTHER.id, name: "Second" }]);
+    await screen.findByRole("heading", { name: title });
+    const button = screen.getByRole("button", { name });
+    await waitFor(() =>
+      expect(button).toHaveAccessibleDescription(frozenAccountRefusal(MAX_FREE_ACCOUNTS)),
+    );
+    expect(button).toBeDisabled();
+  });
+
+  /** A plan ends with nobody present, and only a gray Edit ever said so. */
+  it("Overview says a choice is waiting, and stops once it is made", async () => {
+    const overview = pages[0][2];
+    const spare = { ...OTHER, id: "11111111-1111-4111-8111-000000000004", name: "Spare" };
+    const waiting = { ...FROZEN, active: true };
+    mountPage(overview, [LIVE, OTHER, spare, waiting]);
+    const notice = await screen.findByText(/The plan in force keeps three accounts in use/);
+    expect(notice).toHaveTextContent(/1 of your accounts is frozen for now/);
+    expect(
+      within(notice).getByRole("link", { name: "Choose which accounts stay usable" }),
+    ).toHaveAttribute("href", "/accounts");
+    cleanup();
+
+    // The same four with the choice made, and then with no plan to limit them.
+    for (const accounts of [
+      [LIVE, OTHER, spare, FROZEN],
+      [LIVE, OTHER, spare, { ...waiting, frozen: false }],
+    ]) {
+      mountPage(overview, accounts);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Add transaction" })).toBeEnabled(),
+      );
+      expect(screen.queryByText(/The plan in force keeps/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it.each(pages)("is offered on %s while one is in use", async (title, name, page) => {
+    mountPage(page, [FROZEN, LIVE]);
+    await screen.findByRole("heading", { name: title });
+    await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
   });
 });
 
@@ -897,7 +982,7 @@ describe("the staged queue's bulk edit, with frozen accounts in the ledger", () 
         </TimezoneProvider>
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Market" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /^Select Market/ }));
     fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
     const dialog = screen.getByRole("dialog", { name: "Edit selected staged rows" });
     fireEvent.click(within(dialog).getByText("Change account"));

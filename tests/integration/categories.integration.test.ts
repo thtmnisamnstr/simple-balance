@@ -90,6 +90,24 @@ integration("category duplicate detection and merge", () => {
     }
   });
 
+  it("names an archived category in the way, and how to bring it back", async () => {
+    const fees = await createCategory(primary, { name: "Bank Fees", kind: "expense" });
+    const again = () => createCategory(primary, { name: "bank fees", kind: "expense" });
+    await expect(again()).rejects.toMatchObject({
+      code: "DUPLICATE",
+      message: "A category called Bank Fees already exists.",
+      details: { duplicateCategoryId: fees.id, archived: false },
+    });
+    await setCategoryArchived(primary, fees.id, fees.version, true);
+    await expect(again()).rejects.toMatchObject({
+      code: "DUPLICATE",
+      message:
+        "A category called Bank Fees already exists and is archived. Turn on Show archived on Categories to restore it, or choose another name.",
+      agentMessage: expect.stringContaining("Restore it with archive_category"),
+      details: { duplicateCategoryId: fees.id, archived: true },
+    });
+  });
+
   it("rejects normalized duplicates on create and update", async () => {
     const dining = await createCategory(primary, {
       name: "Dining Out",

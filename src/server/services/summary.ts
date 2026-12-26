@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Actor } from "../../shared/domain.js";
 import { compareCurrencies, dateRangeSchema } from "../../shared/domain.js";
 import { getDb } from "../db/client.js";
-import { canonicalDecimal, decimal } from "./helpers.js";
+import { assertRangeInOrder, canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { archivedExclusion, withClause } from "./report-sql.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
@@ -25,6 +25,7 @@ type CurrencySummary = {
 
 export async function getSummary(actor: Actor, input: unknown, includeArchived = false) {
   const range = dateRangeSchema.parse(input);
+  assertRangeInOrder(range);
   const start = range.start ?? "0001-01-01";
   const db = getDb();
   const { timezone, defaultCurrency } = await getPreferences(actor);

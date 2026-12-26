@@ -16,11 +16,18 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useState, useRef } from "react";
 import { ActivityList } from "./ActivityList.js";
-import { Link, payeeDetailSearch, useLocation, withoutLedgerText } from "./router.js";
+import {
+  Link,
+  payeeDetailSearch,
+  useLocation,
+  withoutLedgerText,
+  withoutListFilters,
+} from "./router.js";
 import { UndoJoin } from "./TransferJoin.js";
 import {
   api,
   ApiClientError,
+  changedSinceRead,
   leftRowsOut,
   download,
   json,
@@ -29,7 +36,6 @@ import {
   type Category,
   type PaginatedPage,
   type SavedFilter,
-  type Session,
   type StagedTransaction,
   type Transaction,
   type TransactionBulkEditFilter,
@@ -37,6 +43,7 @@ import {
   type TransactionBulkEditResult,
   type TransactionBulkEditSelection,
   type TransactionBulkSelectionPreview,
+  writeDidNotHappen,
 } from "./api.js";
 import {
   Alert,
@@ -56,42 +63,56 @@ import {
   SelectionBar,
   SelectionCheckbox,
   formatCount,
+  iconName,
   Skeleton,
   SortableHeader,
   type SortState,
   TransferCategory,
   useConfirm,
-  type AlertKind,
 } from "./components.js";
-import { formatDate, formatMoney, movementSign, sumMoney, compareMoney } from "./money.js";
+import {
+  compareMoney,
+  formatDate,
+  formatMoney,
+  movementSign,
+  signedMoney,
+  sumMoney,
+} from "./money.js";
 import {
   draftForTransactionForm,
-  largestStagedLeg,
+  stagedCategoryLabel,
   recurrenceShapeFromDraft,
-  stagedLegs,
   stagedRowTags,
-  stagedString,
   stagedStrings,
   summarizeStagedDraft,
   templateDraftFromDraft,
 } from "./staged-draft.js";
-import type { TransactionSortField, TransactionType } from "../shared/domain.js";
-import {
-  frozenAccountRefusal,
-  MAX_FREE_ACCOUNTS,
-  transactionTypes,
-  type EntryType,
-} from "../shared/domain.js";
+import type { EntryType, TransactionSortField, TransactionType } from "../shared/domain.js";
 import { emptyScreen, waysOut, noAccountReason } from "./list-filters.js";
-import { listNarrowingQuery, useNarrowing } from "./narrowing.js";
+import { useFreeze } from "./writable-accounts.js";
+import { listNarrowingQuery, typeNamed, useNarrowing } from "./narrowing.js";
+import {
+  NoticeAlert,
+  outsideRange,
+  rowName,
+  savedElsewhereNotice,
+  savedNotice,
+  savedRecurrenceNotice,
+  savedTemplateNotice,
+  type Notice,
+} from "./notice.js";
 import { savedRange } from "./saved-view.js";
 import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "./SavedFilters.js";
-import { AccountFilter, TagFilter } from "./SetFilter.js";
+import { AccountFilter, TagFilter, UncategorizedOnly } from "./SetFilter.js";
 import { useTimezone, useToday } from "./timezone.js";
 
-/** The share a split is named by in a list: its biggest one. */
-function largestLeg(legs: Transaction["legs"]) {
-  return [...legs].sort((left, right) => compareMoney(right.amount, left.amount))[0];
+/**
+ * The share a split is named by in a list: its biggest one, or on a category's
+ * own page the one filed there, because the amount beside it is that one's.
+ */
+function namingLeg(legs: Transaction["legs"], fixedCategoryId?: string) {
+  const bySize = [...legs].sort((left, right) => compareMoney(right.amount, left.amount));
+  return bySize.find((leg) => leg.categoryId === fixedCategoryId) ?? bySize[0];
 }
 import { useDebounced } from "./debounce.js";
 import { normalizeHumanName } from "../shared/names.js";
@@ -117,6 +138,7 @@ import {
   TransactionForm,
   draftFromTransaction,
   usePayeeSuggestions,
+  type SavedEntry,
 } from "./forms.js";
 import { retainedIdempotencyKey } from "./idempotency.js";
 
@@ -175,6 +197,27 @@ const sortSavedIn = (filters?: SavedFilter["filters"]): SortState<TransactionSor
 });
 
 const emptySelection = (): SelectionState => ({ mode: "ids", versions: {}, rowAccounts: {} });
+
+/** The two rows a duplicate refusal is about, so that one can be told from the other. */
+function AlikeRows({ error }: { error: ApiClientError }) {
+  const { rows } = (error.details ?? {}) as { rows?: Partial<AlikeRow>[] };
+  if (!rows?.length) return null;
+  return (
+    <ul>
+      {rows.map((row, index) => (
+        <li key={`${row.id}-${index}`}>
+          {rowName(
+            row.payee ?? "",
+            row.date ?? null,
+            row.amount && row.currency ? formatMoney(row.amount, row.currency) : "",
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type AlikeRow = { id: string; date: string; payee: string; amount: string; currency: string };
 
 export function TransactionBrowser({
   heading,
@@ -251,21 +294,19 @@ export function TransactionBrowser({
   const [history, setHistory] = useState<Transaction | null>(null);
   const opens = opened?.filter?.filters;
   const [search, setSearch] = useState(opens?.search ?? "");
-  /**
-   * The type filter, held as the shared type rather than as a bare string.
-   *
-   * It used to be a `string` cast back to `"deposit" | "withdrawal" |
-   * "transfer"` where the bulk filter takes it, which is `transactionTypes`
-   * spelled a second time (typescript.md 2.3) and an assertion rather than a
-   * narrowing: a fourth transaction type would have left the cast claiming a
-   * value it no longer covered, with nothing failing at compile time.
-   */
-  const [type, setType] = useState<TransactionType | "">(opens?.type ?? "");
   const narrowing = useNarrowing();
+  const { type } = narrowing;
+  // Nothing on a category's own page has no category, but for the splits, whose
+  // unfiled part is not what that page is about.
+  const uncategorized = !fixedCategoryId && narrowing.uncategorized;
   // The page's own account or tag is its subject and the address may still carry
   // the set a report was narrowed to, so on such a page the set is not read.
   const accountIds = fixedAccountId ? [] : narrowing.accountIds;
   const tagIds = fixedTagId ? [fixedTagId] : narrowing.tagIds;
+  // Whose side a transfer is shown from. Narrowed to one account, the list is
+  // that account's as much as its own page is, and is put in order by the same
+  // figures (`shownAmount` in the transactions service).
+  const viewedAccountId = fixedAccountId ?? (accountIds.length === 1 ? accountIds[0] : undefined);
   const [showDeleted, setShowDeleted] = useState(opens?.includeDeleted ?? false);
   const [selection, setSelection] = useState<SelectionState>(emptySelection);
   const [bulkEditing, setBulkEditing] = useState(false);
@@ -278,16 +319,21 @@ export function TransactionBrowser({
   // By what was sent, so a bulk write that stopped part-way is finished under
   // the key it began with, and one whose rows were read again since has its own.
   const bulkKeys = useRef(new Map<string, string>());
-  const [bulkNotice, setBulkNotice] = useState<{
-    kind: AlertKind;
-    message: string;
-  } | null>(null);
+  const [bulkNotice, setBulkNotice] = useState<Notice | null>(null);
   // Apart from the one above, which goes whenever the list is narrowed some
   // other way. Opening, leaving or deleting a saved filter narrows it some other
   // way, so in there "deleted" was gone a moment after it was said.
-  const [filterNotice, setFilterNotice] = useState<{ kind: AlertKind; message: string } | null>(
-    null,
-  );
+  const [filterNotice, setFilterNotice] = useState<Notice | null>(null);
+  // Which of the three requests with a refusal of their own above the list was
+  // the last thing pressed. A refusal stays in its mutation until that one runs
+  // again, so without this it stood beside the outcome of whatever came next.
+  const [pressed, setPressed] = useState<"export" | "row" | "bulk-delete" | null>(null);
+  /** The start of any press: what the last one said is about the last one. */
+  const startPress = (press: typeof pressed = null) => {
+    setPressed(press);
+    setBulkNotice(null);
+    setFilterNotice(null);
+  };
   const payeeListId = useId();
   const queryClient = useQueryClient();
   const today = useToday(useTimezone());
@@ -300,6 +346,7 @@ export function TransactionBrowser({
     accountId: fixedAccountId || undefined,
     ...listNarrowingQuery({ accountIds, tagIds }),
     categoryId: fixedCategoryId || undefined,
+    uncategorized: uncategorized ? "true" : undefined,
     templateId: fixedTemplateId || undefined,
     payee: fixedPayee || undefined,
     includeDeleted: showDeleted ? "true" : undefined,
@@ -316,6 +363,7 @@ export function TransactionBrowser({
     { set: Boolean(type), clear: "clear the type filter" },
     { set: byAccount, clear: "clear the account filter" },
     { set: byTag, clear: "clear the tag filter" },
+    { set: uncategorized, clear: "turn off Uncategorized only" },
     // The fourth control on the bar, and it was the one left out. Deleting
     // voids an entry by posting its reversal rather than removing the row, so
     // "Show deleted" is hiding rows that are still there — and it ships off,
@@ -347,6 +395,7 @@ export function TransactionBrowser({
         : {}),
     ...(tagIds.length ? { tagIds } : {}),
     ...(fixedCategoryId ? { categoryId: fixedCategoryId } : {}),
+    ...(uncategorized ? { uncategorized } : {}),
     ...(fixedTemplateId ? { templateId: fixedTemplateId } : {}),
     ...(fixedPayee ? { payee: fixedPayee } : {}),
     includeDeleted: showDeleted,
@@ -364,7 +413,6 @@ export function TransactionBrowser({
   if (opened?.filter?.id !== openedId) {
     setOpenedId(opened?.filter?.id);
     setSearch(opens?.search ?? "");
-    setType(opens?.type ?? "");
     setShowDeleted(opens?.includeDeleted ?? false);
     setSort(sortSavedIn(opens));
   }
@@ -388,6 +436,7 @@ export function TransactionBrowser({
   // having no meaning for a row that was never posted.
   const stagedParams = {
     categoryId: fixedCategoryId,
+    uncategorized: uncategorized ? "true" : undefined,
     templateId: fixedTemplateId,
     payee: fixedPayee,
     accountId: fixedAccountId || undefined,
@@ -396,6 +445,10 @@ export function TransactionBrowser({
     search: settledSearch || undefined,
     start,
     end,
+    // In the order the committed rows are in, which every column of theirs has
+    // here too: the header above both says so.
+    sort: sort.field,
+    direction: sort.direction,
   };
   const staged = useQuery({
     queryKey: ["staged", "for-browser", stagedParams],
@@ -406,19 +459,13 @@ export function TransactionBrowser({
           limit: "100",
         })}`,
       ),
+    placeholderData: (previous) => previous,
     enabled:
       includeStaged && Boolean(fixedCategoryId || fixedTemplateId || fixedPayee || fixedTagId),
   });
   const accounts = useQuery({
     queryKey: ["accounts"],
     queryFn: () => api<Account[]>("/api/v1/accounts"),
-  });
-  // Read from what the app shell already loaded and never fetched from here:
-  // it is only wanted for the number the frozen sentence names.
-  const session = useQuery({
-    queryKey: ["session"],
-    queryFn: () => api<Session>("/api/v1/session"),
-    enabled: false,
   });
   const categories = useQuery({
     queryKey: ["categories", true],
@@ -437,7 +484,15 @@ export function TransactionBrowser({
     refetchOnWindowFocus: false,
   });
   const exportMutation = useMutation({
-    mutationFn: () => download(`/api/v1/csv/export?${queryString(params)}`),
+    mutationFn: () =>
+      download(
+        `/api/v1/csv/export?${queryString({
+          ...params,
+          // No file has a deleted entry in it, asked for or not.
+          includeDeleted: undefined,
+        })}`,
+      ),
+    onMutate: () => startPress("export"),
   });
   const deleteMutation = useMutation({
     mutationFn: ({
@@ -459,8 +514,9 @@ export function TransactionBrowser({
     // The last notice is about the last press. Left up, deleting a second entry
     // with the same payee and date produced the same sentence, which an alert
     // already on screen neither announces again nor moves focus to.
-    onMutate: () => setBulkNotice(null),
-    onSuccess: async (_, { transaction, deleted }) => {
+    onMutate: () => startPress("row"),
+    onSuccess: async (saved, { transaction, deleted }) => {
+      keepSelected(saved, showDeleted || !deleted);
       // The button pressed goes with the row it was on, or turns into the
       // opposite one, so focus fell to <body> with nothing on screen saying the
       // press had worked. The same notice a bulk action leaves, which takes
@@ -478,6 +534,19 @@ export function TransactionBrowser({
       ]);
     },
   });
+  // A selected row the person changes on its own stays selected as it now is. Not
+  // read off the list, which also re-reads after a mass change that stopped
+  // part-way, and that one is finished by sending the versions it was begun with.
+  const keepSelected = ({ id, version }: Transaction, listed = true) =>
+    setSelection((current) => {
+      if (current.mode === "filter" || !Object.hasOwn(current.versions, id)) return current;
+      const { [id]: _was, ...versions } = current.versions;
+      return { ...current, versions: listed ? { ...versions, [id]: version } : versions };
+    });
+  // One at a time, and every row's: pressed again while the first was under way,
+  // the second was refused for the version the first had just moved, and the
+  // page said an entry had been deleted and had not been.
+  const removing = deleteMutation.isPending;
   const items = transactions.data?.items ?? [];
   // Called by every handler that takes the rows on screen away — a page turned
   // or the list reordered — so the selection keeps what they touched after
@@ -499,7 +568,10 @@ export function TransactionBrowser({
     setPage(1);
   };
   const totalMatching = transactions.data?.totalCount ?? items.length;
-  const stagedRows = staged.data?.items ?? [];
+  // Above the first page and no other: repeated on each, they read as rows of it.
+  const shownPage = transactions.data?.page ?? page;
+  const stagedRows = shownPage === 1 ? (staged.data?.items ?? []) : [];
+  const stagedCount = staged.data?.totalCount ?? stagedRows.length;
   // The accounts a write may name, which is what both the bulk edit's picker
   // and the Add button are about. A frozen account refuses a new entry and an
   // entry moved onto it, so offering one there is offering a save the server
@@ -507,15 +579,11 @@ export function TransactionBrowser({
   const writableAccounts = (accounts.data ?? []).filter(
     (account) => !account.archivedAt && !account.frozen,
   );
-  const entitlement = session.data?.plan?.entitlement;
-  // The server's own sentence for a write to a frozen account. The fallback is
-  // the only limit any plan freezes under, for a browser rendered before the
-  // session has loaded.
-  const frozenLimit = (entitlement?.billing ? entitlement.accountLimit : null) ?? MAX_FREE_ACCOUNTS;
-  const frozenSentence = frozenAccountRefusal(frozenLimit);
+  // The server's own sentence for a write to a frozen account.
+  const { refusal: frozenRefusal } = useFreeze(accounts.data);
   // Unnamed, and the one caller that stays so: this button is dead because
   // *every* account is frozen, so there is no one of them to name.
-  const cannotAdd = accounts.data?.length ? frozenSentence : noAccountReason(accounts);
+  const cannotAdd = accounts.data?.length ? frozenRefusal() : noAccountReason(accounts);
   // Read off `frozen`, which is `frozenAccountIds` answered by the server
   // against the rows and the entitlement it enforces with. Running the rule
   // again here would be the second copy `Account.frozen` exists to prevent,
@@ -546,7 +614,7 @@ export function TransactionBrowser({
   // names it: a row with two accounts needs to say which of them is meant, and
   // building a prefix of our own here made the disabled control's sentence a
   // longer one than the 422's rather than the same one.
-  const frozenReason = (account: Account) => frozenAccountRefusal(frozenLimit, account.name);
+  const frozenReason = (account: Account) => frozenRefusal(account.name);
   // Whether a new entry can be made from here, asked once for the Add button
   // in the empty state AND for the sentence beside it. They were two reads, and
   // an archived account's register withheld the button while its body still
@@ -617,15 +685,23 @@ export function TransactionBrowser({
   // read only this page's rows, so a frozen row ticked on page one was
   // forgotten on page two while `versions` still sent it. The account filter
   // needs no case of its own once the rows are read: every row a filter
-  // narrowed to a frozen account shows names it. What stays with the server's
-  // refusal is a filter selection reaching rows this page never showed — the
-  // preview counts them and does not say whose they are.
-  const frozenInSelection =
-    selectedLoadedItems.map(frozenAccountOf).find((account) => account !== undefined) ??
-    Object.entries(selection.rowAccounts)
-      .filter(([id]) => isSelected(id))
-      .map(([, accountIds]) => frozenAmong(accountIds))
-      .find((account) => account !== undefined);
+  // narrowed to a frozen account shows names it. A filter selection also reaches
+  // rows this page never showed, and the preview names the accounts those are on.
+  const frozenInSelection = [
+    ...new Set([
+      ...(selection.mode === "filter"
+        ? (filterSelectionPreview.data?.frozenAccounts ?? []).map((account) => account.name)
+        : []),
+      ...[
+        ...Object.values(accountsOfRows(selectedLoadedItems)),
+        ...Object.entries(selection.rowAccounts)
+          .filter(([id]) => isSelected(id))
+          .map(([, accountIds]) => accountIds),
+      ]
+        .flat()
+        .flatMap((id) => frozenAccounts.get(id)?.name ?? []),
+    ]),
+  ];
   const selectedBulkAccount = writableAccounts.find(
     (account) => account.id === bulkValues.accountId,
   );
@@ -650,6 +726,11 @@ export function TransactionBrowser({
       !filterSelectionPreview.isFetching &&
       !filterSelectionPreview.error &&
       filterSelectionPreview.data!.count > 0);
+  const uncounted = filterSelectionPreview.error
+    ? "The matching transactions could not be counted."
+    : filterSelectionPreview.data?.count === 0 && !filterSelectionPreview.isFetching
+      ? "No transaction matches this view now."
+      : "Wait for the selection to be counted.";
   const enabledRequiredValuesAreValid =
     (!bulkEnabled.date || /^\d{4}-\d{2}-\d{2}$/.test(bulkValues.date)) &&
     (!bulkEnabled.payee || Boolean(bulkValues.payee.trim())) &&
@@ -677,7 +758,7 @@ export function TransactionBrowser({
   const bulkEditBlockedBecause = !hasSelection
     ? "Select at least one transaction."
     : !filterSelectionReady
-      ? "Waiting for the selection to be counted."
+      ? uncounted
       : !hasEnabledBulkField
         ? "Change at least one field above."
         : !enabledRequiredValuesAreValid
@@ -709,10 +790,11 @@ export function TransactionBrowser({
                   : undefined;
   // The selection bar's two buttons, in the same first-unmet order.
   const bulkActionBlockedBecause = !filterSelectionReady
-    ? "Wait for the selection to be counted."
-    : frozenInSelection
-      ? frozenReason(frozenInSelection)
+    ? uncounted
+    : frozenInSelection.length
+      ? frozenRefusal(frozenInSelection, "transactions")
       : undefined;
+  const bulkReasonId = useId();
   // Stable so that the reset below can name it as a dependency and still run
   // only when the filter changes. Rebuilt on every render it would look like a
   // new filter on every render, and the reset writes a fresh empty selection
@@ -745,7 +827,7 @@ export function TransactionBrowser({
       api<TransactionBulkEditResult>("/api/v1/transactions/bulk-delete", {
         ...json(request),
       }),
-    onMutate: () => setBulkNotice(null),
+    onMutate: () => startPress("bulk-delete"),
     onSuccess: async (result) => {
       bulkKeys.current.clear();
       clearTransactionSelection();
@@ -786,7 +868,7 @@ export function TransactionBrowser({
       api<TransactionBulkEditResult>("/api/v1/transactions/bulk-edit", {
         ...json(request),
       }),
-    onMutate: () => setBulkNotice(null),
+    onMutate: () => startPress(),
     onSuccess: async (result) => {
       bulkKeys.current.clear();
       setBulkEditing(false);
@@ -842,6 +924,7 @@ export function TransactionBrowser({
     setSelection(emptySelection());
     setBulkEditing(false);
     setBulkNotice(null);
+    setPressed(null);
     // A narrower filter can leave the current page past the end of the results.
     setPage(1);
   }, [selectionConstraintKey, discardBulkSelectionSnapshots]);
@@ -970,12 +1053,61 @@ export function TransactionBrowser({
       selection: buildBulkSelection(),
       patch: buildBulkPatch(),
       allowDuplicates: false,
-      dryRun: false as const,
     };
     bulkMutation.mutate({
       ...request,
       idempotencyKey: retainedIdempotencyKey(bulkKeys.current, request),
+      dryRun: false,
     });
+  };
+  /** The edit that was refused, whatever the fields above say by now. */
+  const applyAnyway = ({ selection: refused, patch }: BulkEditRequest) => {
+    const request = { selection: refused, patch, allowDuplicates: true };
+    bulkMutation.mutate({
+      ...request,
+      idempotencyKey: retainedIdempotencyKey(bulkKeys.current, request),
+      dryRun: false,
+    });
+  };
+
+  /** Why this list does not show an entry that has just been saved, if it does not. */
+  const hiddenHere = (entry: Transaction) => {
+    const on = [entry.sourceAccountId, entry.destinationAccountId];
+    const said = [entry.payee, entry.description, entry.notes].join("\n").toLowerCase();
+    if (outsideRange(entry.date, range)) return "It is outside the dates shown here.";
+    const listed =
+      (!type || entry.type === type) &&
+      (!accountIds.length || accountIds.some((id) => on.includes(id))) &&
+      (!fixedAccountId || on.includes(fixedAccountId)) &&
+      (!tagIds.length || everyTag(entry).some((tag) => tag.id && tagIds.includes(tag.id))) &&
+      (!fixedCategoryId ||
+        entry.category?.id === fixedCategoryId ||
+        entry.legs.some((leg) => leg.categoryId === fixedCategoryId)) &&
+      (!uncategorized ||
+        (entry.type !== "transfer" &&
+          (entry.legs.length ? entry.legs.some((leg) => !leg.categoryId) : !entry.category))) &&
+      (!fixedPayee || normalizeHumanName(entry.payee) === normalizeHumanName(fixedPayee)) &&
+      said.includes(search.trim().toLowerCase());
+    return listed ? null : "This list does not show it.";
+  };
+  const entrySaved = (saved: SavedEntry, verb: "Added" | "Saved") => {
+    startPress();
+    if ("staged" in saved) {
+      setBulkNotice(savedElsewhereNotice(saved));
+      return;
+    }
+    keepSelected(saved.transaction);
+    const hidden = hiddenHere(saved.transaction);
+    // An edit that leaves the row where it was is told by the row, and focus is
+    // back on the button that opened it.
+    if (verb === "Saved" && !hidden) return;
+    setBulkNotice(
+      savedNotice(saved.transaction, verb, hidden, () => {
+        setSearch("");
+        // Still true once the list shows that day, which the rest of it is not.
+        setBulkNotice(savedNotice(saved.transaction, verb, null));
+      }),
+    );
   };
 
   const actions = (
@@ -984,6 +1116,7 @@ export function TransactionBrowser({
         variant="secondary"
         onClick={() => exportMutation.mutate()}
         loading={exportMutation.isPending}
+        note={showDeleted ? "Deleted transactions are left out of the file." : undefined}
       >
         <Download size={16} /> Export CSV
       </Button>
@@ -1029,12 +1162,7 @@ export function TransactionBrowser({
         <Select
           aria-label="Filter by type"
           value={type}
-          onChange={(event) =>
-            // Narrowed through the tuple rather than asserted past it: the
-            // element hands back a bare string, and this is the one place the
-            // value enters the app.
-            setType(transactionTypes.find((one) => one === event.target.value) ?? "")
-          }
+          onChange={(event) => narrowing.setType(typeNamed(event.target.value))}
         >
           <option value="">All types</option>
           <option value="deposit">Deposits</option>
@@ -1055,22 +1183,31 @@ export function TransactionBrowser({
               ...(type ? { type } : {}),
               ...(accountIds.length ? { accountIds } : {}),
               ...(tagIds.length ? { tagIds } : {}),
+              ...(uncategorized ? { uncategorized } : {}),
               ...(showDeleted ? { includeDeleted: true } : {}),
               ...(sort.field === "date" && sort.direction === "desc"
                 ? {}
                 : { sort: sort.field, direction: sort.direction }),
             }}
-            notify={setFilterNotice}
+            notify={(notice) => {
+              if (!notice) startPress();
+              setFilterNotice(notice);
+            }}
           />
         ) : null}
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={showDeleted}
-            onChange={(event) => setShowDeleted(event.target.checked)}
-          />
-          Show deleted
-        </label>
+        <div className="filter-checks">
+          {fixedCategoryId ? null : (
+            <UncategorizedOnly on={uncategorized} onChange={narrowing.setUncategorized} />
+          )}
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={showDeleted}
+              onChange={(event) => setShowDeleted(event.target.checked)}
+            />
+            Show deleted
+          </label>
+        </div>
       </div>
       {hasSelection ? (
         <SelectionBar
@@ -1082,7 +1219,7 @@ export function TransactionBrowser({
                   ? `${formatCount(filterSelectionPreview.data.count)} transaction${
                       filterSelectionPreview.data.count === 1 ? "" : "s"
                     } matching this view selected`
-                  : "Unable to count matching transactions"
+                  : "Transactions matching this view selected"
               : `${formatCount(explicitSelectedCount)} transaction${
                   explicitSelectedCount === 1 ? "" : "s"
                 } selected`
@@ -1098,8 +1235,15 @@ export function TransactionBrowser({
                   {formatCount(filterSelectionPreview.data.deletedCount)} deleted
                 </span>
               ) : null}
+              {selection.mode === "filter" && filterSelectionPreview.data?.frozenCount ? (
+                <span>
+                  {formatCount(filterSelectionPreview.data.frozenCount)} on a frozen account
+                </span>
+              ) : null}
             </>
           }
+          reason={bulkActionBlockedBecause}
+          reasonId={bulkReasonId}
         >
           <>
             {selection.mode === "ids" && totalMatching > items.length ? (
@@ -1148,6 +1292,7 @@ export function TransactionBrowser({
               onClick={openBulkEditor}
               disabled={Boolean(bulkActionBlockedBecause)}
               disabledReason={bulkActionBlockedBecause}
+              reasonAt={bulkReasonId}
             >
               <Pencil size={16} /> Edit selected
             </Button>
@@ -1157,6 +1302,7 @@ export function TransactionBrowser({
               onClick={submitBulkDelete}
               disabled={Boolean(bulkActionBlockedBecause)}
               disabledReason={bulkActionBlockedBecause}
+              reasonAt={bulkReasonId}
               loading={bulkDeleteMutation.isPending}
             >
               <Trash2 size={16} /> Delete selected
@@ -1167,50 +1313,52 @@ export function TransactionBrowser({
           </>
         </SelectionBar>
       ) : null}
-      {selection.mode === "filter" && filterSelectionPreview.error ? (
-        <Alert>{filterSelectionPreview.error.message}</Alert>
+      {selection.mode === "filter" ? (
+        <ReadFailures reads={[["count of matching transactions", filterSelectionPreview.error]]} />
       ) : null}
-      {bulkDeleteMutation.error ? <Alert>{bulkDeleteMutation.error.message}</Alert> : null}
-      {exportMutation.error ? (
+      {/* A selection that had changed is said by the notice, which says what to
+          do about it. */}
+      {pressed === "bulk-delete" &&
+      bulkDeleteMutation.error &&
+      !changedSinceRead(bulkDeleteMutation.error) ? (
+        <Alert takeFocus>{bulkDeleteMutation.error.message}</Alert>
+      ) : null}
+      {pressed === "export" && exportMutation.error ? (
         <Alert takeFocus>Nothing was exported. {exportMutation.error.message}</Alert>
       ) : null}
-      {filterNotice ? (
-        <Alert kind={filterNotice.kind} takeFocus>
-          {filterNotice.message}
-        </Alert>
-      ) : null}
-      {bulkNotice ? (
-        <Alert kind={bulkNotice.kind} takeFocus>
-          {bulkNotice.message}
-        </Alert>
-      ) : null}
-      {deleteMutation.error ? (
+      {filterNotice ? <NoticeAlert notice={filterNotice} /> : null}
+      {bulkNotice ? <NoticeAlert notice={bulkNotice} /> : null}
+      {pressed === "row" && deleteMutation.error ? (
         <Alert takeFocus>
           {/* One alert for the whole list, so it names the entry it is about.
               The refusal alone said "This account is frozen" above a page of
               rows, and left the person to work out which one had been meant. */}
           {deleteMutation.variables
-            ? `“${deleteMutation.variables.transaction.payee}” was not ${
-                deleteMutation.variables.deleted ? "deleted" : "restored"
-              }. `
+            ? `“${deleteMutation.variables.transaction.payee}” ${
+                writeDidNotHappen(deleteMutation.error) ? "was not" : "may not have been"
+              } ${deleteMutation.variables.deleted ? "deleted" : "restored"}. `
             : null}
-          {deleteMutation.error.message}
+          {changedSinceRead(deleteMutation.error)
+            ? "It changed after this list was read. The list now shows it as it is, so look at it there first."
+            : deleteMutation.error.message}
           {deleteMutation.error instanceof ApiClientError &&
           deleteMutation.error.code === "DUPLICATE" &&
           deleteMutation.variables?.deleted === false &&
           !deleteMutation.variables.allowDuplicate ? (
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() =>
-                deleteMutation.mutate({
-                  ...deleteMutation.variables!,
-                  allowDuplicate: true,
-                })
-              }
-            >
-              Restore anyway
-            </Button>
+            <div className="alert-action">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  deleteMutation.mutate({
+                    ...deleteMutation.variables!,
+                    allowDuplicate: true,
+                  })
+                }
+              >
+                Restore anyway
+              </Button>
+            </div>
           ) : null}
         </Alert>
       ) : null}
@@ -1234,7 +1382,13 @@ export function TransactionBrowser({
               scroller, and Templates and Recurring framed theirs a third way
               (web.md 7.2). */}
           <div className="table-card">
-            <div className="table-wrap" tabIndex={0} role="region" aria-label="Transactions">
+            <div
+              className="table-wrap"
+              tabIndex={0}
+              role="region"
+              aria-label="Transactions"
+              aria-busy={transactions.isFetching}
+            >
               <table className="data-table">
                 <caption className="sr-only">Transactions</caption>
                 <thead>
@@ -1281,38 +1435,45 @@ export function TransactionBrowser({
                     </th>
                   </tr>
                 </thead>
-                <tbody>
-                  {stagedRows.map((stage) => {
-                    const draft = stage.draft;
-                    const stagedPayee =
-                      typeof draft.payee === "string" && draft.payee.trim()
-                        ? draft.payee
-                        : "Incomplete row";
-                    const stagedDate = typeof draft.date === "string" ? draft.date : null;
-                    // The same summary the staged queue itself shows, so a
-                    // transfer reports an amount here rather than nothing and the
-                    // figure is formatted like every other on the page.
-                    const stagedSummary = summarizeStagedDraft(stage.draft, accounts.data ?? []);
-                    const stagedMovement = movementSign(stagedSummary.type ?? undefined);
-                    // A draft names its category by id when it has one and by name
-                    // when the import proposed one that does not exist yet, and a
-                    // split holds them on its legs. The queue reads all three; this
-                    // page wrote a literal dash and showed none of them.
-                    const stagedLegList = stagedLegs(draft.legs);
-                    const stagedCategoryId = stagedLegList.length
-                      ? (largestStagedLeg(stagedLegList)?.categoryId ?? "")
-                      : stagedString(draft.categoryId);
-                    const stagedCategory =
-                      (categories.data ?? []).find((one) => one.id === stagedCategoryId)?.name ??
-                      stagedString(draft.categoryName).trim();
-                    return (
-                      <tr key={`staged-${stage.id}`} className="row-staged">
-                        <td className="checkbox-cell">
-                          {/* Staged rows cannot join a committed bulk edit. */}
-                          <span className="sr-only">Not selectable</span>
-                        </td>
-                        <td className="nowrap">{stagedDate ? formatDate(stagedDate) : "—"}</td>
-                        {/* The same cell the committed rows below open with, and
+                {/* A group of their own with a heading that counts them, because
+                    the count under the table is of the entries in the books. */}
+                {stagedRows.length ? (
+                  <tbody>
+                    <tr className="row-staged row-group">
+                      <th scope="rowgroup" colSpan={7}>
+                        {stagedCount > stagedRows.length
+                          ? `The first ${formatCount(stagedRows.length)} of ${formatCount(stagedCount)} staged transactions, not in the books yet`
+                          : `${formatCount(stagedCount)} staged transaction${stagedCount === 1 ? "" : "s"}, not in the books yet`}
+                      </th>
+                    </tr>
+                    {stagedRows.map((stage) => {
+                      const draft = stage.draft;
+                      const stagedPayee =
+                        typeof draft.payee === "string" && draft.payee.trim()
+                          ? draft.payee
+                          : "Incomplete row";
+                      const stagedDate = typeof draft.date === "string" ? draft.date : null;
+                      // The same summary the staged queue itself shows, so a
+                      // transfer reports an amount here rather than nothing and the
+                      // figure is formatted like every other on the page.
+                      const stagedSummary = summarizeStagedDraft(stage.draft, accounts.data ?? []);
+                      const stagedMovement = movementSign(stagedSummary.type ?? undefined);
+                      // A draft names its category by id when it has one and by name
+                      // when the import proposed one that does not exist yet, and a
+                      // split holds them on its legs. The queue reads all three; this
+                      // page wrote a literal dash and showed none of them.
+                      const stagedCategory = stagedCategoryLabel(
+                        draft,
+                        (id) => (categories.data ?? []).find((one) => one.id === id)?.name,
+                      );
+                      return (
+                        <tr key={`staged-${stage.id}`} className="row-staged">
+                          <td className="checkbox-cell">
+                            {/* Staged rows cannot join a committed bulk edit. */}
+                            <span className="sr-only">Not selectable</span>
+                          </td>
+                          <td className="nowrap">{stagedDate ? formatDate(stagedDate) : "—"}</td>
+                          {/* The same cell the committed rows below open with, and
                           for the same reason (9.2): the payee is what names a
                           row here, so it is the row header in both branches of
                           this one `tbody`. It was a bare `td` while the
@@ -1322,67 +1483,72 @@ export function TransactionBrowser({
                           on exactly the rows somebody opened the page to
                           repair. `.data-table th[scope="row"]` takes the body
                           cell's treatment, so nothing about the look moves. */}
-                        <th scope="row">
-                          <div className="cell-with-badge">
-                            <span>{stagedPayee}</span>
-                            <Badge tone="amber">Staged</Badge>
-                          </div>
-                          <EntryMarks
-                            payee={stagedPayee}
-                            tags={shownDraftTags(stagedRowTags(draft), tags)}
-                            links={stagedStrings(draft.links)}
-                          />
-                        </th>
-                        <td>{stagedSummary.account}</td>
-                        {/* The draft's own category, not a literal dash. This cell
+                          <th scope="row">
+                            <div className="cell-with-badge">
+                              <span>{stagedPayee}</span>
+                              <Badge tone="amber">Staged</Badge>
+                            </div>
+                            <EntryMarks
+                              payee={stagedPayee}
+                              tags={shownDraftTags(stagedRowTags(draft), tags)}
+                              links={stagedStrings(draft.links)}
+                            />
+                          </th>
+                          <td>{stagedSummary.account}</td>
+                          {/* The draft's own category, not a literal dash. This cell
                           wrote one as cell text rather than as a fallback, so a
                           staged row read as having no category on this page while
                           the review queue showed the one it has. */}
-                        <td>
-                          {stagedCategory ? (
-                            stagedCategory
-                          ) : (
-                            <span className="subtle">Uncategorized</span>
-                          )}
-                        </td>
-                        {/* The same cell the committed rows below use. This one
+                          <td>
+                            {stagedCategory ? (
+                              stagedCategory
+                            ) : (
+                              <span className="subtle">Uncategorized</span>
+                            )}
+                          </td>
+                          {/* The same cell the committed rows below use. This one
                           had the alignment and none of the other three parts —
                           no sign, no direction color, no `money` weight — so a
                           staged withdrawal read as a plain number directly
                           above a committed one reading −$45.00 in red, in one
                           column of one table. */}
-                        <td className={`align-right money ${stagedMovement.className}`}>
-                          {stagedSummary.amount && stagedSummary.currency ? (
-                            <>
-                              {stagedMovement.sign}
-                              {formatMoney(stagedSummary.amount, stagedSummary.currency)}
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td>
-                          {/* With the range this row was found in, as every
+                          <td className={`align-right money ${stagedMovement.className}`}>
+                            {stagedSummary.amount
+                              ? signedMoney(
+                                  stagedMovement.sign,
+                                  stagedSummary.amount,
+                                  stagedSummary.currency,
+                                )
+                              : "—"}
+                          </td>
+                          <td>
+                            {/* With the range this row was found in, as every
                             sibling link on this row carries it (`web.md`
                             11.7): bare, it opened a this-month queue where a
                             row from last month — the one promised — was
                             hidden. */}
-                          <Link
-                            to={{ pathname: "/staged", search: withoutLedgerText(location.search) }}
-                          >
-                            Review
-                          </Link>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                            <Link
+                              to={{
+                                pathname: "/staged",
+                                search: withoutLedgerText(location.search),
+                              }}
+                            >
+                              Review
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                ) : null}
+                <tbody>
                   {items.map((transaction) => {
                     const meta = typeMeta[transaction.type];
                     const Icon = meta.icon;
                     const isInboundTransfer =
                       transaction.type === "transfer" &&
-                      Boolean(fixedAccountId) &&
-                      transaction.destinationAccountId === fixedAccountId;
+                      Boolean(viewedAccountId) &&
+                      transaction.destinationAccountId === viewedAccountId;
                     // On a category page the row has to show what that category
                     // was given, not what the whole receipt came to, or the page
                     // stops adding up to the figure the dashboard reports for it.
@@ -1391,6 +1557,11 @@ export function TransactionBrowser({
                           .filter((leg) => leg.categoryId === fixedCategoryId)
                           .map((leg) => leg.amount)
                       : [];
+                    // Narrowed to the uncategorized, a split is here for the part of
+                    // it that is, so that is the part its cell names.
+                    const splitCategory = uncategorized
+                      ? null
+                      : namingLeg(transaction.legs, fixedCategoryId)?.category;
                     const amount = categoryShare.length
                       ? sumMoney(categoryShare)
                       : transaction.type === "deposit" || isInboundTransfer
@@ -1405,7 +1576,7 @@ export function TransactionBrowser({
                     // does. They used to show no sign at all.
                     const { sign, className: moneyClass } = movementSign(
                       transaction.type,
-                      transaction.type === "transfer" && fixedAccountId
+                      transaction.type === "transfer" && viewedAccountId
                         ? isInboundTransfer
                         : undefined,
                     );
@@ -1422,11 +1593,22 @@ export function TransactionBrowser({
                     const frozenAccount = frozenAccountOf(transaction);
                     const rowReason = frozenAccount ? frozenReason(frozenAccount) : undefined;
                     const rowReasonId = `${frozenRowReasonId}-${transaction.id}`;
+                    const named = rowName(
+                      transaction.payee,
+                      transaction.date,
+                      `${sign}${formatMoney(amount, currency)}`,
+                    );
                     const rowBlock = {
                       disabled: Boolean(rowReason),
-                      title: rowReason,
                       "aria-describedby": rowReason ? rowReasonId : undefined,
                     };
+                    const rowAction = (verb: string, act: () => void) => ({
+                      ...iconName(`${verb} ${named}`),
+                      ...rowBlock,
+                      ...(rowReason ? { title: rowReason } : {}),
+                      "aria-disabled": removing || undefined,
+                      onClick: removing ? undefined : act,
+                    });
                     return (
                       <tr
                         key={transaction.id}
@@ -1491,18 +1673,18 @@ export function TransactionBrowser({
                         </td>
                         <td>
                           {transaction.legs.length ? (
-                            // The largest share names the row, with a badge for
-                            // the rest: a stacked list has nowhere to go in a
-                            // table already inside a horizontal scroller.
+                            // One share names the row, with a badge for the
+                            // rest: a stacked list has nowhere to go in a table
+                            // already inside a horizontal scroller.
                             <div className="cell-with-badge">
-                              {largestLeg(transaction.legs)?.category ? (
+                              {splitCategory ? (
                                 <Link
                                   to={{
-                                    pathname: `/categories/${largestLeg(transaction.legs)!.category!.id}`,
-                                    search: withoutLedgerText(location.search),
+                                    pathname: `/categories/${splitCategory.id}`,
+                                    search: withoutListFilters(location.search),
                                   }}
                                 >
-                                  {largestLeg(transaction.legs)!.category!.name}
+                                  {splitCategory.name}
                                 </Link>
                               ) : (
                                 <span className="subtle">Uncategorized</span>
@@ -1521,7 +1703,7 @@ export function TransactionBrowser({
                             <Link
                               to={{
                                 pathname: `/categories/${transaction.category.id}`,
-                                search: withoutLedgerText(location.search),
+                                search: withoutListFilters(location.search),
                               }}
                             >
                               {transaction.category.name}
@@ -1531,9 +1713,8 @@ export function TransactionBrowser({
                           )}
                         </td>
                         <td className={`align-right money ${moneyClass}`}>
-                          {sign}
-                          {formatMoney(amount, currency)}
-                          {!fixedAccountId &&
+                          {signedMoney(sign, amount, currency)}
+                          {!viewedAccountId &&
                           transaction.type === "transfer" &&
                           transaction.sourceCurrency !== transaction.destinationCurrency ? (
                             <small>
@@ -1557,18 +1738,16 @@ export function TransactionBrowser({
                             screen reader's list of buttons read fifty
                             identical "Edit"s (web.md 9.8). */}
                               <button
-                                aria-label={`Restore ${transaction.payee}`}
-                                {...rowBlock}
-                                onClick={() =>
+                                {...rowAction("Restore", () =>
                                   deleteMutation.mutate({
                                     transaction,
                                     deleted: false,
-                                  })
-                                }
+                                  }),
+                                )}
                               >
                                 <RotateCcw size={16} />
                               </button>
-                              <RowMenu label={`Actions for ${transaction.payee}`}>
+                              <RowMenu label={`Actions for ${named}`}>
                                 <button onClick={() => setHistory(transaction)}>
                                   <History size={15} /> View history
                                 </button>
@@ -1576,28 +1755,22 @@ export function TransactionBrowser({
                             </>
                           ) : (
                             <>
-                              <button
-                                aria-label={`Edit ${transaction.payee}`}
-                                {...rowBlock}
-                                onClick={() => setEditing(transaction)}
-                              >
+                              <button {...rowAction("Edit", () => setEditing(transaction))}>
                                 <Pencil size={16} />
                               </button>
                               <button
-                                aria-label={`Delete ${transaction.payee}`}
-                                {...rowBlock}
-                                onClick={() =>
+                                {...rowAction("Delete", () =>
                                   rowDeletion.ask(transaction, () =>
                                     deleteMutation.mutate({
                                       transaction,
                                       deleted: true,
                                     }),
-                                  )
-                                }
+                                  ),
+                                )}
                               >
                                 <Trash2 size={16} />
                               </button>
-                              <RowMenu label={`Actions for ${transaction.payee}`}>
+                              <RowMenu label={`Actions for ${named}`}>
                                 {/* To the QUEUE, not the books: the copy lands
                                   on Staged prefilled, where it can be looked
                                   at before it counts, exactly like anything
@@ -1617,6 +1790,7 @@ export function TransactionBrowser({
                                 {transaction.joinId ? (
                                   <button
                                     {...rowBlock}
+                                    title={rowReason}
                                     onClick={() => setUndoing(transaction.joinId!)}
                                   >
                                     <Unlink size={15} /> Take this transfer apart
@@ -1638,7 +1812,7 @@ export function TransactionBrowser({
               totalCount={transactions.data?.totalCount ?? items.length}
               totalPages={transactions.data?.totalPages ?? 1}
               busy={transactions.isFetching}
-              itemLabel="transactions"
+              itemLabel={{ one: "transaction", many: "transactions" }}
               onPageChange={turnPage}
             />
           </div>
@@ -1647,6 +1821,7 @@ export function TransactionBrowser({
         <Skeleton height={120} label="Loading transactions…" />
       ) : (
         <EmptyState
+          level={heading.kind === "page" ? 2 : 3}
           icon={ArrowLeftRight}
           // Two screens, not one. `web.md` 12.1: "No transactions yet" and "no
           // transactions match this view" are different sentences with
@@ -1700,7 +1875,15 @@ export function TransactionBrowser({
                     .join(" ")
           }
           action={
-            canAdd ? <Button onClick={() => setEditing("new")}>Add transaction</Button> : undefined
+            canAdd ? (
+              <Button onClick={() => setEditing("new")}>Add transaction</Button>
+            ) : allowCreate && !narrowed && accounts.data?.length === 0 ? (
+              // The sentence above says to add an account first, which is not
+              // done on this page.
+              <Link className="button button-primary" to="/accounts">
+                Go to Accounts
+              </Link>
+            ) : undefined
           }
           guide={narrowed || heading.kind === "section" ? undefined : "track-your-spending"}
         />
@@ -1712,6 +1895,7 @@ export function TransactionBrowser({
             categories={categories.data ?? []}
             clone={draftFromTransaction(cloning)}
             initialMode="stage"
+            onSaved={(saved) => entrySaved(saved, "Added")}
             onDone={() => setCloning(null)}
           />
         ) : null}
@@ -1731,6 +1915,7 @@ export function TransactionBrowser({
             initialPayee={fixedPayee}
             initialTagId={fixedTagId}
             initialType={initialType}
+            onSaved={(saved) => entrySaved(saved, editing === "new" ? "Added" : "Saved")}
             onDone={() => setEditing(null)}
           />
         ) : null}
@@ -1748,6 +1933,10 @@ export function TransactionBrowser({
             initialDraft={templateDraftFromDraft(
               draftForTransactionForm(draftFromTransaction(savingTemplate)),
             )}
+            onSaved={({ name }) => {
+              startPress();
+              setBulkNotice(savedTemplateNotice(name));
+            }}
             onDone={() => setSavingTemplate(null)}
           />
         ) : null}
@@ -1766,6 +1955,10 @@ export function TransactionBrowser({
               draftForTransactionForm(draftFromTransaction(savingRecurrence)),
             )}
             initialAnchorDate={savingRecurrence.date}
+            onSaved={({ name }) => {
+              startPress();
+              setBulkNotice(savedRecurrenceNotice(name));
+            }}
             onDone={() => setSavingRecurrence(null)}
           />
         ) : null}
@@ -1830,18 +2023,18 @@ export function TransactionBrowser({
               bulkMutation.error.code === "DUPLICATE" &&
               bulkMutation.variables &&
               !bulkMutation.variables.allowDuplicates ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() =>
-                    bulkMutation.mutate({
-                      ...bulkMutation.variables!,
-                      allowDuplicates: true,
-                    })
-                  }
-                >
-                  Apply anyway
-                </Button>
+                <>
+                  <AlikeRows error={bulkMutation.error} />
+                  <div className="alert-action">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => applyAnyway(bulkMutation.variables!)}
+                    >
+                      Apply anyway
+                    </Button>
+                  </div>
+                </>
               ) : null}
             </Alert>
           ) : null}
@@ -1864,9 +2057,9 @@ export function TransactionBrowser({
 
           {explicitSelectionHasMissingRows ? (
             <Alert>
-              One or more selected transactions are no longer visible. Their captured versions are
-              preserved, but Account and Type are disabled. Clear the selection and review the
-              current list before changing those fields.
+              Some of the selected transactions are not on this page, so Category, Account and Type
+              cannot be changed here. To change one of those, clear the selection and select rows
+              from one page at a time.
             </Alert>
           ) : null}
 

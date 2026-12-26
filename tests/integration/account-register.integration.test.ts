@@ -8,13 +8,16 @@ import {
   getAccount,
   getAccountBalances,
   setAccountArchived,
+  updateAccount,
 } from "../../src/server/services/accounts.js";
+import { getAccountStatement } from "../../src/server/services/account-statement.js";
 import { createCategory } from "../../src/server/services/categories.js";
 import { getAccountRegister } from "../../src/server/services/reports.js";
 import {
   createTransaction,
   getTransaction,
   setTransactionDeleted,
+  updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -267,6 +270,245 @@ integration("the account register", () => {
     expect(register.closingBalance).toBe("0");
     expect(register.entries.some((entry) => entry.origin === "closing")).toBe(true);
     expect(register.archivedAt).not.toBeNull();
+  });
+
+  /**
+   * An opening balance put right later is still where the account began. By
+   * writing order alone it was listed after everything already on that day, so
+   * each running balance above it was out by the correction.
+   */
+  it("lists the opening balance first on its day, however late it was put right", async () => {
+    const { id, version } = await createAccount(actor, {
+      name: "Corrected",
+      type: "checking",
+      currency: "USD",
+      openingDate: "2026-01-05",
+      openingBalance: "100",
+    });
+    await createTransaction(
+      actor,
+      {
+        type: "withdrawal",
+        date: "2026-01-05",
+        payee: "Same day",
+        amount: "30",
+        fromAccountId: id,
+      } as never,
+      nextKey(),
+    );
+    await updateAccount(actor, id, { openingBalance: "150", expectedVersion: version });
+
+    const register = await getAccountRegister(actor, id, {});
+    expect(
+      register.entries.map(({ origin, amount, balanceAfter }) => [origin, amount, balanceAfter]),
+    ).toEqual([
+      ["opening", "100", "100"],
+      ["opening", "50", "150"],
+      ["transaction", "-30", "120"],
+    ]);
+  });
+
+  /** The statement nets a day, so it meets this only when the opening is moved onto one with entries. */
+  it("opens a statement on the opening balance when its date is moved", async () => {
+    const { id, version } = await createAccount(actor, {
+      name: "Moved opening",
+      type: "checking",
+      currency: "USD",
+      openingDate: "2026-01-04",
+      openingBalance: "100",
+    });
+    await createTransaction(
+      actor,
+      {
+        type: "withdrawal",
+        date: "2026-01-05",
+        payee: "Same day",
+        amount: "30",
+        fromAccountId: id,
+      } as never,
+      nextKey(),
+    );
+    await updateAccount(actor, id, { openingDate: "2026-01-05", expectedVersion: version });
+    const statement = await getAccountStatement(actor, id, {});
+    expect(statement.entries.map(({ origin, balance }) => [origin, balance])).toEqual([
+      ["opening", "100"],
+      ["transaction", "70"],
+    ]);
+  });
+
+  /** `origin` says what a posting is about; `adjustment` that it was not the first. */
+  it("names the entry behind each row, and what a later posting did to it", async () => {
+    const { id } = await createAccount(actor, {
+      name: "Marked",
+      type: "checking",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "100",
+    });
+    const entry = await createTransaction(
+      actor,
+      {
+        type: "withdrawal",
+        date: "2026-02-01",
+        payee: "Corner shop",
+        amount: "10",
+        fromAccountId: id,
+      } as never,
+      nextKey(),
+    );
+    const version = async () => (await getTransaction(actor, entry.id)).version;
+    await updateTransaction(actor, entry.id, {
+      draft: {
+        type: "withdrawal",
+        date: "2026-02-01",
+        payee: "Corner shop",
+        amount: "12",
+        fromAccountId: id,
+      },
+      expectedVersion: await version(),
+    });
+    await setTransactionDeleted(actor, entry.id, await version(), true, true);
+    await setTransactionDeleted(actor, entry.id, await version(), false, true);
+
+    const register = await getAccountRegister(actor, id, {});
+    expect(
+      register.entries.map(({ origin, payee, amount, adjustment }) => [
+        origin,
+        payee,
+        amount,
+        adjustment,
+      ]),
+    ).toEqual([
+      ["opening", null, "100", undefined],
+      ["transaction", "Corner shop", "-10", undefined],
+      ["transaction", "Corner shop", "-2", "correction"],
+      ["transaction", "Corner shop", "12", "reversal"],
+      ["transaction", "Corner shop", "-12", "restore"],
+    ]);
+    // A window that opens after the first posting still knows it was not the first.
+    const later = await getAccountRegister(actor, id, { start: "2026-02-01" });
+    expect(later.entries.map((row) => row.adjustment)).toEqual([
+      undefined,
+      "correction",
+      "reversal",
+      "restore",
+    ]);
+  });
+
+  it("marks an entry moved off the account as a correction, not as deleted", async () => {
+    const open = async (name: string) =>
+      (
+        await createAccount(actor, {
+          name,
+          type: "checking",
+          currency: "USD",
+          openingDate: "2026-01-01",
+          openingBalance: "0",
+        })
+      ).id;
+    const from = await open("Moved from");
+    const to = await open("Moved to");
+    const entry = await createTransaction(
+      actor,
+      {
+        type: "withdrawal",
+        date: "2026-02-01",
+        payee: "Wrong account",
+        amount: "10",
+        fromAccountId: from,
+      } as never,
+      nextKey(),
+    );
+    await updateTransaction(actor, entry.id, {
+      draft: {
+        type: "withdrawal",
+        date: "2026-02-01",
+        payee: "Wrong account",
+        amount: "10",
+        fromAccountId: to,
+      },
+      expectedVersion: (await getTransaction(actor, entry.id)).version,
+    });
+    const marks = async (id: string) =>
+      (await getAccountRegister(actor, id, {})).entries.map((row) => row.adjustment);
+    expect(await marks(from)).toEqual([undefined, "correction"]);
+    // And unmarked where it went, because there it is the entry and not a
+    // correction to anything the account had.
+    expect(await marks(to)).toEqual([undefined]);
+  });
+
+  /**
+   * A move writes a deleted entry and voids it in one transaction, so its two
+   * postings carry one instant: neither said it was the reversal, and which
+   * came first was the order of two random ids.
+   */
+  it("marks what undid an entry that arrived deleted, after what it undid", async () => {
+    const open = async (name: string) =>
+      (
+        await createAccount(actor, {
+          name,
+          type: "checking",
+          currency: "USD",
+          openingDate: "2026-01-01",
+          openingBalance: "0",
+        })
+      ).id;
+    const [here, there] = [await open("Arrivals"), await open("Arrivals too")];
+    const said = { date: "2026-04-01", payee: "Arrived deleted" };
+    const legs = [
+      { amount: "4", categoryId: null },
+      { amount: "3", categoryId: null },
+    ];
+    const drafts: Record<string, unknown>[] = [
+      { ...said, type: "withdrawal", amount: "7", fromAccountId: here },
+      { ...said, type: "withdrawal", amount: "7", fromAccountId: here, legs },
+      { ...said, type: "deposit", amount: "7", toAccountId: here },
+      { ...said, type: "transfer", sourceAmount: "7", fromAccountId: here, toAccountId: there },
+      { ...said, type: "transfer", sourceAmount: "7", fromAccountId: there, toAccountId: here },
+    ];
+    for (const [index, draft] of [...drafts, ...drafts, ...drafts].entries()) {
+      const { id } = await getDb().transaction(async (tx) => {
+        const written = await createTransaction(
+          actor,
+          draft as never,
+          `void-0000${index}`,
+          true,
+          tx,
+        );
+        return setTransactionDeleted(actor, written.id, written.version, true, false, {}, tx);
+      });
+      const { entries } = await getAccountRegister(actor, here, {});
+      const lines = entries.filter((entry) => entry.transactionId === id);
+      const outward = draft.fromAccountId === here;
+      const half = lines.length / 2;
+      expect(
+        lines.map((line) => [line.amount.startsWith("-"), line.adjustment ?? null]),
+        JSON.stringify(draft),
+      ).toEqual(lines.map((_, at) => (at < half ? [outward, null] : [!outward, "reversal"])));
+      expect(lines.length).toBeGreaterThan(1);
+    }
+  });
+
+  it("tells an account coming back out of the archive from its closing", async () => {
+    const { id } = await createAccount(actor, {
+      name: "Away and back",
+      type: "savings",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "40",
+    });
+    for (const archived of [true, false, true]) {
+      await setAccountArchived(actor, id, (await getAccount(actor, id)).version, archived);
+    }
+    const register = await getAccountRegister(actor, id, {});
+    expect(
+      register.entries.map(({ origin, amount, adjustment }) => [origin, amount, adjustment]),
+    ).toEqual([
+      ["opening", "40", undefined],
+      ["closing", "-40", undefined],
+      ["closing", "40", "reversal"],
+      ["closing", "-40", undefined],
+    ]);
   });
 
   it("refuses an account that is not this person's", async () => {

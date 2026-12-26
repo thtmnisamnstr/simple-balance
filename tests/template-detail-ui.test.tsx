@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import TemplateDetailPage from "../src/client/pages/TemplateDetailPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
@@ -67,11 +67,15 @@ describe("a template's type badge", () => {
   ] as const)("draws a %s in the register's color", async (type, label, tone) => {
     renderPage(type);
     // The type filter's options say the same word, so the badge is the one
-    // inside a `.badge`.
-    const badges = (await screen.findAllByText(label))
-      .map((element) => element.closest(".badge"))
-      .filter((badge) => badge !== null);
-    expect(badges).toHaveLength(1);
-    expect(badges[0]).toHaveClass(tone);
+    // inside a `.badge`. It comes with the template, which the list below it
+    // does not wait for.
+    await waitFor(() => {
+      const badges = screen
+        .getAllByText(label)
+        .map((element) => element.closest(".badge"))
+        .filter((badge) => badge !== null);
+      expect(badges).toHaveLength(1);
+      expect(badges[0]).toHaveClass(tone);
+    });
   });
 });

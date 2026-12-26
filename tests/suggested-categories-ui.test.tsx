@@ -121,14 +121,15 @@ const openQueue = async (rows: StagedTransaction[], now = rows) => {
   window.history.replaceState(null, "", "/staged");
   wrapped(<StagingPage />);
   await screen.findByRole("checkbox", {
-    name: `Select ${(rows[0]!.draft as { payee: string }).payee}`,
+    name: new RegExp(`^Select ${(rows[0]!.draft as { payee: string }).payee},`),
   });
   return sent;
 };
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const commit = (payee: string) => press(new RegExp(`^Commit ${payee},`));
 const tick = (payee: string) =>
-  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${payee}` }));
+  fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(`^Select ${payee},`) }));
 const question = () => screen.findByRole("dialog", { name: /^Use the suggested categor/ });
 const commits = (sent: Sent[]) =>
   sent.filter(({ path, body }) => path.endsWith("/commit") && !body.dryRun);
@@ -199,7 +200,7 @@ describe("a suggested category in the queue", () => {
 
   it("asks nothing where no row has one", async () => {
     const sent = await openQueue([unknown]);
-    press("Commit Somebody new");
+    commit("Somebody new");
     await waitFor(() => expect(commits(sent)).toHaveLength(1));
   });
 
@@ -243,7 +244,7 @@ describe("a suggested category in the queue", () => {
       draft: { ...unknown.draft, payee: "Rent", categoryId: household.id },
     });
     const sent = await openQueue([filed]);
-    press("Commit Rent");
+    commit("Rent");
     await waitFor(() => expect(commits(sent)).toHaveLength(1));
     expect(sent).toHaveLength(1);
   });
@@ -269,15 +270,15 @@ describe("a suggested category in the queue", () => {
     );
     press(/^Use Groceries for Corner shop/);
     await waitFor(() => expect(screen.queryByText(/^Suggested:/)).toBeNull());
-    press("Commit Corner shop");
+    commit("Corner shop");
     await waitFor(() => expect(commits(sent)).toHaveLength(1));
     expect(commits(sent)[0]!.body).toMatchObject({ expectedVersions: { [shop.id]: 2 } });
   });
 
   it("commits one row after another without waiting for the first to be checked", async () => {
     const sent = await openQueue([shop, bakery]);
-    press("Commit Corner shop");
-    press("Commit Bakery");
+    commit("Corner shop");
+    commit("Bakery");
     // One question at a time, and neither row is dropped for the other's.
     for (const payee of ["Corner shop", "Bakery"]) {
       await waitFor(async () =>
@@ -299,7 +300,7 @@ describe("a suggested category in the queue", () => {
     const read = () =>
       vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/v1/categories"))
         .length;
-    for (const button of [/^Use Groceries for Corner shop/, "Commit Somebody new"]) {
+    for (const button of [/^Use Groceries for Corner shop/, /^Commit Somebody new,/]) {
       const before = read();
       press(button);
       await waitFor(() => expect(read()).toBeGreaterThan(before));
@@ -309,7 +310,7 @@ describe("a suggested category in the queue", () => {
   it("asks about a single row by name, after whether it is a repeat", async () => {
     const repeat = row(5, "Corner shop", groceries, { likelyDuplicateOfId: shop.id });
     const sent = await openQueue([repeat]);
-    press("Commit Corner shop");
+    commit("Corner shop");
     fireEvent.click(
       within(await screen.findByRole("dialog", { name: "Commit this anyway?" })).getByRole(
         "button",
@@ -331,12 +332,12 @@ describe("a suggested category in the queue", () => {
   it("gives focus back to the row's Commit, after one question or two", async () => {
     const repeat = row(5, "Corner shop", groceries, { likelyDuplicateOfId: shop.id });
     await openQueue([repeat]);
-    const commit = screen.getByRole("button", { name: "Commit Corner shop" });
-    commit.focus();
-    fireEvent.click(commit);
+    const button = screen.getByRole("button", { name: /^Commit Corner shop,/ });
+    button.focus();
+    fireEvent.click(button);
     fireEvent.click(await screen.findByRole("button", { name: "Commit anyway" }));
     fireEvent.click(within(await question()).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(commit).toHaveFocus());
+    await waitFor(() => expect(button).toHaveFocus());
   });
 
   it("stops holding a ticked row back once it is no longer like another", async () => {
@@ -367,7 +368,7 @@ describe("a suggested category in the queue", () => {
     press("Commit selected");
     await screen.findByText(/Not this one\./);
     refuse = false;
-    press("Commit Bus");
+    commit("Bus");
     await screen.findByText("Bus committed.");
     expect(screen.queryByText(/Not this one\./)).toBeNull();
   });

@@ -29,12 +29,18 @@ const CloseMenu = createContext<() => void>(() => undefined);
 export function FilterMenu({
   label,
   summary,
+  narrows = false,
   children,
 }: {
   /** The control's name, "Filter by account". */
   label: string;
   /** What it is set to, which is all it shows while it is shut. */
   summary: string;
+  /**
+   * Whether what it is set to leaves anything out of the page. For paper, which
+   * drops a control still at everything; a native select says so by its value.
+   */
+  narrows?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -76,6 +82,7 @@ export function FilterMenu({
         type="button"
         className="input select filter-menu-trigger"
         aria-label={label === summary ? label : `${label}: ${summary}`}
+        data-narrows={narrows ? "" : undefined}
         aria-expanded={open}
         aria-controls={open ? popover : undefined}
         onClick={() => setOpen(!open)}
@@ -188,7 +195,7 @@ export function SetFilter({
   ];
 
   return (
-    <FilterMenu label={`Filter by ${noun.one}`} summary={summary}>
+    <FilterMenu label={`Filter by ${noun.one}`} summary={summary} narrows={chosen.length > 0}>
       <ReadFailures reads={[[noun.many, error]]} />
       {loading ? <Skeleton height={28} label={`Loading ${noun.many}…`} /> : null}
       {listed.length ? (
@@ -284,5 +291,24 @@ export function TagFilter({
       loading={!loaded && !error}
       error={error}
     />
+  );
+}
+
+/**
+ * Only the entries nobody has filed. There is no filter by category beside it,
+ * because a category has a page of its own; what has none had nowhere.
+ */
+export function UncategorizedOnly({
+  on,
+  onChange,
+}: {
+  on: boolean;
+  onChange: (only: boolean) => void;
+}) {
+  return (
+    <label className="check-label">
+      <input type="checkbox" checked={on} onChange={(event) => onChange(event.target.checked)} />
+      Uncategorized only
+    </label>
   );
 }

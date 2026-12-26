@@ -149,6 +149,32 @@ describe("reviewing two records of one payment", () => {
     expect(screen.getAllByRole("button", { name: /save changes/i })).toHaveLength(2);
   });
 
+  /** Asked for with the archived ones, or the note says a name typed is a new category. */
+  it("knows an archived category by its name", async () => {
+    stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview);
+    const listed = vi.fn();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname !== "/api/v1/categories") return answer(input, init);
+      listed(url.search);
+      const old = {
+        ...categories[0],
+        id: "cat-3",
+        name: "Tea",
+        archivedAt: "2026-01-01T00:00:00Z",
+      };
+      return Response.json(
+        url.searchParams.get("includeArchived") === "true" ? [...categories, old] : categories,
+      );
+    });
+    renderReview();
+    await screen.findByLabelText("The new staged row");
+    const [field] = screen.getAllByPlaceholderText("Type to search or add");
+    fireEvent.change(field!, { target: { value: "tea" } });
+    expect(field).toHaveAccessibleDescription(/“Tea” is archived/);
+  });
+
   /**
    * Which way each moved, in the figure itself. The page asks whether two
    * records are one payment, and a deposit and a withdrawal of the same amount
@@ -269,6 +295,28 @@ describe("reviewing two records of one payment", () => {
    * red "Staged transaction not found" — the success looking exactly like a
    * failure. It now moves on instead, which is also the whole point of a queue.
    */
+  it("goes back to the list it was opened from, through as many rows as it takes", async () => {
+    const list = "?preset=last-month&importBatchId=batch-1";
+    stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview, [
+      "staged-1",
+      "staged-2",
+    ]);
+    renderReview(`/staged/duplicates${list}`);
+    const back = () => screen.findByRole("link", { name: "Back to queue" });
+    expect(await back()).toHaveAttribute("href", `/staged${list}`);
+    expect(await screen.findByRole("link", { name: "Next" })).toHaveAttribute(
+      "href",
+      `/staged/duplicates/staged-2${list}`,
+    );
+
+    await screen.findByLabelText("The new staged row");
+    fireEvent.click(screen.getByRole("button", { name: /delete this staged row/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" }));
+    await vi.waitFor(() => expect(window.location.pathname).toBe("/staged/duplicates/staged-2"));
+    expect(window.location.search).toBe(list);
+    expect(await back()).toHaveAttribute("href", `/staged${list}`);
+  });
+
   it("moves to the next one when the row it is about is dropped", async () => {
     stub({ first: stagedSide, second: committedSide } as StagedDuplicateReview, [
       "staged-1",

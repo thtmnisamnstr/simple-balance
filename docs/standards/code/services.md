@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-797 top-level declarations across 44 modules, 311 of them exported functions.
+850 top-level declarations across 44 modules, 323 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 797 declarations — everything at the top level of the
+three rows count the same 850 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 156 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 184 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 457 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 157 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 191 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 502 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 134 of the 156 are exported and
-74 of the 184 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 135 of the 157 are exported and
+80 of the 191 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -100,7 +100,7 @@ first half alone — which reads as a rule about a parameter rather than a rule
 about every query below it.
 
 **One named exception.** `revokeAllConnectedApps(userId: string, …)`
-(`src/server/services/connected-apps.ts:352`)
+(`src/server/services/connected-apps.ts:357`)
 takes a bare id because both its callers run where no `Actor` exists yet: one
 from a session (`identity.user.id`) and one from a password reset, which happens
 before anybody has signed in. Neither reads the id from the request, which is
@@ -273,7 +273,7 @@ it hands `inBatches` its own transaction, and more than `BATCH_ROWS` rows on one
 throws.
 
 `withTransaction` joins the caller's transaction when it is given one and opens
-its own when it is not (`src/server/db/client.ts:136`). 49 declarations here
+its own when it is not (`src/server/db/client.ts:157`). 49 declarations here
 take that parameter. 45 of them are mutations, and every one of those 45 goes
 through the helper, which is the claim worth making and not the same one as the
 count of the parameter. The mass edit and delete reach it through `inBatches`.
@@ -284,7 +284,7 @@ says why those have one of their own.
 
 The other four are reads — `listAccounts`, `getEntitlement`,
 `userForStripeCustomer` and `listConnectedApps`
-(`src/server/services/connected-apps.ts:54`) — and all four join the same way,
+(`src/server/services/connected-apps.ts:59`) — and all four join the same way,
 with `transaction ?? getDb()`. Wrapping a read in a transaction of its own would
 buy nothing, so the helper is asked of mutations and a declaration that writes
 nothing is left alone rather than exempted by name. `transaction ?? getDb()` is
@@ -332,7 +332,7 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:415-448`, and every `runIdempotentMcpMutation` call under
+(`src/server/mcp.ts:416-449`, and every `runIdempotentMcpMutation` call under
 it) so that its idempotency record, the mutation and the audit events land on
 one connection and commit together. Take it away and an agent's write could
 record its idempotency key and then fail, leaving a key that answers for a
@@ -361,7 +361,7 @@ numbers above are today's and the test is what keeps the rule.
 **Binding**, for a write that changes something somebody edited. The caller sends
 the version it read; the service compares, throws `staleVersion` if it moved,
 and bumps on success
-(`updateAccount`, `src/server/services/accounts.ts:1161`).
+(`updateAccount`, `src/server/services/accounts.ts:1209`).
 
 This said "everywhere, no exceptions" for a release, and that was false in both
 halves by the time it was written. `setActiveAccounts` takes no expected version
@@ -394,7 +394,13 @@ mass-edit fingerprint holding the record is now stale and refuses its next
 save, over a change nobody made. The comparison reads values the way a screen
 does — amounts as numbers, blank and absent as the same thing, a JSON column by
 content — because a column hands back eighteen places and a request as many as
-somebody typed. A transaction compares its legs by id as well
+somebody typed. A draft is the exception that column rule cannot reach, because
+its blanks and its amounts are inside the JSON, so a staged row, a template and
+a recurrence are put through `comparableDraft` first: null, blank and an empty
+list are absent there and "12" is "12.00", at every depth. A tag such a draft
+named before there was one is compared as the tag it now is
+(`withStoredTagsFound`, `src/server/services/tags.ts`). A transaction
+compares its legs by id as well
 (`changesNothing`, `src/server/services/transactions.ts`), since a leg sent
 without one is a new leg even when its figures agree. Asking a record for the
 state it is already in — archiving an archived account, deleting a deleted
@@ -450,14 +456,14 @@ the caller supplied, it needs a key.
 
 The mechanism is worth understanding rather than copying. `getIdempotent` looks
 the key up **and hashes the request**
-(`src/server/services/helpers.ts:154-185`).
+(`src/server/services/helpers.ts:184-215`).
 Same key and same request returns the stored response. Same key and a
 *different* request is a `conflict`, because the caller has reused a key for
 something else and silently returning the old answer would be worse than
 refusing.
 
 The hash is over a canonicalized payload
-(`src/server/services/helpers.ts:237`):
+(`src/server/services/helpers.ts:267`):
 keys sorted, `undefined` dropped, dates as ISO strings. Without that, two
 identical requests whose JSON key order differed would hash differently and the
 retry would be refused.
@@ -495,7 +501,7 @@ it.
 **Binding.** Anything that decides "does this name already exist?" takes an
 advisory lock on that namespace first, and there are five namespaces:
 accounts, categories, payees, templates and recurrences
-(`src/server/services/helpers.ts:398-479`). Otherwise two concurrent requests
+(`src/server/services/helpers.ts:444-525`). Otherwise two concurrent requests
 both read "no", and both create.
 
 Accounts were the fifth and were added late, which is the point of listing them.
@@ -536,7 +542,7 @@ name would skip it correctly and still be wrong.
 Two more rules ride on the locks, and both live in comments a new path will not
 stumble on by itself. First, the order is fixed: all account locks in sorted id
 order, then the account namespace, then the category namespace, then the payee
-namespace (`src/server/services/helpers.ts:380-386`), then the template and
+namespace (`src/server/services/helpers.ts:426-432`), then the template and
 the recurrence locks, then the duplicate lock — the order adding or moving a
 Simple Balance file takes all three in, which is the one path that does, so a
 second path taking them the other way round would deadlock against it. Two writers that take the
@@ -545,7 +551,7 @@ order stops it. Second, the category lock is not only for paths deciding a name:
 a write that merely *references* a category takes it too, because a category
 delete counts references before it archives, and a create sitting between its
 ownership check and its insert is invisible to that count — the recurrence lands
-naming a dead category (`src/server/services/recurrences.ts:575-588`, and the
+naming a dead category (`src/server/services/recurrences.ts:576-589`, and the
 same guard in `transaction-templates.ts` and `budgets.ts`). A new write that
 names or references a category needs the lock even though no name is being
 invented.
@@ -571,7 +577,7 @@ merge held the payees and waited for that recurrence. It reads the row, takes
 the locks, and only then claims it.
 
 A sixth lock now sits in that range and is **not** part of the ordering.
-`lockBillingState` (`src/server/services/helpers.ts:454-470`) is the same
+`lockBillingState` (`src/server/services/helpers.ts:500-516`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
 `reconcileSubscription`, because Stripe guarantees no ordering between
 deliveries and two replicas holding snapshots of one subscription would
@@ -709,7 +715,10 @@ references, and a recurrence re-created the merged-away spelling on its next
 occurrence: the merge quietly undid itself on a schedule. The reference-
 counting guard (`countCategoryUses`) and the merge must agree about what a
 reference is; when the counter learns a new table, the merge learns it in the
-same change.
+same change. `categoriesInUse` is the third that has to: it decides what is
+tidied away after an edit left it empty, for many categories in one query, and
+it counts budgets where the guard does not. Somebody who deletes a category is
+told its budgets go with it, and nobody is asked about a tidy-up.
 
 Tags are the third thing merged this way, and deleting one is the same rewrite
 with nothing in its place. What names a tag is the entry, its parts, a waiting
@@ -765,9 +774,9 @@ instances. The class is `human`: no program knows which paths are siblings.
 
 **Binding.** The largest guard added in 0.2.0 is the account freeze, and it is
 built the only way a guard over a plan can be: `accountFreeze(tx, actor)`
-(`src/server/services/accounts.ts:821`) reads the entitlement **on the caller's
+(`src/server/services/accounts.ts:836`) reads the entitlement **on the caller's
 transaction**, and `assertAccountsWritable(freeze, ids)`
-(`src/server/services/accounts.ts:875`) refuses against what that read said.
+(`src/server/services/accounts.ts:892`) refuses against what that read said.
 Fifteen declarations across five modules take the freeze, and ten of them call
 the assertion.
 
@@ -778,7 +787,7 @@ at a moment no code observes, and a deployment that stops selling answers
 written on the way down would go on saying what it said then, and that last case
 would lock paying customers out of their own books. `ledger_account.active` is
 the person's choice and nothing else; `frozenAccountIds`
-(`src/shared/domain.ts:4595`) combines it with the entitlement at read time.
+(`src/shared/domain.ts:4657`) combines it with the entitlement at read time.
 
 The obvious alternative is to resolve the entitlement once at the edge — in the
 route, or in a middleware — and pass the answer down. It is wrong for the reason
@@ -790,13 +799,23 @@ filter in 2.2 does.
 Two details belong here because both look like mistakes.
 
 **The refusal is a validation error, not a conflict**, and the choice decides
-behavior two layers away: `validateDraft` catches a validation error and files
-it as an issue on the staged row, so a frozen account makes one import row
-repairable instead of killing the batch it arrived in. It is also what archiving
-already throws, and a frozen account is the same kind of no.
+behavior two layers away: `validateDraft` catches a validation error and hands
+it to the commit as that row's issue, so the refusal names the row. It is also
+what archiving already throws, and a frozen account is the same kind of no. The
+commit raises that refusal itself, both sentences with it, and not "Every
+selected row must be complete": the row is complete, and only the frozen
+sentence says what would let it through.
+
+**A waiting row stores no freeze either.** Its other issues are written when it
+is staged or edited, and a freeze written with them went on saying what the plan
+was that day: a row staged before a downgrade read Ready and could not be
+committed, and one staged after it needed review for good. So staging checks a
+draft with nothing frozen (`keepsWaiting`), and every read of the queue adds
+what the plan in force says now: `withFreeze` on a row in hand, `hasIssues` in
+the filter and the ordering.
 
 **The pool-side read is a second function, not an optional parameter.**
-`readAccountFreeze(actor)` (`src/server/services/accounts.ts:811`) exists for
+`readAccountFreeze(actor)` (`src/server/services/accounts.ts:826`) exists for
 `getAccount`, which holds no transaction. Giving `accountFreeze` an optional
 `tx` would have been one function instead of two, and it is exactly the shape
 2.1's second half forbids: a helper handed a transaction must never be able to
@@ -851,17 +870,17 @@ Ten update statements in this directory take it, in eight declarations, and
 every one argues it in a comment beside the write. They cross-cite each other,
 which is how you can tell it is one decision made once:
 
-- `setActiveAccounts` (`src/server/services/accounts.ts:948`) — "`active` is not
+- `setActiveAccounts` (`src/server/services/accounts.ts:980`) — "`active` is not
   part of `accountUpdateSchema` and nothing edits it through that path, so a
   bump here would invalidate the expected version in every form somebody had
   open for a reason that has nothing to do with what they were editing."
-- `markFittingAccountsActive` (`src/server/services/accounts.ts:903`) — the same
+- `markFittingAccountsActive` (`src/server/services/accounts.ts:935`) — the same
   column from the other direction, and it says "like `setActiveAccounts`".
-- `proposeDueOccurrences` (`src/server/services/recurrences.ts:328`) — "a tick
+- `proposeDueOccurrences` (`src/server/services/recurrences.ts:329`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
-  (`src/server/services/categories.ts:1452`, `:1506`,
-  `src/server/services/payees.ts:470`) — "a merge relabels what a recurrence
+  (`src/server/services/categories.ts:1535`, `:1589`,
+  `src/server/services/payees.ts:471`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
 - `rewriteSavedFilterTags` (`src/server/services/saved-filters.ts`) — the same
@@ -908,17 +927,17 @@ function that opened it is the one that releases it.**
 **Metrics.** `ledger_writes_total` names the books rather than the traffic, so a
 count standing for a write that rolled back is a lie about the books. Every
 service counts through `countAfterCommit`
-(`src/server/services/helpers.ts:213`), which counts immediately when the
+(`src/server/services/helpers.ts:243`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:446`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:447`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own
 counter, since a move is a path that adds transactions to the books.
 
 The keying is the part a new author gets wrong, and the source says so where it
-is written (`src/server/services/helpers.ts:205`): the queue is a
+is written (`src/server/services/helpers.ts:235`): the queue is a
 `WeakMap<DbTransaction, …>`. **A module-level queue would be shared between
 concurrent requests and one request could flush another's counts** — the worse
 bug in place of the one being fixed. Two requests hold two transaction objects,
@@ -929,7 +948,7 @@ collected whether anybody flushed it or not.
 nothing in it, so it is sent after the transaction that earned it commits, never
 inside it (`AGENTS.md`). `proposeDueOccurrences` collects what to announce
 through a callback and `runDueRecurrences` sends it outside, awaited rather than
-left running (`src/server/services/recurrences.ts:425`); the reminder sweep
+left running (`src/server/services/recurrences.ts:426`); the reminder sweep
 sends after `claimDueNotification`'s transaction has moved the watermark and
 committed.
 
@@ -1019,7 +1038,7 @@ the same new category end up on one category rather than two: the second
 lookup sees what the first created.
 ```
 
-(`src/server/services/categories.ts:205-207`, the docstring on
+(`src/server/services/categories.ts:220-222`, the docstring on
 `resolveDraftCategory` rather than the signature under it.)
 
 Run those in parallel and a split naming "Groceries" twice creates two
@@ -1066,7 +1085,7 @@ to be added to the list, and that is the honest limit of a source read.
 **Binding**, because it is the rule most recently got wrong.
 
 Resolving a category by name never widens the category it finds
-(`src/server/services/categories.ts:165`).
+(`src/server/services/categories.ts:180`).
 Widening to `both` was correct while an entry could only name a category of its
 own direction. It stopped being correct when a category running against the
 direction became a refund, and it stopped quietly: `both` agrees with whichever
@@ -1075,7 +1094,7 @@ instead of lowering the spending.
 
 Where the direction genuinely cannot decide — a name with nothing behind it yet
 — the caller says so with `categoryKind`
-(`src/server/services/categories.ts:220`), and that field is ignored when the
+(`src/server/services/categories.ts:235`), and that field is ignored when the
 category already exists, because that one has an answer already. Rows leaving
 the queue settle it before the first is written (`settleNewCategoryKinds`): what
 the rows being committed say, then what a row left waiting says against its own

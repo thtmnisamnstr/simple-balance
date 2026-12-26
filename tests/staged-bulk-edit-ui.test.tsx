@@ -55,6 +55,13 @@ const groceries: Category = {
   version: 1,
 };
 
+const archivedCategory: Category = {
+  ...groceries,
+  id: "44444444-4444-4444-8444-444444444440",
+  name: "Old category",
+  archivedAt: "2026-01-01T00:00:00.000Z",
+};
+
 function staged(
   id: string,
   draft: StagedDraft,
@@ -170,7 +177,7 @@ function stubQueue(
       if (url.pathname === "/api/v1/accounts") {
         return jsonResponse([checking, savings, euros, archivedAccount]);
       }
-      if (url.pathname === "/api/v1/categories") return jsonResponse([groceries]);
+      if (url.pathname === "/api/v1/categories") return jsonResponse([groceries, archivedCategory]);
       if (url.pathname === "/api/v1/payees/suggestions") return jsonResponse([]);
       return new Response("Not found", { status: 404 });
     }),
@@ -192,7 +199,7 @@ function renderStaging(filter = "") {
 }
 
 const select = (payee: string) =>
-  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${payee}` }));
+  fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(`^Select ${payee}`) }));
 
 async function openEditor() {
   fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
@@ -384,7 +391,7 @@ describe("editing staged rows in bulk", () => {
     expect(within(dialog).getByRole("button", { name: "Apply changes" })).toBeDisabled();
   });
 
-  it("leaves an archived account out of the list", async () => {
+  it("leaves an archived account or category out of the list", async () => {
     stubQueue([withdrawal]);
     renderStaging();
     expect(await screen.findByText("Market")).toBeInTheDocument();
@@ -398,6 +405,13 @@ describe("editing staged rows in bulk", () => {
       "Checking (USD)",
       "Savings (USD)",
       "Euro account (EUR)",
+    ]);
+
+    fireEvent.click(within(dialog).getByText("Change category"));
+    const filed = within(within(dialog).getByLabelText("New category")).getAllByRole("option");
+    expect(filed.map((option) => option.textContent)).toEqual([
+      "Uncategorized (clear)",
+      "Groceries",
     ]);
   });
 
@@ -486,7 +500,7 @@ describe("committing staged rows in bulk", () => {
     fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
     expect(await screen.findByText(new RegExp(changed))).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole("checkbox", { name: "Select Market" })).not.toBeChecked(),
+      expect(screen.getByRole("checkbox", { name: /^Select Market/ })).not.toBeChecked(),
     );
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });

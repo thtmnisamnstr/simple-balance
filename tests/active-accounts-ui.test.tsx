@@ -2,12 +2,13 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "../src/client/api.js";
 import { ActiveAccountChooser } from "../src/client/pages/AccountsPage.js";
 import { MAX_FREE_ACCOUNTS } from "../src/shared/domain.js";
 import { ruleFor, stylesheet } from "./support/css.js";
+import "./support/dialog.js";
 
 afterEach(() => {
   cleanup();
@@ -91,6 +92,7 @@ describe("choosing which accounts stay usable", () => {
     mount(firstChoice);
     expect(saveButton(), "the default is a choice, and the panel is for making it").toBeEnabled();
     fireEvent.click(saveButton());
+    fireEvent.click(screen.getByRole("button", { name: "Keep these accounts" }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0]).toEqual({
       method: "PUT",
@@ -202,6 +204,81 @@ describe("choosing which accounts stay usable", () => {
     fireEvent.click(boxFor("Account c"));
     fireEvent.click(boxFor("Account f"));
     expect(saveButton()).toBeEnabled();
+  });
+
+  /**
+   * The panel says this is picked once, and one press sent whatever was ticked,
+   * none at all included.
+   */
+  it("asks first, naming what stays and counting what freezes", async () => {
+    const saves = recordSaves();
+    mount(firstChoice);
+    fireEvent.click(saveButton());
+
+    const dialog = screen.getByRole("dialog", { name: "Keep these accounts in use?" });
+    expect(dialog).toHaveTextContent(
+      "Account a, Account b and Account c stay in use, and 2 accounts freeze.",
+    );
+    expect(dialog).toHaveTextContent(/You pick once/);
+    expect(dialog, "every place is filled").not.toHaveTextContent(/left free/);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(saves, "nothing is sent until it is answered").toHaveLength(0);
+  });
+
+  it("says so when fewer are ticked than the plan keeps", () => {
+    mount(firstChoice);
+    fireEvent.click(boxFor("Account b"));
+    fireEvent.click(boxFor("Account c"));
+    fireEvent.click(saveButton());
+    const one = screen.getByRole("dialog", { name: "Keep these accounts in use?" });
+    expect(one).toHaveTextContent("Account a stays in use, and 4 accounts freeze.");
+    expect(one).toHaveTextContent(
+      "Your plan keeps three, so two places are left free, and a frozen account can take one later.",
+    );
+    fireEvent.click(within(one).getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(boxFor("Account a"));
+    fireEvent.click(saveButton());
+    const none = screen.getByRole("dialog", { name: "Freeze every account?" });
+    expect(none).toHaveTextContent("No account stays in use, and all 5 freeze.");
+    expect(within(none).getByRole("button", { name: "Freeze every account" })).toBeInTheDocument();
+  });
+
+  it("says what each one is and holds, because the names are little to pick by", () => {
+    mount([
+      account("a", {
+        type: "credit_card",
+        currency: "EUR",
+        balance: "-40",
+        balancePresentation: { label: "Balance owed", amount: "40" },
+      }),
+      ...firstChoice.slice(1),
+    ]);
+    expect(boxFor("Account a").closest("label")).toHaveTextContent(
+      "Credit card · EUR · Balance owed €40.00",
+    );
+  });
+
+  it("counts what is ticked as ticked, and not as in use", () => {
+    // One place free: ticking an account into it said that every place was in
+    // use, and one tick too many read "4 of 3 in use".
+    mount([
+      account("b"),
+      account("c"),
+      account("d", { frozen: true, active: false }),
+      account("e", { frozen: true, active: false }),
+    ]);
+    fireEvent.click(boxFor("Account d"));
+    expect(screen.getByText("3 selected; your plan keeps 3")).toBeInTheDocument();
+    expect(screen.queryByText(/places are in use/)).toBeNull();
+    expect(screen.getByText(/What you have ticked fills every place/)).toBeInTheDocument();
+    cleanup();
+
+    mount(firstChoice);
+    fireEvent.click(boxFor("Account d"));
+    expect(screen.getByText("4 selected; your plan keeps 3")).toBeInTheDocument();
+    expect(screen.queryByText(/of 3 in use/)).toBeNull();
   });
 
   it("renders nothing at all when no account is frozen", () => {

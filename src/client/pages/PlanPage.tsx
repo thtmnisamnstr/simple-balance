@@ -736,12 +736,14 @@ function PaymentStep({
   prices,
   termsOfUseUrl,
   onDone,
+  onCancel,
 }: {
   pending: PendingConfirmation;
   prices: BillingStatus["prices"];
   termsOfUseUrl: string | undefined;
   /** Never rejects: whatever goes wrong after Stripe has confirmed is the page's to say. */
   onDone: (confirmed: Confirmed) => Promise<void>;
+  onCancel: () => void;
 }) {
   const stripe = useStripe();
   const elements = useElements();
@@ -749,6 +751,19 @@ function PaymentStep({
   const [busy, setBusy] = useState(false);
   const renewalTermsId = useId();
   const paying = pending.kind === "payment";
+  const form = useRef<HTMLFormElement>(null);
+  // Listened for on the document because focus starts on the panel around this
+  // form, and acted on only from inside that panel. Not while a confirmation
+  // is with Stripe, which closing the form would not call back.
+  useEffect(() => {
+    if (busy) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !(event.target instanceof Node)) return;
+      if (form.current?.closest("section")?.contains(event.target)) onCancel();
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [busy, onCancel]);
   // A first payment is the consent to a plan that renews, and it is not taken
   // beside terms that cannot say what the plan charges. Nothing opens this form
   // for one at an unknown price; this is the refresh that follows the press,
@@ -847,7 +862,7 @@ function PaymentStep({
   };
 
   return (
-    <form onSubmit={submit} className="panel-stack">
+    <form onSubmit={submit} className="panel-stack" ref={form}>
       {/* Cleared once the element holds a method it could confirm, because
           the element clears its own copy then and this one stayed. Only on
           `complete`: the element also reports an incomplete change in the
@@ -880,7 +895,7 @@ function PaymentStep({
           termsOfUseUrl={termsOfUseUrl}
         />
       ) : null}
-      <div className="form-actions">
+      <div className="form-actions plan-actions">
         <Button
           type="submit"
           loading={busy}
@@ -897,6 +912,9 @@ function PaymentStep({
             : pending.purpose === "settle"
               ? "Pay now"
               : "Pay and upgrade"}
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={onCancel}>
+          Cancel
         </Button>
       </div>
       <Note>
@@ -972,6 +990,24 @@ export function PlanPage({
   const refresh = async () => {
     setPending(null);
     await reread(queryClient);
+  };
+
+  /**
+   * The form put away unanswered. The button that opened it may have been
+   * replaced by the time it closes, so focus goes to the sentence saying that
+   * nothing happened. The plan is read again because a first payment left
+   * unfinished is offered by a button of its own.
+   */
+  const closed = async (form: PendingConfirmation) => {
+    setNotice({
+      kind: "info",
+      text:
+        form.kind === "payment"
+          ? "The payment was canceled. Nothing was charged."
+          : "Nothing was saved. Your payment method has not changed.",
+      focus: true,
+    });
+    await refresh();
   };
 
   /**
@@ -1397,10 +1433,17 @@ export function PlanPage({
   // The plan they are on is left out rather than drawn disabled, because
   // "You are on the annual plan already" is not true of one nobody has paid
   // for, and the button above it takes that payment under its own name.
+  //
+  // Left out as well once a failed renewal's grace has run out. The plan is not
+  // in force then, and "You are on the monthly plan already." stood beside a
+  // tab saying Free and beside Pay now, which is the way back.
+  const notInForce =
+    owingInterval ??
+    (subscription?.status === "past_due" && plan !== "plus" ? subscription.interval : null);
   const offers: BillingInterval[] = !billing.selling
     ? []
-    : owingInterval
-      ? [otherThan(owingInterval)]
+    : notInForce
+      ? [otherThan(notInForce)]
       : ["yearly", "monthly"];
   const offered = offers.filter(priced);
   const unpricedPlan =
@@ -1421,7 +1464,8 @@ export function PlanPage({
   // both prices by name, which was the same question only while both plans
   // were always offered together, and the wrong one once a first payment
   // leaves the other alone on the tab.
-  const movingDescribesButtons = offered.length > 0 && offered.length === offers.length;
+  // And nothing describes them under a grant, which holds every one of them.
+  const movingDescribesButtons = !granted && offered.length > 0 && offered.length === offers.length;
   // Undoing a cancellation turns renewal back on, which is the consent the
   // renewal terms are for, so the button doing it has them too: the plan
   // buttons' where those are drawn and name this plan, and its own otherwise.
@@ -1706,8 +1750,16 @@ export function PlanPage({
 
             {limit !== null && billing.accountsUsed !== null ? (
               <p>
-                {billing.accountsUsed} of {limit} places in use. Archiving or deleting an account
-                frees its place{frozen > 0 ? ", and a frozen account can then take it" : ""}.
+                {billing.accountsUsed} of {limit} places in use.{" "}
+                {/* Archiving frees nothing anybody can use while the choice is
+                    open: the next oldest account steps in. */}
+                {billing.activeChoicePending
+                  ? "Your oldest accounts hold them until you choose."
+                  : frozen > 0 && billing.accountsUsed < limit
+                    ? "A frozen account can take a free one, on Accounts."
+                    : `Archiving or deleting an account in use frees its place${
+                        frozen > 0 ? ", and a frozen account can then take it" : ""
+                      }.`}
               </p>
             ) : null}
 
@@ -1716,10 +1768,12 @@ export function PlanPage({
             {limit !== null && frozen > 0 ? (
               <p>
                 {frozen} of your accounts {frozen === 1 ? "is" : "are"} frozen: still readable and
-                counted in every total, and closed to changes
+                counted in every total, and closed to changes.{" "}
+                {/* "Until you choose which 3 stay usable" read as though
+                    choosing opened all of them again. */}
                 {billing.activeChoicePending
-                  ? ` until you choose which ${limit} stay usable. `
-                  : ". "}
+                  ? `You have not chosen which ${limit} stay usable yet. The rest stay frozen. `
+                  : ""}
                 <a href="/accounts">
                   {billing.activeChoicePending
                     ? "Choose which accounts stay usable"
@@ -1859,6 +1913,7 @@ export function PlanPage({
                   // here. Stripe has attached it to the customer; until the
                   // server pins it, dunning goes on retrying the one that failed.
                   onDone={(done) => confirmed(done, pending)}
+                  onCancel={() => void closed(pending)}
                 />
               </Elements>
             </section>
@@ -1870,7 +1925,16 @@ export function PlanPage({
                 <CreditCard size={19} />
               </span>
               <div>
-                <h2>{hasPlanToChange ? "Change your plan" : `Upgrade to ${PLAN_LABELS.plus}`}</h2>
+                {/* An offer only where one can be taken up. Somebody granted
+                    the paid plan was invited to upgrade to it, and so was
+                    everybody on a deployment that sells nothing. */}
+                <h2>
+                  {hasPlanToChange
+                    ? "Change your plan"
+                    : billing.selling && !granted
+                      ? `Upgrade to ${PLAN_LABELS.plus}`
+                      : "Plans"}
+                </h2>
                 {/* What the money buys, before the reassurance about stopping.
                     The tab described the plans by account count alone, which
                     left a customer on the pricing page and a customer on this
@@ -1899,7 +1963,7 @@ export function PlanPage({
             ) : null}
 
             {finishInterval && !paymentOpen ? (
-              <div className="form-actions">
+              <div className="form-actions plan-actions">
                 {subscription?.status === "unpaid" ? (
                   <Button
                     onClick={() => press(finishInterval, "settle", "finish")}
@@ -1921,7 +1985,7 @@ export function PlanPage({
             ) : null}
 
             {payableInterval && !paymentOpen ? (
-              <div className="form-actions">
+              <div className="form-actions plan-actions">
                 <Button
                   onClick={() => press(payableInterval, "settle", "pay")}
                   loading={working === "pay"}
@@ -1948,7 +2012,7 @@ export function PlanPage({
             ) : null}
 
             {offered.length > 0 ? (
-              <div className="form-actions">
+              <div className="form-actions plan-actions">
                 {/* The plan somebody is on stays disabled even while a switch
                     away from it is pending. Pressing it did let the switch go,
                     and it was the only thing that did while anything was for
@@ -2010,7 +2074,7 @@ export function PlanPage({
               />
             ) : null}
             {releaseInterval ? (
-              <div className="form-actions">
+              <div className="form-actions plan-actions">
                 <Button
                   variant="secondary"
                   onClick={() =>
@@ -2058,7 +2122,7 @@ export function PlanPage({
             ) : null}
 
             {subscription && !owing ? (
-              <div className="form-actions">
+              <div className="form-actions plan-actions">
                 <Button
                   variant="secondary"
                   onClick={() => {

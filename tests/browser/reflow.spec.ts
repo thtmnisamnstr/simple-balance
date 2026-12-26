@@ -436,12 +436,16 @@ test.describe("every page reflows", () => {
     await page.goto("/staged");
     await expect(page.getByRole("combobox", { name: /batch/i })).toBeVisible();
     await frame();
+    // The checkboxes may start a line, all of them together. A select may not.
     const rows = await page
       .locator(".filter-bar")
       .first()
       .evaluate((bar) =>
-        [...bar.children].map((child) => Math.round(child.getBoundingClientRect().top)),
+        [...bar.children]
+          .filter((child) => !child.matches(".filter-checks"))
+          .map((child) => Math.round(child.getBoundingClientRect().top)),
       );
+    expect(rows, "the search box, four selects and the batches").toHaveLength(6);
     if (new Set(rows).size > 1) misplaced.push(`Staged's filter bar wraps at 1440: tops ${rows}`);
 
     // Below 560px the sort group stacks on the bar's left edge like the

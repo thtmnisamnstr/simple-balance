@@ -43,6 +43,11 @@ Nothing is typed over. Correcting an entry posts the difference, and deleting on
 posts its reversal, so a figure you saw last month still reconciles with the
 entries that produced it.
 
+The last field of the edit form is **Bank reference**: what the bank calls that
+line on its statement, which is how the same line is found if it is imported
+again. A transfer has one from each bank. Correct it there if it is wrong, or
+clear it to take it off.
+
 Any row can be cloned, from its menu on either list. The copy opens the staging
 form prefilled and lands on Staged rather than in the books, because a copy is a
 proposal until somebody has looked at it — and it deliberately leaves the
@@ -54,7 +59,8 @@ recognize its own row in the copy and stay silent.
 A grocery run that is partly food, partly household and partly something for the
 dog is one transaction with three category legs. Press **Split across categories** on the category
 field, give each row its own amount, and the form tells you what is left to
-assign until it comes to nothing.
+assign until it comes to nothing. A row may name a category you do not have yet,
+and the form asks what kind each new one is.
 
 Each leg is attributed to its own category everywhere the money is reported:
 Overview, the category pages, the reports, and over MCP. Nothing is counted
@@ -347,11 +353,14 @@ discarded.
 
 ## Reading it back
 
-**Overview** covers balances, cash flow, spending by category and, once you have
-set one, where your budget stands, over any date range, and the range is in the URL, so you can
-link to it. It stops at today whatever range you pick, because money dated next
-month is not money you have. Each category in the spending panel links to its own
-page, carrying the range with it.
+**Overview** covers balances, income and expenses, spending by category and,
+once you have set one, where your budget stands, over any date range, and the
+range is in the URL, so you can link to it. A refund comes off the expenses it
+gives back and is never counted as income. It stops at today whatever range you
+pick, because money dated next month is not money you have. Each category in the
+spending panel links to its own page, carrying the range with it, and where
+there are more than the panel has room for it says how many and what they come
+to.
 
 **Reports** go further. Net worth and a balance sheet for what the accounts hold,
 income against expense and categories for what moved, a cash flow statement for
@@ -375,6 +384,9 @@ not tax advice. It adds up what you filed, and knows nothing about what is
 taxable. The **account statement** is one account between two dates the way a
 bank would write it, and prints.
 
+A figure called **Uncategorized**, on a report, the Overview or Budgets, opens
+the entries that have no category yet, ready to be filed.
+
 What you have a report or the transactions list narrowed to can be saved under a
 name and opened again from the menu or a bookmark. The address holds the filter's
 id and nothing it says, so a name you searched for is never in one. A range such
@@ -383,12 +395,14 @@ as **This month** is kept by name and moves on with the calendar.
 Every figure is per currency and none is ever added across them, because there are
 no exchange rates here to add them with.
 
-On the categories report, any category can be excluded from the view from its
-row's menu, because one outsized line flattens the rest of the chart. The
-excluded ones are named above the report and put back with a click; the report
-itself is not recalculated on the server and an agent reading over MCP sees
-every category either way — this is a reading choice, not a filter with
-consequences.
+On the categories report income and spending are added up apart, and each row
+says which of the two it is. The chart over it draws ten and adds the rest into
+one called Other, which the table under it lists in full. Any category can be
+excluded from the view from its row's menu, because one outsized line flattens
+the rest of the chart. The excluded ones are named above the report and put back
+with a click; the report itself is not recalculated on the server and an agent
+reading over MCP sees every category either way — this is a reading choice, not
+a filter with consequences.
 
 The cash flow statement will not agree with income and expense, and the gap is
 widest for whoever uses a credit card most: a purchase is an expense the day the
@@ -398,16 +412,19 @@ so rather than leaving it to be discovered.
 
 **An account's register** is every posting in date order with the balance before
 and after it. It is for finding mistakes rather than for analysis: where a balance
-is wrong, this is the row it went wrong on. Open an account and press **Show
-register**; it is fetched only when you ask, because most visits do not need it.
+is wrong, this is the row it went wrong on. Each row names the payee, and one
+that corrected, deleted or restored an entry says so. Open an account and press
+**Show register**; it is fetched only when you ask, because most visits do not
+need it.
 
-**Lists**: the transactions list, Staged transactions and the templates list sort
-by any column they show and page by number. The recurring list sorts but does not
-page, because it shows every recurrence you have — there are never enough of them
-for a second page. Activity is newest first and does not sort. It shows a
-hundred at a time, back to the first, and names the agent that did each thing.
-**View history** in a transaction's menu shows what happened to that one, from
-the staged row it came from.
+**Lists**: the transactions list, Staged transactions and the templates list
+sort by any column they show and page by number, and so does the recurring list.
+Transactions and Staged can be narrowed to **Uncategorized only**: what has no
+category, or has a part of a split without one. Transfers are never in it, since
+they have no category to be missing. Activity is newest first and does not sort.
+It shows a hundred at a time, back to the first, and names the agent that did
+each thing. **View history** in a transaction's menu shows what happened to that
+one, from the staged row it came from.
 
 ## Budgets
 
@@ -422,6 +439,15 @@ the 14th applies to that whole month rather than to half of it.
 not November's, so an amount set for a single period overrides the standing one
 for that period alone, and the report says which of the two produced each figure.
 Clearing the override puts the standing amount back.
+
+**A running budget can be changed in place.** **Edit** in its menu changes
+whatever its amount is worked out from — the amount itself, a fund's target and
+date, how many periods an average looks back over, the percentage — and whether
+it carries, when it ends and where it comes in the funding order. A change
+applies to every period the budget covers, past ones included. To leave the
+earlier ones as they were, end the budget and set another that starts after it.
+Deciding the amount another way is also a new budget: delete this one, or end
+it.
 
 **A refund lowers the category it came back to**, rather than raising income.
 Thirty back from the store makes groceries thirty lighter, because spending is
@@ -494,27 +520,28 @@ because the two answer differently and being given the wrong one makes every
 figure on the page wrong in the same direction. Put a category in a group by
 editing it.
 
-A group's line appears above the categories on the budget page, with what its
-categories spent between them. Moving a category into a group changes what that
-group spent in every past period too, because a group is a way of reading
-categories rather than a record of where they used to be. Nothing about the
-categories themselves changes. Nothing on a transaction ever names a group, so
-grouping changes no figure until you budget one, and deleting a group leaves
-every category exactly where it was.
+A group's line appears above the categories on the budget page, naming the
+categories in it, with what they spent between them and what they carried in.
+Moving a category into a group changes what that group spent in every past
+period too, because a group is a way of reading categories rather than a record
+of where they used to be. Nothing about the categories themselves changes.
+Nothing on a transaction ever names a group, so grouping changes no figure until
+you budget one, and deleting a group leaves every category exactly where it was.
 
 **A budget that carries is an envelope, and the page says what is left to
 assign.** That figure is the money in the accounts the budget is about, less
 what every envelope with money still in it has already claimed. It sits below
 your bank balance on purpose, for two reasons: envelopes have claimed the rest,
 and an account can be left out of the budget entirely — uncheck "The budget is
-about the money in this account" when you add or edit one. Cards are counted by
+about the money in this account" when you add or edit one. The page names the
+ones that are left out. Cards are counted by
 default, because spending on a card empties an envelope even though no cash has
 moved yet.
 
 **"What happens next" projects your balances forward.** It walks each period
-from what your accounts hold today. Nothing in it has happened: it is what the
-balances would do if nothing changed, and the page never calls a projected
-figure a balance.
+from what your accounts hold today, which is written over the table. Nothing in
+it has happened: it is what the balances would do if nothing changed, and the
+page never calls a projected figure a balance.
 
 Choose how far ahead, and what to count. By default it counts your recurring
 transactions plus what you usually spend — the average of recent finished
@@ -591,19 +618,21 @@ and nothing is deleted. What it refuses is change. No new entry, no edit to or
 deletion of an entry it holds, and no rename; a payee or category merge that
 would rewrite one of its entries is refused whole rather than done in part. It
 can still be put away: archived, or deleted while nothing is on it. Upgrading makes every account usable
-again.
+again. While you have not yet chosen which three to keep, Overview says so and
+how many are frozen.
 
 **Which accounts stay usable is chosen once.** When a plan starts limiting you,
 the Accounts page opens a panel headed **Choose which accounts stay usable**,
 and until you answer it your oldest accounts in use are the usable ones, so
 those are the ones checked to begin with. Check the ones you want, up to three,
-and press **Save which accounts are usable**. Keeping the three already checked
-is an answer like any other, so the button is ready for it, and the question
-stays open until you press it. Once you have saved, the panel reads **Accounts
-you are using**, the chosen accounts are marked **In use**, and they stay in use
-until you archive or delete one. Nothing trades an account in use for a frozen
-one, because being able to swap them back and forth whenever you liked would be
-the same as having all of them.
+and press **Save which accounts are usable**. It asks first, naming the ones
+that stay in use and how many freeze. Keeping the three already checked is an
+answer like any other, so the button is ready for it, and the question stays
+open until you press it. Once you have saved, the panel reads **Accounts you are
+using**, the chosen accounts are marked **In use**, and they stay in use until
+you archive or delete one. Nothing trades an account in use for a frozen one,
+because being able to swap them back and forth whenever you liked would be the
+same as having all of them.
 
 Archiving or deleting an account you are using opens up its place. A frozen
 account can then take it: check it in the same panel and press **Bring these

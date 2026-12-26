@@ -18,6 +18,7 @@ import {
   getBulkTransactionSelection,
   listTransactions,
   updateTransaction,
+  setTransactionDeleted,
 } from "../../src/server/services/transactions.js";
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -155,14 +156,29 @@ integration("what a split looks like in the reports", () => {
     }
   });
 
-  it("sorts a split under the first of its categories alphabetically", async () => {
-    const page = await listTransactions(actor, {
-      limit: 50,
-      sort: "category",
-      direction: "asc",
-    });
-    // Food for the flat row, Household for the split: Household beats Pets.
-    expect(page.items.map((item) => item.id)).toEqual([flatId, splitId]);
+  /** The one its row shows. Under any other it reads as a row out of place. */
+  it("sorts a split under its largest share's category", async () => {
+    const { id: motoring } = await createCategory(actor, { name: "Motoring", kind: "expense" });
+    const between = await createTransaction(
+      actor,
+      {
+        type: "withdrawal",
+        date: "2026-03-02",
+        payee: "Garage",
+        fromAccountId: checkingId,
+        categoryId: motoring,
+        amount: "5",
+      } as never,
+      "splits-sorted-between",
+    );
+    const sorted = async (direction: "asc" | "desc") =>
+      (await listTransactions(actor, { limit: 50, sort: "category", direction })).items.map(
+        (item) => item.id,
+      );
+    // Food, Motoring, and Pets for a split of Pets 60 and Household 40.
+    expect(await sorted("asc")).toEqual([flatId, between.id, splitId]);
+    expect(await sorted("desc")).toEqual([splitId, between.id, flatId]);
+    await setTransactionDeleted(actor, between.id, between.version, true);
   });
 
   it("hands a reader the legs it needs to edit them, and leaves the zeroed ones out", async () => {

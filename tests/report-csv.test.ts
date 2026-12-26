@@ -61,17 +61,59 @@ const categories: Report = {
 const nothing = new Map<string, string>();
 
 describe("a report's file", () => {
-  it("holds every row on the page, in order, under the page's own headings", () => {
+  it("holds every row on the page, in order, each under its own side's sum", () => {
     const { headings, lines } = read(reportCsv(categories, "Category", nothing));
     expect(headings).toEqual(["Currency", "Category", "Jan 1, 2026", "Feb 1, 2026", "Total"]);
     expect(lines.map((line) => [line["Currency"], line["Category"]])).toEqual([
-      ["USD", "Rent"],
-      ["USD", "'=SUM(A1)"],
-      ["USD", "Pay (archived)"],
-      ["USD", "Total filed"],
-      ["EUR", "Rent"],
-      ["EUR", "Total filed"],
+      ["USD", "Rent (expense)"],
+      ["USD", "'=SUM(A1) (expense)"],
+      ["USD", "Pay (income) (archived)"],
+      ["USD", "Total income"],
+      ["USD", "Total spending"],
+      ["EUR", "Rent (expense)"],
+      // Nothing came in in euros, so there is no sum of nothing.
+      ["EUR", "Total spending"],
     ]);
+    // Both are amounts, and one sum of the two was income plus spending.
+    expect(lines[3]).toMatchObject({ "Jan 1, 2026": "50", "Feb 1, 2026": "0", Total: "50" });
+    expect(lines[4]).toMatchObject({
+      "Jan 1, 2026": "1012.345678901234567891",
+      "Feb 1, 2026": "997.5",
+      Total: "2009.845678901234567891",
+    });
+  });
+
+  it("does not say a side twice where the server already named two rows apart", () => {
+    const both: Report = {
+      ...categories,
+      currencies: [
+        {
+          currency: "USD",
+          rows: [
+            row("expense:trip", "Trip (expense)", ["5.00", "0"]),
+            row("income:trip", "Trip (income)", ["1.00", "0"], { kind: "income" }),
+          ],
+          totals: ["6.00", "0"],
+        },
+      ],
+    };
+    expect(
+      read(reportCsv(both, "Category", nothing)).lines.map((line) => line["Category"]),
+    ).toEqual(["Trip (expense)", "Trip (income)", "Total income", "Total spending"]);
+  });
+
+  it("calls the trial balance's sum the check it is", () => {
+    const trial: Report = {
+      ...categories,
+      report: "trial-balance",
+      accumulation: "historical",
+      currencies: [categories.currencies[0]!],
+    };
+    expect(reportTables(trial, nothing)[0]!.footers).toMatchObject([
+      { label: "Total, zero when the books are whole" },
+    ]);
+    // And its rows go by their names: no account is earned or spent.
+    expect(read(reportCsv(trial, "Account", nothing)).lines[0]!["Account"]).toBe("Rent");
   });
 
   it("keeps every decimal place, and leaves a negative figure a number", () => {
@@ -86,15 +128,15 @@ describe("a report's file", () => {
   it("leaves out what the page leaves out, and adds the rest up again", () => {
     const { lines } = read(reportCsv(categories, "Category", new Map([["expense:rent", "Rent"]])));
     expect(lines.map((line) => line["Category"])).toEqual([
-      "'=SUM(A1)",
-      "Pay (archived)",
-      "Total filed",
-      "Total filed",
+      "'=SUM(A1) (expense)",
+      "Pay (income) (archived)",
+      "Total income",
+      "Total spending",
     ]);
-    expect(lines[2]).toMatchObject({
-      "Jan 1, 2026": "62.345678901234567891",
+    expect(lines[3]).toMatchObject({
+      "Jan 1, 2026": "12.345678901234567891",
       "Feb 1, 2026": "-2.5",
-      Total: "59.845678901234567891",
+      Total: "9.845678901234567891",
     });
   });
 
@@ -104,7 +146,7 @@ describe("a report's file", () => {
       report: "tags",
       currencies: [{ ...categories.currencies[0]!, totals: [] }],
     };
-    expect(reportTables(tags, nothing)[0]!.footer).toBeNull();
+    expect(reportTables(tags, nothing)[0]!.footers).toEqual([]);
     expect(read(reportCsv(tags, "Tag", nothing)).lines).toHaveLength(3);
   });
 
@@ -147,7 +189,7 @@ describe("a report's file", () => {
     ]);
     expect(Object.values(lines[0]!)).toEqual([
       "USD",
-      "Rent",
+      "Rent (expense)",
       "10.00",
       "1.00",
       "20.00",
@@ -155,14 +197,7 @@ describe("a report's file", () => {
       "30",
       "3.00",
     ]);
-    expect(Object.values(lines[2]!).slice(2)).toEqual([
-      "110.00",
-      "31.00",
-      "220.00",
-      "42.00",
-      "330",
-      "73",
-    ]);
+    expect(Object.values(lines[2]!).slice(2)).toEqual(["110", "31", "220", "42", "330", "73"]);
   });
 
   it("adds both years up again without a row the page leaves out", () => {

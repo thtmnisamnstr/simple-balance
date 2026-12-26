@@ -19,6 +19,9 @@ const accounts = [
   { id: SAVINGS, name: "Savings", type: "savings", currency: "USD", archivedAt: null },
 ];
 
+const CLOSED = "44444444-4444-4444-8444-444444444444";
+const closed = { ...accounts[0]!, id: CLOSED, name: "Old card", archivedAt: "2026-01-01" };
+
 const LISBON = "33333333-3333-4333-8333-333333333333";
 let tags = [{ id: LISBON, name: "Lisbon", version: 1 }];
 
@@ -28,7 +31,10 @@ function open(path: string, props: Partial<Parameters<typeof TransactionBrowser>
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin);
-      if (url.pathname === "/api/v1/accounts") return Response.json(accounts);
+      if (url.pathname === "/api/v1/accounts") {
+        const every = url.searchParams.get("includeArchived") === "true";
+        return Response.json(every ? [...accounts, closed] : accounts);
+      }
       if (url.pathname === "/api/v1/tags") return Response.json({ items: tags, nextCursor: null });
       if (url.pathname === "/api/v1/csv/export") return new Response("date\r\n");
       if (url.pathname.endsWith("transactions")) {
@@ -101,6 +107,16 @@ describe("the register on some of the accounts", () => {
     );
     expect(new URLSearchParams(window.location.search).get("accounts")).toBe(SAVINGS);
     expect(await screen.findByText(/Clear the account filter/)).toBeInTheDocument();
+  });
+
+  // Its entries are in the list, so it is one of the accounts they can be on.
+  it("offers an archived account too, and says that it is one", async () => {
+    open("/transactions?preset=all-time");
+    fireEvent.click(await screen.findByRole("button", { name: /^Filter by account/ }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Old card\s*\(archived\)/ }));
+    await waitFor(() =>
+      expect(asked("/api/v1/transactions").at(-1)!.get("accountId")).toBe(CLOSED),
+    );
   });
 
   /**

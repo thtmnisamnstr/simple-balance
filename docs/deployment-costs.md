@@ -1,9 +1,10 @@
 # What a `single` deployment costs
 
 **The figures below are indicative and dated: list prices for a US region, as of
-September 2026, and not a quote.** Cloud prices move, they differ by region by
-tens of percent, and neither provider's calculator agrees with a table in a
-repository for long. Check
+September 2026, and not a quote.** Oracle's were read again on December 26,
+2026, from its [public price list](https://www.oracle.com/cloud/price-list/).
+Cloud prices move, they differ by region by tens of percent, and neither
+provider's calculator agrees with a table in a repository for long. Check
 [AWS's calculator](https://calculator.aws/) and
 [Oracle's](https://www.oracle.com/cloud/costestimator.html) before committing to
 anything. What is durable here is the *shape* of the bill and the comparison,
@@ -90,9 +91,9 @@ arithmetic and not this page's.
 
 | | AWS | Oracle Cloud |
 | --- | --- | --- |
-| `small` | `t4g.medium` + `t4g.medium`, 90 GiB of disk, NAT — **about $96** | `VM.Standard.A1.Flex` 2/4 and 2/8, with 100 GB each — about $47, or **about $14** against Always Free, all of it cores |
-| `medium` | `t4g.medium` + `m7g.xlarge`, 250 GiB, NAT — **about $204** | 2/4 with 160 GB and 4/16 with 150 GB — about $74, or **about $40** against Always Free |
-| `large` | `t4g.large` + `m7g.2xlarge`, 680 GiB, NAT — **about $382** | 2/8 with 390 GB and 8/32 with 350 GB — about $136, or **about $102** against Always Free |
+| `small` | `t4g.medium` + `t4g.medium`, 90 GiB of disk, NAT — **about $96** | `VM.Standard.A1.Flex` 2/4 and 2/8, with 100 GB each — about $51, or **about $14** against Always Free, all of it cores |
+| `medium` | `t4g.medium` + `m7g.xlarge`, 250 GiB, NAT — **about $204** | 2/4 with 160 GB and 4/16 with 150 GB — about $79, or **about $42** against Always Free |
+| `large` | `t4g.large` + `m7g.2xlarge`, 680 GiB, NAT — **about $382** | 2/8 with 390 GB and 8/32 with 350 GB — about $148, or **about $111** against Always Free |
 
 **`medium` and `large` are about 30% cheaper on AWS than they were, and carry
 nearly twice the disk at `medium` and nearly three times at `large`**, and none
@@ -112,9 +113,9 @@ disk is still the application node's, and it still holds the dumps:
 
 | | AWS | Oracle Cloud |
 | --- | --- | --- |
-| `small` | `t4g.medium` + 40 GiB — **about $31** | `VM.Standard.A1.Flex` 2/4 + 100 GB — about $22, or **$0** against Always Free |
-| `medium` | `t4g.medium` + 130 GiB — **about $39** | 2/4 + 160 GB — about $23, or **$0** against Always Free |
-| `large` | `t4g.large` + 360 GiB — **about $82** | 2/8 + 390 GB — about $33, or **about $5** against Always Free, all of it disk |
+| `small` | `t4g.medium` + 40 GiB — **about $31** | `VM.Standard.A1.Flex` 2/4 + 100 GB — about $23, or **$0** against Always Free |
+| `medium` | `t4g.medium` + 130 GiB — **about $39** | 2/4 + 160 GB — about $26, or **$0** against Always Free |
+| `large` | `t4g.large` + 360 GiB — **about $82** | 2/8 + 390 GB — about $40, or **about $8** against Always Free, all of it disk |
 
 Both tables leave out one line each, because it is too small to move a
 figure: where the stack's settings are kept. On AWS that is one Secrets
@@ -143,11 +144,15 @@ of it, and `docs/deployment-profiles.md` §Encryption is what to read before
 setting either, because the money is the smallest thing a CMK costs.
 
 The Oracle figures are `VM.Standard.A1.Flex` at $0.01 per OCPU-hour and $0.0015
-per GB-hour, and block storage at $0.0255 per GB-month: a 50 GB boot volume plus
-the data volume on each machine, which `oci-single` never makes smaller than
-OCI's 50 GB minimum, so `small` gets 50 and 50 there rather than the 20 and 30
-the sizing table names. **The application node's disk is the one that moves**,
-and on Oracle Cloud that is the only disk that moves at all below 50 GB.
+per GB-hour, and block storage at $0.0425 per GB-month. Oracle prints that last
+one in two halves: $0.0255 for the gigabyte and $0.0017 for each performance
+unit on it, and a volume made without asking for anything else is Balanced,
+which is ten of them. Neither the boot volumes nor the data volumes here ask.
+That is a 50 GB boot volume plus the data volume on each machine, which
+`oci-single` never makes smaller than OCI's 50 GB minimum, so `small` gets 50
+and 50 there rather than the 20 and 30 the sizing table names. **The application
+node's disk is the one that moves**, and on Oracle Cloud that is the only disk
+that moves at all below 50 GB.
 
 ### Oracle's Always Free tier, and its two catches
 
@@ -160,8 +165,12 @@ charges nothing for one.
 **The allowance is Oracle's to change, and it has.** Until June 15, 2026 it was
 3,000 OCPU-hours and 18,000 GB-hours, 4 OCPUs and 24 GB, and `small` landed on
 it to the byte. Oracle halved it without announcing it, so a stack that cost
-nothing on the 14th was billed for two cores on the 15th. Read the figures
-below as what Oracle's own page said when this was written.
+nothing on the 14th was billed for two cores on the 15th. Read the figures below
+as what Oracle's own page on the free tier said on December 26, 2026. That page
+is the one to check, because the price list still carried the old allowance the
+same day. It does not say whether the 200 GB covers the performance units on
+them, and this page takes it that they do; if they did not, a stack that uses
+all of it would pay $3.40 a month more.
 
 **The arithmetic at `small`, and it is worth doing rather than trusting.** The
 application node is 2 OCPUs and 4 GB. On Oracle the database node is 2 OCPUs
@@ -179,14 +188,14 @@ no room for a second Simple Balance stack in the same tenancy.
 on the other, so 2,880 of its 4,380 OCPU-hours are billed, at $28.80. Its 20 GB
 across the two machines is 14,600 GB-hours against 9,000 allowed, and the 5,600
 past it are $8.40; the allowance is spent on hours rather than on shapes. Its
-310 GB of disk overruns the 200 by 110 GB, at $2.81. That is the **about $40**
-in the table, against a list price of $74 — and it is the arithmetic worth doing
+310 GB of disk overruns the 200 by 110 GB, at $4.68. That is the **about $42**
+in the table, against a list price of $79 — and it is the arithmetic worth doing
 before dismissing the step up from `small`.
 
 **Where the free tier is worth chasing is `databaseNode: false`.** One machine
 at 2 OCPUs and 4 GB is inside the allowance at `small` and at `medium` alike,
 and even `large`'s 2 OCPUs and 8 GB is — only its 390 GB of disk is not, and the
-190 GB over is about $5 a month. That is the shape for somebody who already
+190 GB over is about $8 a month. That is the shape for somebody who already
 keeps a PostgreSQL.
 
 The second catch is the one that was always here: **Always Free A1 capacity is

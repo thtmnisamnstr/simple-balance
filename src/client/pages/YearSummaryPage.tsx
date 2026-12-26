@@ -14,14 +14,22 @@ import {
 } from "../components.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { formatDate } from "../money.js";
-import { Figure, ReportOptions, ReportTabs, useReportControls } from "../ReportControls.js";
+import {
+  Figure,
+  ReportOptions,
+  ReportTabs,
+  stillToCome,
+  useReportControls,
+} from "../ReportControls.js";
 import { useReportEntries } from "../ReportEntries.js";
 import { saveCsv } from "../report-csv.js";
-import { Link, useLocation } from "../router.js";
+import { useLocation } from "../router.js";
+import { CategoryFigureLink } from "../CategoryFigureLink.js";
+import { categoryOfRow } from "../narrowing.js";
 import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "../SavedFilters.js";
 import { useEveryAccount } from "../SetFilter.js";
 import { useTags } from "../tags.js";
-import { yearSummaries, yearSummaryCsv, type SummaryLine } from "../year-summary.js";
+import { yearSummaries, yearSummaryCsv } from "../year-summary.js";
 
 /**
  * Income and spending by category between any two dates, for whoever fills in a
@@ -33,6 +41,7 @@ export default function YearSummaryPage({
 }: {
   opened: ReturnType<typeof useOpenedFilter>;
 }) {
+  const location = useLocation();
   const controls = useReportControls("year-summary");
   const { includeArchived, compare, accountIds, tagIds, asked } = controls;
   const [notice, setNotice] = useState<{ kind: AlertKind; message: string } | null>(null);
@@ -51,6 +60,7 @@ export default function YearSummaryPage({
   const entries = useReportEntries("categories", asked, null, listing);
   const listed = listing ? (entries.data?.entries ?? null) : null;
   const data = query.data;
+  const ahead = stillToCome(data);
   const summaries = data ? yearSummaries(data, listed) : [];
   const byAccount = accountIds.length > 0;
   const byTag = tagIds.length > 0;
@@ -172,13 +182,18 @@ export default function YearSummaryPage({
         <Skeleton height={220} label="Loading the summary…" />
       ) : query.error ? null : !summaries.length ? (
         <EmptyState
+          level={2}
           icon={FileText}
           guide="track-your-spending"
-          title={narrowed ? "Nothing matches this view" : "Nothing filed in this range"}
+          title={
+            ahead?.title ?? (narrowed ? "Nothing matches this view" : "Nothing filed in this range")
+          }
           body={
-            narrowed
-              ? `Nothing in this date range is on what you narrowed it to. ${waysOut(ways)}`
-              : `Nothing was earned or spent between these dates. Widen them to look further back. ${waysOut(ways)}`
+            ahead
+              ? ahead.body
+              : narrowed
+                ? `Nothing in this date range is on what you narrowed it to. ${waysOut(ways)}`
+                : `Nothing was earned or spent between these dates. Widen them to look further back. ${waysOut(ways)}`
           }
         />
       ) : (
@@ -232,7 +247,15 @@ export default function YearSummaryPage({
                         <Fragment key={line.key}>
                           <tr>
                             <th scope="row" colSpan={listed ? 3 : undefined}>
-                              <CategoryName line={line} />
+                              <CategoryFigureLink
+                                className="report-row-link"
+                                {...categoryOfRow(line.key)}
+                                search={location.search}
+                                currency={summary.currency}
+                                countsArchived={includeArchived}
+                              >
+                                {line.label}
+                              </CategoryFigureLink>
                             </th>
                             <Figure value={line.amount} currency={summary.currency} />
                             {compare ? (
@@ -297,21 +320,5 @@ export default function YearSummaryPage({
         </div>
       )}
     </>
-  );
-}
-
-/** The category, linked to its page where it has one. */
-function CategoryName({ line }: { line: SummaryLine }) {
-  const location = useLocation();
-  const id = line.key.slice(line.key.indexOf(":") + 1);
-  return id === "uncategorized" ? (
-    line.label
-  ) : (
-    <Link
-      className="report-row-link"
-      to={{ pathname: `/categories/${id}`, search: location.search }}
-    >
-      {line.label}
-    </Link>
   );
 }

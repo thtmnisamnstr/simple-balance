@@ -59,8 +59,6 @@ const NEVER_READ: Record<string, string> = {
   "src/shared/csv.ts date min(1)":
     "A CSV mapping's column heading, which the page picks from the file's header line.",
   "src/shared/csv.ts payee min(1)": "The same, for the payee column.",
-  "src/shared/csv.ts csv min(1)":
-    "The file's whole text, which the page reads from the file somebody picks.",
   "src/shared/csv.ts categoryName min(1) max(120)":
     "A leg read back from a CSV's legs column by `parseExportedLegs`, which answers null on any failure and shows no message.",
   "src/server/mcp.ts slug min(1) max(80)":

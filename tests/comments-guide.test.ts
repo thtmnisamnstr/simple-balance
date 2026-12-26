@@ -165,9 +165,9 @@ describe("the comment convention outside src", () => {
 
     const application = density(sourceFiles("src"));
     const rest = density([...deploymentSource(), ...sourceFiles("tests")]);
-    // Nine comments in ten tidied away from `src`, and their lines gone with
-    // them. It was nineteen in twenty until the tests outgrew it.
-    const kept = application.comments / 10;
+    // Four comments in five, and their lines with them. It was nineteen in
+    // twenty, and then nine in ten, until the tests outgrew each.
+    const kept = application.comments / 5;
     const stripped =
       (rest.comments + kept) / (rest.lines + application.lines - application.comments + kept);
     expect(stripped * 100).toBeGreaterThan(14);

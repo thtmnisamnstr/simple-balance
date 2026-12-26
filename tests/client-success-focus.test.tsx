@@ -110,6 +110,14 @@ describe("the account chooser, whose save can remove the chooser", () => {
   const saveButton = () =>
     screen.getByRole("button", { name: /save which accounts|bring these back/i });
 
+  /** The save asks first, naming what it is about to do. */
+  const save = () => {
+    fireEvent.click(saveButton());
+    fireEvent.click(
+      screen.getByRole("button", { name: /^(keep these accounts|bring accounts back)$/i }),
+    );
+  };
+
   it("says which accounts are in use, and puts focus on the sentence", async () => {
     // One account stays frozen, so the panel survives its own save — and the
     // only thing that changed on it was `disabledReason` turning back into
@@ -123,7 +131,7 @@ describe("the account chooser, whose save can remove the chooser", () => {
     stubSave(after);
     mount([account("a"), account("b"), account("c"), account("d", { frozen: true })]);
 
-    fireEvent.click(saveButton());
+    save();
 
     const sentence = await screen.findByText(/are the accounts you are using now/);
     expect(sentence).toHaveTextContent("Account a, Account b and Account c");
@@ -139,7 +147,7 @@ describe("the account chooser, whose save can remove the chooser", () => {
     stubSave(after);
     const { refetched } = mount([account("a"), account("b", { frozen: true })]);
 
-    fireEvent.click(saveButton());
+    save();
     await screen.findByText(/are the accounts you are using now/);
     refetched(after);
 

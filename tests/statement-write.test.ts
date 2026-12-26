@@ -213,6 +213,42 @@ describe("what a format has no room for", () => {
     ]);
   });
 
+  /**
+   * A payee longer than camt.053's name for one was cut at the first dash after
+   * that, so what followed went to the description. And a description that says
+   * what the payee does was taken for a bank repeating itself.
+   */
+  it.each(["ofx", "qfx", "camt053"] as const)(
+    "tells the payee from the description, as %s",
+    (format) => {
+      const dashed = `${"Long name ".repeat(14)}Ltd - branch 4`;
+      const words = [
+        { payee: dashed, description: "Deposit - half" },
+        { payee: dashed },
+        { payee: "Rent", description: "Rent" },
+        { payee: "Rent - May", description: "May" },
+      ];
+      const file = small(
+        [account("Everyday")],
+        words.map((said, index) => ({
+          id: id(index + 1),
+          type: "withdrawal",
+          date: `2026-02-0${index + 1}`,
+          from: "Everyday",
+          amount: "5",
+          ...said,
+        })),
+      );
+      expect(dashed.length).toBeGreaterThan(140);
+      expect(
+        read(format, write(format, file)).rows.map(({ row: { payee, description } }) => ({
+          payee,
+          ...(description === undefined ? {} : { description }),
+        })),
+      ).toEqual(words);
+    },
+  );
+
   it("keeps an OFX inside the lengths other programs hold it to", () => {
     const text = write("ofx", awkward);
     const values = (tag: string) =>

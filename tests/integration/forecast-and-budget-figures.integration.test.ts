@@ -8,7 +8,14 @@ import {
   forecastResultSchema,
 } from "../../src/server/mcp-output-schemas.js";
 import { createAccount, setAccountArchived } from "../../src/server/services/accounts.js";
-import { createBudgetPlan, getBudgetReport } from "../../src/server/services/budgets.js";
+import {
+  createBudgetPlan,
+  getBudgetReport,
+  listBudgetEntries,
+  listBudgetPlans,
+  setBudgetEntry,
+  updateBudgetPlan,
+} from "../../src/server/services/budgets.js";
 import { createCategory, updateCategory } from "../../src/server/services/categories.js";
 import { createCategoryGroup } from "../../src/server/services/category-groups.js";
 import { getForecast } from "../../src/server/services/forecast.js";
@@ -28,6 +35,7 @@ import {
   createTransaction,
   setTransactionDeleted,
 } from "../../src/server/services/transactions.js";
+import { joinTransfer } from "../../src/server/services/transfer-matches.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
 /**
@@ -357,6 +365,52 @@ integration("the figures a forecast and a budget report give", () => {
       );
       const [, july] = await books.dollars();
       expect(july).toMatchObject({ expectedSpending: "500", occurrences: 1 });
+    });
+
+    it("takes a joined transfer for both of the payments it was made of", async () => {
+      at("2026-07-15");
+      const books = await ledger();
+      const card = await books.open("Card");
+      const paying = await books.recur("Card autopay", "700.00", "2026-07-16");
+      await createRecurrence(books.actor, {
+        name: "Card receives",
+        schedule: { frequency: "monthly", interval: 1, anchorDate: "2026-07-20" },
+        shape: {
+          type: "deposit",
+          toAccountId: card.id,
+          payee: "Payment received",
+          amount: "700.00",
+        },
+      });
+      const [unentered] = await books.dollars();
+      expect(unentered).toMatchObject({ expectedIncome: "700", expectedSpending: "700" });
+
+      // The arrival is typed in ahead, and the payment comes from its schedule.
+      // Each half is on the day and in the words its own account has for it, and
+      // the transfer keeps one of the two.
+      const arrival = await createTransaction(
+        books.actor,
+        {
+          type: "deposit",
+          toAccountId: card.id,
+          date: "2026-07-20",
+          amount: "700.00",
+          payee: "Payment received",
+          description: null,
+        },
+        nextKey(),
+      );
+      await proposeDueOccurrences(books.actor, paying.id, "2026-07-16", 50);
+      const [payment] = (await listStages(books.actor, {})).items;
+      await joinTransfer(books.actor, {
+        idempotencyKey: nextKey(),
+        stagedId: payment!.id,
+        expectedVersion: payment!.version,
+        other: { kind: "committed", id: arrival.id, expectedVersion: arrival.version },
+      });
+      const [july, august] = await books.dollars();
+      expect(july).toMatchObject({ expectedIncome: "0", expectedSpending: "0", occurrences: 0 });
+      expect(august).toMatchObject({ expectedIncome: "700", expectedSpending: "700" });
     });
 
     it("does not spend a committed occurrence on another schedule like it", async () => {
@@ -699,5 +753,137 @@ integration("the figures a forecast and a budget report give", () => {
       await books.budget({ categoryId: food.id }, "0");
       expect(await month()).toEqual({ budgeted: "0", available: "0", spent: "10" });
     });
+  });
+
+  /**
+   * A group that adds up its categories said $150 budgeted, $20 spent and $230
+   * left, and the hundred that makes it add up was on no row of the group.
+   */
+  it("says what the categories of a group carried, and holds it back once", async () => {
+    const books = await ledger();
+    const cinema = await books.category("Cinema");
+    const music = await books.category("Music");
+    await books.group("Fun", "sum_of_children", [cinema, music]);
+    await books.budget({ categoryId: cinema.id }, "100.00", {
+      activeFrom: "2026-05-01",
+      rollover: true,
+    });
+    // One that carries nothing, so the group's figure is a sum over part of it.
+    await books.budget({ categoryId: music.id }, "50.00");
+    await books.spend("2026-06-02", "20.00", "Cinema", cinema.id);
+    const report = await getBudgetReport(books.actor, { periodUnit: "month" });
+    expect(budgetReportResultSchema.parse(report)).toEqual(report);
+    const june = report.periods.find((period) => period.currency === "USD")!;
+    expect(june.groups[0]).toMatchObject({
+      source: "sum",
+      limit: "150",
+      carriedIn: "100",
+      available: "250",
+      actual: "20",
+      remaining: "230",
+      carriedOut: "180",
+    });
+    // 980 in the account, and the 180 the cinema still holds taken from it
+    // once: the group's figure is the same money.
+    expect(june).toMatchObject({ perimeter: "980", toAssign: "800" });
+  });
+
+  it("says a group carried nothing where none of its categories does", async () => {
+    const books = await ledger();
+    const cinema = await books.category("Cinema");
+    await books.group("Fun", "sum_of_children", [cinema]);
+    await books.budget({ categoryId: cinema.id }, "100.00");
+    const report = await getBudgetReport(books.actor, { periodUnit: "month" });
+    expect(report.periods[0]!.groups[0]).toMatchObject({ carriedIn: null, carriedOut: null });
+  });
+
+  it("projects the person's own currency first, as every other page lists it", async () => {
+    const books = await ledger();
+    await setPreferences(books.actor, { timezone: "UTC", defaultCurrency: "USD" });
+    await books.open("Paris", "EUR", "10.00");
+    await books.open("Toronto", "CAD", "10.00");
+    const view = await books.forecast();
+    expect(view.currencies.map((one) => one.currency)).toEqual(["USD", "CAD", "EUR"]);
+  });
+
+  /** Rows that agree on everything the lists are ordered by, in one order. */
+  it("lists budgets that tie in the same order after one is changed", async () => {
+    const books = await ledger();
+    const food = await books.category("Groceries");
+    const periods = ["month", "year", "quarter", "week"] as const;
+    const made = [];
+    for (const periodUnit of periods) {
+      made.push(
+        await books.budget({ categoryId: food.id }, "100.00", {
+          periodUnit,
+          activeFrom: periodUnit === "week" ? "2026-01-05" : "2026-01-01",
+        }),
+      );
+    }
+    for (const currency of ["USD", "EUR", "CAD"]) {
+      await setBudgetEntry(books.actor, {
+        categoryId: food.id,
+        currency,
+        periodUnit: "month",
+        periodStart: "2026-06-01",
+        amount: "20.00",
+      });
+    }
+    const first = made[0]!;
+    await updateBudgetPlan(books.actor, first.id, {
+      amount: "120.00",
+      expectedVersion: first.version,
+    });
+    const tied = (await listBudgetPlans(books.actor)).filter(
+      (plan) => plan.activeFrom === "2026-01-01",
+    );
+    expect(tied).toHaveLength(3);
+    expect(tied.map(({ id }) => id)).toEqual(tied.map(({ id }) => id).sort());
+    const entries = (await listBudgetEntries(books.actor)).map(({ id }) => id);
+    expect(entries).toHaveLength(3);
+    expect(entries).toEqual([...entries].sort());
+  });
+
+  /** "2016-01-01 would be earlier than 2026-06-01", for a budget by the month. */
+  it("names periods the way the page does when it refuses one", async () => {
+    const books = await ledger();
+    const food = await books.category("Groceries");
+    const plan = await books.budget({ categoryId: food.id }, "100.00", {
+      activeFrom: "2026-06-01",
+      activeTo: "2026-08-31",
+    });
+    await expect(
+      updateBudgetPlan(books.actor, plan.id, {
+        activeTo: "2026-05-20",
+        expectedVersion: plan.version,
+      }),
+    ).rejects.toMatchObject({
+      message:
+        "A budget cannot end before it starts. This one runs from June 2026, and ending it in May 2026 would be earlier than that. Choose a later end, or delete the budget.",
+      details: { activeFrom: "2026-06-01", activeTo: "2026-05-01" },
+    });
+    await expect(
+      books.budget({ categoryId: food.id }, "50.00", { activeFrom: "2026-07-04" }),
+    ).rejects.toThrow("already covers June 2026 through August 2026. Windows are whole periods");
+    await expect(
+      books.budget({ categoryId: food.id }, "50.00", { activeFrom: "2026-05-04" }),
+    ).rejects.toThrow("budget already starts in June 2026, which is this period or later");
+    await expect(
+      books.budget({ categoryId: food.id }, "0", {
+        activeFrom: "2026-09-01",
+        rollover: true,
+        targetAmount: "100.00",
+        targetDate: "2026-07-01",
+      }),
+    ).rejects.toMatchObject({
+      message:
+        "A sinking fund cannot be needed before it starts saving. This one starts in September 2026 and is needed by July 2026.",
+      details: { activeFrom: "2026-09-01", targetDate: "2026-07-01" },
+    });
+    const weekly = { periodUnit: "week", activeFrom: "2026-06-03" };
+    await books.budget({ categoryId: food.id }, "50.00", weekly);
+    await expect(
+      books.budget({ categoryId: food.id }, "50.00", { ...weekly, activeFrom: "2026-06-17" }),
+    ).rejects.toThrow("already covers the week of Jun 1, 2026 and every period after it");
   });
 });

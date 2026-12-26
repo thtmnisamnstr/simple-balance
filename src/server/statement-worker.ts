@@ -635,13 +635,13 @@ function readCamt(text: string, found: Findings) {
     };
     const said = pick(entry, "AddtlNtryInf");
     if (found.own && line.payee && said?.startsWith(line.payee)) {
-      // Ours says a payee and a description here whole, however either was cut.
-      const at = said.indexOf(" - ", line.payee.length);
-      line.payee = at < 0 ? said : said.slice(0, at);
-      line.memo = at < 0 ? undefined : said.slice(at + 3);
+      // Ours says the payee whole here, and then the description. Only the
+      // description says where one ends, because either may hold a dash.
+      const after = line.memo ? ` - ${line.memo}` : "";
+      if (said.endsWith(after)) line.payee = said.slice(0, said.length - after.length);
     }
     line.payee ??= line.memo ?? said;
-    if (line.memo === line.payee) line.memo = undefined;
+    if (line.memo === line.payee && !found.own) line.memo = undefined;
     if (line.payee !== said) line.memo ??= said;
     found.line(
       Object.fromEntries(

@@ -43,7 +43,7 @@ const COMPARED_BY: Record<string, string> = {
  */
 const BUMP = /version:\s*[A-Za-z_$][\w$.]*\s*\+\s*1\b|version:\s*sql`\$\{[\w.]+\.version\} \+ 1`/;
 const COMPARES =
-  /changesNothing\(|\(before\.(?:archivedAt|deletedAt) !== null\) ===|deletedAt === null\)|JSON\.stringify\(before\) !== JSON\.stringify/i;
+  /changesNothing\(|same(?:StagedRow|StoredValue)\(|\(before\.(?:archivedAt|deletedAt) !== null\) ===|deletedAt === null\)/i;
 
 /** Private ones too: a bulk write's rows are written by a helper of its own. */
 function serviceFunctions() {

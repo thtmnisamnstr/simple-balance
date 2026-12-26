@@ -237,6 +237,98 @@ test("the pinned actions cast an edge over a figure they cut, and only then", as
  * engine has, at some point. So this asks the browser's accessibility tree
  * rather than the markup.
  */
+/** Wider than the application's own font by about a sixth, as CI's is. */
+const inVerdana = () =>
+  page.addStyleTag({
+    content: "*, *::before, *::after { font-family: Verdana, sans-serif !important; }",
+  });
+
+test("a chart's dates and amounts stand apart at every phone width", async () => {
+  for (const report of ["net-worth", "income-expense"]) {
+    for (const font of ["its own", "Verdana"]) {
+      await open(`/reports/${report}?${yearOfMonths}`, 320);
+      if (font === "Verdana") await inVerdana();
+      for (let width = 320; width <= 480; width += 10) {
+        await page.setViewportSize({ width, height: 812 });
+        await expect
+          .poll(
+            () =>
+              page.evaluate(() => {
+                const words = (node: Element) => {
+                  const range = document.createRange();
+                  range.selectNodeContents(node);
+                  return range.getBoundingClientRect();
+                };
+                const touching = (selector: string, from: "left" | "top", to: "right" | "bottom") =>
+                  [...document.querySelectorAll(selector)].flatMap((axis) => {
+                    const labels = [...axis.querySelectorAll("span:not(.chart-axis-sizer)")].sort(
+                      (one, other) => words(one)[from] - words(other)[from],
+                    );
+                    return labels
+                      .slice(1)
+                      .filter((label, at) => words(label)[from] < words(labels[at]!)[to] + 1)
+                      .map((label) => label.textContent);
+                  });
+                return [
+                  ...touching(".chart-axis-x", "left", "right"),
+                  ...touching(".chart-axis-y", "top", "bottom"),
+                ];
+              }),
+            { message: `${report} at ${width}px in ${font} font`, timeout: 2_000 },
+          )
+          .toEqual([]);
+      }
+    }
+  }
+});
+
+test("an import's columns keep to themselves, and each row says whether it is ready", async () => {
+  test.setTimeout(60_000);
+  const csv = [
+    "Date,Description,Amount,Category",
+    "2026-01-10,Corner Market and Household Supplies,-10.25,Groceries",
+    "not-a-date,Broken row,4.00,Groceries",
+  ].join("\n");
+  for (const width of [1051, 1100, 1280, 1440]) {
+    await open("/import", width, 900);
+    await page
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({ name: "bank.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    const account = page.getByRole("combobox", { name: "Account", exact: true });
+    await account.selectOption(checking);
+    await page.getByRole("button", { name: /Dry run/ }).click();
+    await expect(page.getByText("Needs attention", { exact: true })).toBeVisible();
+    await inVerdana();
+    const seen = await page.locator(".preview-table-wrap").evaluate((wrap) => {
+      const pickers = [...document.querySelectorAll<HTMLSelectElement>("main select")].map(
+        (select) => ({
+          name: select.labels?.[0]?.textContent,
+          box: select.getBoundingClientRect(),
+        }),
+      );
+      const status = [...wrap.querySelectorAll("thead th")].find(
+        (heading) => heading.textContent === "Status",
+      )!;
+      return {
+        over: pickers.flatMap((one) =>
+          pickers
+            .filter(
+              ({ box }) =>
+                Math.abs(box.top - one.box.top) < 4 &&
+                box.left > one.box.left &&
+                box.left < one.box.right - 1,
+            )
+            .map((other) => `${one.name} is over ${other.name}`),
+        ),
+        statusPast: status.getBoundingClientRect().right - wrap.getBoundingClientRect().right,
+      };
+    });
+    expect(seen.over, `at ${width}px`).toEqual([]);
+    expect(seen.statusPast, `the status is past the edge at ${width}px`).toBeLessThanOrEqual(1);
+  }
+});
+
 test("a stacked list is still a table to a screen reader", async () => {
   await open("/transactions", 375);
   const session = await page.context().newCDPSession(page);
@@ -313,7 +405,7 @@ test("a button that says why it is disabled keeps its size, and so does the one 
   await page.goto("/accounts");
   await expect(page.getByRole("button", { name: "New account" }).first()).toBeDisabled();
   const reason = page.locator(".page-heading .button-reason");
-  await expect(reason).toContainText("A free plan keeps");
+  await expect(reason).toContainText("places on the free plan are in use");
   expect((await size("New account")).width).toBeCloseTo(newAccount.width, 0);
 
   // Every account frozen, which is what disables Add transaction.
@@ -501,4 +593,19 @@ test("a report prints whole, on its side, without the navigation", async () => {
   expect(paper.buttons).toBe(false);
   // Not `table-footer-group`, which prints the grand total under every page.
   expect(paper.totals).toBe("table-row-group");
+});
+
+/**
+ * A browser repeats a table's headings at the top of each sheet and leaves out
+ * a button that was in one, so the second sheet began with an empty band.
+ */
+test("a sorted table's headings are words on paper and not buttons", async () => {
+  await open("/budgets", 980, 740);
+  await page.emulateMedia({ media: "print" });
+  const headings = await page
+    .locator(".data-table .sort-header")
+    .evaluateAll((all) => all.map((one) => getComputedStyle(one).display));
+  await page.emulateMedia({ media: null });
+  expect(headings.length).toBeGreaterThan(6);
+  expect(new Set(headings)).toEqual(new Set(["contents"]));
 });

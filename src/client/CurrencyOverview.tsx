@@ -1,16 +1,22 @@
 import { ArrowDownLeft, ArrowUpRight, Scale, TrendingUp } from "lucide-react";
 import type { ReactNode } from "react";
-import { groupAccountsByType } from "../shared/domain.js";
+import { groupAccountsByType, presentBalance } from "../shared/domain.js";
 import type { Summary } from "./api.js";
 import { EmptyState, formatCount, MetricTile } from "./components.js";
+import { LongFigure } from "./LongFigure.js";
 import {
   formatDate,
   formatMoney,
   isNegativeMoney,
   largestMoney,
   moneyRatioPercent,
+  sumMoney,
 } from "./money.js";
+import { CategoryFigureLink } from "./CategoryFigureLink.js";
 import { Link } from "./router.js";
+
+/** How many categories the spending panel draws before it counts the rest. */
+const SPENDING_SHOWN = 7;
 
 /**
  * One currency of the Overview: its totals, its accounts and what it was spent
@@ -41,10 +47,16 @@ export function CurrencyOverview({
   // Uncategorized arrives last from the server and stays last here, but it is
   // kept rather than cut: it is the one row that says there is filing left to
   // do, and losing it at rank eight would hide that.
+  const filed = currency.spendingByCategory.filter((item) => item.categoryId !== null);
   const spending = [
-    ...currency.spendingByCategory.filter((item) => item.categoryId !== null).slice(0, 7),
+    ...filed.slice(0, SPENDING_SHOWN),
     ...currency.spendingByCategory.filter((item) => item.categoryId === null),
   ];
+  // Said rather than cut in silence, and with what they come to: a list that
+  // stopped at seven was a list that did not add up to the expenses above it,
+  // with nothing on it to say so.
+  const rest = filed.slice(SPENDING_SHOWN);
+  const restWords = `${formatCount(rest.length)} more ${rest.length === 1 ? "category" : "categories"}`;
   // The largest row on show rather than the first. With uncategorized moved off
   // the top the first row is no longer necessarily the biggest, and a ratio
   // over one is clamped to a full bar, which would draw two different amounts
@@ -69,24 +81,33 @@ export function CurrencyOverview({
           label="Balance"
           figure={formatMoney(currency.balance, currency.currency)}
           // Below zero is the one state of this figure worth a warning, as the
-          // net cash flow beside it already says.
+          // net beside it already says.
           negative={isNegativeMoney(currency.balance)}
         />
+        {/* What the income and expenses report calls the same three figures.
+            They were "Deposits" and "Withdrawals", which is what the register
+            calls its rows, and the two did not agree: a refund is a deposit
+            there and money off the expenses here. And "Net cash flow" was not
+            the cash flow report's net, which counts the accounts you can spend
+            from and nothing else. */}
         <MetricTile
           icon={ArrowDownLeft}
           tone="positive"
-          label="Deposits"
+          label="Income"
           figure={formatMoney(currency.deposits, currency.currency)}
+          note="Refunds not counted"
         />
         <MetricTile
           icon={ArrowUpRight}
           tone="negative"
-          label="Withdrawals"
+          label="Expenses"
           figure={formatMoney(currency.withdrawals, currency.currency)}
+          note="After refunds"
         />
         <MetricTile
           icon={TrendingUp}
-          label="Net cash flow"
+          label="Net"
+          note="Income less expenses"
           figure={formatMoney(currency.netCashFlow, currency.currency)}
           negative={isNegativeMoney(currency.netCashFlow)}
         />
@@ -107,14 +128,21 @@ export function CurrencyOverview({
               <div className="account-mini-group" key={group.type}>
                 <h4 className="account-mini-heading">{group.label}</h4>
                 {group.accounts.map((account) => {
+                  // As the account's own page puts it. A debt is not a warning
+                  // because it is one: the red is for money that should be
+                  // there and is not, which is what an overdraft is.
+                  const shown = presentBalance(account.type, account.balance);
                   const row = (
                     <>
                       <strong>
                         {account.name}
                         {account.archivedAt ? <span className="row-note"> (archived)</span> : null}
                       </strong>
-                      <span className={isNegativeMoney(account.balance) ? "money-negative" : ""}>
-                        {formatMoney(account.balance, currency.currency)}
+                      <span className={isNegativeMoney(shown.amount) ? "money-negative" : ""}>
+                        {shown.label === "Balance" ? null : (
+                          <span className="row-note">{shown.label} </span>
+                        )}
+                        <LongFigure>{formatMoney(shown.amount, currency.currency)}</LongFigure>
                       </span>
                     </>
                   );
@@ -148,19 +176,21 @@ export function CurrencyOverview({
               {spending.map((item) => (
                 <div key={item.categoryId ?? "uncategorized"} className="spending-row">
                   <div>
-                    {/* Linked where there is something to link to. Uncategorized
-                        has no id — it is the absence of a category rather than
-                        one of them — and a link to /categories/null is a 404. */}
-                    {item.categoryId === null ? (
-                      // In the muted type the register and the queue give the
-                      // same word.
-                      <span className="subtle">{item.category}</span>
-                    ) : links ? (
-                      <Link to={{ pathname: `/categories/${item.categoryId}`, search }}>
+                    {links ? (
+                      <CategoryFigureLink
+                        categoryId={item.categoryId}
+                        search={search}
+                        side="expense"
+                        currency={currency.currency}
+                        countsArchived={new URLSearchParams(search).get("archived") === "1"}
+                      >
                         {item.category}
-                      </Link>
+                      </CategoryFigureLink>
                     ) : (
-                      <span>{item.category}</span>
+                      // Muted as the register and the queue give the same word.
+                      <span className={item.categoryId === null ? "subtle" : undefined}>
+                        {item.category}
+                      </span>
                     )}
                     <strong>{formatMoney(item.amount, currency.currency)}</strong>
                   </div>
@@ -169,6 +199,22 @@ export function CurrencyOverview({
                   </div>
                 </div>
               ))}
+              {rest.length ? (
+                <div className="spending-row">
+                  <div>
+                    {/* To the report that lists every one of them, over the
+                        same days. */}
+                    {links ? (
+                      <Link to={{ pathname: "/reports/categories", search }}>{restWords}</Link>
+                    ) : (
+                      <span>{restWords}</span>
+                    )}
+                    <strong>
+                      {formatMoney(sumMoney(rest.map(({ amount }) => amount)), currency.currency)}
+                    </strong>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : (
             <EmptyState

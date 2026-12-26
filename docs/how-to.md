@@ -66,16 +66,15 @@ the plans and why this choice is made once.
    accounts stay usable**. Until you choose, your oldest accounts in use are
    the usable ones, so those are the ones checked.
 2. Check the accounts you want to keep using, up to the number the panel
-   names, and clear the rest. The count beside the button says how many
-   places you have filled.
-3. Press **Save which accounts are usable**. This is the one time you choose.
+   names, and clear the rest. Each one shows its type, its currency and what
+   it holds, and the count beside the button says how many you have checked.
+3. Press **Save which accounts are usable**, read which accounts stay in use
+   and how many freeze, and confirm. This is the one time you choose.
    The accounts you saved are marked **In use** and stay that way until you
    archive or delete one. The rest are marked **Frozen**: still listed, still
    readable, still counted in every balance and report, and closed to every
    change until they are back in use. If the checked accounts are already the
-   ones you want, there is nothing to save. The button stays disabled, those
-   accounts stay usable, and the question stays open until you save a
-   different set.
+   ones you want, save them as they are: the question stays open until you do.
 
 To bring a frozen account back later:
 
@@ -170,6 +169,22 @@ mean the same thing, or delete one. Your entries stay as they are.
 A tag moves no money and changes no total. It has no budget either: that is what
 a category is for.
 
+## File what has no category
+
+1. On the **Overview**, press **Uncategorized** under the spending. It opens
+   those entries on **Transactions**, for the same dates. Or tick
+   **Uncategorized only** there yourself.
+2. Check the ones that belong together. The box at the top of the list takes the
+   page, and then offers everything that matches.
+3. Press **Edit selected**, turn on **Change category** and choose one.
+
+They leave the list as they are filed. A split with one part left blank is in it
+too, and that one is filed by opening it. Transfers are not, because a transfer
+has no category.
+
+**Staged** has the same checkbox, for rows still waiting. To come back to it,
+save it with **Saved filters** on **Transactions**.
+
 ## Keep a link with an entry
 
 Under **Links** in the transaction form, press **Add link** and paste a web
@@ -186,9 +201,9 @@ one itself, and the site it leads to is not told where you came from.
   transaction can be restored later; both moves keep every balance you have
   ever seen reconcilable.
 - **Find where a balance went wrong**: open the account from **Accounts** and
-  press **Show register**. Every movement is listed with the balance before
-  and after it. Read down until the running balance stops matching your
-  statement, and that is the row to fix.
+  press **Show register**. Every movement is listed with its payee and the
+  balance before and after it. Read down until the running balance stops
+  matching your statement, and that is the row to fix.
 - **Change many rows at once**: check the rows you want on Transactions (or use
   the select-all box), then use the bulk bar to recategorize, redate, rename
   the payee, or delete. Up to 10,000 rows, after being told exactly how many
@@ -729,14 +744,14 @@ The **What happens next** panel projects your balance per currency, month by
 month. Nothing in it has happened; it is what the balances would do if nothing
 changed. **Counting** decides what it reads:
 
-- **Recurring plus what you usually spend** — the default. Dated recurrences,
+- **Recurring and typical** — the default. Dated recurrences,
   plus the average of what each category has actually spent over recent finished
   months where no recurrence already covers it, and the same for income. This is
   the only one that says anything at all before you have set up a recurrence.
   The month you are in is never part of its own average.
-- **Recurring transactions** — schedules and nothing more. Empty until you have
+- **Recurring only** — schedules and nothing more. Empty until you have
   some, and honest about it.
-- **Recurring plus what budgets intend** — the pessimistic reading: it adds the
+- **Recurring and budgets** — the pessimistic reading: it adds the
   part of each budget, a category's or a group's, that nothing scheduled already
   covers, so the rent is never counted twice.
 

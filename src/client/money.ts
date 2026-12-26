@@ -12,6 +12,7 @@
  */
 
 import type { DecimalSeparator } from "../shared/amounts.js";
+import { presentBalance, type UserAccountType } from "../shared/domain.js";
 
 let isoCurrencyCodes: Set<string> | null = null;
 
@@ -78,6 +79,52 @@ export function ownDecimalSeparator(): DecimalSeparator {
   return mark?.value === "," ? "," : ".";
 }
 
+export function ownGroupSeparator(): string | undefined {
+  // Eight digits, because Spanish and Polish leave four ungrouped.
+  return numberFormat(undefined, {})
+    .formatToParts(10_000_000)
+    .find((part) => part.type === "group")?.value;
+}
+
+/** Hebrew and Arabic letters and digits, and the marks `Intl` writes beside them. */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff]/;
+
+/**
+ * A value in its own reading order, whatever sentence it is put in.
+ *
+ * Every page here is an English one, laid out left to right, and a browser set
+ * to Hebrew or Arabic writes the dates and figures on it right to left. Dropped
+ * in bare, the two orders run together: a Hebrew date read day, year, month,
+ * and "1–50 of 312" read "50–1". The characters rather than a `<bdi>` around
+ * each, because half of these are in an `aria-label`, an `<option>` or a
+ * template literal, where there is no element to wrap. A value with nothing in
+ * it that runs right to left is returned as it is, so no other locale carries
+ * marks nobody can see.
+ */
+export const isolated = (text: string) => (RIGHT_TO_LEFT.test(text) ? `\u2068${text}\u2069` : text);
+
+/**
+ * A whole number in this browser's own digits and with no grouping, for one
+ * that names something rather than counting it: a year, or a page.
+ */
+export const formatOrdinal = (value: number) =>
+  isolated(numberFormat(undefined, { useGrouping: false }).format(value));
+
+/**
+ * A stored percentage, "5" or "2.5", as this locale writes one. Through
+ * `Number`, which no amount here may be: a percentage is a rule somebody typed,
+ * and nothing is worked out from the text this makes.
+ */
+export const formatPercent = (value: string, signed = false) =>
+  isolated(
+    numberFormat(undefined, {
+      style: "unit",
+      unit: "percent",
+      maximumFractionDigits: 10,
+      ...(signed ? { signDisplay: "exceptZero" } : {}),
+    }).format(Number(value)),
+  );
+
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 
 function dateFormat(options: Intl.DateTimeFormatOptions, locales?: string | string[]) {
@@ -98,14 +145,46 @@ function dateFormat(options: Intl.DateTimeFormatOptions, locales?: string | stri
 const STAND_IN_CURRENCY = "XTS";
 
 export function formatMoney(amount: string, currency: string, locales?: string | string[]) {
+  return isolated(moneyText(amount, currency, locales));
+}
+
+/**
+ * A movement's figure with the sign `movementSign` gave it, put where this
+ * locale puts a sign.
+ *
+ * It was written in front of whatever `formatMoney` returned, which is where
+ * English puts one. Dutch writes it after the symbol and Arabic after the
+ * figure, so a withdrawal had its minus on one side in a list and on the other
+ * in the total under it. The minus stays U+2212, as wide as the plus, so a
+ * column of both lines up.
+ */
+export function signedMoney(
+  sign: MovementSign,
+  amount: string,
+  currency: string | null | undefined,
+  locales?: string | string[],
+) {
+  if (!currency) return `${sign}${amount}`;
+  return isolated(moneyText(amount, currency, locales, sign));
+}
+
+function moneyText(
+  amount: string,
+  currency: string,
+  locales?: string | string[],
+  movement: MovementSign = "",
+): string {
   // "USDT" threw, and the figure came back as it is stored: no grouping, and a
   // point beside figures written with a comma.
   const asked = /^[A-Za-z]{3}$/.test(currency) ? currency : STAND_IN_CURRENCY;
   try {
     const match = /^(-?)(\d+)(?:\.(\d{1,18}))?$/.exec(amount);
-    if (!match) return `${amount} ${currency}`;
+    if (!match) return `${movement}${amount} ${currency}`;
 
-    const [, sign, integer, fraction = ""] = match;
+    const [, minus, integer, fraction = ""] = match;
+    // A figure from a file can carry a minus of its own as well, and the row is
+    // waiting for somebody to see that: both are drawn, never one for the two.
+    if (minus && movement) return `${movement}${moneyText(amount, currency, locales)}`;
     const baseFormatter = numberFormat(locales, {
       style: "currency",
       currency: asked,
@@ -119,10 +198,11 @@ export function formatMoney(amount: string, currency: string, locales?: string |
       ? currencyDigits
       : Math.max(currencyDigits, fraction.length);
     if (fraction.length > fractionDigits) {
-      return formatMoney(
-        roundDecimal(sign ?? "", integer!, fraction, fractionDigits),
+      return moneyText(
+        roundDecimal(minus ?? "", integer!, fraction, fractionDigits),
         currency,
         locales,
+        movement,
       );
     }
     const template = numberFormat(locales, {
@@ -130,7 +210,8 @@ export function formatMoney(amount: string, currency: string, locales?: string |
       currency: asked,
       minimumFractionDigits: fractionDigits,
       maximumFractionDigits: fractionDigits,
-    }).formatToParts(sign ? -1n : 1n);
+      ...(movement ? { signDisplay: "always" } : {}),
+    }).formatToParts(minus || movement === "−" ? -1n : 1n);
     const groupedInteger = numberFormat(locales, {
       useGrouping: true,
       maximumFractionDigits: 0,
@@ -159,12 +240,26 @@ export function formatMoney(amount: string, currency: string, locales?: string |
           return localizedFraction;
         }
         if (part.type === "currency" && asked !== currency) return currency;
+        if (part.type === "minusSign" && movement) return "−";
         return part.value;
       })
       .join("");
   } catch {
-    return `${amount} ${currency}`;
+    return `${movement}${amount} ${currency}`;
   }
+}
+
+/**
+ * An account's balance inside a sentence, a debt as an amount owed.
+ *
+ * In the words Accounts puts over the same figure. Signed, one debt was "Amount
+ * owed $713.60" there and "-$713.60" on the page its card opens.
+ */
+export function balanceInWords(type: UserAccountType, balance: string, currency: string) {
+  const { label, amount } = presentBalance(type, balance);
+  const figure = formatMoney(amount, currency);
+  if (label === "Amount owed") return `${figure} owed`;
+  return label === "Credit balance" ? `${figure} in credit` : figure;
 }
 
 /**
@@ -400,16 +495,39 @@ export function moneyScalePercent(amount: string, low: string, high: string): st
 }
 
 /**
- * A month named for an axis: "Aug 2026".
+ * A month named for an axis, "Aug 2026", or for a page that has the room,
+ * "August 2026".
  *
  * Here rather than in charts.tsx because web.md 10.4's own check is a grep for
  * `Intl.DateTimeFormat` outside this module — every date rendering shares one
  * gate, and the axis label was the one path around it.
  */
-export function formatMonth(value: string) {
+export function formatMonth(value: string, month: "short" | "long" = "short") {
   const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(day.getTime())) return formatDate(value);
-  return dateFormat({ month: "short", year: "numeric", timeZone: "UTC" }).format(day);
+  return isolated(dateFormat({ month, year: "numeric", timeZone: "UTC" }).format(day));
+}
+
+/** A day with no year, "Aug 5", for an axis whose caption already says the year. */
+export function formatDay(value: string) {
+  const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(day.getTime())) return formatDate(value);
+  return isolated(dateFormat({ month: "short", day: "numeric", timeZone: "UTC" }).format(day));
+}
+
+/**
+ * A calendar year, or a quarter of one, named for a column or an axis.
+ *
+ * `Intl` has no quarter to ask for, so the word is ours and only the figures
+ * are the locale's. The year is the calendar's own number rather than `Intl`'s
+ * for the day it starts on: where the locale counts another era, one of these
+ * years covers parts of two of its own.
+ */
+export const formatYear = (value: string) => formatOrdinal(Number(value.slice(0, 4)));
+
+export function formatQuarter(value: string) {
+  const quarter = Math.floor((Number(value.slice(5, 7)) - 1) / 3) + 1;
+  return `Q${formatOrdinal(quarter)} ${formatYear(value)}`;
 }
 
 /**
@@ -422,12 +540,14 @@ export function formatMonth(value: string) {
 export function formatDate(value: string) {
   const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(day.getTime())) return value;
-  return dateFormat({
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(day);
+  return isolated(
+    dateFormat({
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(day),
+  );
 }
 
 /**
@@ -445,8 +565,10 @@ export function formatDate(value: string) {
  */
 export function formatTime(value: string, locales?: string | string[]) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return value;
-  return dateFormat({ hour: "numeric", minute: "2-digit", timeZone: "UTC" }, locales).format(
-    new Date(`1970-01-01T${value}:00Z`),
+  return isolated(
+    dateFormat({ hour: "numeric", minute: "2-digit", timeZone: "UTC" }, locales).format(
+      new Date(`1970-01-01T${value}:00Z`),
+    ),
   );
 }
 
@@ -464,18 +586,25 @@ export function formatTimestamp(value: string, timezone: string) {
   const instant = new Date(value);
   if (Number.isNaN(instant.getTime())) return value;
   try {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: timezone,
-    }).format(instant);
+    return isolated(
+      new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: timezone,
+      }).format(instant),
+    );
   } catch {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(instant);
+    return isolated(
+      new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(instant),
+    );
   }
 }
+
+/** None, for a transfer seen from neither side of it, or a type nobody could read. */
+export type MovementSign = "+" | "−" | "";
 
 /**
  * Which way a movement went, as a sign and a class.
@@ -497,7 +626,7 @@ export function formatTimestamp(value: string, timezone: string) {
 export function movementSign(
   type: string | undefined,
   inbound?: boolean,
-): { sign: string; className: string } {
+): { sign: MovementSign; className: string } {
   if (type === "deposit") return { sign: "+", className: "deposit" };
   if (type === "withdrawal") return { sign: "−", className: "withdrawal" };
   if (type === "transfer") {

@@ -9,9 +9,11 @@ import {
 } from "../../shared/domain.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
+  auditEvents,
   categories,
   budgetEntries,
   budgetPlans,
+  changeProposals,
   ledgerAccounts,
   postings,
   recurrences,
@@ -46,13 +48,15 @@ async function findNormalizedNameConflict(
   excludeId?: string,
 ) {
   const rows = await tx
-    .select({ id: categories.id, name: categories.name })
+    .select({ id: categories.id, name: categories.name, archivedAt: categories.archivedAt })
     .from(categories)
     .where(eq(categories.userId, actor.userId));
   const normalizedName = normalizeHumanName(name);
-  return rows.find(
-    (row) => row.id !== excludeId && normalizeHumanName(row.name) === normalizedName,
-  );
+  // The live one first, where a ledger from before this rule holds two: it is
+  // the one on the page, so it is the one to be told about.
+  return rows
+    .filter((row) => row.id !== excludeId && normalizeHumanName(row.name) === normalizedName)
+    .sort(preferredCategory)[0];
 }
 
 async function assertNormalizedNameAvailable(
@@ -62,12 +66,23 @@ async function assertNormalizedNameAvailable(
   excludeId?: string,
 ) {
   const existing = await findNormalizedNameConflict(tx, actor, name, excludeId);
-  if (existing) {
-    throw duplicate("A category with this name already exists", {
-      duplicateCategoryId: existing.id,
-      normalizedName: normalizeHumanName(name),
-    });
+  if (!existing) return;
+  const details = {
+    duplicateCategoryId: existing.id,
+    normalizedName: normalizeHumanName(name),
+    archived: existing.archivedAt !== null,
+  };
+  // By the name it has, which is not always the one that was typed, and said to
+  // be archived where it is: Categories leaves those out, so a person was told
+  // of a category they could not find.
+  if (existing.archivedAt === null) {
+    throw duplicate(`A category called ${existing.name} already exists.`, details);
   }
+  throw duplicate(
+    `A category called ${existing.name} already exists and is archived. Turn on Show archived on Categories to restore it, or choose another name.`,
+    details,
+    `A category called ${existing.name} already exists and is archived. Restore it with archive_category and archived set to false, or choose another name.`,
+  );
 }
 
 /** The kind an entry of this type needs a category to cover. */
@@ -907,13 +922,14 @@ export async function setCategoryArchived(
 }
 
 /**
- * Everything that would still point at a category if it went.
+ * Everything that would still point at a category if it went, counted for the
+ * sentence that refuses to delete it.
  *
- * Shared so that deleting on request and cleaning up after an edit cannot come
- * to different answers about what "unused" means. A recurrence and a template
- * both count: neither holds a foreign key, so nothing in the database would
- * stop the delete, and what is left is a standing instruction or a saved form
- * naming a category that no longer exists.
+ * `categoriesInUse` asks the same of many at once, for cleaning up after an
+ * edit, and what counts here has to count there. A recurrence and a template
+ * both do: neither holds a foreign key, so nothing in the database would stop
+ * the delete, and what is left is a standing instruction or a saved form naming
+ * a category that no longer exists.
  */
 async function countCategoryUses(tx: DbTransaction, actor: Actor, id: string) {
   // Legs count whatever they are worth, including the zeroed ones. A retired
@@ -1016,25 +1032,11 @@ async function countCategoryUses(tx: DbTransaction, actor: Actor, id: string) {
         )!,
       ),
     );
-  // A budget is a standing instruction too, and the docstring above already
-  // promised it would count: a category held only by one is held all the
-  // same. Without this an ordinary edit that moved the last transaction off a
-  // category pruned it, and the composite foreign key took the budget with
-  // it, silently and with nothing in the audit log naming a budget.
-  const [{ count: budgetCount }] = await tx
-    .select({ count: sql<number>`count(*)::int` })
-    .from(budgetPlans)
-    .where(and(eq(budgetPlans.userId, actor.userId), eq(budgetPlans.categoryId, id)));
-  const [{ count: budgetEntryCount }] = await tx
-    .select({ count: sql<number>`count(*)::int` })
-    .from(budgetEntries)
-    .where(and(eq(budgetEntries.userId, actor.userId), eq(budgetEntries.categoryId, id)));
   return {
     transactionCount,
     stagedCount,
     recurrenceCount,
     templateCount,
-    budgetCount: budgetCount + budgetEntryCount,
   };
 }
 
@@ -1091,6 +1093,67 @@ export async function deleteCategory(
   });
 }
 
+const categoriesNamedIn = (column: AnyPgColumn) =>
+  sql`jsonb_array_elements_text(
+    jsonb_path_query_array(${column}, '$.**.categoryId ? (@.type() == "string")')
+  )`;
+
+/**
+ * Which of these something still points at, each kind of record asked once.
+ *
+ * Once for all of them, because a file whose category column was the memo
+ * brings a category a row, and `countCategoryUses` for each of a thousand read
+ * a whole ledger a thousand times.
+ *
+ * Two things hold a category here that do not hold it against an explicit
+ * delete, because there somebody asked for it to go. A budget is a figure that
+ * would disappear from a page nobody was looking at. A proposed change is one
+ * nobody can edit, so without the category it names it could never be
+ * committed, only turned down.
+ */
+async function categoriesInUse(tx: DbTransaction, actor: Actor, ids: readonly string[]) {
+  const isOne = sql`in (${sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  )})`;
+  const used = await tx.execute<{ id: string }>(sql`
+    select category_id::text as id from ${transactions}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select category_id::text from ${transactionLegs}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select category_id::text from ${budgetPlans}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select category_id::text from ${budgetEntries}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select named.id
+    from ${stagedTransactions}
+    cross join lateral ${categoriesNamedIn(stagedTransactions.draft)} as named (id)
+    where user_id = ${actor.userId} and status = 'staged' and named.id ${isOne}
+    union
+    select named.id
+    from ${recurrences}
+    cross join lateral ${categoriesNamedIn(recurrences.shape)} as named (id)
+    where user_id = ${actor.userId} and named.id ${isOne}
+    union
+    select named.id
+    from ${transactionTemplates}
+    cross join lateral ${categoriesNamedIn(transactionTemplates.draft)} as named (id)
+    where user_id = ${actor.userId} and named.id ${isOne}
+    union
+    select named.id
+    from ${changeProposals}
+    cross join lateral jsonb_array_elements_text(
+      jsonb_path_query_array(${changeProposals.request}, '$.** ? (@.type() == "string")')
+    ) as named (id)
+    where user_id = ${actor.userId} and named.id ${isOne}
+  `);
+  return new Set(used.rows.map((row) => row.id));
+}
+
 /**
  * Removes a category an edit has just left with nothing pointing at it.
  *
@@ -1101,9 +1164,8 @@ export async function deleteCategory(
  *
  * Anything still in use survives, templates and recurrences included: the
  * question asked here is nearly the one `deleteCategory` asks, and a category
- * held only by a standing instruction is held all the same. A budget is the one
- * difference: it holds a category here, where nobody asked for anything, and it
- * does not hold one against an explicit delete, where somebody did.
+ * held only by a standing instruction is held all the same. `categoriesInUse`
+ * says where the two part.
  */
 export async function pruneOrphanedCategories(
   tx: DbTransaction,
@@ -1114,44 +1176,64 @@ export async function pruneOrphanedCategories(
   if (!unique.length) return [];
 
   await lockCategoryNamespace(tx, actor);
-  const removed: string[] = [];
-  for (const id of unique) {
-    const [before] = await tx
-      .select()
-      .from(categories)
-      .where(and(eq(categories.id, id), eq(categories.userId, actor.userId)))
-      .limit(1);
-    if (!before) continue;
-    const uses = await countCategoryUses(tx, actor, id);
-    if (
-      uses.transactionCount ||
-      uses.stagedCount ||
-      uses.recurrenceCount ||
-      uses.templateCount ||
-      // A budget counts here and deliberately not in `deleteCategory`. Asking
-      // to delete a category is a decision, and the story says plainly that a
-      // budget is never a reason to refuse one: the cascade takes it and that
-      // is the answer. Moving the last transaction off a category is not that
-      // decision, and clearing the category away underneath a budget somebody
-      // set is a figure disappearing from a page nobody was looking at.
-      uses.budgetCount
-    ) {
-      continue;
-    }
-    const deleted = await tx
-      .delete(categories)
-      .where(and(eq(categories.id, id), eq(categories.userId, actor.userId)))
-      .returning({ id: categories.id });
-    if (!deleted.length) continue;
-    await writeAudit(tx, actor, {
+  const used = await categoriesInUse(tx, actor, unique);
+  const orphaned = unique.filter((id) => !used.has(id));
+  if (!orphaned.length) return [];
+  const removed = await tx
+    .delete(categories)
+    .where(and(eq(categories.userId, actor.userId), inArray(categories.id, orphaned)))
+    .returning();
+  await writeAuditMany(
+    tx,
+    actor,
+    removed.map((before) => ({
       entityType: "category",
-      entityId: id,
+      entityId: before.id,
       operation: "delete",
       before: serializeRow(before),
-    });
-    removed.push(id);
-  }
-  return removed;
+    })),
+  );
+  return removed.map((row) => row.id);
+}
+
+/**
+ * Removes the categories a file brought with it, once the last of its rows has
+ * been dropped from the queue.
+ *
+ * Narrower than what an edit clears, because dropping a row files nothing
+ * anywhere else and so says nothing about a category somebody made by hand. Only
+ * one an import created goes, and only while nobody has changed it since.
+ */
+export async function pruneImportedCategories(
+  tx: DbTransaction,
+  actor: Actor,
+  candidateIds: readonly string[],
+) {
+  const unique = [...new Set(candidateIds)];
+  if (!unique.length) return [];
+  await lockCategoryNamespace(tx, actor);
+  const imported = await tx
+    .select({ id: categories.id })
+    .from(categories)
+    .where(
+      and(
+        eq(categories.userId, actor.userId),
+        inArray(categories.id, unique),
+        eq(categories.version, 1),
+        sql`exists (
+          select 1 from ${auditEvents}
+          where ${auditEvents.userId} = ${categories.userId}
+            and ${auditEvents.entityType} = 'category'
+            and ${auditEvents.entityId} = ${categories.id}::text
+            and ${auditEvents.operation} in ('create_from_csv', 'create_from_statement')
+        )`,
+      ),
+    );
+  return pruneOrphanedCategories(
+    tx,
+    actor,
+    imported.map((row) => row.id),
+  );
 }
 
 function mergedCategoryKind(rows: CategoryRow[]) {
@@ -1312,6 +1394,7 @@ export async function mergeCategories(
       [...transactionRowsBefore, ...legTransactionRowsBefore].flatMap((row) =>
         [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
       ),
+      sourceCategoryIds.length > 1 ? "categories" : undefined,
     );
     const stagedRowsBefore = await tx
       .select()

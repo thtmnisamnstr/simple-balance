@@ -20,8 +20,14 @@ import {
   Skeleton,
   type AlertKind,
 } from "../components.js";
-import { formatDate, formatMoney } from "../money.js";
-import { Figure, ReportTabs, useReportControls } from "../ReportControls.js";
+import { balanceInWords, formatDate, formatMoney } from "../money.js";
+import {
+  Figure,
+  ReportTabs,
+  stillToCome,
+  useReportControls,
+  usuallyBelowZero,
+} from "../ReportControls.js";
 import { saveCsv } from "../report-csv.js";
 import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "../SavedFilters.js";
 import { useEveryAccount } from "../SetFilter.js";
@@ -53,6 +59,7 @@ export default function AccountStatementPage({
     refetchOnMount: "always",
   });
   const data = query.data;
+  const ahead = stillToCome(data);
   const why = accountId ? undefined : "Choose an account first.";
 
   return (
@@ -117,6 +124,7 @@ export default function AccountStatementPage({
 
       {!accountId ? (
         <EmptyState
+          level={2}
           icon={Landmark}
           title="Choose an account"
           body="A statement is about one account. Pick it above, and the days it covers in the bar over that."
@@ -133,15 +141,21 @@ export default function AccountStatementPage({
             {/* Its own days in words, because the bars above stay on the
                 screen when this is printed. */}
             <span>
-              {data.range.start ? `${formatDate(data.range.start)} to ` : "Up to "}
-              {formatDate(data.asOf)}, in {data.currency}
+              {ahead
+                ? `From ${formatDate(data.range.start!)}`
+                : `${data.range.start ? `${formatDate(data.range.start)} to ` : "Up to "}${formatDate(data.asOf)}`}
+              , in {data.currency}
             </span>
           </div>
           <dl className="statement-sums">
             {statementSums(data).map((sum) => (
               <div key={sum.label}>
                 <dt>{sum.label}</dt>
-                <dd>{formatMoney(sum.amount, data.currency)}</dd>
+                <dd>
+                  {sum.balance
+                    ? balanceInWords(data.type, sum.amount, data.currency)
+                    : formatMoney(sum.amount, data.currency)}
+                </dd>
               </div>
             ))}
           </dl>
@@ -188,14 +202,23 @@ export default function AccountStatementPage({
                           ))}
                       </td>
                       <Figure value={entry.amount} currency={data.currency} leads />
-                      <Figure value={entry.balance} currency={data.currency} named="Balance" />
+                      <Figure
+                        value={entry.balance}
+                        currency={data.currency}
+                        expected={usuallyBelowZero(data.type)}
+                        named="Balance"
+                      />
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <Note>Nothing moved on this account between these dates.</Note>
+            <Note>
+              {ahead
+                ? `${ahead.title}. ${ahead.body}`
+                : "Nothing moved on this account between these dates."}
+            </Note>
           )}
         </section>
       )}

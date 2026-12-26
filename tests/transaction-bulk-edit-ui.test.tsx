@@ -237,6 +237,8 @@ describe("transaction mass selection", () => {
                 transferCount: 0,
                 splitCount: 0,
                 currencies: ["USD"],
+                frozenCount: 0,
+                frozenAccounts: [],
               }
             : {
                 count: 2,
@@ -246,6 +248,8 @@ describe("transaction mass selection", () => {
                 transferCount: 0,
                 splitCount: 0,
                 currencies: ["USD"],
+                frozenCount: 0,
+                frozenAccounts: [],
               };
           return jsonResponse(preview);
         }
@@ -587,7 +591,11 @@ describe("transaction mass selection", () => {
     });
   });
 
-  it("retries duplicate warnings with the same idempotency key", async () => {
+  /**
+   * Allowing the duplicates is another request, so it has another key: under the
+   * first one's, a server that had already answered it would refuse the second.
+   */
+  it("sends Apply anyway under a key of its own", async () => {
     const bulkBodies: Record<string, unknown>[] = [];
     vi.stubGlobal(
       "fetch",
@@ -633,7 +641,7 @@ describe("transaction mass selection", () => {
     fireEvent.click(applyAnyway);
     await waitFor(() => expect(bulkBodies).toHaveLength(2));
     expect(bulkBodies.map((body) => body.allowDuplicates)).toEqual([false, true]);
-    expect(bulkBodies[0]?.idempotencyKey).toBe(bulkBodies[1]?.idempotencyKey);
+    expect(bulkBodies[0]?.idempotencyKey).not.toBe(bulkBodies[1]?.idempotencyKey);
   });
 
   it("refreshes a stale all-filter snapshot before allowing a retry", async () => {
@@ -652,6 +660,8 @@ describe("transaction mass selection", () => {
             transferCount: 0,
             splitCount: 0,
             currencies: ["USD"],
+            frozenCount: 0,
+            frozenAccounts: [],
           } satisfies TransactionBulkSelectionPreview);
         }
         if (url.pathname === "/api/v1/transactions/bulk-edit") {

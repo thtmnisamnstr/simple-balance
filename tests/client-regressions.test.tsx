@@ -741,7 +741,7 @@ describe("cloning a transaction to the staged queue", () => {
       </QueryClientProvider>,
     );
 
-    const menu = await screen.findByRole("button", { name: "Actions for Acme Market" });
+    const menu = await screen.findByRole("button", { name: /^Actions for Acme Market,/ });
     fireEvent.click(menu);
     fireEvent.click(
       within(menu.closest("tr")!).getByRole("button", { name: /clone transaction/i }),
@@ -811,7 +811,9 @@ describe("browser mutation idempotency", () => {
       target: { value: "12.34" },
     });
     fireEvent.submit(container.querySelector("form")!);
-    expect(await form.findByText("Response was lost")).toBeInTheDocument();
+    expect(
+      await form.findByText(/could not be reached, so this may not have been saved/),
+    ).toBeVisible();
 
     fireEvent.submit(container.querySelector("form")!);
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -1162,7 +1164,11 @@ describe("staged queue pagination", () => {
     // The sentence alone, with nothing appended. A refusal earns "Nothing was
     // committed."; a connection that died does not, because the commit may well
     // have landed — which is the whole reason the key below is retained.
-    expect(await page.findByText("Commit response lost")).toBeInTheDocument();
+    expect(
+      await page.findByText(
+        "The server could not be reached, so this may not have been saved. Check your connection and try again.",
+      ),
+    ).toBeInTheDocument();
     fireEvent.click(commitButton);
 
     await waitFor(() => expect(commitBodies).toHaveLength(2));

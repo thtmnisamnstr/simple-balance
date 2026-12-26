@@ -1,14 +1,12 @@
 import { ArrowLeft } from "lucide-react";
 import { Alert, DateRangeBar, PageHeader } from "../components.js";
-import { Link, useLocation, useSearchParams } from "../router.js";
+import { betweenPages, Link, useLocation, useSearchParams } from "../router.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 
 export default function PayeeDetailPage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const payee = searchParams.get("name") ?? "";
-  const listSearch = new URLSearchParams(location.search);
-  listSearch.delete("name");
 
   /**
    * The back link and the page header, before any of the four states rather
@@ -27,7 +25,10 @@ export default function PayeeDetailPage() {
    */
   const header = (
     <>
-      <Link className="back-link" to={{ pathname: "/payees", search: listSearch.toString() }}>
+      <Link
+        className="back-link"
+        to={{ pathname: "/payees", search: betweenPages(location.search) }}
+      >
         <ArrowLeft size={16} /> All payees
       </Link>
       {/* No `actions`, where the other three detail pages badge a varying fact

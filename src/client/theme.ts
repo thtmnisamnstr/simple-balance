@@ -181,21 +181,41 @@ export function useThemeSetting(session: Session) {
     return watchSystemTheme((next) => setResolved(next));
   }, [preference]);
 
+  const paint = (theme: Theme) => {
+    applyTheme(theme);
+    writeCachedTheme(theme);
+    setResolved(resolveTheme(theme));
+    // In the session both controls read, and not in this hook alone: there are
+    // two of it on Settings, and the one that did not start the save went on
+    // saying the old theme over a repainted screen until the save came back.
+    queryClient.setQueryData<Session>(
+      ["session"],
+      (current) => current && { ...current, preferences: { ...current.preferences, theme } },
+    );
+  };
+
   const save = useMutation({
+    mutationKey: ["theme"],
     mutationFn: (theme: Theme) => api("/api/v1/preferences", { ...json({ theme }), method: "PUT" }),
     onMutate: (theme: Theme) => {
-      applyTheme(theme);
-      writeCachedTheme(theme);
-      setResolved(resolveTheme(theme));
+      // A read already on its way answers with the old one.
+      void queryClient.cancelQueries({ queryKey: ["session"] });
+      paint(theme);
+      return { before: preference };
     },
-    onError: () => {
-      // Back to what the account says, rather than leaving the screen showing a
-      // setting that was not saved.
-      applyTheme(preference);
-      writeCachedTheme(preference);
-      setResolved(resolveTheme(preference));
+    // Back to what it was, rather than leaving the screen showing a setting
+    // that was not saved.
+    onError: (_error, _theme, context) => {
+      if (context && queryClient.isMutating({ mutationKey: ["theme"] }) === 1) {
+        paint(context.before);
+      }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["session"] }),
+    // The last of several quick presses, because a read after an earlier one
+    // would answer with a theme somebody has already moved on from.
+    onSettled: () =>
+      queryClient.isMutating({ mutationKey: ["theme"] }) === 1
+        ? queryClient.invalidateQueries({ queryKey: ["session"] })
+        : undefined,
   });
 
   return {

@@ -262,16 +262,19 @@ integration("CSV import and export identification", () => {
           inputPayee: "acme market",
           resolvedPayee: "ACME Market",
           resolution: "existing",
+          renamedFrom: ["acme market"],
         },
         {
           inputPayee: "CORNER SHOP",
           resolvedPayee: "Corner Shop",
           resolution: "existing",
+          renamedFrom: ["CORNER SHOP"],
         },
         {
           inputPayee: "Fresh Cafe",
           resolvedPayee: "Fresh Cafe",
           resolution: "new",
+          renamedFrom: ["fresh cafe"],
         },
       ]),
     );
@@ -1056,17 +1059,209 @@ integration("CSV import and export identification", () => {
     const staged = await stageCsv(actor, input);
     if (!("stagedIds" in staged)) throw new Error("a real stage returns the rows it wrote");
     expect(staged).toMatchObject({ validCount: 0, invalidCount: 3 });
-    // The preview's issues are the stored ones for every row with a draft, in
-    // file order. The row without one is held only to carrying no account
-    // issue: the insert re-reads its partial draft and adds the schema's own
-    // complaint beside the parser's, which no preview has ever shown.
     const stored = await Promise.all(staged.stagedIds.map((id) => getStage(actor, id)));
-    expect(stored.slice(0, 2).map((row) => row.validationIssues)).toEqual(
-      sample.slice(0, 2).map((row) => row.issues),
-    );
-    expect(stored[2]!.validationIssues).not.toContainEqual(archivedIssue);
+    expect(stored.map((row) => row.validationIssues)).toEqual(sample.map((row) => row.issues));
     expect((staged.sample as Row[]).map((row) => row.issues)).toEqual(
       sample.map((row) => row.issues),
     );
+  });
+
+  describe("what a file is said to come to", () => {
+    let owner: Actor;
+    let accountId: string;
+
+    beforeAll(async () => {
+      owner = { userId: "import-stands-owner", source: "web" };
+      await getDb().insert(user).values({
+        id: owner.userId,
+        name: "Import stands",
+        email: "import-stands@example.com",
+        emailVerified: true,
+      });
+      accountId = (
+        await createAccount(owner, {
+          name: "Stands checking",
+          type: "checking",
+          currency: "USD",
+          openingDate: "2026-01-01",
+          openingBalance: "0",
+        })
+      ).id;
+    });
+
+    const file = (lines: readonly string[], name: string) => ({
+      csv: ["Date,Payee,Amount", ...lines].join("\n"),
+      fileName: `${name}.csv`,
+      idempotencyKey: `import-stands-${name}`,
+      defaultAccountId: accountId,
+      mapping: { date: "Date", payee: "Payee", amount: "Amount" },
+      dateFormat: "YMD" as const,
+    });
+    const stage = async (input: ReturnType<typeof file>) => {
+      const staged = await stageCsv(owner, input);
+      if (!("stagedIds" in staged)) throw new Error("a real stage returns the rows it wrote");
+      return staged;
+    };
+
+    it("counts a row the queue marks as recorded already, on a dry run as in the queue", async () => {
+      const first = await stage(file(["2026-04-01,Grocer,-10.00", "2026-04-02,Baker,-4.00"], "a"));
+      await commitStages(owner, {
+        stagedIds: [first.stagedIds[0]!],
+        expectedVersions: { [first.stagedIds[0]!]: 1 },
+        allowDuplicates: false,
+        dryRun: false,
+        idempotencyKey: "import-stands-commit",
+      });
+      const again = file(
+        [
+          "2026-04-01,Grocer,-10.00", // in the books
+          "2026-04-03,Grocers Ltd,-10.00", // the same money, two days on
+          "2026-04-02,Baker,-4.00", // waiting
+          "2026-04-09,Tram,-2.00", // twice in this file
+          "2026-04-09,Tram,-2.00",
+          "2026-04-10,Museum,-12.00",
+          "2026-10-32,Cinema,-9.00",
+        ],
+        "b",
+      );
+      const preview = await stageCsv(owner, { ...again, dryRun: true });
+      expect(preview).toMatchObject({
+        rowCount: 7,
+        validCount: 6,
+        invalidCount: 1,
+        duplicateCount: 5,
+      });
+      const flags = (sample: readonly object[]) =>
+        sample.map((row) => (row as { possibleDuplicate?: boolean }).possibleDuplicate);
+      expect(flags(preview.sample)).toEqual([true, true, true, true, true, false, false]);
+
+      const staged = await stage(again);
+      expect(staged).toMatchObject({
+        validCount: preview.validCount,
+        invalidCount: preview.invalidCount,
+        duplicateCount: preview.duplicateCount,
+      });
+      expect(staged.sample).toEqual(preview.sample);
+      const { totalCount } = await listStages(owner, {
+        importBatchId: staged.importBatchId,
+        validity: "duplicate",
+      });
+      expect(totalCount).toBe(5);
+    });
+
+    it("marks a line its own file has twice, once with the bank's reference and once without", async () => {
+      const input = {
+        ...file([], "ref"),
+        csv: [
+          "Date,Payee,Amount,Reference",
+          "2026-04-20,Ferry,-7.00,FT-1",
+          "2026-04-20,Ferry,-7.00,",
+          "2026-04-21,Harbour,-3.00,FT-2",
+        ].join("\n"),
+        mapping: { date: "Date", payee: "Payee", amount: "Amount", externalId: "Reference" },
+      };
+      const preview = await stageCsv(owner, { ...input, dryRun: true });
+      expect(preview).toMatchObject({ validCount: 3, duplicateCount: 2 });
+      const staged = await stage(input);
+      expect(staged.duplicateCount).toBe(preview.duplicateCount);
+      expect(staged.sample).toEqual(preview.sample);
+    });
+
+    it("says once what is wrong with a date it cannot read, and what the file has there", async () => {
+      const { stagedIds } = await stage(
+        file(["2026-10-32,Cinema,-9.00", ",Cinema,-9.00", "2026-05-01,Cinema,nine"], "c"),
+      );
+      const issues = await Promise.all(
+        stagedIds.map(async (id) => (await getStage(owner, id)).validationIssues),
+      );
+      expect(issues).toEqual([
+        [
+          {
+            field: "date",
+            message:
+              'The date "2026-10-32" could not be read. Check the date format, or enter the date yourself.',
+          },
+        ],
+        [{ field: "date", message: "The file has no date for this row. Enter one." }],
+        [
+          {
+            field: "amount",
+            message: "Amount must be a number. Check the decimal and thousands separators.",
+          },
+          { field: "amount", message: "A non-zero amount is required" },
+        ],
+      ]);
+    });
+
+    it("files a payee under the spelling most of its rows use, and says which it renamed", async () => {
+      const preview = await stageCsv(owner, {
+        ...file(
+          [
+            ...Array.from({ length: 2 }, (_, day) => `2026-06-0${day + 1},D-NETFLIX,-1.00`),
+            ...Array.from({ length: 5 }, (_, day) => `2026-06-1${day},D-Netflix,-1.00`),
+          ],
+          "d",
+        ),
+        dryRun: true,
+      });
+      expect(preview.referenceResolution.payees).toEqual([
+        {
+          inputPayee: "D-NETFLIX",
+          resolvedPayee: "D-Netflix",
+          resolution: "new",
+          renamedFrom: ["D-NETFLIX"],
+        },
+      ]);
+      expect(preview.sample[0]).toMatchObject({ draft: { payee: "D-Netflix" } });
+    });
+
+    it("counts a category an export names by its id as one matched", async () => {
+      const books = await createCategory(owner, { name: "Books", kind: "expense" });
+      await createTransaction(
+        owner,
+        {
+          type: "withdrawal",
+          date: "2026-07-01",
+          payee: "Bookshop",
+          description: null,
+          fromAccountId: accountId,
+          amount: "20",
+          categoryId: books.id,
+        },
+        "import-stands-bookshop",
+      );
+      const preview = await stageCsv(owner, {
+        csv: (await exportTransactionsCsv(owner, { payee: "Bookshop" })).csv,
+        fileName: "export.csv",
+        idempotencyKey: "import-stands-export",
+        defaultAccountId: accountId,
+        dryRun: true,
+      });
+      expect(preview.referenceResolution.categories).toEqual([
+        {
+          inputName: "Books",
+          resolvedName: "Books",
+          categoryId: books.id,
+          kind: "expense",
+          resolution: "existing",
+          unarchived: false,
+        },
+      ]);
+    });
+
+    it("sees the accounts and categories the import would leave, on a dry run", async () => {
+      const archived = await createCategory(owner, { name: "Put away", kind: "expense" });
+      await setCategoryArchived(owner, archived.id, archived.version, true);
+      const input = {
+        csv: "Date,Payee,Amount,Category\n2026-08-01,Shed,-30.00,Put away",
+        fileName: "opens.csv",
+        idempotencyKey: "import-stands-opens",
+        newAccount: { name: "Opened by a file", type: "checking", currency: "USD" },
+        mapping: { date: "Date", payee: "Payee", amount: "Amount", category: "Category" },
+      };
+      const preview = await stageCsv(owner, { ...input, dryRun: true });
+      expect(preview).toMatchObject({ validCount: 1, invalidCount: 0, duplicateCount: 0 });
+      expect(await stageCsv(owner, input)).toMatchObject({ validCount: 1, invalidCount: 0 });
+    });
   });
 });

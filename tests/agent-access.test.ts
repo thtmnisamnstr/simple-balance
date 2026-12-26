@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { scopesAt, tiersWithin, withheldTiers } from "../src/shared/agent-access.js";
+import {
+  readableAgentName,
+  scopesAt,
+  tiersWithin,
+  withheldTiers,
+} from "../src/shared/agent-access.js";
 import { authorizeRequest } from "../src/server/oauth-requests.js";
 
 const EVERYTHING = [
@@ -58,5 +63,15 @@ describe("how far an agent may be let in", () => {
       ).url,
     );
     expect(sent.searchParams.get("scope")).toBe("openid ledger:write ledger:read ledger:stage");
+  });
+});
+
+describe("what an agent calls itself", () => {
+  it("cannot turn the sentence around it, and may still be in Arabic", () => {
+    // U+2069 first, because it closes the `<bdi>` the name is drawn in.
+    expect(readableAgentName("\u2069\u202EClaude\u202C")).toBe("Claude");
+    expect(readableAgentName("\u2066\u2067\u2068\u202A\u202B\u202D")).toBe("");
+    // A right-to-left mark is an ordinary part of writing one.
+    expect(readableAgentName("مساعد\u200F 2")).toBe("مساعد\u200F 2");
   });
 });

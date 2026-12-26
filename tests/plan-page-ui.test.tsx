@@ -218,7 +218,8 @@ const paymentForm = async (name = "Payment") => {
 };
 
 /** The submit button of the card form, once a secret has mounted it. */
-const paymentFormButton = async () => within(await paymentForm()).getByRole("button");
+const paymentFormButton = async () =>
+  within(await paymentForm()).getByRole("button", { name: /^(?!Cancel$)/ });
 
 /** The one set of renewal terms inside `scope`, found by the sentence that opens it. */
 const renewalTermsIn = (scope: HTMLElement) =>
@@ -371,6 +372,44 @@ describe("the plan tab", () => {
 
     mount(status({ subscription: pastDue() }));
     expect(await screen.findByRole("heading", { name: "Change your plan" })).toBeVisible();
+  });
+
+  it("invites nobody to upgrade who cannot", async () => {
+    // Granted the paid plan, and on a deployment that sells nothing.
+    mount(status({ override: { plan: "plus", expiresAt: null } }));
+    expect(await screen.findByRole("heading", { name: "Plans" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: /Upgrade/ })).toBeNull();
+    expect(screen.queryByText(/Moving from monthly to annual/)).toBeNull();
+    cleanup();
+
+    mount(
+      status({ selling: false, entitlement: { billing: false } as BillingStatus["entitlement"] }),
+    );
+    expect(await screen.findByRole("heading", { name: "Plans" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: /Upgrade/ })).toBeNull();
+  });
+
+  it("stops calling a plan theirs once a failed renewal's grace is over", async () => {
+    const lapsed = pastDue({
+      interval: "monthly",
+      pastDueSince: new Date(Date.now() - (BILLING_GRACE_DAYS + 1) * DAY).toISOString(),
+    });
+    const free = {
+      billing: true,
+      plan: "free",
+      accountLimit: 3,
+      source: "free",
+    } as BillingStatus["entitlement"];
+    mount(status({ entitlement: free, subscription: lapsed }));
+    expect(await screen.findByRole("button", { name: "Pay now" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Monthly/ })).toBeNull();
+    expect(screen.queryByText(/You are on the monthly plan already/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Annual —/ })).toBeEnabled();
+    cleanup();
+
+    // While the grace runs the plan is still theirs.
+    mount(status({ subscription: pastDue({ interval: "monthly" }) }));
+    expect(await screen.findByRole("button", { name: /Monthly —/ })).toBeDisabled();
   });
 
   /**
@@ -1475,6 +1514,25 @@ describe("a payment form that is open", () => {
     expect(pay).toHaveAccessibleDescription(including("renews automatically until you cancel"));
   });
 
+  /** Opened to look, it stayed until a card was saved or the page reloaded. */
+  it.each([
+    ["Cancel", () => fireEvent.click(screen.getByRole("button", { name: "Cancel" }))],
+    ["Escape", () => fireEvent.keyDown(document.activeElement!, { key: "Escape" })],
+  ])("closes on %s, saying that nothing changed", async (_, close) => {
+    const sent = mount(status({ subscription: subscription() }), "seti_card_secret_1");
+    fireEvent.click(await screen.findByRole("button", { name: "Change payment method" }));
+    await paymentForm("Payment method");
+    const before = sent.length;
+    close();
+
+    const said = await screen.findByText("Nothing was saved. Your payment method has not changed.");
+    await waitFor(() => expect(said.closest("[tabindex]")).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Save this payment method" })).toBeNull();
+    // Read again, and nothing written.
+    await waitFor(() => expect(sent.length).toBeGreaterThan(before));
+    expect(sent.slice(before).every((request) => request.method === "GET")).toBe(true);
+  });
+
   it("goes quiet the moment Stripe arrives", async () => {
     // Set before the mount, not after: `useStripe()` is read while the form
     // renders, and the bindings here are a plain mock with nothing to
@@ -1632,7 +1690,15 @@ describe("frozen accounts on the plan tab", () => {
       }),
     );
     const said = await screen.findByText(/2 of your accounts are frozen/);
-    expect(said).toHaveTextContent("until you choose which 3 stay usable.");
+    // "Until you choose which 3 stay usable" read as though choosing opened
+    // all of them again.
+    expect(said).toHaveTextContent(
+      "You have not chosen which 3 stay usable yet. The rest stay frozen.",
+    );
+    // Archiving frees nothing yet: the next oldest account steps in.
+    expect(screen.getByText(/3 of 3 places in use/)).toHaveTextContent(
+      "3 of 3 places in use. Your oldest accounts hold them until you choose.",
+    );
     expect(
       within(said).getByRole("link", { name: "Choose which accounts stay usable" }),
     ).toHaveAttribute("href", "/accounts");
@@ -1649,6 +1715,12 @@ describe("frozen accounts on the plan tab", () => {
     mount(status({ entitlement: free, accountsUsed: 3, accountsFrozen: 0, accountsLive: 3 }));
     await screen.findByText(/3 of 3 places in use/);
     expect(screen.queryByText(/frozen:/)).toBeNull();
+    cleanup();
+
+    mount(status({ entitlement: free, accountsUsed: 2, accountsFrozen: 2, accountsLive: 4 }));
+    expect(await screen.findByText(/2 of 3 places in use/)).toHaveTextContent(
+      "A frozen account can take a free one, on Accounts.",
+    );
   });
 
   /** Five accounts, the oldest first, marked in use or not. */

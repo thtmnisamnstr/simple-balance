@@ -7,9 +7,11 @@ import { linesToCsv } from "./report-csv.js";
  * closing one. The two that happen once in an account's life are named only
  * where they fall inside the dates.
  */
-export function statementSums(statement: AccountStatement) {
+export function statementSums(
+  statement: AccountStatement,
+): { label: string; amount: string; balance?: boolean }[] {
   return [
-    { label: "Opening balance", amount: statement.openingBalance },
+    { label: "Opening balance", amount: statement.openingBalance, balance: true },
     ...(isZeroMoney(statement.openedWith)
       ? []
       : [{ label: "Opened with", amount: statement.openedWith }]),
@@ -18,7 +20,7 @@ export function statementSums(statement: AccountStatement) {
     ...(isZeroMoney(statement.closedOut)
       ? []
       : [{ label: "Moved out on archiving", amount: statement.closedOut }]),
-    { label: "Closing balance", amount: statement.closingBalance },
+    { label: "Closing balance", amount: statement.closingBalance, balance: true },
   ];
 }
 

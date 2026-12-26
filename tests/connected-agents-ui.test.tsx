@@ -259,6 +259,16 @@ describe("an agent's own page", () => {
     expect(await screen.findByText(/“Shop a”/)).toBeInTheDocument();
   });
 
+  it("says what it was told about the person, which its level does not", async () => {
+    open({ apps: [{ ...kitchen, scopes: [...kitchen.scopes, "openid", "profile", "email"] }] });
+    expect(
+      await screen.findByText(/It can see your name and your email address\./),
+    ).toBeInTheDocument();
+    cleanup();
+    open({ apps: [{ ...kitchen, scopes: ["openid", "ledger:read"] }] });
+    expect(await screen.findByText(/^Read only\. Approved/)).toBeInTheDocument();
+  });
+
   it("does not promise a longer sign-in to one that cannot renew", async () => {
     open({ apps: [{ ...kitchen, scopes: ["ledger:read"] }] });
     expect(await screen.findByText(/then it has to ask you again/)).toBeInTheDocument();
@@ -270,6 +280,9 @@ describe("an agent's name where its work is listed", () => {
     show("/activity", <ActivityPage />);
     const link = await screen.findByRole("link", { name: kitchen.name });
     expect(link).toHaveAttribute("href", "/settings/agents/agent-1");
+    // The agent chose it, and one written right to left would turn the date
+    // beside it around.
+    expect(link.querySelector("bdi")).toHaveTextContent(kitchen.name);
     expect(screen.getByRole("link", { name: "An unnamed agent" })).toBeInTheDocument();
   });
 
@@ -291,7 +304,7 @@ describe("an agent's name where its work is listed", () => {
 
   it("is in the history of one transaction, a deleted one included", async () => {
     const asked = show("/transactions?preset=all-time&deleted=true", <TransactionsPage />);
-    fireEvent.click(await screen.findByLabelText("Actions for Corner shop"));
+    fireEvent.click(await screen.findByLabelText(/^Actions for Corner shop,/));
     fireEvent.click(screen.getByRole("button", { name: "View history" }));
     const history = await screen.findByRole("dialog", { name: "Transaction history" });
     expect(await within(history).findByRole("link", { name: kitchen.name })).toBeInTheDocument();

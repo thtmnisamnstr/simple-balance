@@ -63,7 +63,7 @@ const guide = readFileSync("docs/standards/mcp.md", "utf8");
 
 /** The number the guide claims, pulled from the sentence that claims it. */
 const claimed = (pattern: RegExp): number => {
-  const match = pattern.exec(guide);
+  const match = pattern.exec(guide.replaceAll(/\s+/g, " "));
   expect(match, `no sentence in mcp.md matched ${pattern}`).not.toBeNull();
   return Number(match![1]!.replaceAll(",", ""));
 };

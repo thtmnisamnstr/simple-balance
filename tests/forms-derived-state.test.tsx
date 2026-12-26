@@ -190,6 +190,17 @@ describe("the name the category picker shows", () => {
     expect(field().value).toBe("Food");
   });
 
+  /** Filing under an archived category restores it, and the note called it "existing". */
+  it("says that a name typed is an archived category's, which filing restores", () => {
+    const archived = { ...groceries, archivedAt: "2026-01-01T00:00:00.000Z" };
+    mount(<TransactionForm accounts={[checking]} categories={[archived]} onDone={vi.fn()} />);
+    const field = screen.getByPlaceholderText("Type to search or add");
+    fireEvent.change(field, { target: { value: "groceries" } });
+    expect(field).toHaveAccessibleDescription(
+      /“Groceries” is archived\. Filing a transaction under it restores it\./,
+    );
+  });
+
   it("leaves a typed name that matches nothing alone", () => {
     mount(<TransactionForm accounts={[checking]} categories={[groceries]} onDone={vi.fn()} />);
     const field = screen.getByPlaceholderText("Type to search or add") as HTMLInputElement;
@@ -201,29 +212,61 @@ describe("the name the category picker shows", () => {
 });
 
 /**
- * The four effects that reset a stored choice, and the argument every one of
- * their disable comments rests on: the reset has to hold after the condition
- * that caused it lifts. A derived value would hand the old choice straight back,
+ * Two effects used to empty the category here, so a stored entry looked at as a
+ * transfer and put back was saved filed under nothing, while a split came through
+ * the same thing whole. A transfer still sends none.
+ */
+describe("a category while the type is Transfer", () => {
+  const picker = () => screen.getByPlaceholderText<HTMLInputElement>("Type to search or add");
+  const choose = (name: RegExp) => fireEvent.click(screen.getByRole("radio", { name }));
+
+  it("is there again when the type goes back", () => {
+    mount(
+      <TransactionForm
+        accounts={[checking, savings]}
+        categories={[groceries]}
+        transaction={{ ...filedUnderRetired, categoryId: groceries.id, category: groceries }}
+        onDone={vi.fn()}
+      />,
+    );
+    choose(/Transfer/);
+    expect(screen.queryByPlaceholderText("Type to search or add")).not.toBeInTheDocument();
+    choose(/Withdrawal/);
+    expect(picker()).toHaveValue("Groceries");
+  });
+
+  it("is in no transfer the form sends", async () => {
+    const sent: { draft: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_: string, init?: RequestInit) => {
+        if (init?.body) sent.push(JSON.parse(String(init.body)));
+        return Response.json([]);
+      }),
+    );
+    mount(
+      <TransactionForm accounts={[checking, savings]} categories={[groceries]} onDone={vi.fn()} />,
+    );
+    fireEvent.change(picker(), { target: { value: "Groceries" } });
+    choose(/Transfer/);
+    fireEvent.submit(document.querySelector("form")!);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.draft).toMatchObject({
+      type: "transfer",
+      categoryId: null,
+      categoryName: null,
+    });
+  });
+});
+
+/**
+ * The effects that reset a stored choice, and the argument every one of their
+ * disable comments rests on: the reset has to hold after the condition that
+ * caused it lifts. A derived value would hand the old choice straight back,
  * which is the fix the lint rule's own help text suggests and the one that would
  * be wrong here.
  */
 describe("a choice cleared by a condition that then lifts", () => {
-  it("does not hand back a category that switching to Transfer cleared", () => {
-    mount(
-      <TransactionForm accounts={[checking, savings]} categories={[groceries]} onDone={vi.fn()} />,
-    );
-    const field = () => screen.getByPlaceholderText("Type to search or add") as HTMLInputElement;
-    fireEvent.change(field(), { target: { value: "Groceries" } });
-    expect(field().value).toBe("Groceries");
-
-    // A transfer files under no category, so the picker goes away entirely.
-    fireEvent.click(screen.getByRole("radio", { name: /Transfer/i }));
-    expect(screen.queryByPlaceholderText("Type to search or add")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("radio", { name: /Withdrawal/i }));
-    expect(field().value).toBe("");
-  });
-
   it("leaves a weekend policy where the interval reset it, once the interval allows it again", () => {
     mount(<RecurrenceForm accounts={[checking]} categories={[groceries]} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Repeats"), { target: { value: "daily" } });

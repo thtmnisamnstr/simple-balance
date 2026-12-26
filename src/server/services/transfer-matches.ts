@@ -26,6 +26,7 @@ import {
   transactions,
   type StagedTransactionRow,
 } from "../db/schema.js";
+import { accountFreeze, readAccountFreeze } from "./accounts.js";
 import {
   conflict,
   duplicate,
@@ -45,7 +46,13 @@ import {
   type Executor,
 } from "./helpers.js";
 import { transferMatchesOf } from "./staged-sql.js";
-import { lockStagedDraftReferences, stageView, validateDraft } from "./staging.js";
+import {
+  lockStagedDraftReferences,
+  stageView,
+  templateHeldBy,
+  validateDraft,
+  withFreeze,
+} from "./staging.js";
 import { legsByTransaction } from "./transaction-legs.js";
 import {
   findDuplicate,
@@ -217,6 +224,7 @@ export async function getTransferMatches(
       id: row.id,
     });
   }
+  const freeze = await readAccountFreeze(actor);
   const found = await db.execute<
     HalfRow & {
       days_apart: number;
@@ -235,7 +243,7 @@ export async function getTransferMatches(
         currency: described.currency,
         accountId: accountOf(half),
       },
-      { wider, limit: MAX_TRANSFER_MATCHES + 1 },
+      { wider, limit: MAX_TRANSFER_MATCHES + 1, frozen: [...freeze.frozen.keys()] },
     ),
   );
   return {
@@ -443,6 +451,8 @@ async function asWaiting(
 ) {
   const { issues, duplicateOfId, duplicateKey } = await validateDraft(tx, actor, draft, {
     importOrigin,
+    keepsWaiting: true,
+    storedTemplateId: await templateHeldBy(tx, actor, draft),
   });
   return { draft, validationIssues: issues, duplicateOfId, duplicateKey };
 }
@@ -534,7 +544,7 @@ export async function joinTransfer(
           expectedVersion: other.expectedVersion,
           allowDuplicate,
         },
-        {},
+        { joinedTemplateId: await templateHeldBy(tx, actor, halves.staged.draft) },
         tx,
       );
       joined = {
@@ -548,10 +558,14 @@ export async function joinTransfer(
       goes = own.type === "withdrawal" ? halves.other.row : halves.staged;
       const draft = transferOf(withdrawal, deposit, withdrawal);
       const transfer = await asWaiting(tx, actor, draft, kept.importOrigin);
-      if (transfer.validationIssues.length) {
+      const { validationIssues: issues } = withFreeze(await accountFreeze(tx, actor), {
+        ...transfer,
+        status: "staged",
+      });
+      if (issues.length) {
         throw validationError("These two cannot be made one transfer as they are.", {
           id: stagedId,
-          issues: transfer.validationIssues,
+          issues,
         });
       }
       await writeStage(tx, actor, kept, transfer, "update");

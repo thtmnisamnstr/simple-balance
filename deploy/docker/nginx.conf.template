@@ -83,6 +83,16 @@ real_ip_recursive ${SB_REAL_IP_RECURSIVE};
 # A map rather than a second template, because the decision is one value read at
 # container start, and a map keeps both spellings of the answer side by side
 # where they can be read against each other.
+
+# Whether the browser sent a session cookie, by either of the names it has: the
+# `__Secure-` one over HTTPS and the bare one where APP_BASE_URL is plain HTTP.
+# `getSessionCookie` answers the same question in the API process, and
+# `tests/security-header-parity.test.ts` asks both.
+map $http_cookie $sb_session_cookie {
+  "~(^|;\s*)(__Secure-)?better-auth[.-]session_token=[^;]" "true";
+  default                                                  "false";
+}
+
 # The policy every page but the plan tab carries.
 #
 # A map rather than a literal in the snippet, because it now depends on one
@@ -94,9 +104,12 @@ real_ip_recursive ${SB_REAL_IP_RECURSIVE};
 # words first.
 #
 # A deployment that configured no AdSense ids gets the default arm, which is the
-# policy this container has shipped since 0.1.0, byte for byte.
-map "${SB_ADS_CONFIGURED}" $sb_app_csp {
-  "true"  "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' https: data:; script-src 'self' https: 'unsafe-eval'; connect-src 'self' https:; frame-src https:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
+# policy this container has shipped since 0.1.0, byte for byte. So does a request
+# with no session cookie: an ad renders for somebody signed in and nowhere else,
+# and the page without one is the form a password is typed into. Signing in loads
+# the page again, with the cookie.
+map "${SB_ADS_CONFIGURED}:$sb_session_cookie" $sb_app_csp {
+  "true:true"  "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' https: data:; script-src 'self' https: 'unsafe-eval'; connect-src 'self' https:; frame-src https:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
   default "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 }
 
@@ -134,10 +147,10 @@ map "${SB_BILLING_CONFIGURED}:$sb_plan_raw" $sb_plan_policy {
   default $sb_app_csp;
 }
 
-# The two headers besides the policy that differ by page, keyed exactly as the
-# policy above is so the three cannot disagree about which page this is.
+# The headers besides the policy that differ by page, keyed exactly as the
+# policy above is so they cannot disagree about which page this is.
 #
-# Referrer-Policy is `same-origin` everywhere but the pages that carry ads,
+# Referrer-Policy is `same-origin` everywhere but the pages that can carry ads,
 # which need `strict-origin-when-cross-origin`: Google's consent message does
 # not serve under a policy that keeps the referrer off cross-origin requests.
 # That one still tells another origin only this site's address, never the path.
@@ -150,9 +163,16 @@ map "${SB_BILLING_CONFIGURED}:$sb_plan_raw" $sb_plan_policy {
 # `src/server/http-security.ts` gives the reasons at length, and
 # `tests/security-header-parity.test.ts` holds these to it in every
 # combination of settings.
-map "${SB_ADS_CONFIGURED}" $sb_referrer_policy {
-  "true"  "strict-origin-when-cross-origin";
+map "${SB_ADS_CONFIGURED}:$sb_session_cookie" $sb_referrer_policy {
+  "true:true"  "strict-origin-when-cross-origin";
   default "same-origin";
+}
+
+# What the page depends on because of those two. Empty, and so not sent, where no
+# advertising is configured and the cookie decides nothing.
+map "${SB_ADS_CONFIGURED}" $sb_page_vary {
+  "true"  "Cookie";
+  default "";
 }
 
 map "${SB_BILLING_CONFIGURED}:$sb_plan_raw" $sb_plan_referrer_policy {
@@ -163,6 +183,13 @@ map "${SB_BILLING_CONFIGURED}:$sb_plan_raw" $sb_plan_referrer_policy {
 map "${SB_BILLING_CONFIGURED}:$sb_plan_raw" $sb_plan_opener_policy {
   "true:true" "same-origin-allow-popups";
   default "same-origin";
+}
+
+# `payment` is turned off on every page but this one, where Stripe's frame asks
+# for it.
+map "${SB_BILLING_CONFIGURED}:$sb_plan_raw" $sb_plan_permissions_policy {
+  "true:true" "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), microphone=(), midi=(), serial=(), usb=()";
+  default "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), microphone=(), midi=(), serial=(), usb=(), payment=()";
 }
 
 # And whether that page enforces the policy or only reports on it. Two maps
@@ -282,6 +309,7 @@ server {
   location ~ ^/settings/plan/?$ {
     include /etc/nginx/snippets/security-headers-plan.conf;
     add_header Cache-Control "no-cache" always;
+    add_header Vary $sb_page_vary always;
     try_files /index.html =404;
   }
 
@@ -291,6 +319,7 @@ server {
   location / {
     include /etc/nginx/snippets/security-headers.conf;
     add_header Cache-Control "no-cache";
+    add_header Vary $sb_page_vary;
     try_files $uri $uri/ /index.html;
   }
 }

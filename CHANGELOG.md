@@ -222,6 +222,43 @@ books. That is about 2,300 tokens at `ledger:read`, 4,400 at `ledger:stage` and
 web. Each opens in a new tab that is not told where it came from, and this
 server never opens one. They travel in a CSV and in a Simple Balance file.
 
+**See what nobody has categorized, and file it.** Transactions and Staged have
+an **Uncategorized only** checkbox. A split with one part left blank is found by
+it, and a transfer never is, because a transfer has no category. Tick everything
+it finds and one edit files the lot. "Uncategorized" on the Overview, in Reports
+and on Budgets was a figure with nothing behind it. It is now a link to the
+entries it counts.
+
+It goes with everything else a list can be narrowed by: a saved filter, the CSV
+you export, a mass edit, and the address, so a link to your uncategorized
+spending this month is one you can keep. Agents have it as `uncategorized` on
+every tool that lists, exports or changes a filtered set.
+
+**More of a record can be changed where you see it.** A running budget can be
+retuned whatever it is worked out from: a target and its date, how far back an
+average looks, the step of one that grows, a share of income. The edit form
+shows an entry's bank reference, and both of a transfer's, which are how a line
+is recognized when a statement is imported again. A split that names categories
+you do not have yet asks what kind each is. A mass edit of templates can set
+what a transfer received, name a new category, and clear the type. An agent
+could do each of these and a person could not.
+
+**Every table sorts and pages the same way.** Standing budgets, single-period
+amounts and category groups sort by any column, Categories sorts by group, and
+Recurring has pages and a count. The way Budgets is grouped is in its address,
+so a link or a reload keeps it. An account left out of the budget is marked on
+Accounts and on its own page.
+
+**Saving from a form says what was added**, with a link that shows it where the
+dates or the filters on screen would hide it. A button that is only a picture
+says what it does when you rest on it. A list or a balance that is being read
+again is dimmed and says **Updating…**, so an old figure is not taken for a new
+one.
+
+**An account's page shows its notes and when it opened**, and its register shows
+who each entry was with and marks a row that corrected, deleted or restored one.
+Agents get both as `payee` and `adjustment`.
+
 **Export to another finance program.** Import/Export writes the ledger, or the
 accounts and dates you choose, in any of the same four formats. Each leaves
 something out, and the form says what: only QIF carries categories and splits,
@@ -270,6 +307,16 @@ second use and left the rest alone.
 have just let in holds a code, good for ten minutes, that it trades for access.
 Revoking it, or letting it in again to do less, now makes that code worthless
 too.
+
+**An agent's name can no longer turn the words around it back to front** on the
+screen that lets it in. A name can hold characters that reverse a line, and one
+could make that sentence say something else.
+
+**The pages that sign you in, reset a password or let an agent in load no script
+from anywhere else**, on a deployment that shows ads as well. The ad network's
+were allowed there and are now allowed only where an ad can be. Every page also
+turns off the camera, the microphone, location and the other browser features
+nothing here uses.
 
 **Forty-five dependency advisories are closed — three critical, twenty-nine
 high, ten moderate and three low.** Five are in `better-auth`, which moves from
@@ -340,6 +387,50 @@ is.** It would move a row to an account in another currency, turning 200 euros
 into 200 dollars, or give a category that made refunds of rows nobody had looked
 at. Both are refused now, before anything is written.
 
+**A date range that ends before it starts is refused.** Some reads answered one
+with zeros or an empty list, which looks like an account with nothing in it, and
+others refused. Every read refuses now, over the HTTP API and to an agent, with
+**Start date must be on or before end date**. On a page the dates say so before
+anything is sent.
+
+**An import is checked against your books before you bring it in.** The preview
+counted a row as ready when it could be read. It now also looks for the row in
+your books and in the rest of the file, and at whether its account can take it,
+so what it says will arrive is what arrives. It names the spellings of a payee
+it will file under one name, and uses the spelling most of the rows have.
+
+**Deleting an import's rows from Staged also removes the categories only that
+import made**, if nothing else uses them and nobody has changed them.
+
+**Lists sort by what their rows show.** By amount, on an account's or a
+category's page, that is the account's own side of a transfer or the category's
+share of a split. By category, a split goes under its largest. This is the API's
+order and an agent's too.
+
+**The bar that acts on what you selected stays on screen** while you scroll the
+list, on a phone as well.
+
+**Figures say what they count.** The Overview's tiles are Income, Expenses and
+Net, and say how a refund is counted. Money owed on a card or a loan reads
+**Amount owed** and is no longer red. The categories report adds income and
+spending up apart. A chart of more than ten categories draws ten and adds up the
+rest, with every one still in the table under it. A report over days that have
+not come says so, where it said there was nothing there. The forecast's choices
+are **Recurring and typical**, **Recurring only** and **Recurring and budgets**,
+and each counts what it did before.
+
+**A plan that limits accounts says more before it does anything.** Choosing
+which accounts stay usable names the ones you keep and says how many will
+freeze. The Overview says when that choice is waiting. A frozen account says
+what brings it back, whichever of the three that is now, and a mass edit stopped
+by one names the accounts and says that leaving those rows out lets the rest
+through.
+
+**What an agent is allowed is spelled out.** The screen that lets one in says
+that writing includes merging, deleting, changing budgets and settings, and
+reading the history of every change. `whoami` has the plan's name as people see
+it, `planLabel`.
+
 **The demo ledger runs from January 2025 into the middle of 2027.** All seven
 accounts are in use every month, and what is written down for later is in it
 too: committed entries and waiting rows in each of the six months after its last
@@ -349,12 +440,45 @@ off a weekend.
 
 ### Fixed
 
+**A form opens at its top, with the first field ready to type in.** The larger
+ones opened scrolled part of the way down, with the first fields out of sight
+above, and the page behind moved when you scrolled inside one. A form also stays
+open while it is saving, so a refusal is always seen.
+
+**Pressing Save again after the connection drops does not enter the money
+twice.** The second press was a new entry, or a question about a duplicate that
+was your own first try. Losing the connection, a slow server and a refusal now
+each have their own message, and a page that could not load can be tried again.
+When a session ends, signing in brings you back to the page you were on.
+
 **Saving an entry no longer changes what you did not touch.** Opening a staged
 row that had no account filled in the first one in the list, and saving put the
 row there. Changing an entry's type swapped the account you had chosen for
 another. Both now leave the account alone. An edit keeps the template an entry
 was made from, which it used to take off. Correcting the notes of a transaction
 you kept beside one like it no longer asks whether it is a duplicate.
+
+**A form can be saved after something else has changed what it is editing.**
+Every press of Save was refused, and the way out was to reload and lose what you
+had typed. The form now looks at the record again. If nothing you were changing
+has moved, it saves. If something has, it says what, and pressing Save again
+uses yours.
+
+**A date typed into a page's date range is the date it uses.** The end date
+filled itself with today after the first key, so the rest of 01/15/2027 made it
+November 5.
+
+**An import can be changed and sent again when its answer was lost.** With
+another account chosen it was refused on every press, and the page said nothing
+had been staged when the rows were waiting. Only choosing the file again got
+past it.
+
+**A form keeps more of what you typed.** Choosing a template and then **No
+template** puts back what was there before, a split included. Taking a split
+down to one part keeps that part's note. Making an entry a transfer and then not
+one keeps its category. A new category you go on to rename is asked about again,
+where the last answer was sent for it. A template that says only where money
+comes from no longer leaves a transfer going to the same account.
 
 **A day in an account's register opens that account's transactions.** Its link
 opened everybody's from that day, whichever account they were on.
@@ -378,6 +502,12 @@ nothing on screen showed. Transfers in the selection are left as they are.
 The line came back as a new transaction, because a withdrawal and a transfer
 were never compared. They are now, from either account's statement, and it is
 marked as a possible duplicate.
+
+**Finding duplicates in a long queue takes seconds.** With 13,800 rows waiting
+beside 200,000 transactions, 0.2.2 had not listed the possible duplicates after
+five minutes, and this release takes three seconds. Two rows for one line are
+marked when only one of them has the bank's reference, and so is a card payment
+beside its transfer when both are waiting.
 
 **Duplicate review says which row is the new one**, and when each was added. The
 two were laid out alike with nothing to tell them apart.
@@ -414,6 +544,21 @@ hundred years, and refused, with nothing left to fix.
 is.** It caught up fifty days at a time and sent a message for each fifty. The
 form's list of dates now starts at the next one that will really be sent.
 
+**A waiting row says what stops it before you try to commit it.** One on a
+frozen account looked ready and was refused. One made from a template that has
+since been deleted could not be committed at all, and can be. A row on an
+account nobody has chosen yet keeps its amount on screen.
+
+**A schedule says when it will really run.** One whose every date is skipped by
+its own rules said nothing, and says it never will. A new reminder starts at the
+next 9:00 AM rather than one that has passed. Templates and Recurring say when
+no mail server is set up, so nothing will be sent. **Save as template** keeps
+what a transfer received and a category that does not exist yet, and **Save as
+recurring** keeps a refund a refund.
+
+**Settings saved on one device no longer undo another's.** Saving put back the
+timezone or currency the page had opened with.
+
 **On a phone, a row shows its name, its amount and its buttons together.** The
 amount was past the right edge of every list, and scrolling to it took the name
 away. Lists now stack each row, on a tablet as well. Reports and budgets keep
@@ -425,13 +570,30 @@ in, Settings and Sign out were past the bottom with no way to reach them.
 **A page's buttons stay on the page.** With three of them at the top of Staged,
 the last ran off the right edge of a window about 900px wide.
 
+**Amounts, dates and counts are written the way your browser's language writes
+them**, everywhere. A withdrawal's minus was on the other side from a balance's
+in some languages, a Hebrew date had its day on the wrong end, and counts were
+always in Western digits.
+
+**Every page reads in a high-contrast theme.** The page you are on, the tab you
+chose and how full a budget is were told apart by color alone, which such a
+theme replaces.
+
 **A report prints whole.** It was cut off at the edge of the page, so a year
-ended in the spring. It now prints on its side, without the menu and the
-buttons. Any page printed from the dark theme now prints in the light one's
-colors, where its headings came out pale gray.
+ended in the spring. It now prints on its side, without the menu, the buttons
+and the forms, and says what it was narrowed to. Any page printed from the dark
+theme now prints in the light one's colors, where its headings came out pale
+gray.
 
 **A file can be dropped where it says to drop one.** On Import/Export the
 browser opened the file instead.
+
+**On a deployment that shows ads, nothing moves when one arrives**, and with an
+ad blocker a screen reader no longer finds an empty region.
+
+**A report over millions of entries no longer runs out of shared memory** on a
+`medium` or `large` database. The upgrade notes say what a `single` machine
+needs for it.
 
 **Smaller ones.** Clearing the category of several templates also clears one a
 template only names. A recurring transaction filed under an archived category
@@ -443,7 +605,30 @@ refused every further attempt. A button that says why it cannot be used keeps
 its own size. On a phone, a row's menu opens inside the screen, and the panel
 that merges payees or categories no longer covers the way to the menu or the row
 you are on. A net worth column is headed with the day its balance is from. The
-import preview shows the amount and the status without scrolling.
+import preview shows the amount and the status without scrolling. An opening
+balance comes first on its day in the register. An account that cannot be
+archived or deleted counts what still uses it and links to it. An error on one
+page leaves the menu where it is. A name that is taken says so on its field and
+keeps what you typed, and says when the one that has it is archived. A mistyped
+second password on the reset page is said beside the field. **Continue with
+Google** works from an address with a `#` in it. A payee with a very long name
+no longer widens the page, and a long balance breaks at a separator and never
+inside a number. The last few pixels of an item in a row's menu no longer press
+the item under it. The currency list has the Sierra Leonean leone, Zimbabwe
+Gold, the Caribbean guilder and the digital bolívar in every browser. Time
+zones are listed by place and offset, with today's names for the places. On a
+phone, tapping a field no longer zooms the page. A link inside a sentence is
+underlined. Correcting a bank reference is no longer refused because the entry
+looks like one you had already decided to keep. The app works when your computer
+says it is offline and the server is in reach. A chart's dates and amounts no
+longer run together on a phone. The column pickers on Import no longer lie over
+one another on a small laptop. A budget for a group is no longer refused for a
+funding order typed before the group was chosen. The forecast puts the currency
+you chose in Settings first.
+
+**An address with a doubled slash in the API, such as `//api/v1/accounts`, is a
+404.** It was answered with the app's own page and a 200, which a program read
+as success.
 
 **A CSV whose rows end one way and headings another is read.** Its rows came in
 as one, or not at all.

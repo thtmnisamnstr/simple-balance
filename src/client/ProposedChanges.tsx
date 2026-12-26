@@ -12,7 +12,7 @@ import type {
 import { api, ApiClientError, json } from "./api.js";
 import { Alert, Button, formatCount, Modal, Note, Skeleton } from "./components.js";
 import { retainedIdempotencyKey } from "./idempotency.js";
-import { formatDate, formatTimestamp, movementSign, shownMoney } from "./money.js";
+import { formatDate, formatTimestamp, movementSign, shownMoney, signedMoney } from "./money.js";
 import { transactionTypeLabels } from "./pages/TemplatesPage.js";
 import { useTimezone } from "./timezone.js";
 import { TransferHalves } from "./TransferJoin.js";
@@ -80,8 +80,7 @@ function ProposedEntry({ entry }: { entry: ProposedTransaction }) {
       <strong>
         {formatDate(entry.date)} · {entry.payee} ·{" "}
         <span className="nowrap">
-          {movementSign(entry.type).sign}
-          {shownMoney(entry.amount, entry.currency)}
+          {signedMoney(movementSign(entry.type).sign, entry.amount, entry.currency)}
         </span>
       </strong>
       {entry.stale ? <Note>Changed since this was proposed.</Note> : null}

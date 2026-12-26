@@ -2,14 +2,16 @@ import { SlidersHorizontal } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import {
   isFlowReport,
+  liabilityAccountTypes,
   reportBuckets,
   savedReportViews,
   type SavedFilterFields,
   type SavedReportView,
+  type UserAccountType,
 } from "../shared/domain.js";
 import { Select } from "./components.js";
 import { useDateRange } from "./date-range.js";
-import { formatMoney, isNegativeMoney } from "./money.js";
+import { formatDate, formatMoney, isNegativeMoney } from "./money.js";
 import { narrowingQuery, useNarrowing } from "./narrowing.js";
 import { Link, useLocation, useSearchParams } from "./router.js";
 import { savedRange } from "./saved-view.js";
@@ -205,10 +207,38 @@ export function ReportOptions({
   );
 }
 
+/**
+ * What to say of a range that is all after today, or null for any other.
+ *
+ * Its emptiness is not the filters' doing. The empty screen named the archived
+ * accounts box as a way out of it, which turns up nothing there.
+ */
+export const stillToCome = (data: { range: { start: string | null }; asOf: string } | undefined) =>
+  data?.range.start && data.range.start > data.asOf
+    ? {
+        title: "These dates are still to come",
+        body: `A report stops at today, ${formatDate(data.asOf)}, because money dated later has not moved yet. What is already entered for these dates is on Transactions.`,
+      }
+    : null;
+
+/**
+ * Whether a balance below zero is the ordinary state of what holds it.
+ *
+ * A card or a loan owes, and what the trial balance lists beside somebody's own
+ * accounts is the other half of them. The minus sign says so. Red is what an
+ * overdraft gets, and on these it marked nothing but the account being used.
+ */
+export const usuallyBelowZero = (kind: string | null) =>
+  kind !== null &&
+  (kind === "transfers" ||
+    kind.startsWith("system:") ||
+    liabilityAccountTypes.has(kind as UserAccountType));
+
 /** One amount in a report's table. */
 export function Figure({
   value,
   currency,
+  expected = false,
   strong = false,
   yearBefore = false,
   leads = false,
@@ -216,6 +246,8 @@ export function Figure({
 }: {
   value: string;
   currency: string;
+  /** Below zero is no surprise here, so it is not marked as one. */
+  expected?: boolean;
   strong?: boolean;
   /** Set back from the figure it is beside, which is the one being read. */
   yearBefore?: boolean;
@@ -227,7 +259,7 @@ export function Figure({
   const figure = formatMoney(value, currency);
   return (
     <td
-      className={`align-right nowrap${leads ? " row-amount" : ""}${isNegativeMoney(value) ? " money-negative" : ""}${yearBefore ? " year-before" : ""}`}
+      className={`align-right nowrap${leads ? " row-amount" : ""}${isNegativeMoney(value) && !expected ? " money-negative" : ""}${yearBefore ? " year-before" : ""}`}
       data-label={named}
     >
       {strong ? <strong>{figure}</strong> : figure}

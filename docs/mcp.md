@@ -161,12 +161,14 @@ balance and report, and they refuse new entries, edits, deleted entries and
 renames alike. A payee or category merge that would rewrite an entry on one is
 refused whole rather than applied to the rest. `archive_account` and
 `delete_account` still work on one, because neither gives it a place, so an
-agent asked to clear away unused accounts after a downgrade can. `whoami` carries `plan`, `accountLimit` and
-`accountsUsed`: `plan` is null where nothing is sold, and `accountLimit` and
-`accountsUsed` are null wherever there is no limit, which includes Premium.
-`set_active_accounts` names the whole set that stays usable, and `whoami`'s
-`activeChoicePending` says whether that choice is open now — the question the
-Accounts page answers when it decides whether to show its chooser.
+agent asked to clear away unused accounts after a downgrade can. `whoami`
+carries `plan`, `planLabel`, `accountLimit` and `accountsUsed`: `plan` is an
+identifier and `planLabel` the name to use with the person, both null where
+nothing is sold, and `accountLimit` and `accountsUsed` are null wherever there
+is no limit, which includes Premium. `set_active_accounts` names the whole set
+that stays usable, and `whoami`'s `activeChoicePending` says whether that choice
+is open now — the question the Accounts page answers when it decides whether to
+show its chooser.
 
 **That choice is made once, and it belongs to the person.** While it is open,
 `set_active_accounts` may name any set within the limit, and every account it
@@ -179,6 +181,11 @@ during it, leaving more marked active than the limit. While nothing is frozen �
 no limit in force, or every live account fitting within it — there is no choice
 to make and the call is refused with a conflict, unless it names exactly the
 accounts already active, which does nothing and so succeeds. Sending the same set again does nothing either.
+
+The refusal a frozen account gives says which of the three it is: the choice is
+still open, so ask the person and then send it; a place is free, so the account
+can be named along with the ones in use; or every place is taken, and nothing an
+agent sends brings it back.
 
 Opening an account and restoring an archived one each need a free place, and a
 restored account takes the place it found. Archived accounts are outside all of
@@ -224,6 +231,16 @@ way, and an archived one named again comes back. This is the same rule a CSV
 import follows, so an agent writing "groceries" cannot start a second spelling
 of "Groceries".
 
+`uncategorized: true` lists what nobody has filed: an entry with no category, or
+a split with a part that has none. A transfer is never in it, having no category
+to be missing. It narrows with everything else, so `type` and a range beside it
+are the uncategorized spending of a month. The same argument is on
+`list_staged_transactions`, `export_transactions_csv`, the `filters` of a mass
+edit in the books or in the queue, and a saved filter. An uncategorized
+withdrawal counts as spending in every report and an uncategorized deposit as
+income. The one refund among them is a deposit split into parts where one part
+is filed under spending: a part left blank there counts against spending too.
+
 Deleting posts the reversal rather than erasing anything, which is why the tool
 is `set_transaction_deleted` and takes a boolean: the same call restores it. A
 deleted entry nets to zero, so nothing filters it out of a balance.
@@ -248,9 +265,12 @@ so a copied identifier fails loudly instead of quietly rewriting the entry.
 Mass edits refuse to set a category or a type on a split rather than flattening
 it, and the refusal fails the whole call rather than skipping the row.
 `preview_bulk_transaction_selection` reports `splitCount`, so an agent can know
-before it asks. A transfer in the selection is left without a category, and a
-category or type that would make refunds of rows nobody looked at is refused, in
-the queue as in the books.
+before it asks. It also reports `frozenCount`, how many of the rows are on an
+account the plan has frozen, and names those accounts in `frozenAccounts`: one
+such row refuses the whole call, and leaving them out lets the rest through. A
+transfer in the selection is left without a category, and a category or type
+that would make refunds of rows nobody looked at is refused, in the queue as in
+the books.
 
 ## Tags and links
 
@@ -459,6 +479,9 @@ answers the same questions over time and in more detail.
 
 ## Reports
 
+Every tool that takes `start` and `end` refuses an `end` before its `start`,
+rather than answering with zeros.
+
 `get_report` runs one report over a date range and returns a matrix: named rows
 against time buckets, separately per currency. Pass `report`, and optionally
 `start`, `end`, `bucket`, `accountIds`, `tagIds`, `compare` and
@@ -556,7 +579,16 @@ The person's register in the browser lists up to ten thousand.
 It is built for finding mistakes rather than for analysis: where a balance goes
 wrong, this is the row it went wrong on. An archived account ends at zero and
 the postings that closed it out to equity are in the list, marked `closing` in
-`origin`; an account's first pair is marked `opening`.
+`origin`; an account's first pair is marked `opening`, and comes before the rest
+of its day however late it was put right. Each row names its entry's `payee`,
+which is null on an opening or a closing.
+
+Postings are never edited, so an entry changed since it was written is more than
+one row, and only the first is a line on anybody's bank statement. The others
+carry `adjustment`: `correction` where an edit put an amount, a date or an
+account right, `reversal` where an entry was deleted or an archived account came
+back, and `restore` where a deleted entry was put back. A row without it is what
+the entry first put there.
 
 `get_report_entries` lists what a figure on `income-expense`, `categories` or
 `tags` is made of. Ask with the dates, accounts, tags and `includeArchived` the
@@ -722,7 +754,7 @@ something:
 | --- | --- |
 | `duplicateOfId` | A committed transaction it matches on the same day, the same payee, the same account and the same amount. This is the strict test, and it is the one that refuses a commit. |
 | `likelyDuplicateOfId` | A committed transaction that looks like the same money without matching that exactly: same account, same direction, same amount, within three days. Payee and category are ignored, being the two most likely to differ between a bank's record of a purchase and yours. Advisory — it does not refuse anything. |
-| `repeatsStagedRow` | Another row still waiting in the queue carries the same fingerprint. |
+| `repeatsStagedRow` | Another row still waiting in the queue says the same thing: it has the same bank reference, or it moves the same money on the same day for the same payee. A payment that is half of a waiting transfer repeats that transfer. |
 
 `repeatsStagedRow` is only worked out by the list. `likelyDuplicateOfId` is
 worked out by the list and, on the row you asked about, by
@@ -1003,19 +1035,22 @@ is used and dropped when it no longer resolves.
 
 The two bulk tools change many at once, atomically. Each names every template
 outright with the version it was read at, so one template that moved underneath
-refuses the whole call rather than overwriting it; there is no filtered selection
-and no fingerprint, because a person can hold two hundred templates and naming
-them all is cheaper than describing them. The patch is three-valued: a key left
-out leaves that field alone, a value sets it, and `null` clears it back to blank
-so the person fills it in on use. An empty string is refused rather than read as
-a clear. Changing `type` drops whichever account side the new type cannot hold,
-and only then: a patch that does not mention the type leaves both sides alone,
-because it never asked about them. Setting a side the type cannot hold is refused
-instead, and names the templates that could not take it, as is a received amount
-on anything that is not a transfer. References are checked only where the patch
-introduces them, so a template naming an account since deleted can still have its
-payee changed. A row whose next draft matches what it already holds is left
-alone and not counted in `changedCount`.
+refuses the whole call rather than overwriting it; there is no filtered
+selection and no fingerprint, because a person can hold two hundred templates
+and naming them all is cheaper than describing them. The patch is three-valued:
+a key left out leaves that field alone, a value sets it, and `null` clears it
+back to blank so the person fills it in on use. An empty string is refused
+rather than read as a clear. Changing `type` drops whichever account side the
+new type cannot hold, and only then: a patch that does not mention the type
+leaves both sides alone, because it never asked about them. Setting a side the
+type cannot hold is refused instead, and names the templates that could not take
+it, as is a received amount on anything that is not a transfer. A transfer is
+filed under nothing, so a new category leaves the transfers in a selection as
+they are, and changing `type` to `transfer` drops the category a template had.
+References are checked only where the patch introduces them, so a template
+naming an account since deleted can still have its payee changed. A row whose
+next draft matches what it already holds is left alone and not counted in
+`changedCount`.
 
 A template can also carry a reminder, as `notification`, and null is none. It is
 a recurrence's schedule with two differences: a `time`, as `HH:MM` on the
@@ -1123,6 +1158,10 @@ both. Staging onto either is not refused, because the rows can still be given
 another account in the queue, but every row is stored with an issue saying why
 it cannot be committed, and `validCount`, `invalidCount` and `sample` — a dry
 run's included — say so before anything is stored, in the same words.
+`duplicateCount` is how many of the valid rows look recorded already, or repeat
+each other, and those rows in `sample` have `possibleDuplicate`. Tell the person
+the number before staging. A payee the file spells several ways is filed under
+one, with the others in `renamedFrom`.
 
 The reply's `leftOut` counts what was not staged and `rowCount` does not
 include: rows whose status says the money has not moved, a starting balance of

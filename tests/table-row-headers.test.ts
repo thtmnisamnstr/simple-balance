@@ -116,19 +116,17 @@ describe("a table whose rows are named", () => {
 
   /**
    * The register by name, because it is the one table in the product with two
-   * row branches and the one the defect was found in. Stated separately from
-   * the derived check above so that deleting the staged branch — which would
-   * make the derived check vacuously true of this file — fails here instead.
+   * kinds of row and the one the defect was found in. They have a group each, a
+   * staged row under a heading that counts them and a committed one, so the
+   * check above, which compares the rows of one group, does not compare these.
    */
-  it("heads both of the register's branches, staged and committed", async () => {
+  it("heads both kinds of the register's rows, staged and committed", async () => {
     const source = await readFile(new URL("TransactionBrowser.tsx", CLIENT), "utf8");
-    const register = bodies(source, "TransactionBrowser.tsx").find((body) => body.rows.length > 1);
-    expect(register, "the register no longer renders two kinds of row").toBeDefined();
-    expect(register!.rows.every((row) => row.headed)).toBe(true);
-    // The staged branch is the one that was bare, and it is the earlier of the
-    // two. Pinned so that heading only the committed row reads as a failure
-    // here rather than as a pass on a count.
-    expect(register!.rows.length).toBe(2);
-    expect(register!.rows[0]!.headed).toBe(true);
+    // The heading over the staged group spans the table and names no row.
+    const rows = bodies(source, "TransactionBrowser.tsx")
+      .flatMap((body) => body.rows)
+      .filter((row) => !row.spanning);
+    expect(rows.length, "the register no longer renders two kinds of row").toBe(2);
+    expect(rows.every((row) => row.headed)).toBe(true);
   });
 });

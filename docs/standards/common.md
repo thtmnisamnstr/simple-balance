@@ -45,7 +45,7 @@ floating-point numbers. Use validated decimal strings and PostgreSQL
 - **Pixels may be lossy, and nothing else may.** A bar width, a chart scale or a
   tick position may become a number at the very last step, because the answer is
   a coordinate. `src/client/charts.tsx` computes its ticks in `BigInt` and
-  converts only for geometry; `fillPercent` (`src/client/budget-display.ts:42`)
+  converts only for geometry; `fillPercent` (`src/client/budget-display.ts:49`)
   does the same for a budget bar, and says in the same breath why
   `moneyRatioPercent` is the wrong helper there.
 - **No figure spans currencies.** There is no exchange rate in this ledger that
@@ -94,12 +94,15 @@ where somebody lives is answered in one place."
   to be filed by somebody outside the ISO-reading world.
 - **A stored period start is the name of a period, not a boundary.** A budget
   window ending `2026-06-01` covers all of June. Rendering it raw says the
-  opposite, and did: see `periodName` (`src/client/budget-display.ts:21`).
+  opposite, and did: see `periodName` (`src/client/budget-display.ts:35`).
   Anywhere a date names a period rather than a day, it is rendered as the period.
   It was private to the budgets page until the overview grew a panel about
   budgets, and moving it out is the rule proving itself — two pages now name a
   period the same way instead of one of them saying "to June 1" about a window
-  covering all of June (`src/client/budget-display.ts:4-10`).
+  covering all of June (`src/client/budget-display.ts:18-24`). A
+  refusal about a period names it as well, in English like every refusal, with
+  `periodInWords` in `src/server/services/budgets.ts`: it said "2026-06-01" for
+  as long as only the browser had such a function.
 
 *Checked by:* `tests/recurrence-dates.test.ts`, `tests/locale-detection.test.ts`
 for the arithmetic, and `tests/raw-dates-on-screen.test.ts` for the fourth
@@ -239,6 +242,13 @@ instead of sending somebody to a field that is absent. Call the helper. The
 table had one agent row for a while, and a row somebody copies into a throw site
 that sends no details is exactly the failure the helper was built to stop.
 
+**A form in the browser seldom shows the first of them.** "Reload" threw away
+everything typed into the form, and often nothing in it was in question. So a
+form reads the record again when its save is refused for the version, and speaks
+only when something it would replace has changed: "The notes and amount of this
+changed while you were editing it. Save again to use what is here, or close this
+to keep the change." ([`code/client.md`](code/client.md)).
+
 Three situations a reader will look for are deliberately not in that table,
 because the product has no sentence for them and should not:
 
@@ -319,7 +329,7 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Statement file** | A QIF, OFX, QFX or camt.053 file, which states its own fields so nothing is mapped. A *bank file* on the page that imports one, and each called by its own name where one is exported; `statement_file` in paths and tool names. [`statement-files.md`](statement-files.md) says what is read from each. | A CSV, whose columns somebody maps, or a Simple Balance file. Nor a *statement* a bank prints: a PDF is refused. |
 | **Origin** | The id an entry was first written under, which it keeps in every Simple Balance file and every copy it moves to, so the same entry arriving twice is recognized and skipped. `import_origin` once it has arrived from a file. | A duplicate check, a primary key, or provenance anybody is shown. Two entries with different origins are never duplicates of each other; an entry without one is compared as it always was. |
 | **Plan** | What a sign-in is entitled to and billed for: free or paid. `plus` on the wire, **Premium** on screen. | A budget plan, which is always written out in full. |
-| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:4459`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
+| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:4516`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
 | **Frozen** | A live account a plan's limit leaves closed to every change to what it holds: fully readable, counted in every balance, summary and report, and still free to be archived, or deleted while nothing is on it. | Archived. An archived account already refuses writes, is outside the limit, and uses up no place. |
 | **Place** | One of the accounts a plan keeps usable; the product's word for the slot. | An account. A place opens up only when an account in use is archived or deleted. |
 
@@ -333,13 +343,13 @@ spelling guard was already having to reason about one of them from a comment
 **The one collision, recorded rather than resolved.** The Account row above gives
 the word two senses and asks that one sentence never use both. One screen uses
 both, a sentence apart: the deletion panel is titled "Delete this account"
-(`src/client/pages/SettingsPage.tsx:530`), meaning the sign-in, and its next
+(`src/client/pages/SettingsPage.tsx:566`), meaning the sign-in, and its next
 sentence is "Everything in it goes: accounts, transactions, categories…"
-(`src/client/pages/SettingsPage.tsx:531-533`), meaning the financial ones. The
-confirmation repeats it (`:660`, `:667`). `AGENTS.md` wins over this guide and
+(`src/client/pages/SettingsPage.tsx:567-569`), meaning the financial ones. The
+confirmation repeats it (`:696`, `:703`). `AGENTS.md` wins over this guide and
 calls a sign-in an account throughout, as do three places in the product
-(`src/client/App.tsx:456`, `src/client/pages/SettingsPage.tsx:177`,
-`src/client/pages/PlanPage.tsx:1196`), so the old row — "A user. A person has a
+(`src/client/App.tsx:516`, `src/client/pages/SettingsPage.tsx:205`,
+`src/client/pages/PlanPage.tsx:1232`), so the old row — "A user. A person has a
 sign-in, not an account." — was asserting a rule the repository has never
 followed, and the sharp case is the one screen where the ambiguity it was written
 to prevent actually bites. Rewriting the panel is a copy change this guide cannot
@@ -373,13 +383,13 @@ commit subject and a comment: plain, declarative, specific.
   a glyph rather than punctuation.
 - **Numbers a person reads are formatted.** Money through `formatMoney`, dates
   through `formatDate`, and a count shown as a figure through `formatCount`
-  (`src/client/components.tsx:1537`), which groups its thousands. It was the
+  (`src/client/components.tsx:1718`), which groups its thousands. It was the
   selection bars' helper and only they asked it, so the bar read "4,318" while
   the dialog it opened, the notice after it, the pages under the list and an
   import's result counts all read "4318". A count written as a literal in a
   sentence is spelled out below ten. A count that arrives as a *value* cannot be
   spelled out by writing the sentence differently, so it is spelled out by
-  `countInWords` (`src/client/components.tsx:1556`) where the sentence reads as
+  `countInWords` (`src/client/components.tsx:1737`) where the sentence reads as
   a sentence — it falls back to digits past the end of its list, which "reads
   worse and is still true" — and left as a digit where it reads as a figure
   beside others. The plan and freezing copy is all of the second kind and none
@@ -387,9 +397,9 @@ commit subject and a comment: plain, declarative, specific.
   was spelled out through the plan tab's own list and the account limit was
   not, so the same tab said "fifteen days" and "up to 3 accounts". The list
   moved beside `formatCount` as `countInWords`, and "up to three accounts"
-  (`src/client/pages/PlanPage.tsx:1700`) and "Your plan keeps three accounts
-  usable" (`src/client/pages/AccountsPage.tsx:676`) read it now, while "All 3
-  places are in use" (`src/client/pages/AccountsPage.tsx:717`) is a figure
+  (`src/client/pages/PlanPage.tsx:1744`) and "Your plan keeps three accounts
+  usable" (`src/client/pages/AccountsPage.tsx:810`) read it now, while "All 3
+  places are in use" (`src/client/pages/AccountsPage.tsx:859`) is a figure
   beside a figure and right as a digit. So is the Simple Balance file's "Your
   plan keeps 3 accounts in use, and 2 are in use here", which sets the limit
   beside three other counts. A sentence that shares its line with a digit
@@ -519,11 +529,11 @@ exception to.
 **House.** §Naming says a name is the same word on every surface, and names no
 exception. Six closed sets already read against that sentence:
 `accountTypeLabels` (`src/shared/domain.ts:56`), `PLAN_LABELS`
-(`src/shared/domain.ts:4373`), `categoryKindLabels`
-(`src/client/select-options.ts:113`, which both category pages read),
+(`src/shared/domain.ts:4430`), `categoryKindLabels`
+(`src/client/select-options.ts:158`, which both category pages read),
 `transactionTypeLabels`
-(`src/client/pages/TemplatesPage.tsx:84`), and `ORDINAL_LABELS` and
-`FREQUENCY_LABELS` (`src/client/forms.tsx:2860`, `:2888`) for the two schedule
+(`src/client/pages/TemplatesPage.tsx:92`), and `ORDINAL_LABELS` and
+`FREQUENCY_LABELS` (`src/client/forms.tsx:3189`, `:3217`) for the two schedule
 pickers. In four of the six the label is a different *word* rather than the same
 word capitalized: `credit_card` reads "Credit card", `plus` reads Premium, `both`
 reads "Income or expense", and the ordinal `-1` reads Last.
@@ -557,8 +567,11 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:1259-1265`) — with the reply
-itself unchanged.
+word with them" (`src/server/mcp-output-schemas.ts:1284-1295`). The reply
+carries the word as well, as `planLabel` beside `plan`: an output schema is
+something a client checks a reply against and seldom shows the model, so the
+sentence alone reached few of the agents it was written for. That is an addition
+beside the wire value and never instead of it.
 
 *Checked by:* `tests/plan-labels.test.ts`, which refuses the old capitalized
 wire value anywhere and a renamed label anywhere but its own entry in the map —

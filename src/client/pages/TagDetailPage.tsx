@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { api, type Page, type TagSummary } from "../api.js";
-import { Alert, DateRangeBar, PageHeader, Skeleton } from "../components.js";
-import { Link, useLocation, useParams } from "../router.js";
+import { DateRangeBar, PageHeader } from "../components.js";
+import { recordFailure } from "../record-address.js";
+import { betweenPages, Link, useLocation, useParams } from "../router.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 
 export default function TagDetailPage() {
@@ -16,7 +17,7 @@ export default function TagDetailPage() {
 
   const header = (
     <>
-      <Link className="back-link" to={{ pathname: "/tags", search: location.search }}>
+      <Link className="back-link" to={{ pathname: "/tags", search: betweenPages(location.search) }}>
         <ArrowLeft size={16} /> All tags
       </Link>
       <PageHeader
@@ -27,15 +28,21 @@ export default function TagDetailPage() {
     </>
   );
 
-  if (!tag)
+  const list = { to: "/tags", label: "Tags" };
+  const failure = tag
+    ? null
+    : recordFailure({
+        // Every tag is in what was read, so one that is not there is not here.
+        id: summaries.data ? "" : tagId,
+        error: summaries.error,
+        what: "tag",
+        list,
+      });
+  if (failure)
     return (
       <>
         {header}
-        {summaries.isPending ? (
-          <Skeleton height={320} label="Loading tag…" />
-        ) : (
-          <Alert>{summaries.error?.message ?? "Tag not found."}</Alert>
-        )}
+        {failure}
       </>
     );
 
@@ -43,6 +50,8 @@ export default function TagDetailPage() {
     <>
       {header}
       <DateRangeBar />
+      {/* Before the tag has arrived as well as after, as on an account's page:
+          its list needs only the id in the address. */}
       <section className="account-transactions">
         <TransactionBrowser
           heading={{
@@ -51,7 +60,8 @@ export default function TagDetailPage() {
             description: "Filter, search, export, or add activity with this tag.",
           }}
           includeStaged
-          fixedTagId={tag.id}
+          fixedTagId={tagId}
+          allowCreate={Boolean(tag)}
           showDateRange={false}
         />
       </section>

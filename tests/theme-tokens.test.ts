@@ -443,6 +443,11 @@ describe("the chart palette", () => {
       );
       expect(css, `.chart-swatch.chart-series-${index}`).toMatch(swatch);
     }
+    // What is past the tenth is not an eleventh identity, so it takes a line's
+    // gray and no hue.
+    expect(css).toMatch(
+      /\.chart-series-other \{ stroke: var\(--line-strong\); fill: var\(--line-strong\); \}/,
+    );
   });
 });
 
@@ -504,13 +509,15 @@ describe("a chart series and its second channel", () => {
   it("gives every line but the first its own dash rhythm", () => {
     const patterns = new Map<string, string>();
     for (const match of css.matchAll(
-      /\.chart-line\.chart-series-(\d+)\s*\{\s*stroke-dasharray:\s*([^;]+);/g,
+      /\.chart-line\.chart-series-(\d+|other)\s*\{\s*stroke-dasharray:\s*([^;]+);/g,
     )) {
       patterns.set(match[1]!, match[2]!.trim());
     }
     // Nine, because series 0 is solid: it is what a single-series chart gets
-    // and what a plain line should look like.
-    expect([...patterns.keys()].sort()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    // and what a plain line should look like. And one for what is past the
+    // tenth, which is drawn beside them.
+    const numbered = Array.from({ length: SERIES_COLORS - 1 }, (_, at) => String(at + 1));
+    expect([...patterns.keys()].sort()).toEqual([...numbered, "other"]);
     expect(css).not.toMatch(/\.chart-line\.chart-series-0\s*\{\s*stroke-dasharray/);
     // And no two share a rhythm, which would put two series back on color
     // alone for the reader this exists for.
@@ -522,7 +529,7 @@ describe("a chart series and its second channel", () => {
     // repeating gradient. What matters is that a swatch exists for every dashed
     // series: one that stayed a solid block could not be matched to its line.
     const dashed = [
-      ...css.matchAll(/\.chart-line\.chart-series-(\d+)\s*\{\s*stroke-dasharray/g),
+      ...css.matchAll(/\.chart-line\.chart-series-(\d+|other)\s*\{\s*stroke-dasharray/g),
     ].map((match) => match[1]!);
     expect(dashed.length).toBeGreaterThan(8);
     for (const index of dashed) {

@@ -37,6 +37,7 @@ describe("malformed staged draft presentation", () => {
       toAccountId: "",
       amount: "",
       externalId: "",
+      destinationExternalId: "",
       templateId: "",
       destinationAmount: "",
       tags: { tagIds: [], tagNames: [], typed: "" },
@@ -125,6 +126,37 @@ describe("saving a split as a template", () => {
     });
   });
 
+  it("keeps what a transfer between currencies received, and only there", () => {
+    const transfer = {
+      type: "transfer" as const,
+      payee: "Moving house",
+      fromAccountId: "11111111-1111-4111-8111-111111111111",
+      toAccountId: "22222222-2222-4222-8222-222222222222",
+      amount: "100",
+    };
+    const kept = (destinationAmount: string) =>
+      templateDraftFromDraft({ ...transfer, destinationAmount }).destinationAmount;
+    expect(kept("92.50")).toBe("92.50");
+    // The same figure again is one currency, where the amount already says it.
+    expect(kept("100.00")).toBeUndefined();
+  });
+
+  it("keeps a part that holds only a note", () => {
+    const template = templateDraftFromDraft({
+      type: "withdrawal",
+      payee: "Costco",
+      legs: [
+        leg("11111111-1111-4111-8111-111111111111", "60"),
+        { ...leg("", ""), note: "Whatever is left" },
+        leg("", ""),
+      ],
+    });
+    expect(template.legs).toEqual([
+      { categoryId: "11111111-1111-4111-8111-111111111111", amount: "60" },
+      { note: "Whatever is left" },
+    ]);
+  });
+
   it("keeps the single category when there is no split", () => {
     const template = templateDraftFromDraft({
       type: "withdrawal",
@@ -172,7 +204,7 @@ describe("saving a row as a recurring transaction", () => {
     });
   });
 
-  it("keeps a category named rather than cited, unlike a template", () => {
+  it("keeps a category named rather than cited", () => {
     const draft = {
       type: "withdrawal" as const,
       payee: "Corner shop",
@@ -182,7 +214,20 @@ describe("saving a row as a recurring transaction", () => {
       categoryName: "Groceries",
     };
     expect(recurrenceShapeFromDraft(draft).categoryName).toBe("Groceries");
-    expect(templateDraftFromDraft(draft)).not.toHaveProperty("categoryName");
+    expect(templateDraftFromDraft(draft).categoryName).toBe("Groceries");
+  });
+
+  /** Without it, a refund saved as recurring is proposed as income for good. */
+  it("keeps what kind a named category is to be made as", () => {
+    const draft = {
+      type: "deposit" as const,
+      payee: "Corner shop",
+      toAccountId: account,
+      amount: "12",
+      categoryName: "Groceries",
+      categoryKind: "expense",
+    };
+    expect(recurrenceShapeFromDraft(draft).categoryKind).toBe("expense");
   });
 
   it("prefers the id when the row has both", () => {

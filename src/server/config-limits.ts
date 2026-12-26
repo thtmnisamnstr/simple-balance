@@ -37,9 +37,9 @@ export const CSV_EXPORT_MAX_ROWS = 100_000;
  * a model's context, whole, and is sent twice — `structuredContent` and its
  * JSON text copy. Claude Code stops a tool result at 25,000 tokens and claude.ai
  * at about 150,000 characters, and the directories ask for frugal output. A
- * register row is about 220 characters and a CSV row about 370 once it is
- * escaped into JSON, so these keep one copy of either near 45,000 and 37,000
- * characters. Over them the tool refuses and says to ask for a shorter range,
+ * register row is about 240 characters, its payee among them, and a CSV row
+ * about 370 once it is escaped into JSON, so these keep one copy of either near
+ * 48,000 and 37,000 characters. Over them the tool refuses and says to ask for a shorter range,
  * as the route already does at its own larger limits, rather than truncating:
  * a CSV missing its tail reads back as a ledger missing money.
  *

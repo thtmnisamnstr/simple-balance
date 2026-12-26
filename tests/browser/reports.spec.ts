@@ -187,9 +187,9 @@ test.describe("reports and saved filters", () => {
     const { data } = Papa.parse<Record<string, string>>(text.replace(/^\ufeff/, ""), {
       header: true,
     });
-    expect(data.find((line) => line["Category"] === "Groceries")).toEqual({
+    expect(data.find((line) => line["Category"] === "Groceries (expense)")).toEqual({
       Currency: "USD",
-      Category: "Groceries",
+      Category: "Groceries (expense)",
       "Apr 6, 2025 – Apr 5, 2026": "30",
       "Apr 6, 2024 – Apr 5, 2025 (year before)": "43",
       Total: "30",
@@ -404,5 +404,95 @@ test.describe("reports and saved filters", () => {
       }
     }
     await page.setViewportSize({ width: 1280, height: 900 });
+  });
+
+  test("what nobody has filed is opened from its figure, filed together, and gone", async () => {
+    const days = "preset=custom&start=2024-09-01&end=2024-09-30";
+    const food = (await (await page.request.get("/api/v1/categories")).json()) as {
+      id: string;
+      name: string;
+    }[];
+    const groceriesId = food.find(({ name }) => name === "Groceries")!.id;
+    const unfiled = (payee: string, amount: string, extra: Record<string, unknown> = {}) =>
+      post(page, "/api/v1/transactions", {
+        idempotencyKey: randomUUID(),
+        draft: {
+          type: "withdrawal",
+          date: "2024-09-10",
+          payee,
+          amount,
+          fromAccountId: checking,
+          ...extra,
+        },
+      });
+    await unfiled("Ferry ticket", "12.00");
+    await unfiled("Market stall", "8.00");
+    await unfiled("Warehouse run", "30.00", {
+      legs: [{ amount: "25.00", categoryId: groceriesId }, { amount: "5.00" }],
+    });
+    await unfiled("Filed already", "4.00", { categoryId: groceriesId });
+
+    await page.goto(`/?${days}`);
+    const figure = page.locator(".spending-row").filter({ hasText: "Uncategorized" });
+    await expect(figure).toContainText("$25.00");
+    await figure.getByRole("link", { name: "Uncategorized" }).click();
+    const only = page.getByRole("checkbox", { name: "Uncategorized only" });
+    await expect(only).toBeChecked();
+    await expect(page.getByLabel("Filter by type")).toHaveValue("withdrawal");
+    const row = (payee: string) => page.getByRole("row").filter({ hasText: payee });
+    for (const payee of ["Ferry ticket", "Market stall", "Warehouse run"]) {
+      await expect(row(payee)).toContainText("Uncategorized");
+    }
+    await expect(row("Filed already")).toHaveCount(0);
+
+    await row("Ferry ticket").getByRole("checkbox").check();
+    await row("Market stall").getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Edit selected" }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit selected transactions" });
+    await dialog.getByRole("checkbox", { name: "Change category" }).check();
+    await dialog.getByRole("combobox", { name: /category/i }).selectOption({ label: "Groceries" });
+    await dialog.getByRole("button", { name: "Apply changes" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row("Ferry ticket")).toHaveCount(0);
+    await expect(row("Warehouse run")).toHaveCount(1);
+
+    // The bar holds one more control now, on the narrowest phone as well.
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(await sidewaysBy()).toBe(0);
+    await only.focus();
+    await page.keyboard.press("Space");
+    await expect(row("Filed already")).toHaveCount(1);
+    expect(new URL(page.url()).searchParams.has("uncategorized")).toBe(false);
+    await page.setViewportSize({ width: 1280, height: 900 });
+  });
+
+  test("a date typed a key at a time is the date that is used", async () => {
+    const march = "preset=custom&start=2026-03-01&end=2026-03-31";
+    const range = () => {
+      const { searchParams } = new URL(page.url());
+      return [searchParams.get("start"), searchParams.get("end")];
+    };
+    for (const [typed, end] of [
+      ["01152027", "2027-01-15"],
+      ["05012026", "2026-05-01"],
+      ["10022026", "2026-10-02"],
+    ] as const) {
+      await page.goto(`/reports/net-worth?${march}`);
+      const field = page.getByLabel("End date");
+      await field.focus();
+      await page.keyboard.type(typed, { delay: 40 });
+      await expect(field).toHaveValue(end);
+      await expect.poll(range).toEqual(["2026-03-01", end]);
+    }
+
+    await page.goto(`/reports/net-worth?${march}`);
+    const field = page.getByLabel("End date");
+    await field.focus();
+    await page.keyboard.press("Backspace");
+    await expect(field).toHaveValue("");
+    expect(range()).toEqual(["2026-03-01", "2026-03-31"]);
+    await field.blur();
+    await expect(field).toHaveValue("2026-03-31");
+    expect(range()).toEqual(["2026-03-01", "2026-03-31"]);
   });
 });

@@ -245,7 +245,7 @@ convention expects.
 answer: that the list items stay at the five that earned their shape, and that
 the lines running past 80 columns do not grow past where they already are.
 *Not checked:* that the top heading matches `package.json`. That is a hand step
-in the release recipe at `docs/upgrades.md:2589`, step 4, "Date the
+in the release recipe at `docs/upgrades.md:2669`, step 4, "Date the
 `## Unreleased` heading in `CHANGELOG.md`", and it has already been the subject
 of a commit ("Date 0.1.4 the day it is cut"). Nor is whether an entry describes
 a change somebody would notice, which is the judgement this section is mostly
@@ -356,18 +356,21 @@ there, was weighed with them and declined: it carries nothing of anybody's, so
 the break would have bought nothing. `docs/upgrades.md` §Before you upgrade to
 0.2.2 tells a client what to do about each.
 
-**0.2.3 is a third approved exception.** The owner approved eight changes on
-2026-12-25, none deprecated first. A mass edit of staged rows that would change
-a row's currency or make refunds is refused. One side of a transfer that is
-already in the books is refused as a duplicate, unless the request allows it. A
-CSV sent with no `dateFormat` is refused where the file does not settle the
-order of its dates. A refresh token used again after thirty seconds ends that
-agent's access. A path with a backslash or an encoded dot segment answers 400. A
-token request refused for its code or its refresh token answers 400 where it
-answered 401. An agent's address registered with a `#` or a username in it is
-turned away. And a code is worth nothing once the person who approved it has
-signed out of that browser. The first three each stop something wrong reaching
-the books, and the other five came with better-auth 1.7 or the server it runs
+**0.2.3 is a third approved exception.** The owner approved nine changes, eight
+on 2026-12-25 and the last of these on 2026-12-26, none deprecated first. A mass
+edit of staged rows that would change a row's currency or make refunds is
+refused. One side of a transfer that is already in the books is refused as a
+duplicate, unless the request allows it. A CSV sent with no `dateFormat` is
+refused where the file does not settle the order of its dates. A refresh token
+used again after thirty seconds ends that agent's access. A path with a
+backslash or an encoded dot segment answers 400. A token request refused for its
+code or its refresh token answers 400 where it answered 401. An agent's address
+registered with a `#` or a username in it is turned away. A code is worth
+nothing once the person who approved it has signed out of that browser. And a
+read asked for a range of dates that ends before it starts refuses it, where the
+summary and the lists answered with zeros or nothing. The first three each stop
+something wrong reaching the books, the last stops a wrong answer being read as
+a right one, and the other five came with better-auth 1.7 or the server it runs
 on. The rule stands for every release after this one. `docs/upgrades.md` §Before
 you upgrade to 0.2.3 tells a client what to do about each.
 
@@ -398,7 +401,7 @@ publish runs `npm run verify` first, so an unwritten note now stops the release
 rather than reaching an operator mid-upgrade. *Also checked:* the frozen
 migration list, which `tests/migrations.test.ts` holds to what is on disk.
 *Not checked:* the changelog heading, a hand step in the release recipe at
-`docs/upgrades.md:2589`, and which release a migration is attributed to, which
+`docs/upgrades.md:2669`, and which release a migration is attributed to, which
 is prose inside a list a test can only check the membership of.
 
 ## Upgrade notes
@@ -413,7 +416,7 @@ end of the bullet — it grew, and the number did not.
 
 **House, the shape.** A `## Before you upgrade to X.Y.Z` section, and its first
 sentence tells an operator whether they can stop reading. The 0.1.6 note at
-`docs/upgrades.md:2248-2249` is the model: "Nothing refuses to start that 0.1.5
+`docs/upgrades.md:2328-2329` is the model: "Nothing refuses to start that 0.1.5
 accepted, and nothing about an existing configuration has to change. Five
 things are worth knowing." The 0.1.4 section is the other model, because the
 answer there was different: "0.1.4 refuses to start on three configurations
@@ -490,7 +493,7 @@ out.
   mistaken for one waiting on work.
 - **The heading carries the story id and its title, and adds `**done**` once the
   item is built**; the line under it carries the mechanics, including whether it
-  has shipped. `docs/roadmap.md:1852-1854` reads SB-017, "Split transactions",
+  has shipped. `docs/roadmap.md:1871-1873` reads SB-017, "Split transactions",
   **done**, then "Priority 160. Depends on SB-015. Shipped as migration 0005."
   Nine of the thirty-five headings carry the state today: SB-016, SB-017 and
   SB-018, whose lines name the migration or the release that carried them, and
@@ -504,7 +507,7 @@ out.
   unreleased" include items 0.1.6 carried.
 - **Acceptance criteria before it is built, "How it was met" after.** The second
   is where the decision record lives, along with the list introduced at
-  `docs/roadmap.md:1899`: "Two decisions worth writing down rather than leaving
+  `docs/roadmap.md:1918`: "Two decisions worth writing down rather than leaving
   implied". It appears under all nine done items, and the convention held
   only after SB-016 was given one: it had shipped with a paragraph headed
   "Shipped as" sitting above its acceptance criteria, which is a second name for
@@ -572,7 +575,7 @@ with `docs/guide.md` keeping the explanations.
   "**Statements that file themselves.**", not "CSV importer". The commit that
   set this was "Sell what somebody gets, not how it is built".
 - **One screenshot, with alt text that says what the picture shows** rather than
-  naming the page. `README.md:42` carries 185 characters of it, naming every
+  naming the page. `README.md:42` carries 192 characters of it, naming every
   figure on the page and the fact that currencies are reported separately.
 - **A section per question somebody actually asks**, in this order: what it is,
   everything else it does, run it locally, run the tests, host it, connect an
@@ -780,7 +783,7 @@ else:
 **There is no comment that explains a mechanism.** No `// increment the
 version`. If the code says what it does, the comment says why it is allowed to.
 
-The one-liner form, at `src/client/money.ts:39`:
+The one-liner form, at `src/client/money.ts:40`:
 
 ```ts
 // Rounding a tiny negative amount to zero must not render as "-$0.00".
@@ -791,18 +794,18 @@ three short paragraphs each making one point. Four worked examples that between
 them cover the whole range:
 
 - **The counterfactual as something that actually happened, with a
-  measurement.** `src/client/money.ts:44-56`: "`Intl.NumberFormat` is expensive
+  measurement.** `src/client/money.ts:45-57`: "`Intl.NumberFormat` is expensive
   to construct ... a two-hundred-row report with three money columns is
   twenty-four hundred constructions in one render, which measured at 17ms".
   Note the last line, which states the bound: "Unbounded on purpose: the keys
   are locale-and-currency pairs and a ledger holds a handful of currencies, so
   there is nothing here to grow."
-- **The trade named, not only the choice.** `src/client/components.tsx:876-900`:
+- **The trade named, not only the choice.** `src/client/components.tsx:957-981`:
   a fixed popover, why absolute fails in a scrolling table card, what fixed
   costs, and then the harder half: "Deliberately not `role="menu"` ... menu
   roles without the keyboard behavior they imply are worse than none."
 - **The invariant with the consequence of breaking it.**
-  `src/shared/domain.ts:3339-3341`: "`.strict()` is the load-bearing part: a
+  `src/shared/domain.ts:3396-3398`: "`.strict()` is the load-bearing part: a
   filter this cannot honor is an error rather than a key quietly dropped,
   because a selection resolves twice and an ignored filter makes the count and
   the fingerprint agree about the wrong set."
@@ -815,10 +818,10 @@ Three further rules:
 - **Density tracks how surprising the code is, not how important.** Over files
   of forty lines or more it runs from 96 per cent in `src/client/zod-jitless.ts`
   — one Zod flag, and six paragraphs on why a content security policy with no
-  `'unsafe-eval'` makes the flag necessary — down to **zero** in
-  `src/client/select-options.ts`, which is a hundred lines of currency codes and
-  timezone names. Both are correct. A function that follows a pattern documented
-  once elsewhere earns no comment.
+  `'unsafe-eval'` makes the flag necessary — down to 5 per cent in
+  `src/client/pages/TagDetailPage.tsx`, which is a tag's name over the list
+  every page shares. Both are correct. A function that follows a pattern
+  documented once elsewhere earns no comment.
 
   The floor in this bullet used to read "under 1 per cent in
   `src/client/router.tsx`", and that file measures 19 per cent: wrong by a
@@ -902,7 +905,7 @@ What is checked:
 
 | Correspondence | Checked by |
 | --- | --- |
-| Every MCP tool name appears in `docs/mcp.md` | `tests/mcp-parity.test.ts:457-467`, by name rather than by count, "so the failure says which" |
+| Every MCP tool name appears in `docs/mcp.md` | `tests/mcp-parity.test.ts:462-472`, by name rather than by count, "so the failure says which" |
 | Every pinned image tag in the tree matches the release, *and* is a file `set-version` rewrites | `tests/version.test.ts:232-262`, which finds them by sweeping the repository rather than by holding a list — the list had gone stale once, leaving a third file deploying the release it was written during |
 | The product backlog's version matches the manifest | `tests/version.test.ts:321-323` |
 | `docs/deployment.md`'s settings tables against `.env.example` and `deploy/compose/.env.example`, both directions | `tests/env-example.test.ts`, which documents every variable an example names and shows an example of every variable the tables document, and holds its own two exception lists to being genuinely exceptional. Two of the four example files are outside this row: `deploy/compose/single/.env.example` and `deploy/compose/single/.env.postgres.example` arrived with the `single` profile, and no table on the deployment page describes either |
@@ -1111,29 +1114,28 @@ edit.
   own, which is why they are dated rather than merely quoted — see §A measured
   number carries a test or a date.
 
-  In browser copy the rule holds almost everywhere, across eight files rather
+  In browser copy the rule holds almost everywhere, across seven files rather
   than the four sites this bullet used to name, each cited by what it is as well
   as by where it is:
 
-  - `App.tsx:680`, the scope description on the authorization page.
-  - `select-options.ts:110`, the timezone label.
-  - `components.tsx:1222`, every page title: `` `${title} — ${APP_NAME}` ``.
-  - `TemplatesPage.tsx:735`, "never — every date is skipped".
-  - `AccountsPage.tsx:677-678`, the sentence explaining what a frozen account
-    still does, and `BudgetsPage.tsx:1639`, the note under an average with
+  - `App.tsx:729`, the scope description on the authorization page.
+  - `components.tsx:1385`, every page title: `` `${title} — ${APP_NAME}` ``.
+  - `TemplatesPage.tsx:795`, "never — every date is skipped".
+  - `AccountsPage.tsx:811-812`, the sentence explaining what a frozen account
+    still does, and `BudgetsPage.tsx:1699`, the note under an average with
     nothing behind it. Both arrived in 0.2.0.
-  - `SettingsPage.tsx:603`, the warning about what cancelling takes with it.
-  - `PlanPage.tsx:1974` and `:1994`, the "Annual — $30.00 a year" price
+  - `SettingsPage.tsx:639`, the warning about what cancelling takes with it.
+  - `PlanPage.tsx:2038` and `:2058`, the "Annual — $30.00 a year" price
     labels.
 
-  The review queue's inline-edit labels were a ninth, and are off the list: they
+  The review queue's inline-edit labels were another, and are off the list: they
   were accessible names, where `common.md` refuses a dash outright, and the
   payee one had been written as a `const` beside its row to keep the dash off
   the line the label check reads. They join their halves with a comma now.
 
   The lone "—" in an empty table cell is a placeholder glyph rather than
-  punctuation and is not counted. Two further sites, `SettingsPage.tsx:150` and
-  `ReportsPage.tsx:288-292`, are prose inside JSX and read as copy but are
+  punctuation and is not counted. Two further sites, `SettingsPage.tsx:178` and
+  `ReportsPage.tsx:300-305`, are prose inside JSX and read as copy but are
   comments, so they answer to the comment rule rather than to this one.
 
   The inline-edit citation is the one worth dwelling on. It read

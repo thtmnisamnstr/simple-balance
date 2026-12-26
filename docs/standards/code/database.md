@@ -78,19 +78,19 @@ in one migration: the deploy that stops writing a column and the deploy that
 drops it should be far enough apart that a rollback is possible in between.
 
 *Checked by:* `tests/migrations.test.ts`, file by file rather than as a rule.
-Fourteen of the thirty-one are asserted to add and never remove — `0005` through
-`0011`, and seven of the additive ones since, `0022`, `0024`, `0025`, `0026`,
-`0028`, `0029` and `0030` — and
-several go further: a column added to an existing table carries a constant
-default, so PostgreSQL fills it without rewriting a row. `0000` is held
-separately, to adding no column to anything and running no `UPDATE`. `0010` is
-the one that takes an index away rather than a constraint, and it is held to
-taking away only indexes another index already covers. `0023` is not additive at
-all — it takes sixty-seven constraints off and puts them back — and is held by
-its own gates instead; see 1.6.
+Eighteen of the thirty-nine are asserted to add and never remove — `0005`
+through `0011`, and eleven of the additive ones since, `0022`, `0024` through
+`0026`, `0028` through `0031`, and `0036` through `0038` — and several go
+further: a column added to an existing table carries a constant default, so
+PostgreSQL fills it without rewriting a row. `0000` is held separately, to
+adding no column to anything and running no `UPDATE`. `0010` is the one that
+takes an index away rather than a constraint, and it is held to taking away only
+indexes another index already covers. `0023` is not additive at all — it takes
+sixty-seven constraints off and puts them back — and is held by its own gates
+instead; see 1.6.
 
 What has no mechanism is the rule, as opposed to these instances of it.
-§5 carries that: the thirty-second migration is asserted by nothing, and a
+§5 carries that: the next migration is asserted by nothing, and a
 `drop column` in it would be caught by review or not at all.
 
 ### 1.4 A new table names its cascade
@@ -101,7 +101,7 @@ of that row and nothing enumerates tables."
 
 The reason runs the opposite way from how this section used to state it, and the
 inversion was expensive: account deletion does **not** enumerate the tables it
-clears. `src/server/services/account-deletion.ts:30` is one delete of the
+clears. `src/server/services/account-deletion.ts:31` is one delete of the
 person's row, and its own docstring says why — "A hand-written list of tables to
 empty is a list somebody will forget to add to, and the thing it would forget is
 somebody's data left behind after they asked for it to be gone." Under the old
@@ -317,7 +317,7 @@ A stored `periodStart` is therefore a **name for a period**, not a boundary to
 compare dates against.
 
 The read side widens spending to whole periods at **both** ends
-(`src/server/services/budgets.ts:1205`):
+(`src/server/services/budgets.ts:1235`):
 
 ```sql
 and p.date >= date_trunc(${unit}, ${queryStart}::date)::date
@@ -390,7 +390,7 @@ somebody gives it a case where the two tables disagree.
 
 PostgreSQL lets a select list name a column that is functionally determined by
 the grouping, and only when the grouping covers the **whole** primary key.
-`src/server/services/accounts.ts:553` groups by `a.user_id, a.id` and selects
+`src/server/services/accounts.ts:549` groups by `a.user_id, a.id` and selects
 `a.*`. Under the key `0023` installs — `(user_id, id)` where the single-node
 schema has `(id)` — a grouping on the id alone determines nothing, and the
 statement fails with `column "a.name" must appear in the GROUP BY clause`.
@@ -398,10 +398,10 @@ Widening the key to carry the owner is what turns a legal query into an error,
 so this is a plain-PostgreSQL rule that happens to be triggered by a migration.
 
 Five sites were found this way and all five name both columns:
-`src/server/services/accounts.ts:553` and `:658`,
-`src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
+`src/server/services/accounts.ts:549` and `:652`,
+`src/server/services/summary.ts:60`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:356`.
+`src/server/services/import-export.ts:362`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the
@@ -412,7 +412,7 @@ it, since the suite runs the narrow key and a new site is legal everywhere it is
 exercised.
 
 A grouping that names every column the statement reads leans on nothing and
-needs no owner: `src/server/services/summary.ts:123` groups
+needs no owner: `src/server/services/summary.ts:124` groups
 `p.currency, c.id, c.name` and selects nothing outside those three and the
 aggregates over them. The rule is about the dependency, not about the word.
 
@@ -433,7 +433,7 @@ all. `user_id` is on both sides of every join, though the `WHERE` already fixes 
 
 It has been left out three times. The forecast's was found before a cluster ran
 in production. The reminder sweep's was not: `claimDueNotification`
-(`src/server/services/notifications.ts:343`) joined a reminder to its template
+(`src/server/services/notifications.ts:324`) joined a reminder to its template
 on the id, so on the `ha` profile no reminder was ever sent, from 0.2.0 until
 this was written, and the log said so once per reminder while nothing else did.
 
@@ -446,6 +446,32 @@ integration tier against a cluster, which `docs/citus.md` says how to do.
 *Checked by:* `tests/database-guide.test.ts`, over the raw SQL and the builder
 both.
 
+### 3.8 A query is planned for a ledger nobody has counted yet
+
+**House.** The rows somebody has just imported are in no statistics, and the
+planner, asked how many there are, says one. For one row a loop over the other
+table is the right plan. For ten thousand it is a hundred million comparisons,
+and it runs in the minute after an import, when somebody is certain to be
+looking. In 0.2.2 a queue of 13,800 rows beside 200,000 entries had not listed
+its possible duplicates after five minutes.
+
+So a question about the whole queue is answered once for the queue, rather than
+once for each row in it, and is written so that the planner cannot loop:
+
+- both sides are materialized, and compared by equality;
+- the join is a full join with what is not a pair taken out afterward, because
+  PostgreSQL can only hash or merge one of those (`paired` in
+  `src/server/services/staged-sql.ts`);
+- a row asks whether it is in the answer with `(id in (...)) is true`, which is
+  worked out once, where a bare `in` is a join and may loop (`isAmong`).
+
+The connection turns JIT off for the same reason (`src/server/db/client.ts`):
+PostgreSQL compiles what it expects to be expensive, and spent eight seconds
+compiling a query that ran in under two.
+
+*Checked by:* nothing that times it; §5 has the row. What the queue's query
+answers is held by `tests/integration/duplicates.integration.test.ts`.
+
 ## 4. Locks
 
 ### 4.1 Uniqueness by name takes an advisory lock, not a unique index
@@ -453,9 +479,9 @@ both.
 **House, with a reason.** Names are compared after normalization — case folded,
 whitespace collapsed, NFKC — so a unique index on the raw column would not
 express the rule. The lock serializes the read-then-create
-(`src/server/services/helpers.ts:332`), and it is scoped per user so two people
+(`src/server/services/helpers.ts:362`), and it is scoped per user so two people
 naming a category at once do not queue behind each other.
-`src/server/services/helpers.ts:411` is the account namespace's, taken by every
+`src/server/services/helpers.ts:457` is the account namespace's, taken by every
 path that changes the live set.
 
 **Where a query compares payees it uses `isPayee`**
@@ -507,7 +533,7 @@ for the person the same commit wrote all 10,000.
 The duplicate check was exactly that until this release: one lock per
 fingerprint, up to two per row, taken by a commit, a mass edit and every entry
 a move writes. It is one lock per person now (`lockTransactionDuplicates`,
-`src/server/services/helpers.ts:499-501`). The finer locks looked like the
+`src/server/services/helpers.ts:545-547`). The finer locks looked like the
 concurrent choice and bought no concurrency at all, because every path that
 took them already held the person's payee namespace lock (2.4 in
 [`services.md`](services.md)), so no two of those writes ever ran at once. That
@@ -626,9 +652,10 @@ the one thread that answers everybody is §5's.
 | Rule | Why it is only a sentence |
 | --- | --- |
 | 1.2 A name rather than a generator's slug | A test holds a name steady once it is written; none can tell a chosen name from a generated one. |
-| 1.3 Additive by default | Thirteen of the thirty migrations are asserted additive one file at a time, which is not the same as holding the rule: the thirty-first is read by nobody. A migration linter could catch `drop column` in it; none exists. |
+| 1.3 Additive by default | Eighteen of the thirty-nine migrations are asserted additive one file at a time, which is not the same as holding the rule: the next one is read by nobody. A migration linter could catch `drop column` in it; none exists. |
 | 1.6 The service standing in for what a profile's schema cannot say | Its second half is checked. Its first is a judgement about where a rule belongs, and the only thing that makes it is somebody knowing both profiles. |
 | 3.1 One grid query | Nothing stops a second one being written. |
+| 3.8 Planned for rows nobody has counted | A plan is only wrong at a size and in the minutes after a write. `tests/integration/duplicates.integration.test.ts` holds what the query answers and nothing holds how long it takes; time a new one against a ledger loaded a moment before. |
 | 4.2 Migrations under a lock | Only a second process starting against the same database at the same moment can tell the lock is there, and nothing starts one. The suite runs `runMigrations()` and would run it unlocked just as happily. |
 | 4.3 Locks per person or per record | The duplicate lock is counted. A lock keyed by row written anywhere else fails only near the 10,000-row cap on a server allowing few connections, and the suite runs against none. |
 | 4.5 Work on the one thread | The test stops a request in the database, so it cannot see one that keeps the process busy. `tests/csv-parse.test.ts` holds it for reading a CSV, which was the longest. Staging ten thousand rows still keeps it busy for a quarter of a second at a time, while they are written. |
@@ -645,9 +672,7 @@ job is narrower than the row claimed: the name comparison itself, where two
 transactions each find a normalized name free and the duplicate they leave is
 a row rather than a count.
 
-Six `human` rules in this guide. It held at five while its rules changed — 1.6
-arrived with one half mechanized and one half not, and 4.1 left, because the
-thing it said could not be tested is tested four times over — and 4.3 arrived
-with its one known case counted and the next one not.
-`tests/count-casts.test.ts` still holds 3.4, and it knows the shapes this schema
-actually writes rather than refusing every `count(*)` it sees.
+Nine `human` rules in this guide. Several are half of one: 1.6, 3.8, 4.3 and 4.5
+each have a test for the part a test can reach, and the row says which part that
+leaves. `tests/count-casts.test.ts` still holds 3.4, and it knows the shapes
+this schema actually writes rather than refusing every `count(*)` it sees.

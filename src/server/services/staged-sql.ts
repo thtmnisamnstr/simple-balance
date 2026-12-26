@@ -17,6 +17,8 @@ import { foldedPayee } from "./payee-sql.js";
  */
 const DRAFT_DECIMAL = "^-?(0|[1-9][0-9]{0,25})(\\.[0-9]{1,18})?$";
 
+export const EXTERNAL_KEY = "external:";
+
 /** An amount in a draft, or null where it holds something that is not one. */
 export const draftAmount = (field: string, draft: SQL = sql`${stagedTransactions.draft}`) => sql`(
   case
@@ -65,86 +67,250 @@ export const draftCarriesTag = (
   )`;
 };
 
-/** The account a draft that is not a transfer moves. */
-const accountOf = (draft: SQL) => sql`(
-  case ${draft} ->> 'type' when 'deposit' then ${draft} ->> 'toAccountId' else ${draft} ->> 'fromAccountId' end
-)`;
+/**
+ * Whether nobody has said what a draft is for, or what one part of it is for.
+ *
+ * `unfiled` asks the same of a draft that can be offered a category, and reads
+ * a name the same way: a category nothing here answers to yet is still somebody
+ * saying. A suggestion is not, so a row showing one is here.
+ */
+export const draftUncategorized = (draft: AnyPgColumn) => {
+  const legs = sql`case
+    when jsonb_typeof(${draft} -> 'legs') = 'array' then ${draft} -> 'legs'
+    else '[]'::jsonb
+  end`;
+  const unsaid = (of: SQL) => sql`(
+    coalesce(${of} ->> 'categoryId', '') !~ '\\S'
+    and coalesce(${of} ->> 'categoryName', '') !~ '\\S'
+  )`;
+  return sql`(
+    coalesce(${draft} ->> 'type', '') <> 'transfer'
+    and case
+      when jsonb_array_length(${legs}) = 0 then ${unsaid(sql`${draft}`)}
+      else exists (
+        select 1 from jsonb_array_elements(${legs}) as leg where ${unsaid(sql`leg`)}
+      )
+    end
+  )`;
+};
 
-/** Whether `half`, a row that went into a transfer, moves what this one does, on any day. */
-const movesWhatHalfDid = (half: SQL) => sql`(
-  ${half}.draft ->> 'type' = ${stagedTransactions.draft} ->> 'type'
-  and ${accountOf(sql`${half}.draft`)} = ${accountOf(sql`${stagedTransactions.draft}`)}
-  and ${draftAmount("amount", sql`${half}.draft`)} = ${draftAmount("amount")}
+/**
+ * The date cast would raise on a row whose draft holds whatever a CSV put in
+ * that column, and those are exactly the rows somebody is in the queue to fix.
+ * A `case` is the one construct that promises not to evaluate the branch it
+ * does not take.
+ *
+ * The shape of a date is not enough to make it castable: `2026-02-30` and
+ * `2026-13-01` both match the pattern and PostgreSQL refuses both, which took
+ * the whole queue down with SQLSTATE 22008 for as long as one such row existed
+ * — the queue being the only place that row could be seen and fixed. So the
+ * guard asks what validation already decided instead of trying to out-guess the
+ * calendar: a row reaches the cast only if nothing filed an issue against its
+ * date, and only if its type named one of the union branches. The second term
+ * is not redundant. An unrecognized type fails the discriminator, so Zod never
+ * reaches the date at all and files nothing against it; such a row would carry
+ * a bad date and no date issue.
+ */
+const dayOf = (row: SQL) => sql`(
+  case
+    when ${row}.draft ->> 'date' ~ '^\\d{4}-\\d{2}-\\d{2}$'
+      and ${row}.draft ->> 'type' in ('deposit', 'withdrawal', 'transfer')
+      and not exists (
+        select 1
+        from jsonb_array_elements(${row}.validation_issues) as issue
+        where issue ->> 'field' = 'date'
+      )
+      then (${row}.draft ->> 'date')::date
+  end
 )`;
 
 /**
- * Whether this row says what `half` said, as `findDuplicate` asks it: under one
- * reference, or the same money on the same day of the same payee. One bank's
- * OFX and its CSV of one month give a line a reference and none, so the key
- * alone finds a half only in the file it first came from.
+ * What a draft moves, in the terms every comparison below is made in: what left
+ * one account, what reached another, the day and the payee. A transfer is both
+ * sides at once, and a deposit or a withdrawal is one of them.
+ *
+ * One projection for a row in the list and for the whole queue at once, so the
+ * badge on a row and the filter that finds it cannot come to compare different
+ * things.
  */
-const repeatsHalf = (half: SQL) => sql`(
-  ${half}.duplicate_key = ${stagedTransactions.duplicateKey}
-  or (
-    ${half}.draft ->> 'date' = ${stagedTransactions.draft} ->> 'date'
-    and ${movesWhatHalfDid(half)}
-    and ${foldedPayee(sql`(${half}.draft ->> 'payee')`)}
-      = ${foldedPayee(sql`(${stagedTransactions.draft} ->> 'payee')`)}
-  )
-)`;
+const movedBy = ({ draft, key, origin }: { draft: SQL; key: SQL; origin: SQL }) => {
+  const field = (name: string) => sql`(${draft} ->> ${name})`;
+  const amount = (name: string) => draftAmount(name, draft);
+  return sql`
+    ${key} as duplicate_key,
+    case when ${field("type")} = 'transfer'
+      then ${EXTERNAL_KEY} || nullif(btrim(${field("destinationExternalId")}), '')
+    end as arrival_key,
+    ${origin} as origin,
+    ${field("type")} as type,
+    ${field("date")} as said_day,
+    ${foldedPayee(field("payee"))} as payee,
+    case when ${field("type")} in ('withdrawal', 'transfer') then ${field("fromAccountId")} end
+      as left_account,
+    case ${field("type")}
+      when 'withdrawal' then ${amount("amount")}
+      when 'transfer' then ${amount("sourceAmount")}
+    end as left_amount,
+    case when ${field("type")} in ('deposit', 'transfer') then ${field("toAccountId")} end
+      as reached_account,
+    case ${field("type")}
+      when 'deposit' then ${amount("amount")}
+      when 'transfer' then coalesce(${amount("destinationAmount")}, ${amount("sourceAmount")})
+    end as reached_amount`;
+};
+
+/** What these comparisons read of one row in the queue, or of one that would be. */
+const readOf = (row: SQL) => sql`
+  select
+    ${row}.id,
+    ${row}.duplicate_of_id,
+    ${dayOf(row)} as day,
+    ${movedBy({
+      draft: sql`${row}.draft`,
+      key: sql`${row}.duplicate_key`,
+      origin: sql`${row}.import_origin`,
+    })}`;
+
+/** Every row in the queue as these comparisons read one. */
+const waitingRows = sql`
+  ${readOf(sql`waiting`)}
+  from staged_transaction waiting`;
 
 /**
- * A row is a possible duplicate when it matches something already committed, or
- * when another row still waiting in the queue carries the same fingerprint.
- * Only the first was recorded before, so two imported copies of one statement
- * were refused at commit while this filter found nothing to show for it.
- *
- * At module scope because it depends on no query, and both the filter and the
- * flag the list reports read it.
- *
- * Two rows that each carry an origin from a Simple Balance file, and different
- * ones, are two entries the ledger they came from committed separately, so
- * neither is "another row still waiting" for the other — the rule
- * `findDuplicate` follows against the books. A row without one is compared as
- * it always was. Equal origins never meet here: a second waiting row for one
- * origin is what `staged_user_import_origin_unique` refuses.
- *
- * A half joined into a transfer that is still waiting counts as waiting, to
- * every row but that transfer: its statement brought it and may again.
+ * This one of them. Read again by its id rather than taken from the row being
+ * listed, because a cluster refuses a correlated subquery whose own `from` names
+ * no table.
  */
-const differentOrigins = (other: SQL) => sql`(
-  ${other} is not null
-  and ${stagedTransactions.importOrigin} is not null
-  and ${other} <> ${stagedTransactions.importOrigin}
-)`;
+const thisRow = sql`
+  ${waitingRows}
+  where waiting.user_id = ${stagedTransactions.userId} and waiting.id = ${stagedTransactions.id}`;
 
-const alikeInQueue = sql`
+/**
+ * The two records each joined transfer was made of, as their statements have
+ * them: `joinedHalvesOf`, for a query. The transfer says one half's day and
+ * payee, so the other's are only here, and each statement may bring its own
+ * again.
+ */
+const joinedHalves = (userId: SQL) => sql`
+  select half.joined_into_id as transfer_id, half.committed_transaction_id as entry_id,
+    half.created_at,
+    ${movedBy({
+      draft: sql`half.draft`,
+      key: sql`half.duplicate_key`,
+      origin: sql`half.import_origin`,
+    })}
+  from staged_transaction half
+  where half.user_id = ${userId} and half.status = 'joined'
+  union all
+  select kept.joined_into_id, kept.committed_transaction_id, kept.created_at,
+    ${movedBy({
+      draft: sql`kept.joined_draft`,
+      key: sql`null::text`,
+      // The kept record's origin is the transfer's.
+      origin: sql`(
+        select transfer.import_origin from staged_transaction transfer
+        where transfer.user_id = ${userId} and transfer.id = kept.joined_into_id
+      )`,
+    })}
+  from staged_transaction kept
+  where kept.user_id = ${userId} and kept.status = 'joined'
+`;
+
+/** The other rows still waiting beside this one. */
+const waitingBeside = sql`
+  select other.id, other.created_at,
+    ${movedBy({
+      draft: sql`other.draft`,
+      key: sql`other.duplicate_key`,
+      origin: sql`other.import_origin`,
+    })}
   from staged_transaction other
   where other.user_id = ${stagedTransactions.userId}
     and other.status = 'staged'
-    and other.duplicate_key = ${stagedTransactions.duplicateKey}
     and other.id <> ${stagedTransactions.id}
-    and not ${differentOrigins(sql`other.import_origin`)}
 `;
 
-const halfInQueue = sql`
-  from staged_transaction half
-  where half.user_id = ${stagedTransactions.userId}
-    and half.status = 'joined'
-    and half.committed_transaction_id is null
-    and half.joined_into_id <> ${stagedTransactions.id}
-    and ${repeatsHalf(sql`half`)}
-    and not ${differentOrigins(sql`half.import_origin`)}
-`;
-
-export const repeatsAnotherStagedRow = sql`(
-  exists (select 1 ${alikeInQueue}) or exists (select 1 ${halfInQueue})
+/**
+ * Two rows that each carry an origin from a Simple Balance file, and different
+ * ones, are two entries the ledger they came from committed separately, so
+ * neither repeats the other — the rule `findDuplicate` follows against the
+ * books. A row without one is compared as it always was. Equal origins never
+ * meet in the queue: a second waiting row for one origin is what
+ * `staged_user_import_origin_unique` refuses.
+ */
+const differentOrigins = (one: SQL, other: SQL) => sql`(
+  ${one}.origin is not null and ${other}.origin is not null and ${one}.origin <> ${other}.origin
 )`;
 
-/** The waiting row this one repeats: where that is a half, the transfer it went into. */
+/**
+ * The ways a record is said to hold the money another one does, as
+ * `duplicateClaims` has them for two drafts in hand: the money that left, and
+ * the money that arrived. A transfer repeats the payment that is half of it and
+ * is repeated by one, and two transfers are one only when both halves agree.
+ *
+ * Apart rather than one condition with an `or` in it, because each is then an
+ * equality PostgreSQL can hash. As one, comparing a queue of 13,800 rows with
+ * 200,000 entries read every entry near its date again for every row, and took
+ * over a minute.
+ */
+const sameMoney = (one: SQL, other: SQL) => [
+  sql`(
+    ${other}.left_account = ${one}.left_account
+    and ${other}.left_amount = ${one}.left_amount
+    and (
+      'withdrawal' in (${one}.type, ${other}.type)
+      or (
+        ${other}.reached_account = ${one}.reached_account
+        and ${other}.reached_amount = ${one}.reached_amount
+      )
+    )
+  )`,
+  sql`(
+    ${other}.reached_account = ${one}.reached_account
+    and ${other}.reached_amount = ${one}.reached_amount
+    and 'deposit' in (${one}.type, ${other}.type)
+  )`,
+];
+
+/**
+ * The ways two rows say one thing, as a commit of both would ask it: under one
+ * reference, or the same money on the same day of the same payee. One bank's
+ * OFX and its CSV of one month give a line a reference and none, so the stored
+ * key alone finds a repeat only in the file it first came from.
+ */
+const saysTheSame = (one: SQL, other: SQL) => [
+  sql`(${other}.duplicate_key = ${one}.duplicate_key)`,
+  ...sameMoney(one, other).map(
+    (same) =>
+      sql`(${other}.said_day = ${one}.said_day and ${other}.payee = ${one}.payee and ${same})`,
+  ),
+];
+
+const anyOf = (ways: SQL[]) => sql`(${sql.join(ways, sql` or `)})`;
+const [MINE, OTHER] = [sql.raw("mine"), sql.raw("other")];
+/** Both of a transfer's: its row stores the first it has, and its draft holds the second. */
+const OWN_REFERENCES = [sql`mine.duplicate_key`, sql`mine.arrival_key`];
+
+/**
+ * The waiting row this one repeats: where that is a half joined into a transfer
+ * that is still waiting, the transfer it went into. Every row but that transfer
+ * counts the half as waiting, because its statement brought it and may again.
+ */
 export const stagedRowRepeated = sql`coalesce(
-  (select other.id ${alikeInQueue} order by other.created_at, other.id limit 1),
-  (select half.joined_into_id ${halfInQueue} order by half.created_at, half.id limit 1)
+  (
+    select other.id from (${thisRow}) mine, (${waitingBeside}) other
+    where ${anyOf(saysTheSame(MINE, OTHER))} and not ${differentOrigins(MINE, OTHER)}
+    order by other.created_at, other.id
+    limit 1
+  ),
+  (
+    select other.transfer_id
+    from (${thisRow}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
+    where other.entry_id is null and other.transfer_id <> mine.id
+      and ${anyOf(saysTheSame(MINE, OTHER))} and not ${differentOrigins(MINE, OTHER)}
+    order by other.created_at, other.transfer_id
+    limit 1
+  )
 )`;
 
 /** The row that went into this one when the two were made one transfer. */
@@ -176,131 +342,307 @@ export const joinedRowOf = sql`(
  * what still decides whether a commit is refused, because loosening that would
  * start turning down two genuine coffees bought on one card in one week.
  */
-const likelyCommittedMatch = sql`(
-  select candidate.id
-  from ledger_transaction candidate
-  where candidate.user_id = ${stagedTransactions.userId}
-    and candidate.deleted_at is null
-    and not ${differentOrigins(sql`candidate.import_origin`)}
-    and candidate.date
-      between (${stagedTransactions.draft} ->> 'date')::date - ${LIKELY_DUPLICATE_DAYS}::int
-      and (${stagedTransactions.draft} ->> 'date')::date + ${LIKELY_DUPLICATE_DAYS}::int
+const likeAnEntry = (mine: SQL) => [
+  sql`(
+    entry.source_account_id::text = ${mine}.left_account
+    and entry.source_amount = ${mine}.left_amount
     and (
-      (
-        candidate.type in ('deposit', 'transfer')
-        and ${stagedTransactions.draft} ->> 'type' = 'deposit'
-        and candidate.destination_account_id::text
-          = ${stagedTransactions.draft} ->> 'toAccountId'
-        and candidate.destination_amount = ${draftAmount("amount")}
-      )
-      or (
-        candidate.type in ('withdrawal', 'transfer')
-        and ${stagedTransactions.draft} ->> 'type' = 'withdrawal'
-        and candidate.source_account_id::text
-          = ${stagedTransactions.draft} ->> 'fromAccountId'
-        and candidate.source_amount = ${draftAmount("amount")}
-      )
-      or (
-        ${stagedTransactions.draft} ->> 'type' = 'transfer'
-        and candidate.type = 'withdrawal'
-        and candidate.source_account_id::text
-          = ${stagedTransactions.draft} ->> 'fromAccountId'
-        and candidate.source_amount = ${draftAmount("sourceAmount")}
-      )
-      or (
-        ${stagedTransactions.draft} ->> 'type' = 'transfer'
-        and candidate.type = 'deposit'
-        and candidate.destination_account_id::text
-          = ${stagedTransactions.draft} ->> 'toAccountId'
-        and candidate.destination_amount
-          = coalesce(${draftAmount("destinationAmount")}, ${draftAmount("sourceAmount")})
-      )
-      or (
-        ${stagedTransactions.draft} ->> 'type' = 'transfer'
-        and candidate.type = 'transfer'
-        and candidate.source_account_id::text
-          = ${stagedTransactions.draft} ->> 'fromAccountId'
-        and candidate.destination_account_id::text
-          = ${stagedTransactions.draft} ->> 'toAccountId'
-        and candidate.source_amount = ${draftAmount("sourceAmount")}
-      )
+      'withdrawal' in (${mine}.type, entry.type::text)
+      or entry.destination_account_id::text = ${mine}.reached_account
     )
-  order by
-    abs(candidate.date - (${stagedTransactions.draft} ->> 'date')::date),
-    (candidate.type::text = ${stagedTransactions.draft} ->> 'type') desc,
-    candidate.date desc,
-    candidate.id
+  )`,
+  sql`(
+    entry.destination_account_id::text = ${mine}.reached_account
+    and entry.destination_amount = ${mine}.reached_amount
+    and 'deposit' in (${mine}.type, entry.type::text)
+  )`,
+];
+
+const fromAnotherEntry = (mine: SQL) => sql`(
+  entry.import_origin is not null
+  and ${mine}.origin is not null
+  and entry.import_origin <> ${mine}.origin
+)`;
+
+const inTheBooksNear = (mine: SQL) => sql`
+  entry.deleted_at is null
+  and entry.date between ${mine}.day - ${LIKELY_DUPLICATE_DAYS}::int
+    and ${mine}.day + ${LIKELY_DUPLICATE_DAYS}::int
+  and not ${fromAnotherEntry(mine)}
+`;
+
+const likelyCommittedMatch = sql`(
+  select entry.id
+  from (${thisRow}) mine, ledger_transaction entry
+  where entry.user_id = ${stagedTransactions.userId}
+    and ${inTheBooksNear(MINE)}
+    and ${anyOf(likeAnEntry(MINE))}
+  order by abs(entry.date - mine.day), (entry.type::text = mine.type) desc, entry.date desc,
+    entry.id
   limit 1
 )`;
 
 /**
- * The date cast would raise on a row whose draft holds whatever a CSV put in
- * that column, and those are exactly the rows somebody is in the queue to fix.
- * A `case` is the one construct that promises not to evaluate the branch it
- * does not take.
- *
- * The shape of a date is not enough to make it castable: `2026-02-30` and
- * `2026-13-01` both match the pattern and PostgreSQL refuses both, which took
- * the whole queue down with SQLSTATE 22008 for as long as one such row existed
- * — the queue being the only place that row could be seen and fixed. So the
- * guard asks what validation already decided instead of trying to out-guess the
- * calendar: a row reaches the cast only if nothing filed an issue against its
- * date, and only if its type named one of the union branches. The second term
- * is not redundant. An unrecognized type fails the discriminator, so Zod never
- * reaches the date at all and files nothing against it; such a row would carry
- * a bad date and no date issue.
- */
-const guardedByDate = (expression: SQL) => sql`(
-  case
-    when ${stagedTransactions.draft} ->> 'date' ~ '^\\d{4}-\\d{2}-\\d{2}$'
-      and ${stagedTransactions.draft} ->> 'type'
-        in ('deposit', 'withdrawal', 'transfer')
-      and not exists (
-        select 1
-        from jsonb_array_elements(${stagedTransactions.validationIssues}) as issue
-        where issue ->> 'field' = 'date'
-      )
-      then ${expression}
-  end
-)`;
-
-/**
- * The same of a transfer somebody joined, by the half that went into it. The
- * transfer says the other half's day, which may be too far from this one's to
+ * The same of a transfer somebody joined, by either of the records it was made
+ * of. The transfer says one half's day, which may be too far from this row's to
  * be found by. The days are compared as text, because a cast could meet a row
  * that holds no day before the status rules it out.
  */
-const likelyJoinedMatch = sql`(
-  select half.committed_transaction_id
-  from staged_transaction half
-  join ledger_transaction entry
-    on entry.user_id = half.user_id
-    and entry.id = half.committed_transaction_id
+const nearAJoinedHalf = (mine: SQL, half: SQL) => sql`
+  ${half}.said_day
+    between to_char(${mine}.day - ${LIKELY_DUPLICATE_DAYS}::int, 'YYYY-MM-DD')
+    and to_char(${mine}.day + ${LIKELY_DUPLICATE_DAYS}::int, 'YYYY-MM-DD')
+  and not ${differentOrigins(mine, half)}
+`;
+
+/**
+ * Whether what that half went into is a transfer still, and the one this row
+ * says where it is a transfer itself: two that share a half are two unless they
+ * agree on the other one too.
+ */
+const holdsTheHalf = (mine: SQL, half: SQL, userId: SQL) => sql`exists (
+  select 1 from ledger_transaction entry
+  where entry.user_id = ${userId}
+    and entry.id = ${half}.entry_id
     and entry.type = 'transfer'
     and entry.deleted_at is null
-  where half.user_id = ${stagedTransactions.userId}
-    and half.status = 'joined'
-    and half.draft ->> 'date'
-      between to_char((${stagedTransactions.draft} ->> 'date')::date - ${LIKELY_DUPLICATE_DAYS}::int, 'YYYY-MM-DD')
-      and to_char((${stagedTransactions.draft} ->> 'date')::date + ${LIKELY_DUPLICATE_DAYS}::int, 'YYYY-MM-DD')
-    and ${movesWhatHalfDid(sql`half`)}
-    and not ${differentOrigins(sql`half.import_origin`)}
-  order by half.draft ->> 'date', half.id
+    and (
+      ${mine}.type = ${half}.type
+      or (
+        entry.source_account_id::text = ${mine}.left_account
+        and entry.source_amount = ${mine}.left_amount
+        and entry.destination_account_id::text = ${mine}.reached_account
+        and entry.destination_amount = ${mine}.reached_amount
+      )
+    )
+)`;
+
+const likelyJoinedMatch = sql`(
+  select other.entry_id
+  from (${thisRow}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
+  where ${nearAJoinedHalf(MINE, OTHER)}
+    and ${anyOf(sameMoney(MINE, OTHER))}
+    and ${holdsTheHalf(MINE, OTHER, sql`${stagedTransactions.userId}`)}
+  order by other.said_day, other.entry_id
   limit 1
 )`;
 
-export const likelyDuplicateOfId = guardedByDate(
-  sql`coalesce(${likelyCommittedMatch}, ${likelyJoinedMatch})`,
-);
-const repeatsCommittedRow = sql`${guardedByDate(
-  sql`(exists ${likelyCommittedMatch} or exists ${likelyJoinedMatch})`,
-)} is true`;
-
-export const possiblyDuplicate = sql`(
-  ${stagedTransactions.duplicateOfId} is not null
-  or ${repeatsAnotherStagedRow}
-  or ${repeatsCommittedRow}
+/**
+ * The entry a row's own reference is already on. Its day and its amount are not
+ * asked about, as a commit does not ask: a bank gives a reference once. A row is
+ * compared as it is staged, and this is what says so of one that was waiting
+ * before the entry was here.
+ */
+const referencedMatch = sql`(
+  select entry.id
+  from (${thisRow}) mine, ledger_transaction entry
+  where entry.user_id = ${stagedTransactions.userId}
+    and entry.deleted_at is null
+    and ${anyOf(
+      OWN_REFERENCES.flatMap((own) =>
+        [sql`entry.external_id`, sql`entry.destination_external_id`].map(
+          (reference) => sql`(
+            starts_with(${own}, ${EXTERNAL_KEY})
+            and ${reference} = substr(${own}, ${EXTERNAL_KEY.length + 1})
+          )`,
+        ),
+      ),
+    )}
+    and not ${fromAnotherEntry(MINE)}
+  order by abs(entry.date - mine.day), entry.id
+  limit 1
 )`;
+
+export const likelyDuplicateOfId = sql`coalesce(
+  ${referencedMatch}, ${likelyCommittedMatch}, ${likelyJoinedMatch}
+)`;
+const repeatsCommittedRow = sql`(
+  exists ${likelyCommittedMatch} or exists ${likelyJoinedMatch}
+)`;
+
+/**
+ * Rows for a full join to compare. A reference or a side one does not have is
+ * its own id here, which is equal to nothing. Left null it would still match
+ * nothing, and only after the join had compared every row without one with every
+ * other.
+ */
+const toCompare = (rows: SQL) => sql`
+  select id, duplicate_of_id, day, said_day, type, payee, origin, left_amount, reached_amount,
+    coalesce(duplicate_key, id::text) as duplicate_key,
+    coalesce(arrival_key, id::text) as arrival_key,
+    coalesce(left_account, id::text) as left_account,
+    coalesce(reached_account, id::text) as reached_account
+  from (${rows}) one
+`;
+
+/** The queue, and the halves that went into transfers, each read once for all of it. */
+const wholeQueue = (userId: string) => sql`
+  waiting as materialized (${toCompare(sql`
+    ${waitingRows}
+    where waiting.user_id = ${userId} and waiting.status = 'staged'
+  `)}),
+  half as materialized (${joinedHalves(sql`${userId}`)})
+`;
+
+/**
+ * What keeps the pairs of a full join and drops the rest, so that it says what
+ * a join would.
+ *
+ * A full join is written for the one thing it cannot be: a loop over every
+ * pair. Rows that have just been imported are in no statistics yet, so the
+ * planner expects one of them and loops, which for a queue of ten thousand is a
+ * hundred million comparisons in the minutes when somebody is certain to be
+ * reading it. Two `is not null` would let the planner see the join in it and go
+ * back to looping.
+ */
+const paired = (one: SQL, other: SQL) => sql`num_nonnulls(${one}, ${other}) = 2`;
+
+const matching = (asked: SQL, other: SQL, id: SQL, on: SQL) => sql`
+  select mine.id from ${asked} mine full join ${other} on ${on}
+  where ${paired(sql`mine.id`, id)}`;
+
+/**
+ * Whether this row is in a set worked out for the whole queue.
+ *
+ * `is true` is what works it out once. A bare `in` is a join to the planner,
+ * and the row it expects of a queue nobody has counted is worth a loop, which
+ * works the whole set out again for each row there really is.
+ */
+export const isAmong = (ids: SQL) => sql<boolean>`((${stagedTransactions.id} in ${ids}) is true)`;
+
+const WAITING = sql.raw("waiting");
+
+/** Every way one of the rows asked about repeats one of the others, one query for each. */
+const repeatsAmong = (asked: SQL, others: SQL) => [
+  ...saysTheSame(MINE, OTHER).map((same) =>
+    matching(
+      asked,
+      sql`${others} other`,
+      sql`other.id`,
+      sql`${same} and other.id <> mine.id and not ${differentOrigins(MINE, OTHER)}`,
+    ),
+  ),
+  ...saysTheSame(MINE, OTHER).map((same) =>
+    matching(
+      asked,
+      sql`half other`,
+      sql`other.transfer_id`,
+      sql`${same} and other.entry_id is null and other.transfer_id <> mine.id
+        and not ${differentOrigins(MINE, OTHER)}`,
+    ),
+  ),
+];
+
+const unionOf = (queries: SQL[]) => sql.join(queries, sql` union all `);
+
+/**
+ * The ids of the waiting rows that repeat another row still waiting.
+ *
+ * Only a match with the books was recorded before, so two imported copies of
+ * one statement were refused at commit while the filter found nothing to show
+ * for it.
+ *
+ * Worked out for the whole queue at once, as `possibleTransferIds` is and for
+ * its reason, and used the same way by the flag on a row and by the filter.
+ */
+export const repeatedInQueueIds = (userId: string) => sql`(
+  with ${wholeQueue(userId)}
+  ${unionOf(repeatsAmong(WAITING, WAITING))}
+)`;
+
+/** The possible duplicates among the rows asked about, for a query that has `wholeQueue`. */
+const possibleDuplicates = (userId: string, asked: SQL, others: SQL) => sql`
+  entry as materialized (
+    select entry.id, entry.type, entry.date, entry.deleted_at, entry.import_origin,
+      entry.source_account_id, entry.source_amount,
+      entry.destination_account_id, entry.destination_amount
+    from ledger_transaction entry
+    where entry.user_id = ${userId}
+      and entry.date between (select min(day) from ${asked}) - ${LIKELY_DUPLICATE_DAYS}::int
+        and (select max(day) from ${asked}) + ${LIKELY_DUPLICATE_DAYS}::int
+  ),
+  referenced as materialized (
+    select entry.id, ${EXTERNAL_KEY} || named.reference as duplicate_key,
+      entry.import_origin as origin
+    from ledger_transaction entry
+    cross join lateral (
+      values (entry.external_id), (entry.destination_external_id)
+    ) as named (reference)
+    where entry.user_id = ${userId}
+      and entry.deleted_at is null
+      and named.reference is not null
+      -- Asked once, so a queue with no reference in it reads no entries for one.
+      and exists (
+        select 1 from ${asked} mine
+        where ${anyOf(OWN_REFERENCES.map((own) => sql`starts_with(${own}, ${EXTERNAL_KEY})`))}
+      )
+  )
+  select id from ${asked} where duplicate_of_id is not null
+  union all ${unionOf(
+    OWN_REFERENCES.map((own) =>
+      matching(
+        asked,
+        sql`referenced other`,
+        sql`other.id`,
+        sql`other.duplicate_key = ${own} and not ${differentOrigins(MINE, OTHER)}`,
+      ),
+    ),
+  )}
+  union all ${unionOf(repeatsAmong(asked, others))}
+  union all ${unionOf(
+    likeAnEntry(MINE).map((same) =>
+      matching(asked, sql`entry`, sql`entry.id`, sql`${same} and ${inTheBooksNear(MINE)}`),
+    ),
+  )}
+  union all ${unionOf(
+    sameMoney(MINE, OTHER).map((same) =>
+      matching(
+        asked,
+        sql`half other`,
+        sql`other.entry_id`,
+        sql`${same} and ${nearAJoinedHalf(MINE, OTHER)}
+          and ${holdsTheHalf(MINE, OTHER, sql`${userId}`)}`,
+      ),
+    ),
+  )}
+`;
+
+/**
+ * The ids of the waiting rows that are possible duplicates: one the commit has
+ * already matched, one that repeats another still waiting, or one that looks
+ * like something in the books.
+ */
+export const possibleDuplicateIds = (userId: string) => sql`(
+  with ${wholeQueue(userId)}, ${possibleDuplicates(userId, WAITING, WAITING)}
+)`;
+
+/**
+ * The same of rows an import would stage, each beside the queue and the rest of
+ * its file. They have the queue's columns and are in no table, so whose they
+ * are is said by what they are compared with.
+ */
+export const possibleDuplicatesProposed = (
+  userId: string,
+  rows: readonly { id: string; draft: unknown; issues: unknown; duplicateKey: string | null }[],
+) => sql`
+  with ${wholeQueue(userId)},
+  proposed as materialized (${toCompare(sql`
+    ${readOf(sql`row`)}
+    from (
+      select sent.*, null::uuid as duplicate_of_id, null::uuid as import_origin
+      from jsonb_to_recordset(${JSON.stringify(
+        rows.map(({ id, draft, issues, duplicateKey }) => ({
+          id,
+          draft,
+          validation_issues: issues,
+          duplicate_key: duplicateKey,
+        })),
+      )}::jsonb) as sent (id uuid, draft jsonb, validation_issues jsonb, duplicate_key text)
+    ) row
+  `)}),
+  beside as materialized (select * from waiting union all select * from proposed),
+  ${possibleDuplicates(userId, sql.raw("proposed"), sql.raw("beside"))}
+`;
 
 const draftField = (field: string) => sql`(${stagedTransactions.draft} ->> ${field})`;
 
@@ -324,14 +666,13 @@ const settledElsewhere = sql`(
       and settled.deleted_at is null
   )
   or exists (
-    select 1 from staged_transaction half
-    where half.user_id = ${stagedTransactions.userId}
-      and half.status = 'joined'
-        and ${repeatsHalf(sql`half`)}
+    select 1
+    from (${thisRow}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
+    where ${anyOf(saysTheSame(MINE, OTHER))}
       and not exists (
         select 1 from ledger_transaction gone
-        where gone.user_id = half.user_id
-          and gone.id = half.committed_transaction_id
+        where gone.user_id = ${stagedTransactions.userId}
+          and gone.id = other.entry_id
           and gone.deleted_at is not null
       )
   )
@@ -352,7 +693,7 @@ const waitingHalves = (userId: string) => sql`
     ${stagedTransactions.version} as version,
     ${stagedTransactions.id} as known_as,
     ${draftField("type")} as type,
-    ${guardedByDate(sql`${draftField("date")}::date`)} as day,
+    ${dayOf(sql`staged_transaction`)} as day,
     ${draftField("payee")} as payee,
     ${draftField("description")} as description,
     ${draftField("notes")} as notes,
@@ -404,12 +745,35 @@ const committedHalves = (userId: string) => sql`
     and entry.leg_count = 0
 `;
 
-/** The account a half is on, in use, because a transfer has to be able to write to it. */
-const halfAccount = (userId: string, half: SQL) => sql`
+const amongIds = (value: SQL, ids: readonly string[]) =>
+  ids.length
+    ? sql`coalesce(${value} in (${sql.join(
+        ids.map((id) => sql`${id}`),
+        sql`, `,
+      )}), false)`
+    : sql`false`;
+
+/**
+ * Whether something keeps this row out of the books: what was wrong with it when
+ * it was last checked, or an account of its that a limited plan has frozen
+ * since. A freeze is worked out and never stored, so it is asked here.
+ */
+export const hasIssues = (frozen: readonly string[]) => sql`(
+  jsonb_array_length(${stagedTransactions.validationIssues}) > 0
+  or ${amongIds(sql`${stagedTransactions.draft} ->> 'fromAccountId'`, frozen)}
+  or ${amongIds(sql`${stagedTransactions.draft} ->> 'toAccountId'`, frozen)}
+)`;
+
+/**
+ * The account a half is on, in use, because a transfer has to be able to write
+ * to it: neither archived nor frozen.
+ */
+const halfAccount = (userId: string, half: SQL, frozen: readonly string[]) => sql`
   join ledger_account account
     on account.user_id = ${userId}
     and account.id::text = ${half}.account_id
     and account.archived_at is null
+    and not ${amongIds(sql`${half}.account_id`, frozen)}
 `;
 
 const declined = (userId: string, one: SQL, other: SQL) => sql`exists (
@@ -433,42 +797,43 @@ const oppositeWays = (one: SQL, other: SQL) => sql`(
  * of them. Whether either side of a pair is settled elsewhere is asked last,
  * and only of rows that are in one.
  *
- * Both lists are materialized. PostgreSQL cannot tell how many rows a draft's
- * fields will match, expects one, and then reads every entry again for each
- * waiting row: two minutes for a thousand of them over a hundred thousand
- * entries.
+ * Both lists are materialized, and joined as `paired` says. PostgreSQL cannot
+ * tell how many rows a draft's fields will match, expects one, and then reads
+ * every entry again for each waiting row: two minutes for a thousand of them
+ * over a hundred thousand entries.
  */
-export const possibleTransferIds = (userId: string) => sql`(
+export const possibleTransferIds = (userId: string, frozen: readonly string[]) => sql`(
   with waiting as materialized (
     select half.*, account.currency
     from (${waitingHalves(userId)}) half
-    ${halfAccount(userId, sql`half`)}
+    ${halfAccount(userId, sql`half`, frozen)}
     where half.day is not null and half.amount is not null
   ),
   entry as materialized (
     select half.*, account.currency
     from (${committedHalves(userId)}) half
-    ${halfAccount(userId, sql`half`)}
+    ${halfAccount(userId, sql`half`, frozen)}
     where half.day between (select min(day) from waiting) - ${TRANSFER_MATCH_DAYS}::int
       and (select max(day) from waiting) + ${TRANSFER_MATCH_DAYS}::int
   ),
   pair as (
     select one.id, other.id as other_id
     from waiting one
-    join (select * from waiting union all select * from entry) other
+    full join (select * from waiting union all select * from entry) other
       on other.amount = one.amount
       and other.currency = one.currency
       and other.account_id <> one.account_id
       and ${oppositeWays(sql`one`, sql`other`)}
       and abs(other.day - one.day) <= ${TRANSFER_MATCH_DAYS}
-    where not ${declined(userId, sql`one`, sql`other`)}
+    where ${paired(sql`one.id`, sql`other.id`)}
+      and not ${declined(userId, sql`one`, sql`other`)}
   ),
   settled as (
     select ${stagedTransactions.id} as id
-    from staged_transaction
-    where ${stagedTransactions.userId} = ${userId}
-      and ${stagedTransactions.id} in (select id from pair)
-      and ${settledElsewhere}
+    from (select distinct id from pair) in_a_pair
+    join staged_transaction
+      on staged_transaction.user_id = ${userId} and staged_transaction.id = in_a_pair.id
+    where ${settledElsewhere}
   )
   select pair.id from pair
   where pair.id not in (select id from settled)
@@ -493,23 +858,24 @@ export const transferMatchesOf = (
     currency: string;
     accountId: string;
   },
-  { wider, limit }: { wider: boolean; limit: number },
+  { wider, limit, frozen }: { wider: boolean; limit: number; frozen: readonly string[] },
 ) => sql`
   with subject as (
     select ${half.id}::uuid as known_as, ${half.type}::text as type, ${half.day}::date as day,
       ${half.amount}::numeric as amount, ${half.currency}::text as currency,
       ${half.accountId}::text as account_id
+    where not ${amongIds(sql`${half.accountId}`, frozen)}
   ),
   waiting as materialized (
     select half.*, account.name as account_name, account.currency
     from (${waitingHalves(userId)}) half
-    ${halfAccount(userId, sql`half`)}
+    ${halfAccount(userId, sql`half`, frozen)}
     where half.day is not null and half.amount is not null
   ),
   entry as materialized (
     select half.*, account.name as account_name, account.currency
     from (${committedHalves(userId)}) half
-    ${halfAccount(userId, sql`half`)}
+    ${halfAccount(userId, sql`half`, frozen)}
     where half.day between ${half.day}::date - ${TRANSFER_MATCH_DAYS}::int
       and ${half.day}::date + ${TRANSFER_MATCH_DAYS}::int
   ),

@@ -7,8 +7,9 @@ import {
   type TransactionTemplateDraft,
   type TransactionType,
 } from "../shared/domain.js";
+import { normalizeHumanName } from "../shared/names.js";
 import { compareMoney } from "./money.js";
-import { joinedTags, tagChoice, tagsSent, type TagChoice } from "./tag-choice.js";
+import { hasTags, joinedTags, tagChoice, tagsSent, type TagChoice } from "./tag-choice.js";
 
 type StageAccount = {
   id: string;
@@ -37,10 +38,8 @@ export type TransactionFormLeg = {
   categoryName: string;
   /**
    * The kind this leg's category is to be created as, when its name has no
-   * category behind it yet. Carried rather than shown: the form asks one
-   * question for the whole entry, and a split can hold two answers — a CSV
-   * import decides each leg's from the file — so editing the row must not
-   * replace them with one.
+   * category behind it yet. A leg's own and not the entry's, because a split
+   * can hold two answers, so editing the row must not replace them with one.
    */
   categoryKind?: string;
   amount: string;
@@ -69,10 +68,11 @@ export type TransactionFormDraft = {
   toAccountId: string;
   amount: string;
   destinationAmount: string;
-  // Not shown or edited, only carried. This is the reference a row arrived with
-  // from a bank file, and it is what keeps a second import of the same
-  // statement from bringing the row back in as a new transaction.
+  // The reference a row arrived with from a bank file, which is what keeps a
+  // second import of the same statement from bringing the row back in as a new
+  // transaction. A transfer's second one is the receiving bank's.
   externalId: string;
+  destinationExternalId: string;
   // Carried the same way, so editing a staged row keeps the record of which
   // template it came from.
   templateId: string;
@@ -95,9 +95,11 @@ export type RecurrenceShapeSeed = {
   amount?: string;
   categoryId?: string;
   categoryName?: string;
+  categoryKind?: CategoryKind;
   legs?: {
     categoryId?: string;
     categoryName?: string;
+    categoryKind?: CategoryKind;
     amount?: string;
     note?: string;
     tagIds?: string[];
@@ -142,6 +144,11 @@ function isUnknownRecord(value: unknown): value is Record<string, unknown> {
  */
 let stagedLegKeySeed = 0;
 
+export const saysSomething = (leg: TransactionFormLeg) =>
+  [leg.categoryId, leg.categoryName, leg.amount, leg.note, leg.tags.typed].some((value) =>
+    value.trim(),
+  ) || hasTags(leg.tags);
+
 /** A stored category kind, or empty for anything that is not one. */
 export function asCategoryKind(value: unknown): CategoryKind | "" {
   return categoryKinds.find((kind) => kind === value) ?? "";
@@ -181,6 +188,7 @@ export function draftForTransactionForm(input: unknown): TransactionFormDraft {
     amount: type === "transfer" ? stagedString(draft.sourceAmount) : stagedString(draft.amount),
     destinationAmount: type === "transfer" ? stagedString(draft.destinationAmount) : "",
     externalId: stagedString(draft.externalId),
+    destinationExternalId: stagedString(draft.destinationExternalId),
     templateId: stagedString(draft.templateId),
     tags: stagedTags(draft),
     links: stagedStrings(draft.links),
@@ -196,6 +204,34 @@ export function draftForTransactionForm(input: unknown): TransactionFormDraft {
  */
 export function largestStagedLeg(legs: TransactionFormLeg[]) {
   return [...legs].sort((left, right) => compareMoney(right.amount, left.amount))[0];
+}
+
+/**
+ * The category a waiting row is listed under, or empty for none: the one its id
+ * names, and otherwise the name it carries, which is all a category nobody has
+ * made yet has. A split is listed under its largest part. `stageSortPlan` orders
+ * the queue by the same answer.
+ */
+export function stagedCategoryLabel(
+  draft: Record<string, unknown>,
+  nameOf: (categoryId: string) => string | undefined,
+) {
+  const legs = stagedLegs(draft.legs);
+  const held = legs.length ? largestStagedLeg(legs) : draft;
+  return nameOf(stagedString(held?.categoryId)) ?? stagedString(held?.categoryName).trim();
+}
+
+/** Whether committing a waiting row makes a category that is not here yet. */
+export function stagedDraftAddsCategory(
+  draft: Record<string, unknown>,
+  categories: readonly { name: string }[],
+) {
+  const here = new Set(categories.map(({ name }) => normalizeHumanName(name)));
+  const legs = stagedLegs(draft.legs);
+  return (legs.length ? legs : [draft]).some((held) => {
+    const name = normalizeHumanName(stagedString(held.categoryName));
+    return Boolean(name) && !stagedString(held.categoryId) && !here.has(name);
+  });
 }
 
 export function summarizeStagedDraft(draft: StagedDraft, accounts: StageAccount[]) {
@@ -231,18 +267,23 @@ export function summarizeStagedDraft(draft: StagedDraft, accounts: StageAccount[
   // The type a parser could not read travels as `null`, so the figure is drawn
   // without a sign rather than with a guessed one — `movementSign` says the
   // same thing from the other side.
-  return { type, account: "Unknown account", amount: "", currency: "" };
+  return {
+    type,
+    account: "Unknown account",
+    amount: stagedString(draft.amount) || stagedString(draft.sourceAmount),
+    currency: "",
+  };
 }
 
 /**
  * What a row offers a new template, before the person edits it.
  *
- * Three things a transaction carries are deliberately dropped rather than
- * offered: its date, because a template always means today; its category name,
- * because only an id is stored; and its `externalId`, because that is the
- * reference a bank statement row was imported under, and copying it into a
- * template would copy it into every transaction made from the template, so the
- * next real import of that row would be swallowed as one already seen.
+ * Two things a transaction carries are deliberately dropped rather than
+ * offered: its date, because a template always means today; and its
+ * `externalId`, because that is the reference a bank statement row was imported
+ * under, and copying it into a template would copy it into every transaction
+ * made from the template, so the next real import of that row would be
+ * swallowed as one already seen.
  */
 export function templateDraftFromDraft(
   draft: Partial<TransactionFormDraft>,
@@ -266,12 +307,17 @@ export function templateDraftFromDraft(
   }
   const amount = keep(draft.amount);
   if (amount) template.amount = amount;
+  // Only where it says something: a transfer in one currency carries the sent
+  // amount again, and a template that kept it would go on holding the old
+  // figure after somebody changed the other.
+  const received = type === "transfer" ? keep(draft.destinationAmount) : undefined;
+  if (received && !(amount && compareMoney(received, amount) === 0)) {
+    template.destinationAmount = received;
+  }
   // Legs are carried explicitly. `keep` only recognizes strings, so a split
   // saved as a template would quietly become a template with no category at
   // all, on a surface nobody would think to check.
-  const legs = (draft.legs ?? []).filter(
-    (leg) => keep(leg.categoryId) ?? keep(leg.categoryName) ?? keep(leg.amount),
-  );
+  const legs = (draft.legs ?? []).filter(saysSomething);
   // A transfer moves money between two accounts and files nothing under a
   // category, so its legs are never carried — the same guard the shape converter
   // below applies, and the same one both forms apply.
@@ -285,9 +331,11 @@ export function templateDraftFromDraft(
       ...(keep(leg.note) ? { note: keep(leg.note) } : {}),
       ...tagsSent(leg.tags),
     }));
-  } else {
+  } else if (type !== "transfer") {
     const categoryId = keep(draft.categoryId);
+    const categoryName = keep(draft.categoryName);
     if (categoryId) template.categoryId = categoryId;
+    else if (categoryName) template.categoryName = categoryName;
   }
   const description = keep(draft.description);
   if (description) template.description = description;
@@ -307,10 +355,9 @@ export function templateDraftFromDraft(
  * like one already seen; and a leg's id, which belongs to the transaction the
  * leg is part of.
  *
- * A category named rather than cited is kept, which is where this parts company
- * with the template converter: a recurrence shape can hold a name and match it
- * on each occurrence, so dropping it would lose the only answer a staged row
- * filed by name has.
+ * A category named rather than cited is kept with the kind it is to be made as,
+ * because each occurrence matches the name again: without the kind, a refund
+ * saved as recurring is proposed as income.
  *
  * The received amount of a cross-currency transfer is dropped as well, since a
  * rate fixed once is wrong by the second occurrence. Each proposal waits in the
@@ -338,14 +385,17 @@ export function recurrenceShapeFromDraft(
   }
   const amount = keep(draft.amount);
   if (amount) shape.amount = amount;
-  const legs = (draft.legs ?? []).filter(
-    (leg) => keep(leg.categoryId) ?? keep(leg.categoryName) ?? keep(leg.amount),
-  );
+  const kind = asCategoryKind(draft.categoryKind);
+  if (kind) shape.categoryKind = kind;
+  const legs = (draft.legs ?? []).filter(saysSomething);
   if (type !== "transfer" && legs.length >= 2) {
     shape.legs = legs.map((leg) => ({
       ...(keep(leg.categoryId) ? { categoryId: keep(leg.categoryId) } : {}),
       ...(!keep(leg.categoryId) && keep(leg.categoryName)
         ? { categoryName: keep(leg.categoryName) }
+        : {}),
+      ...(asCategoryKind(leg.categoryKind)
+        ? { categoryKind: asCategoryKind(leg.categoryKind) as CategoryKind }
         : {}),
       ...(keep(leg.amount) ? { amount: keep(leg.amount) } : {}),
       ...(keep(leg.note) ? { note: keep(leg.note) } : {}),

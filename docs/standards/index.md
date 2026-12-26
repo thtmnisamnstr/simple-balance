@@ -45,7 +45,7 @@ there is no temptation would be the drift the paragraph above forbids, which is
 why the other three do not carry it: `statement-files.md` reads and writes
 amounts through the CSV's reader and decimal strings and cites `common.md` for
 both, `http.md` settles money on the wire in its own terms
-(`docs/standards/http.md:993-995`), and nothing `writing.md` governs holds an
+(`docs/standards/http.md:1007-1009`), and nothing `writing.md` governs holds an
 amount. `tests/standards-index.test.ts` holds the list to the guides,
 both ways, so "every guide" cannot creep back in.
 
@@ -173,7 +173,7 @@ branch: the exception used to cover a one-command trial alone, and now covers a
 production machine as well. The `single` profile's database runs the official
 `postgres` entrypoint, which starts as root to chown PGDATA before dropping
 privilege, so that service declares no `user`, no `read_only` and no `cap_drop`
-(`deploy/compose/single/compose.postgres.yml:250-255`). Two misses, two guides,
+(`deploy/compose/single/compose.postgres.yml:263-268`). Two misses, two guides,
 two shapes, and the table making both claims linked to neither.
 
 **The obvious alternative is to let each guide record its own miss**, which is

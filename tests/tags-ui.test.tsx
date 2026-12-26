@@ -374,7 +374,10 @@ describe("the page of one tag", () => {
   it("says so when there is no such tag", async () => {
     serve([lisbon]);
     await open(owed.id);
-    expect(await screen.findByText("Tag not found.")).toBeVisible();
+    expect(
+      await screen.findByText(/This address does not lead to one of your tags\./),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Tags" })).toHaveAttribute("href", "/tags");
   });
 });
 
@@ -403,6 +406,33 @@ describe("the page of tags", () => {
         body: { name: "Portugal", expectedVersion: 1 },
       },
     ]);
+  });
+
+  it("keeps the dialog and the name in it when the server refuses a rename", async () => {
+    serve([lisbon, owed]);
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? Response.json(
+            { error: { code: "STALE_VERSION", message: "This changed while you were editing." } },
+            { status: 409 },
+          )
+        : answer(input, init),
+    );
+    show(<TagsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Rename Lisbon" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Portugal" } });
+    fireEvent.submit(screen.getByLabelText("Name").closest("form")!);
+    const said = await screen.findByText("This changed while you were editing.");
+    expect(screen.getByLabelText("Name").closest("dialog")).toContainElement(said);
+    expect(screen.getByLabelText("Name")).toHaveValue("Portugal");
+    fireEvent.click(
+      within(screen.getByLabelText("Name").closest("dialog")!).getByRole("button", {
+        name: "Cancel",
+        hidden: true,
+      }),
+    );
+    expect(screen.queryByText(/This changed/)).not.toBeInTheDocument();
   });
 
   it("says what deleting one takes it off before doing it", async () => {

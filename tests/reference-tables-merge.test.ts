@@ -106,6 +106,16 @@ const CATEGORY_WITHOUT_PAYEE: Readonly<Record<string, string>> = {
   budgetEntries: "The same, one period at a time.",
 };
 
+/**
+ * What holds a category against being tidied away and not against somebody
+ * deleting it, and why.
+ */
+const GOES_WITH_ITS_CATEGORY: Readonly<Record<string, string>> = {
+  budgetPlans:
+    "Deleting a category deletes its budgets, and the description of doing so says that. The cleanup after an edit asked nobody, so there it has to count.",
+  budgetEntries: "The same, one period at a time.",
+};
+
 /** The body of a named function, by brace depth from its opening brace. */
 function body(file: SourceFile, name: string): string {
   const at = file.code.indexOf(`function ${name}(`);
@@ -163,19 +173,22 @@ describe("the tables that name a category or a payee", () => {
     expect(unknown, "a register entry outlived its table").toEqual([]);
   });
 
-  it("are every one reached by the counter and by the category merge", () => {
+  it("are every one reached by the counters and by the category merge", () => {
     const references = population.filter((table) => !(table.object in NOT_A_REFERENCE));
     const counter = reached(body(categoriesService, "countCategoryUses"), references);
+    const cleanup = reached(body(categoriesService, "categoriesInUse"), references);
     const merge = reached(body(categoriesService, "mergeCategories"), references);
     const expected = references.map((table) => table.object).sort();
 
-    expect([...counter].sort(), "the guard counts every reference").toEqual(expected);
+    expect([...cleanup].sort(), "the cleanup counts every reference").toEqual(expected);
     expect([...merge].sort(), "the merge rewrites every reference").toEqual(expected);
-    // The guide's own sentence, asserted as itself rather than inferred from
-    // the two above: "the counter and the merge must agree about what a
-    // reference is; when the counter learns a new table, the merge learns it in
-    // the same change."
-    expect([...counter].sort(), "table for table").toEqual([...merge].sort());
+    expect([...counter].sort(), "a delete is refused over every one but these").toEqual(
+      expected.filter((table) => !(table in GOES_WITH_ITS_CATEGORY)),
+    );
+    expect(
+      Object.keys(GOES_WITH_ITS_CATEGORY).filter((table) => !expected.includes(table)),
+      "a register entry outlived its table",
+    ).toEqual([]);
   });
 
   it("are every one reached by the payee merge, less the ones with no payee", () => {

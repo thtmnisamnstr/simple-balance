@@ -16,8 +16,11 @@ import {
   compareForSort,
   ConfirmDialog,
   EmptyState,
+  ErrorSummary,
   Field,
+  Form,
   formatCount,
+  iconName,
   Input,
   MergePanel,
   Modal,
@@ -31,7 +34,7 @@ import {
   useConfirm,
 } from "../components.js";
 import { allTimeSearch } from "../date-range.js";
-import { newIdempotencyKey } from "../idempotency.js";
+import { retainedIdempotencyKey } from "../idempotency.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { Link, useLocation } from "../router.js";
 import { tagNameSchema } from "../../shared/domain.js";
@@ -53,14 +56,19 @@ const stagedRows = (count: number) =>
 const uses = (tag: TagSummary) =>
   `${entries(tag.transactionCount)} and ${stagedRows(tag.stagedTransactionCount)}`;
 
+/** Open until the server has said yes, so a refusal does not throw the name away. */
 function RenameTagDialog({
   tag,
   tags,
+  error,
+  saving,
   onClose,
   onSave,
 }: {
   tag: TagSummary | null;
   tags: readonly TagSummary[];
+  error: Error | null;
+  saving: boolean;
   onClose: () => void;
   onSave: (name: string) => void;
 }) {
@@ -95,6 +103,7 @@ function RenameTagDialog({
           <Button
             type="submit"
             form="tag-rename"
+            loading={saving}
             disabled={Boolean(refused)}
             disabledReason={refused}
           >
@@ -103,23 +112,26 @@ function RenameTagDialog({
         </>
       }
     >
-      <form
+      <Form
         id="tag-rename"
         className="form-grid"
+        error={error}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!refused) onSave(name.trim());
+          if (!refused && !saving) onSave(name.trim());
         }}
       >
+        <ErrorSummary error={error} />
         <Field label="Name" name="name">
           <Input
+            autoFocus
             required
             maxLength={120}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </Field>
-      </form>
+      </Form>
     </Modal>
   );
 }
@@ -140,7 +152,8 @@ export default function TagsPage() {
   const [outcome, setOutcome] = useState<string | null>(null);
   const merge = useConfirm<string>();
   const removal = useConfirm<TagSummary>();
-  const mergeIdempotencyKey = useRef(newIdempotencyKey());
+  // By what was asked, for the reason Categories gives for its own.
+  const mergeKeys = useRef(new Map<string, string>());
 
   const summaries = useQuery({
     queryKey: ["tags", "summaries"],
@@ -175,6 +188,8 @@ export default function TagsPage() {
     onMutate: () => setOutcome(null),
     onSuccess: async (said, { action, tag }) => {
       setOutcome(said);
+      // Unless it has been closed and opened on another one since.
+      if (action === "rename") setEditing((open) => (open?.id === tag.id ? null : open));
       if (action === "delete") {
         setSelectedIds((current) => new Set([...current].filter((id) => id !== tag.id)));
       }
@@ -182,21 +197,31 @@ export default function TagsPage() {
     },
   });
 
+  const renaming =
+    editing !== null &&
+    change.variables?.action === "rename" &&
+    change.variables.tag.id === editing.id;
+  const closeRename = () => {
+    setEditing(null);
+    // Its refusal was about a name that has been given up on.
+    if (renaming && change.isError) change.reset();
+  };
+
   const mergeMutation = useMutation({
     mutationFn: () => {
       if (!target || selected.length < 2) {
         throw new Error("Select at least two tags and choose the one to keep");
       }
       const sources = selected.filter((tag) => tag !== target);
+      const request = {
+        sourceTagIds: sources.map((tag) => tag.id),
+        targetTagId: target.id,
+        expectedVersions: Object.fromEntries(sources.map((tag) => [tag.id, tag.version])),
+        targetExpectedVersion: target.version,
+      };
       return api<TagMergeResult>(
         "/api/v1/tags:merge",
-        json({
-          sourceTagIds: sources.map((tag) => tag.id),
-          targetTagId: target.id,
-          expectedVersions: Object.fromEntries(sources.map((tag) => [tag.id, tag.version])),
-          targetExpectedVersion: target.version,
-          idempotencyKey: mergeIdempotencyKey.current,
-        }),
+        json({ ...request, idempotencyKey: retainedIdempotencyKey(mergeKeys.current, request) }),
       );
     },
     onMutate: () => setOutcome(null),
@@ -209,7 +234,7 @@ export default function TagsPage() {
           result.updatedStagedTransactionCount,
         )} now have it.`,
       );
-      mergeIdempotencyKey.current = newIdempotencyKey();
+      mergeKeys.current.clear();
       setSelectedIds(new Set());
       setTargetId("");
       await readAgain();
@@ -298,7 +323,7 @@ export default function TagsPage() {
           {outcome}
         </Alert>
       ) : null}
-      {change.error && change.variables ? (
+      {change.error && change.variables && !renaming ? (
         <Alert takeFocus>
           {`“${change.variables.tag.name}” was not ${
             change.variables.action === "rename" ? "renamed" : "deleted"
@@ -353,14 +378,14 @@ export default function TagsPage() {
               <div className="row-actions">
                 <button
                   type="button"
-                  aria-label={`Rename ${tag.name}`}
+                  {...iconName(`Rename ${tag.name}`)}
                   onClick={() => setEditing(tag)}
                 >
                   <Pencil size={16} />
                 </button>
                 <button
                   type="button"
-                  aria-label={`Delete ${tag.name}`}
+                  {...iconName(`Delete ${tag.name}`)}
                   onClick={() => removal.ask(tag, () => change.mutate({ action: "delete", tag }))}
                 >
                   <Trash2 size={16} />
@@ -373,6 +398,7 @@ export default function TagsPage() {
         <Skeleton height={120} label="Loading tags…" />
       ) : (
         <EmptyState
+          level={2}
           icon={Hash}
           title={tags.length ? "No tags match" : "No tags yet"}
           body={
@@ -386,11 +412,13 @@ export default function TagsPage() {
       <RenameTagDialog
         tag={editing}
         tags={tags}
-        onClose={() => setEditing(null)}
+        error={renaming ? change.error : null}
+        saving={renaming && change.isPending}
+        onClose={closeRename}
         onSave={(name) => {
           if (!editing) return;
-          if (name !== editing.name) change.mutate({ action: "rename", tag: editing, name });
-          setEditing(null);
+          if (name === editing.name) closeRename();
+          else change.mutate({ action: "rename", tag: editing, name });
         }}
       />
       <ConfirmDialog

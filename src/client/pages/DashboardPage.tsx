@@ -17,27 +17,35 @@ import {
   Alert,
   Badge,
   Button,
+  countInWords,
   DateRangeBar,
   EmptyState,
+  formatCount,
   Modal,
   Note,
   PageHeader,
   ReadFailures,
   Skeleton,
 } from "../components.js";
-import { emptyScreen, noAccountReason, waysOut } from "../list-filters.js";
+import { emptyScreen, waysOut } from "../list-filters.js";
+import { addEntryProps, useFreeze } from "../writable-accounts.js";
+import { type Notice, NoticeAlert, savedElsewhereNotice } from "../notice.js";
 import { formatDate, formatMoney } from "../money.js";
+import { listed } from "../../shared/names.js";
 import { CurrencyOverview } from "../CurrencyOverview.js";
-import { useDateRange } from "../date-range.js";
+import { periodSearch, useDateRange } from "../date-range.js";
 import { FirstSteps } from "../FirstSteps.js";
 import { StarterCategories } from "../StarterCategories.js";
 import {
+  budgetsSearch,
   fillPercent,
+  groupMembers,
   periodName,
   periodState,
   rowState,
   stateLabel,
   stateTone,
+  unitNoun,
 } from "../budget-display.js";
 import { AccountForm, TransactionForm } from "../forms.js";
 
@@ -48,6 +56,7 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
   const [open, setOpen] = useState(false);
   const [openingAccount, setOpeningAccount] = useState(false);
   const [accountOpened, setAccountOpened] = useState(false);
+  const [added, setAdded] = useState<Notice | null>(null);
   // The summary's one filter, and the Reports page's flag under the same
   // name: a view choice lives in the URL (`web.md` 11.8), and the two pages'
   // links carry it between them, so one checkbox means one thing on both.
@@ -84,9 +93,16 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
     queryKey: ["accounts", end],
     queryFn: () => api<Account[]>(`/api/v1/accounts?${queryString({ end })}`),
   });
+  const { limit, refusal: frozenRefusal, wayBack } = useFreeze(accounts.data);
+  const frozen = accounts.data?.filter((account) => account.frozen).length ?? 0;
+  // Only where something is frozen, which the server decides: with no limit in
+  // force `limit` is a fallback, and a dozen accounts would look like a choice.
+  const choosing = frozen > 0 && wayBack === "choose";
+  // Archived ones as well: the form says that naming one brings it back, and a
+  // budget group's spending counts the ones in it.
   const categories = useQuery({
-    queryKey: ["categories"],
-    queryFn: () => api<Category[]>("/api/v1/categories"),
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
   // Whether there is nothing here at all, or only nothing to show: every
   // account put away reads the same as none in the summary, and somebody with
@@ -109,8 +125,8 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
   // category and every budgeted group is shown for the period the range ends
   // in. What is still dropped: `carriedIn`, `toAssign`, `perimeter` and
   // `unfunded`, which are the budgets page's subject and are reached by the
-  // link in the header, and `otherPeriodUnits`, because acting on it means
-  // changing the period unit and that control lives over there.
+  // link in the header. `otherPeriodUnits` is read where this panel has nothing
+  // to show, because a ledger budgeted by the week was told it had no budget.
   const budgets = useQuery({
     queryKey: ["budgets", "report", start, end],
     queryFn: () => api<BudgetReport>(`/api/v1/budget-report?${queryString({ start, end })}`),
@@ -128,6 +144,7 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
       return plans.length + entries.length > 0;
     },
   });
+  const otherUnits = budgets.data?.otherPeriodUnits ?? [];
   // A period with nothing budgeted in it is not a budget to report on, so it
   // gets a sentence saying so rather than a row of zeroes.
   //
@@ -151,15 +168,20 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
         title="Overview"
         description="Where your money sits and how it moved."
         actions={
-          <Button
-            onClick={() => setOpen(true)}
-            disabled={!accounts.data?.length}
-            disabledReason={noAccountReason(accounts)}
-          >
+          <Button onClick={() => setOpen(true)} {...addEntryProps(accounts, frozenRefusal)}>
             <Plus size={16} /> Add transaction
           </Button>
         }
       />
+      {/* The only page opened without a reason to, and so the one place that
+          can say this first. A plan ends with nobody present, and what said so
+          was a gray Edit on whatever somebody next tried to change. */}
+      {choosing ? (
+        <Note>
+          {`The plan in force keeps ${countInWords(limit)} accounts in use, and you have not chosen which. ${formatCount(frozen)} of your accounts ${frozen === 1 ? "is" : "are"} frozen for now: still readable and counted in every total, and closed to changes. `}
+          <Link to="/accounts">Choose which accounts stay usable</Link>
+        </Note>
+      ) : null}
       {startingOut ? null : (
         <>
           <DateRangeBar />
@@ -193,6 +215,7 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
         ]}
       />
 
+      {added ? <NoticeAlert notice={added} /> : null}
       {summary.isPending || (nothingShown && everAnAccount.isPending) ? (
         <div className="currency-sections">
           <Skeleton height={160} label="Loading the overview…" />
@@ -202,6 +225,7 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
         <FirstSteps onNewAccount={() => setOpeningAccount(true)} />
       ) : nothingShown ? (
         <EmptyState
+          level={2}
           icon={Landmark}
           title={ways.length ? "No accounts in this view" : "No accounts in use"}
           body={`Every account you have is archived. Restore one, or add another, and its balance and what moved through it show up here.${
@@ -274,8 +298,30 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                     <EmptyState
                       compact
                       icon={Target}
-                      title="No budget in this range"
-                      body="Set one on the budgets page and how it is going shows here."
+                      title={
+                        otherUnits.length
+                          ? "No monthly budget in this range"
+                          : "No budget in this range"
+                      }
+                      body={
+                        otherUnits.length
+                          ? `This panel shows budgets set by the month. You have budgets set by the ${listed(
+                              otherUnits.map((unit) => unitNoun[unit]),
+                            )}, and they are on Budgets.`
+                          : "Set one on Budgets and how it is going shows here."
+                      }
+                      action={
+                        otherUnits.length ? (
+                          <Link
+                            to={{
+                              pathname: "/budgets",
+                              search: budgetsSearch(location.search, otherUnits[0]!),
+                            }}
+                          >
+                            Show budgets by the {unitNoun[otherUnits[0]!]}
+                          </Link>
+                        ) : undefined
+                      }
                     />
                   ) : null}
                   {budgetPeriodsFor(currency.currency).map((period, index, all) => {
@@ -381,6 +427,7 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                             period.partial,
                           );
                           const room = group.available ?? group.limit!;
+                          const members = groupMembers(categories.data, group.groupId);
                           const spent = formatMoney(group.actual, currency.currency);
                           const limit = formatMoney(room, currency.currency);
                           return (
@@ -391,8 +438,16 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                                   <Badge tone="neutral">
                                     {group.policy === "sum_of_children" ? "Adds up" : "Own budget"}
                                   </Badge>
+                                  {/* What its spending is the spending on,
+                                      which no page with a group on it said. */}
+                                  {members.length ? (
+                                    <span className="row-note">
+                                      {" "}
+                                      {members.map((member) => member.name).join(", ")}
+                                    </span>
+                                  ) : null}
                                 </span>
-                                <strong>
+                                <strong className="nowrap">
                                   {spent} of {limit}
                                 </strong>
                               </div>
@@ -427,17 +482,18 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                           return (
                             <div className="spending-row budget-category-row" key={row.categoryId}>
                               <div>
-                                {/* The range travels, so the category page opens
-                                  on the month the figure was read in. */}
+                                {/* This period's days and not the page's, so
+                                  the category page opens on the month the figure
+                                  was read in. */}
                                 <Link
                                   to={{
                                     pathname: `/categories/${row.categoryId}`,
-                                    search: location.search,
+                                    search: periodSearch(location.search, period),
                                   }}
                                 >
                                   {row.category}
                                 </Link>
-                                <strong>
+                                <strong className="nowrap">
                                   {spent} of {limit}
                                 </strong>
                               </div>
@@ -462,23 +518,24 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                       </div>
                     );
                   })}
-                  {/* The carry is folded at read time and the fold is bounded, so
-                    a report that hit the bound has to say so — `AGENTS.md`
-                    makes that an invariant, and every figure above counts a
-                    carry. Only when it was actually clipped: the budgets page
-                    names the date it folded from either way, because that page
-                    is the subject; here it would be a sentence about method
-                    under a panel somebody is glancing at. */}
-                  {budgets.data?.rollover?.clipped ? (
-                    <Note>
-                      Carried-in figures start from {formatDate(budgets.data.rollover.from)}, which
-                      is as far back as this looks.
-                    </Note>
-                  ) : null}
                 </section>
               ) : null}
             </CurrencyOverview>
           ))}
+          {/* The carry is folded at read time and the fold is bounded, so a
+              report that hit the bound has to say so — `AGENTS.md` makes that an
+              invariant, and every budget figure above counts a carry. Once,
+              under all of them, because it is one fold behind every currency.
+              Only when it was actually clipped: the budgets page names the date
+              it folded from either way, because that page is the subject; here
+              it would be a sentence about method under a panel somebody is
+              glancing at. */}
+          {budgets.data?.rollover?.clipped ? (
+            <Note>
+              Carried-in budget figures start from {formatDate(budgets.data.rollover.from)}, which
+              is as far back as this looks.
+            </Note>
+          ) : null}
         </div>
       )}
 
@@ -504,6 +561,10 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
             <TransactionForm
               accounts={accounts.data ?? []}
               categories={categories.data ?? []}
+              onSaved={(entry) => {
+                setAccountOpened(false);
+                setAdded(savedElsewhereNotice(entry));
+              }}
               onDone={() => setOpen(false)}
             />
           </>
@@ -520,6 +581,7 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
             defaultCurrency={defaultCurrency}
             onDone={() => {
               setOpeningAccount(false);
+              setAdded(null);
               setAccountOpened(true);
             }}
           />

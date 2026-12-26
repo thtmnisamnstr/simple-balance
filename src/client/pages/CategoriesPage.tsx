@@ -9,9 +9,10 @@ import {
   Tags,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { allTimeSearch } from "../date-range.js";
 import { Link, useLocation, useSearchParams } from "../router.js";
-import { newIdempotencyKey } from "../idempotency.js";
+import { retainedIdempotencyKey } from "../idempotency.js";
 import { type CategoryKind, categoryKinds } from "../../shared/domain.js";
 import {
   api,
@@ -30,8 +31,11 @@ import {
   ConfirmDialog,
   DuplicateGroups,
   EmptyState,
+  ErrorSummary,
   Field,
+  Form,
   formatCount,
+  iconName,
   Input,
   MergePanel,
   Modal,
@@ -40,6 +44,7 @@ import {
   SearchBox,
   Select,
   Skeleton,
+  SortableHeader,
   SortMenu,
   type SortState,
   useConfirm,
@@ -53,6 +58,7 @@ const kindLabels: Record<CategoryKind, string> = categoryKindLabels;
 const categorySortFields = [
   { field: "name", label: "Name" },
   { field: "kind", label: "Kind" },
+  { field: "group", label: "Group" },
   { field: "status", label: "Status" },
   { field: "committed", label: "Committed", lean: "descending" },
   { field: "staged", label: "Staged", lean: "descending" },
@@ -60,19 +66,105 @@ const categorySortFields = [
 ] as const;
 type CategorySortField = (typeof categorySortFields)[number]["field"];
 
+const groupPolicyLabels: Record<CategoryGroup["policy"], string> = {
+  standalone: "Has a budget of its own",
+  sum_of_children: "Adds up its categories' budgets",
+};
+
+type GroupSortField = "name" | "policy" | "categories";
+
+/**
+ * A group's name, renamed where it stands.
+ *
+ * Enter saves and stays here. It used to save by leaving the field, and the
+ * field was remounted when the answer came back, so focus went to the top of
+ * the page either way. What was typed is held against the version it was typed
+ * over: the answer moves the version on and the stored name is shown again, and
+ * a refusal does not, so the name that was refused is still here to be changed.
+ */
+function GroupNameInput({
+  group,
+  refusedBy,
+  onRename,
+  onPutBack,
+}: {
+  group: CategoryGroup;
+  /** The id of the sentence that refused this name, while one stands. */
+  refusedBy: string | undefined;
+  /** Settles when the rename has been answered, whichever way. */
+  onRename: (name: string) => Promise<unknown>;
+  /** The stored name is back, so a refusal of another one is over. */
+  onPutBack: () => void;
+}) {
+  const [typed, setTyped] = useState({ text: group.name, version: group.version });
+  const asked = useRef({ name: "", version: 0, answered: true });
+  const value = typed.version === group.version ? typed.text : group.name;
+  const show = (text: string) => setTyped({ text, version: group.version });
+  const save = (again: boolean) => {
+    const name = value.trim();
+    // A name cleared and left is put back rather than left blank on screen:
+    // nothing is sent for it, so a blank field was showing a group the server
+    // still names.
+    if (name === "" || name === group.name) {
+      show(group.name);
+      if (refusedBy) onPutBack();
+      return;
+    }
+    // Leaving the field after Enter is not a second rename, and nor is a second
+    // Enter before the first has come back: it would be refused for the version
+    // it names, under a name that had just been saved.
+    const before = asked.current;
+    const same = before.name === name && before.version === group.version;
+    if (same && !(again && before.answered)) return;
+    const sent = { name, version: group.version, answered: false };
+    asked.current = sent;
+    void onRename(name).then(() => {
+      sent.answered = true;
+    });
+  };
+  return (
+    <Input
+      aria-label={`Name of ${group.name}`}
+      value={value}
+      aria-invalid={refusedBy ? true : undefined}
+      aria-describedby={refusedBy}
+      onChange={(event) => show(event.target.value)}
+      onKeyDown={(event) => {
+        // An Enter that ends a conversion is the keyboard's and not the field's.
+        if (event.nativeEvent.isComposing) return;
+        // Escape puts the stored name back and Enter commits, the two keys
+        // every other click-to-edit cell honors (`web.md` 8.10).
+        if (event.key === "Escape") {
+          show(group.name);
+          if (refusedBy) onPutBack();
+        }
+        if (event.key === "Enter") save(true);
+      }}
+      onBlur={() => save(false)}
+    />
+  );
+}
+
 /**
  * Renaming a category and changing what it applies to, in one form. The
  * applicability was previously typed as free text into a browser prompt, where
  * a misspelling silently did nothing at all.
+ *
+ * It stays open until the server has said yes. It used to close on the press,
+ * so a name already taken threw away whatever had been changed beside it.
  */
 function CategoryDialog({
   category,
   groups,
+  error,
+  saving,
   onClose,
   onSave,
 }: {
   category: Category | null;
   groups: CategoryGroup[];
+  error: Error | null;
+  saving: boolean;
   onClose: () => void;
   onSave: (name: string, kind: CategoryKind, groupId: string | null) => void;
 }) {
@@ -108,6 +200,7 @@ function CategoryDialog({
           <Button
             type="submit"
             form="category-edit"
+            loading={saving}
             disabled={!trimmed}
             disabledReason="Give the category a name."
           >
@@ -116,15 +209,17 @@ function CategoryDialog({
         </>
       }
     >
-      <form
+      <Form
         id="category-edit"
         className="form-grid"
+        error={error}
         onSubmit={(event) => {
           event.preventDefault();
-          if (trimmed) onSave(trimmed, kind, groupId === "" ? null : groupId);
+          if (trimmed && !saving) onSave(trimmed, kind, groupId === "" ? null : groupId);
         }}
       >
-        <Field label="Name">
+        <ErrorSummary error={error} />
+        <Field label="Name" name="name">
           <Input
             required
             value={name}
@@ -134,6 +229,7 @@ function CategoryDialog({
         </Field>
         <Field
           label="Applies to"
+          name="kind"
           hint="Whether this category can be chosen for money coming in, going out, or both."
         >
           <Select value={kind} onChange={(event) => setKind(event.target.value as CategoryKind)}>
@@ -146,6 +242,7 @@ function CategoryDialog({
         </Field>
         <Field
           label="Group"
+          name="groupId"
           hint="Groups are read together on the budget page. A category belongs to at most one."
         >
           <Select value={groupId} onChange={(event) => setGroupId(event.target.value)}>
@@ -157,7 +254,7 @@ function CategoryDialog({
             ))}
           </Select>
         </Field>
-      </form>
+      </Form>
     </Modal>
   );
 }
@@ -235,7 +332,24 @@ export default function CategoriesPage() {
     queryFn: () => api<CategoryGroup[]>("/api/v1/category-groups"),
   });
 
-  const [groupResetNonce, setGroupResetNonce] = useState(0);
+  const groupRefusalId = useId();
+  const [groupSort, setGroupSort] = useState<SortState<GroupSortField>>({
+    field: "name",
+    direction: "asc",
+  });
+  const sortedGroups = useMemo(() => {
+    const of = (group: CategoryGroup) =>
+      ({
+        name: group.name,
+        policy: groupPolicyLabels[group.policy],
+        categories: group.categoryCount,
+      })[groupSort.field];
+    return [...(groups.data ?? [])].sort(
+      (left, right) =>
+        compareForSort(of(left), of(right), groupSort.direction) ||
+        left.name.localeCompare(right.name),
+    );
+  }, [groups.data, groupSort]);
   // What the last group action did, beside the groups rather than beside the
   // categories, because a group's delete takes its own row and focus with it.
   const [groupNotice, setGroupNotice] = useState("");
@@ -291,11 +405,13 @@ export default function CategoriesPage() {
       await queryClient.invalidateQueries({ queryKey: ["category-groups"] });
       await queryClient.invalidateQueries({ queryKey: ["categories"] });
     },
-    // The rename inputs are uncontrolled, so a refused name would stay on
-    // screen looking accepted while the server still holds the old one. The
-    // nonce remounts them back to what is actually stored, beside the error.
-    onError: () => setGroupResetNonce((nonce) => nonce + 1),
   });
+  const refusedGroup =
+    groupMutation.error &&
+    groupMutation.variables?.action === "update" &&
+    groupMutation.variables.name !== undefined
+      ? groupMutation.variables.group
+      : null;
 
   const categoryMutation = useMutation({
     mutationFn: async (
@@ -307,6 +423,8 @@ export default function CategoriesPage() {
             name: string;
             kind: CategoryKind;
             groupId: string | null;
+            /** Asked for in the dialog, which is where a refusal of it is said. */
+            inDialog?: boolean;
           }
         | { action: "archive" | "delete"; category: Category },
     ) => {
@@ -364,7 +482,13 @@ export default function CategoriesPage() {
             : `${input.category.name} archived.`,
         );
       if (input.action === "delete") setRowNotice(`${input.category.name} deleted.`);
-      setName("");
+      // Only an add clears the add form, as it is for a group: a rename or an
+      // archive further down the page used to wipe a name half typed into it.
+      if (input.action === "create") setName("");
+      if (input.action === "update" && input.inDialog) {
+        // Unless it has been closed and opened on another one since.
+        setEditing((open) => (open?.id === input.category.id ? null : open));
+      }
       // A rename changes what every transaction row and every category figure
       // says, so those have to be refetched too. The merge below already does
       // this; a rename is the same change by another name.
@@ -383,6 +507,18 @@ export default function CategoriesPage() {
     },
   });
 
+  const saving = categoryMutation.variables;
+  const inDialog =
+    editing !== null &&
+    saving?.action === "update" &&
+    saving.inDialog === true &&
+    saving.category.id === editing.id;
+  const closeEdit = () => {
+    setEditing(null);
+    // Its refusal was about a save that has been given up on.
+    if (inDialog && categoryMutation.isError) categoryMutation.reset();
+  };
+
   const selectedCategories = (categories.data ?? []).filter((category) =>
     selectedIds.has(category.id),
   );
@@ -390,22 +526,23 @@ export default function CategoriesPage() {
   const sourceCategories = selectedCategories.filter((category) => category.id !== targetId);
   // One key per intended merge, not per attempt, so a click that timed out and
   // was pressed again is the same merge asked for twice rather than two merges.
-  // Replaced on success, because the next merge is a different intention.
-  const mergeIdempotencyKey = useRef(newIdempotencyKey());
+  // By what was asked, because one with a category added or taken out since is a
+  // different intention, and the server refuses it under the first one's key.
+  const mergeKeys = useRef(new Map<string, string>());
   const mergeMutation = useMutation({
     mutationFn: () => {
       if (!target) throw new Error("Choose the category to keep");
+      const request = {
+        sourceCategoryIds: sourceCategories.map((category) => category.id),
+        targetCategoryId: target.id,
+        expectedVersions: Object.fromEntries(
+          sourceCategories.map((category) => [category.id, category.version]),
+        ),
+        targetExpectedVersion: target.version,
+      };
       return api<CategoryMergeResult>(
         "/api/v1/categories/merge",
-        json({
-          sourceCategoryIds: sourceCategories.map((category) => category.id),
-          targetCategoryId: target.id,
-          expectedVersions: Object.fromEntries(
-            sourceCategories.map((category) => [category.id, category.version]),
-          ),
-          targetExpectedVersion: target.version,
-          idempotencyKey: mergeIdempotencyKey.current,
-        }),
+        json({ ...request, idempotencyKey: retainedIdempotencyKey(mergeKeys.current, request) }),
       );
     },
     onMutate: () => setMergeOutcome(null),
@@ -435,7 +572,7 @@ export default function CategoriesPage() {
           staged === 1 ? "row" : "rows"
         } now name it.`,
       );
-      mergeIdempotencyKey.current = newIdempotencyKey();
+      mergeKeys.current.clear();
       setSelectedIds(new Set());
       setTargetId("");
       await Promise.all([
@@ -461,6 +598,8 @@ export default function CategoriesPage() {
         switch (sort.field) {
           case "kind":
             return kindLabels[category.kind];
+          case "group":
+            return groups.data?.find((group) => group.id === category.groupId)?.name;
           case "status":
             return category.archivedAt ? "Archived" : "Active";
           case "committed":
@@ -477,7 +616,7 @@ export default function CategoriesPage() {
         compareForSort(of(left), of(right), sort.direction) || left.name.localeCompare(right.name)
       );
     });
-  }, [categories.data, search, sort]);
+  }, [categories.data, groups.data, search, sort]);
 
   const addCategory = (event: FormEvent) => {
     event.preventDefault();
@@ -589,8 +728,8 @@ export default function CategoriesPage() {
               value={groupPolicy}
               onChange={(event) => setGroupPolicy(event.target.value as CategoryGroup["policy"])}
             >
-              <option value="standalone">Has a budget of its own</option>
-              <option value="sum_of_children">Adds up its categories' budgets</option>
+              <option value="standalone">{groupPolicyLabels.standalone}</option>
+              <option value="sum_of_children">{groupPolicyLabels.sum_of_children}</option>
             </Select>
           </Field>
           {/* The same pair as Add category: a group's rename, budget and
@@ -603,7 +742,14 @@ export default function CategoriesPage() {
             <Plus size={16} /> Add group
           </Button>
         </form>
-        {groupMutation.error ? <Alert>{groupMutation.error.message}</Alert> : null}
+        {groupMutation.error ? (
+          <Alert>
+            <span id={groupRefusalId}>
+              {refusedGroup ? `“${refusedGroup.name}” was not renamed. ` : null}
+              {groupMutation.error.message}
+            </span>
+          </Alert>
+        ) : null}
         {groupNotice ? (
           <Alert kind="success" takeFocus>
             {groupNotice}
@@ -638,45 +784,48 @@ export default function CategoriesPage() {
               <caption className="sr-only">Category groups</caption>
               <thead>
                 <tr>
-                  <th scope="col">Group</th>
-                  <th scope="col">Budgeted as</th>
-                  <th scope="col" className="align-right">
-                    Categories
-                  </th>
+                  <SortableHeader
+                    field="name"
+                    label="Group"
+                    sort={groupSort}
+                    onSort={setGroupSort}
+                  />
+                  <SortableHeader
+                    field="policy"
+                    label="Budgeted as"
+                    sort={groupSort}
+                    onSort={setGroupSort}
+                  />
+                  <SortableHeader
+                    field="categories"
+                    label="Categories"
+                    lean="descending"
+                    className="align-right"
+                    sort={groupSort}
+                    onSort={setGroupSort}
+                  />
                   <th scope="col">
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {(groups.data ?? []).map((group) => (
+                {sortedGroups.map((group) => (
                   <tr key={group.id}>
                     <th scope="row">
                       {/* Renamed in place. The agent surface could rename a
                           group from the first day it existed and this page
                           could not, which is the parity rule pointing the other
                           way. */}
-                      <Input
-                        key={`${group.id}:${group.version}:${groupResetNonce}`}
-                        aria-label={`Name of ${group.name}`}
-                        defaultValue={group.name}
-                        onKeyDown={(event) => {
-                          // Escape puts the stored name back and Enter commits,
-                          // the two keys every other click-to-edit cell honors
-                          // (`web.md` 8.10).
-                          if (event.key === "Escape") event.currentTarget.value = group.name;
-                          if (event.key === "Enter") event.currentTarget.blur();
-                        }}
-                        onBlur={(event) => {
-                          const next = event.target.value.trim();
-                          // A name cleared and left is put back rather than left
-                          // blank on screen: nothing is sent for it, so a blank
-                          // field was showing a group the server still names.
-                          if (next === "") event.target.value = group.name;
-                          else if (next !== group.name) {
-                            groupMutation.mutate({ action: "update", group, name: next });
-                          }
-                        }}
+                      <GroupNameInput
+                        group={group}
+                        refusedBy={refusedGroup?.id === group.id ? groupRefusalId : undefined}
+                        onRename={(name) =>
+                          groupMutation
+                            .mutateAsync({ action: "update", group, name })
+                            .catch(() => undefined)
+                        }
+                        onPutBack={() => groupMutation.reset()}
                       />
                     </th>
                     <td>
@@ -691,8 +840,8 @@ export default function CategoriesPage() {
                           })
                         }
                       >
-                        <option value="standalone">Has a budget of its own</option>
-                        <option value="sum_of_children">Adds up its categories' budgets</option>
+                        <option value="standalone">{groupPolicyLabels.standalone}</option>
+                        <option value="sum_of_children">{groupPolicyLabels.sum_of_children}</option>
                       </Select>
                     </td>
                     <td className="align-right" data-label="Categories">
@@ -707,7 +856,7 @@ export default function CategoriesPage() {
                     <td className="row-actions">
                       <button
                         type="button"
-                        aria-label={`Delete the group ${group.name}`}
+                        {...iconName(`Delete the group ${group.name}`)}
                         onClick={() =>
                           removeGroup.ask(group, () =>
                             groupMutation.mutate({ action: "delete", group }),
@@ -826,7 +975,8 @@ export default function CategoriesPage() {
           changed nothing anybody could see. */}
       {categoryMutation.error &&
       categoryMutation.variables &&
-      categoryMutation.variables.action !== "create" ? (
+      categoryMutation.variables.action !== "create" &&
+      !inDialog ? (
         <Alert takeFocus>
           {`“${categoryMutation.variables.category.name}” was not ${rowActionVerb(
             categoryMutation.variables,
@@ -866,9 +1016,12 @@ export default function CategoriesPage() {
                 <span>
                   <strong>
                     <Link
+                      // All time, because that is what the counts on this row
+                      // are over and the page has no range of its own. Passed
+                      // on bare, a category unused this month opened empty.
                       to={{
                         pathname: `/categories/${category.id}`,
-                        search: location.search,
+                        search: allTimeSearch(location.search),
                       }}
                     >
                       {category.name}
@@ -880,8 +1033,9 @@ export default function CategoriesPage() {
                   </small>
                 </span>
                 {/* Here rather than in the badge cell below, which
-                    `styles.css`'s 560px block hides outright. That is right for
-                    the two badges under it — the kind and the count are both
+                    `styles.css` hides wherever the row stacks, from 1050px down
+                    beside a group picker and at 560px without one. That is right
+                    for the two badges under it — the kind and the count are both
                     already in the subtitle a line up — and wrong for this one,
                     which is said nowhere else. An archived category on a phone
                     showed nothing at all saying it was archived, on the only
@@ -929,11 +1083,11 @@ export default function CategoriesPage() {
                   the one that moves, because it is the action a person reaches
                   for least often on a category they are looking at. */}
               <div className="row-actions">
-                <button aria-label={`Edit ${category.name}`} onClick={() => setEditing(category)}>
+                <button {...iconName(`Edit ${category.name}`)} onClick={() => setEditing(category)}>
                   <Pencil size={16} />
                 </button>
                 <button
-                  aria-label={`Delete unused ${category.name}`}
+                  {...iconName(`Delete unused ${category.name}`)}
                   onClick={() =>
                     removal.ask(category, () =>
                       categoryMutation.mutate({ action: "delete", category }),
@@ -973,6 +1127,7 @@ export default function CategoriesPage() {
             the server's and the response holds only what it let through — so
             the title says "in this view" and the body names the toggle. */
         <EmptyState
+          level={2}
           icon={Tags}
           title={
             narrowed
@@ -995,11 +1150,19 @@ export default function CategoriesPage() {
       <CategoryDialog
         category={editing}
         groups={groups.data ?? []}
-        onClose={() => setEditing(null)}
+        error={inDialog ? categoryMutation.error : null}
+        saving={inDialog && categoryMutation.isPending}
+        onClose={closeEdit}
         onSave={(name, kind, groupId) => {
           if (!editing) return;
-          categoryMutation.mutate({ action: "update", category: editing, name, kind, groupId });
-          setEditing(null);
+          categoryMutation.mutate({
+            action: "update",
+            category: editing,
+            name,
+            kind,
+            groupId,
+            inDialog: true,
+          });
         }}
       />
 

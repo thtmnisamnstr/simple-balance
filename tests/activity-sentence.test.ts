@@ -29,6 +29,52 @@ describe("activitySentence", () => {
     ).toBe("category group deleted");
   });
 
+  it("names a budget by the category or group it is for", () => {
+    const names = new Map([
+      ["c1", "Groceries"],
+      ["g1", "Household"],
+    ]);
+    const line = (event: Parameters<typeof activitySentence>[0]) => activitySentence(event, names);
+    expect(
+      line({
+        operation: "budgetPlan.update",
+        entityType: "budget_plan",
+        before: { categoryId: "c1", groupId: null },
+        after: { categoryId: "c1", groupId: null },
+      }),
+    ).toBe("budget plan “Groceries” edited");
+    expect(
+      line({
+        operation: "budgetEntry.delete",
+        entityType: "budget_entry",
+        before: { categoryId: null, groupId: "g1" },
+      }),
+    ).toBe("budget entry “Household” deleted");
+    // Deleted since, and so in no list.
+    expect(
+      line({
+        operation: "budgetPlan.delete",
+        entityType: "budget_plan",
+        before: { categoryId: "gone" },
+      }),
+    ).toBe("budget plan deleted");
+  });
+
+  it("says which payees were merged, and into what", () => {
+    const merge = (sourcePayees: string[]) =>
+      activitySentence({
+        operation: "merge",
+        entityType: "payee",
+        before: { sourcePayees },
+        after: { targetPayee: "Amazon", mergedSourcePayees: sourcePayees },
+      });
+    expect(merge(["AMZN"])).toBe("payee “AMZN” merged into “Amazon”");
+    expect(merge(["AMZN", "Amzn Mktp"])).toBe("payees “AMZN” and “Amzn Mktp” merged into “Amazon”");
+    expect(merge(["a", "b", "c", "d", "e"])).toBe(
+      "payees “a”, “b”, “c” and 2 more merged into “Amazon”",
+    );
+  });
+
   it("names the record, keeping the spelling it was given", () => {
     expect(
       activitySentence({

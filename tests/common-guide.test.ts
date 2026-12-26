@@ -174,10 +174,7 @@ describe("a comparison of money", () => {
 describe("a count a person reads", () => {
   const COUNTED = /(?:Count|length|^count|^moved|^staged|^total)$/;
   /** Shown, and never a count of anything that reaches four digits. */
-  const NOT_A_COUNT: Record<string, string> = {
-    "src/client/pages/BudgetsPage.tsx#count":
-      "The forecast's period choices, the strings 3, 6, 12 and 24, shown as their own option labels.",
-  };
+  const NOT_A_COUNT: Record<string, string> = {};
 
   it("groups its thousands wherever it is shown", () => {
     const shown: string[] = [];

@@ -4,7 +4,7 @@ import { Badge, formatCount, Note, PageHeader, TransferCategory } from "../compo
 import { CurrencyOverview } from "../CurrencyOverview.js";
 import { rangeForPreset } from "../date-range.js";
 import recorded from "../example-ledger.json";
-import { formatDate, formatMoney, formatMonth, movementSign } from "../money.js";
+import { formatDate, formatMonth, movementSign, signedMoney } from "../money.js";
 import { Link } from "../router.js";
 import { useTimezone, useToday } from "../timezone.js";
 import type { Summary } from "../api.js";
@@ -103,8 +103,7 @@ function Rows({
                   </td>
                 ) : null}
                 <td className={`align-right money ${className}`}>
-                  {sign}
-                  {formatMoney(row.amount, row.currency)}
+                  {signedMoney(sign, row.amount, row.currency)}
                 </td>
               </tr>
             );

@@ -92,7 +92,7 @@
       "tier": "B",
       "rank": 5,
       "name": "Find any transaction",
-      "plain": "Search and filter everything you have ever entered, by payee, category, account, amount or date.",
+      "plain": "Search everything you have ever entered by payee, description or notes, and narrow it by account, type, tag, date or what has no category yet. Each category and each payee has a page with its own entries on it, and a search you come back to can be saved.",
       "why": "\"When did I last pay for that?\" is the most common question anybody asks their own records.",
       "screen": "/transactions",
       "screenshot": "transactions"

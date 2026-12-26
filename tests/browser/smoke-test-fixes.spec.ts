@@ -96,7 +96,7 @@ test("a single delete says what it did and takes focus", async () => {
   await withdrawal("Focus Delete", "3.00");
   await page.goto("/transactions");
   const row = page.getByRole("row", { name: /Focus Delete/ });
-  await row.getByRole("button", { name: "Delete Focus Delete", exact: true }).click();
+  await row.getByRole("button", { name: "Delete Focus Delete," }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Delete transaction", exact: true })

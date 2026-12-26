@@ -118,7 +118,8 @@ having them in turn is having them all and the limit would mean nothing.
 Choosing is one operation over the whole set (`PUT /api/v1/accounts/active`, or
 `set_active_accounts` for an agent), and `activeAccountChange` in
 `src/shared/domain.ts` is the rule the server enforces. The page mirrors it
-through `activeChoicePending` and each account's `frozen`.
+through `activeChoicePending` and each account's `frozen`, and asks before it
+saves, because the server takes any set within the limit, none at all included.
 
 **There is no choice at all while nothing is frozen** — on a plan with no limit,
 and while the live accounts fit within the one there is — so the call is refused
@@ -666,6 +667,12 @@ it either way, and it has not been watched against a live account either.
 The widened policy is broad because it has to be: Google publishes no list of
 the hosts AdSense loads from, so there is nothing to narrow it to. Scripts,
 frames, styles, fonts and connections to any HTTPS origin, plus `unsafe-eval`.
+
+It is sent only to a browser that is signed in. No ad renders on the sign-in
+page, and that is where a password is typed, so without a session cookie every
+page keeps the policy of a deployment with no ads. A browser whose session has
+run out may still send the cookie, and gets the wide policy until it signs in
+again.
 
 It is also the one content security policy in this product that was not derived
 from a list a vendor publishes, because no such list exists. It is derived from

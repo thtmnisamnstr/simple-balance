@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
@@ -32,7 +33,7 @@ function Harness({
 }) {
   const [chosen, setChosen] = useState(start);
   return (
-    <>
+    <QueryClientProvider client={new QueryClient()}>
       <SetFilter
         noun={{ one: "account", many: "accounts" }}
         options={loading || error ? [] : options}
@@ -45,7 +46,7 @@ function Harness({
         error={error}
       />
       <button type="button">After</button>
-    </>
+    </QueryClientProvider>
   );
 }
 const trigger = () => screen.getByRole("button", { name: /^Filter by account/ });
