@@ -224,6 +224,14 @@ answer, for a client whose reply was lost. Sent again later it revokes everythin
 that agent holds for that person, who has to connect it again. An agent that
 keeps two copies of its credentials, on two machines, is the one that meets this.
 
+**A program that signs in to an agent's address may meet three more changes.** A
+token request refused for its code or its refresh token answers 400 where it was
+401, with the same `error` beside it, so read the `error` and not the number. An
+address registered with a `#` or a username in it cannot be signed in to:
+register one without. And the code an approval ends in has to be traded while
+the person who gave it is still signed in to that browser. Where it was not, ask
+them to approve it again. An agent that is connected stays connected.
+
 **Going back to 0.2.2 is putting the old image back.** Its tables are kept up to
 date by this release, so agents connected under either stay connected, and it
 does not read the four new ones. Rows from a bank file stay as they are, with the

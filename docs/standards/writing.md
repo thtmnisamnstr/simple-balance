@@ -245,7 +245,7 @@ convention expects.
 answer: that the list items stay at the five that earned their shape, and that
 the lines running past 80 columns do not grow past where they already are.
 *Not checked:* that the top heading matches `package.json`. That is a hand step
-in the release recipe at `docs/upgrades.md:2553`, step 4, "Date the
+in the release recipe at `docs/upgrades.md:2561`, step 4, "Date the
 `## Unreleased` heading in `CHANGELOG.md`", and it has already been the subject
 of a commit ("Date 0.1.4 the day it is cut"). Nor is whether an entry describes
 a change somebody would notice, which is the judgement this section is mostly
@@ -356,6 +356,21 @@ there, was weighed with them and declined: it carries nothing of anybody's, so
 the break would have bought nothing. `docs/upgrades.md` §Before you upgrade to
 0.2.2 tells a client what to do about each.
 
+**0.2.3 is a third approved exception.** The owner approved eight changes on
+2026-12-25, none deprecated first. A mass edit of staged rows that would change
+a row's currency or make refunds is refused. One side of a transfer that is
+already in the books is refused as a duplicate, unless the request allows it. A
+CSV sent with no `dateFormat` is refused where the file does not settle the
+order of its dates. A refresh token used again after thirty seconds ends that
+agent's access. A path with a backslash or an encoded dot segment answers 400. A
+token request refused for its code or its refresh token answers 400 where it
+answered 401. An agent's address registered with a `#` or a username in it is
+turned away. And a code is worth nothing once the person who approved it has
+signed out of that browser. The first three each stop something wrong reaching
+the books, and the other five came with better-auth 1.7 or the server it runs
+on. The rule stands for every release after this one. `docs/upgrades.md` §Before
+you upgrade to 0.2.3 tells a client what to do about each.
+
 **What would make it 1.0.0 is not decided.** Recorded as an open question rather
 than answered with something invented here.
 
@@ -383,7 +398,7 @@ publish runs `npm run verify` first, so an unwritten note now stops the release
 rather than reaching an operator mid-upgrade. *Also checked:* the frozen
 migration list, which `tests/migrations.test.ts` holds to what is on disk.
 *Not checked:* the changelog heading, a hand step in the release recipe at
-`docs/upgrades.md:2553`, and which release a migration is attributed to, which
+`docs/upgrades.md:2561`, and which release a migration is attributed to, which
 is prose inside a list a test can only check the membership of.
 
 ## Upgrade notes
@@ -398,7 +413,7 @@ end of the bullet — it grew, and the number did not.
 
 **House, the shape.** A `## Before you upgrade to X.Y.Z` section, and its first
 sentence tells an operator whether they can stop reading. The 0.1.6 note at
-`docs/upgrades.md:2212-2213` is the model: "Nothing refuses to start that 0.1.5
+`docs/upgrades.md:2220-2221` is the model: "Nothing refuses to start that 0.1.5
 accepted, and nothing about an existing configuration has to change. Five
 things are worth knowing." The 0.1.4 section is the other model, because the
 answer there was different: "0.1.4 refuses to start on three configurations
