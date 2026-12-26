@@ -8,6 +8,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { demoLedgerMove } from "../../scripts/demo-ledger/rebase.mjs";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * What the stylesheet does with the values people have and the ways they look
@@ -124,17 +125,18 @@ test("a name with nowhere to break moves nothing off the page", async () => {
     for (const width of [390, 1440]) {
       await open(page, url, width);
       await expect(page.getByText(UNBROKEN.slice(0, 60)).first()).toBeVisible();
-      const over = await page.evaluate(() => ({
-        page: document.scrollingElement!.scrollWidth - document.documentElement.clientWidth,
-        // A register scrolls in its own box, so a page that fits says nothing
-        // about the amounts: these are the figures past that box's edge.
-        amounts: [...document.querySelectorAll("tbody td.money, tbody td .money")].filter(
-          (cell) =>
-            cell.getClientRects().length > 0 &&
-            cell.getBoundingClientRect().right >
-              cell.closest(".table-wrap")!.getBoundingClientRect().right + 1,
-        ).length,
-      }));
+      // A register scrolls in its own box, so a page that fits says nothing
+      // about the amounts: these are the figures past that box's edge.
+      const amounts = await page.evaluate(
+        () =>
+          [...document.querySelectorAll("tbody td.money, tbody td .money")].filter(
+            (cell) =>
+              cell.getClientRects().length > 0 &&
+              cell.getBoundingClientRect().right >
+                cell.closest(".table-wrap")!.getBoundingClientRect().right + 1,
+          ).length,
+      );
+      const over = { page: await sidewaysBy(page), amounts };
       expect(over, `${url} at ${width}px`).toEqual({ page: 0, amounts: 0 });
     }
   }

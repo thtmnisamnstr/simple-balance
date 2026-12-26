@@ -314,7 +314,9 @@ a {
 
 
 html {
-  min-width: 320px;
+  /* A 320px window less a scrollbar that takes up room, 17px at the widest.
+     At 320px every page scrolled sideways by the scrollbar. */
+  min-width: 300px;
   min-height: 100%;
   background: var(--ground);
   /* SC 2.4.11: three things stick to the document — the merge panel at
@@ -337,7 +339,7 @@ html:has(dialog:modal, .main-column[inert]) {
 
 body {
   margin: 0;
-  min-width: 320px;
+  min-width: 300px;
   min-height: 100dvh;
   /* A payee may be 160 characters with no space in it and an agent's name 200,
      and one such word held four pages wider than a phone. Here rather than on

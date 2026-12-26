@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import Papa from "papaparse";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * Reports on some of the accounts, the two pages that print, and filters saved
@@ -129,10 +130,6 @@ test.describe("reports and saved filters", () => {
   });
 
   const groceries = () => page.getByRole("row").filter({ hasText: "Groceries" });
-  const sidewaysBy = () =>
-    page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
 
   test("the accounts chosen from a keyboard are what the figures count", async () => {
     await page.goto(`/reports/categories?${TAX_YEAR}&bucket=none`);
@@ -387,7 +384,7 @@ test.describe("reports and saved filters", () => {
         await button.click();
         const popover = page.locator(".filter-menu-popover");
         await expect(popover.locator("li").first()).toBeVisible();
-        expect(await sidewaysBy(), `${at} scrolls the page`).toBe(0);
+        expect(await sidewaysBy(page), `${at} scrolls the page`).toBe(0);
         const box = (await popover.boundingBox())!;
         expect(box.x, `${at} starts on the screen`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `${at} ends on the screen`).toBeLessThanOrEqual(width);
@@ -458,7 +455,7 @@ test.describe("reports and saved filters", () => {
 
     // The bar holds one more control now, on the narrowest phone as well.
     await page.setViewportSize({ width: 320, height: 640 });
-    expect(await sidewaysBy()).toBe(0);
+    expect(await sidewaysBy(page)).toBe(0);
     await only.focus();
     await page.keyboard.press("Space");
     await expect(row("Filed already")).toHaveCount(1);

@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { PLAN_LABELS } from "../../src/shared/domain.js";
 import { answerHouseAd, answerPlanStatus } from "./support/routes.js";
+import { layOutAt } from "./support/page-width.js";
 
 /**
  * The house ad, laid out by a browser.
@@ -199,7 +200,8 @@ test.describe("the house ad", () => {
     await expect(page.getByRole("complementary", { name: "Advertisement" })).toBeVisible();
     const problems: string[] = [];
     for (const width of WIDTHS) {
-      await page.setViewportSize({ width, height: 900 });
+      if (width === 320) await layOutAt(page, width, 900);
+      else await page.setViewportSize({ width, height: 900 });
       await frame(page);
       const measured = await page.evaluate(() => {
         const box = (element: Element) => element.getBoundingClientRect();
@@ -213,7 +215,9 @@ test.describe("the house ad", () => {
           return own.left >= clip.left - 0.5 && own.right <= clip.right + 0.5;
         };
         return {
-          document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          document:
+            document.documentElement.scrollWidth -
+            document.documentElement.getBoundingClientRect().width,
           contentLeft: box(content).left + gutter,
           contentRight: box(content).right - gutter,
           bar: box(document.querySelector(".house-ad")!),

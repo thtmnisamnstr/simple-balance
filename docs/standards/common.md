@@ -383,13 +383,13 @@ commit subject and a comment: plain, declarative, specific.
   a glyph rather than punctuation.
 - **Numbers a person reads are formatted.** Money through `formatMoney`, dates
   through `formatDate`, and a count shown as a figure through `formatCount`
-  (`src/client/components.tsx:1718`), which groups its thousands. It was the
+  (`src/client/components.tsx:1719`), which groups its thousands. It was the
   selection bars' helper and only they asked it, so the bar read "4,318" while
   the dialog it opened, the notice after it, the pages under the list and an
   import's result counts all read "4318". A count written as a literal in a
   sentence is spelled out below ten. A count that arrives as a *value* cannot be
   spelled out by writing the sentence differently, so it is spelled out by
-  `countInWords` (`src/client/components.tsx:1737`) where the sentence reads as
+  `countInWords` (`src/client/components.tsx:1738`) where the sentence reads as
   a sentence — it falls back to digits past the end of its list, which "reads
   worse and is still true" — and left as a digit where it reads as a figure
   beside others. The plan and freezing copy is all of the second kind and none

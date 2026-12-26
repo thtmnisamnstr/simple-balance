@@ -1,5 +1,6 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * The budgets page, in a browser, through the real API.
@@ -938,7 +939,7 @@ test.describe("the budgets page in a browser", () => {
   /**
    * SC 1.4.10 Reflow, measured rather than asserted.
    *
-   * `web.md` 15 makes 320px Binding and `html`/`body` carry `min-width: 320px`,
+   * `web.md` 15 makes 320px Binding and `html`/`body` carried `min-width: 320px`,
    * which is where the belief that it held came from — a minimum width is not a
    * promise that the content inside fits. Two things were over it at once and
    * neither is visible at any width a person develops at: the budget period
@@ -946,8 +947,8 @@ test.describe("the budgets page in a browser", () => {
    * range's two inputs were pinned at 135px each inside a group that could not
    * shrink.
    *
-   * Document width against window width, because that is what "scrolls
-   * sideways" means. A table that scrolls inside its own container is fine and
+   * Document width against the width it was laid out in, because that is what
+   * "scrolls sideways" means. A table that scrolls inside its own container is fine and
    * does not move either number — which is why this can be one assertion rather
    * than a list of exceptions.
    */
@@ -957,13 +958,7 @@ test.describe("the budgets page in a browser", () => {
       for (const path of ["/", "/transactions", "/budgets", "/reports", "/staged"]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        const measured = await page.evaluate(() => ({
-          document: document.documentElement.scrollWidth,
-          window: window.innerWidth,
-        }));
-        expect(measured.document, `${path} is wider than the window`).toBeLessThanOrEqual(
-          measured.window,
-        );
+        expect(await sidewaysBy(page), `${path} scrolls sideways`).toBe(0);
       }
     } finally {
       // The rest of the file is a serial story at the default size.

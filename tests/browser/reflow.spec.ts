@@ -5,6 +5,7 @@ import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { visitImportStates } from "./support/ledger-file-import.js";
 import { connectedAgent } from "./support/agent.js";
 import { answerHouseAd, answerPlanStatus, pagesToVisit, type Fill } from "./support/routes.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * SC 1.4.10 Reflow, level AA: no horizontal scrollbar on the document, at any
@@ -261,12 +262,9 @@ test.describe("every page reflows", () => {
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
         );
-        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-        }));
-        if (scrollWidth > clientWidth) {
-          overflowing.push(`${url} at ${width}px: document is ${scrollWidth}px wide`);
+        const over = await sidewaysBy(page);
+        if (over > 0) {
+          overflowing.push(`${url} at ${width}px: ${over}px too wide`);
         }
       }
     }
@@ -313,12 +311,9 @@ test.describe("every page reflows", () => {
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
         );
-        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-        }));
-        if (scrollWidth > clientWidth) {
-          overflowing.push(`${state} at ${width}px: document is ${scrollWidth}px wide`);
+        const over = await sidewaysBy(page);
+        if (over > 0) {
+          overflowing.push(`${state} at ${width}px: ${over}px too wide`);
         }
       }
       return overflowing;
@@ -365,26 +360,22 @@ test.describe("every page reflows", () => {
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
         );
-        const { scrollWidth, clientWidth, records } = await page.evaluate(() => {
+        const over = await sidewaysBy(page);
+        const records = await page.evaluate(() => {
           // The "Every record" table, when it is shown: how wide it runs in its
           // scroller, and where its second column ends against the scroller.
           const wrap = document.querySelector(".ledger-import-records")?.closest(".table-wrap");
           const second = wrap?.querySelector("thead th:nth-child(2)");
-          return {
-            scrollWidth: document.documentElement.scrollWidth,
-            clientWidth: document.documentElement.clientWidth,
-            records:
-              wrap && second
-                ? {
-                    overflow: wrap.scrollWidth - wrap.clientWidth,
-                    secondPast:
-                      second.getBoundingClientRect().right - wrap.getBoundingClientRect().right,
-                  }
-                : null,
-          };
+          return wrap && second
+            ? {
+                overflow: wrap.scrollWidth - wrap.clientWidth,
+                secondPast:
+                  second.getBoundingClientRect().right - wrap.getBoundingClientRect().right,
+              }
+            : null;
         });
-        if (scrollWidth > clientWidth) {
-          overflowing.push(`${state} at ${width}px: document is ${scrollWidth}px wide`);
+        if (over > 0) {
+          overflowing.push(`${state} at ${width}px: ${over}px too wide`);
         }
         // The cells that carry a name may break anywhere, so the harness's
         // unbroken 58-character name no longer runs the table past its panel

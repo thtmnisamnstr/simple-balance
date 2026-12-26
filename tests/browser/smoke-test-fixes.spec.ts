@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * What the 0.2.0 sandbox smoke test found, held in the tier that can see it.
@@ -163,23 +164,22 @@ test("a very long balance wraps rather than pushing the page sideways", async ()
   for (const path of ["/", "/accounts"]) {
     await page.goto(path);
     await expect(page.getByText("Focus Enormous").first()).toBeVisible();
-    const { overflow, offenders } = await page.evaluate(() => ({
-      overflow: document.scrollingElement!.scrollWidth - window.innerWidth,
+    const overflow = await sidewaysBy(page);
+    const offenders = await page.evaluate(() => {
+      const edge = document.documentElement.getBoundingClientRect().right + 0.5;
       // What sticks out, deepest first, so a failure names the element to fix.
-      offenders: [...document.querySelectorAll("main *")]
-        .filter((element) => element.getBoundingClientRect().right > window.innerWidth + 0.5)
+      return [...document.querySelectorAll("main *")]
+        .filter((element) => element.getBoundingClientRect().right > edge)
         .filter(
           (element) =>
-            ![...element.children].some(
-              (child) => child.getBoundingClientRect().right > window.innerWidth + 0.5,
-            ),
+            ![...element.children].some((child) => child.getBoundingClientRect().right > edge),
         )
         .slice(0, 5)
         .map(
           (element) =>
             `${element.tagName.toLowerCase()}.${String(element.className).trim().replaceAll(" ", ".")} "${(element.textContent ?? "").trim().slice(0, 40)}"`,
-        ),
-    }));
+        );
+    });
     expect(
       overflow,
       `${path} scrolls sideways by ${overflow}px: ${offenders.join("; ")}`,
@@ -269,9 +269,7 @@ test("a page's header actions wrap rather than push the page sideways", async ()
     await page.setViewportSize({ width, height: 860 });
     await page.goto("/staged");
     await expect(page.getByRole("link", { name: /possible duplicate/ })).toBeVisible();
-    const overflow = await page.evaluate(
-      () => document.scrollingElement!.scrollWidth - window.innerWidth,
-    );
+    const overflow = await sidewaysBy(page);
     expect(overflow, `${width}px scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(0);
     for (const item of await linesOf(".page-heading h1, .page-heading .page-actions .button")) {
       expect(item.lines, `${width}px: "${item.text}" breaks across lines`).toBe(1);

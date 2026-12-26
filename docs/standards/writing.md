@@ -1119,7 +1119,7 @@ edit.
   as by where it is:
 
   - `App.tsx:729`, the scope description on the authorization page.
-  - `components.tsx:1385`, every page title: `` `${title} — ${APP_NAME}` ``.
+  - `components.tsx:1386`, every page title: `` `${title} — ${APP_NAME}` ``.
   - `TemplatesPage.tsx:795`, "never — every date is skipped".
   - `AccountsPage.tsx:811-812`, the sentence explaining what a frozen account
     still does, and `BudgetsPage.tsx:1699`, the note under an average with

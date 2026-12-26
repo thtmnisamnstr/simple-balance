@@ -1012,23 +1012,24 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
       );
       const roomBelow = window.innerHeight - rect.bottom - 2 * MENU_GAP;
       const roomAbove = rect.top - ceiling - 2 * MENU_GAP;
-      // Anchored by its right edge to the trigger's, and never past the
-      // window's left one: a trigger near the left of a phone put a menu wider
-      // than the room beside it off the edge, with the start of every label —
-      // "chive D-Groceries" — where nothing could scroll to it.
-      const width = popover.current?.offsetWidth ?? 0;
-      const right = Math.min(
-        window.innerWidth - rect.right,
-        Math.max(MENU_GAP, window.innerWidth - width - MENU_GAP),
-      );
+      // Its right edge under the trigger's, and never past the window's left
+      // one: a trigger near the left of a phone put a menu wider than the room
+      // beside it off the edge, with the start of every label — "chive
+      // D-Groceries" — where nothing could scroll to it. Placed by the left
+      // edge, because a scrollbar that takes up room is part of `innerWidth`
+      // and not of what a fixed element's `right` is measured from, so on
+      // Windows and Linux the menu stood a scrollbar's width off its button.
+      const width = popover.current?.getBoundingClientRect().width ?? 0;
+      const left = Math.max(MENU_GAP, rect.right - width);
       const below = height <= roomBelow || roomBelow >= roomAbove;
       const room = Math.max(0, below ? roomBelow : roomAbove);
       setAnchor({
         ...(below
           ? { top: rect.bottom + MENU_GAP }
           : { bottom: window.innerHeight - rect.top + MENU_GAP }),
-        right,
-        ...(height > room ? { maxHeight: room, overflowY: "auto" } : {}),
+        left,
+        // The width as well, or its own scrollbar widens it past the trigger.
+        ...(height > room ? { maxHeight: room, width, overflowY: "auto" } : {}),
       });
     };
     element.addEventListener("toggle", onToggle);

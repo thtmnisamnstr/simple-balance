@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * Tags and links on an entry, through the real API.
@@ -214,12 +215,7 @@ test.describe("tags and links", () => {
         const box = (await popover.boundingBox())!;
         expect(box.x, `${at} starts on the screen`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `${at} ends on the screen`).toBeLessThanOrEqual(width);
-        expect(
-          await page.evaluate(
-            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          ),
-          `${at} scrolls the page`,
-        ).toBe(0);
+        expect(await sidewaysBy(page), `${at} scrolls the page`).toBe(0);
         await page.keyboard.press("Escape");
       }
     }

@@ -234,6 +234,28 @@ whole stack was the tier nothing exercised. It runs on one Postgres and one Node
 rather than on the four-way matrix, because what it proves does not vary with
 either and it starts three processes to prove it.
 
+**Run it on Linux before a change to a width, from a Mac as well.** A Mac's
+scrollbars take no room and Linux's take 15px, so four specs that passed on a
+Mac failed on the runner in December 2026, and one of the four was a menu that
+had opened in the wrong place wherever a scrollbar takes up room, since 0.1.3.
+Playwright's own image runs the browser while the app and the specs stay where
+they are:
+
+```sh
+docker run -d --name browser --ipc=host -p 127.0.0.1:55480:3000 \
+  -v "$PWD/node_modules:/pw/node_modules:ro" -w /pw \
+  mcr.microsoft.com/playwright:v1.66.1-noble \
+  sh -c "apt-get update -qq && apt-get install -y -qq fonts-inter &&
+    node node_modules/playwright-core/cli.js run-server --port 3000 --host 0.0.0.0"
+PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:55480/ \
+  PW_TEST_CONNECT_EXPOSE_NETWORK='<loopback>' \
+  BROWSER_DATABASE_URL=postgresql://... npm run test:browser
+```
+
+The image's version is `@playwright/test`'s in `package.json`. Two specs fail
+this way and only this way, because each hands the browser a path on the machine
+the specs run on: the file dropped on Import, and the report's downloaded CSV.
+
 **It has to survive being run twice.** It signs up a fresh person per run, and
 on an empty database that person is the first account and lands on the sign-up
 form; on every run after, the same database already has one and the form starts

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * Two waiting rows made one transfer, and taken apart again, from the keyboard.
@@ -73,9 +74,7 @@ test("two halves are joined, committed and taken apart from the keyboard", async
     await page.goto("/staged");
     await expect(page.getByRole("link", { name: "Review 2 possible transfers" })).toBeVisible();
     await expect(page.getByRole("link", { name: /possible duplicate/ })).toBeVisible();
-    const overflow = await page.evaluate(
-      () => document.scrollingElement!.scrollWidth - window.innerWidth,
-    );
+    const overflow = await sidewaysBy(page);
     expect(overflow, `${width}px scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(0);
   }
   await page.setViewportSize({ width: 1280, height: 860 });

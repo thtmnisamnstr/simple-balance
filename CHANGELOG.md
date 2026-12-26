@@ -602,22 +602,24 @@ own way, such as İstanbul, is found by its own page and by the duplicate check.
 Amounts in a four-letter currency such as USDT are written like any other. The
 Staged list lets go of a selection that has changed since it was made, where it
 refused every further attempt. A button that says why it cannot be used keeps
-its own size. On a phone, a row's menu opens inside the screen, and the panel
-that merges payees or categories no longer covers the way to the menu or the row
-you are on. A net worth column is headed with the day its balance is from. The
-import preview shows the amount and the status without scrolling. An opening
-balance comes first on its day in the register. An account that cannot be
-archived or deleted counts what still uses it and links to it. An error on one
-page leaves the menu where it is. A name that is taken says so on its field and
-keeps what you typed, and says when the one that has it is archived. A mistyped
-second password on the reset page is said beside the field. **Continue with
-Google** works from an address with a `#` in it. A payee with a very long name
-no longer widens the page, and a long balance breaks at a separator and never
-inside a number. The last few pixels of an item in a row's menu no longer press
-the item under it. The currency list has the Sierra Leonean leone, Zimbabwe
-Gold, the Caribbean guilder and the digital bolívar in every browser. Time
-zones are listed by place and offset, with today's names for the places. On a
-phone, tapping a field no longer zooms the page. A link inside a sentence is
+its own size. On Windows and Linux a row's menu opens under its button, not a
+scrollbar's width to the left of it, and a page zoomed to 400% no longer scrolls
+sideways by that width. On a phone, a row's menu opens inside the screen, and
+the panel that merges payees or categories no longer covers the way to the menu
+or the row you are on. A net worth column is headed with the day its balance is
+from. The import preview shows the amount and the status without scrolling. An
+opening balance comes first on its day in the register. An account that cannot
+be archived or deleted counts what still uses it and links to it. An error on
+one page leaves the menu where it is. A name that is taken says so on its field
+and keeps what you typed, and says when the one that has it is archived. A
+mistyped second password on the reset page is said beside the field. **Continue
+with Google** works from an address with a `#` in it. A payee with a very long
+name no longer widens the page, and a long balance breaks at a separator and
+never inside a number. The last few pixels of an item in a row's menu no longer
+press the item under it. The currency list has the Sierra Leonean leone,
+Zimbabwe Gold, the Caribbean guilder and the digital bolívar in every browser.
+Time zones are listed by place and offset, with today's names for the places. On
+a phone, tapping a field no longer zooms the page. A link inside a sentence is
 underlined. Correcting a bank reference is no longer refused because the entry
 looks like one you had already decided to keep. The app works when your computer
 says it is offline and the server is in reach. A chart's dates and amounts no

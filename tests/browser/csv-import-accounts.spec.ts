@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { chooseByKeyboard } from "./support/ledger-file-import.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * A CSV holding two accounts, imported from the keyboard into a ledger that has
@@ -147,9 +148,6 @@ const wallet = (day: string) =>
     `0${day}/06/2026,Hotel,$90.00,0.00,Pending,Deposit`,
   ].join("\n");
 
-const sideways = (page: Page) =>
-  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-
 /**
  * What a file leaves open, answered at a phone's width without a pointer, and
  * the same answers standing there for the next one.
@@ -189,7 +187,7 @@ test("a payment app's file is answered for once, from the keyboard", async ({ pa
   await page.keyboard.type("Bank fees");
   await expect(page.getByRole("checkbox", { name: "Completed (2 rows)" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Pending (1 row)" })).not.toBeChecked();
-  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  expect(await sidewaysBy(page)).toBeLessThanOrEqual(0);
 
   const stage = page.getByRole("button", { name: "Stage all rows" });
   await expect(stage).not.toHaveAttribute("aria-disabled", "true");
@@ -197,7 +195,7 @@ test("a payment app's file is answered for once, from the keyboard", async ({ pa
   await page.keyboard.press("Enter");
   await expect(page.getByText("1 row was left out by its status.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Review these 3 rows" })).toBeVisible();
-  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  expect(await sidewaysBy(page)).toBeLessThanOrEqual(0);
 
   await page.goto("/import");
   await chooseByKeyboard(page, page.locator(".import-steps"), wallet("2"), "wallet.csv");

@@ -3,6 +3,7 @@ import { demoLedgerMove } from "../../scripts/demo-ledger/rebase.mjs";
 import type { Session } from "../../src/client/api.js";
 import { MAX_FREE_ACCOUNTS } from "../../src/shared/domain.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { layOutAt } from "./support/page-width.js";
 
 /**
  * What a small window can show, and what paper can.
@@ -178,6 +179,7 @@ for (const width of [320, 375, 390, 640, 820]) {
     const hidden: string[] = [];
     for (const { url, atLeast } of TABLES) {
       await open(url(), width);
+      if (width === 320) await layOutAt(page, width, 812);
       const { found, tables } = await hiddenFromTheirNames();
       expect(tables, `${url()} has its tables`).toBeGreaterThanOrEqual(atLeast);
       hidden.push(...found.map((one) => `${url()} — ${one}`));
@@ -470,6 +472,19 @@ test("a row's menu opens inside a phone's window", async () => {
       expect(box.x + box.width, `${url} at ${width}px ends on screen`).toBeLessThanOrEqual(width);
       await page.keyboard.press("Escape");
     }
+  }
+});
+
+test("a row's menu ends where its button does, whatever a scrollbar takes", async () => {
+  for (const url of ["/categories", "/accounts", "/transactions"]) {
+    await open(url, 1280, 860);
+    const trigger = page.locator("#main .menu > summary").first();
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const button = (await trigger.boundingBox())!;
+    const box = (await page.locator("details[open] .menu-popover").boundingBox())!;
+    expect(box.x + box.width, url).toBeCloseTo(button.x + button.width, 0);
+    await page.keyboard.press("Escape");
   }
 });
 
