@@ -12,7 +12,7 @@ The wire format — RFC 9457, status codes, the envelope — is
 HTTP status, optional details, and an optional second message for an agent
 (see 2.2 and 2.4). Both transports render it: HTTP into a problem document, MCP
 into a tool error — and the MCP one puts `agentMessage` where the message would
-go wherever a throw site set one (`src/server/mcp.ts:368`), so the fifth field
+go wherever a throw site set one (`src/server/mcp.ts:398`), so the fifth field
 is wire-visible rather than a note to ourselves.
 
 The distinction is the question **is there something the caller could do
@@ -39,12 +39,12 @@ a subscription Stripe cannot return without a price
 Balance file brought two more. The exporter checks its own output against its
 own reader, and the add and the move read this ledger's records through that
 reader too, so a failure there is the exporter disagreeing with itself
-(`src/server/services/ledger-file.ts:323` and `:1631`); and an argument only a
+(`src/server/services/ledger-file.ts:327` and `:1696`); and an argument only a
 move passes — an archive instant, a deferred close — is refused when it arrives
 somewhere it cannot mean anything (`src/server/services/accounts.ts:1095`,
-`:1102` and `:1105`, `src/server/services/transactions.ts:2915`), as is a move's
+`:1102` and `:1105`, `src/server/services/transactions.ts:3019`), as is a move's
 plan that left a transaction unresolved after the planner said it had resolved
-every one (`src/server/services/ledger-file.ts:2568`). Those are arguments,
+every one (`src/server/services/ledger-file.ts:2633`). Those are arguments,
 never fields, so no request can supply one. The last is a write larger than one
 batch handed a transaction to join, which would hold every row in it until the
 caller finished (`src/server/services/batches.ts:157`); the one caller that
@@ -79,17 +79,17 @@ use the constructor that names the situation.
 | `validationError` | 422 | The request is well-formed and asks for something impossible. |
 
 **The transport is the named exception, and it is two lines.**
-It constructs `AppError` directly at `src/server/api.ts:2113` and
-`src/server/api.ts:2127`, and both carry a code no service raises at all:
+It constructs `AppError` directly at `src/server/api.ts:2138` and
+`src/server/api.ts:2152`, and both carry a code no service raises at all:
 `FORBIDDEN` and `REAUTHENTICATION_REQUIRED` belong to the two operations that are
 reachable from a session and never from a token, which is exactly the pair
 `AGENTS.md` names as the boundary between the surfaces.
 
 **The type is not what keeps them out, and believing it is would mislead.**
-Both are in `serviceErrorCodes` already (`src/shared/domain.ts:3186-3196`),
+Both are in `serviceErrorCodes` already (`src/shared/domain.ts:3583-3593`),
 which is why `new AppError("FORBIDDEN", …)` type-checks anywhere at all; what
 `ServiceErrorCode` narrows against is the transport list beside it
-(`src/shared/domain.ts:3208-3225`), and neither of these is in that. So the
+(`src/shared/domain.ts:3605-3622`), and neither of these is in that. So the
 reason there is no sixth constructor is an argument rather than a compiler
 error, and it has to be made rather than assumed: a constructor is an
 invitation, and what it would invite is a service raising
@@ -100,10 +100,10 @@ So the rule is scoped rather than absolute: a service uses the constructors, and
 the transport may name a status the service half has no word for. It was four
 lines rather than two, and shrinking it is what the other two paragraphs of this
 section used to be about. The already-configured-password site was byte-for-byte
-what `conflict()` produces and now calls it (`src/server/api.ts:2118`). The malformed-body guard
+what `conflict()` produces and now calls it (`src/server/api.ts:2143`). The malformed-body guard
 was a `VALIDATION_ERROR` **400** where the constructor is 422 by definition,
 which is why it could not use one — it is now a `TransportError`
-(`src/server/api.ts:1982`, the class at `src/server/services/errors.ts:13-23`),
+(`src/server/api.ts:1995`, the class at `src/server/services/errors.ts:13-23`),
 a separate enumeration for the refusals that are about the request rather than
 about the ledger, so `VALIDATION_ERROR` means one status again and the code an
 MCP tool can raise stays the service half alone.
@@ -133,7 +133,7 @@ falls out naturally: the row simply is not in the result.
 
 **One 403 says "not yours", and it is not about a record.** An MCP consent
 started in one account and answered in another is refused with
-`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1126-1133`).
+`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1139-1146`).
 The consent code is a single-use secret the authorization link carries, not an
 id anybody can enumerate, so the bit the 403 confirms is one the person holding
 the link already has. And the sentence is the move that works — sign in as the
@@ -266,22 +266,22 @@ more, and moving one brought two more again, `movedEntryRefusal` and
 `rowsLeftOut` in `src/server/services/batches.ts`: a bulk write that left out
 rows somebody changed while it ran, where the page reads its list again by
 itself and an agent is told which call does. A file bringing more accounts in use
-than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2187`)
+than the plan keeps (`planRefusal`, `src/server/services/ledger-file.ts:2252`)
 offers the browser choosing which arrive archived, or upgrading, and tells an
 agent the numbers and the field that takes the choice, and nothing about a
 bigger plan — the allowance's argument again. And the conflicts a part
-meets when the ledger moved after it was read (`:2227`, for an add and a
+meets when the ledger moved after it was read (`:2292`, for an add and a
 move alike), or when another import staged or wrote the same rows first
-(`:2157` and `:2459`), are the case running the other way round from billing:
+(`:2222` and `:2524`), are the case running the other way round from billing:
 the person's way back is a button, so their sentence names it in its own
 words, **Check file again**, and an agent has no button, so its sentence
 names `preview_ledger_file`. Both had told everyone to preview the file again,
 which was neither: no button says it, and no tool is called it. A move's own
 refusals hand an agent its own sentence through `planRefusal`'s `forAgent`
-(`moveRefusal`, `:2415`) for the four causes the page answers with something
+(`moveRefusal`, `:2480`) for the four causes the page answers with something
 an agent has not got — add the file instead, discard the rows waiting in
 Staged that did not come from a file, commit or discard the file's own waiting
-rows, upgrade — and a balance that would not come out (`:2797`) tells
+rows, upgrade — and a balance that would not come out (`:2863`) tells
 a person the causes they can act on from the page — a file for the days before
 this one to move first, an account here to rename, or adding the file instead —
 and never blames an earlier part, because the page sends them in order; an
@@ -359,9 +359,9 @@ array. Showing the envelope is how "A budget cannot be negative" reached the
 screen as "Request validation failed".
 
 The client digs the messages out of the details
-(`src/client/api.ts:149-155`, discriminating on `path` so a CSV parser's errors
+(`src/client/api.ts:152-158`, discriminating on `path` so a CSV parser's errors
 fall through), deduplicates them on the field-and-sentence pair rather than the
-sentence (`:163-171`), and shows those in preference to the envelope (`:175`).
+sentence (`:166-174`), and shows those in preference to the envelope (`:178`).
 Which means schema messages are user-facing: write them that way.
 
 Nineteen request schemas left their length rules to Zod, so typing a space where
@@ -396,7 +396,7 @@ and `human` on the phrasing, which is the half a source check cannot judge.
 **House.** Some rules the browser has to know before it submits, or the person
 gets a 422 the screen never hinted at. Those live in `src/shared` as a function
 returning a result rather than throwing
-(`src/shared/domain.ts:175`):
+(`src/shared/domain.ts:177`):
 
 ```ts
 {
@@ -407,7 +407,7 @@ returning a result rather than throwing
 
 A withdrawal gets its twin — "either spending or income coming back" — because
 3.2 asks a refusal to name the specific case, and here the direction *is* the
-case (`src/shared/domain.ts:184-185`).
+case (`src/shared/domain.ts:186-187`).
 
 The service calls it and throws the message; the form calls it and renders the
 message. One sentence, one source, and the screen can never disagree with the
@@ -429,7 +429,7 @@ has to be told *when* to blame it: a plan already held and a plan set to end
 are disabled on their own account, so the tab offers the grant's sentence only
 where `planChangeTakesEffect` says the press would have spent money, which is
 the same line the route draws with `sellsSomething`.
-`frozenAccountRefusal` (`src/shared/domain.ts:4493`) is thrown by
+`frozenAccountRefusal` (`src/shared/domain.ts:4894`) is thrown by
 `assertAccountsWritable` (`src/server/services/accounts.ts:875`) and is the
 reason an account card's **Edit**, **Archive** and **Delete** now carry, and a
 transaction row's **Edit**, **Delete** and **Restore** with them.
@@ -505,7 +505,7 @@ unusable (missing keys, wrong types), never what makes a row ugly: ugliness is
 the row's own issue list's job.
 
 *Checked by:* `human`. The instance is pinned where it bit
-(`src/shared/domain.ts:1302-1307`, the comment on `payeeSummarySchema.name`).
+(`src/shared/domain.ts:1506-1511`, the comment on `payeeSummarySchema.name`).
 
 ## 5. What is not enforced
 

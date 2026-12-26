@@ -90,6 +90,7 @@ import {
   knownTagPatch,
   loadTags,
   namesATag,
+  patchesTags,
   patchTags,
   pruneOrphanedTags,
   tagsReleasedBy,
@@ -1992,6 +1993,7 @@ async function selectStagesToEdit(
       );
     }
   }
+  if (patchesTags(patch)) knownTagPatch(patch, await loadTags(tx, actor));
   // For its refusal of a split, which reads the draft and nothing else.
   for (const row of rows) patchedStageDraft(row.draft as Record<string, unknown>, patch);
   if (patch.accountId !== undefined || patch.categoryId || patch.type !== undefined) {
@@ -2039,7 +2041,7 @@ async function planStageEdits(
   // A tag nobody has made stays a name, because a waiting row makes nothing.
   // One a row has by a name that is a tag now is found first, or taking that
   // tag off would leave the name on the row to make it again.
-  const known = knownTagPatch(patch, references.tags);
+  const known = knownTagPatch(patch, references.tags, write);
   const planned = [];
   for (const row of rows) {
     const held = withTagsFound(row.draft as Record<string, unknown>, references.tags);

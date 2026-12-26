@@ -118,7 +118,7 @@ import {
 import { useDebounced } from "../debounce.js";
 import { shownDraftTags } from "../tag-choice.js";
 import { EntryMarks, useTags } from "../tags.js";
-import { narrowingQuery } from "../narrowing.js";
+import { listNarrowingQuery } from "../narrowing.js";
 import { AccountFilter, TagFilter } from "../SetFilter.js";
 import { emptyScreen, waysOut, noAccountReason } from "../list-filters.js";
 import { transactionTypeLabels } from "./TemplatesPage.js";
@@ -274,7 +274,7 @@ export default function StagingPage() {
     search: settledSearch || undefined,
     type: typeFilter || undefined,
     validity: validity || undefined,
-    ...narrowingQuery({ accountIds, tagIds }),
+    ...listNarrowingQuery({ accountIds, tagIds }),
     importBatchId: importBatchId || undefined,
     recurrenceId: recurrenceId || undefined,
     clientId: clientId || undefined,

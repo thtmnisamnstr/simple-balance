@@ -25,7 +25,7 @@ check's sentences. `src/server/services/ledger-file.ts` reads a ledger and
 writes the file, adds a file to a ledger, and moves one into a ledger that
 holds nothing else. `GET /api/v1/ledger-file`,
 `POST /api/v1/ledger-file:preview`, `POST /api/v1/ledger-file:add` and
-`POST /api/v1/ledger-file:move` (`src/server/api.ts:2600-2651`), and the
+`POST /api/v1/ledger-file:move` (`src/server/api.ts:2637-2688`), and the
 `export_ledger_file`, `preview_ledger_file`, `add_ledger_file` and
 `move_ledger_file` tools, are the ways in, and the Import a Simple Balance file
 and Export sections of **Import/Export** are the page that uses them. A
@@ -100,7 +100,7 @@ a side can only ever name an account.
 **House. The layout is fixed, so the bytes are.** The top level indented two
 spaces, every record of every list on a line of its own, an empty list as `[]`,
 keys within a record in the order the schema declares them, and a newline at the
-end (`serializeLedgerFile`, `src/shared/ledger-file.ts:1385-1403`). Fully
+end (`serializeLedgerFile`, `src/shared/ledger-file.ts:1410-1428`). Fully
 indented, one entry is fifteen lines; on one line, a diff of two exports is one
 changed line of forty megabytes. One record per line is what lets somebody find
 an entry by its payee and read it whole. And because the reader hands keys back
@@ -117,7 +117,7 @@ sort order, and was mutation-checked against each.
 **House.** Every field a file may carry, in the order it is written. A field
 marked `?` may be left out; every other one is always there, as `null` where it
 may be one and has nothing to say. The schema (`ledgerFileSchema`,
-`src/shared/ledger-file.ts:749-780`) is the authority, and this table is held to
+`src/shared/ledger-file.ts:774-805`) is the authority, and this table is held to
 it rather than copied from it.
 
 | Record | Fields |
@@ -243,7 +243,7 @@ does: `"from":"Checking"`. `key` and `name` are separate fields for two reasons.
 An older ledger can hold two names that fold together under
 `normalizeHumanName`, which today's rules refuse and yesterday's did not; the
 exporter gives the later one the first free suffix, `"Checking (2)"`, and leaves
-its `name` alone (`assignLedgerKeys`, `src/shared/ledger-file.ts:1293-1310`). A
+its `name` alone (`assignLedgerKeys`, `src/shared/ledger-file.ts:1318-1335`). A
 suffix never takes a name somebody actually used, because every first-of-its-fold
 name is reserved before any suffix is handed out. And a rename on the way into
 another ledger changes a `name` and touches no reference.
@@ -292,7 +292,7 @@ by the copy it started in. A staged row is the same.
 **A row committed from the queue keeps the row's identity.** A staged row with
 no origin of its own is exported under its own id, and committing it gives the
 entry a new one. So an entry committed from such a row is exported under the
-row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:779-802`),
+row's id (`readCommittedFrom`, `src/server/services/ledger-file.ts:827-850`),
 and a file written while the row still waited is skipped once the row is in
 the books, whether or not the entry was deleted since. The id is worked out
 from the queue at export rather than stored in `import_origin`, because an
@@ -340,7 +340,7 @@ holding it.
 
 **The request is the page's own selection.** One schema for the page, the route
 and the tool (`ledgerFileSelectionSchema`,
-`src/shared/ledger-file.ts:1577-1646`), strict, so an agent can ask for exactly
+`src/shared/ledger-file.ts:1602-1671`), strict, so an agent can ask for exactly
 what the page can. `kinds` names the kinds that travel whole, from
 `preferences`, `categories`, `accounts`, `entries`, `deletedEntries`,
 `templates`, `recurrences`, `budgets`, `staged` and `history`, and the page
@@ -367,7 +367,7 @@ history events by the instant they happened, from the start of `start` to the
 start of the day after `end` where the person lives — worked out by
 `startOfDayIn` rather than by asking the database what day an event fell on,
 which `calendarDayIn` answers and PostgreSQL answers differently for a bare
-offset (`historyConditions`, `src/server/services/ledger-file.ts:554-563`).
+offset (`historyConditions`, `src/server/services/ledger-file.ts:563-572`).
 With entries ranged, **every** whole account carries `carriedForward`, dated
 `start`, whatever its opening date: its `amount` is what the account's postings
 summed to the day before, future-dated ones included, since those entries are
@@ -402,7 +402,7 @@ moves that would work: narrow with a start and end date whatever a range
 narrows, export the staged rows, budgets or history separately when they are
 beside something else, and failing both, commit or discard some staged rows —
 or, for budget amounts alone, say that this export cannot carry that many
-(`src/server/services/ledger-file.ts:360-372`, `:596-628`). This export, and not
+(`src/server/services/ledger-file.ts:364-376`, `:605-637`). This export, and not
 no export, because the download carries ten times an agent's call. There is a
 second limit, on content: the bytes of what the row cap does not bound, because
 it is not the same size on every row — the entries' free text, every leg of a
@@ -416,8 +416,8 @@ transport chooses both limits:
 
 | | Rows | Content |
 | --- | --- | --- |
-| The download | 100,000, `CSV_EXPORT_MAX_ROWS`, because the way out should never be narrower than the way in | 16 MiB, `LEDGER_FILE_CONTENT_MAX_BYTES` (`src/server/config-limits.ts:91`) |
-| The MCP tool | 10,000, one import part, because the reply is serialized twice and cannot stream | 4 MiB, `MCP_LEDGER_FILE_CONTENT_MAX_BYTES` (`:99`) |
+| The download | 100,000, `CSV_EXPORT_MAX_ROWS`, because the way out should never be narrower than the way in | 16 MiB, `LEDGER_FILE_CONTENT_MAX_BYTES` (`src/server/config-limits.ts:93`) |
+| The MCP tool | 10,000, one import part, because the reply is serialized twice and cannot stream | 4 MiB, `MCP_LEDGER_FILE_CONTENT_MAX_BYTES` (`:101`) |
 
 The largest file the download's two limits allowed with the history alone
 counted came to 33 MiB and peaked under 400 MiB resident in the heap a
@@ -434,7 +434,7 @@ and `bytes` and the same moves. The download has no such limit: the import page
 cuts it into parts.
 
 **One snapshot.** Every read happens in one `REPEATABLE READ, READ ONLY`
-transaction (`src/server/services/ledger-file.ts:275-326`), so the sections of a
+transaction (`src/server/services/ledger-file.ts:279-330`), so the sections of a
 file agree with each other. Several reads at the default isolation could name
 an account created between two of them.
 
@@ -480,7 +480,7 @@ holds.
 
 **House.** The ten-thousand-row cap is the same number everywhere, so a file
 larger than that is read in parts, and `splitLedgerFile`
-(`src/shared/ledger-file.ts:1475-1566`) is what cuts them. It shipped with the
+(`src/shared/ledger-file.ts:1500-1591`) is what cuts them. It shipped with the
 export, so the format and its splitter were tested together before anything
 read a part, and the import page cuts every file it is given with it (section
 15).
@@ -504,7 +504,7 @@ read a part, and the import page cuts every file it is given with it (section
   records — groups, categories, accounts, templates, recurring transactions and
   budget plans, references included — which every part would carry, so no
   number of parts makes it fit an import's cap on them (`ledgerFileRecordCount`,
-  `:1329-1343`); a records section larger than a part on its own; and a single
+  `:1354-1368`); a records section larger than a part on its own; and a single
   row too large to fit beside it, which the sentence names — an entry by its
   date and payee.
 
@@ -515,7 +515,7 @@ mutation-checked.
 ## 10. Refusals
 
 **House.** A file is read in four steps, and reading stops at the first that
-fails (`parseLedgerFile`, `src/shared/ledger-file.ts:856-893`):
+fails (`parseLedgerFile`, `src/shared/ledger-file.ts:881-918`):
 
 1. **Is it JSON.** Text that is not is far more often a CSV chosen in the wrong
    place, or a download cut short, than anything else, so the sentence says
@@ -537,7 +537,7 @@ fails (`parseLedgerFile`, `src/shared/ledger-file.ts:856-893`):
    add an optional field under the same token and a strict reader refusing it
    by name would read as a damaged file.
 4. **Does it hold together**, which no one record can say (`ledgerFileProblems`,
-   `:975-1135`): keys unique within a kind once case and spacing are set aside;
+   `:1000-1160`): keys unique within a kind once case and spacing are set aside;
    every reference naming a key of its kind that is there; origins unique across
    the entries and the queue; an entry filed under a category or split, not
    both; a budget about exactly one target, once per target, currency, period
@@ -611,7 +611,7 @@ taken for the one here, is a guess: "Checking" in one ledger and "Checking" in
 another can be two banks, and a guess never overwrites a decision.
 
 **House. One planner, at both ends.** What decides every record is
-`planLedgerFileAdd` (`src/shared/ledger-file-import.ts:1632-3061`), pure, and
+`planLedgerFileAdd` (`src/shared/ledger-file-import.ts:1637-3066`), pure, and
 the page and the server both run it. The page runs it over the whole file each
 time somebody decides something; the server runs it again over each part, on
 what it reads under the locks its writes will hold, and refuses with the very
@@ -619,7 +619,7 @@ problems the preview listed: the first one's sentence as the message and its
 numbers as fields beside it, and every one, with its own numbers, in
 `details.issues`. A record here is compared with the file's in the form a file
 writes it: the destination is read by the exporter's own snapshot and assembly
-(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1618-1704`), so "the
+(`readLedgerFileFacts`, `src/server/services/ledger-file.ts:1683-1769`), so "the
 same record" means "would export to the same record". That is what makes a
 record an earlier part created read as the same one when the next part arrives,
 and a file added twice write nothing the second time, without anything keeping a
@@ -793,7 +793,7 @@ than flagged. Two entries with different origins are never duplicates of each
 other: not at stage, at commit, on an edit or a restore, or in a mass edit."
 
 **House. Every live entry stages as a complete draft wherever its references
-resolve** (`ledgerEntryDraft`, `src/shared/ledger-file-import.ts:1321-1367`). A
+resolve** (`ledgerEntryDraft`, `src/shared/ledger-file-import.ts:1320-1369`). A
 transfer carries both sides and both amounts, always, so a transfer in two
 accounts' files stages whole the first time and is skipped by its origin the
 second, and a conversion arrives with the two figures that moved. A category is
@@ -816,11 +816,11 @@ history is the easy one to miss, because it is sent too — over both transports
 and inside every file that carries it — and the two merges and the mass delete
 snapshot the raw row rather than a view, so the views' omission never reached
 them. Every snapshot of an entry or a staged row goes through `auditedRow`
-(`src/server/services/helpers.ts:532-538`), which leaves the origin out.
+(`src/server/services/helpers.ts:542-548`), which leaves the origin out.
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,
-`src/server/services/ledger-file.ts:1440-1468`), so a commit landing between
+`src/server/services/ledger-file.ts:1505-1533`), so a commit landing between
 two lookups cannot slip an origin past both: an entry's own id, which is what a
 file re-imported into the ledger it left carries; an entry's `import_origin`,
 deleted entries included, because deleting an entry is a decision about it and
@@ -844,7 +844,7 @@ again. On a Citus cluster the index's name carries a shard
 suffix, so the violation is recognized by the name it starts with.
 
 **Different origins are never duplicates, and no origin is compared as it always
-was.** `importOriginsDiffer` (`src/shared/ledger-file-import.ts:3138-3143`) is
+was.** `importOriginsDiffer` (`src/shared/ledger-file-import.ts:3143-3148`) is
 true only when both rows carry an origin and the two differ: two coffees bought
 the same morning and committed apart are two entries, so nothing pairs them —
 not the check at stage or at commit, on an edit or a restore, in a mass edit, or
@@ -881,7 +881,7 @@ at most 10,000 rows, the cap `AGENTS.md` fixes for every bulk write, and at most
 10,000 records apart from its rows, because every part carries all of them and
 creates or matches each; a part
 over either is refused with `limit` and `count` before the ledger is read
-(`readPart`, `src/server/services/ledger-file.ts:1381-1410`). The splitter
+(`readPart`, `src/server/services/ledger-file.ts:1446-1475`). The splitter
 never cuts a part over the row cap, and refuses up front a file whose records
 alone are over the other. So the part that meets the row refusal is one nobody
 cut: a file made by hand, or the browser's download — up to 100,000 rows —

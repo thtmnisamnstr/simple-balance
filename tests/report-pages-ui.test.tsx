@@ -139,6 +139,7 @@ const tags = [
   { id: SAVINGS, name: "Work", version: 1 },
 ];
 let entriesReply: () => Response = () => Response.json(entries);
+let accountsReply: () => Response = () => Response.json(accounts);
 
 function open(path: string) {
   window.history.replaceState(null, "", path);
@@ -151,7 +152,7 @@ function open(path: string) {
       if (behind) return entriesReply();
       if (report) return Response.json(reportFor(report, url.searchParams.has("compare")));
       if (url.pathname.endsWith("/statement")) return Response.json(statement);
-      if (url.pathname === "/api/v1/accounts") return Response.json(accounts);
+      if (url.pathname === "/api/v1/accounts") return accountsReply();
       if (url.pathname === "/api/v1/tags") return Response.json({ items: tags, nextCursor: null });
       if (url.pathname === "/api/v1/saved-filters")
         return Response.json({ items: [], nextCursor: null });
@@ -205,6 +206,7 @@ async function downloaded(press: () => void) {
 afterEach(() => {
   cleanup();
   entriesReply = () => Response.json(entries);
+  accountsReply = () => Response.json(accounts);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
@@ -456,6 +458,25 @@ describe("the year summary", () => {
     open("/reports/year-summary");
     await screen.findByText(/This isn’t tax advice/);
     expect(screen.queryByText(/Only these accounts/)).toBeNull();
+  });
+
+  it("names the tags it is narrowed to, because the bar that shows them is not printed", async () => {
+    open(`/reports/year-summary?tags=${RENT},${SAVINGS}`);
+    expect(
+      await screen.findByText(/Only entries with any of these tags are counted: Flat, Work\./),
+    ).toBeInTheDocument();
+  });
+
+  it("will not print before it can name the accounts it counts", async () => {
+    let arrive: (reply: Response) => void = () => undefined;
+    accountsReply = () => new Promise<Response>((resolve) => (arrive = resolve)) as never;
+    open(`/reports/year-summary?accounts=${CHECKING}`);
+    await screen.findByRole("rowheader", { name: "Rent" });
+    expect(screen.getByRole("button", { name: "Print" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Download CSV" })).toBeDisabled();
+    arrive(Response.json(accounts));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Print" })).toBeEnabled());
+    expect(screen.getByText(/Only these accounts are counted: Checking\./)).toBeInTheDocument();
   });
 
   /** Paper without them looks just like paper nobody asked to have them on. */

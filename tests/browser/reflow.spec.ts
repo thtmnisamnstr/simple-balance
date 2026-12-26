@@ -56,6 +56,7 @@ const today = todayIn(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
 const account = `Checking ${Date.now()}`;
 const category = `Groceries ${Date.now()}`;
 const payee = "Corner Market";
+const TAG = "Sicily trip";
 
 /** The same sign-up the other browser specs do, and for the reason they give. */
 async function signUp(page: Page) {
@@ -143,10 +144,10 @@ async function idOf(page: Page, path: string, name: string) {
  * Something for every detail page to show, and the ids that reach them.
  *
  * Through the API rather than the forms, because none of this is what the
- * spec is about: a template and a staged copy of the seeded entry — the copy
- * is what puts a pair in the duplicate review — plus the ids of what `seed`
- * already made. Every report comes from `savedReportViews`, the list
- * the report tabs are drawn from, so a tenth is visited the day it lands.
+ * spec is about: a template, an entry with tags and a link, and a staged copy
+ * of the seeded entry, which puts a pair in the duplicate review — plus the ids
+ * of what `seed` already made. Every report comes from `savedReportViews`, the
+ * list the report tabs are drawn from, so a tenth is visited the day it lands.
  */
 async function seedDetails(page: Page): Promise<Fill> {
   const accountId = await idOf(page, "/api/v1/accounts", account);
@@ -159,6 +160,22 @@ async function seedDetails(page: Page): Promise<Fill> {
     idempotencyKey: randomUUID(),
     draft: { type: "withdrawal", date: today, payee, amount: "84.20", fromAccountId: accountId },
   });
+  // Two tags, one of them longer than a phone's row has room for beside it.
+  await post(page, "/api/v1/transactions", {
+    idempotencyKey: randomUUID(),
+    draft: {
+      type: "withdrawal",
+      date: today,
+      payee: "Trattoria Mondello",
+      amount: "31.00",
+      fromAccountId: accountId,
+      tagNames: [TAG, "Reimbursable by the client in January"],
+      links: ["https://example.com/receipts/trattoria"],
+    },
+  });
+  const tags = (await (await page.request.get("/api/v1/tags")).json()) as {
+    items: { id: string; name: string }[];
+  };
   const clientId = await connectedAgent(page, {
     type: "withdrawal",
     date: today,
@@ -173,6 +190,7 @@ async function seedDetails(page: Page): Promise<Fill> {
       clientId: [clientId],
       templateId: [template.id],
       id: [staged.id],
+      tagId: [tags.items.find((tag) => tag.name === TAG)!.id],
       report: savedReportViews,
     },
     // The payee page reads its subject from the query, and without one it is

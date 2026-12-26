@@ -109,7 +109,7 @@ export default function AccountStatementPage({
             </option>
           ))}
         </Select>
-        <SavedFilters page="reports" opened={opened.filter} current={current} notify={setNotice} />
+        <SavedFilters page="reports" opened={opened} current={current} notify={setNotice} />
       </div>
 
       <ReadFailures reads={[["accounts", accounts.error]]} />

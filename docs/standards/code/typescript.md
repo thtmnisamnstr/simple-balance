@@ -48,7 +48,7 @@ The last of those cost five lines. `AppError` and `ApiClientError` both declared
 their fields in the constructor signature, which is TypeScript-only syntax that
 emits assignments. They now declare fields and assign them
 (`src/server/services/errors.ts:31-61`,
-`src/client/api.ts:41-73`).
+`src/client/api.ts:44-76`).
 
 The gain is not stylistic. It means `node --experimental-strip-types` and every
 other type-stripping runtime can run this source directly, and it means reading
@@ -240,10 +240,10 @@ export const categoryKinds = ["income", "expense", "both"] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
 ```
 
-(`src/shared/domain.ts:121-122`.)
+(`src/shared/domain.ts:123-124`.)
 
 The array is the single source: Zod validates from it, the database enum is
-generated from it (`src/server/db/schema.ts:389`),
+generated from it (`src/server/db/schema.ts:390`),
 and the UI iterates it (`src/client/pages/CategoriesPage.tsx:139`).
 Adding a member is one edit, and every one of those follows.
 
@@ -265,7 +265,7 @@ compares against tuples reads unions alone, so the one spelling between them
 passes both. The release audit of October 2026 found one, in `driftSchema`
 (`src/shared/ledger-file-import.ts`), which spelled `"deposit"` and
 `"withdrawal"` beside the tuple that held them. It reads `entryTypes`
-(`src/shared/domain.ts:127`) now that the tuple is exported. A third comparison
+(`src/shared/domain.ts:129`) now that the tuple is exported. A third comparison
 in that test is what would catch the next.
 
 `tests/client-closed-sets.test.ts` covers the one position that check cannot
@@ -332,7 +332,7 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1578`.)
+(`src/shared/domain.ts:1797`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
@@ -340,7 +340,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:3972-3975`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:4373-4376`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
@@ -368,7 +368,7 @@ a total: another arriving does not falsify a sentence here.
 ### 2.5 Discriminated unions carry the discriminant in the name
 
 **House.** A transaction draft is a union on `type`, and each member declares it
-as a literal (`src/shared/domain.ts:674`). Every
+as a literal (`src/shared/domain.ts:833`). Every
 function that takes one either handles all three or narrows first. This is why
 `noFallthroughCasesInSwitch` was free: there was nothing to find.
 
@@ -390,7 +390,7 @@ fact the published types are missing:
 | --- | --- | --- |
 | `src/server/stripe.ts:403` | `current_period_end` | Stripe moved the period boundary onto the subscription's items; an account on an older API version still sends it on the subscription. |
 | `src/client/ads.tsx:115` | `requestNonPersonalizedAds` | Google's tag takes the flag on the queue array itself, which is typed as an array. |
-| `src/shared/domain.ts:25` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
+| `src/shared/domain.ts:27` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
 
 The single property is in the asserted type for the first two — `subscription`
 and `queue` are the library's own values, and the cast adds a field to each. It
@@ -631,7 +631,7 @@ updateTransaction(actor, id, input, options?, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1273`, `:2759` and `:2905`.)
+(`src/server/services/transactions.ts:1333`, `:2852` and `:3009`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance
@@ -669,7 +669,7 @@ counts the actor-first half.
   improve on it. Everything in `src/server/services` does this.
 - **Return a result** when the caller is going to render the failure rather than
   propagate it. `resolveEntrySide` returns `{ ok: false, message }`
-  (`src/shared/domain.ts:175`) precisely so the
+  (`src/shared/domain.ts:177`) precisely so the
   browser can preview the refusal without provoking it.
 
 That second shape exists because of a real defect: the form used to let somebody

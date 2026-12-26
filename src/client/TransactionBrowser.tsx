@@ -83,7 +83,7 @@ import {
   type EntryType,
 } from "../shared/domain.js";
 import { emptyScreen, waysOut, noAccountReason } from "./list-filters.js";
-import { narrowingQuery, useNarrowing } from "./narrowing.js";
+import { listNarrowingQuery, useNarrowing } from "./narrowing.js";
 import { savedRange } from "./saved-view.js";
 import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "./SavedFilters.js";
 import { AccountFilter, TagFilter } from "./SetFilter.js";
@@ -298,7 +298,7 @@ export function TransactionBrowser({
     search: settledSearch || undefined,
     type: type || undefined,
     accountId: fixedAccountId || undefined,
-    ...narrowingQuery({ accountIds, tagIds }),
+    ...listNarrowingQuery({ accountIds, tagIds }),
     categoryId: fixedCategoryId || undefined,
     templateId: fixedTemplateId || undefined,
     payee: fixedPayee || undefined,
@@ -339,7 +339,12 @@ export function TransactionBrowser({
     ...(settledSearch ? { search: settledSearch } : {}),
     ...(type ? { type } : {}),
     ...(fixedAccountId ? { accountId: fixedAccountId } : {}),
-    ...(accountIds.length ? { accountIds } : {}),
+    // The two names for the reason `listNarrowingQuery` has.
+    ...(accountIds.length === 1
+      ? { accountId: accountIds[0]! }
+      : accountIds.length
+        ? { accountIds }
+        : {}),
     ...(tagIds.length ? { tagIds } : {}),
     ...(fixedCategoryId ? { categoryId: fixedCategoryId } : {}),
     ...(fixedTemplateId ? { templateId: fixedTemplateId } : {}),
@@ -386,7 +391,7 @@ export function TransactionBrowser({
     templateId: fixedTemplateId,
     payee: fixedPayee,
     accountId: fixedAccountId || undefined,
-    ...narrowingQuery({ accountIds, tagIds }),
+    ...listNarrowingQuery({ accountIds, tagIds }),
     type: type || undefined,
     search: settledSearch || undefined,
     start,
@@ -1043,7 +1048,7 @@ export function TransactionBrowser({
         {opened ? (
           <SavedFilters
             page="transactions"
-            opened={opened.filter}
+            opened={opened}
             current={{
               ...savedRange(range, today),
               ...(search.trim() ? { search: search.trim() } : {}),

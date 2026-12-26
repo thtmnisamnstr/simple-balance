@@ -269,7 +269,7 @@ describe("staged transaction selection", () => {
     expect(pageCheckbox().indeterminate).toBe(false);
   });
 
-  it("narrows by any number of accounts and tags, as Transactions does", async () => {
+  it("narrows by accounts and tags, as Transactions does", async () => {
     stubStagedQueue();
     renderStaging();
     await screen.findByText("Visible one");
@@ -285,7 +285,8 @@ describe("staged transaction selection", () => {
         .map(([input]) => new URL(String(input), window.location.origin).searchParams)
         .filter((sent) => sent.has("tagIds"));
       expect(last?.get("tagIds")).toBe(LISBON);
-      expect(last?.get("accountIds")).toBe(checkingAccount.id);
+      // One account goes under the name 0.2.2 reads as well.
+      expect(last?.get("accountId")).toBe(checkingAccount.id);
     });
   });
 });

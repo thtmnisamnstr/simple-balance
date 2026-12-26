@@ -427,7 +427,8 @@ the last ran off the right edge of a window about 900px wide.
 
 **A report prints whole.** It was cut off at the edge of the page, so a year
 ended in the spring. It now prints on its side, without the menu and the
-buttons.
+buttons. Any page printed from the dark theme now prints in the light one's
+colors, where its headings came out pale gray.
 
 **A file can be dropped where it says to drop one.** On Import/Export the
 browser opened the file instead.
@@ -476,6 +477,11 @@ the agent tries again.
 very short rows took over a second to parse, and the server answered nobody else
 until it was done. Anything over 256 KB is now read on a thread of its own, one
 file at a time.
+
+**Merging two payees no longer fails when a recurring transaction comes due at
+the same moment.** Each could hold what the other was waiting for, and the
+database ended one of the two: usually the recurring transaction, which waited
+for the next check, and sometimes the merge, which answered with an error.
 
 **A database connection that drops in the middle of a write no longer stops the
 server.** One dropped between two statements of a transaction, as a database

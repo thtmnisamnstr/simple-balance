@@ -88,7 +88,9 @@ a {
  * merged: one asks what the machine wants and the other asks what the person
  * chose, and either can be true without the other. The media one excludes an
  * explicit light choice so a light choice on a dark machine still wins, and the
- * attribute one is written last so it wins on the way back.
+ * attribute one is written last so it wins on the way back. Both are for a
+ * screen alone: a browser prints no background, and what is left of a dark page
+ * on white paper is gray text at under 3:1.
  */
 :root {
   color-scheme: light;
@@ -160,7 +162,7 @@ a {
   --series-9: #374b6c;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     /* Native surfaces the browser paints itself — scrollbars, the spinners on a
        number input, a date picker — read this and nothing else. Without it they
@@ -229,68 +231,70 @@ a {
   }
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --ground: #0e1613;
-  --surface: #18211d;
-  --surface-soft: #131b17;
-  --fill-subtle: #242f29;
-  --track: #0a100d;
-  --field: #18211d;
-  --field-line: #6f7d76;
-  --field-disabled: #242f29;
-  --chrome: rgb(21 29 25 / 88%);
-  --ink: #e7ede9;
-  --ink-soft: #b6c2bb;
-  --muted: #9caaa3;
-  --on-accent: #ffffff;
-  --line: #2c3934;
-  --line-soft: #232e29;
-  --line-strong: #6f7d76;
-  --green: #58c795;
-  --green-fill: #1c7c58;
-  --green-fill-hover: #1f8459;
-  --green-dark: #86dab2;
-  --green-soft: #17402e;
-  --green-wash: #163225;
-  --green-line: #2f5f47;
-  --green-line-strong: #4aa37e;
-  --red: #f0857c;
-  --red-fill: #b23f39;
-  --red-soft: #3d1c1a;
-  --red-line: #5c2b27;
-  --amber: #dda94a;
-  --amber-soft: #3c2d11;
-  --blue: #85b3ea;
-  --blue-soft: #17293d;
-  --shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 40%), 0 14px 32px rgb(0 0 0 / 32%);
-  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 7%), 0 16px 40px rgb(0 0 0 / 55%);
-  --shadow-overlay: rgb(0 0 0 / 62%);
-  --accent-glow: rgb(28 124 88 / 34%);
-  --focus-ring: #7ad9ae;
-  --focus-inner: rgb(122 217 174 / 30%);
-  --scrim: rgb(2 5 4 / 68%);
-  --ambient: rgb(31 122 87 / 20%);
-  --brand-from: #2b8060;
-  --brand-to: #12563c;
-  --fill-deep: #357556;
-  --art-base: #123e2d;
-  --art-glow-a: #508f72;
-  --art-glow-b: #1d6d4c;
-  --on-art-muted: rgb(255 255 255 / 68%);
-  --art-hairline: rgb(255 255 255 / 16%);
-  --art-veil: rgb(255 255 255 / 10%);
-  --art-bar: #86ceb0;
-  --series-0: #37a66e;
-  --series-1: #d6625c;
-  --series-2: #9cc4fa;
-  --series-3: #ab812b;
-  --series-4: #be96e1;
-  --series-5: #50a1a5;
-  --series-6: #e49465;
-  --series-7: #c06b8f;
-  --series-8: #86a145;
-  --series-9: #6689c5;
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0e1613;
+    --surface: #18211d;
+    --surface-soft: #131b17;
+    --fill-subtle: #242f29;
+    --track: #0a100d;
+    --field: #18211d;
+    --field-line: #6f7d76;
+    --field-disabled: #242f29;
+    --chrome: rgb(21 29 25 / 88%);
+    --ink: #e7ede9;
+    --ink-soft: #b6c2bb;
+    --muted: #9caaa3;
+    --on-accent: #ffffff;
+    --line: #2c3934;
+    --line-soft: #232e29;
+    --line-strong: #6f7d76;
+    --green: #58c795;
+    --green-fill: #1c7c58;
+    --green-fill-hover: #1f8459;
+    --green-dark: #86dab2;
+    --green-soft: #17402e;
+    --green-wash: #163225;
+    --green-line: #2f5f47;
+    --green-line-strong: #4aa37e;
+    --red: #f0857c;
+    --red-fill: #b23f39;
+    --red-soft: #3d1c1a;
+    --red-line: #5c2b27;
+    --amber: #dda94a;
+    --amber-soft: #3c2d11;
+    --blue: #85b3ea;
+    --blue-soft: #17293d;
+    --shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 40%), 0 14px 32px rgb(0 0 0 / 32%);
+    --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 7%), 0 16px 40px rgb(0 0 0 / 55%);
+    --shadow-overlay: rgb(0 0 0 / 62%);
+    --accent-glow: rgb(28 124 88 / 34%);
+    --focus-ring: #7ad9ae;
+    --focus-inner: rgb(122 217 174 / 30%);
+    --scrim: rgb(2 5 4 / 68%);
+    --ambient: rgb(31 122 87 / 20%);
+    --brand-from: #2b8060;
+    --brand-to: #12563c;
+    --fill-deep: #357556;
+    --art-base: #123e2d;
+    --art-glow-a: #508f72;
+    --art-glow-b: #1d6d4c;
+    --on-art-muted: rgb(255 255 255 / 68%);
+    --art-hairline: rgb(255 255 255 / 16%);
+    --art-veil: rgb(255 255 255 / 10%);
+    --art-bar: #86ceb0;
+    --series-0: #37a66e;
+    --series-1: #d6625c;
+    --series-2: #9cc4fa;
+    --series-3: #ab812b;
+    --series-4: #be96e1;
+    --series-5: #50a1a5;
+    --series-6: #e49465;
+    --series-7: #c06b8f;
+    --series-8: #86a145;
+    --series-9: #6689c5;
+  }
 }
 
 /*
@@ -1367,7 +1371,7 @@ input[type="radio"] {
   flex: 0 0 auto;
   place-items: center;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--muted);
   background: transparent;
   cursor: pointer;
@@ -2193,25 +2197,24 @@ input[type="radio"] {
   flex-wrap: wrap;
 }
 
-/* A native select is as wide as its widest option, and two bars carry options
-   nobody wrote: Staged's batches are a file name, a timestamp and the counts —
-   717px for a Simple Balance file — and the register's account filter is any
-   account name, up to 120 characters. Uncapped, Staged's fifth control dropped
-   to a line of its own at 1440 as a 450px box showing eleven characters. The
-   open list still shows each whole label; a closed native select cannot
-   ellipsize its value in Chromium, so the cap alone keeps the box small. */
+/* A native select is as wide as its widest option, and Staged's batches are
+   options nobody wrote: a file name, a timestamp and the counts, 717px for a
+   Simple Balance file. Uncapped, that one dropped to a line of its own at 1440
+   as a 450px box showing eleven characters. The open list still shows each
+   whole label; a closed native select cannot ellipsize its value in Chromium,
+   so the cap alone keeps the box small. */
 .filter-bar > .select-wrap {
-  max-width: 240px;
+  max-width: 160px;
 }
 
 /* A control drawn as a select that opens onto a list of boxes or links. The
    popover is as wide as its trigger, and the trigger is a set width, so the
    popover fits wherever the trigger does and names wrap inside it: one sized
-   to its longest account name ran off the right edge of a tablet. The most
-   that leaves Transactions' three of them, its search, its types and its box
-   on one line at 1440. */
+   to its longest account name ran off the right edge of a tablet. The width
+   leaves room at 1440 for the fullest bar there is, Staged's six controls, on
+   one line in a wider font than ours. */
 .filter-menu {
-  width: 170px;
+  width: 160px;
 }
 
 .filter-menu-trigger {
@@ -5310,6 +5313,9 @@ polyline.chart-line {
 .summary-table .summary-entry th {
   padding-left: 28px;
   font-weight: 400;
+  /* A bank's reference can be a hundred characters without a space, and one
+     that will not break puts the amounts off the edge of the paper. */
+  overflow-wrap: anywhere;
 }
 
 .summary-table .summary-entry :is(th, td) {
@@ -5346,7 +5352,7 @@ polyline.chart-line {
 
 .statement-sums dd {
   margin: 2px 0 0;
-  font-size: 18px;
+  font-size: 17px;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
 }
@@ -6268,7 +6274,7 @@ polyline.chart-line {
     border-bottom: 1px solid var(--line);
   }
   /* Alone on a phone row a select fills it; the base cap would stop it at
-     240px with a gap beside it. */
+     160px with a gap beside it. */
   .filter-bar > .select-wrap {
     flex: 1;
     max-width: none;
@@ -6510,6 +6516,11 @@ polyline.chart-line {
     display: table-cell;
     padding: 8px;
     border-bottom: 1px solid var(--line-soft);
+  }
+  /* The payee alone may break inside a word. Beside a long one, a column that
+     could break anywhere was drawn a few letters wide. */
+  .stacked-rows .data-table.statement-table tr > td {
+    overflow-wrap: break-word;
   }
   .stacked-rows .data-table.statement-table tbody tr::after,
   .stacked-rows .data-table.statement-table td[data-label]::before {

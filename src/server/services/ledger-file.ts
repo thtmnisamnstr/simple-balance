@@ -162,6 +162,7 @@ import {
 } from "./helpers.js";
 import { getPreferences, setPreferences } from "./preferences.js";
 import { createRecurrence, ruleOf } from "./recurrences.js";
+import { DRAFT_TAG_IDS } from "./staged-sql.js";
 import { insertImportedStages } from "./staging.js";
 import { createTransactionTemplate } from "./transaction-templates.js";
 import {
@@ -635,6 +636,20 @@ function capWayOut(kinds: ReadonlySet<LedgerFileKind>): string {
     : "Budget amounts have no date to narrow them by, so this export cannot carry this many.";
 }
 
+/** How many bytes the tags these rows name come to, by the names a file writes. */
+async function tagNameBytes(tx: DbTransaction, actor: Actor, tagged: SQL): Promise<number> {
+  const { rows: used } = await tx.execute<{ tag_id: string; times: number }>(sql`
+    select tag_id::text as tag_id, count(*)::int as times
+    from (${tagged}) as tagged group by tag_id`);
+  if (!used.length) return 0;
+  const names = await tx
+    .select({ id: tags.id, name: tags.name })
+    .from(tags)
+    .where(eq(tags.userId, actor.userId));
+  const bytes = new Map(names.map(({ id, name }) => [id, utf8Length(JSON.stringify(name)) + 1]));
+  return used.reduce((sum, { tag_id, times }) => sum + times * (bytes.get(tag_id) ?? 0), 0);
+}
+
 /**
  * The rows the cap counts — entries, staged rows, budget amounts, and the
  * activity events when the history was asked for — and the bytes the content
@@ -648,7 +663,9 @@ function capWayOut(kinds: ReadonlySet<LedgerFileKind>): string {
  * memory, which is the whole point of counting first. A split's legs are
  * counted whole, zeroed ones too, because the export reads every one of them;
  * an entry's own fields only for their free text, since the rest is the same
- * size on every row and the row cap already bounds it.
+ * size on every row and the row cap already bounds it. Tags are stored as ids
+ * and written as names, twenty of up to 120 characters to a record, so their
+ * names are what is counted.
  */
 async function countRows(
   tx: DbTransaction,
@@ -663,7 +680,7 @@ async function countRows(
     const [row] = await tx
       .select({
         total: count(),
-        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0) + coalesce(octet_length(${transactions.destinationExternalId}), 0) + coalesce(octet_length(${transactions.links}::text), 0) + coalesce(octet_length(${transactions.tagIds}::text), 0)), 0)::text`,
+        bytes: sql<string>`coalesce(sum(octet_length(${transactions.payee}) + coalesce(octet_length(${transactions.description}), 0) + coalesce(octet_length(${transactions.notes}), 0) + coalesce(octet_length(${transactions.externalId}), 0) + coalesce(octet_length(${transactions.destinationExternalId}), 0) + coalesce(octet_length(${transactions.links}::text), 0)), 0)::text`,
       })
       .from(transactions)
       .where(and(...entryScope));
@@ -688,6 +705,18 @@ async function countRows(
         ),
       );
     contentBytes += Number(legs?.bytes ?? 0);
+    contentBytes += await tagNameBytes(
+      tx,
+      actor,
+      sql`
+        select unnest(${transactions.tagIds}) as tag_id from ${transactions}
+        where ${and(...entryScope)}
+        union all
+        select unnest(${transactionLegs.tagIds}) from ${transactionLegs}
+        join ${transactions} on ${transactions.userId} = ${transactionLegs.userId}
+          and ${transactions.id} = ${transactionLegs.transactionId}
+        where ${transactionLegs.userId} = ${actor.userId} and ${and(...entryScope)}`,
+    );
   }
   if (kinds.has("staged")) {
     const [row] = await tx
@@ -701,6 +730,17 @@ async function countRows(
       );
     total += row?.total ?? 0;
     contentBytes += Number(row?.bytes ?? 0);
+    contentBytes += await tagNameBytes(
+      tx,
+      actor,
+      sql`
+        select named.tag_id from ${stagedTransactions}
+        cross join lateral jsonb_array_elements_text(
+          jsonb_path_query_array(${stagedTransactions.draft}, ${DRAFT_TAG_IDS})
+        ) as named (tag_id)
+        where ${stagedTransactions.userId} = ${actor.userId}
+          and ${stagedTransactions.status} = 'staged'`,
+    );
   }
   if (kinds.has("budgets")) {
     const [row] = await tx

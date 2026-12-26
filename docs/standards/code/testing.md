@@ -5,10 +5,10 @@ keeping.
 
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
-| Unit (node) | 246 | `npm test` | nothing |
-| Unit (jsdom) | 76 | `npm test` | nothing |
-| Integration | 118 | `npm test` **or** `npm run test:integration` | PostgreSQL |
-| Browser | 17 | `npm run test:browser` | PostgreSQL, Chromium |
+| Unit (node) | 250 | `npm test` | nothing |
+| Unit (jsdom) | 81 | `npm test` | nothing |
+| Integration | 121 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Browser | 19 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
 worth stating plainly. `vitest.config.ts:21` excludes four things and only two
@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 324 pass, 116 skip | **4,222 pass, 1,376 skip** |
-| `npm test`, database set | 440 pass | **5,598 pass** |
-| `npm run test:integration` | 118 pass | 1,379 pass |
+| `npm test`, no database | 333 pass, 119 skip | **4,339 pass, 1,455 skip** |
+| `npm test`, database set | 452 pass | **5,794 pass** |
+| `npm run test:integration` | 121 pass | 1,458 pass |
 
-The integration tier reports 1,379 tests on its own and 1,376 skips inside a
+The integration tier reports 1,458 tests on its own and 1,455 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 4,222 rather than among the skips, which is why the two rows add up
-to 5,598 both times.
+among the 4,339 rather than among the skips, which is why the two rows add up
+to 5,794 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -42,7 +42,7 @@ question about the router rather than about a ledger. All three run on every
 `npm test`, database or not, and that file therefore counts as passing rather
 than skipped in the first row.
 
-The first row is what CI and `npm run verify` see, and 4,222 is the number that
+The first row is what CI and `npm run verify` see, and 4,339 is the number that
 actually gates a change by default. The second is what a developer with a local
 PostgreSQL sees, and it is strictly better. Reporting the second as though it
 were the first overstates what the gate covers, which is a mistake worth naming
@@ -603,7 +603,7 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 80 of the 118 files
+creates, migrates and registers the drop in one call, and 83 of the 121 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
@@ -716,9 +716,9 @@ The guides cite the code three ways:
 
 | Shape | Example |
 | --- | --- |
-| Full path | `` `src/client/forms.tsx:337` `` |
-| Bare filename | `` `forms.tsx:375` `` — resolved by basename |
-| Continuation | `` `:717` `` — inherits the last file the prose named |
+| Full path | `` `src/client/forms.tsx:346` `` |
+| Bare filename | `` `forms.tsx:384` `` — resolved by basename |
+| Continuation | `` `:729` `` — inherits the last file the prose named |
 
 The full-path example used to name line 342, where that file opens a return
 with a bare `<>`. 6.2 calls a citation that has landed on a fragment a cheap

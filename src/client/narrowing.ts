@@ -32,6 +32,21 @@ export const narrowingQuery = (narrowing: {
   tagIds: narrowing.tagIds.join(",") || undefined,
 });
 
+/**
+ * The same for a list of entries. One account goes under `accountId`, the name
+ * a 0.2.2 server knows: during a rolling update one can answer, and it drops
+ * `accountIds` without a word and lists the whole ledger.
+ */
+export const listNarrowingQuery = (narrowing: {
+  accountIds: readonly string[];
+  tagIds: readonly string[];
+}) => {
+  const { accountIds, tagIds } = narrowingQuery(narrowing);
+  return narrowing.accountIds.length === 1
+    ? { accountId: accountIds, tagIds }
+    : { accountIds, tagIds };
+};
+
 /** A query string for a page about one account, keeping only the range. */
 export function onAccount(search: string, accountId: string): string {
   const params = new URLSearchParams(betweenPages(search));

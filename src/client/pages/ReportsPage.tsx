@@ -278,7 +278,7 @@ function ReportPage({
         saved={
           <SavedFilters
             page="reports"
-            opened={opened.filter}
+            opened={opened}
             current={controls.current}
             notify={setNotice}
           />

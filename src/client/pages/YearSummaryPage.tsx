@@ -20,6 +20,7 @@ import { saveCsv } from "../report-csv.js";
 import { Link, useLocation } from "../router.js";
 import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "../SavedFilters.js";
 import { useEveryAccount } from "../SetFilter.js";
+import { useTags } from "../tags.js";
 import { yearSummaries, yearSummaryCsv, type SummaryLine } from "../year-summary.js";
 
 /**
@@ -64,13 +65,18 @@ export default function YearSummaryPage({
   ]);
 
   const everyAccount = useEveryAccount();
-  const named = accountIds.map(
-    (id) => everyAccount.listed.find((account) => account.id === id)?.name ?? "one not listed",
-  );
+  const everyTag = useTags();
+  const named = (ids: readonly string[], records: readonly { id: string; name: string }[]) =>
+    ids.map((id) => records.find((one) => one.id === id)?.name ?? "one not listed").join(", ");
 
   // Not while the entries are still on their way: a file or a page of paper
-  // without them looks exactly like one nobody asked to list them.
-  const waiting = query.isPending || (listing && entries.isPending);
+  // without them looks exactly like one nobody asked to list them. Nor the
+  // names, or the paper says "one not listed" of an account that is.
+  const waiting =
+    query.isPending ||
+    (listing && entries.isPending) ||
+    (byAccount && everyAccount.pending) ||
+    (byTag && !everyTag.loaded && !everyTag.error);
   const why = waiting || query.error ? undefined : "This summary is empty.";
 
   return (
@@ -119,7 +125,7 @@ export default function YearSummaryPage({
         saved={
           <SavedFilters
             page="reports"
-            opened={opened.filter}
+            opened={opened}
             current={controls.current}
             notify={setNotice}
           />
@@ -148,8 +154,12 @@ export default function YearSummaryPage({
           {includeArchived
             ? " Archived accounts are counted."
             : " What went through archived accounts is left out."}
-          {byAccount ? ` Only these accounts are counted: ${named.join(", ")}.` : null}
-          {byTag ? " Only entries with the tags chosen are counted." : null}
+          {byAccount
+            ? ` Only these accounts are counted: ${named(accountIds, everyAccount.listed)}.`
+            : null}
+          {byTag
+            ? ` Only entries with any of these tags are counted: ${named(tagIds, everyTag.tags)}.`
+            : null}
         </Note>
       ) : null}
 

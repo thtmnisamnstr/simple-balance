@@ -215,6 +215,10 @@ export const wroteInPart = (error: unknown): boolean =>
   error instanceof ApiClientError &&
   typeof (error.details as { written?: unknown } | undefined)?.written === "number";
 
+export const namesMissingTag = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  Array.isArray((error.details as { tagIds?: unknown } | undefined)?.tagIds);
+
 /**
  * Whether it wrote all it could and named the rows it left, so that sending the
  * same selection again would only be told the same.

@@ -7,6 +7,7 @@ import type {
   ReportName,
 } from "../../shared/domain.js";
 import {
+  NO_WEEKLY_COMPARISON,
   MAX_REGISTER_ENTRIES,
   MAX_REPORT_BUCKETS,
   cashAccountTypes,
@@ -262,10 +263,7 @@ export async function getReport(actor: Actor, input: unknown, includeArchived = 
     );
   }
   if (query.compare && bucket === "week") {
-    throw validationError(
-      "Weeks fall on different days from one year to the next. Group by month, quarter or year to compare with the year before.",
-      { bucket },
-    );
+    throw validationError(NO_WEEKLY_COMPARISON, { bucket });
   }
   const { start, asOf, defaultCurrency } = await daysAsked(actor, query);
   await assertHere(getDb(), actor, query);
@@ -437,7 +435,7 @@ const ELSEWHERE = { key: "transfers", label: "Transfers with other accounts" };
  * comes to nothing once every account is counted, because each side of the
  * transfer sees the other.
  */
-export function chosenTrialBalanceStatement(
+function chosenTrialBalanceStatement(
   userId: string,
   bucket: ReportBucket,
   start: string,

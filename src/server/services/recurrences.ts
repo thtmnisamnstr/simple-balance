@@ -43,7 +43,7 @@ import {
   writeAudit,
 } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
-import { insertRecurringStages } from "./staging.js";
+import { insertRecurringStages, lockStagedDraftReferences } from "./staging.js";
 import { keptTags } from "./tags.js";
 import { withWhatItKeeps } from "./transactions.js";
 import { log } from "../log.js";
@@ -242,6 +242,14 @@ export async function proposeDueOccurrences(
   collect?: (proposed: ProposedOccurrences) => void,
 ): Promise<RecurrenceTickOutcome> {
   return getDb().transaction(async (tx) => {
+    const mine = and(eq(recurrences.id, recurrenceId), eq(recurrences.userId, actor.userId));
+    // What proposing locks, before the row and in the order every other write
+    // takes them. Merging a payee or taking a tag away holds one of these and
+    // then waits for this row, so taking the row first ended one of the two in
+    // a deadlock, and it could be the person's.
+    const [seen] = await tx.select().from(recurrences).where(mine);
+    if (!seen) return "gone";
+    await lockStagedDraftReferences(tx, actor, [seen.shape]);
     // Skipping rather than queueing is what lets schedulers scale out. Every
     // replica reads the same due list, so without this each row would be worked
     // once and waited on by everybody else, and N replicas would do one
@@ -250,18 +258,18 @@ export async function proposeDueOccurrences(
     const [row] = await tx
       .select()
       .from(recurrences)
-      .where(and(eq(recurrences.id, recurrenceId), eq(recurrences.userId, actor.userId)))
+      .where(mine)
       .for("update", { skipLocked: true });
     if (!row) {
       // Absent and locked are the same empty result, so they are told apart by
       // asking again without the lock. A row that is genuinely gone was deleted
       // between the due list and here, and the tick counts the two differently.
-      const [exists] = await tx
-        .select({ id: recurrences.id })
-        .from(recurrences)
-        .where(and(eq(recurrences.id, recurrenceId), eq(recurrences.userId, actor.userId)));
+      const [exists] = await tx.select({ id: recurrences.id }).from(recurrences).where(mine);
       return exists ? "claimed_elsewhere" : "gone";
     }
+    // Edited in between, so the locks above may be for accounts it no longer
+    // names. It is still due, and the next tick reads what it says now.
+    if (row.version !== seen.version) return "claimed_elsewhere";
 
     const occurrences = occurrencesBetween(ruleOf(row), scheduleCursor(row), today, limit);
     if (!occurrences.length) return "nothing_due";

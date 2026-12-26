@@ -23,7 +23,9 @@ function rowFilter(report: FlowReportName, key: string | undefined, subject: { i
   const ofKind = sql`and a.system_kind::text = ${kind}`;
   if (named === undefined) return ofKind;
   const unfiled = flowRow(report, kind, { id: null, name: null }).key;
-  if (report === "income-expense" || (!/^[0-9a-f-]{36}$/.test(named) && key !== unfiled)) {
+  // An id, or the word for having none, which the schema has held it to.
+  const isId = named.includes("-");
+  if (report === "income-expense" || (!isId && key !== unfiled)) {
     throw validationError("That row is not on this report. Use a key the report itself returned.", {
       report,
       row: key,

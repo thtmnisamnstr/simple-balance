@@ -59,6 +59,7 @@ import TemplateDetailPage from "./pages/TemplateDetailPage.js";
 import RecurrencesPage from "./pages/RecurrencesPage.js";
 import TemplatesPage from "./pages/TemplatesPage.js";
 import { AdSlot, HouseAd } from "./ads.js";
+import { useSearchAsRead } from "./SavedFilters.js";
 import { PlanPage } from "./pages/PlanPage.js";
 import SettingsPage from "./pages/SettingsPage.js";
 import StagingPage from "./pages/StagingPage.js";
@@ -962,6 +963,7 @@ function Shell({ session }: { session: Session }) {
   });
   const [mobileNav, setMobileNav] = useState(false);
   const location = useLocation();
+  const searchAsRead = useSearchAsRead();
   const main = useRef<HTMLElement>(null);
 
   /**
@@ -1109,7 +1111,7 @@ function Shell({ session }: { session: Session }) {
               key={to}
               // The date range travels; a payee name does not, nor what the page
               // being left was narrowed to.
-              to={{ pathname: to, search: betweenPages(location.search) }}
+              to={{ pathname: to, search: betweenPages(searchAsRead) }}
               end={end}
               onClick={() => {
                 if (to !== location.pathname) closingForNavigation.current = true;

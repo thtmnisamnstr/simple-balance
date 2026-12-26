@@ -10,6 +10,7 @@ import { ledgerFileKinds } from "../../src/shared/ledger-file.js";
 import { getDb } from "../../src/server/db/client.js";
 import { auditEvents, postings, stagedTransactions, user } from "../../src/server/db/schema.js";
 import { createAccount, listAccounts } from "../../src/server/services/accounts.js";
+import { BATCH_ROWS } from "../../src/server/db/fair-share.js";
 import { exportTransactionsCsv, stageCsv } from "../../src/server/services/import-export.js";
 import {
   addLedgerFile,
@@ -408,6 +409,61 @@ integration("tags", () => {
       expect((await editAll([full], { addTagNames: ["tag 3"] })).updatedCount).toBe(0);
     });
 
+    /**
+     * A tag goes with the last thing that carries it, and here that is in the
+     * first batch. The one after it found no such tag and turned every row
+     * down, on that request and on each sent again to finish it.
+     */
+    it("come off more rows than one batch holds, whichever batch has the last of them", async () => {
+      const rows = BATCH_ROWS + 20;
+      const waiting = await stagedFrom(actor, {
+        csv: [
+          "Date,Payee,Amount",
+          ...Array.from({ length: rows }, (_, row) => `2026-02-01,Shop ${row},-1.00`),
+        ].join("\n"),
+        fileName: "many.csv",
+        defaultAccountId: checking,
+        mapping: { date: "Date", payee: "Payee", amount: "Amount" },
+        idempotencyKey: key(),
+      });
+      const [first, ...others] = [...waiting].sort();
+      const entry = await enter({ tagNames: ["Trip"] });
+      const trip = await named("Trip");
+      const { draft } = await getStage(actor, first!);
+      await updateStage(actor, first!, {
+        draft: { ...draft, tagIds: [trip.id] },
+        expectedVersion: 1,
+      });
+      await updateTransaction(actor, entry.id, {
+        draft: spent({ tagNames: [] }),
+        expectedVersion: entry.version,
+      });
+      const queue = [{ id: first!, version: 2 }, ...others.map((id) => ({ id, version: 1 }))];
+      const unwanted = { removeTagIds: [randomUUID()], date: "2026-02-02" };
+      const editQueue = (patch: Extra) =>
+        bulkEditStages(actor, { selection: picked(...queue), patch, idempotencyKey: key() });
+      await expect(editQueue(unwanted)).rejects.toThrow(/^That tag was not found/);
+      expect(await editQueue({ removeTagIds: [trip.id], date: "2026-02-02" })).toMatchObject({
+        updatedCount: rows,
+      });
+      expect(await names()).toEqual([]);
+
+      const { committed } = (await commit(
+        ...queue.map(({ id, version }) => ({ id, version: version + 1 })),
+      )) as { committed: { transactionId: string }[] };
+      const books = committed
+        .map(({ transactionId }) => ({ id: transactionId, version: 1 }))
+        .sort((left, right) => (left.id < right.id ? -1 : 1));
+      await editAll(books.slice(0, 1), { addTagNames: ["Trip"] });
+      books[0]!.version = 2;
+      await expect(editAll(books, unwanted)).rejects.toThrow(/^That tag was not found/);
+      const { id } = await named("Trip");
+      expect((await editAll(books, { removeTagIds: [id], date: "2026-02-03" })).updatedCount).toBe(
+        rows,
+      );
+      expect(await names()).toEqual([]);
+    }, 60_000);
+
     it("select by tag, the whole of a filter", async () => {
       await enter({ tagNames: ["Italy trip"] });
       await enter({ tagNames: ["Italy trip"], payee: "Hotel" });
@@ -618,6 +674,10 @@ integration("tags", () => {
         expectedVersion: renamed.version,
       });
       expect(same.version).toBe(renamed.version);
+      // The template and the recurring transaction name it by its id, so
+      // neither of them changed and neither has a line in the history saying so.
+      expect(await history(all.template.id)).toHaveLength(1);
+      expect(await history(all.recurrence.id)).toHaveLength(1);
       await enter({ tagNames: ["Work"] });
       await expect(
         updateTag(actor, all.id, { name: "WORK", expectedVersion: renamed.version }),
@@ -878,6 +938,38 @@ integration("tags", () => {
     });
   });
 
+  it("a join that would leave more links or tags than one entry holds says which", async () => {
+    const pair = async (out: Extra, into: Extra) => {
+      const from = await enter({ amount: "75", ...out });
+      const to = await createStage(actor, {
+        idempotencyKey: key(),
+        draft: {
+          type: "deposit",
+          date: "2026-03-04",
+          payee: "Arrived",
+          toAccountId: savings,
+          amount: "75",
+          ...into,
+        },
+      });
+      return joinTransfer(actor, {
+        stagedId: to.id,
+        expectedVersion: to.version,
+        other: { kind: "committed", id: from.id, expectedVersion: from.version },
+        idempotencyKey: key(),
+      });
+    };
+    const links = (from: string) => [1, 2, 3].map((each) => `https://example.com/${from}/${each}`);
+    await expect(pair({ links: links("a") }, { links: links("b") })).rejects.toThrow(
+      "Together these two have 6 links, and one transaction holds 5. Take some off one of them first.",
+    );
+    const tagged = (from: string) =>
+      Array.from({ length: MAX_ENTRY_TAGS - 5 }, (_, each) => `${from} ${each}`);
+    await expect(pair({ tagNames: tagged("a") }, { tagNames: tagged("b") })).rejects.toThrow(
+      /^Together these two have 30 tags, and one transaction holds 20\./,
+    );
+  });
+
   describe("proposed on an entry that is there", () => {
     it("are shown by name, new ones marked, and made by the commit", async () => {
       const entry = await enter({ tagNames: ["Work"] });
@@ -993,6 +1085,20 @@ integration("tags", () => {
         ({ draft }) => draft.tagNames,
       );
       expect(drafts).toEqual([["Italy trip", "Work"], undefined]);
+    });
+
+    it("count toward what one Simple Balance file may carry by name, as they are in it", async () => {
+      const long = Array.from({ length: MAX_ENTRY_TAGS }, (_, each) => `${each}`.padEnd(110, "x"));
+      const size = (kind: "entries" | "staged", maxContentBytes: number) =>
+        exportLedgerFile(actor, { kinds: [kind] }, { maxRows: 100, maxContentBytes });
+      const [whole, part] = [long.slice(0, 10), long.slice(10)];
+      await enter({ tagNames: whole });
+      await enter({ legs: [{ amount: "20", tagNames: part }, { amount: "10" }] });
+      await stage({ tagIds: await Promise.all(whole.map(async (name) => (await named(name)).id)) });
+      // Ten names of 110 characters are 1,100, and their ids are under 400.
+      await expect(size("entries", 2_000)).rejects.toThrow(/one export carries at most 2,000/);
+      await expect(size("staged", 1_000)).rejects.toThrow(/one export carries at most 1,000/);
+      expect((await size("entries", 4_000)).rowCount).toBe(2);
     });
 
     it("survive a Simple Balance file, added or moved, with what repeats them", async () => {

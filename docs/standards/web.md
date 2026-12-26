@@ -1,7 +1,7 @@
 # Web
 
 The browser app. A React 19 single-page app with a hand-rolled router, TanStack
-Query for server state, and 6,199 lines of hand-written CSS in
+Query for server state, and 6,539 lines of hand-written CSS in
 `src/client/styles.css`. No component library, no CSS framework, no token build
 step, and none is coming, so every rule here has to be reachable with plain CSS
 custom properties and components written by hand.
@@ -38,19 +38,21 @@ on a token declared but never used.
 **House, and already enforced.** Every color lives in exactly three blocks at
 the top of `src/client/styles.css`. Nothing in a specification or in
 `AGENTS.md` requires this structure; the test and the reasoning at
-`styles.css:73-92` are what carry it.
+`styles.css:73-94` are what carry it.
 
 | Block | Lines | Answers |
 | --- | --- | --- |
-| `:root` | `styles.css:93-161` | The light values, unconditional, and therefore also the fallback for a browser that supports neither mechanism below |
-| `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` | `styles.css:163-230` | What does the machine want |
-| `:root[data-theme="dark"]` | `styles.css:232-294` | What did the person choose |
+| `:root` | `styles.css:95-163` | The light values, unconditional, and therefore also the fallback for a browser that supports neither mechanism below |
+| `@media screen and (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` | `styles.css:165-232` | What does the machine want |
+| `@media screen { :root[data-theme="dark"] }` | `styles.css:234-298` | What did the person choose |
 
 The two dark blocks carry the same declarations on purpose and cannot be merged:
 either can be true without the other, the media one excludes an explicit light
 choice so light on a dark machine still wins, and the attribute one is written
-last so it wins on the way back. The reasoning is already in the file at
-`styles.css:73-92`.
+last so it wins on the way back. Both are for a screen alone, so a page prints
+in the light colors whichever theme it is in: no browser prints a background,
+and what was left of a dark page was gray text on white at under 3:1. The
+reasoning is already in the file at `styles.css:73-94`.
 
 A token is added to all three blocks in the same change. A token in one block
 and not another is invisible in review and obvious to whoever is using it.
@@ -75,7 +77,7 @@ it twice. A spacing step qualifies because a gap that is 11px on one card and
 12px on the next is not a decision, it is two accidents. A one-off geometry
 value does not qualify: nine of the ten inline `style` props in the client
 (`charts.tsx:276`, `charts.tsx:325`, `components.tsx:997`,
-`components.tsx:1574`, `BudgetsPage.tsx:1488`, `CurrencyOverview.tsx:168`,
+`components.tsx:1575`, `BudgetsPage.tsx:1488`, `CurrencyOverview.tsx:168`,
 `DashboardPage.tsx:356`, `DashboardPage.tsx:406`, `DashboardPage.tsx:452`) are
 runtime geometry — a bar's width, a chart's offset — and are correct as they
 are.
@@ -84,7 +86,7 @@ are.
 like one of the nine. `ads.tsx:143` writes `display: block` on the AdSense
 `<ins>`, which is how Google documents its own tag, and the stylesheet then
 outranks it deliberately: an unfilled unit is collapsed by
-`styles.css:4280-4282` with `!important`, because an important declaration is
+`styles.css:4502-4504` with `!important`, because an important declaration is
 the one thing that beats an inline style. So this prop is a vendor requirement
 held in check by a rule written against it, which is a decision rather than a
 coordinate, and nothing about the token rule covers it.
@@ -162,14 +164,14 @@ anything.
 did not when freezing first gave a reason to disable the row icons in the
 transaction list and the items inside an account's row menu. Each sets its own
 `color`, `background` and `cursor` — `.row-actions button`
-(`styles.css:2525-2535`), `.menu-popover button` (`styles.css:2031-2045`) and
-`.link-button` (`styles.css:3822-3831`) — so the browser's disabled rendering
+(`styles.css:2743-2753`), `.menu-popover button` (`styles.css:2137-2151`) and
+`.link-button` (`styles.css:4044-4053`) — so the browser's disabled rendering
 was overridden exactly as `.input`'s was, and a dead control was
 pixel-identical to a live one down to the hover fill. The house answer applies
-unchanged and is now written three times, at `styles.css:2591-2594`,
-`:2065-2068` and `:3845-3848`: `cursor: not-allowed` and `.button`'s own
-`opacity: 0.5` (`:682-685`), read from there rather than chosen again —
-the pagination controls' `0.45` (`:1972-1975`) is the one divergence and is not
+unchanged and is now written three times, at `styles.css:2809-2812`,
+`:2171-2174` and `:4067-4070`: `cursor: not-allowed` and `.button`'s own
+`opacity: 0.5` (`:687-690`), read from there rather than chosen again —
+the pagination controls' `0.45` (`:2078-2081`) is the one divergence and is not
 the number to copy.
 
 The third was found rather than remembered, and how it was found is the rule
@@ -182,7 +184,7 @@ stylesheet keeps. What names it is the source — every element rendered with a
 has to come from.
 
 The hover half is done by narrowing rather than by answering: the three hover
-rules became `:hover:not(:disabled)` (`:2581-2584`, `:2050-2053`, `:3835-3837`)
+rules became `:hover:not(:disabled)` (`:2799-2802`, `:2156-2159`, `:4057-4059`)
 instead of gaining a second rule that repaints what the first painted. Two
 rules fighting leaves both spellings live and makes the next hover state added
 to that family remember the second one. This is the shape for any family that
@@ -280,7 +282,7 @@ is where the next darkening of a subtle fill will break something. It is used at
 text is author-styled here deliberately, so SC 1.4.3 applies to it; it was
 `--ink` on `--green-line-strong`, which is 4.59:1 in light and **2.59:1 in
 dark**. It now takes the fill-and-on-accent pair the primary button already uses
-(`styles.css:302-308`) rather than making a third decision, so it is the last
+(`styles.css:306-312`) rather than making a third decision, so it is the last
 row of the table above rather than a row of its own.
 
 *Checked by:* `tests/contrast.test.ts`, which derives the pairs rather than
@@ -319,12 +321,12 @@ The rule for this stylesheet: **`--line-strong` for a control edge,
 | `--green-fill` on `--track` | 5.42 | 3.73 |
 
 **Settled.** The reasoning is written out twice in the file, at
-`styles.css:1032-1040` for `.input` and at `styles.css:4800-4806` for
+`styles.css:1037-1045` for `.input` and at `styles.css:5022-5028` for
 `.chart-zero`, and it had been applied to two of the eighteen
 `border: 1px solid var(--line…)` rules. Six control edges have now joined them —
 `.pagination-step`, `.sort-direction`, `.bulk-edit-field`, `.transaction-type`,
 `.commit-choice label` and `.report-tab` — along with `.button-secondary`
-(`styles.css:825`) and `.file-drop` (`styles.css:3021`), both of which rested on
+(`styles.css:830`) and `.file-drop` (`styles.css:3239`), both of which rested on
 the failing token and reached the compliant one only on hover. Both now hold it
 at rest, as `.input` already did; their hover states also shift `background`, so
 the hover affordance survives the change.
@@ -410,11 +412,11 @@ section is a proposal, and says so.
 
 **House, and a proposal rather than a rule until the tokens exist.**
 
-Today: 402 padding, margin and gap declarations across **35 distinct pixel
+Today: 432 padding, margin and gap declarations across **35 distinct pixel
 values**, running 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
 19, 20, 21, 22, 24, 26, 28, 30, 32, 34, 35, 38, 42, 48, 55, 72, 248. `gap` alone
-takes 16 distinct single values, the commonest being 8px twenty-three times,
-12px twenty-one, 10px seventeen, 24px eleven and 6px ten. Nine, eleven, thirteen
+takes 17 distinct single values, the commonest being 8px twenty-four times,
+12px twenty-two, 10px nineteen, 24px twelve and 6px eleven. Nine, eleven, thirteen
 and seventeen pixels are not decisions.
 
 Proposed ramp, nine steps, Carbon-shaped rather than GOV.UK-shaped because a
@@ -444,7 +446,7 @@ of it.**
 
 ### 3.2 Radius
 
-Today: 69 declarations across **19 distinct values**. No two cards match:
+Today: 73 declarations across **19 distinct values**. No two cards match:
 `.metric-card` at 11px, `.table-card` at 12px, `.panel` and `.account-card` at
 13px, `.modal` at 15px, `.auth-ledger-card` at 18px, `.auth-art` at 20px.
 `.balance-snapshot` used to be a second 11px card beside `.metric-card`, and
@@ -464,7 +466,7 @@ of what is here, and it is four steps plus a pill:
 
 ### 3.3 Type
 
-Today: 142 `font-size` declarations across ten pixel values (8, 11, 12, 13, 14,
+Today: 150 `font-size` declarations across ten pixel values (8, 11, 12, 13, 14,
 15, 16, 17, 20, 32) plus two `clamp()` expressions. The 8px is on paper alone,
 where a year of months has to fit the width of a sheet (15).
 
@@ -483,22 +485,22 @@ point rather than inventing one.
 
 Name the productive set and the expressive set separately. The expressive set
 has two members and both are the `clamp()` expressions counted above:
-`clamp(28px, 3.2vw, 40px)` on `.page-header h1` (`styles.css:621`), which is the
+`clamp(28px, 3.2vw, 40px)` on `.page-header h1` (`styles.css:626`), which is the
 `<h1>` of every page, and `clamp(35px, 4vw, 52px)` on the sign-in shell
-(`styles.css:3701`). The page title is deliberately outside the productive ramp
+(`styles.css:3923`). The page title is deliberately outside the productive ramp
 because it is the one size that answers to the viewport rather than to the
 scale. Naming both is what stops a display size leaking into a page of
 accounts.
 
 ### 3.4 Weight
 
-Today: **37 `font-weight` declarations carrying 14 distinct values**: 400, 500,
+Today: **42 `font-weight` declarations carrying 14 distinct values**: 400, 500,
 570, 600, 620, 630, 650, 660, 700, 720, 730, 750, 760, 780. That is very nearly
 a weight per component.
 
 Four steps, and no others: 400, 500, 600, 700. The strongest argument for this
-is not taste. Inter is named first in the stack (`styles.css:95-97`) and never
-loaded (section 5), and `font-synthesis: none` is set at `styles.css:100`, so
+is not taste. Inter is named first in the stack (`styles.css:97-99`) and never
+loaded (section 5), and `font-synthesis: none` is set at `styles.css:102`, so
 the fourteen numeric weights already collapse to whatever the fallback system
 font ships. Most of the fourteen are indistinguishable on screen today.
 
@@ -515,21 +517,21 @@ alone is chosen against:
 
 | Value | What sits there |
 | --- | --- |
-| 1 | A decoration inside a card — the search icon (`styles.css:2113`), the sign-in art (`:4001`) |
-| 2 | A header sticking inside its own scroller — the modal header (`:2913`), the sign-in card (`:3686`) |
-| 5 | A bar pinned to the window's foot — the house ad's slot (`styles.css:4305`), over a card's decorations and under every popover, so the row menu opens over it from the last row in view |
-| 10 | A popover over the page — the row menu (`:2008`) |
+| 1 | A decoration inside a card — the search icon (`styles.css:2331`), the sign-in art (`:4223`) |
+| 2 | A header sticking inside its own scroller — the modal header (`:3131`), the sign-in card (`:3908`) |
+| 5 | A bar pinned to the window's foot — the house ad's slot (`styles.css:4527`), over a card's decorations and under every popover, so the row menu opens over it from the last row in view |
+| 10 | A popover over the page — the row menu (`:2114`) |
 | 11 | The pinned cell a row menu opened from, while it is open. A pinned cell is a layer of its own and the popover stacks inside it, so the pinned cells of the rows below painted over the menu |
 | 12 | A popover from the bar over a list — the filter menus (7.6), which fall across the rows below and over the menu a row left open |
-| 15 | The mobile header, below 780px (`:5792`) |
-| 20 | A bar sticking over a list — the merge panel (`:3559`) |
-| 25 | The mobile nav scrim, which covers everything above except the drawer (`:5782`) |
-| 30 | The sidebar itself (`:364`) |
-| 40 | The skip link (`:4087`), above everything because it is the first thing a keyboard user meets |
+| 15 | The mobile header, below 780px (`:6084`) |
+| 20 | A bar sticking over a list — the merge panel (`:3781`) |
+| 25 | The mobile nav scrim, which covers everything above except the drawer (`:6074`) |
+| 30 | The sidebar itself (`:369`) |
+| 40 | The skip link (`:4309`), above everything because it is the first thing a keyboard user meets |
 
 **Two of the eight were on neither the ladder nor the comment that reproduces
 it**, which is the failure this section was written about, one release on. The
-copy above `.sidebar` (`styles.css:348-360`) still lacks those two: it was
+copy above `.sidebar` (`styles.css:352-365`) still lacks those two: it was
 written when 15 and 40 did not exist, and neither arrival was read against it.
 The ninth value, the house ad's 5, the tenth, the pinned cell's 11, and the
 eleventh, the filter menu's 12, arrived the other way — each chosen against this
@@ -569,8 +571,8 @@ this section came apart.
 ### 3.6 Breakpoints
 
 Four hardcoded max-widths, all four now contiguous at the foot of the
-stylesheet in descending order: 1050px (`styles.css:5515`), 980px
-(`styles.css:5744`), 780px (`styles.css:5751`) and 560px (`styles.css:5918`).
+stylesheet in descending order: 1050px (`styles.css:5807`), 980px
+(`styles.css:6036`), 780px (`styles.css:6043`) and 560px (`styles.css:6210`).
 Putting them in one place was section 7.3's doing; how many of them there should
 be is still this section's question. One height condition is nested inside the
 780px block, for the house ad (15), and qualifies that step rather than adding
@@ -596,11 +598,11 @@ prevent.
 
 Today there are no motion tokens. Transitions are written inline at 120ms (six
 declarations), 140ms (one) and 180ms (the mobile drawer's `transform`, with
-`visibility` held until it ends on the way out, `styles.css:5757-5759`), and
+`visibility` held until it ends on the way out, `styles.css:6049-6051`), and
 there are two reduced-motion
-blocks: `styles.css:895-898`, which turns off the skeleton shimmer specifically
+blocks: `styles.css:900-903`, which turns off the skeleton shimmer specifically
 and stays beside `.skeleton` on purpose rather than joining the responsive body
-(section 7.3), and `styles.css:6114-6132`, a blanket rule setting
+(section 7.3), and `styles.css:6406-6424`, a blanket rule setting
 `animation-duration`, `transition-duration` and `scroll-behavior` on
 everything, followed since the house ad by a second rule that removes its
 entrance outright (4.1).
@@ -608,7 +610,7 @@ entrance outright (4.1).
 The house ad's entrance is the first population the tokens would have had, and
 it is written in literals anyway: six beats of 800, 500 and 700ms, their delays
 on a 120ms step from 360ms to 2280ms, and one easing,
-`cubic-bezier(0.2, 0.7, 0.2, 1)`, for all six (`styles.css:4624-4654`).
+`cubic-bezier(0.2, 0.7, 0.2, 1)`, for all six (`styles.css:4846-4876`).
 `tests/theme-tokens.test.ts` requires every `var()` to be a token declared in
 all three color blocks, and a step in one component's story is not a color, so
 the custom properties the prototype carried could not be committed. That is
@@ -624,7 +626,7 @@ was the oversight. A slow rotation is acceptable under `reduce`, which asks for
 minimized non-essential motion; no indicator is not.
 
 The spinner now swaps its rotation for an opacity pulse rather than stopping
-(`styles.css:905-918`), which carries the same meaning with no motion across the
+(`styles.css:910-923`), which carries the same meaning with no motion across the
 screen — the thing the preference is actually about.
 
 *Checked by:* `tests/styles-skeleton.test.ts`, twice. The shimmer animation
@@ -645,7 +647,7 @@ motion. The house ad is the one entrance in the product, and every clause of
 that sentence is a defect it would otherwise have had.
 
 - **The finished picture is the unanimated one.** Every keyframe says only
-  where a thing starts (`styles.css:4663-4704`), so jsdom, a browser with no
+  where a thing starts (`styles.css:4885-4926`), so jsdom, a browser with no
   `IntersectionObserver` and anybody who asked for reduced motion see the
   finished ad because nothing armed it. The obvious alternative — the first
   frame as the drawing's own geometry, and keyframes that carry it to the
@@ -664,7 +666,7 @@ that sentence is a defect it would otherwise have had.
   drawing and then take two accounts away.
 - **Never armed under reduced motion, and removed rather than shortened if the
   preference arrives afterwards.** The second rule in the foot block
-  (`styles.css:6124-6131`) sets `animation: none` on the moving parts, so a
+  (`styles.css:6416-6423`) sets `animation: none` on the moving parts, so a
   preference turned on mid-story ends it in the finished picture.
 - **Retired when the last beat ends or is cancelled** (`ads.tsx:265-270`).
   Hiding an element discards its animations and showing it again starts them
@@ -694,7 +696,7 @@ own — nothing finds an entrance by what it is.
 
 **House, and a live inconsistency.** The stack is
 `Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-sans-serif` at `styles.css:95-97`. **Inter is never loaded.** There is no
+sans-serif` at `styles.css:97-99`. **Inter is never loaded.** There is no
 `@font-face` in the stylesheet, no font file in `public/` (which holds
 `apple-touch-icon.png`, `favicon.svg` and `theme-boot.js`), and no stylesheet
 link. On the policy every page carries by default the Content-Security-Policy
@@ -1015,7 +1017,7 @@ Two exist, and they are the two halves of the rule.
   fills it is an advertiser's creative inside a cross-origin iframe; there is no
   theming interface to pass and no prospect of one. Naming it is the whole
   obligation, and what follows from the naming is that the slot is collapsed
-  when it is empty (`styles.css:4280-4286`) rather than left as a light band.
+  when it is empty (`styles.css:4502-4508`) rather than left as a light band.
 
 **The obvious alternative is what 6.1 used to say**: the markup is somebody
 else's, so the surface is out of scope. That is right about the markup and wrong
@@ -1084,7 +1086,7 @@ there silently outranked the responsive overrides above it —
 would have lost to `.chart-grid` written later, with nothing on screen to say
 why. `.report-tabs` and the chart grid appear in no breakpoint block, and
 neither is a gap. `.report-tabs` carries `flex-wrap: wrap`
-(`styles.css:4191-4195`), which reflows at every width rather than at three
+(`styles.css:4413-4417`), which reflows at every width rather than at three
 chosen ones and is the better answer; and `.chart-grid` is an SVG stroke with no
 layout to change. This sentence used to call both a gap "somebody can fill",
 which is how a list of work comes to include work nobody should do — the
@@ -1100,7 +1102,7 @@ prevent is a *component rule after the responsive body*.
 
 The four breakpoints run in descending order at the foot of the file, each under
 the comment naming its constant, then the blanket reduced-motion block
-(`styles.css:6114-6132`), then the print block (`:6157-6199`) and nothing after
+(`styles.css:6406-6424`), then the print block (`:6449-6539`) and nothing after
 it. **Print is last and that is the rule, not an accident of when it arrived**:
 it is the one query that describes a different medium rather than a different
 width or preference, so anything it needs to undo has already been written.
@@ -1124,7 +1126,7 @@ the font rather than on a measured column. The one condition it needed that no
 width could express — a window both narrow and short, where the bar stops
 being pinned (15), and the merge panel with it — is a `max-height` query nested
 inside the 780 block
-(`styles.css:5905-5914`), so it adds no step and qualifies the one it sits in.
+(`styles.css:6197-6206`), so it adds no step and qualifies the one it sits in.
 
 *Checked by:* `tests/styles-order.test.ts` asserts that every top-level
 construct from the first `@media (max-width` block onward is an at-rule, that
@@ -1184,7 +1186,7 @@ the remaining work, and it is work that has to be looked at: it changes the
 inside of some thirty panels at once and jsdom can see none of it.
 
 **Flex rather than grid, and it is load-bearing rather than taste.**
-`.merge-panel` (`styles.css:3549`) is `position: sticky` and sits at page level
+`.merge-panel` (`styles.css:3771`) is `position: sticky` and sits at page level
 on Categories and Payees. A sticky *grid item* is bounded by its own grid area,
 which in a single-column grid is its own height, so it would stop following the
 list with nothing on screen to say why. A sticky *flex item* is bounded by the
@@ -1276,14 +1278,14 @@ a fact that varies goes to a `Badge` in `actions`.**
   the honest state rather than a decision — a payee is not a reporting dimension
   in this product, so there is nothing to read without building one.
 
-**The actions wrap; they never push.** `.page-heading` wraps (`styles.css:610`)
-and `.page-actions` keeps the right edge with `margin-left: auto` (`:648`), so
+**The actions wrap; they never push.** `.page-heading` wraps (`styles.css:615`)
+and `.page-actions` keeps the right edge with `margin-left: auto` (`:653`), so
 actions that do not fit beside the title drop to a row of their own instead of
 holding their width. Staged with a duplicate waiting has the longest set in the
 product, and it was 59px wider than an 820px window with its title squeezed onto
 two lines — which `reflow.spec.ts` never saw, because it visits Staged with
 nothing waiting. Below 780px each action takes an equal share of a full-width
-row with a floor at its own label (`styles.css:5828`): a zero basis always fits,
+row with a floor at its own label (`styles.css:6120`): a zero basis always fits,
 so without the floor the row could not wrap and "Review 2 possible duplicates"
 broke inside its own button.
 
@@ -1334,11 +1336,12 @@ wrapped — which is the difference that breaks rather than the one that shows,
 because `.search-box` is `min-width: 260px` and `.select` is 130px, so between
 roughly 560px and 900px four pages held a bar that could neither shrink nor
 wrap. It is **one class, one gap and `flex-wrap: wrap`** now, and the other two
-names are deleted. A select in the bar is capped at 240px, because a native
-select is as wide as its widest option and two bars carry options nobody
-wrote — Staged's batches, a file name with a timestamp and counts, and the
-register's account names — so Staged's fifth control dropped to a line of its
-own at 1440; the cap lifts below 560px, where each select fills its row.
+names are deleted. A select in the bar is capped at 160px, because a native
+select is as wide as its widest option and Staged's batches are options nobody
+wrote — a file name with a timestamp and counts — so its last control dropped to
+a line of its own at 1440. The account and tag menus are the same 160px wide,
+which is what lets Staged's six controls share one line; it was 240px until the
+tag filter made them six. The cap lifts below 560px, where each fills its row.
 
 Four more things this section is no longer silent about, each of which had
 drifted into two answers:
@@ -1416,7 +1419,7 @@ behind it.
 
 **All three units sit outside `<main>` and below it, each as its own labeled
 `<aside>`, and none is hidden from assistive technology**
-(`App.tsx:1251-1279`, the markup at `ads.tsx:132-149` and `:314-346`). Two are
+(`App.tsx:1260-1288`, the markup at `ads.tsx:132-149` and `:314-346`). Two are
 AdSense's, the banner and the footer, and the third is the house ad, which the
 server never sends beside them, so a page carries AdSense or the house ad and
 never both.
@@ -1425,7 +1428,7 @@ Three decisions, and each has an obvious alternative that is wrong for a
 different reason.
 
 - **Outside the main landmark, not inside it.** `<main>` is what the skip link
-  targets (`App.tsx:1077`) and what focus moves to on every route change (13.3),
+  targets (`App.tsx:1083`) and what focus moves to on every route change (13.3),
   and a screen reader entering a landmark reads from its top. A slot inside it
   therefore puts an advertisement in front of the page on **every** navigation,
   for exactly the people who reached it by skipping the navigation — the ones
@@ -1455,10 +1458,10 @@ tokens the sign-in panel uses, declared in all three color blocks, so 1.2
 applies to it in full rather than through a collapse rule.
 
 **Only the first-party unit is pinned.** The house ad is the column's last
-child, and its slot sticks to the window's foot (`styles.css:4303-4309`):
+child, and its slot sticks to the window's foot (`styles.css:4525-4531`):
 on screen while the page scrolls, resting below the content at the end of a
 long page, and on the window's foot under a short one, because the column
-becomes a flex column only while the bar is in it (`styles.css:4317-4320`) and
+becomes a flex column only while the bar is in it (`styles.css:4539-4542`) and
 `margin-top: auto` takes up the slack. Every other page keeps the block layout
 it had, and a page with the bar lays its content out exactly as a page without
 it. An AdSense unit is never pinned. A frame of somebody else's content that
@@ -1707,7 +1710,7 @@ next submit — clearing it as somebody types would be judging a field while the
 type in it, which the timing rule above refuses — with one exception a form with
 a mode switch needs: a switch that changes which fields are on the form takes
 the refusal with it. The export's scope, its range, its account detail and the
-two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1478`).
+two boxes the range depends on each do (`src/client/pages/ImportPage.tsx:1489`).
 Left up, the refusal named a date field that was no longer there — a summary
 link focusing nothing — or sat beside a form whose own button now said
 something else was wrong.
@@ -1777,8 +1780,8 @@ anchors to the failing field, and each failing field says its own sentence
 again beside itself. Both landed after the 0.2.0 sandbox smoke test found
 refusals only at the top of the form. The two things this note used to name as
 missing are what made it possible. The path is kept: `ApiClientError.issues`
-(`src/client/api.ts:58`) carries each sentence with the dotted request path it
-is about, and `errorIssues` (`:196`) hands the summary that list, with `path:
+(`src/client/api.ts:61`) carries each sentence with the dotted request path it
+is about, and `errorIssues` (`:199`) hands the summary that list, with `path:
 null` for anything that is not a field's — a duplicate-name conflict, a network
 failure. And there is a registry, per form rather than per page: `Form` and
 `FormErrors` (`src/client/components.tsx:465-486`) put one refusal in a context
@@ -1898,7 +1901,7 @@ float. GOV.UK's reasons (accidental scroll increments, no feedback on a
 non-numeric entry) are secondary and point the same way.
 
 **Scope this exactly.** A blanket ban on `type="number"` in the client would
-fail on correct code: `src/client/forms.tsx:1559` and `:3385` use it for the
+fail on correct code: `src/client/forms.tsx:1634` and `:3502` use it for the
 template reminder's interval and the recurrence's, both with `min` and `max`,
 and the budget form gives it to the averaging rule's window of periods through
 a spread of props; each is an integer count where a spinner is arguably right. The rule is: no `type="number"` on a field bound to a
@@ -2039,13 +2042,13 @@ checklist so it means something.
 generated by `useId()` inside a `role="radiogroup"` container that has a name of
 its own: an `aria-label`, or `aria-labelledby` pointing at visible words where
 the group asks a question nothing else on screen asks. The new-category kind
-question is that case (`src/client/forms.tsx:808-813`): with an `aria-label`
+question is that case (`src/client/forms.tsx:820-825`): with an `aria-label`
 alone, a sighted person met two radio buttons with nothing saying what they were
 choosing between. A constant name is forbidden, because two instances of one
 form can be on a page at once and a shared name silently merges them.
 
-`TransactionTypeChoice` (`src/client/forms.tsx:587`, the group markup at
-`:632`) is the reference
+`TransactionTypeChoice` (`src/client/forms.tsx:599`, the group markup at
+`:644`) is the reference
 implementation: a real radio group with roving tabindex and arrow, Home and End
 handling that wraps at both ends when a type is mandatory, `aria-pressed`
 toggles when "no type" is a real answer, and a discriminated union prop pair so
@@ -2062,7 +2065,7 @@ renders once a new category is named, so its visible wording is held by
 ### 8.9 Comboboxes
 
 **House, settled.** An input offering a `<datalist>` declares no widget ARIA of
-its own: `src/client/forms.tsx:382`, `:743` and `src/client/bulk-edit.tsx:97`
+its own: `src/client/forms.tsx:391`, `:755` and `src/client/bulk-edit.tsx:108`
 carry `list`, plus an `aria-label` where no visible `<label>` wraps them — a
 name, which every control owes, not a role. All three used to add
 `role="combobox"`, `aria-autocomplete="list"` and
@@ -2079,7 +2082,7 @@ semantics, and add ARIA only where there is no native element to lean on.
 `TransactionForm` used to re-implement the payee combobox byte for byte, which
 is exactly what `PayeeInput`'s docstring exists to prevent — a second copy is a
 second answer to "what counts as the same payee". The copy is retired
-(`forms.tsx:2529-2532` now renders the component under a comment saying so),
+(`forms.tsx:2626-2629` now renders the component under a comment saying so),
 and 6.1's inventory listing `PayeeInput` is what gives the duplicate check a
 row to fire against next time.
 
@@ -2095,13 +2098,13 @@ same query passes in a browser — which is why the browser tier owns that check
 comments that first specified it.** The queue is where imports get repaired,
 and repairing a date or a payee through the full modal is four clicks for a
 one-word change, so a row's date, payee, category and amount cells open an
-editor in place (`src/client/pages/StagingPage.tsx:735-745`). The pattern has
+editor in place (`src/client/pages/StagingPage.tsx:755-765`). The pattern has
 six rules, and each exists because the obvious alternative shipped a bug or an
 inconsistency during review:
 
 1. **The editors are the modal's own components, never copies.** The cells
    render `PayeeInput` and `CategoryPicker` through the `onCommit`/`onCancel`
-   API added for exactly this (`src/client/forms.tsx:363-369`), and the write
+   API added for exactly this (`src/client/forms.tsx:372-378`), and the write
    is the same PUT the modal sends — the whole draft plus the expected
    version — so everything the server enforces about a draft is enforced here
    identically, and a concurrent edit is refused rather than overwritten.
@@ -2114,12 +2117,12 @@ inconsistency during review:
    category editors are datalist-backed, and picking from a datalist lands on
    Enter too — committing on the keydown raced the picked value and created a
    category named by the half-typed prefix — so there blur is the only commit
-   gesture (`StagingPage.tsx:1694-1714`). This is the second exception 8.2
+   gesture (`StagingPage.tsx:1710-1730`). This is the second exception 8.2
    records: a cell with no submit button makes blur the submit.
 4. **Emptying a date or an amount reads as abandoning the edit, not as a
-   request to erase the field** (`StagingPage.tsx:874-880`). The modal is where
+   request to erase the field** (`StagingPage.tsx:895-901`). The modal is where
    a deliberate clear belongs, beside everything else the emptiness affects.
-5. **A same-value blur writes nothing** (`StagingPage.tsx:903-918`): no version
+5. **A same-value blur writes nothing** (`StagingPage.tsx:924-939`): no version
    bump, no invalidated bulk-selection fingerprint, no audit entry saying an
    edit happened.
 6. **The trigger's accessible name leads with its visible text** — `30 Jul
@@ -2131,7 +2134,7 @@ inconsistency during review:
    column where the sign is the only cue (10.1).
 
 Closing an editor puts focus back on the trigger it replaced
-(`StagingPage.tsx:765-774`); commit, refusal and Escape all remove the focused
+(`StagingPage.tsx:785-794`); commit, refusal and Escape all remove the focused
 element, and without the handoff a keyboard user lands on `<body>`. Event-order
 guards around commit and cancel are refs, not state, for the reason
 `code/client.md` §1.3 records: the blur that follows Enter or Escape runs
@@ -2160,7 +2163,7 @@ Corner shop` for a withdrawal and a `+` for a deposit.
 
 **House.** Cloning a transaction prefills the staging form from the source, and
 four fields are scrubbed rather than carried
-(`src/client/forms.tsx:1810-1844`): leg ids, so the copy grows its own legs
+(`src/client/forms.tsx:1886-1924`): leg ids, so the copy grows its own legs
 rather than claiming the source's; `externalId`, because it is a bank file's
 identity for one real row, and a copy carrying it would be swallowed by the
 duplicate check as already-imported; and `templateId`, because provenance
@@ -2171,7 +2174,7 @@ was never travels: identity, provenance, evidence of it. Other values do.
 
 The same reasoning holds one level down in the queue's inline category editor,
 which drops a stored `categoryKind` when the category is re-chosen
-(`StagingPage.tsx:891-901`): the stored kind was somebody's answer about the
+(`StagingPage.tsx:912-922`): the stored kind was somebody's answer about the
 old name, and riding along it would file a brand-new category on a side nobody
 chose. A name nothing here has yet asks its own question under the cell, in the
 form's words (`CategoryKindQuestion`), and the answer travels with it. A split
@@ -2192,7 +2195,11 @@ the two halves of a mass edit all draw it.
 - **Enter finishes the tag that is typed, and submits when nothing is.** 8.7 asks
   that Enter submit from any single-line field, and losing half a word to a
   submit is what that would cost here. A comma finishes one too, which is why no
-  name holds one.
+  name holds one. The Enter that accepts what an input method offers does
+  neither: it ends a word.
+- **What cannot be added stays in the box, all of it.** A list pasted with one
+  name too many, or one to take off that is no tag, is left as it was pasted
+  under the reason, because it may be the only copy.
 - **What is still typed counts when the form is saved.** Nobody presses Enter
   after the last one.
 - **The field says what saving will make.** "Saving will add “Sicilly” as a new
@@ -2299,7 +2306,7 @@ stronger rule is this product's.
 
 Implemented: `className="align-right"` aligns, and the figures come from the
 cell rather than from the class — `.data-table :is(th, td)` and
-`.preview-table :is(th, td)` at `styles.css:920-936`.
+`.preview-table :is(th, td)` at `styles.css:925-941`.
 
 **The selector said something narrower twice, and each narrowing lost a real
 column.** It was `.data-table td.align-right` first, so a
@@ -2378,8 +2385,8 @@ a list of ids, and a bare "12 selected" otherwise.
 The mixed state is already handled. `SelectionCheckbox`
 (`src/client/components.tsx:198-213`) takes an `indeterminate` prop and writes
 it onto the DOM node in an effect, because React does not expose it, and all
-three select-all checkboxes pass it: `TransactionBrowser.tsx:1165`,
-`TemplatesPage.tsx:573`, `StagingPage.tsx:1493`.
+three select-all checkboxes pass it: `TransactionBrowser.tsx:1242`,
+`TemplatesPage.tsx:589`, `StagingPage.tsx:1504`.
 
 A mass edit refuses the same things in the queue as in the books, so the staged
 dialog offers no account in another currency, none at all across two currencies,
@@ -2390,7 +2397,7 @@ Staged put a "Change <field>" checkbox beside each value; Templates puts a
 three-way select — Leave alone, Set to, Clear so it is filled in on use —
 because a template field can also be emptied back to blank, to be filled in
 each time the template is used (`AGENTS.md`: "`null` clears it back to blank"),
-and a checkbox has two states for three answers (`TemplatesPage.tsx:837-858`).
+and a checkbox has two states for three answers (`TemplatesPage.tsx:857-878`).
 The select sits in a `Field` with the label and hint above it, so its row lines
 up on the controls' edge rather than the row's middle.
 
@@ -2478,10 +2485,10 @@ puts both in the menu and shows no icon at all.
 
 The register is the full shape — Edit and Delete as icons, then a menu holding
 Clone, Save as template and Save as recurring
-(`src/client/TransactionBrowser.tsx:1461-1541`) — and the staged queue is the
-same with Commit in front (`src/client/pages/StagingPage.tsx:1868-1945`).
+(`src/client/TransactionBrowser.tsx:1548-1628`) — and the staged queue is the
+same with Commit in front (`src/client/pages/StagingPage.tsx:1884-1961`).
 Templates, Recurring and Budgets' standing budgets have exactly two and put
-both in the menu (`TemplatesPage.tsx:723-736`, `RecurrencesPage.tsx:355-368`,
+both in the menu (`TemplatesPage.tsx:743-756`, `RecurrencesPage.tsx:364-377`,
 `BudgetsPage.tsx:908-936`);
 the standing budgets were the last list showing two bare icons with no menu,
 which is this section's third shape. Twelve
@@ -2565,16 +2572,16 @@ take no focus:
 
 | Selector | Line | Position |
 | --- | --- | --- |
-| `.sidebar` | `styles.css:361` | fixed |
-| `.row-menu-popover` | `styles.css:2025` | fixed |
-| `.modal` | `styles.css:2878` | fixed |
-| `.modal-header` | `styles.css:2911` | sticky |
-| `.import-preview` | `styles.css:3104` | sticky |
-| `.merge-panel` | `styles.css:3549` | sticky |
-| `.skip-link` | `styles.css:4085` | fixed |
-| `.ad-slot:has(> .house-ad)` | `styles.css:4303` | sticky, to the foot |
-| `.nav-scrim` | `styles.css:5780` | fixed |
-| `.mobile-header` | `styles.css:5790` | sticky |
+| `.sidebar` | `styles.css:366` | fixed |
+| `.row-menu-popover` | `styles.css:2131` | fixed |
+| `.modal` | `styles.css:3096` | fixed |
+| `.modal-header` | `styles.css:3129` | sticky |
+| `.import-preview` | `styles.css:3322` | sticky |
+| `.merge-panel` | `styles.css:3771` | sticky |
+| `.skip-link` | `styles.css:4307` | fixed |
+| `.ad-slot:has(> .house-ad)` | `styles.css:4525` | sticky, to the foot |
+| `.nav-scrim` | `styles.css:6072` | fixed |
+| `.mobile-header` | `styles.css:6082` | sticky |
 
 `.merge-panel` was the live case. It exists because the list is long enough to
 scroll, which is the same condition that puts a focused row underneath it. Every
@@ -2582,9 +2589,9 @@ scroll container holding a sticky element sets `scroll-padding-top` (or
 `-bottom`) to at least that element's height.
 
 There are two scroll containers, so there are two declarations: `html` carries
-`scroll-padding-top: 80px` (`styles.css:321`), which clears the mobile header,
+`scroll-padding-top: 80px` (`styles.css:325`), which clears the mobile header,
 and `.modal-card` carries 64px
-(`styles.css:2908`) for the sticky `.modal-header` inside it. The others are
+(`styles.css:3126`) for the sticky `.modal-header` inside it. The others are
 inside one of those two, are the container itself, or are over the page only
 while it is inert — and two are the exception below.
 
@@ -2738,11 +2745,11 @@ code path renders them.
 
 **Settled, with two named exceptions.** Calendar dates go through `formatDate`,
 including the two "As of" lines that printed raw ISO directly above formatted
-tables (the Overview's, now `CurrencyOverview.tsx:100`, and `ReportsPage.tsx:395` were
+tables (the Overview's, now `CurrencyOverview.tsx:100`, and `ReportsPage.tsx:425` were
 the offenders).
 Instants go through `formatTimestamp(instant, timezone)`
 (`src/client/money.ts:453-478`), whose zone comes from `useTimezone()`: the
-activity log (`src/client/ActivityList.tsx:225`) and the connected-apps
+activity log (`src/client/ActivityList.tsx:230`) and the connected-apps
 panel (`src/client/ConnectedAgents.tsx:205`) each rolled their own in the
 *browser's* zone, so an audit trail read while traveling disagreed with the
 dates on the entries it audits. A date column is right-aligned or left-aligned
@@ -2806,7 +2813,7 @@ Series 3 at 3.64 light is the tightest and is the one to watch.
 Gridlines do not have to contrast with the data. The Understanding document for
 1.4.11 says data lines "should have 3:1 contrast against their background, but
 as there is little overlap with other lines they do not need to contrast with
-each other or the graduated lines". `.chart-grid` at `styles.css:4790-4798` is
+each other or the graduated lines". `.chart-grid` at `styles.css:5012-5020` is
 correctly faint and says why; `.chart-zero` is correctly held to 3:1 because it
 is where money in becomes money out, and says why.
 
@@ -2827,7 +2834,7 @@ where all adjacent colors clear 3:1 against each other, caps categories at four
 as best practice, and treats five and six as "only when essential". Read
 literally, that says this product should cut ten series to six.
 
-This product keeps ten, on measured grounds recorded at `styles.css:4863-4875`.
+This product keeps ten, on measured grounds recorded at `styles.css:5085-5097`.
 The previous six-color set had a worst dichromatic pair of 1.78 in CIEDE2000
 under simulated deuteranopia and protanopia, where the green and the pink were
 the same color; the current ten reach 5.6 in light and 4.7 in dark. Going from
@@ -2844,7 +2851,7 @@ it was not.** `BarChart` lays each series' bar at `index * barWidth` with no gap
 set `stroke: none`. Two touching bars at 1.05:1 had no visible boundary.
 
 The fix was geometry rather than a repainted palette: `.chart-bar` now carries a
-one-pixel `--surface` stroke (`styles.css:4819-4822`), which separates every
+one-pixel `--surface` stroke (`styles.css:5041-5044`), which separates every
 adjacent pair against the page they are drawn on and disturbs none of the
 measured dichromatic separation the ten-color set was chosen for.
 
@@ -2864,7 +2871,7 @@ light, which is three times better than the six it replaced and still not enough
 on its own.
 
 **The remedy the CSS comment named has landed.** Nine of the ten line series
-carry a `stroke-dasharray` (`styles.css:4924-4932`) and series 0 stays solid,
+carry a `stroke-dasharray` (`styles.css:5146-5154`) and series 0 stays solid,
 because that is what a single-series chart gets and what a plain line should look
 like. A dash pattern is orthogonal to hue, which is the whole point: two series
 that look alike to one reader are still two different lines. The patterns differ
@@ -2902,7 +2909,7 @@ description, so the table is free.
 
 The table goes **in the page**, not behind `aria-describedby`. A described-by
 target is flattened to one continuous paragraph and a screen reader loses the
-table structure entirely. `ReportsPage.tsx:427-440` already does this correctly,
+table structure entirely. `ReportsPage.tsx:457-470` already does this correctly,
 with a real table carrying an `.sr-only` caption and `scope` on every header.
 `.chart-figure` uses `<figure>` and `<figcaption>`, which is the recommended
 structure.
@@ -2933,7 +2940,7 @@ line and swatch after it — and the moment somebody most wants to compare befor
 and after is the moment everything changed clothes. `Series.paint`
 (`src/client/charts.tsx:15-26`) carries the full-set position past the filter,
 and the categories report assigns it from the unfiltered rows
-(`src/client/pages/ReportsPage.tsx:389`); a chart whose set cannot shrink may
+(`src/client/pages/ReportsPage.tsx:419`); a chart whose set cannot shrink may
 leave it out, because there position and identity are the same number.
 
 *Checked by:* `tests/chart-alternatives.test.tsx`, which excludes the second of
@@ -2984,11 +2991,11 @@ easiest to wire:
 
 - **The URL**, when the choice defines the view itself: the range, the report,
   the grouping bucket, the comparison, the accounts and tags, the archived flag.
-  A report somebody sends somebody else is the report they were looking at (`src/client/pages/ReportsPage.tsx:104-110`),
+  A report somebody sends somebody else is the report they were looking at (`src/client/ReportControls.tsx:67-131`),
   and 11.7's link rule only works if the filter has a query string to ride in.
 - **Component state**, when the choice is a reading gesture rather than a view
   definition: the categories report's exclusions
-  (`src/client/pages/ReportsPage.tsx:123-133`). Putting the one huge category
+  (`src/client/pages/ReportsPage.tsx:186-196`). Putting the one huge category
   aside is how the remaining lines become readable; it changes nothing stored,
   an agent asking over MCP still sees every category, and navigating away
   forgets it.
@@ -3006,7 +3013,8 @@ decision is recorded here rather than left to look like an oversight.
 (`src/client/narrowing.ts`), each a list of ids. So the link a report's row
 carries opens the entries its figure counted (11.7), with nothing translated on
 the way. The sidebar's links keep the range and drop the pair, along with the
-saved filter below (`betweenPages`, `src/client/router.tsx`): a report narrowed
+saved filter below (`betweenPages`, `src/client/router.tsx`), whose range they
+read from the filter, its address having none (`useSearchAsRead`): a report narrowed
 to one account would otherwise open the register on one account with nobody
 having asked. An account's own page does not read `accounts`, because its
 subject is the account.
@@ -3019,6 +3027,9 @@ address out, all but that search, with `view` still in it, because from there
 the page is no longer only what the filter says; the menu then reads "(changed)"
 and offers **Save changes**. The page waits for the filter before it asks for
 anything, or the whole ledger would be drawn for a moment under a filter's name.
+It reads them once and hands them to the menu: a menu that read them for itself
+asked again as it mounted, and after a read that failed that put the page back
+to waiting and took the menu down, over and over.
 A filter naming something deleted says so and stays narrowed by it, since
 dropping it would widen the page to everything. Whether a year summary lists its
 entries is not saved, being the middle case above: how much of the answer to
@@ -3134,7 +3145,7 @@ question that panel provokes.
 **The reports page was the same omission at larger scale and is fixed the same
 way.** Every row name on every report was a plain heading, on the page that
 provokes that question more often than the overview does. `rowSubject`
-(`src/client/pages/ReportsPage.tsx:43-48`) reads the destination off the payload
+(`src/client/pages/ReportsPage.tsx:60-73`) reads the destination off the payload
 rather than off a second copy of the server's preset table: `accumulation` is how
 `getReport` itself chooses the cell builder, so historical accumulation means
 `balanceCells`, whose `key` is the account id, and the categories report means
@@ -3485,14 +3496,14 @@ Drawn beside the icon, the spinner and its gap made every button with an icon
 click: on the staged queue Commit selected and Delete selected both grew while
 a commit ran, which moved every button in the selection bar and rewrapped the
 count. So a busy `.button` hides its own icons
-(`styles.css:861-863`) and keeps its width; a button with no icon still gains
+(`styles.css:866-868`) and keeps its width; a button with no icon still gains
 the spinner, because there is nothing for it to stand in for. And both of those
 buttons spun, because one mutation runs both actions and each asked only
 whether it was pending — Delete selected showed a spinner for the whole of a
 commit, on the button that destroys rows. Where one mutation serves several
 buttons, each asks *which* action is running
 (`loading={pending && variables === "delete"}`,
-`src/client/pages/StagingPage.tsx:1399`) and the others are held, which is the
+`src/client/pages/StagingPage.tsx:1410`) and the others are held, which is the
 pair the census below exempts.
 
 *Checked by:* `tests/browser/selection-bar.spec.ts`, which presses Commit with
@@ -3631,13 +3642,13 @@ and 15px with a two-line one on a phone. The plan tab showed it on every visit,
 because one of its two plan buttons is always disabled with a reason. Two
 shapes answer it, and each is wrong for the other row. A form's action row and
 a modal's footer line up on the tops while a reason is showing
-(`styles.css:813-817`): every `.button` is `min-height: 39px`, so equal tops are
+(`styles.css:818-822`): every `.button` is `min-height: 39px`, so equal tops are
 equal midlines, and a line of text in such a row is given a button's height to
-center in so it keeps the line it had (`:819-823`). Only while a reason shows,
+center in so it keeps the line it had (`:824-828`). Only while a reason shows,
 because a row without one is centered correctly and lining it up on the tops
 would lift that text off the buttons' midline. A wrapping toolbar — the bulk
 actions and the selection bar — drops the reason to a line of its own beneath
-the whole bar instead (`:783-794`), because there the wrapper is as wide as its
+the whole bar instead (`:788-799`), because there the wrapper is as wide as its
 sentence and would pull the button out to match.
 
 **Dropping the sentence was not enough, and this section said it was.** The
@@ -3653,9 +3664,9 @@ enabled Commit, the sentence went, and the bar came back — which is what made
 it look like a checkbox bug rather than a layout one.
 
 The fix is a basis that nothing in the group can inflate
-(`styles.css:2200-2203`): the count takes the width it needs, the actions share
+(`styles.css:2418-2421`): the count takes the width it needs, the actions share
 its line only while 30rem of it is left, and below that the bar wraps and the
-actions take a line of their own (`:2134-2140`). The obvious alternative was a
+actions take a line of their own (`:2352-2358`). The obvious alternative was a
 zero basis, and it was tried: the count kept its line and the actions were
 starved instead, squeezed into one column under about 1050px with labels
 wrapping inside their buttons. The bar lines up on the tops with the count
@@ -3696,10 +3707,10 @@ confirmations and progress, and reaches for `role="alert"` only for something
 time-sensitive that interrupts.
 
 Announcement is already handled: `Alert` sets `role={kind === "error" ? "alert"
-: "status"}` (`src/client/components.tsx:1793`), so a success alert is a polite
+: "status"}` (`src/client/components.tsx:1794`), so a success alert is a polite
 live region and an error alert interrupts. The two real defects are elsewhere.
 There are two separate `aria-live="polite"` regions in the client
-(`components.tsx:282`, `:1515`), so a page can carry three polite regions at
+(`components.tsx:282`, `:1516`), so a page can carry three polite regions at
 once and nothing decides which speaks first. It was four in three files until
 the selection bar became `SelectionBar`: the register and the templates list
 each carried a hand-written copy, and the staged queue's bar — the one list
@@ -3769,7 +3780,7 @@ The rules, in the order they matter:
 
 - **A bar is determinate or it is not shown.** `<progress>` with no `value` is
   indeterminate and animates in every engine, and the blanket reduced-motion
-  block at `styles.css:6114-6122` freezes it into a bar that reads as stuck.
+  block at `styles.css:6406-6414` freezes it into a bar that reads as stuck.
   That is section 4's spinner defect a second time, and a determinate bar is the
   fix for that class of failure rather than a new instance of it.
 - **A bar never appears before its total is a real count.** A commit does fixed
@@ -3824,7 +3835,7 @@ The rules, in the order they matter:
   that guessed would guess wrong in the direction that matters: telling somebody
   their four thousand rows did not post when they did.
 - **The threshold at which a bar earns its row of layout is
-  `PROGRESS_STREAM_MIN_ROWS`** (`src/shared/domain.ts:1430`), not a literal in a
+  `PROGRESS_STREAM_MIN_ROWS`** (`src/shared/domain.ts:1634`), not a literal in a
   page. Fifty is a judgement rather than a boundary in nature — below it the work
   is over before a bar could be read, and a bar that flashes is worse than none.
   It sits under the cap `AGENTS.md` fixes: "Ten thousand rows is the cap, and it
@@ -3833,9 +3844,9 @@ The rules, in the order they matter:
 - **Binding, SC 1.4.11.** The fill is `--green-fill` on `--track`, measured in
   2.2, and the bar keeps the `--line-strong` edge 2.2 requires of a control.
 - **Three bars now, and a fourth has to say which of them it is not.**
-  `.progress-track` (`styles.css:1707`, `CurrencyOverview.tsx:167`) is a decorative
+  `.progress-track` (`styles.css:1813`, `CurrencyOverview.tsx:167`) is a decorative
   share-of-total meter under a row that already states its figure.
-  `.budget-bar` (`styles.css:5185`, `BudgetsPage.tsx:1479`) is money, with an
+  `.budget-bar` (`styles.css:5477`, `BudgetsPage.tsx:1479`) is money, with an
   over state. `.progress-meter` is work in flight. Neither of the first two
   appeared in this guide before this section, which by 17.3's closing test was a
   defect in the guide.
@@ -3885,7 +3896,7 @@ button.** A ring is measured against what surrounds the control, and the bar is
 painted `--art-base`, the sign-in panel's green, in both themes. `--art-bar`
 measures 6.54:1 against `--art-base`, where the light `--focus-ring` measures
 2.36:1 — under the 3:1 SC 1.4.11 asks — so the bar's button sets its ring to
-`--art-bar` (`styles.css:4406-4408`). The dark theme's ring would have cleared
+`--art-bar` (`styles.css:4628-4630`). The dark theme's ring would have cleared
 the bar; one color in both themes is the simpler thing to keep true, and the
 mint is the bar's own accent, so the ring reads as part of it. A control on any
 later art panel takes the same exception for the same reason, and says so here.
@@ -3915,7 +3926,7 @@ tabbing to the CSV file picker showed nothing at all. It covers the whole zone,
 transparent, because a dropped file goes to the input it lands on: as one hidden
 pixel it took none, under words inviting one.
 
-One rule now covers the set (`styles.css:1082-1092`):
+One rule now covers the set (`styles.css:1087-1097`):
 `:is(button, a, summary, input, select, textarea, [tabindex]):focus-visible`
 plus `.file-drop:focus-within`, which is where the wrapper takes the indicator
 its hidden input cannot show. `.input:focus` stays as it is — a field's ring is
@@ -4172,9 +4183,9 @@ subject to the spacing exception: if a 24px circle centered on each target's
 bounding box does not intersect another target's circle, the target passes.
 
 This is already solved, deliberately. `.icon-button` is 31 by 31
-(`styles.css:2936-2947`) with an `::after` at `inset: -7px` giving a 45px hit
+(`styles.css:3154-3165`) with an `::after` at `inset: -7px` giving a 45px hit
 area without growing the row, and a comment saying why
-(`styles.css:2564-2568`). **That is the house answer for a dense-row control.**
+(`styles.css:2782-2786`). **That is the house answer for a dense-row control.**
 
 The spacing exception never has to be reached here. It applies only to targets
 under 24 by 24 CSS pixels, and `.icon-button` is 31 by 31, so it passes on size
@@ -4237,13 +4248,13 @@ three processes does not belong in the fast gate.
 ### 13.6 A link that leaves the app
 
 **House.** Seven anchors in this product point at a document this deployment does
-not serve. One is `GuideLink` (`components.tsx:1649`), whose guides are on the
+not serve. One is `GuideLink` (`components.tsx:1650`), whose guides are on the
 product's own site. One is a link on an entry (`EntryMarks`, `tags.tsx`), whose
 address is whatever somebody saved (8.12). It is the only one that sends no
 referrer by policy as well as by `rel`, because the page it is on is somebody's
 ledger. The other five name a document the operator configured:
 `LegalLinks`, which both the sign-in screen and the sidebar render
-(`App.tsx:138`, `:143`); the sign-up acceptance sentence (`:175`, `:181`); and
+(`App.tsx:143`, `:148`); the sign-up acceptance sentence (`:180`, `:186`); and
 the terms in the plan tab's renewal paragraph (`PlanPage.tsx:578`). They are the only anchors written in
 `src/client` with a destination outside this app — every other one is a literal
 route, or `Link`, which builds its href out of the router's own location. The
@@ -4261,7 +4272,7 @@ three different ways before there was a rule.
   dead.** `privacyPolicyUrl` and `termsOfUseUrl` are optional, so each anchor
   renders only when its own URL is set, and the sentence around it changes
   shape rather than naming a document that is not there
-  (`App.tsx:134`, `:171`, `PlanPage.tsx:574-583`). A link to nothing is worse
+  (`App.tsx:139`, `:176`, `PlanPage.tsx:574-583`). A link to nothing is worse
   than no link: it reads as a promise the deployment has made.
 - **The new tab is not announced**, and this is the one most reviewers will ask
   to change, so the reason is here rather than waiting to be rediscovered.
@@ -4311,7 +4322,7 @@ mean something rather than an instruction to be careful.
 
 **Binding for the requirement, House for the steps.** SC 1.4.10 Reflow (level
 AA) asks for no two-dimensional scrolling at 320 CSS pixels wide. `html` and
-`body` both set `min-width: 320px` (`styles.css:312-331`).
+`body` both set `min-width: 320px` (`styles.css:316-335`).
 
 Four steps, described as what actually changes. Section 3.6 proposes folding the
 980px one into the 1050px one and this table is why it is a proposal rather than
@@ -4363,7 +4374,7 @@ The rules that follow from them:
   outgrow the window carries `overflow-y: auto`.
 - **A window's height is a step only where its width already is one.** The
   house ad stops being pinned on a window 480px tall or less, and only at 780px
-  wide or less (`styles.css:5905-5914`), which is a phone on its side or a
+  wide or less (`styles.css:6197-6206`), which is a phone on its side or a
   screen zoomed to 400%. There it stacked with the sticky mobile header above
   and left the ledger a strip between the two — 45px of a 1280 by 720 screen at
   400%. A short window wider than that has no sticky header to stack with, and
@@ -4382,7 +4393,7 @@ The rules that follow from them:
   that each keep together, so above 560px the title stays two lines at any text
   spacing. The obvious alternative, letting the drawing shrink to fit, took
   every tile below the 30px that is as small as one is drawn
-  (`styles.css:5689-5697`); and a fade at the strip's edge narrower than a tile
+  (`styles.css:5981-5989`); and a fade at the strip's edge narrower than a tile
   left a cut tile's rounded edge standing beside the ad, while one wide enough
   to hide it dimmed the next tile too.
 - **`dvh`, not `vh`, for anything full-height.** There were seven `100vh` uses
@@ -4394,7 +4405,7 @@ The rules that follow from them:
   the same arithmetic stay, because nothing retracts horizontally.
 
 **There is a print stylesheet, and a report prints whole.** `@media print` at
-`styles.css:6157-6199` first hides `.ad-slot`, because a statement of accounts
+`styles.css:6449-6539` first hides `.ad-slot`, because a statement of accounts
 somebody prints or saves as a PDF is a record they may keep and hand on, and an
 advertisement in one is not a thing this product does. The rest is what a sheet
 of paper cannot do. It does not scroll, so the scrollers open, nothing is pinned
@@ -4405,9 +4416,12 @@ with a report on it asks for its sheets on their side, and a total prints once
 rather than at the foot of every page. A year summary and a statement are handed
 to somebody else, so there the bars that chose them stay behind as well
 (`.print-alone`), and the page has to say in words what the bars said: the days,
-the account, and which accounts a summary counts where it does not count them
-all, because on paper two accounts look like all of them. Neither prints while
-what it is about to show is still on its way. A statement is stacked on a narrow
+the account, and which accounts and tags a summary counts where it does not
+count them all, because on paper two accounts look like all of them. Neither
+prints while what it is about to show is still on its way, those names among it.
+Free text on them breaks anywhere, because a bank's reference is long and has no
+spaces, and the columns beside it do not, or a long one squeezes them to a few
+letters. A statement is stacked on a narrow
 screen and a sheet is narrower than that step, so on paper it goes back to being
 a table: it is read down its last column. The block is last in the file for 7.3's
 reason, and that is where another print rule goes — **extending this block, not
@@ -4514,7 +4528,7 @@ sentence, word for word.
 Import CSV became Import/Export when the page gained an export, and its path
 stayed `/import`. A path is what a bookmark, a link in somebody's notes and the
 product kit's screenshot list hold, and the router sends a path it does not know
-to the overview without a word (`src/client/App.tsx:1247`), so a renamed path
+to the overview without a word (`src/client/App.tsx:1256`), so a renamed path
 turns every old link into the wrong page silently. A redirect would answer that
 and is one more route to carry for a word nobody reads in the address bar.
 
@@ -4599,7 +4613,7 @@ is which.
 | `tests/theme-tokens.test.ts` | Three token blocks exist, share a key set, and the two dark ones parse to the same token map; the attribute block is last; `color-scheme` per block; no literal color outside the blocks; no undeclared or unused token; no text token used as a fill or fill token used as text; one token per series in both themes, all distinct; every `.chart-series-N` draws from its token; `.input` draws its fill and edge from `--field` and `--field-line`, `.input:disabled` exists and takes its fill from `--field-disabled`, and that fill differs from `--field` in every theme; the three button families that paint over the browser's disabled rendering declare `:disabled` with `not-allowed` and `.button:disabled`'s own opacity, no `:hover` rule on a family that ships disabled is left unnarrowed, and every element `src/client` renders `disabled` under a class of its own belongs to a family that answers (1.5) |
 | `tests/table-overflow.test.ts` | Every `.data-table` sits in a scrolling wrapper; `.table-wrap` carries `overflow-x` and none of the card chrome |
 | `tests/styles-skeleton.test.ts` | The shimmer animation belongs to `.skeleton` alone; every card paints its own background; every selector whose animation says `infinite` is answered by name under `prefers-reduced-motion` (4) |
-| `tests/styles-order.test.ts` | No top-level rule follows the responsive body; the four breakpoint blocks are contiguous and in descending order; no `@container` anywhere, and every condition nested inside a block is registered; the two preference blocks above them are named and so are the two selectors the motion one qualifies; no two independently-triggered layers share a `z-index` (3.5, 3.6, 4, 7.3) |
+| `tests/styles-order.test.ts` | No top-level rule follows the responsive body; the four breakpoint blocks are contiguous and in descending order; no `@container` anywhere, and every condition nested inside a block is registered; the two theme blocks and the motion one above them are named, and so are the two selectors the last qualifies; no two independently-triggered layers share a `z-index` (3.5, 3.6, 4, 7.3) |
 | `tests/contrast.test.ts` | Every rule painting text on a fill clears 4.5:1 (or 3:1 where the rule says it is large) in both themes, derived from the token values rather than quoted; the six published non-text pairs clear 3:1; the focus ring at the figures 13.1 prints, and the house ad's ring at the figures its exception prints, with the ordinary ring failing there (2.1, 2.2, 11.1, 13.1) |
 | `tests/modal-layout.test.ts` | `.modal` centers independently of the global margin reset |
 | `tests/error-summary-ui.test.tsx` | A refusal's every sentence is rendered, two fields sharing one sentence stay two lines, one field refused twice shows once, the summary takes focus and retakes it on an identical repeat, its heading is an `h3` under a dialog's `h2`, and a parser's own errors leave the app's sentence standing (8.3) |
@@ -4675,7 +4689,7 @@ change is worth nothing if it can quietly fall behind.
 
 1. **No spacing, radius, size or weight literal outside the scales.** The same
    trick the color test uses, with an allow-list for `1px` borders, `0` and
-   percentages. This is the largest unmanaged surface in the stylesheet: 402
+   percentages. This is the largest unmanaged surface in the stylesheet: 432
    spacing declarations across 35 values. The census itself is now derived
    rather than recounted — `tests/standards-citations.test.ts` holds section 3's
    numbers to the file, which is what stopped this item and section 3.1 quoting

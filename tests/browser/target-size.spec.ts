@@ -46,6 +46,7 @@ const person = {
 
 const account = `Checking ${Date.now()}`;
 const payee = "Corner Shop";
+const TAG = "Sicily trip";
 
 /**
  * Dated today, for the reason `budgets.spec.ts` gives about its spend: the
@@ -116,11 +117,11 @@ async function post(page: Page, path: string, data: unknown) {
  * Something for every detail page to show, and the ids that reach them.
  *
  * Through the API, because the forms are not what this measures: a category,
- * a template, and an entry with a staged copy of itself, which is what puts a
- * pair in the duplicate review. Only the entry is filed, so the staged copy is
+ * a template, an entry with tags and a link, and one with a staged copy, which
+ * puts a pair in the duplicate review: only the entry is filed, so the copy is
  * offered its category. The pair has a payee of its own so the register check
- * below still counts the controls of the row `seedOneRow` made. Every report kind comes from `savedReportViews`, the
- * list the report tabs are drawn from.
+ * below still counts the controls of the row `seedOneRow` made. Every report
+ * kind comes from `savedReportViews`, the list the report tabs are drawn from.
  */
 async function seedDetails(page: Page): Promise<Fill> {
   const accounts = (await (await page.request.get("/api/v1/accounts")).json()) as {
@@ -145,6 +146,20 @@ async function seedDetails(page: Page): Promise<Fill> {
     idempotencyKey: randomUUID(),
     draft: { ...pair, fromAccountId: accountId },
   });
+  await post(page, "/api/v1/transactions", {
+    idempotencyKey: randomUUID(),
+    draft: {
+      ...pair,
+      payee: "Trattoria Mondello",
+      amount: "31.00",
+      fromAccountId: accountId,
+      tagNames: [TAG, "Work"],
+      links: ["https://example.com/receipts/trattoria"],
+    },
+  });
+  const tags = (await (await page.request.get("/api/v1/tags")).json()) as {
+    items: { id: string; name: string }[];
+  };
   const clientId = await connectedAgent(page, {
     ...pair,
     payee: "Agent’s Bakery",
@@ -157,6 +172,7 @@ async function seedDetails(page: Page): Promise<Fill> {
       clientId: [clientId],
       templateId: [template.id],
       id: [staged.id],
+      tagId: [tags.items.find((tag) => tag.name === TAG)!.id],
       report: savedReportViews,
     },
     // The payee page reads its subject from the query, and without one it is

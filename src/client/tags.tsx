@@ -46,7 +46,7 @@ export function TagsInput({
   const listId = useId();
   const noteId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const full = value.tagIds.length + value.tagNames.length >= MAX_ENTRY_TAGS;
+  const held = value.tagIds.length + value.tagNames.length;
 
   const chosen = [
     ...value.tagIds.map((id) => ({
@@ -70,6 +70,8 @@ export function TagsInput({
     [...value.tagNames, ...typedNames(value.typed)],
     tags,
   );
+  const all = withNames(value, typedNames(value.typed), tags);
+  const full = held >= MAX_ENTRY_TAGS || all.tagIds.length + all.tagNames.length > MAX_ENTRY_TAGS;
   const quoted = (list: readonly string[]) => list.map((name) => `“${name}”`).join(", ");
   const note = full
     ? `An entry can have up to ${MAX_ENTRY_TAGS} tags.`
@@ -82,10 +84,14 @@ export function TagsInput({
         : null;
   const describedBy = useFieldDescribedBy(note ? noteId : undefined);
 
-  const add = (typed: string, left = "") => {
+  // What cannot be added stays in the box to be put right, all of it: a list
+  // pasted here is the only copy somebody may have.
+  const add = (typed: string, left = "", box = typed) => {
     const next = withNames(value, typedNames(typed), tags);
-    if (existingOnly && next.tagNames.length) return onChange({ ...value, typed });
-    onChange({ ...next, typed: left });
+    const refused =
+      (existingOnly && next.tagNames.length > 0) ||
+      next.tagIds.length + next.tagNames.length > MAX_ENTRY_TAGS;
+    onChange(refused ? { ...value, typed: left ? box : typed } : { ...next, typed: left });
   };
 
   return (
@@ -122,15 +128,19 @@ export function TagsInput({
         disabled={disabled}
         // Read-only rather than disabled at the most there can be: taking the
         // last tag off by its button hands focus here.
-        readOnly={full}
+        readOnly={held >= MAX_ENTRY_TAGS && !value.typed}
         value={value.typed}
         onChange={(event) => {
           const typed = event.target.value;
           const end = typed.lastIndexOf(",");
           if (end < 0) onChange({ ...value, typed });
-          else add(typed.slice(0, end), typed.slice(end + 1).trimStart());
+          else add(typed.slice(0, end), typed.slice(end + 1).trimStart(), typed);
         }}
         onKeyDown={(event) => {
+          // The Enter that accepts what an input method offers ends the word,
+          // and not the tag. Safari ends the composition before it sends this
+          // key, and says so by the code alone.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key !== "Enter" || !value.typed.trim()) return;
           event.preventDefault();
           const box = event.currentTarget;

@@ -2,6 +2,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   declineTransferSchema,
   joinTransferSchema,
+  MAX_ENTRY_LINKS,
+  MAX_ENTRY_TAGS,
   MAX_TRANSFER_MATCHES,
   transactionDraftSchema,
   transferMatchQuerySchema,
@@ -338,6 +340,17 @@ function transferOf(withdrawal: Withdrawal, deposit: Deposit, kept: EntryHalf): 
   const both = (field: "tagIds" | "tagNames" | "links") => [
     ...new Set([...(kept[field] ?? []), ...(gone[field] ?? [])]),
   ];
+  const [tagIds, tagNames, links] = [both("tagIds"), both("tagNames"), both("links")];
+  for (const [noun, count, most] of [
+    ["tags", tagIds.length + tagNames.length, MAX_ENTRY_TAGS],
+    ["links", links.length, MAX_ENTRY_LINKS],
+  ] as const) {
+    if (count <= most) continue;
+    throw validationError(
+      `Together these two have ${count} ${noun}, and one transaction holds ${most}. Take some off one of them first.`,
+      { limit: most, count },
+    );
+  }
   return {
     type: "transfer",
     date: kept.date,
@@ -347,9 +360,9 @@ function transferOf(withdrawal: Withdrawal, deposit: Deposit, kept: EntryHalf): 
     externalId: withdrawal.externalId ?? null,
     destinationExternalId: deposit.externalId ?? null,
     templateId: kept.templateId ?? gone.templateId ?? null,
-    tagIds: both("tagIds"),
-    tagNames: both("tagNames"),
-    links: both("links"),
+    tagIds,
+    tagNames,
+    links,
     fromAccountId: withdrawal.fromAccountId,
     toAccountId: deposit.toAccountId,
     sourceAmount: withdrawal.amount,

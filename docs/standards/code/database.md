@@ -112,7 +112,7 @@ A table added without its cascade makes deletion fail rather than silently
 orphan rows, which is the right failure and still a bug.
 
 One table must **not** cascade, and naming it is part of the rule rather than an
-aside. `billing_webhook_event` (`src/server/db/schema.ts:1963`) carries no
+aside. `billing_webhook_event` (`src/server/db/schema.ts:2043`) carries no
 `user_id` and hangs from nobody: it records which deliveries Stripe has already
 been answered for, which is the deployment's fact rather than any person's.
 Letting it cascade would drop that record with the account and let a retry
@@ -225,7 +225,7 @@ review is what makes it. §5 carries it.
 ### 2.1 Money is `numeric(44, 18)`
 
 **Binding.** `AGENTS.md`. Every amount column, without exception
-(`src/server/db/schema.ts:491`).
+(`src/server/db/schema.ts:493`).
 Drizzle returns `numeric` as a string, which is exactly what the rest of the
 codebase wants, so nothing casts.
 
@@ -241,7 +241,7 @@ else at some other scale would pass.
 ### 2.2 An enum column is generated from the shared tuple
 
 **Binding.** `pgEnum` takes the same `as const` array the domain and the UI use
-(`src/server/db/schema.ts:389`), so there is no second list of the members —
+(`src/server/db/schema.ts:390`), so there is no second list of the members —
 with one exception the next paragraph owns up to.
 
 *Checked by:* `npm run typecheck`, in both directions. A member the schema drops
@@ -289,7 +289,7 @@ customer; `src/server/services/billing.ts:494` reads `billing_customer` by
 `stripe_customer_id` alone to find out whose it is. There is nothing to scope it
 by, because this read is *how* the user is derived. It is safe for one reason,
 and the reason is what a second unscoped read would have to supply too:
-`src/server/db/schema.ts:1774` makes `stripe_customer_id` unique across the
+`src/server/db/schema.ts:1854` makes `stripe_customer_id` unique across the
 table, and the value is issued by Stripe rather than typed by anybody, so the
 row it returns is the only row it could return. A read keyed on something a
 person can choose has no such argument, and everything downstream of this one is
@@ -401,7 +401,7 @@ Five sites were found this way and all five name both columns:
 `src/server/services/accounts.ts:553` and `:658`,
 `src/server/services/summary.ts:59`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:353`.
+`src/server/services/import-export.ts:356`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the
@@ -507,7 +507,7 @@ for the person the same commit wrote all 10,000.
 The duplicate check was exactly that until this release: one lock per
 fingerprint, up to two per row, taken by a commit, a mass edit and every entry
 a move writes. It is one lock per person now (`lockTransactionDuplicates`,
-`src/server/services/helpers.ts:489-491`). The finer locks looked like the
+`src/server/services/helpers.ts:499-501`). The finer locks looked like the
 concurrent choice and bought no concurrency at all, because every path that
 took them already held the person's payee namespace lock (2.4 in
 [`services.md`](services.md)), so no two of those writes ever ran at once. That

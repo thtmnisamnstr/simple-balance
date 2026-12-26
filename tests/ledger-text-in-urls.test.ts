@@ -56,8 +56,10 @@ describe("a link leaving the payee view", () => {
 
   it("is built that way by the sidebar and by the category links in the list", () => {
     const shell = readFileSync("src/client/App.tsx", "utf8");
-    expect(shell).toContain("search: betweenPages(location.search)");
-    expect(shell).not.toMatch(/to=\{\{ pathname: to, search: location\.search \}\}/);
+    expect(shell).toContain("search: betweenPages(searchAsRead)");
+    expect(shell).not.toMatch(
+      /to=\{\{ pathname: to, search: (?:location\.search|searchAsRead) \}\}/,
+    );
 
     const list = readFileSync("src/client/TransactionBrowser.tsx", "utf8");
     // The list is what the payee view renders, so no link in it may forward

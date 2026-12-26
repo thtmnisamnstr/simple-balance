@@ -23,7 +23,7 @@ const MEDIA_DARK = (block: Block) =>
   block.context.some((at) => /prefers-color-scheme:\s*dark/.test(at)) &&
   block.selector === ':root:not([data-theme="light"])';
 const ATTRIBUTE_DARK = (block: Block) =>
-  block.context.length === 0 && block.selector === ':root[data-theme="dark"]';
+  block.context.join() === "@media screen" && block.selector === ':root[data-theme="dark"]';
 
 const light = tokensIn(css, LIGHT);
 const mediaDark = tokensIn(css, MEDIA_DARK);

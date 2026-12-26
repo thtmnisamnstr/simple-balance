@@ -8,6 +8,7 @@ import type { Report, SavedFilter } from "../src/client/api.js";
 import ReportsPage from "../src/client/pages/ReportsPage.js";
 import TransactionsPage from "../src/client/pages/TransactionsPage.js";
 import { BrowserRouter, Link, Route, Routes } from "../src/client/router.js";
+import { useSearchAsRead } from "../src/client/SavedFilters.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import { rangeForPresetOn } from "../src/shared/date-presets.js";
 import { savedFilterSchemas, type SavedFilterFields } from "../src/shared/domain.js";
@@ -27,6 +28,12 @@ const accounts = [
 let kept: SavedFilter[] = [];
 let sent: { method: string; path: string; body: Record<string, unknown> }[] = [];
 let refuse: string | null = null;
+let down = false;
+
+/** What the sidebar, which is around the page and not on it, reads the address as. */
+function AsRead() {
+  return <output aria-label="As read">{useSearchAsRead()}</output>;
+}
 
 const filter = (of: Partial<SavedFilter> & { filters: SavedFilterFields }): SavedFilter => ({
   id: "f1",
@@ -69,6 +76,7 @@ function answer(url: URL, init: RequestInit | undefined): Response {
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
   if (url.pathname.startsWith("/api/v1/saved-filters")) {
     if (method === "GET") {
+      if (down) return Response.json({ error: { message: "Down for now" } }, { status: 500 });
       const page = url.searchParams.get("page");
       return Response.json({ items: kept.filter((one) => one.page === page), nextCursor: null });
     }
@@ -143,6 +151,7 @@ function open(path: string) {
             <Route path="/reports/:report" element={<ReportsPage />} />
           </Routes>
           <Link to="/transactions">Every transaction</Link>
+          <AsRead />
         </BrowserRouter>
       </TimezoneProvider>
     </QueryClientProvider>,
@@ -171,6 +180,7 @@ beforeEach(() => {
   kept = [];
   sent = [];
   refuse = null;
+  down = false;
 });
 afterEach(() => {
   cleanup();
@@ -388,8 +398,57 @@ describe("opening a saved filter", () => {
     ).toBeInTheDocument();
     // Still narrowed by it: without the account the list would be every entry.
     await waitFor(() =>
-      expect(asked("/api/v1/transactions")[0]).toMatchObject({ accountIds: "gone" }),
+      expect(asked("/api/v1/transactions")[0]).toMatchObject({ accountId: "gone" }),
     );
+
+    // The box goes with the account it was for, and focus would go with it.
+    const trigger = screen.getByRole("button", { name: /^Filter by account/ });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "A deleted account" }));
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveTextContent("All accounts");
+  });
+
+  it("does not say to untick an account where there is one to choose", async () => {
+    kept = [
+      filter({
+        page: "reports",
+        filters: { report: "account-statement", preset: "all-time", accountIds: ["gone"] },
+        missing: { accountIds: ["gone"], tagIds: [] },
+      }),
+    ];
+    open("/reports/account-statement?view=f1");
+    expect(
+      await screen.findByText(
+        "“Mine” still names one deleted account. Choose another account, then choose Save changes under Saved filters.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * The menu read the filters for itself, and mounting it after a read that had
+   * failed read them again, which put the page back to waiting and took the
+   * menu down. It went round for as long as the tab was open.
+   */
+  it.each(["/transactions", "/reports/categories"])(
+    "says so once when the filters cannot be read, on %s",
+    async (path) => {
+      down = true;
+      open(`${path}?view=f1`);
+      expect(await screen.findByText(/saved filters did not load/i)).toBeInTheDocument();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(asked("/api/v1/saved-filters")).toHaveLength(1);
+      expect(menu()).toBeInTheDocument();
+    },
+  );
+
+  it("is read by the links around the page as the range it shows", async () => {
+    kept = [filter({ filters: { preset: "last-month", accountIds: [CHECKING] } })];
+    open("/transactions?view=f1");
+    await screen.findByPlaceholderText(/^Search payee/);
+    const read = new URLSearchParams(screen.getByLabelText("As read").textContent);
+    expect(read.get("preset")).toBe("last-month");
+    expect(window.location.search).toBe("?view=f1");
   });
 
   it("says when the filter itself has been deleted", async () => {

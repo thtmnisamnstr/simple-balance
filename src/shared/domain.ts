@@ -410,19 +410,19 @@ export const atMost = (what: string, max: number) => ({
 });
 
 /** The most accounts, or tags, one filter may name. */
-export const MAX_FILTER_IDS = 100;
+const MAX_FILTER_IDS = 100;
 
 /**
  * Sets of accounts and of tags, to narrow a list or a report by. Any one of
  * them is enough for a row to match, and the set is never empty: no accounts at
  * all is what leaving it out says.
  */
-export const accountSetSchema = z
+const accountSetSchema = z
   .array(uuid())
   .min(1)
   .max(MAX_FILTER_IDS, `At most ${MAX_FILTER_IDS} accounts`)
   .optional();
-export const tagSetSchema = z
+const tagSetSchema = z
   .array(uuid())
   .min(1)
   .max(MAX_FILTER_IDS, `At most ${MAX_FILTER_IDS} tags`)
@@ -521,7 +521,7 @@ const bulkTagFields = {
 
 /** The most links one entry may hold, and how long one may be. */
 export const MAX_ENTRY_LINKS = 5;
-export const MAX_LINK_LENGTH = 2_000;
+const MAX_LINK_LENGTH = 2_000;
 
 /**
  * The address of something kept elsewhere: a receipt, a document.
@@ -2445,7 +2445,7 @@ export const MAX_REGISTER_ENTRIES = 10_000;
 export const reportNameSchema = z.enum(reportNames).describe("Which report to run.");
 
 /** What a report can be set beside. One value today, named so there can be another. */
-export const reportComparisons = ["previous-year"] as const;
+const reportComparisons = ["previous-year"] as const;
 
 const reportAccountsSchema = accountSetSchema.describe(
   "Only these accounts. Income and spending count on the account the money moved through, so reports of several sets of accounts add up to the report of them all. Left out, every account.",
@@ -2479,7 +2479,7 @@ export const reportEntriesQuerySchema = dateRangeSchema.extend({
   row: z
     .string()
     .regex(
-      /^(?:income|expense)(?::(?:[0-9a-f-]{36}|uncategorized|untagged))?$/,
+      /^(?:income|expense)(?::(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|uncategorized|untagged))?$/,
       "A row is named by its key, as the report returns it",
     )
     .optional()
@@ -2668,6 +2668,15 @@ const oneRangeOnly = {
   message: "Name a range or give its days, not both",
   path: ["preset"],
 };
+/** Why weekly columns take no year before, said where a report is run and where one is saved. */
+export const NO_WEEKLY_COMPARISON =
+  "Weeks fall on different days from one year to the next. Group by month, quarter or year to compare with the year before.";
+const inOrder = (filters: { start?: string; end?: string }) =>
+  !(filters.start && filters.end && filters.start > filters.end);
+const inOrderOnly = {
+  message: "Start date must be on or before end date",
+  path: ["start"],
+};
 const takesTags = (report: SavedReportView) => report === "year-summary" || isFlowReport(report);
 
 /**
@@ -2679,11 +2688,17 @@ export const savedFilterSchemas = {
   transactions: z
     .object({ ...savedRange, ...savedTransactionFields })
     .strict()
-    .refine(oneRange, oneRangeOnly),
+    .refine(oneRange, oneRangeOnly)
+    .refine(inOrder, inOrderOnly),
   reports: z
     .object({ ...savedRange, report: savedReport, ...savedReportFields })
     .strict()
     .refine(oneRange, oneRangeOnly)
+    .refine(inOrder, inOrderOnly)
+    .refine((filters) => !filters.compare || filters.bucket !== "week", {
+      message: NO_WEEKLY_COMPARISON,
+      path: ["compare"],
+    })
     .refine((filters) => !filters.tagIds || takesTags(filters.report), {
       message: "This report is about what accounts hold, and a tag is on an entry",
       path: ["tagIds"],

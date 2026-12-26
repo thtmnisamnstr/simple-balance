@@ -122,6 +122,32 @@ export function MenuLink(props: Omit<ComponentProps<typeof Link>, "onClick">) {
   return <Link {...props} onClick={useContext(CloseMenu)} />;
 }
 
+/**
+ * One option's box. Unticked, a deleted record leaves the list and takes its
+ * box along, so the menu shuts and focus has the trigger to go to.
+ */
+function Tick({
+  checked,
+  onceOnly,
+  onTick,
+}: {
+  checked: boolean;
+  onceOnly: boolean;
+  onTick: (on: boolean) => void;
+}) {
+  const close = useContext(CloseMenu);
+  return (
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={(event) => {
+        if (onceOnly) close();
+        onTick(event.target.checked);
+      }}
+    />
+  );
+}
+
 export type SetOption = { id: string; name: string; note?: string | undefined };
 
 /**
@@ -170,15 +196,11 @@ export function SetFilter({
           {listed.map((option) => (
             <li key={option.id}>
               <label className="check-label">
-                <input
-                  type="checkbox"
+                <Tick
                   checked={chosen.includes(option.id)}
-                  onChange={(event) =>
-                    onChange(
-                      event.target.checked
-                        ? [...chosen, option.id]
-                        : chosen.filter((id) => id !== option.id),
-                    )
+                  onceOnly={gone.includes(option.id)}
+                  onTick={(on) =>
+                    onChange(on ? [...chosen, option.id] : chosen.filter((id) => id !== option.id))
                   }
                 />
                 <span>

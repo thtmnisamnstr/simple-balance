@@ -209,10 +209,21 @@ export function patchTags<T>(draft: T, patch: TagPatch): T {
   }));
 }
 
-/** A mass edit's tags with each name that is one here said by its id. */
-export function knownTagPatch<Patch extends TagPatch>(patch: Patch, here: TagsHere): Patch {
+/**
+ * A mass edit's tags with each name that is one here said by its id.
+ *
+ * Whether the ones to take off are here is for the plan to refuse, before the
+ * first batch. A batch being written does not ask again: a tag goes with the
+ * last thing that carries it, which may have been in the batch before.
+ */
+export function knownTagPatch<Patch extends TagPatch>(
+  patch: Patch,
+  here: TagsHere,
+  write = false,
+): Patch {
   if (!patchesTags(patch)) return patch;
-  assertTagsHere({ tagIds: [...(patch.addTagIds ?? []), ...(patch.removeTagIds ?? [])] }, here);
+  const removed = write ? [] : (patch.removeTagIds ?? []);
+  assertTagsHere({ tagIds: [...(patch.addTagIds ?? []), ...removed] }, here);
   if (!patch.addTagNames) return patch;
   const { tagIds, tagNames }: { tagIds?: readonly string[]; tagNames?: readonly string[] } =
     withTagsFound({ tagIds: patch.addTagIds, tagNames: patch.addTagNames }, here);
@@ -232,7 +243,7 @@ export async function settleTagPatch<Patch extends TagPatch>(
   here: TagsHere,
   write: boolean,
 ): Promise<Patch> {
-  const known = knownTagPatch(patch, here);
+  const known = knownTagPatch(patch, here, write);
   if (!known.addTagNames) return known;
   if (write) await resolveDraftTags(tx, actor, { tagNames: known.addTagNames }, here);
   else {
@@ -242,7 +253,7 @@ export async function settleTagPatch<Patch extends TagPatch>(
       here.byName.set(normalizeHumanName(name), standIn);
     }
   }
-  return knownTagPatch(known, here);
+  return knownTagPatch(known, here, write);
 }
 
 async function everyTag(actor: Actor) {
@@ -728,12 +739,18 @@ async function retagDrafts(
     )
     .orderBy(transactionTemplates.id)
     .for("update");
-  const templates = templateRows.map((row) => ({ ...row, draft: retagged(row.draft) }));
-  for (const { id, draft } of templates) {
+  // A renamed tag keeps its id, so one that names it by id does not change, and
+  // a change that changes nothing writes nothing.
+  const templates = templateRows
+    .map((before) => ({ before, after: { ...before, draft: retagged(before.draft) } }))
+    .filter(({ before, after }) => !sameStoredValue(before.draft, after.draft));
+  for (const { after } of templates) {
     await tx
       .update(transactionTemplates)
-      .set({ draft, updatedAt: now })
-      .where(and(eq(transactionTemplates.userId, actor.userId), eq(transactionTemplates.id, id)));
+      .set({ draft: after.draft, updatedAt: now })
+      .where(
+        and(eq(transactionTemplates.userId, actor.userId), eq(transactionTemplates.id, after.id)),
+      );
   }
   const recurrenceRows = await tx
     .select()
@@ -743,12 +760,14 @@ async function retagDrafts(
     )
     .orderBy(recurrences.id)
     .for("update");
-  const shapes = recurrenceRows.map((row) => ({ ...row, shape: retagged(row.shape) }));
-  for (const { id, shape } of shapes) {
+  const shapes = recurrenceRows
+    .map((before) => ({ before, after: { ...before, shape: retagged(before.shape) } }))
+    .filter(({ before, after }) => !sameStoredValue(before.shape, after.shape));
+  for (const { after } of shapes) {
     await tx
       .update(recurrences)
-      .set({ shape, updatedAt: now })
-      .where(and(eq(recurrences.userId, actor.userId), eq(recurrences.id, id)));
+      .set({ shape: after.shape, updatedAt: now })
+      .where(and(eq(recurrences.userId, actor.userId), eq(recurrences.id, after.id)));
   }
 
   const waiting = changing.filter((row) => row.status === "staged");
@@ -761,19 +780,19 @@ async function retagDrafts(
       before: auditedRow(rowBefore.get(row.id)),
       after: auditedRow(row),
     })),
-    ...templates.map((row, index) => ({
+    ...templates.map(({ before, after }) => ({
       entityType: "transaction_template",
-      entityId: row.id,
+      entityId: after.id,
       operation,
-      before: serializeRow(templateRows[index]),
-      after: serializeRow(row),
+      before: serializeRow(before),
+      after: serializeRow(after),
     })),
-    ...shapes.map((row, index) => ({
+    ...shapes.map(({ before, after }) => ({
       entityType: "recurrence",
-      entityId: row.id,
+      entityId: after.id,
       operation,
-      before: serializeRow(recurrenceRows[index]),
-      after: serializeRow(row),
+      before: serializeRow(before),
+      after: serializeRow(after),
     })),
   ]);
   return waiting.length;

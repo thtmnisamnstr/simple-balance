@@ -642,6 +642,9 @@ integration("reports of some of the accounts", () => {
           code: "VALIDATION_ERROR",
         });
       }
+      await expect(
+        getReportEntries(actor, { report: "categories", row: `expense:${"-".repeat(36)}` }),
+      ).rejects.toThrow(/named by its key/);
     });
 
     it("refuse a range of more than the limit, with both numbers", async () => {

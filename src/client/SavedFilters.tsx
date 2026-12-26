@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Page, SavedFilterFields, SavedFilterPage } from "../shared/domain.js";
 import { api, json, type SavedFilter } from "./api.js";
@@ -17,16 +17,15 @@ import {
   useConfirm,
   type AlertKind,
 } from "./components.js";
-import { useSearchParams } from "./router.js";
+import { useLocation, useSearchParams } from "./router.js";
 import { sameFilters, savedFilterAddress, savedFilterSearch } from "./saved-view.js";
 import { FilterMenu, MenuButton, MenuLink } from "./SetFilter.js";
 
-function useSavedFilters(page: SavedFilterPage) {
-  return useQuery({
+const savedFiltersOf = (page: SavedFilterPage) =>
+  queryOptions({
     queryKey: ["saved-filters", page],
     queryFn: async () => (await api<Page<SavedFilter>>(`/api/v1/saved-filters?page=${page}`)).items,
   });
-}
 
 /**
  * The saved filter the address opens, if it opens one.
@@ -34,14 +33,19 @@ function useSavedFilters(page: SavedFilterPage) {
  * `search` is what the page reads in place of the address while the address
  * says only which filter it is. Once a control has been moved the address says
  * everything itself, `preset` always among it, and is read as it stands.
+ *
+ * The page's one read of its saved filters, handed on as `saved`. A menu that
+ * read them for itself asked again as it mounted where the first read had
+ * failed, which put the page back to waiting and took the menu down, for good.
  */
 export function useOpenedFilter(page: SavedFilterPage) {
   const [params] = useSearchParams();
   const id = params.get("view");
-  const saved = useSavedFilters(page);
+  const saved = useQuery(savedFiltersOf(page));
   const filter = id ? saved.data?.find((one) => one.id === id) : undefined;
   const short = filter !== undefined && !params.has("preset");
   return {
+    saved,
     filter,
     short,
     search: short ? savedFilterSearch(filter) : null,
@@ -50,6 +54,21 @@ export function useOpenedFilter(page: SavedFilterPage) {
     gone: id !== null && saved.data !== undefined && !filter,
     error: id === null ? null : saved.error,
   };
+}
+
+/**
+ * The address as the page under it reads it, for the links around the page: a
+ * filter opened by its id says no range there, and the page is showing one.
+ */
+export function useSearchAsRead(): string {
+  const { pathname, search } = useLocation();
+  const page = pathname.startsWith("/reports") ? "reports" : "transactions";
+  const { data } = useQuery({ ...savedFiltersOf(page), enabled: false });
+  const params = new URLSearchParams(search);
+  const filter = params.has("preset")
+    ? undefined
+    : data?.find((one) => one.id === params.get("view"));
+  return filter ? savedFilterSearch(filter) : search;
 }
 
 /** What somebody who opened a filter has to be told before they read the page. */
@@ -73,8 +92,11 @@ export function OpenedFilterNotes({ opened }: { opened: ReturnType<typeof useOpe
       ) : null}
       {filter && lost.length ? (
         <Alert kind="info">
-          “{filter.name}” still names {lost.join(" and ")}. Untick what was deleted, then choose
-          Save changes under Saved filters.
+          “{filter.name}” still names {lost.join(" and ")}.{" "}
+          {filter.filters.report === "account-statement"
+            ? "Choose another account"
+            : "Untick what was deleted"}
+          , then choose Save changes under Saved filters.
         </Alert>
       ) : null}
     </>
@@ -90,19 +112,18 @@ export function OpenedFilterNotes({ opened }: { opened: ReturnType<typeof useOpe
  */
 export function SavedFilters({
   page,
-  opened,
+  opened: { saved, filter: opened },
   current,
   notify,
 }: {
   page: SavedFilterPage;
-  opened: SavedFilter | undefined;
+  opened: ReturnType<typeof useOpenedFilter>;
   /** What the page is narrowed to now, as a filter would keep it. */
   current: SavedFilterFields;
   notify: (notice: { kind: AlertKind; message: string } | null) => void;
 }) {
   const queryClient = useQueryClient();
   const [, setParams] = useSearchParams();
-  const saved = useSavedFilters(page);
   const [naming, setNaming] = useState<"new" | SavedFilter | null>(null);
   const [name, setName] = useState("");
   const removal = useConfirm<SavedFilter>();

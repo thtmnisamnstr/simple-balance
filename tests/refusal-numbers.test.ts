@@ -55,6 +55,7 @@ const NOT_A_NUMBER: Record<string, string> = {
   label: "What a statement file's format is called.",
   "statement.dateExample": "A date as the caller's file writes it.",
   what: "What a mass edit's rows are called: transactions or staged rows.",
+  noun: "What a transfer has too many of: tags or links.",
   diagnosis: "The browser's sentence, which `COMPOSED` holds to its numbers.",
   "words.agent": "Which call an agent makes next, in words.",
   "statement.amountExample": "An amount as the caller's file writes it, not one read from it.",
@@ -82,6 +83,9 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
   PROPOSAL_NOT_FOUND: { because: "A constant sentence, the same from all three doors." },
   STAGED_ROW_GONE: { because: "A constant sentence, for either half of a transfer." },
   JOIN_NOT_FOUND: { because: "A constant sentence, whichever part of the join has gone." },
+  NO_WEEKLY_COMPARISON: {
+    because: "A constant sentence, shared with what a saved filter may hold.",
+  },
   PLAN_ENDING_REFUSAL: { because: "A constant sentence." },
   PLAN_GRANTED_REFUSAL: { because: "A constant sentence." },
   ARCHIVED_ACCOUNT_DELETE_REFUSAL: {

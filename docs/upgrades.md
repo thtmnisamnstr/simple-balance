@@ -92,7 +92,7 @@ people save by name. It and the table of tags are distributed with the rest on a
 cluster.
 
 **Wait for the last 0.2.2 server to stop before importing a file or using what
-is new**, on a rolling update or after going back. Five things go wrong where a
+is new**, on a rolling update or after going back. Six things go wrong where a
 0.2.2 server answers instead, and only the third says so:
 
 - It does not know the new CSV choices and leaves them out without a word. A
@@ -112,6 +112,10 @@ is new**, on a rolling update or after going back. Five things go wrong where a
 - It has never heard of a tag or a link. A waiting row it commits goes in without
   either, and a split, a template or a recurring transaction it edits loses the
   tags it had. An ordinary transaction it edits keeps both.
+- It cannot narrow a report to some of your accounts, or anything to several
+  accounts or a tag, or set a year beside the one before. It leaves the choice
+  out and answers for everything, under a page that still shows what you chose.
+  Transactions and Staged on one account are right from either server.
 
 **The Overview no longer shows an empty Budget panel** to somebody who has never
 set a budget. Budgets is still in the sidebar, and the panel is there as soon as

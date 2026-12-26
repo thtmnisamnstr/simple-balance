@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-721 top-level declarations across 39 modules, 283 of them exported functions.
+797 top-level declarations across 44 modules, 311 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 721 declarations — everything at the top level of the
+three rows count the same 797 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 144 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 167 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 410 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 156 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 184 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 457 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 121 of the 144 are exported and
-66 of the 167 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 134 of the 156 are exported and
+74 of the 184 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -332,7 +332,7 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:385-418`, and every `runIdempotentMcpMutation` call under
+(`src/server/mcp.ts:415-448`, and every `runIdempotentMcpMutation` call under
 it) so that its idempotency record, the mutation and the audit events land on
 one connection and commit together. Take it away and an agent's write could
 record its idempotency key and then fail, leaving a key that answers for a
@@ -495,7 +495,7 @@ it.
 **Binding.** Anything that decides "does this name already exist?" takes an
 advisory lock on that namespace first, and there are five namespaces:
 accounts, categories, payees, templates and recurrences
-(`src/server/services/helpers.ts:398-469`). Otherwise two concurrent requests
+(`src/server/services/helpers.ts:398-479`). Otherwise two concurrent requests
 both read "no", and both create.
 
 Accounts were the fifth and were added late, which is the point of listing them.
@@ -545,7 +545,7 @@ order stops it. Second, the category lock is not only for paths deciding a name:
 a write that merely *references* a category takes it too, because a category
 delete counts references before it archives, and a create sitting between its
 ownership check and its insert is invisible to that count — the recurrence lands
-naming a dead category (`src/server/services/recurrences.ts:565-577`, and the
+naming a dead category (`src/server/services/recurrences.ts:575-588`, and the
 same guard in `transaction-templates.ts` and `budgets.ts`). A new write that
 names or references a category needs the lock even though no name is being
 invented.
@@ -565,10 +565,13 @@ duplicate fingerprint and wrote the row before `prepareTransaction` reached the
 namespaces, the reverse of a mass edit or a payee merge holding them and waiting
 on that row, and voiding took no account lock at all, so it raced archiving the
 same account. A commit now writes its staged rows in id order too, the order a
-delete locks them in.
+delete locks them in. The scheduler had the same inversion until 0.2.3: it locked
+a recurrence and then the namespaces its rows are staged under, while a payee
+merge held the payees and waited for that recurrence. It reads the row, takes
+the locks, and only then claims it.
 
 A sixth lock now sits in that range and is **not** part of the ordering.
-`lockBillingState` (`src/server/services/helpers.ts:444-460`) is the same
+`lockBillingState` (`src/server/services/helpers.ts:454-470`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
 `reconcileSubscription`, because Stripe guarantees no ordering between
 deliveries and two replicas holding snapshots of one subscription would
@@ -583,6 +586,9 @@ exactly the transaction that must not exist.
 recorded through the real lock functions on an edit off a category, a void, a
 recurrence and a template naming an account and a category, and a template mass
 edit setting both, which must take them before the template lock;
+`tests/integration/recurrence-scheduler.integration.test.ts` for the scheduler's,
+with a second connection holding the payees ("holds no row while it waits for
+what a merge is holding");
 `tests/service-transactions.test.ts` for the two orders no recorder can see,
 read from the source — the duplicate fingerprint in `setTransactionDeleted` and
 the order both batches of a commit lock their rows in. `tests/integration/duplicate-lock.integration.test.ts`
@@ -772,7 +778,7 @@ at a moment no code observes, and a deployment that stops selling answers
 written on the way down would go on saying what it said then, and that last case
 would lock paying customers out of their own books. `ledger_account.active` is
 the person's choice and nothing else; `frozenAccountIds`
-(`src/shared/domain.ts:4194`) combines it with the entitlement at read time.
+(`src/shared/domain.ts:4595`) combines it with the entitlement at read time.
 
 The obvious alternative is to resolve the entitlement once at the edge — in the
 route, or in a middleware — and pass the answer down. It is wrong for the reason
@@ -851,7 +857,7 @@ which is how you can tell it is one decision made once:
   open for a reason that has nothing to do with what they were editing."
 - `markFittingAccountsActive` (`src/server/services/accounts.ts:903`) — the same
   column from the other direction, and it says "like `setActiveAccounts`".
-- `proposeDueOccurrences` (`src/server/services/recurrences.ts:318`) — "a tick
+- `proposeDueOccurrences` (`src/server/services/recurrences.ts:328`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
   (`src/server/services/categories.ts:1452`, `:1506`,
@@ -905,7 +911,7 @@ service counts through `countAfterCommit`
 (`src/server/services/helpers.ts:213`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:416`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:446`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own
@@ -923,7 +929,7 @@ collected whether anybody flushed it or not.
 nothing in it, so it is sent after the transaction that earned it commits, never
 inside it (`AGENTS.md`). `proposeDueOccurrences` collects what to announce
 through a callback and `runDueRecurrences` sends it outside, awaited rather than
-left running (`src/server/services/recurrences.ts:415`); the reminder sweep
+left running (`src/server/services/recurrences.ts:425`); the reminder sweep
 sends after `claimDueNotification`'s transaction has moved the watermark and
 committed.
 

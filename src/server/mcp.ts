@@ -1351,7 +1351,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List saved filters",
         description:
-          "List the filters the person named to come back to, on transactions and on reports. To use one, pass what is in `filters` to `list_transactions` or `get_report` in the same names, with `range` for the dates: a filter kept as this-month covers whichever month it is. One listing anything in `missing` no longer means what its name says, so say so rather than running the rest of it. `year-summary` is `get_report` with `categories` and one column, and `account-statement` is `get_account_statement`.",
+          "List the filters the person named to come back to, on transactions and on reports. To use one, pass what is in `filters` to `list_transactions` or `get_report` in the same names, but `start` and `end` from `range` in place of `preset`: a filter kept as this-month covers whichever month it is. One listing anything in `missing` no longer means what its name says, so say so rather than running the rest of it. `year-summary` is `get_report` with `categories` and one column, and `account-statement` is `get_account_statement`, with the one account as `id`.",
         inputSchema: savedFilterListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(savedFilterResultSchema)),
         annotations: readAnnotations,
@@ -2541,7 +2541,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Rename tag",
         description:
-          "Rename a tag everywhere it is used. No entry changes. Refused where another tag has the name already: `merge_tags` makes the two one.",
+          "Rename a tag everywhere it is used, once the person has confirmed the new name. No entry changes. Refused where another tag has the name already: `merge_tags` makes the two one.",
         inputSchema: toolInput({
           id: recordIdSchema,
           input: tagUpdateSchema.describe("The tag's new name."),

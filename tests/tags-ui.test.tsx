@@ -3,14 +3,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, Category, Tag, TagSummary, Transaction } from "../src/client/api.js";
 import { TransactionForm } from "../src/client/forms.js";
 import TagDetailPage from "../src/client/pages/TagDetailPage.js";
 import TagsPage from "../src/client/pages/TagsPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
-import { EntryMarks } from "../src/client/tags.js";
+import { createQueryClient } from "../src/client/query-client.js";
+import { tagChoice } from "../src/client/tag-choice.js";
+import { EntryMarks, TagsInput } from "../src/client/tags.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import { MAX_ENTRY_LINKS, MAX_ENTRY_TAGS } from "../src/shared/domain.js";
 
@@ -78,10 +80,12 @@ function serve(tags: readonly Tag[], write: (sent: Sent) => unknown = () => ({ i
   return sent;
 }
 
-function show(children: ReactNode) {
-  const client = new QueryClient({
+const plainClient = () =>
+  new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+
+function show(children: ReactNode, client = plainClient()) {
   window.history.replaceState(null, "", "/tags?preset=this-month&start=2026-01-01");
   return render(
     <QueryClientProvider client={client}>
@@ -203,6 +207,95 @@ describe("the tags of an entry", () => {
     const box = await screen.findByLabelText("Add a tag");
     expect(box).toHaveAttribute("readonly");
     expect(box).toHaveAccessibleDescription(/up to 20 tags/);
+  });
+
+  it("does not finish a tag on the Enter that accepts a conversion", async () => {
+    serve([lisbon]);
+    showForm(entry());
+    const box = await screen.findByLabelText("Add a tag");
+    fireEvent.change(box, { target: { value: "旅" } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(box).toHaveValue("旅");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByRole("button", { name: "Remove tag 旅" })).toBeVisible();
+  });
+
+  it("keeps all of what was pasted where there are more than an entry can have", async () => {
+    serve([lisbon]);
+    showForm(entry());
+    const names = (count: number) =>
+      Array.from({ length: count }, (_, index) => `Q${index + 1}`).join(",");
+    const box = await screen.findByLabelText("Add a tag");
+    const most = `An entry can have up to ${MAX_ENTRY_TAGS} tags.`;
+    fireEvent.change(box, { target: { value: names(MAX_ENTRY_TAGS + 5) } });
+    expect(box).toHaveValue(names(MAX_ENTRY_TAGS + 5));
+    expect(screen.queryByRole("button", { name: /^Remove tag/ })).toBeNull();
+    expect(screen.getByText(most)).toBeInTheDocument();
+
+    // One too many: the last is left in the box, where it can still be cleared.
+    fireEvent.change(box, { target: { value: names(MAX_ENTRY_TAGS + 1) } });
+    expect(screen.getAllByRole("button", { name: /^Remove tag/ })).toHaveLength(MAX_ENTRY_TAGS);
+    expect(box).toHaveValue(`Q${MAX_ENTRY_TAGS + 1}`);
+    expect(box).not.toHaveAttribute("readonly");
+    fireEvent.change(box, { target: { value: "" } });
+    expect(box).toHaveAttribute("readonly");
+  });
+
+  it("keeps every name pasted to be taken off when one of them is not a tag", async () => {
+    serve([lisbon, owed]);
+    function Removing() {
+      const [value, setValue] = useState(tagChoice());
+      return <TagsInput existingOnly label="Tag to remove" value={value} onChange={setValue} />;
+    }
+    show(<Removing />);
+    const box = await screen.findByLabelText("Tag to remove");
+    await waitFor(() => expect(document.querySelector('option[value="Lisbon"]')).not.toBeNull());
+    fireEvent.change(box, { target: { value: "Lisbon,Nope,Owed to me" } });
+    expect(box).toHaveValue("Lisbon,Nope,Owed to me");
+    expect(screen.getByText("There is no tag called “Nope”.")).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "Lisbon,Owed to me" } });
+    expect(await screen.findByRole("button", { name: "Remove tag Lisbon" })).toBeVisible();
+    expect(box).toHaveValue("Owed to me");
+  });
+
+  it("says which tag has gone when saving is refused over one deleted elsewhere", async () => {
+    let here = [lisbon, owed];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.origin).pathname;
+        if (path === "/api/v1/tags") return answer({ items: here, nextCursor: null });
+        if (!init?.body) return answer([]);
+        here = [lisbon];
+        return Response.json(
+          {
+            error: {
+              code: "VALIDATION_ERROR",
+              message: "That tag was not found. It may have been deleted.",
+              details: { tagIds: [owed.id] },
+            },
+          },
+          { status: 422 },
+        );
+      }),
+    );
+    show(
+      <TransactionForm
+        accounts={[checking]}
+        categories={[travel, food]}
+        transaction={entry({ tags: [lisbon, owed] })}
+        onDone={vi.fn()}
+      />,
+      createQueryClient(),
+    );
+    expect(await screen.findByRole("button", { name: "Remove tag Owed to me" })).toBeVisible();
+    fireEvent.change(screen.getByLabelText(/^Payee/), { target: { value: "Hotel" } });
+    save();
+    expect(await screen.findByText(/That tag was not found/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Remove tag A deleted tag" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove tag Lisbon" })).toBeVisible();
   });
 });
 

@@ -596,7 +596,8 @@ same names, so running one is passing them on. Take the dates from `range`
 rather than from `preset`: a filter kept as `this-month` covers whichever month
 it is, and `range` is the days it covers today. Two views are pages rather than
 reports: `year-summary` is `get_report` with `categories` and one column, and
-`account-statement` is `get_account_statement`.
+`account-statement` is `get_account_statement`, with the one account in
+`accountIds` as its `id`.
 
 `missing` lists accounts and tags the filter names that have been deleted. It
 then narrows to less than its name says, so tell the person rather than running

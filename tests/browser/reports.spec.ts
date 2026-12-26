@@ -46,6 +46,27 @@ async function post(page: Page, path: string, data: unknown) {
   return (await response.json()) as { id: string };
 }
 
+/** What a bank can send for a payee: 140 characters with nowhere to break a line. */
+const REFERENCE = "NL91ABNA0417164300".repeat(8).slice(0, 140);
+const SENTENCE =
+  "Three weeks of deliveries at the old address and one more at the new one, billed late, with the deposit on the crates still to come back";
+
+/**
+ * How far text stands off white paper, for each thing with text of its own.
+ * A browser prints no background, so white is what it is read against.
+ */
+const faintOnPaper = (page: Page) =>
+  page.locator(".print-alone :is(h2, th, td, dt, dd)").evaluateAll((all) =>
+    all.flatMap((one) => {
+      const [r, g, b] = getComputedStyle(one)
+        .color.match(/[\d.]+/g)!
+        .map((part) => Number(part) / 255)
+        .map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+      const contrast = 1.05 / (0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05);
+      return one.textContent && contrast < 4.5 ? [`${contrast.toFixed(2)} ${one.textContent}`] : [];
+    }),
+  );
+
 /** Two tax years apart, and each on a day a calendar year would file elsewhere. */
 const TAX_YEAR = "preset=custom&start=2025-04-06&end=2026-04-05";
 
@@ -55,6 +76,7 @@ test.describe("reports and saved filters", () => {
   let page: Page;
   let checking: string;
   let card: string;
+  let savings: string;
 
   test.beforeAll(async ({ browser }) => {
     page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -71,7 +93,7 @@ test.describe("reports and saved filters", () => {
       ).id;
     checking = await account("Everyday checking", "1000.00");
     card = await account("Travel card", "0");
-    await account("Rainy-day savings", "50.00");
+    savings = await account("Rainy-day savings", "50.00");
     const food = (await post(page, "/api/v1/categories", { name: "Groceries", kind: "expense" }))
       .id;
     const pay = (await post(page, "/api/v1/categories", { name: "Salary", kind: "income" })).id;
@@ -191,17 +213,41 @@ test.describe("reports and saved filters", () => {
     await expect(page.getByText(/^Apr 6, 2025 – Apr 5, 2026\. This isn’t/)).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Reports" })).toBeHidden();
     await expect(page.getByRole("button", { name: "Print" })).toBeHidden();
-    const past = await page
-      .locator(".summary-table :is(td, th)")
-      .evaluateAll((cells) =>
-        cells
-          .filter(
-            (cell) => cell.getBoundingClientRect().right > document.documentElement.clientWidth,
-          )
-          .map((cell) => cell.textContent),
-      );
-    expect(past, "cells past the edge of the sheet").toEqual([]);
+    const past = () =>
+      page
+        .locator(".summary-table :is(td, th)")
+        .evaluateAll((cells) =>
+          cells
+            .filter(
+              (cell) => cell.getBoundingClientRect().right > document.documentElement.clientWidth,
+            )
+            .map((cell) => cell.textContent),
+        );
+    expect(await past(), "cells past the edge of the sheet").toEqual([]);
+
     await page.emulateMedia({ media: null });
+    await post(page, "/api/v1/transactions", {
+      idempotencyKey: randomUUID(),
+      draft: {
+        type: "withdrawal",
+        date: "2024-02-01",
+        payee: REFERENCE,
+        amount: "12.00",
+        fromAccountId: savings,
+      },
+    });
+    await page.goto(
+      "/reports/year-summary?preset=custom&start=2023-04-06&end=2024-04-05&compare=1",
+    );
+    await page.getByRole("checkbox", { name: "List the entries behind each figure" }).check();
+    await expect(page.getByRole("rowheader", { name: REFERENCE })).toBeVisible();
+    // A4 with no margins, just past the width at which a table's first column
+    // is held to a share of the screen.
+    await page.setViewportSize({ width: 794, height: 1123 });
+    await page.emulateMedia({ media: "print", colorScheme: "dark" });
+    expect(await past(), "cells a long reference pushed off the sheet").toEqual([]);
+    expect(await faintOnPaper(page)).toEqual([]);
+    await page.emulateMedia({ media: null, colorScheme: null });
     await page.setViewportSize({ width: 1280, height: 900 });
   });
 
@@ -239,6 +285,34 @@ test.describe("reports and saved filters", () => {
     await expect(page.locator(".statement-table thead")).toHaveCSS("display", "table-header-group");
     await expect(page.getByLabel("Account on the statement")).toBeHidden();
     await expect(page.getByText("Apr 6, 2025 to Apr 5, 2026, in USD")).toBeVisible();
+
+    await page.emulateMedia({ media: null });
+    await post(page, "/api/v1/transactions", {
+      idempotencyKey: randomUUID(),
+      draft: {
+        type: "withdrawal",
+        date: "2024-07-01",
+        payee: "Dairy round",
+        description: SENTENCE,
+        amount: "4.00",
+        fromAccountId: card,
+        categoryName: "Subscriptions",
+      },
+    });
+    await page.goto(
+      `/reports/account-statement?preset=custom&start=2024-04-06&end=2025-04-05&accounts=${card}`,
+    );
+    await expect(page.getByRole("cell", { name: "Subscriptions" })).toBeVisible();
+    // Dark by the person's own choice, where the other page was by the machine's.
+    await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+    await page.emulateMedia({ media: "print" });
+    const lines = await page.getByRole("cell", { name: "Subscriptions" }).evaluate((cell) => {
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      return new Set([...text.getClientRects()].map((box) => box.top)).size;
+    });
+    expect(lines, "lines the one word is on").toBe(1);
+    expect(await faintOnPaper(page)).toEqual([]);
     await page.emulateMedia({ media: null });
     await page.setViewportSize({ width: 1280, height: 900 });
   });

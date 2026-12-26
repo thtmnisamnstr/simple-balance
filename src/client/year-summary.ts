@@ -13,7 +13,7 @@ export type SummaryLine = {
   entries: ReportEntry[] | null;
 };
 
-export type SummarySide = {
+type SummarySide = {
   kind: CounterKind;
   title: string;
   lines: SummaryLine[];

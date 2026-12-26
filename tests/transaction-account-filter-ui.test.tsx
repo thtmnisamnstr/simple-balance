@@ -95,8 +95,9 @@ describe("the register on some of the accounts", () => {
     open("/transactions?preset=all-time");
     fireEvent.click(await screen.findByRole("button", { name: /^Filter by account/ }));
     fireEvent.click(await screen.findByRole("checkbox", { name: "Savings" }));
+    // By the name a 0.2.2 server knows, which drops the other and lists everything.
     await waitFor(() =>
-      expect(asked("/api/v1/transactions").at(-1)!.get("accountIds")).toBe(SAVINGS),
+      expect(asked("/api/v1/transactions").at(-1)!.get("accountId")).toBe(SAVINGS),
     );
     expect(new URLSearchParams(window.location.search).get("accounts")).toBe(SAVINGS);
     expect(await screen.findByText(/Clear the account filter/)).toBeInTheDocument();

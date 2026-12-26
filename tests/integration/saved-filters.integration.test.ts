@@ -116,6 +116,10 @@ integration("saved filters", () => {
       ["reports", {}],
       ["reports", { report: "net-worth", tagIds: [tags[0]] }],
       ["transactions", { preset: "this-month", start: "2026-01-01" }],
+      // What the page it opens would refuse to run.
+      ["transactions", { start: "2026-02-01", end: "2026-01-01" }],
+      ["reports", { report: "categories", start: "2026-02-01", end: "2026-01-01" }],
+      ["reports", { report: "categories", bucket: "week", compare: "previous-year" }],
     ] as const) {
       await expect(save("Refused", filters, page), JSON.stringify(filters)).rejects.toThrow();
     }

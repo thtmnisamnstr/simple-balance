@@ -216,9 +216,9 @@ thing they ever see:
 
 One `eslint` rule is off. **`no-control-regex`** flags a regular expression that
 matches control characters, and all four sites here exist *to reject* them: two
-sanitize user input (`src/shared/domain.ts:382-383`), one is the CSV-injection
-defense (`src/shared/csv.ts:803`), and one scrubs a CSP report before it reaches
-the log (`src/server/api.ts:1591`), where the body is attacker-controlled and a
+sanitize user input (`src/shared/domain.ts:384-385`), one is the CSV-injection
+defense (`src/shared/csv.ts:838`), and one scrubs a CSP report before it reaches
+the log (`src/server/api.ts:1604`), where the body is attacker-controlled and a
 newline would let one report write several log lines with a forged error among
 them. The rule exists to catch a control character written by accident; every
 one of these was written on purpose, and the code that strips control characters
@@ -231,11 +231,11 @@ codebase rather than about accessibility:
 
 | Rule | Why off |
 | --- | --- |
-| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:624`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2660`, `src/client/pages/ImportPage.tsx:1568`, `src/client/StatementFileExport.tsx:99`, `src/client/App.tsx:728`). Every site it flagged was correctly labeled. |
+| `jsx-a11y/label-has-associated-control` | Cannot see through `Field`, which wraps every control (`src/client/components.tsx:624`), nor through the radio card, which wraps its control and puts its words one element deeper, a name in `<strong>` and a sentence in `<small>` (`src/client/forms.tsx:2768`, `src/client/pages/ImportPage.tsx:1579`, `src/client/StatementFileExport.tsx:99`, `src/client/App.tsx:733`). Every site it flagged was correctly labeled. |
 | `jsx-a11y/control-has-associated-label` | Same: a table cell holding a `RowMenu` alone is named inside the component, which it cannot follow, and that is the commonest of its sites. It also flags `<option>` inside `<datalist>`, which needs no label, a row header whose text is one element deeper, and the empty footer cell under the report table's menu column, which holds nothing to label. |
 | `jsx-a11y/prefer-tag-over-role` | 43 sites in five shapes, and the two this row named are five of them: four `<svg role="img">`, which is the recommended way to expose an SVG and which oxlint 1.99 stopped reporting on the one in `src/client/charts.tsx`, and one `<summary role="button">` whose comment already explains itself (`src/client/components.tsx:986`). Of the rest, nine `role="status"` sit on a line saying what is loading, which part of a file is being read, which file is being sent up or that an address was copied and eight `role="group"`, six on an option bar, one around the fields of an account a CSV import will open and one around what a transfer page offers — and **twenty-one `role="region"`, the largest shape by far, are the named scroll region the narrowed rule one table down exists for.** That is the case this row has to answer and never did: there is no tag to prefer. `web.md` §9.6 requires `tabIndex={0}`, `role="region"` and a name on anything that scrolls sideways, so for half these sites the rule is asking for an element HTML does not have. |
 | `jsx-a11y/anchor-has-content` | Content arrives through `children`, which it cannot follow. |
-| `jsx-a11y/no-autofocus` | **Contested.** jsx-a11y bans it; WCAG does not. This product autofocuses two things: the first field of a form somebody deliberately opened, and the inline editor a click on a staged-list cell just summoned. Fifteen sites, all one of those two shapes — four inline editors on the staging page and eleven form fields. Three of those are the pass-through props that carry the flag into the payee, category and tag pickers (`src/client/forms.tsx:389`, `:758`, `src/client/tags.tsx:121`) rather than fresh decisions, and two are a field a button in the form has just added, for a link and for the tags of one part of a split. In both shapes focus lands where the person's own gesture was already headed. The one page that lays forms out rather than opening one — the duplicate review, a transaction form on each side — passes `autoFocus={false}` to both: nobody opened them, and each claiming focus left the cursor in whichever rendered last, halfway down the page. |
+| `jsx-a11y/no-autofocus` | **Contested.** jsx-a11y bans it; WCAG does not. This product autofocuses two things: the first field of a form somebody deliberately opened, and the inline editor a click on a staged-list cell just summoned. Fifteen sites, all one of those two shapes — four inline editors on the staging page and eleven form fields. Three of those are the pass-through props that carry the flag into the payee, category and tag pickers (`src/client/forms.tsx:389`, `:758`, `src/client/tags.tsx:127`) rather than fresh decisions, and two are a field a button in the form has just added, for a link and for the tags of one part of a split. In both shapes focus lands where the person's own gesture was already headed. The one page that lays forms out rather than opening one — the duplicate review, a transaction form on each side — passes `autoFocus={false}` to both: nobody opened them, and each claiming focus left the cursor in whichever rendered last, halfway down the page. |
 
 One is denied but reconfigured rather than silenced, and it is here because a
 rule that is *narrowed* is the same kind of decision as one turned off:
@@ -246,7 +246,7 @@ rule that is *narrowed* is the same kind of decision as one turned off:
 
 Two more are denied but disabled at two individual sites, each carrying its
 reason in the code: `jsx-a11y/no-static-element-interactions` at
-`src/client/forms.tsx:630`, and both that and `click-events-have-key-events` at
+`src/client/forms.tsx:642`, and both that and `click-events-have-key-events` at
 `src/client/components.tsx:993`. Both are elements catching events that bubble
 from real controls inside them.
 
@@ -304,7 +304,7 @@ in the same breath, which reads as one toolchain over one tree.
 those files failed a format check — `scripts/capacity/load.mjs`,
 `scripts/capacity/schedule.mjs`, `scripts/ralph/git-guard.mjs`,
 `scripts/ralph/runner.mjs`, and `scripts/set-version.mjs`, the tool the release
-procedure runs first (`docs/upgrades.md:2507`) — while all thirteen Pulumi
+procedure runs first (`docs/upgrades.md:2535`) — while all thirteen Pulumi
 modules happened to be clean, so the gap stayed invisible while
 `npm run verify` went on passing. The five are formatted now, and the test
 below holds every file the command does not reach to the formatter anyway. `typescript.md` §3.5 records
