@@ -2066,10 +2066,23 @@ const refuseUnknown = (sent: object, known: readonly string[], what: string) => 
     })),
   );
 };
+/** Only the first of two is read, so the answer would be about that one alone. */
+const refuseRepeated = (sent: Partial<Record<string, string[]>>) => {
+  const keys = Object.keys(sent).filter((key) => sent[key]!.length > 1);
+  if (keys.length === 0) return;
+  throw new z.ZodRealError(
+    keys.map((key) => ({
+      code: "custom" as const,
+      path: [key],
+      message: `This request gives "${key}" more than once. Send it once`,
+    })),
+  );
+};
 app.use("/api/v1/*", async (c, next) => {
   const route = c.get("program") && routeOf(c);
   if (route) {
     refuseUnknown(query(c), ROUTE_QUERIES.get(currentSpelling(route)) ?? [], "query parameter");
+    refuseRepeated(c.req.queries());
   }
   await next();
 });

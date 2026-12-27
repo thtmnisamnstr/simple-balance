@@ -91,7 +91,7 @@ and cannot trade it in.
 | `401`, with `error="invalid_token"` in `WWW-Authenticate` | The token has expired or was revoked. Refresh it, or have it approved again |
 | `403`, with `requiredScope` in `details` | The token works and does not hold that scope |
 | `403`, saying only somebody signed in to the browser app can do this | Deleting the account, setting a password, plans and billing, and the page's own session. No token reaches these |
-| `422`, naming a field or a query parameter | There is none by that name. A program is always told, so a misspelled `dryRun` is never a write |
+| `422`, naming a field or a query parameter | There is none by that name, or it was sent twice. A program is always told, so a misspelled `dryRun` is never a write |
 | `500` | Something failed here. The token is as good as it was, so try again later |
 
 Read `code` and `details` in an answer, and show `message` to a person: it is the

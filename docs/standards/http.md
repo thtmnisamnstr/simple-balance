@@ -875,8 +875,10 @@ left open honestly rather than closed by a test that would pass forever.
   and that `1`, `yes`, `TRUE`, `on` and an empty value are refused rather than
   read as off.
 - **House.** A repeated query parameter is not supported. Hono's `c.req.query()`
-  keeps the first occurrence, so `?accountId=a&accountId=b` silently drops `b`.
-  State it, and if a filter ever needs multiple values it takes a
+  keeps the first occurrence, so `?accountId=a&accountId=b` would answer about
+  `a` alone. A program is refused, with the parameter named (`refuseRepeated` in
+  `src/server/api.ts`); a browser is answered on the first, as it always was. If
+  a filter ever needs multiple values it takes a
   comma-separated list with a documented separator rather than repetition. The
   first to need one is the Simple Balance file export, whose `kinds` and
   `accountIds` are comma lists read by `parseLedgerFileQuery`

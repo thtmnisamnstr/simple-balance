@@ -185,8 +185,10 @@ export function retold(
  *
  * PostgreSQL has no NUL in its text and no half of a character in its JSON. A
  * string holding either passes every check here and is refused at the far end,
- * a NUL with 22021 as a parameter and 22P05 inside JSON. It would be the
- * server's failure to anybody watching, and anyone at all can send one.
+ * a NUL with 22021 as a parameter and 22P05 inside JSON. Neither has it a year
+ * before the first, which a report on the first year's opening month asks for,
+ * nor room for JSON nested tens of thousands deep. Each would be the server's
+ * failure to anybody watching, and anyone at all can send one.
  */
 export function asRefusal(error: unknown): unknown {
   for (let each = error; each; each = (each as { cause?: unknown }).cause) {
@@ -199,6 +201,16 @@ export function asRefusal(error: unknown): unknown {
     if (code === "22P02" && /surrogate/.test(String(detail))) {
       return validationError(
         "Something in this request holds half of an emoji, which cannot be stored. Take it out and try again.",
+      );
+    }
+    if (code === "22008") {
+      return validationError(
+        "A date in this request, or a period it falls in, is outside the years 0001 to 9999. Choose another date.",
+      );
+    }
+    if (code === "54001") {
+      return validationError(
+        "Something in this request is nested too deeply to be stored. Send it with fewer levels.",
       );
     }
   }

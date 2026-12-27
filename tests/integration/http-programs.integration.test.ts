@@ -301,6 +301,47 @@ integration("a program calling the HTTP API with a token", () => {
     expect((await browser("GET", "/api/v1/transactions?dryRn=true")).status).toBe(200);
   });
 
+  it("is told about a parameter sent twice, where a browser is answered on the first", async () => {
+    for (const twice of [
+      `accountId=${accountId}&accountId=${id}`,
+      `accountIds=${accountId}&accountIds=${id}`,
+      "limit=5&limit=6",
+    ]) {
+      const path = `/api/v1/transactions?${twice}`;
+      const response = await server.program(tokens.read, "GET", path);
+      expect(response.status, path).toBe(422);
+      expect((await refusal(response)).details).toEqual([
+        expect.objectContaining({
+          field: twice.split("=")[0],
+          message: expect.stringContaining("more than once"),
+        }),
+      ]);
+      expect((await browser("GET", path)).status, path).toBe(200);
+    }
+  });
+
+  it("is told what is wrong with a value the database has no room for", async () => {
+    const early = await server.program(
+      tokens.read,
+      "GET",
+      "/api/v1/budget-report?periodUnit=month&start=0001-01-01&end=0001-01-01",
+    );
+    expect([early.status, (await refusal(early)).message]).toEqual([
+      422,
+      expect.stringContaining("outside the years 0001 to 9999"),
+    ]);
+    const depth = 30_000;
+    const nested = await server.request("/api/v1/staged-transactions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${tokens.stage}`, "content-type": "application/json" },
+      body: `{"idempotencyKey":"nested-too-deeply","draft":{"payee":"Deep","more":${'{"a":'.repeat(depth)}1${"}".repeat(depth)}}}`,
+    });
+    expect([nested.status, (await refusal(nested)).message]).toEqual([
+      422,
+      expect.stringContaining("nested too deeply"),
+    ]);
+  });
+
   it("sends JSON like everybody else", async () => {
     const response = await server.request("/api/v1/categories", {
       method: "PUT",
