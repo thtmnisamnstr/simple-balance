@@ -18,6 +18,7 @@ import {
   type TransferJoin,
   type TransferMatches,
 } from "../../shared/domain.js";
+import { movementsOf } from "../../shared/reconciliation.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
   categories,
@@ -28,6 +29,7 @@ import {
   type StagedTransactionRow,
 } from "../db/schema.js";
 import { accountFreeze, readAccountFreeze } from "./accounts.js";
+import { movementWarnings } from "./agreed-balances.js";
 import {
   conflict,
   duplicate,
@@ -1097,8 +1099,16 @@ export async function describeProposedJoin(
       accountId: accountOf(row.draft),
     };
   });
+  // The entry keeps its day, so what is new is the row's money on that day. A
+  // split's part is in the books with the split.
+  const [row, entry] = other.kind === "committed" ? read : [];
+  const stale = read[0]?.version !== expectedVersion || read[1]?.version !== other.expectedVersion;
+  const isNew = !stale && row && entry && !row.draft.legs && !entry.draft.legs;
   return {
-    stale: read[0]?.version !== expectedVersion || read[1]?.version !== other.expectedVersion,
+    ...(isNew
+      ? await movementWarnings(db, actor, [], movementsOf({ ...row.draft, date: entry.draft.date }))
+      : {}),
+    stale,
     join: {
       from: rows.find((row) => row?.type === "withdrawal") ?? null,
       to: rows.find((row) => row?.type === "deposit") ?? null,

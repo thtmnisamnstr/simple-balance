@@ -30,6 +30,7 @@ import {
   resolveOtherHalf,
 } from "../../shared/adjustment.js";
 import { cleanHumanName, listed, normalizeHumanName } from "../../shared/names.js";
+import { movementsOf } from "../../shared/reconciliation.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
   auditEvents,
@@ -42,7 +43,9 @@ import {
   transactions,
   transactionTemplates,
   type ChangeProposalRow,
+  type TransactionRow,
 } from "../db/schema.js";
+import { agreedAccountWarnings, movementWarnings } from "./agreed-balances.js";
 import { undone } from "./batches.js";
 import {
   categoryKindsNamed,
@@ -116,6 +119,7 @@ async function makeChange(
         updatedTransactionCount: updated.version === expectedVersion ? 0 : 1,
         updatedStagedTransactionCount: 0,
         payee: updated.payee,
+        warnings: updated.warnings,
       };
     }
     case "bulk_edit_transactions":
@@ -136,6 +140,7 @@ async function makeChange(
         updatedTransactionCount: written.updatedCount,
         updatedStagedTransactionCount: 0,
         payee: written.items[0]?.payee,
+        warnings: written.warnings,
       };
     }
     case "merge_categories":
@@ -147,16 +152,26 @@ async function makeChange(
         { ...request, idempotencyKey },
         tx,
       );
-      return { updatedTransactionCount, updatedStagedTransactionCount, payee: undefined };
+      return {
+        updatedTransactionCount,
+        updatedStagedTransactionCount,
+        payee: undefined,
+        warnings: undefined,
+      };
     }
     case "join_transfer": {
       const { kind: _kind, ...request } = change;
-      await joinTransfer(actor, { ...request, allowDuplicate, idempotencyKey }, tx);
+      const { warnings } = await joinTransfer(
+        actor,
+        { ...request, allowDuplicate, idempotencyKey },
+        tx,
+      );
       const isInTheBooks = request.other.kind === "committed";
       return {
         updatedTransactionCount: isInTheBooks ? 1 : 0,
         updatedStagedTransactionCount: isInTheBooks ? 1 : 2,
         payee: undefined,
+        warnings,
       };
     }
   }
@@ -548,12 +563,17 @@ function changesBetween(
 /** How much of a proposal one reply carries. A page shows all of it. */
 type ProposalLimits = { maxTransactions: number; maxCharacters: number };
 
+type ProposedEntryChange = Extract<
+  ProposedChange,
+  { selection: unknown } | { transactionId: string }
+>;
+
 async function proposedTransactions(
   tx: DbTransaction,
   actor: Actor,
-  change: Extract<ProposedChange, { selection: unknown } | { transactionId: string }>,
+  change: ProposedEntryChange,
   { maxTransactions, maxCharacters }: ProposalLimits,
-): Promise<{ transactions: ProposedTransaction[]; stale: boolean }> {
+): Promise<Pick<ProposalDetail, "transactions" | "stale" | "warnings">> {
   const expected = new Map(
     "transactionId" in change
       ? [[change.transactionId, change.expectedVersion]]
@@ -614,10 +634,34 @@ async function proposedTransactions(
   const past = described.findIndex(
     (row, index) => (characters += JSON.stringify(row).length) > maxCharacters && index > 0,
   );
+  const stale = rows.length !== expected.size || rows.some(isStale);
   return {
-    stale: rows.length !== expected.size || rows.some(isStale),
+    stale,
     transactions: past === -1 ? described : described.slice(0, past),
+    ...(stale ? {} : await proposedWarnings(tx, actor, change, rows, legs)),
   };
+}
+
+async function proposedWarnings(
+  tx: DbTransaction,
+  actor: Actor,
+  change: ProposedEntryChange,
+  rows: TransactionRow[],
+  legs: Awaited<ReturnType<typeof legsByTransaction>>,
+) {
+  if (change.kind === "update_transaction") {
+    const [row] = rows;
+    if (!row || row.deletedAt) return {};
+    const before = transactionToDraft(row, legs.get(row.id));
+    const after = withWhatItKeeps(before, change.draft);
+    return movementWarnings(tx, actor, movementsOf(before), movementsOf(after));
+  }
+  return agreedAccountWarnings(
+    tx,
+    actor,
+    { ids: rows.map((row) => row.id) },
+    change.kind === "bulk_edit_transactions" ? change.patch : null,
+  );
 }
 
 type ProposedMerge = Extract<ProposedChange, { kind: "merge_categories" | "merge_payees" }>;
@@ -712,7 +756,7 @@ export async function getProposal(
     };
   }
   // A transaction to make the change in and take it back, though it is a read.
-  const { transactions: shown, stale } = await getDb().transaction((tx) =>
+  const { transactions: shown, ...rest } = await getDb().transaction((tx) =>
     proposedTransactions(tx, actor, change, {
       maxTransactions: MAX_PROPOSAL_ROWS,
       maxCharacters: Infinity,
@@ -721,7 +765,7 @@ export async function getProposal(
   );
   return {
     ...summary,
-    stale,
+    ...rest,
     transactions: shown,
     transactionsTruncated: shown.length < (summary.transactionCount ?? 0),
     merge: null,
@@ -770,6 +814,7 @@ export async function commitProposal(
       kind: row.kind,
       updatedTransactionCount: written.updatedTransactionCount,
       updatedStagedTransactionCount: written.updatedStagedTransactionCount,
+      ...(written.warnings ? { warnings: written.warnings } : {}),
     };
     await tx
       .delete(changeProposals)

@@ -17,6 +17,8 @@ import {
   getProposal,
   listProposals,
 } from "../../src/server/services/proposals.js";
+import { setStatedBalance } from "../../src/server/services/reconciliations.js";
+import { createStage } from "../../src/server/services/staging.js";
 import {
   createTransaction,
   getBulkTransactionSelection,
@@ -316,6 +318,76 @@ integration("a change proposed for somebody to decide", () => {
       ).rejects.toMatchObject(missing);
       expect(await waiting(owner)).toHaveLength(1);
     });
+  });
+
+  it("says which agreed balance it changes, before it is committed and after", async () => {
+    const row = await spend("Rent", "100");
+    for (const [accountId, balance] of [
+      [checking, "900"],
+      [savings, "1000"],
+    ] as const) {
+      await setStatedBalance(owner, accountId, {
+        balance,
+        date: "2026-03-31",
+        idempotencyKey: randomUUID(),
+      });
+    }
+    const set = (what: string) =>
+      `You set the balance of Checking to 900 USD on 2026-03-31. This ${what}.`;
+    const said = async (change: Record<string, unknown>) =>
+      (await getProposal(agent, (await propose(change)).id)).warnings;
+    const draft = {
+      type: "withdrawal",
+      date: "2026-03-01",
+      payee: "Rent",
+      fromAccountId: checking,
+      amount: "120",
+    };
+    const edit = {
+      kind: "update_transaction",
+      transactionId: row.id,
+      expectedVersion: row.version,
+      draft,
+    };
+    expect(await said({ kind: "bulk_delete_transactions", selection: ids(row) })).toEqual([
+      set("changes what it held then"),
+    ]);
+    expect(
+      await said({
+        kind: "bulk_edit_transactions",
+        selection: ids(row),
+        patch: { payee: "Landlord" },
+      }),
+    ).toBeUndefined();
+    expect(await said({ ...edit, draft: { ...draft, amount: "100", notes: "March" } })).toBe(
+      undefined,
+    );
+    const arrived = (await createStage(owner, {
+      idempotencyKey: randomUUID(),
+      draft: {
+        type: "deposit",
+        date: "2026-03-02",
+        payee: "From checking",
+        description: null,
+        toAccountId: savings,
+        amount: "100",
+      },
+    })) as unknown as { id: string; version: number };
+    expect(
+      await said({
+        kind: "join_transfer",
+        stagedId: arrived.id,
+        expectedVersion: arrived.version,
+        other: { kind: "committed", id: row.id, expectedVersion: row.version },
+      }),
+    ).toEqual([
+      "You set the balance of Savings to 1000 USD on 2026-03-31. This adds 100 USD to what it held then.",
+    ]);
+
+    const proposal = await propose(edit);
+    const sentence = [set("takes 20 USD off what it held then")];
+    expect((await getProposal(owner, proposal.id)).warnings).toEqual(sentence);
+    expect(await commit(proposal.id)).toMatchObject({ warnings: sentence });
   });
 
   it("is refused whole when one row of it has changed since, and still waits", async () => {

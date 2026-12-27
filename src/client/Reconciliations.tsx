@@ -358,14 +358,14 @@ export function OutOfLine({
   const align = useMutation({
     mutationFn: () => {
       const request = { expectedVersion: record.version, difference: record.difference };
-      return api<Reconciliation>(`/api/v1/reconciliations/${record.id}/adjustment`, {
+      return api<{ warnings?: string[] }>(`/api/v1/reconciliations/${record.id}/adjustment`, {
         ...json(request),
         method: "PUT",
       });
     },
-    onSuccess: async () => {
+    onSuccess: async ({ warnings = [] }) => {
       await booksChanged();
-      onSettled(`${account.name} comes to ${said} on ${day} again.`);
+      onSettled([`${account.name} comes to ${said} on ${day} again.`, ...warnings].join(" "));
     },
     onError: booksChanged,
   });
@@ -416,8 +416,9 @@ export function OutOfLine({
         </ul>
       ) : changes ? (
         <Note>
-          Nothing here says which entry changed it. It came with another ledger already out, or an
-          entry was being written as it was finished.
+          Nothing here says which entry changed it. If you discarded an earlier reconciliation, or
+          took ticks off it, reopen this one and tick what was on that. Otherwise it came with
+          another ledger already out, or an entry was being written as it was finished.
         </Note>
       ) : detail.error ? null : (
         <Skeleton height={60} label="Looking for what changed…" />

@@ -930,6 +930,24 @@ integration("agreeing an account with its bank", () => {
       expect(await netOf()).toBe(0);
     });
 
+    it("says which other balance correcting one puts out", async () => {
+      const first = await spend("40", "2026-11-05");
+      const one = await start("950");
+      await tick(one.id, first.id);
+      await finish(one.id, { adjust: true });
+      const two = await start("940", "2026-12-20");
+      await finish(two.id, { adjust: true });
+      await edit(first.id, { amount: "70" });
+      expect(await align(two.id)).not.toHaveProperty("warnings");
+      expect(await align(one.id)).toMatchObject({
+        difference: "0",
+        warnings: [
+          "You reconciled Checking to 940 USD on 2026-12-20. This adds 30 USD to what it held then.",
+        ],
+      });
+      expect(await getReconciliation(actor, two.id)).toMatchObject({ difference: "-30" });
+    });
+
     it("flips the entry when the difference does, and voids it when nothing is left", async () => {
       const set = await setStatedBalance(actor, checking, {
         balance: "990",

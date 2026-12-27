@@ -38,12 +38,16 @@ export const NEVER_AGREED: AgreedState = {
   unreconciledCount: null,
 };
 
-const latestAgreed = (userId: string, accountId?: string) => sql`
+const latestAgreed = (
+  userId: string,
+  { accountId, besides }: { accountId?: string; besides?: string } = {},
+) => sql`
   select distinct on (r.account_id, r.kind)
     r.account_id, r.kind, r.statement_date, r.statement_balance
   from reconciliation r
   where r.user_id = ${userId} and r.finished_at is not null
     ${accountId === undefined ? sql`` : sql`and r.account_id = ${accountId}::uuid`}
+    ${besides === undefined ? sql`` : sql`and r.id <> ${besides}::uuid`}
   order by r.account_id, r.kind, r.statement_date desc, r.finished_at desc, r.id
 `;
 
@@ -75,7 +79,7 @@ export async function agreedStates(
   actor: Actor,
   accountId?: string,
 ): Promise<ReadonlyMap<string, AgreedState>> {
-  const latest = await executor.execute<AgreedRow>(latestAgreed(actor.userId, accountId));
+  const latest = await executor.execute<AgreedRow>(latestAgreed(actor.userId, { accountId }));
   const states = new Map<string, AgreedState>();
   for (const row of latest.rows) {
     states.set(row.account_id, {
@@ -116,11 +120,15 @@ export async function agreedStates(
   return states;
 }
 
-export async function agreedAccounts(tx: Executor, actor: Actor): Promise<AgreedAccount[]> {
+export async function agreedAccounts(
+  tx: Executor,
+  actor: Actor,
+  besides?: string,
+): Promise<AgreedAccount[]> {
   const { rows } = await tx.execute<AgreedRow & Pick<AgreedAccount, "name" | "type" | "currency">>(
     sql`
       select latest.*, a.name, a.type::text as type, a.currency
-      from (${latestAgreed(actor.userId)}) latest
+      from (${latestAgreed(actor.userId, { besides })}) latest
       join ledger_account a on a.user_id = ${actor.userId} and a.id = latest.account_id
       order by lower(a.name), a.id
     `,
@@ -143,12 +151,14 @@ const warned = (sentences: readonly string[]) =>
  * What the postings a write has just added do to the balances somebody agreed.
  *
  * Asked of the postings, which are the difference the write made and nothing
- * else, so an edit that moved no money says nothing.
+ * else, so an edit that moved no money says nothing. `besides` is a record the
+ * write was made to put right.
  */
 export async function agreedBalanceWarnings(
   tx: DbTransaction,
   actor: Actor,
-  added: readonly (typeof postings.$inferInsert)[],
+  added: readonly Pick<typeof postings.$inferInsert, "accountId" | "date" | "amount">[],
+  besides?: string,
 ): Promise<{ warnings?: string[] }> {
   if (!added.length) return {};
   const movements = added.map(({ accountId, date, amount }): Movement => ({
@@ -156,8 +166,18 @@ export async function agreedBalanceWarnings(
     date,
     amount: canonicalDecimal(amount),
   }));
+  return movementWarnings(tx, actor, [], movements, besides);
+}
+
+export async function movementWarnings(
+  tx: Executor,
+  actor: Actor,
+  before: readonly Movement[],
+  after: readonly Movement[],
+  besides?: string,
+): Promise<{ warnings?: string[] }> {
   return warned(
-    agreedBalanceChanges(await agreedAccounts(tx, actor), [], movements).map((changed) =>
+    agreedBalanceChanges(await agreedAccounts(tx, actor, besides), before, after).map((changed) =>
       agreedBalanceSentence(changed, LEDGER_RAW_FIGURES),
     ),
   );

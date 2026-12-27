@@ -3771,6 +3771,7 @@ export type ProposalDetail = ProposalSummary & {
   merge: { sources: { name: string; transactionCount: number }[]; target: string } | null;
   /** The two records a proposed transfer would be made of, as they are now. */
   join: { from: TransferHalf | null; to: TransferHalf | null } | null;
+  warnings?: string[];
 };
 
 /** One of two records that may be one transfer, in the names a person reads. */
@@ -3836,6 +3837,7 @@ export type ProposalCommitResult = {
   kind: ProposalKind;
   updatedTransactionCount: number;
   updatedStagedTransactionCount: number;
+  warnings?: string[];
 };
 
 /**

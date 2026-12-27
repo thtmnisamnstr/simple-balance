@@ -284,6 +284,15 @@ describe("the changes an agent proposed", () => {
     );
   });
 
+  it("says before it is committed that it changes a balance somebody agreed", async () => {
+    const sentence =
+      "You reconciled Checking to 900 USD on 2026-03-31. This takes 20 USD off what it held then.";
+    show([{ ...editDetail, warnings: [sentence] }]);
+    const dialog = await open("Edit transaction “Market”");
+    expect(await within(dialog).findByText(sentence)).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Commit change" })).toBeEnabled();
+  });
+
   it("leaves another one open that was opened while the first was being committed", async () => {
     show([editDetail, mergeDetail], () => ({
       body: {

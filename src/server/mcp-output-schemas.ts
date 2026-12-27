@@ -1636,6 +1636,9 @@ export const proposalResultSchema = proposalSummaryResultSchema.extend({
     .describe(
       "The two records a transfer would be made of, null for any other kind, and a side of it null where that record is no longer here to join.",
     ),
+  warnings: warningsSchema.describe(
+    "Said only where committing this would change what an account held on a day somebody had reconciled it to, or set its balance for. It is not refused for it: tell the person, in these words, before they decide.",
+  ),
 });
 
 export const committedProposalResultSchema = z.object({
@@ -1643,6 +1646,7 @@ export const committedProposalResultSchema = z.object({
   kind: z.enum(proposalKinds),
   updatedTransactionCount: z.number().int().nonnegative(),
   updatedStagedTransactionCount: z.number().int().nonnegative(),
+  warnings: warningsSchema,
 });
 
 export const discardedProposalResultSchema = z.object({

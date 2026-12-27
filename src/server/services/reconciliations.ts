@@ -1575,7 +1575,8 @@ async function adjustmentOf(tx: DbTransaction, actor: Actor, record: Reconciliat
 export async function alignAdjustment(actor: Actor, id: string, input: unknown) {
   const { expectedVersion, difference: seen } = reconciliationAlignSchema.parse(input);
   let opened: DbTransaction | undefined;
-  const aligned = await getDb().transaction(async (tx) => {
+  type Aligned = Reconciliation & { warnings?: string[] };
+  const aligned = await getDb().transaction(async (tx): Promise<Aligned> => {
     opened = tx;
     const { record, account } = await heldRecord(tx, actor, id, expectedVersion);
     await assertUsable(tx, actor, account);
@@ -1593,6 +1594,18 @@ export async function alignAdjustment(actor: Actor, id: string, input: unknown) 
       );
     }
     let adjustmentId = record.adjustmentId;
+    const { warnings } = await agreedBalanceWarnings(
+      tx,
+      actor,
+      [
+        {
+          accountId: account.id,
+          date: adjustment?.entry.date ?? record.statementDate,
+          amount: canonicalDecimal(difference),
+        },
+      ],
+      record.id,
+    );
     if (adjustment) {
       const { entry, draft } = adjustment;
       const moved = draft.type === "deposit" ? draft.amount : `-${draft.amount}`;
@@ -1641,7 +1654,7 @@ export async function alignAdjustment(actor: Actor, id: string, input: unknown) 
       },
       "align",
     );
-    return describeRecord(tx, actor, updated);
+    return { ...(await describeRecord(tx, actor, updated)), ...(warnings ? { warnings } : {}) };
   });
   if (opened) flushDeferredCounts(opened);
   // Whatever is left of what changed, which is now agreed.

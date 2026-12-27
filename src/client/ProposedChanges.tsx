@@ -11,6 +11,7 @@ import type {
 } from "../shared/domain.js";
 import { api, ApiClientError, json } from "./api.js";
 import { Alert, Button, formatCount, Modal, Note, Skeleton } from "./components.js";
+import { AgreedBalanceWarning } from "./forms.js";
 import { retainedIdempotencyKey } from "./idempotency.js";
 import { formatDate, formatTimestamp, movementSign, shownMoney, signedMoney } from "./money.js";
 import { transactionTypeLabels } from "./pages/TemplatesPage.js";
@@ -311,6 +312,7 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
                   ))}
                 </ul>
               ) : null}
+              <AgreedBalanceWarning sentences={change.warnings ?? []} />
             </>
           ) : detail.isPending && reviewing ? (
             <Skeleton height={120} label="Loading the change…" />

@@ -492,16 +492,28 @@ describe("a finished reconciliation", () => {
     expect(screen.getByText("Out by $20.00")).toBeInTheDocument();
   });
 
+  it("says what to do where the ticks of an earlier one went", async () => {
+    open({ detail: { ...out, changes: { count: 0, rows: [] } }, address });
+    expect(
+      await screen.findByText(/reopen this one and tick what was on that/),
+    ).toBeInTheDocument();
+  });
+
   it("brings its adjustment into line by the difference on screen", async () => {
     const { sent } = open({
       detail: out,
       address,
-      refuse: ({ path }) => (path.endsWith("/adjustment") ? Response.json(finished()) : undefined),
+      refuse: ({ path }) =>
+        path.endsWith("/adjustment")
+          ? Response.json({ ...finished(), warnings: ["This adds 20 USD to a later one."] })
+          : undefined,
     });
     expect(await screen.findByText(/changes its balance adjustment by \$20\.00/)).toBeVisible();
     fireEvent.click(await button("Bring adjustment into line"));
     expect(
-      await screen.findByText("Checking comes to $940.00 on Nov 30, 2026 again."),
+      await screen.findByText(
+        "Checking comes to $940.00 on Nov 30, 2026 again. This adds 20 USD to a later one.",
+      ),
     ).toBeInTheDocument();
     expect(sent.at(-1)).toMatchObject({
       method: "PUT",
