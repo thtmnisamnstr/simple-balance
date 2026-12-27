@@ -15,7 +15,7 @@ import {
   type BudgetEntryRow,
   type BudgetPlanRow,
 } from "../db/schema.js";
-import { foldBudget, type FoldedPeriod } from "./budget-fold.js";
+import { foldBudget, type FoldedPeriod, type FoldFacts } from "./budget-fold.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 import { archivedExclusion, type PeriodBuckets, periodBuckets, withClause } from "./report-sql.js";
 
@@ -346,7 +346,7 @@ export function foldFacts(
 ): FoldedPeriod<BudgetPlanRow>[] {
   const { subject, currency, periodUnit } = budget;
   const members = subject.kind === "group" ? groups.membersOf(subject.id) : [subject.id];
-  return foldBudget(facts.monthStarts, periodUnit, budget.plans, periods, ({ key, start, end }) => {
+  const factsOf = ({ key, start, end }: Period): FoldFacts => {
     const entry = budget.entries.get(key);
     return {
       spent: facts.spentOn(key, currency, members),
@@ -356,5 +356,6 @@ export function foldFacts(
       // The report calls a period over on its last day, and so does this.
       ...(end <= today ? {} : { ahead: start > today ? ("later" as const) : ("running" as const) }),
     };
-  });
+  };
+  return foldBudget(facts.monthStarts, periodUnit, budget.plans, periods, factsOf, budget.entries);
 }

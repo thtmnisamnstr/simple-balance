@@ -17,6 +17,7 @@ import { normalizeHumanName } from "../../shared/names.js";
 import {
   addPeriods,
   type MonthStarts,
+  type Period,
   periodAt,
   periodOf,
   periodsBetween,
@@ -575,28 +576,36 @@ const saysItsAmount = (plan: Budget["plans"][number]) =>
   plan.amountRule === "fixed" || plan.amountRule === "incremental";
 
 /**
- * What a budget intends in each period to the end of a projection, where it can
- * be said, by the fold the report uses, so a month has one figure on both.
+ * What a budget intends in each period of a projection, where it can be said,
+ * by the fold the report uses, so a month has one figure on both.
  *
  * An amount somebody set for one period is one, whatever the budget under it
  * works from: moving fifty from Dining to Groceries for December is a thing
  * somebody intends. Everything else a fold reads has not happened, and the two
  * rules that are counted read none of it.
+ *
+ * Folded over the periods projected and no others. A fund's cost grows with the
+ * square of the periods folded, and one that began in the year 26, which is what
+ * a date field makes of two typed digits, would hold up everybody the server
+ * answers.
  */
-function intendedBy(budget: Budget, monthStarts: MonthStarts, lastKey: string) {
+function intendedBy(budget: Budget, monthStarts: MonthStarts, periods: readonly Period[]) {
   const { periodUnit: unit, plans, entries } = budget;
-  const began = [...plans.map(({ activeFrom }) => activeFrom), ...entries.keys()].sort()[0]!;
-  const periods = periodsFrom(monthStarts, unit, began, lastKey);
-  const folded = foldBudget(monthStarts, unit, plans, periods, ({ key }) => ({
-    spent: ZERO,
-    entry: entries.get(key)?.amount ?? null,
-    previousIncome: null,
-  }));
+  const folded = foldBudget(
+    monthStarts,
+    unit,
+    plans.filter(saysItsAmount),
+    periods,
+    ({ key }) => ({
+      spent: ZERO,
+      entry: entries.get(key)?.amount ?? null,
+      previousIncome: null,
+    }),
+    entries,
+  );
   return new Map(
-    folded.flatMap(({ period, plan, limit }) =>
-      limit !== null && (entries.has(period.key) || (plan !== null && saysItsAmount(plan)))
-        ? [[period.key, decimal(limit)] as const]
-        : [],
+    folded.flatMap(({ period, limit }) =>
+      limit === null ? [] : [[period.key, decimal(limit)] as const],
     ),
   );
 }
@@ -1026,7 +1035,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   const nameOf = new Map([...categoryRows, ...groups].map(({ id, name }) => [id, name]));
   const budgets = (await readBudgets(getDb(), actor, { periodUnit: unit })).map((budget) => ({
     ...budget,
-    intended: intendedBy(budget, monthStarts, lastKey),
+    intended: intendedBy(budget, monthStarts, periods),
   }));
 
   for (const { subject, plans } of budgets) {

@@ -22,6 +22,8 @@ import {
   updateBudgetPlan,
 } from "../../src/server/services/budgets.js";
 import { mergeCategories } from "../../src/server/services/categories.js";
+import { getForecast } from "../../src/server/services/forecast.js";
+import { canonicalDecimal, decimal } from "../../src/server/services/helpers.js";
 import { type Books, expectDeclared, nextKey, openBooks } from "./support/budget-books.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -128,6 +130,52 @@ integration("changing budgets part-way", () => {
         "2026-05 1100",
         "2026-06 1210",
       ]);
+    });
+
+    it("carries one on from the figure every page has, however long it has run", async () => {
+      const books = await openBooks();
+      const [gas, other] = [await books.category("Gas"), await books.category("Other")];
+      // 157 weeks by June 2026, and a report reads 120 before the one it is about.
+      const weekly = { periodUnit: "week", activeFrom: "2023-06-05" };
+      const plan = await books.budget({ categoryId: gas.id }, "100.00", {
+        ...weekly,
+        percentOfPrevious: "1",
+      });
+      await books.budget({ categoryId: other.id }, "100.00", weekly);
+      // Set by hand before the first week any of them reads.
+      await books.only({ categoryId: gas.id }, "2023-06-12", "50.00", { periodUnit: "week" });
+      const amount = Array.from({ length: 156 }).reduce<string>(
+        (limit) => canonicalDecimal(decimal(limit).times("1.01")),
+        "50",
+      );
+      const thisWeek = async (start: string) =>
+        (await getBudgetReport(books.actor, { periodUnit: "week", start })).periods
+          .at(-1)!
+          .rows.find(({ category }) => category === "Gas")!.limit;
+      expect(await thisWeek("2026-06-08")).toBe(amount);
+      expect(await thisWeek("2026-01-05")).toBe(amount);
+      const forecast = await getForecast(books.actor, { periodUnit: "week", periods: 1 });
+      expect(forecast.currencies[0]!.periods[0]!.budgetedSpending).toBe(
+        canonicalDecimal(decimal(amount).plus(100)),
+      );
+      const moved = await moveBudgetAmount(books.actor, {
+        fromCategoryId: gas.id,
+        toCategoryId: other.id,
+        currency: "USD",
+        periodUnit: "week",
+        periodStart: "2026-06-08",
+        amount: "10.00",
+        idempotencyKey: nextKey(),
+      });
+      expect(moved.from.before).toBe(amount);
+      await undoBudgetMove(books.actor, moved.id);
+      const changed = await updateBudgetPlan(books.actor, plan.id, {
+        priority: 1,
+        appliesFrom: "2026-06-08",
+        expectedVersion: plan.version,
+      });
+      expect(changed.amount).toBe(amount);
+      expect(await thisWeek("2026-06-08")).toBe(amount);
     });
 
     it("keeps saving for the bill that is next, not the first there was", async () => {

@@ -720,6 +720,25 @@ integration("the figures a forecast and a budget report give", () => {
     });
   });
 
+  // A date field makes 0026 of two digits typed for the year, and folding every
+  // month since then holds up everybody the server answers.
+  it("projects a fund that began long ago without going back to where it began", async () => {
+    const books = await ledger();
+    const [tax, rent] = [await books.category("Tax"), await books.category("Rent")];
+    await books.budget({ categoryId: tax.id }, "0", {
+      activeFrom: "0026-01-01",
+      rollover: true,
+      targetAmount: "600.00",
+      targetDate: "0026-06-15",
+      targetRepeatMonths: 12,
+    });
+    await books.budget({ categoryId: rent.id }, "100.00", { activeFrom: "0026-01-01" });
+    const began = performance.now();
+    const periods = await books.dollars();
+    expect(performance.now() - began).toBeLessThan(5000);
+    expect(periods.map((period) => period.budgetedSpending)).toEqual(["100", "100", "100"]);
+  });
+
   describe("a whole period against its budgets", () => {
     async function budgeted() {
       const books = await ledger();

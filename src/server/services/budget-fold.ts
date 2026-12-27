@@ -1,5 +1,5 @@
 import type { BudgetPeriodUnit } from "../../shared/domain.js";
-import type { MonthStarts, Period } from "../../shared/periods.js";
+import { type MonthStarts, type Period, periodsBetween } from "../../shared/periods.js";
 import type { BudgetPlanRow } from "../db/schema.js";
 import {
   billToCome,
@@ -108,6 +108,9 @@ export type FoldedPeriod<Plan extends FoldPlan = FoldPlan> = {
   goal: FundGoal | null;
 };
 
+/** The amounts set for one period alone, by that period's key: every one the budget has. */
+export type AmountsSet = ReadonlyMap<string, { amount: string }>;
+
 /**
  * Whether a plan's figure depends on the periods before it, or it has an order
  * its row has to be told.
@@ -125,6 +128,7 @@ export function foldBudget<Plan extends FoldPlan>(
   plans: readonly Plan[],
   periods: readonly Period[],
   factsOf: (period: Period) => FoldFacts,
+  amountsSet: AmountsSet,
 ): FoldedPeriod<Plan>[] {
   let carry = decimal(ZERO);
   // What earlier periods of this same budget did, which is what the derived
@@ -163,8 +167,14 @@ export function foldBudget<Plan extends FoldPlan>(
     // A plan's own first period is the amount somebody typed for it, so a step
     // is never taken from what a different budget allowed. Changing a budget
     // from June on is two plans side by side, and reading the first one's last
-    // limit would have stepped up the new amount before anybody saw it.
-    if (previousPlan !== plan) previousLimit = null;
+    // limit would have stepped up the new amount before anybody saw it. One
+    // that began before the first period asked for has come to something since.
+    if (previousPlan !== plan) {
+      previousLimit =
+        plan.amountRule === "incremental" && plan.activeFrom < period.key
+          ? steppedBefore(unit, plan, period.key, amountsSet)
+          : null;
+    }
     previousPlan = plan;
     if (facts.entry === null && facts.ahead === "later" && waitsForFigures(plan)) {
       carry = decimal(ZERO);
@@ -217,6 +227,43 @@ export function foldBudget<Plan extends FoldPlan>(
     carry = plan.rollover ? applyCap(remaining.minus(toArrive), plan.rolloverCap) : decimal(ZERO);
     return folded;
   });
+}
+
+const steppedFrom = (plan: FoldPlan, previous: string): string => {
+  const step = decimal(plan.rulePercent ?? ZERO)
+    .div(100)
+    .plus(1);
+  const next = decimal(previous).times(step);
+  return next.cmp(0) <= 0 ? ZERO : canonicalDecimal(next);
+};
+
+/**
+ * What a stepping budget had come to in the period before one, through any
+ * amounts set by hand on the way.
+ *
+ * Every step since the budget began is in what it says now, and a fold starts
+ * at most `MAX_ROLLOVER_PERIODS` back, so starting again from the amount typed
+ * would give one week a different figure on each page that asks from a
+ * different day. The steps before the fold are arithmetic over what was
+ * budgeted, and need no reading.
+ */
+function steppedBefore(
+  unit: BudgetPeriodUnit,
+  plan: FoldPlan,
+  key: string,
+  amountsSet: AmountsSet,
+): string {
+  let from = plan.activeFrom;
+  let limit = canonicalDecimal(plan.amount);
+  for (const [set, { amount }] of amountsSet) {
+    if (set < from || set >= key) continue;
+    from = set;
+    limit = canonicalDecimal(amount);
+  }
+  for (let left = periodsBetween(unit, from, key) - 1; left > 0 && limit !== ZERO; left -= 1) {
+    limit = steppedFrom(plan, limit);
+  }
+  return limit;
 }
 
 /** The two rules whose amount is a figure that a period still to come has not got. */
@@ -278,12 +325,9 @@ function derivedAmount(
       // *between* periods, so applying it to the first would budget more than
       // the number somebody put in the box that asked for the first period's
       // amount — which is what the form and the guide both promise.
-      if (context.previousLimit === null) return canonicalDecimal(plan.amount);
-      const step = decimal(plan.rulePercent ?? ZERO)
-        .div(100)
-        .plus(1);
-      const next = decimal(context.previousLimit).times(step);
-      return next.cmp(0) <= 0 ? ZERO : canonicalDecimal(next);
+      return context.previousLimit === null
+        ? canonicalDecimal(plan.amount)
+        : steppedFrom(plan, context.previousLimit);
     }
     case "percent_of_income": {
       // The period before, not this one. A share of a period still running is

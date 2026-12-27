@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type {
   Actor,
   BudgetAmountRule,
@@ -48,7 +48,7 @@ import {
   spendingCte,
   subjectOf,
 } from "./budget-facts.js";
-import { foldBudget } from "./budget-fold.js";
+import { type AmountsSet, foldBudget } from "./budget-fold.js";
 import type { FundGoal } from "./budget-fund.js";
 import {
   assertRangeInOrder,
@@ -1060,21 +1060,18 @@ async function steppedAmountIn(
     currency: plan.currency,
     periodUnit: plan.periodUnit,
   });
-  const folded = foldBudget(
+  const [folded] = foldBudget(
     monthStarts,
     plan.periodUnit,
     [plan],
-    periodsFrom(monthStarts, plan.periodUnit, plan.activeFrom, key),
-    (period) => ({
-      // A step reads what was budgeted and nothing that happened.
-      spent: ZERO,
-      previousIncome: null,
-      // The period itself is asked about without its own amount, which stays
-      // where it is and goes on winning whatever the budget under it says.
-      entry: period.key === key ? null : (budget?.entries.get(period.key)?.amount ?? null),
-    }),
+    [periodAt(monthStarts, plan.periodUnit, key)],
+    // A step reads what was budgeted and nothing that happened, and the period
+    // itself is asked about without its own amount, which stays where it is and
+    // goes on winning whatever the budget under it says.
+    () => ({ spent: ZERO, previousIncome: null, entry: null }),
+    budget?.entries ?? new Map(),
   );
-  return folded.at(-1)?.limit ?? plan.amount;
+  return folded?.limit ?? plan.amount;
 }
 
 export async function deleteBudgetPlan(
@@ -1811,7 +1808,23 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
       period.rows = period.rows.filter((row) => row.limit !== null);
     }
   }
-  foldRollover(periods, folded, carrying, monthStarts, unit, income);
+  // The amounts set by hand before the first period read, which only a stepping
+  // budget older than that has any use for.
+  const setEarlier = carrying.some(
+    (plan) => plan.amountRule === "incremental" && plan.activeFrom < firstKey,
+  )
+    ? await getDb()
+        .select()
+        .from(budgetEntries)
+        .where(
+          and(
+            eq(budgetEntries.userId, actor.userId),
+            eq(budgetEntries.periodUnit, unit),
+            lt(budgetEntries.periodStart, firstKey),
+          ),
+        )
+    : [];
+  foldRollover(periods, folded, { carrying, setEarlier }, monthStarts, unit, income);
   sumChildBudgets(periods, groups, membership);
   allocateByPriority(periods);
 
@@ -2127,6 +2140,11 @@ async function rolloverPlans(actor: Actor, periodUnit: BudgetPeriodUnit) {
 
 type CarryingPlan = Awaited<ReturnType<typeof rolloverPlans>>[number];
 
+const targetKey = (row: Pick<BudgetEntryRow, "categoryId" | "groupId" | "currency">) =>
+  row.groupId !== null
+    ? `group:${row.groupId}:${row.currency}`
+    : `category:${row.categoryId}:${row.currency}`;
+
 /**
  * The folded figures, written onto the rows the report's own query read.
  *
@@ -2139,7 +2157,7 @@ type CarryingPlan = Awaited<ReturnType<typeof rolloverPlans>>[number];
 function foldRollover(
   periods: Map<string, BudgetPeriodView>,
   ordered: readonly Period[],
-  carrying: readonly CarryingPlan[],
+  { carrying, setEarlier }: { carrying: readonly CarryingPlan[]; setEarlier: BudgetEntryRow[] },
   monthStarts: MonthStarts,
   unit: BudgetPeriodUnit,
   income: ReadonlyMap<string, string>,
@@ -2150,10 +2168,7 @@ function foldRollover(
     // The kind is part of the key. Without it a category and a group that
     // happened to share an id would fold into each other, and more practically
     // the lookup below has to know which list to look in.
-    const key =
-      plan.groupId !== null
-        ? `group:${plan.groupId}:${plan.currency}`
-        : `category:${plan.categoryId}:${plan.currency}`;
+    const key = targetKey(plan);
     byTarget.set(key, [...(byTarget.get(key) ?? []), plan]);
   }
 
@@ -2165,14 +2180,18 @@ function foldRollover(
         ? view?.groups.find((candidate) => candidate.groupId === targetId)
         : view?.rows.find((candidate) => candidate.categoryId === targetId);
     };
-    const folded = foldBudget(monthStarts, unit, plans, ordered, (period) => {
+    const earlier: AmountsSet = new Map(
+      setEarlier.flatMap((row) => (targetKey(row) === key ? [[row.periodStart, row]] : [])),
+    );
+    const factsOf = (period: Period) => {
       const row = rowIn(period);
       return {
         spent: row?.actual ?? ZERO,
         entry: row?.source === "entry" ? row.limit : null,
         previousIncome: income.get(incomeKey(addPeriods(unit, period.key, -1), currency)) ?? null,
       };
-    });
+    };
+    const folded = foldBudget(monthStarts, unit, plans, ordered, factsOf, earlier);
     for (const { period, plan, limit, undecided: _, ...figures } of folded) {
       const row = rowIn(period);
       if (plan === null || !row) continue;

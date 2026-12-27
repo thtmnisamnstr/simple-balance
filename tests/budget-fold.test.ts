@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetPeriodUnit } from "../src/shared/domain.js";
 import { dueDateAfter, fundDueFrom } from "../src/shared/budget-funds.js";
-import { addPeriods, CALENDAR_MONTHS, periodsCovering } from "../src/shared/periods.js";
-import { foldBudget, type FoldPlan } from "../src/server/services/budget-fold.js";
+import {
+  addPeriods,
+  CALENDAR_MONTHS,
+  type Period,
+  periodsCovering,
+} from "../src/shared/periods.js";
+import {
+  type AmountsSet,
+  foldBudget,
+  type FoldFacts,
+  type FoldPlan,
+} from "../src/server/services/budget-fold.js";
 
 /**
  * The carry and the funds, worked by hand and compared.
@@ -40,17 +50,19 @@ type Happened = {
   spent?: Record<number, string>;
   set?: Record<number, string>;
   running?: number;
+  /** Amounts set by hand before the first period folded, by the period they are for. */
+  setEarlier?: AmountsSet;
 };
 
 function run(
   plans: FoldPlan | FoldPlan[],
   periods: number,
-  { spent = {}, set = {}, running = Infinity }: Happened = {},
+  { spent = {}, set = {}, running = Infinity, setEarlier = new Map() }: Happened = {},
   unit: BudgetPeriodUnit = "month",
   from = "2026-01-01",
 ) {
   const list = periodsCovering(CALENDAR_MONTHS, unit, from, addPeriods(unit, from, periods - 1));
-  return foldBudget(CALENDAR_MONTHS, unit, [plans].flat(), list, ({ key }) => {
+  const factsOf = ({ key }: Period): FoldFacts => {
     const number = list.findIndex((period) => period.key === key) + 1;
     return {
       spent: spent[number] ?? "0",
@@ -58,7 +70,8 @@ function run(
       previousIncome: null,
       ...(number < running ? {} : { ahead: number === running ? "running" : "later" }),
     };
-  });
+  };
+  return foldBudget(CALENDAR_MONTHS, unit, [plans].flat(), list, factsOf, setEarlier);
 }
 
 /** Asked for in each period, to the whole unit, which is how the table is written. */
@@ -368,6 +381,38 @@ describe("the months that have not come", () => {
     expect(run(share, 3, { running: 2 }).map((one) => one.undecided)).toEqual([false, false, true]);
     const stepped = plan({ amount: "100", rulePercent: "10", amountRule: "incremental" });
     expect(asks(run(stepped, 3, { running: 1 }))).toEqual([100, 110, 121]);
+  });
+});
+
+describe("a budget that steps up, read from part-way through", () => {
+  const stepped = plan({
+    amount: "100",
+    activeFrom: "2025-01-01",
+    rulePercent: "10",
+    amountRule: "incremental",
+  });
+
+  it("says what it had come to, wherever the reading starts", () => {
+    const whole = run(stepped, 18, {}, "month", "2025-01-01");
+    for (const from of [1, 5, 12]) {
+      const part = run(stepped, 18 - from, {}, "month", addPeriods("month", "2025-01-01", from));
+      expect(part.map(({ limit }) => limit)).toEqual(whole.slice(from).map(({ limit }) => limit));
+    }
+  });
+
+  it("steps from an amount set by hand before it, and from the last of them", () => {
+    const setEarlier: AmountsSet = new Map([
+      ["2025-11-01", { amount: "200" }],
+      ["2025-06-01", { amount: "50" }],
+      // Before this budget began, and after the reading starts: neither is a step.
+      ["2024-12-01", { amount: "9" }],
+      ["2026-05-01", { amount: "7" }],
+    ]);
+    expect(asks(run(stepped, 2, { setEarlier }))).toEqual([242, 266.2]);
+    // The first period of a budget is the amount typed, whatever was set before.
+    expect(asks(run({ ...stepped, activeFrom: "2026-01-01" }, 2, { setEarlier }))).toEqual([
+      100, 110,
+    ]);
   });
 });
 
