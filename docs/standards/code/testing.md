@@ -5,9 +5,9 @@ keeping.
 
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
-| Unit (node) | 266 | `npm test` | nothing |
-| Unit (jsdom) | 105 | `npm test` | nothing |
-| Integration | 154 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Unit (node) | 267 | `npm test` | nothing |
+| Unit (jsdom) | 106 | `npm test` | nothing |
+| Integration | 156 | `npm test` **or** `npm run test:integration` | PostgreSQL |
 | Browser | 25 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
@@ -23,9 +23,9 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 373 pass, 152 skip | **4,749 pass, 1,542 skip** |
-| `npm test`, database set | 525 pass | **6,291 pass** |
-| `npm run test:integration` | 154 pass | 1,545 pass |
+| `npm test`, no database | 375 pass, 154 skip | **4,749 pass, 1,542 skip** |
+| `npm test`, database set | 529 pass | **6,291 pass** |
+| `npm run test:integration` | 156 pass | 1,545 pass |
 
 The integration tier reports 1,545 tests on its own and 1,542 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
@@ -395,7 +395,7 @@ read a figure that is true of what it created and is also a property of
 something larger:
 
 - `rollover.from` is the earliest `activeFrom` across *every* plan the actor
-  holds (`src/server/services/budgets.ts:1498`). The forecast tests anchor one
+  holds (`src/server/services/budgets.ts:1537`). The forecast tests anchor one
   in 2020 to give a stepped chain a base, so shuffled ahead of it the carry
   origin answered 2020.
 - `period.unfunded` is null when nobody anywhere set a funding order, which the
@@ -649,15 +649,15 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 113 of the 154 files
+creates, migrates and registers the drop in one call, and 114 of the 156 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
 helper exists to end, and its docstring says so. `dropScratchDatabase` covers
 the 13 hand-rolled files that only need the guarded teardown.
 
-A hundred and thirteen, thirteen and twenty-eight, which is all hundred and
-fifty-four. The last 28 take neither helper by name. Nine of them get a database
+A hundred and fourteen, thirteen and twenty-nine, which is all hundred and
+fifty-six. The last 29 take neither helper by name. Ten of them get a database
 from `agentDeployment()` (`tests/integration/support/agent-sign-in.ts`), which
 takes the helper for them. The other nineteen hand-roll all of it — their own
 admin client, their own `create database`, their own `runMigrations`, their own
@@ -762,9 +762,9 @@ The guides cite the code three ways:
 
 | Shape | Example |
 | --- | --- |
-| Full path | `` `src/client/forms.tsx:415` `` |
-| Bare filename | `` `forms.tsx:453` `` — resolved by basename |
-| Continuation | `` `:861` `` — inherits the last file the prose named |
+| Full path | `` `src/client/forms.tsx:417` `` |
+| Bare filename | `` `forms.tsx:455` `` — resolved by basename |
+| Continuation | `` `:863` `` — inherits the last file the prose named |
 
 The full-path example used to name line 342, where that file opens a return
 with a bare `<>`. 6.2 calls a citation that has landed on a fragment a cheap

@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:2014`, `src/server/http-security.ts:567` and `:1144`),
+(`src/server/api.ts:2031`, `src/server/http-security.ts:567` and `:1144`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -631,7 +631,7 @@ updateTransaction(actor, id, input, options?, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1508`, `:3217` and `:3383`.)
+(`src/server/services/transactions.ts:1508`, `:3244` and `:3410`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance

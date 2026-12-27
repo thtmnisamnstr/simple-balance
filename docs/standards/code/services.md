@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-1123 top-level declarations across 54 modules, 375 of them exported functions.
+1132 top-level declarations across 54 modules, 374 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 1123 declarations — everything at the top level of the
+three rows count the same 1132 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 197 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 231 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 695 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 199 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 232 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 701 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 155 of the 197 are exported and
-89 of the 231 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 156 of the 199 are exported and
+89 of the 232 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most
@@ -343,7 +343,7 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:461-494`, and every `runIdempotentMcpMutation` call under
+(`src/server/mcp.ts:462-495`, and every `runIdempotentMcpMutation` call under
 it) so that its idempotency record, the mutation and the audit events land on
 one connection and commit together. Take it away and an agent's write could
 record its idempotency key and then fail, leaving a key that answers for a
@@ -467,14 +467,14 @@ the caller supplied, it needs a key.
 
 The mechanism is worth understanding rather than copying. `getIdempotent` looks
 the key up **and hashes the request**
-(`src/server/services/helpers.ts:197-228`).
+(`src/server/services/helpers.ts:200-231`).
 Same key and same request returns the stored response. Same key and a
 *different* request is a `conflict`, because the caller has reused a key for
 something else and silently returning the old answer would be worse than
 refusing.
 
 The hash is over a canonicalized payload
-(`src/server/services/helpers.ts:280`):
+(`src/server/services/helpers.ts:283`):
 keys sorted, `undefined` dropped, dates as ISO strings. Without that, two
 identical requests whose JSON key order differed would hash differently and the
 retry would be refused.
@@ -512,7 +512,7 @@ it.
 **Binding.** Anything that decides "does this name already exist?" takes an
 advisory lock on that namespace first, and there are five namespaces:
 accounts, categories, payees, templates and recurrences
-(`src/server/services/helpers.ts:459-540`). Otherwise two concurrent requests
+(`src/server/services/helpers.ts:462-543`). Otherwise two concurrent requests
 both read "no", and both create.
 
 Accounts were the fifth and were added late, which is the point of listing them.
@@ -553,7 +553,7 @@ name would skip it correctly and still be wrong.
 Two more rules ride on the locks, and both live in comments a new path will not
 stumble on by itself. First, the order is fixed: all account locks in sorted id
 order, then the account namespace, then the category namespace, then the payee
-namespace (`src/server/services/helpers.ts:441-447`), then the template and
+namespace (`src/server/services/helpers.ts:444-450`), then the template and
 the recurrence locks, then the duplicate lock — the order adding or moving a
 Simple Balance file takes all three in, which is the one path that does, so a
 second path taking them the other way round would deadlock against it. Two writers that take the
@@ -603,7 +603,7 @@ come after the first row's payees. A new kind of divided write needs one too,
 unless it takes the same locks for every row.
 
 A sixth lock now sits in that range and is **not** part of the ordering.
-`lockBillingState` (`src/server/services/helpers.ts:515-531`) is the same
+`lockBillingState` (`src/server/services/helpers.ts:518-534`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
 `reconcileSubscription`, because Stripe guarantees no ordering between
 deliveries and two replicas holding snapshots of one subscription would
@@ -914,8 +914,8 @@ which is how you can tell it is one decision made once:
 - `proposeDueOccurrences` (`src/server/services/recurrences.ts:334`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
-  (`src/server/services/categories.ts:1535`, `:1589`,
-  `src/server/services/payees.ts:481`) — "a merge relabels what a recurrence
+  (`src/server/services/categories.ts:1562`, `:1616`,
+  `src/server/services/payees.ts:495`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
 - `rewriteSavedFilterTags` (`src/server/services/saved-filters.ts`) — the same
@@ -962,17 +962,17 @@ function that opened it is the one that releases it.**
 **Metrics.** `ledger_writes_total` names the books rather than the traffic, so a
 count standing for a write that rolled back is a lie about the books. Every
 service counts through `countAfterCommit`
-(`src/server/services/helpers.ts:256`), which counts immediately when the
+(`src/server/services/helpers.ts:259`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:492`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:493`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own
 counter, since a move is a path that adds transactions to the books.
 
 The keying is the part a new author gets wrong, and the source says so where it
-is written (`src/server/services/helpers.ts:248`): the queue is a
+is written (`src/server/services/helpers.ts:251`): the queue is a
 `WeakMap<DbTransaction, …>`. **A module-level queue would be shared between
 concurrent requests and one request could flush another's counts** — the worse
 bug in place of the one being fixed. Two requests hold two transaction objects,
@@ -1073,7 +1073,7 @@ the same new category end up on one category rather than two: the second
 lookup sees what the first created.
 ```
 
-(`src/server/services/categories.ts:220-222`, the docstring on
+(`src/server/services/categories.ts:222-224`, the docstring on
 `resolveDraftCategory` rather than the signature under it.)
 
 Run those in parallel and a split naming "Groceries" twice creates two
@@ -1120,7 +1120,7 @@ to be added to the list, and that is the honest limit of a source read.
 **Binding**, because it is the rule most recently got wrong.
 
 Resolving a category by name never widens the category it finds
-(`src/server/services/categories.ts:180`).
+(`src/server/services/categories.ts:182`).
 Widening to `both` was correct while an entry could only name a category of its
 own direction. It stopped being correct when a category running against the
 direction became a refund, and it stopped quietly: `both` agrees with whichever
@@ -1129,7 +1129,7 @@ instead of lowering the spending.
 
 Where the direction genuinely cannot decide — a name with nothing behind it yet
 — the caller says so with `categoryKind`
-(`src/server/services/categories.ts:235`), and that field is ignored when the
+(`src/server/services/categories.ts:237`), and that field is ignored when the
 category already exists, because that one has an answer already. Rows leaving
 the queue settle it before the first is written (`settleNewCategoryKinds`): what
 the rows being committed say, then what a row left waiting says against its own

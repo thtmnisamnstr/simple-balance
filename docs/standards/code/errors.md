@@ -12,7 +12,7 @@ The wire format — RFC 9457, status codes, the envelope — is
 HTTP status, optional details, and an optional second message for an agent
 (see 2.2 and 2.4). Both transports render it: HTTP into a problem document, MCP
 into a tool error — and the MCP one puts `agentMessage` where the message would
-go wherever a throw site set one (`src/server/mcp.ts:444`), so the fifth field
+go wherever a throw site set one (`src/server/mcp.ts:445`), so the fifth field
 is wire-visible rather than a note to ourselves.
 
 The distinction is the question **is there something the caller could do
@@ -24,12 +24,12 @@ caller to fix something they did not do.
 Twenty-one throws in `src/server/services` are that second kind, and all
 twenty-one are correct. They come in seven shapes: three `TypeError`s in the idempotency
 canonicalizer for payload shapes that cannot occur
-(`src/server/services/helpers.ts:287`, `:303` and `:311`); two for a reference
+(`src/server/services/helpers.ts:290`, `:306` and `:314`); two for a reference
 count that came back non-numeric after being cast to one in SQL
-(`src/server/services/payees.ts:61` and
-`src/server/services/categories.ts:731`); four for an `insert().returning()`
+(`src/server/services/payees.ts:64` and
+`src/server/services/categories.ts:733`); four for an `insert().returning()`
 that came back empty, which either throws or returns the row
-(`src/server/services/budgets.ts:744`, `:1277`,
+(`src/server/services/budgets.ts:744`, `:1316`,
 `src/server/services/category-groups.ts:124` and
 `src/server/services/saved-filters.ts:150`); and four in billing, each
 doubting something established moments earlier — the route's own registration,
@@ -43,7 +43,7 @@ split 0.2.2 left where only a person can put it right, which is refused by name
 (`src/server/services/ledger-file.ts:397` and `:1908`); and an argument only a
 move passes — an archive instant, a deferred close — is refused when it arrives
 somewhere it cannot mean anything (`src/server/services/accounts.ts:1231`,
-`:1238` and `:1241`, `src/server/services/transactions.ts:3393`), as is a move's
+`:1238` and `:1241`, `src/server/services/transactions.ts:3420`), as is a move's
 plan that left a transaction unresolved after the planner said it had resolved
 every one (`src/server/services/ledger-file.ts:2887`). Those are arguments,
 never fields, so no request can supply one. The last is a write larger than one
@@ -80,8 +80,8 @@ use the constructor that names the situation.
 | `validationError` | 422 | The request is well-formed and asks for something impossible. |
 
 **The transport is the named exception, and it is two lines.**
-It constructs `AppError` directly at `src/server/api.ts:2256` and
-`src/server/api.ts:2270`, and both carry a code no service raises at all:
+It constructs `AppError` directly at `src/server/api.ts:2309` and
+`src/server/api.ts:2323`, and both carry a code no service raises at all:
 `FORBIDDEN` and `REAUTHENTICATION_REQUIRED` belong to the two operations that are
 reachable from a session and never from a token, which is exactly the pair
 `AGENTS.md` names as the boundary between the surfaces.
@@ -101,10 +101,10 @@ So the rule is scoped rather than absolute: a service uses the constructors, and
 the transport may name a status the service half has no word for. It was four
 lines rather than two, and shrinking it is what the other two paragraphs of this
 section used to be about. The already-configured-password site was byte-for-byte
-what `conflict()` produces and now calls it (`src/server/api.ts:2261`). The
+what `conflict()` produces and now calls it (`src/server/api.ts:2314`). The
 malformed-body guard was a `VALIDATION_ERROR` **400** where the constructor is
 422 by definition, which is why it could not use one — it is now a
-`TransportError` (`src/server/api.ts:2113`, the class at
+`TransportError` (`src/server/api.ts:2166`, the class at
 `src/server/services/errors.ts:13-23`), a separate enumeration for the refusals
 that are about the request rather than about the ledger, so `VALIDATION_ERROR`
 means one status again and the code an MCP tool can raise stays the service half
@@ -135,7 +135,7 @@ falls out naturally: the row simply is not in the result.
 
 **One 403 says "not yours", and it is not about a record.** An MCP consent
 started in one account and answered in another is refused with
-`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1228-1235`).
+`CONSENT_NOT_YOURS` and a 403 (`src/server/api.ts:1245-1252`).
 The consent code is a single-use secret the authorization link carries, not an
 id anybody can enumerate, so the bit the 403 confirms is one the person holding
 the link already has. And the sentence is the move that works — sign in as the

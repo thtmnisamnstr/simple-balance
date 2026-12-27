@@ -45,7 +45,7 @@ floating-point numbers. Use validated decimal strings and PostgreSQL
 - **Pixels may be lossy, and nothing else may.** A bar width, a chart scale or a
   tick position may become a number at the very last step, because the answer is
   a coordinate. `src/client/charts.tsx` computes its ticks in `BigInt` and
-  converts only for geometry; `fillPercent` (`src/client/budget-display.ts:87`)
+  converts only for geometry; `fillPercent` (`src/client/budget-display.ts:88`)
   does the same for a budget bar, and says in the same breath why
   `moneyRatioPercent` is the wrong helper there.
 - **No figure spans currencies.** There is no exchange rate in this ledger that
@@ -94,12 +94,12 @@ where somebody lives is answered in one place."
   to be filed by somebody outside the ISO-reading world.
 - **A stored period start is the name of a period, not a boundary.** A budget
   window ending `2026-06-01` covers all of June. Rendering it raw says the
-  opposite, and did: see `periodName` (`src/client/budget-display.ts:63`).
+  opposite, and did: see `periodName` (`src/client/budget-display.ts:64`).
   Anywhere a date names a period rather than a day, it is rendered as the period.
   It was private to the budgets page until the overview grew a panel about
   budgets, and moving it out is the rule proving itself — two pages now name a
   period the same way instead of one of them saying "to June 1" about a window
-  covering all of June (`src/client/budget-display.ts:34-40`). A
+  covering all of June (`src/client/budget-display.ts:35-41`). A
   refusal about a period names it as well, in English like every refusal, with
   `periodInWords` in `src/server/services/budgets.ts`: it said "2026-06-01" for
   as long as only the browser had such a function.
@@ -358,12 +358,12 @@ spelling guard was already having to reason about one of them from a comment
 **The one collision, recorded rather than resolved.** The Account row above gives
 the word two senses and asks that one sentence never use both. One screen uses
 both, a sentence apart: the deletion panel is titled "Delete this account"
-(`src/client/pages/SettingsPage.tsx:585`), meaning the sign-in, and its next
+(`src/client/pages/SettingsPage.tsx:592`), meaning the sign-in, and its next
 sentence is "Everything in it goes: accounts, transactions, categories…"
-(`src/client/pages/SettingsPage.tsx:586-588`), meaning the financial ones. The
-confirmation repeats it (`:715`, `:722`). `AGENTS.md` wins over this guide and
+(`src/client/pages/SettingsPage.tsx:594-596`), meaning the financial ones. The
+confirmation repeats it (`:726`, `:733`). `AGENTS.md` wins over this guide and
 calls a sign-in an account throughout, as do three places in the product
-(`src/client/App.tsx:520`, `src/client/pages/SettingsPage.tsx:222`,
+(`src/client/App.tsx:519`, `src/client/pages/SettingsPage.tsx:222`,
 `src/client/pages/PlanPage.tsx:1232`), so the old row — "A user. A person has a
 sign-in, not an account." — was asserting a rule the repository has never
 followed, and the sharp case is the one screen where the ambiguity it was written
@@ -398,13 +398,13 @@ commit subject and a comment: plain, declarative, specific.
   a glyph rather than punctuation.
 - **Numbers a person reads are formatted.** Money through `formatMoney`, dates
   through `formatDate`, and a count shown as a figure through `formatCount`
-  (`src/client/components.tsx:1757`), which groups its thousands. It was the
+  (`src/client/components.tsx:1773`), which groups its thousands. It was the
   selection bars' helper and only they asked it, so the bar read "4,318" while
   the dialog it opened, the notice after it, the pages under the list and an
   import's result counts all read "4318". A count written as a literal in a
   sentence is spelled out below ten. A count that arrives as a *value* cannot be
   spelled out by writing the sentence differently, so it is spelled out by
-  `countInWords` (`src/client/components.tsx:1776`) where the sentence reads as
+  `countInWords` (`src/client/components.tsx:1792`) where the sentence reads as
   a sentence — it falls back to digits past the end of its list, which "reads
   worse and is still true" — and left as a digit where it reads as a figure
   beside others. The plan and freezing copy is all of the second kind and none
@@ -548,7 +548,7 @@ exception. Six closed sets already read against that sentence:
 (`src/client/select-options.ts:158`, which both category pages read),
 `transactionTypeLabels`
 (`src/client/pages/TemplatesPage.tsx:93`), and `ORDINAL_LABELS` and
-`FREQUENCY_LABELS` (`src/client/forms.tsx:3476`, `:3504`) for the two schedule
+`FREQUENCY_LABELS` (`src/client/forms.tsx:3478`, `:3506`) for the two schedule
 pickers. In four of the six the label is a different *word* rather than the same
 word capitalized: `credit_card` reads "Credit card", `plus` reads Premium, `both`
 reads "Income or expense", and the ordinal `-1` reads Last.
@@ -582,7 +582,7 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:1489-1500`). The reply
+word with them" (`src/server/mcp-output-schemas.ts:1490-1501`). The reply
 carries the word as well, as `planLabel` beside `plan`: an output schema is
 something a client checks a reply against and seldom shows the model, so the
 sentence alone reached few of the agents it was written for. That is an addition

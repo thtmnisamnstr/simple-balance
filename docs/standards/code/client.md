@@ -19,7 +19,7 @@ stale one.
 
 The exception is a form editing something loaded: the query result seeds the
 initial state and then the state is the truth until the save. That is a
-deliberate copy with a defined end, and `src/client/forms.tsx:2463` is the site
+deliberate copy with a defined end, and `src/client/forms.tsx:2467` is the site
 that cites this sentence for it.
 
 *Checked by:* nothing, and §4 says why — the two shapes are the same three
@@ -39,7 +39,7 @@ exactly this and are correct. What a key must not carry is anything that does
 not survive `JSON.stringify` — a function, a class instance, a `Map` — because
 structural hashing flattens those and two different questions become one entry.
 An earlier version of this sentence banned objects outright, which would have
-flagged all three — `:450`, `:484` and `:507` — and
+flagged all three — `:452`, `:486` and `:509` — and
 `tests/query-keys.test.ts:16-24` records why the check declines to.
 
 **That three is a hand count, and nothing holds it.** It was written in two
@@ -65,7 +65,7 @@ invalidation written by hand, and no test will remind you.
 **Binding, mostly.** If it can be worked out from what is already in state, work
 it out during render. `splitting`, `showsCategoryPicker`, `splitSettled` and
 `entrySide` in `TransactionForm` are all plain `const`s
-(`src/client/forms.tsx:2526-2534` and `:2597`), and every one of them would be
+(`src/client/forms.tsx:2530-2538` and `:2601`), and every one of them would be
 a synchronization bug as state.
 
 `react/set-state-in-effect` found thirteen sites and every one has been
@@ -84,7 +84,7 @@ what the person typed.
 The other thing that is not a derived value: an answer a handler needs before
 the next render can deliver it. The staged list's inline editors keep
 `inlineInFlight`, `inlineCanceled` and `focusAfterInline` in refs
-(`src/client/pages/StagingPage.tsx:868-881`) even though the first shadows
+(`src/client/pages/StagingPage.tsx:875-888`) even though the first shadows
 `isPending`, because the deciding read happens in the same event burst as the
 write: Enter commits, and the blur that follows a click away runs before the
 render that would have set `isPending`, so the state version double-submits —
@@ -94,7 +94,7 @@ does, it is state hiding in a ref, which is the same bug from the other side. Do
 not "fix" these to `isPending` — that is the obvious edit and the wrong one, and
 the comments at the three sites say so.
 
-That citation named `:859-867` for a release, which is the two `useState` calls
+That citation named `:866-874` for a release, which is the two `useState` calls
 immediately above — the opposite of what the sentence says, in the sentence
 that says it. `tests/standards-citations.test.ts` cannot catch that kind, because
 the lines it pointed at exist and have something on them. The habit that avoids
@@ -137,7 +137,7 @@ it. `react/use-memo` wants a dependency list of simple expressions, and the
 reminder preview's was `JSON.stringify(parsedReminder?.data ?? null)` — a memo
 keyed on a value rebuilt every render, stringified so it would compare equal at
 a cost larger than the five dates it was saving. It is computed during render
-now (`src/client/forms.tsx:1692-1698`), which is the same fix as 1.3's and why
+now (`src/client/forms.tsx:1694-1700`), which is the same fix as 1.3's and why
 the rule sits in this section rather than in one of its own: both findings were
 a dependency array admitting that the thing above it was not worth memoizing.
 The obvious alternative was to key the memo on the raw fields instead, which
@@ -211,7 +211,7 @@ This is a rule with a scar. A budget row's state — within, close, spent, over 
 was decided with `Number()` on values that are decimal strings, so a row that
 was exactly spent could render as either "spent" or "within" depending on the
 amount. It now compares exactly, through `isNegativeMoney` and `compareMoney`
-in `rowState` (`src/client/budget-display.ts:108-135`), which moved out of the
+in `rowState` (`src/client/budget-display.ts:109-136`), which moved out of the
 page so the dashboard's budget section and the budgets page cannot answer the
 same question two ways.
 
@@ -277,10 +277,10 @@ The two deciders live in `src/shared/domain.ts` and are imported by no file in
 what somebody may do, and `frozenAccountIds`, which turns that into a set of
 ids. Both are reachable — the module boundary allows it — and both are named in
 the client only in comments explaining why they are not called
-(`src/client/api.ts:763-765`, `src/client/TransactionBrowser.tsx:617`). What
+(`src/client/api.ts:763-765`, `src/client/TransactionBrowser.tsx:624`). What
 the browser reads instead is the answer: `frozen` on each account
 (`src/client/api.ts:769`), and an ad that exists only because the server sent a
-placement at all (`src/server/api.ts:2199`, `src/client/ads.tsx:7-14`).
+placement at all (`src/server/api.ts:2252`, `src/client/ads.tsx:7-14`).
 
 **The obvious alternative was to compute it in the browser from the session**,
 which is one import and looks like 2.2 being obeyed. It is wrong three times
@@ -337,7 +337,7 @@ them used to be the opposite:
 **In a filter bar.** One shape takes a bare control and an `aria-label` instead:
 a filter bar, which `web.md` §7.6 governs. **`.inline-form` was a second, and
 is superseded in 0.2.1.** The one-row "add a category"
-(`src/client/pages/CategoriesPage.tsx:650`) and "add a group" (`:709`) bars took
+(`src/client/pages/CategoriesPage.tsx:649`) and "add a group" (`:708`) bars took
 bare controls on the argument that a stacked label per control would treble the
 row's height. They are forms — a submit, a refusal, a required field — and a
 placeholder as the only visible word is a label that vanishes on the first
@@ -391,9 +391,9 @@ What is left for this guide is the code-side half: where in `src/client` the
 field has to become reachable. A request type in `api.ts` that carries the
 field is not reachability — it makes the field settable by code and by nobody
 at a screen. The control is what closes it, and the shape has recurred three
-times: a body field (`src/client/forms.tsx:3946-3953`), a creation field
-(`src/client/pages/CategoriesPage.tsx:435-438`) and a list filter
-(`src/client/pages/StagingPage.tsx:1390-1394`), each site carrying the same note
+times: a body field (`src/client/forms.tsx:3950-3957`), a creation field
+(`src/client/pages/CategoriesPage.tsx:438-441`) and a list filter
+(`src/client/pages/StagingPage.tsx:1401-1405`), each site carrying the same note
 about the one before it. Three instances is a pattern rather than a scar: when
 a shared schema gains a field, the form gains a control in the same change.
 
