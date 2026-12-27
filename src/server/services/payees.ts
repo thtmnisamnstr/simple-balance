@@ -31,7 +31,7 @@ import {
   writeAudit,
   type Executor,
 } from "./helpers.js";
-import { cleanHumanName, nameSearch, normalizeHumanName } from "../../shared/names.js";
+import { cleanHumanName, cutText, nameSearch, normalizeHumanName } from "../../shared/names.js";
 
 type PayeeCountRow = {
   name: unknown;
@@ -270,6 +270,9 @@ export async function resolveCanonicalPayee(tx: DbTransaction, actor: Actor, inp
   return resolved;
 }
 
+/** PostgreSQL refuses an index entry over 2,704 bytes, and with it every row of the file. */
+const WAITING_PAYEE_LIMIT = 500;
+
 export async function canonicalizeStagedDraftPayee(
   tx: DbTransaction,
   actor: Actor,
@@ -279,6 +282,9 @@ export async function canonicalizeStagedDraftPayee(
   const draft = input as Record<string, unknown>;
   if (typeof draft.payee !== "string") return input;
   const cleaned = cleanHumanName(draft.payee);
+  if (cleaned.length > WAITING_PAYEE_LIMIT) {
+    return { ...draft, payee: cutText(cleaned, WAITING_PAYEE_LIMIT) };
+  }
   if (!payeeNameSchema.safeParse(cleaned).success) return input;
   return {
     ...draft,

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import Papa from "papaparse";
 import { Client as PgClient } from "pg";
@@ -1008,6 +1009,30 @@ integration("CSV import and export identification", () => {
     expect(empty.csv).not.toBe("");
     expect(empty.csv.split("\r\n")).toHaveLength(1);
     expect(empty.csv).toBe(populatedHeader);
+  });
+
+  it("asks about a payee a stray quote mark filled with half the file, and keeps the rest", async () => {
+    const swallowed = Array.from(
+      { length: 200 },
+      (_, at) => `2026-03-${(at % 28) + 1},${randomUUID()},-${at + 1}.00`,
+    ).join("\n");
+    const mapping = { date: "Date", payee: "Payee", amount: "Amount" };
+    const staged = await stageCsv(actor, {
+      csv: `Date,Payee,Amount\n2026-03-01,Before,-1.00\n2026-03-02,"Joe\n${swallowed}",-2.00\n`,
+      fileName: "stray-quote.csv",
+      idempotencyKey: "a-file-with-a-stray-quote",
+      defaultAccountId: checkingId,
+      dateFormat: "YMD",
+      mapping,
+    });
+    expect(staged).toMatchObject({ rowCount: 2, validCount: 1, invalidCount: 1 });
+    const { items } = await listStages(actor, { search: "2026-03-1," });
+    const long = items.find((row) => row.validationIssues.length)!;
+    expect(long.validationIssues).toEqual([
+      { field: "payee", message: "A payee must be 160 characters or fewer" },
+    ]);
+    expect((long.draft as { payee: string }).payee).toMatch(/^Joe 2026-03-1,/);
+    expect(long.rawData).toMatchObject({ Payee: `Joe\n${swallowed}` });
   });
 
   it("keeps a row whose text has what PostgreSQL will not keep", async () => {

@@ -178,6 +178,13 @@ The departures, all on the read side, all deliberate:
   included, so none of it is a server error. **House.** *Checked by:*
   `tests/integration/import-export.integration.test.ts` ("keeps a row whose text
   has what PostgreSQL will not keep").
+- **A payee longer than an index will hold is kept to its first 500
+  characters** on the waiting row (`canonicalizeStagedDraftPayee`,
+  `src/server/services/payees.ts`), which says a payee is 160 at most, and whole
+  in its `rawData`. A stray quote mark makes a payee of every line up to the next
+  one, and PostgreSQL refused that row and with it the file. **House.** *Checked
+  by:* the same file ("asks about a payee a stray quote mark filled with half the
+  file, and keeps the rest").
 - **The export writes no BOM.** `rowsToCsv` starts with the first header name.
   **House.**
 - **A BOM on read is stripped, unconditionally, and by two mechanisms rather
