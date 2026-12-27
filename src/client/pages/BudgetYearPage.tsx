@@ -27,12 +27,12 @@ import {
 } from "../budget-year.js";
 import { CategoryFigureLink } from "../CategoryFigureLink.js";
 import {
-  Alert,
   Badge,
   Button,
   EmptyState,
   Note,
   PageHeader,
+  ReadFailures,
   Select,
   Skeleton,
 } from "../components.js";
@@ -159,7 +159,7 @@ export default function BudgetYearPage() {
         </label>
       </div>
 
-      {query.error ? <Alert>{query.error.message}</Alert> : null}
+      <ReadFailures reads={[["budgets for the year", query.error]]} />
       {query.isPending ? (
         <Skeleton height={260} label="Loading the year…" />
       ) : query.error || !data ? null : empty ? (

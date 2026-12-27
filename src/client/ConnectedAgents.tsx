@@ -16,6 +16,7 @@ import {
   Note,
   Skeleton,
   useConfirm,
+  ReadFailures,
 } from "./components.js";
 import { formatTimestamp } from "./money.js";
 import { Link } from "./router.js";
@@ -114,7 +115,7 @@ function ConnectAddress() {
       setCopied("by hand");
     }
   };
-  if (address.isError) return <Alert>{address.error.message}</Alert>;
+  if (address.isError) return <ReadFailures reads={[["address to connect", address.error]]} />;
   if (!address.data) return <Skeleton height={62} label="Loading the address…" />;
   const { resource } = address.data;
   return (

@@ -29,6 +29,7 @@ import {
   Select,
   SettingsTabs,
   Skeleton,
+  ReadFailures,
 } from "../components.js";
 import {
   currencyOptionLabel,
@@ -604,7 +605,7 @@ export function DeleteAccount({ session }: { session: Session }) {
           }}
         >
           {summary.isLoading ? <Skeleton height={20} label="Counting your records…" /> : null}
-          {summary.error ? <Alert>{summary.error.message}</Alert> : null}
+          <ReadFailures reads={[["record counts", summary.error]]} />
           {summary.data ? (
             <Note>
               This will delete {plural(summary.data.transactions, "transaction")} across{" "}

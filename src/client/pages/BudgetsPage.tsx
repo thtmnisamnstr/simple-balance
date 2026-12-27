@@ -1039,10 +1039,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
           <h2>Standing budgets</h2>
         </header>
         {plans.isError ? (
-          <Alert kind="error">
-            The standing budgets could not be loaded, so this is not a list of them.{" "}
-            {(plans.error as Error).message}
-          </Alert>
+          <ReadFailures reads={[["standing budgets", plans.error]]} />
         ) : plans.isPending ? (
           <Skeleton height={80} label="Loading standing budgets…" />
         ) : (plans.data ?? []).length === 0 ? (
@@ -1415,15 +1412,12 @@ export default function BudgetsPage({ session }: { session: Session }) {
         <Alert kind="info">
           You also budget by {listed((report.data?.otherPeriodUnits ?? []).map((u) => unitNoun[u]))}
           . Those budgets are not in the figures below, because a budget belongs to one period.
-          Change "Budgeting by" above to see them.
+          Change “Budgeting by” above to see them.
         </Alert>
       ) : null}
 
       {report.isError ? (
-        <Alert kind="error">
-          The budget figures could not be loaded, so nothing here is a report of anything.{" "}
-          {(report.error as Error).message}
-        </Alert>
+        <ReadFailures reads={[["budget figures", report.error]]} />
       ) : report.isPending ? (
         <section className="panel">
           <Skeleton height={140} label="Loading budget figures…" />
@@ -2017,10 +2011,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
           ) : null}
         </div>
         {forecast.isError ? (
-          <Alert kind="error">
-            The projection could not be worked out, so nothing here is a projection of anything.{" "}
-            {(forecast.error as Error).message}
-          </Alert>
+          <ReadFailures reads={[["projection", forecast.error]]} />
         ) : forecast.isPending ? (
           <Skeleton height={120} label="Loading the projection…" />
         ) : forecastIsEmpty ? (

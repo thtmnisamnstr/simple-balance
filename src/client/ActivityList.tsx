@@ -15,7 +15,7 @@ import {
   type Page,
 } from "./api.js";
 import { periodInSentence, startInSentence } from "./budget-display.js";
-import { Alert, Badge, Button, formatCount, Skeleton } from "./components.js";
+import { Badge, Button, formatCount, Skeleton, ReadFailures } from "./components.js";
 import { formatTimestamp, roundedMoney } from "./money.js";
 import { useMonthStarts } from "./month-starts.js";
 import { Link } from "./router.js";
@@ -346,11 +346,11 @@ export function ActivityList({
   const arriving = useRef<number | null>(null);
   const hasOlder = events.hasNextPage;
   if (events.isPending) return <Skeleton height={120} label="Loading activity…" />;
-  if (events.error && !items.length) return <Alert>{events.error.message}</Alert>;
+  if (events.error && !items.length) return <ReadFailures reads={[["activity", events.error]]} />;
   if (!items.length) return empty;
   return (
     <>
-      {events.error ? <Alert>{events.error.message}</Alert> : null}
+      <ReadFailures reads={[["activity", events.error]]} />
       <div className={transactionId ? "activity-list" : "panel activity-list"}>
         {items.map((event, index) => {
           const { Icon, tone, label } = actorPresentation(event.actorSource);

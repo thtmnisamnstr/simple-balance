@@ -23,6 +23,7 @@ import {
   Note,
   RequiredNote,
   Select,
+  ReadFailures,
 } from "./components.js";
 import { retainedIdempotencyKey } from "./idempotency.js";
 import {
@@ -335,7 +336,7 @@ export function BudgetMoves({
   });
   const listed = moves.data?.pages.flatMap((page) => page.items) ?? [];
   if (moves.isError && !listed.length) {
-    return <Alert>What was moved between budgets did not load. {moves.error.message}</Alert>;
+    return <ReadFailures reads={[["moves between budgets", moves.error]]} />;
   }
   if (!listed.length) return null;
   return (
@@ -343,7 +344,7 @@ export function BudgetMoves({
       <header className="panel-header">
         <h2>Moved between budgets</h2>
       </header>
-      {moves.isError ? <Alert>{moves.error.message}</Alert> : null}
+      <ReadFailures reads={[["moves between budgets", moves.error]]} />
       {moveBack.isError ? <Alert takeFocus>{moveBack.error.message}</Alert> : null}
       {outcome ? (
         <Alert kind="success" takeFocus>

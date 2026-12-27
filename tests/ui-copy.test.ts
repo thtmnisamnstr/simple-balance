@@ -1505,6 +1505,8 @@ describe("a list whose query failed", () => {
       // to be behind.
       /const \[csv, setCsv\]|setCsv\(/,
     ],
+    // It says what to do first, and nothing about what is in the ledger.
+    ["Choose an account", /\{!accountId \? \(\s*<EmptyState/],
     // The same preview, of a file that was read and had none.
     ["No rows in this file", /const fileRows:/],
   ]);
@@ -1542,7 +1544,7 @@ describe("a list whose query failed", () => {
     const history = readFileSync("src/client/ActivityList.tsx", "utf8");
     expect(history.match(/return empty;/g), "drawn in one place").toHaveLength(1);
     expect(history).toMatch(
-      /if \(events\.error && !items\.length\) return <Alert>.*\n.*return empty;/,
+      /if \(events\.error && !items\.length\)\s+return <ReadFailures .*\n.*return empty;/,
     );
   });
 
@@ -1729,6 +1731,28 @@ describe("a read whose failure nothing on the page says", () => {
       .filter((one) => !one.read && !SAYS_NOTHING_WITHOUT_IT.has(one.key))
       .map((one) => one.key);
     expect(silent, "read the query's error where its answer is used").toEqual([]);
+  });
+
+  /**
+   * The server answers an outage with one sentence whatever was asked, so on its
+   * own it says that something is wrong and not what is missing. `ReadFailures`
+   * says which, and has the button that asks again.
+   */
+  it("opens with what failed, through the one component that does", () => {
+    const OF_THEIR_OWN = new Map([
+      ["src/client/App.tsx options", "The sign-in form, which has nothing else on it."],
+      ["src/client/App.tsx session", "The whole page, with its own Try again."],
+      ["src/client/pages/ImportPage.tsx named", "Says which column was refused, or asks again."],
+    ]);
+    const bare = sourceFiles("src/client").flatMap(({ path, code }) =>
+      [...code.matchAll(/const\s+(\w+)\s*=\s*use(?:Infinite)?Query\b/g)]
+        .map((match) => match[1]!)
+        .filter((query) =>
+          new RegExp(`<Alert[^>]*>\\s*\\{${query}\\.error\\.message\\}`).test(code),
+        )
+        .map((query) => `${path} ${query}`),
+    );
+    expect([...new Set(bare)].sort()).toEqual([...OF_THEIR_OWN.keys()].sort());
   });
 
   it("registers only reads that exist and still say nothing", () => {

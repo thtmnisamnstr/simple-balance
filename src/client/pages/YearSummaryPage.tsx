@@ -9,6 +9,7 @@ import {
   EmptyState,
   Note,
   PageHeader,
+  ReadFailures,
   Skeleton,
   type AlertKind,
 } from "../components.js";
@@ -183,10 +184,12 @@ export default function YearSummaryPage({
         </Note>
       ) : null}
 
-      {query.error ? <Alert>{query.error.message}</Alert> : null}
-      {listing && entries.error ? (
-        <Alert>The entries did not load. {entries.error.message}</Alert>
-      ) : null}
+      <ReadFailures
+        reads={[
+          ["summary", query.error],
+          ["entries", listing ? entries.error : null],
+        ]}
+      />
 
       {query.isPending ? (
         <Skeleton height={220} label="Loading the summary…" />

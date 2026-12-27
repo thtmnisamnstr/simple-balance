@@ -654,9 +654,8 @@ describe("the budgets page", () => {
       }),
     );
     renderBudgets();
-    expect(
-      await screen.findByText(/could not be loaded, so this is not a list/i),
-    ).toBeInTheDocument();
+    const alert = await screen.findByText(/^Your standing budgets did not load\. Database is away/);
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByText("No standing budgets yet.")).not.toBeInTheDocument();
   });
 

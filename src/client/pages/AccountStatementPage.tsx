@@ -119,8 +119,12 @@ export default function AccountStatementPage({
         <SavedFilters page="reports" opened={opened} current={current} notify={setNotice} />
       </div>
 
-      <ReadFailures reads={[["accounts", accounts.error]]} />
-      {query.error ? <Alert>{query.error.message}</Alert> : null}
+      <ReadFailures
+        reads={[
+          ["statement", query.error],
+          ["accounts", accounts.error],
+        ]}
+      />
 
       {!accountId ? (
         <EmptyState

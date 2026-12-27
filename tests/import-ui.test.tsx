@@ -895,7 +895,9 @@ describe("the CSV import while it works", () => {
       }),
     );
     await chooseFile(csv, "bank.csv");
-    expect(await screen.findByText("The categories could not be read.")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^Your categories did not load\. The categories could not be read\./),
+    ).toBeInTheDocument();
   });
 });
 

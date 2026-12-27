@@ -45,6 +45,7 @@ import {
   SortMenu,
   type SortState,
   useConfirm,
+  ReadFailures,
 } from "../components.js";
 import { LongFigure } from "../LongFigure.js";
 import {
@@ -512,7 +513,7 @@ export default function AccountsPage({ session }: { session: Session }) {
       ) : accounts.isPending ? (
         <Skeleton height={120} label="Loading accounts…" />
       ) : accounts.error ? (
-        <Alert>{accounts.error.message}</Alert>
+        <ReadFailures reads={[["accounts", accounts.error]]} />
       ) : (
         <EmptyState
           level={2}

@@ -602,7 +602,9 @@ describe("the reports page", () => {
       }),
     );
     renderReports();
-    expect(await screen.findByText("Bucket is not valid")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Your report did not load. Bucket is not valid"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Nothing to report yet")).toBeNull();
   });
 

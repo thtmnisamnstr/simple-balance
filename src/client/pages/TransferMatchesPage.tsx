@@ -235,7 +235,7 @@ export default function TransferMatchesPage() {
           {queue.query.isPending ? (
             <Skeleton height={320} label="Loading possible transfers…" />
           ) : queue.query.error ? (
-            <Alert>{queue.query.error.message}</Alert>
+            <ReadFailures reads={[["possible transfers", queue.query.error]]} />
           ) : (
             caughtUp
           )}
@@ -264,8 +264,12 @@ export default function TransferMatchesPage() {
         </Alert>
       ) : null}
       {failure ? <Alert takeFocus>{failure.message}</Alert> : null}
-      {error ? <Alert>{error.message}</Alert> : null}
-      <ReadFailures reads={[["accounts", accounts.error]]} />
+      <ReadFailures
+        reads={[
+          ["possible transfers", error],
+          ["accounts", accounts.error],
+        ]}
+      />
       {matches.error ? null : matches.isPending ? (
         <div className="duplicate-review">
           <Skeleton height={260} label="Looking for the other half…" />

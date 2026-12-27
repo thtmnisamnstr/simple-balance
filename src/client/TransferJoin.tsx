@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Unlink } from "lucide-react";
 import type { JoinedHalf, TransferJoin } from "../shared/domain.js";
 import { api, json } from "./api.js";
-import { Alert, Button, Modal, Skeleton } from "./components.js";
+import { Alert, Button, Modal, Skeleton, ReadFailures } from "./components.js";
 import { formatDate, movementSign, shownMoney, signedMoney } from "./money.js";
 
 /** One record of a payment, in the words a statement would use for it. */
@@ -144,7 +144,7 @@ export function UndoJoin({
     >
       <div className="proposed-review">
         {undo.error ? <Alert takeFocus>{undo.error.message}</Alert> : null}
-        {join.error ? <Alert>{join.error.message}</Alert> : null}
+        <ReadFailures reads={[["two records", join.error]]} />
         {read ? (
           <TransferHalves from={read.from} to={read.to} />
         ) : join.isPending && joinId ? (

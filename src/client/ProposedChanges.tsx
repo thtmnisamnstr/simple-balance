@@ -10,7 +10,7 @@ import type {
   ProposedTransaction,
 } from "../shared/domain.js";
 import { api, ApiClientError, json } from "./api.js";
-import { Alert, Button, formatCount, Modal, Note, Skeleton } from "./components.js";
+import { Alert, Button, formatCount, Modal, Note, Skeleton, ReadFailures } from "./components.js";
 import { AgreedBalanceWarning } from "./forms.js";
 import { retainedIdempotencyKey } from "./idempotency.js";
 import { formatDate, formatTimestamp, movementSign, shownMoney, signedMoney } from "./money.js";
@@ -290,7 +290,7 @@ export function ProposedChanges({ waiting }: { waiting: ProposalSummary[] }) {
       >
         <div className="proposed-review">
           {error ? <Alert takeFocus>{error.message}</Alert> : null}
-          {detail.error ? <Alert>{detail.error.message}</Alert> : null}
+          <ReadFailures reads={[["proposed change", detail.error]]} />
           {reviewing?.note ? <p>“{reviewing.note}”</p> : null}
           {change ? (
             <>

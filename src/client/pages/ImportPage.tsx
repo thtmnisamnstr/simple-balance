@@ -74,6 +74,7 @@ import {
   ProgressBar,
   Select,
   Skeleton,
+  ReadFailures,
 } from "../components.js";
 import {
   columnsWaitFor,
@@ -847,7 +848,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
             </p>
           </div>
         </div>
-        {accounts.error ? <Alert>{accounts.error.message}</Alert> : null}
+        <ReadFailures reads={[["accounts", accounts.error]]} />
         {accounts.isPending ? (
           <Skeleton height={64} label="Loading accounts…" />
         ) : accounts.error ? null : accounts.data?.length && !writableAccounts.length ? (
@@ -1221,7 +1222,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
               {/* The categories are read only to name each row's category here,
                   and unread they name every one Uncategorized, which states
                   something about the file that was never checked. */}
-              {categories.error ? <Alert>{categories.error.message}</Alert> : null}
+              <ReadFailures reads={[["categories", categories.error]]} />
               {/* Both preview tables are reachable, like every other scrolling
                 table region (9.6). They were the only ones in the client that
                 scrolled and could not be focused, so a keyboard could not read

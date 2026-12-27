@@ -10,6 +10,7 @@ import {
   EmptyState,
   Note,
   PageHeader,
+  ReadFailures,
   RowMenu,
   Skeleton,
   type AlertKind,
@@ -384,7 +385,7 @@ function ReportPage({
         </p>
       ) : null}
 
-      {query.error ? <Alert>{query.error.message}</Alert> : null}
+      <ReadFailures reads={[["report", query.error]]} />
 
       {query.isPending ? (
         <div className="currency-sections">

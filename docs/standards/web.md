@@ -3652,7 +3652,9 @@ today: suggestions under a text box, shortcuts drawn only from an answer, the
 shell's own session, the deployment's options, each drawn only once known, and
 where an empty report's button goes. `tests/staged-inline-edit-ui.test.tsx`
 holds the once: an outage on all four of the queue's reads is one alert naming
-all four.
+all four. `tests/ui-copy.test.ts` ("opens with what failed, through the one
+component that does") holds the opening: no read's error is an alert of its own
+words alone but three, each named there with why.
 "It is only a lookup" is not a reason the register accepts, because that is what
 the staged queue's two were. Mutation-proved against the queue's alert without
 its two lookups, which it names. What it cannot see is whether the reading is

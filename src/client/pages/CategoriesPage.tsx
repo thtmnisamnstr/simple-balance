@@ -48,6 +48,7 @@ import {
   SortMenu,
   type SortState,
   useConfirm,
+  ReadFailures,
 } from "../components.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { categoryKindLabels } from "../select-options.js";
@@ -984,8 +985,12 @@ export default function CategoriesPage() {
         </Alert>
       ) : null}
 
-      {categories.error ? <Alert>{categories.error.message}</Alert> : null}
-      {duplicates.error ? <Alert>{duplicates.error.message}</Alert> : null}
+      <ReadFailures
+        reads={[
+          ["categories", categories.error],
+          ["near-duplicate categories", duplicates.error],
+        ]}
+      />
 
       {/* Outside the empty screen below, which the first category it makes takes
           away: what it did has to be said by something still here to say it. */}
