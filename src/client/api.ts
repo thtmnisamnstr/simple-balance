@@ -172,6 +172,18 @@ async function refused(response: Response, init?: RequestInit): Promise<ApiClien
   );
 }
 
+/**
+ * What a sign-in endpoint refused with, whichever shape it came in.
+ *
+ * The auth library's client hands over the body it was answered with. Its own
+ * refusals have a flat `message` there; the origin guard, the body cap and a
+ * database that is down answer with the envelope alone, one level down.
+ */
+export function refusalSentence(said: unknown, otherwise: string): string {
+  const { error, message } = (said ?? {}) as { error?: { message?: string }; message?: string };
+  return error?.message || message || otherwise;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await ask(path, {
     credentials: "include",

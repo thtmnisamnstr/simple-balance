@@ -13,10 +13,19 @@ import { TimezoneProvider } from "../src/client/timezone.js";
 // Mocked whole: the real client is a proxy, so it has no method to spy on.
 const auth = vi.hoisted(() => ({
   signIn: { social: vi.fn() },
+  signOut: vi.fn(),
+  requestPasswordReset: vi.fn(),
   resetPassword: vi.fn(),
   changePassword: vi.fn(),
 }));
 vi.mock("../src/client/auth-client.js", () => ({ authClient: auth }));
+
+const PROBLEM = "This could not be finished because of a problem on the server.";
+/** As the library's client hands over a refusal that came as the envelope alone. */
+const FAILED = {
+  data: null,
+  error: { status: 500, error: { code: "INTERNAL_ERROR", message: PROBLEM } },
+};
 
 /**
  * The screens somebody meets on the way in: signing in, choosing a password
@@ -27,6 +36,7 @@ const methods = {
   localEnabled: true,
   googleEnabled: true,
   localRegistrationOpen: true,
+  passwordResetAvailable: true,
   minimumPasswordLength: 12,
 };
 
@@ -109,6 +119,33 @@ describe("choosing a new password from a reset link", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(auth.resetPassword).not.toHaveBeenCalled();
   });
+
+  it("says why it was refused, which is not always the link", async () => {
+    auth.resetPassword.mockResolvedValue(FAILED);
+    show("/reset-password?token=abc");
+    for (const label of [/^New password/, "Confirm new password"]) {
+      fireEvent.change(screen.getByLabelText(label), {
+        target: { value: "a-password-long-enough" },
+      });
+    }
+    fireEvent.submit(screen.getByLabelText("Confirm new password").closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent(PROBLEM);
+  });
+
+  it("does not promise a link that was not sent", async () => {
+    auth.requestPasswordReset.mockResolvedValue({
+      data: null,
+      error: { status: 429, message: "Too many requests. Please try again later." },
+    });
+    show("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Forgot your password?" }));
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "ada@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send reset link" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests.");
+    expect(screen.queryByText(/is on its way/)).toBeNull();
+  });
 });
 
 /**
@@ -156,5 +193,19 @@ describe("a first password, on an account that had none", () => {
     );
     fill("Change password");
     expect(await screen.findByText(/agents have been disconnected/)).toBeInTheDocument();
+  });
+
+  it("repeats what the server said when it could not", async () => {
+    auth.changePassword.mockResolvedValue(FAILED);
+    show("/settings", <SettingsPage session={session(true)} />);
+    fill("Change password");
+    expect(await screen.findByText(PROBLEM)).toBeInTheDocument();
+  });
+
+  it("says that signing out did not work", async () => {
+    auth.signOut.mockResolvedValue(FAILED);
+    show("/activity", <App />, session(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText(/^You may still be signed in\./)).toHaveTextContent(PROBLEM);
   });
 });

@@ -143,7 +143,10 @@ describe("the MCP consent screen", () => {
 });
 
 /** The screen for one request, and what it sends when somebody answers. */
-async function asked(request: Record<string, unknown>) {
+async function asked(
+  request: Record<string, unknown>,
+  refusal = () => Response.json({ message: "Not today." }, { status: 400 }),
+) {
   const sent: unknown[] = [];
   vi.stubGlobal(
     "fetch",
@@ -153,7 +156,7 @@ async function asked(request: Record<string, unknown>) {
       }
       sent.push(JSON.parse(String(init?.body)));
       // Refused, so the screen stays: approving would leave the page.
-      return Response.json({ message: "Not today." }, { status: 400 });
+      return refusal();
     }),
   );
   renderConsent("?consent_code=abc");
@@ -166,6 +169,27 @@ async function asked(request: Record<string, unknown>) {
     },
   };
 }
+
+describe("an answer that did not go through", () => {
+  it.each([
+    [
+      "the envelope alone",
+      () =>
+        Response.json({ error: { code: "X", message: "The database is down." } }, { status: 500 }),
+      "The database is down.",
+    ],
+    [
+      "a proxy's page",
+      () => new Response("<html>Bad Gateway</html>", { status: 502 }),
+      "Your answer did not go through. Try again in a moment.",
+    ],
+  ])("says why where the refusal is %s", async (_shape, refusal, sentence) => {
+    await asked({ scopes: ["ledger:read"], grantedScopes: null }, refusal);
+    fireEvent.click(screen.getByRole("button", { name: "Allow access" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    expect(screen.getByRole("button", { name: "Allow access" })).toBeEnabled();
+  });
+});
 
 describe("how much of what was asked is given", () => {
   const every = ["openid", "offline_access", "ledger:read", "ledger:stage", "ledger:write"];

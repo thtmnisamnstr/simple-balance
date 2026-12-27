@@ -3,7 +3,14 @@ import { useThemeSetting } from "../theme.js";
 import { KeyRound, Link, Settings2, SunMoon, Tag, TriangleAlert } from "lucide-react";
 import { useRef, useState, useId } from "react";
 import { useSearchParams } from "../router.js";
-import { api, json, type AuthPublicOptions, type Session } from "../api.js";
+import {
+  answered,
+  api,
+  json,
+  refusalSentence,
+  type AuthPublicOptions,
+  type Session,
+} from "../api.js";
 import { authClient } from "../auth-client.js";
 import { ConnectedAgents } from "../ConnectedAgents.js";
 import { MonthStartPreference } from "../MonthStartPreference.js";
@@ -105,13 +112,17 @@ export default function SettingsPage({ session }: { session: Session }) {
   const passwordMutation = useMutation({
     mutationFn: async () => {
       if (session.auth.localPasswordConfigured) {
-        const result = await authClient.changePassword({
-          currentPassword,
-          newPassword,
-          revokeOtherSessions: true,
-        });
+        const result = await answered(
+          authClient.changePassword({
+            currentPassword,
+            newPassword,
+            revokeOtherSessions: true,
+          }),
+        );
         if (result.error) {
-          throw new Error(result.error.message ?? "Password could not be changed");
+          throw new Error(
+            refusalSentence(result.error, "Password could not be changed. Try again in a moment."),
+          );
         }
         return { replaced: true };
       }
@@ -135,13 +146,17 @@ export default function SettingsPage({ session }: { session: Session }) {
   });
   const googleLinkMutation = useMutation({
     mutationFn: async () => {
-      const result = await authClient.linkSocial({
-        provider: "google",
-        callbackURL: "/settings",
-        errorCallbackURL: "/settings?auth_error=google-link",
-      });
+      const result = await answered(
+        authClient.linkSocial({
+          provider: "google",
+          callbackURL: "/settings",
+          errorCallbackURL: "/settings?auth_error=google-link",
+        }),
+      );
       if (result.error) {
-        throw new Error(result.error.message ?? "Google could not be connected");
+        throw new Error(
+          refusalSentence(result.error, "Google could not be connected. Try again in a moment."),
+        );
       }
       return result.data;
     },

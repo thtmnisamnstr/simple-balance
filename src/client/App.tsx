@@ -35,7 +35,15 @@ import {
   useSearchParams,
 } from "./router.js";
 import { ACCESS_LEVELS, isLedgerScope, STARTING_LEVEL } from "./agent-access.js";
-import { answered, api, json, signedOut, type AuthPublicOptions, type Session } from "./api.js";
+import {
+  answered,
+  api,
+  json,
+  refusalSentence,
+  signedOut,
+  type AuthPublicOptions,
+  type Session,
+} from "./api.js";
 import { authClient } from "./auth-client.js";
 import { Alert, Button, Field, iconName, Input, Note } from "./components.js";
 import { PageBoundary } from "./error-boundary.js";
@@ -270,20 +278,11 @@ function SignIn({
           }),
         );
         if (!response.ok) {
-          // The envelope first. Every route sends it, and the flat `message`
-          // beside it is only for clients from 0.1.5; `app.onError`, the origin
-          // guard and the body cap answer with the envelope alone. Reading the
-          // flat half only, a database that was down or a body too large read
-          // "Account setup failed" in place of a server sentence that already
-          // said what to do (`code/errors.md` 3.1).
-          const payload = (await response.json().catch(() => null)) as {
-            message?: string;
-            error?: { message?: string };
-          } | null;
           throw new Error(
-            payload?.error?.message ??
-              payload?.message ??
+            refusalSentence(
+              await response.json().catch(() => null),
               "Your account could not be created. Try again in a moment, and if it keeps happening, tell whoever runs this server.",
+            ),
           );
         }
         // With verification on there is no session yet, and sending somebody to
@@ -311,13 +310,8 @@ function SignIn({
             setAwaitingVerification(true);
             return;
           }
-          // Better Auth's client spreads the body it was answered with into
-          // `error`, so a refusal that came as the envelope carries its
-          // sentence one level down, and an empty body carries none.
           throw new Error(
-            (result.error as { error?: { message?: string } }).error?.message ??
-              result.error.message ??
-              "Signing in did not finish. Try again in a moment.",
+            refusalSentence(result.error, "Signing in did not finish. Try again in a moment."),
           );
         }
       }
@@ -355,13 +349,20 @@ function SignIn({
   const requestReset = useMutation({
     mutationFn: async () => {
       // The answer is the same whether or not the address is known here, so
-      // that asking is not a way to find out who has an account.
-      await answered(
+      // that asking is not a way to find out who has an account. A refusal is
+      // about the asking, too many of them or a server that failed, so saying
+      // it tells nobody either.
+      const { error: refused } = await answered(
         authClient.requestPasswordReset({
           email,
           redirectTo: "/reset-password",
         }),
       );
+      if (refused) {
+        throw new Error(
+          refusalSentence(refused, "The link could not be sent. Try again in a moment."),
+        );
+      }
       setResetRequested(true);
     },
   });
@@ -855,11 +856,14 @@ export function OAuthConsent() {
           }),
         }),
       );
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload?.message ?? "Consent failed");
+      const unfinished = "Your answer did not go through. Try again in a moment.";
+      const payload = (await response.json().catch(() => null)) as { redirectURI?: string } | null;
+      if (!response.ok || !payload?.redirectURI) {
+        throw new Error(refusalSentence(payload, unfinished));
+      }
       window.location.assign(payload.redirectURI);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Consent failed");
+      setError((caught as Error).message);
       // Only here: the success path navigates away, so clearing it there would
       // un-busy a screen that is leaving.
       setDeciding(null);
@@ -1028,6 +1032,22 @@ function Shell({ session }: { session: Session }) {
     retry: false,
   });
   const [mobileNav, setMobileNav] = useState(false);
+  const signOut = useMutation({
+    mutationFn: async () => {
+      const { error } = await answered(authClient.signOut());
+      if (error) {
+        throw new Error(
+          refusalSentence(error, "Signing out did not finish. Try again in a moment."),
+        );
+      }
+      // Before the reload, so the boot script does not paint the next
+      // person's sign-in screen in this person's theme.
+      clearCachedTheme();
+      window.location.reload();
+    },
+    // The page behind the drawer is where it says so.
+    onError: () => setMobileNav(false),
+  });
   const location = useLocation();
   const searchAsRead = useSearchAsRead();
   const main = useRef<HTMLElement>(null);
@@ -1214,18 +1234,7 @@ function Shell({ session }: { session: Session }) {
           >
             {theme.resolved === "dark" ? <Sun size={17} /> : <Moon size={17} />}
           </button>
-          <button
-            className="sign-out"
-            {...iconName("Sign out")}
-            onClick={() => {
-              // Before the reload, so the boot script does not paint the next
-              // person's sign-in screen in this person's theme.
-              clearCachedTheme();
-              authClient.signOut({
-                fetchOptions: { onSuccess: () => window.location.reload() },
-              });
-            }}
-          >
+          <button className="sign-out" {...iconName("Sign out")} onClick={() => signOut.mutate()}>
             <LogOut size={17} />
           </button>
         </div>
@@ -1270,6 +1279,9 @@ function Shell({ session }: { session: Session }) {
           </div>
         </header>
         <main className="content" id="main" tabIndex={-1} ref={main}>
+          {signOut.error ? (
+            <Alert takeFocus>You may still be signed in. {signOut.error.message}</Alert>
+          ) : null}
           <TimezoneProvider
             timezone={session.preferences.timezone}
             monthStarts={session.preferences.monthStarts}
@@ -1390,12 +1402,19 @@ function ResetPassword() {
   const [done, setDone] = useState(false);
   const submit = useMutation({
     mutationFn: async () => {
-      const result = await authClient.resetPassword({
-        token,
-        newPassword: password,
-      });
+      const result = await answered(
+        authClient.resetPassword({
+          token,
+          newPassword: password,
+        }),
+      );
       if (result.error) {
-        throw new Error(result.error.message ?? "That link could not be used");
+        throw new Error(
+          refusalSentence(
+            result.error,
+            "Your password could not be changed. Try again in a moment.",
+          ),
+        );
       }
       setDone(true);
     },
