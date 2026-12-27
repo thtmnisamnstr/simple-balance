@@ -23,15 +23,15 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 375 pass, 154 skip | **4,749 pass, 1,542 skip** |
-| `npm test`, database set | 529 pass | **6,291 pass** |
-| `npm run test:integration` | 156 pass | 1,545 pass |
+| `npm test`, no database | 375 pass, 154 skip | **5,302 pass, 2,090 skip** |
+| `npm test`, database set | 529 pass | **7,392 pass** |
+| `npm run test:integration` | 156 pass | 2,093 pass |
 
-The integration tier reports 1,545 tests on its own and 1,542 skips inside a
+The integration tier reports 2,093 tests on its own and 2,090 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
 cases in that tier need no database and so run either way. They are counted
-among the 4,749 rather than among the skips, which is why the two rows add up
-to 6,291 both times.
+among the 5,302 rather than among the skips, which is why the two rows add up
+to 7,392 both times.
 
 The third row is three tests larger than the first row's skip count, and the
 odd ones out are worth knowing. `bulk-transactions-mcp.integration.test.ts` has
@@ -42,7 +42,7 @@ question about the router rather than about a ledger. All three run on every
 `npm test`, database or not, and that file therefore counts as passing rather
 than skipped in the first row.
 
-The first row is what CI and `npm run verify` see, and 4,749 is the number that
+The first row is what CI and `npm run verify` see, and 5,302 is the number that
 actually gates a change by default. The second is what a developer with a local
 PostgreSQL sees, and it is strictly better. Reporting the second as though it
 were the first overstates what the gate covers, which is a mistake worth naming
