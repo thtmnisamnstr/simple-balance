@@ -518,10 +518,10 @@ integration("a bank's own statement file", () => {
     for (const answer of [dry, staged, again]) {
       expect(answer).toMatchObject({ endsEarly: true, rowCount: 3, validCount: 2 });
     }
-    expect(staged.sample[2]!.issues).toContainEqual({
-      field: "amount",
-      message: "Enter an amount",
-    });
+    expect(staged.sample[2]!.issues).toEqual([
+      { field: "amount", message: "Enter an amount" },
+      { field: "payee", message: "Payee is required" },
+    ]);
 
     expect(await previewStatementFile(actor, { file })).not.toHaveProperty("endsEarly");
     const rest = await stage(actor, file, { accountDecisions });

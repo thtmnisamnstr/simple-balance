@@ -559,7 +559,14 @@ function withoutRepeats(
   const about = new Set(said.flatMap(({ field }) => COLUMN_IS_ABOUT[field] ?? [field]));
   const missing = (field: string) =>
     (draft as Record<string, unknown> | null)?.[field] === undefined;
-  return [...said, ...found.filter(({ field }) => !(about.has(field) && missing(field)))];
+  const repeats = ({ field, message }: ValidationIssue) =>
+    said.some((issue) => issue.field === field && issue.message === message);
+  return [
+    ...said,
+    ...found.filter(
+      (issue) => !(about.has(issue.field) && missing(issue.field)) && !repeats(issue),
+    ),
+  ];
 }
 
 /** Everything a staged row needs decided, with nothing written yet. */
