@@ -150,7 +150,7 @@ integration("the lock agents' sign-ins share", () => {
     const { oauthTransaction } = await import("../../src/server/db/oauth-transaction.js");
     const ended = oauthTransaction(null, async (tx) => {
       const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
-      await getDb().execute(sql`select pg_terminate_backend(${rows[0]!.pid})`);
+      await getDb().execute(sql`select pg_terminate_backend(${rows[0]!.pid}::int)`);
       await new Promise((resolve) => setTimeout(resolve, 200));
       await tx.execute(sql`select 1`);
     });
@@ -179,7 +179,7 @@ integration("the lock agents' sign-ins share", () => {
     });
     await vi.waitUntil(() => pid > 0);
     // As the server does to a transaction that has said nothing for too long.
-    await getDb().execute(sql`select pg_terminate_backend(${pid})`);
+    await getDb().execute(sql`select pg_terminate_backend(${pid}::int)`);
     expect(ran).toBe(false);
     await vi.advanceTimersByTimeAsync(16_000);
     await next;
