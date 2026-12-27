@@ -1132,17 +1132,17 @@ function earliestByAccount<Row>(
  * one nothing answers to.
  */
 function namingOpened(row: CsvStageRow, opened: ReadonlyMap<string, string>): CsvStageRow {
-  const named = (fields: object): Record<string, unknown> =>
+  const named = <T extends object>(fields: T): T =>
     Object.fromEntries(
       Object.entries(fields).map(([field, value]) =>
         /accountId$/i.test(field) && opened.has(value as string)
           ? [field.replace(/Id$/, "Name"), opened.get(value as string)]
           : [field, field === "legs" && Array.isArray(value) ? value.map(named) : value],
       ),
-    );
+    ) as T;
   return {
     ...row,
-    ...(row.draft ? { draft: named(row.draft) as unknown as TransactionDraft } : {}),
+    ...(row.draft ? { draft: named(row.draft) } : {}),
     ...(row.partial ? { partial: named(row.partial) } : {}),
   };
 }

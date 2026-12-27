@@ -41,6 +41,7 @@ import {
   MAX_BULK_SELECTION_ENTRIES,
   MAX_ENTRY_TAGS,
   PART_NAMES_OWN_ACCOUNT,
+  partInAnotherCurrency,
   positiveDecimalStringSchema,
   reversesEntry,
   transactionDraftSchema,
@@ -609,11 +610,11 @@ function partAccount(
   const account = accounts.get(id);
   if (!account) throw validationError(ACCOUNT_UNAVAILABLE, { field });
   if (account.currency !== own.currency) {
-    const name = account.name ? `"${account.name}"` : "that account";
-    throw validationError(
-      `The part for ${name} is in ${account.currency} and this transaction is in ${own.currency}. A split has one currency, so choose another account for that part or record it as a transfer.`,
-      { field, currency: own.currency, accountCurrency: account.currency },
-    );
+    throw validationError(partInAnotherCurrency(account.name, account.currency, own.currency), {
+      field,
+      currency: own.currency,
+      accountCurrency: account.currency,
+    });
   }
   return account;
 }

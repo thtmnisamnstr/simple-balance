@@ -61,6 +61,8 @@ const NEVER_READ: Record<string, string> = {
   "src/shared/csv.ts payee min(1)": "The same, for the payee column.",
   "src/shared/csv.ts categoryName min(1) max(120)":
     "A leg read back from a CSV's legs column by `parseExportedLegs`, which answers null on any failure and shows no message.",
+  "src/shared/csv.ts accountName min(1) max(120)": "The same leg, where it is in an account.",
+  "src/shared/csv.ts externalId max(200)": "The same.",
   "src/server/mcp.ts slug min(1) max(80)":
     "A guide's slug, which an agent copies from `list_learn_articles` and nobody types.",
   "src/server/mcp.ts clientId min(1)":

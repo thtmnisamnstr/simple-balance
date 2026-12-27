@@ -3,7 +3,7 @@ import { Unlink } from "lucide-react";
 import type { JoinedHalf, TransferJoin } from "../shared/domain.js";
 import { api, json } from "./api.js";
 import { Alert, Button, Modal, Skeleton } from "./components.js";
-import { formatDate, movementSign, signedMoney } from "./money.js";
+import { formatDate, movementSign, shownMoney, signedMoney } from "./money.js";
 
 /** One record of a payment, in the words a statement would use for it. */
 export function HalfFacts({ half }: { half: JoinedHalf }) {
@@ -12,6 +12,8 @@ export function HalfFacts({ half }: { half: JoinedHalf }) {
     ["Payee", half.payee],
     ["Date", formatDate(half.date)],
     ["Category", half.categoryName],
+    // Its amount above is the part's, and the bank shows the whole.
+    ["Split", half.splitTotal ? `One part of ${shownMoney(half.splitTotal, half.currency)}` : null],
     ["Description", half.description],
     ["Notes", half.notes],
   ] as const;
@@ -86,13 +88,15 @@ export function UndoJoin({
         ...json({ expectedVersion: transfer.version }),
         method: "DELETE",
       }),
-    onSuccess: async ({ warnings = [] }, { transfer }) => {
+    onSuccess: async ({ warnings = [] }, { transfer, from, to }) => {
       onClose();
       onUndone(
         [
-          transfer.kind === "committed"
-            ? "Transfer taken apart. One half is waiting in Staged again."
-            : "Transfer taken apart. Both halves are waiting again.",
+          from.splitTotal || to.splitTotal
+            ? "Taken apart. The split is as it was, and the row that was joined to it is waiting in Staged again."
+            : transfer.kind === "committed"
+              ? "Transfer taken apart. One half is waiting in Staged again."
+              : "Transfer taken apart. Both halves are waiting again.",
           // In the server's words, because only it knows what the transfer was
           // changed to since the two were joined.
           ...warnings,

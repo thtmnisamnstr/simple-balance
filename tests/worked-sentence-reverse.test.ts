@@ -128,7 +128,7 @@ const PROBES: Readonly<Record<string, RegExp>> = {
  * permission behind for whatever is written next.
  */
 const NEAR_MISS: Readonly<Record<string, string>> = {
-  "Enter an amount for the transaction and for each category.":
+  "Enter an amount for the transaction and for each part.":
     "The split editor's remainder readout, reading alongside 'The split adds up.' and 'N left to assign.' in the same `<small>`. It is a running status rather than a refusal of a field, and it answers a question the table's row does not have: a split needs an amount on the entry *and* on every leg. Worth knowing when this is read: it is also the only site containing the row's own 'Enter an amount', so the forward check in `tests/ui-copy.test.ts` anchors that row on a substring of this sentence. The row has no message of its own in the product.",
   "Destination amount is required when transfer currencies differ":
     "A different field and a conditional one. `destinationAmount` is absent by design on a same-currency transfer and required the moment the two sides differ, so this says which of the two amounts is missing and when — 'Enter an amount' on a form with two of them would name neither.",

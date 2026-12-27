@@ -871,7 +871,7 @@ function stageSortPlan(
             end
           ) with ordinality as leg(part, place)
           where jsonb_typeof(leg.part) = 'object'
-            and coalesce(leg.part ->> 'accountId', '') = ''
+            and leg.part ->> 'accountId' is null
           order by ${draftAmount("amount", sql`leg.part`)} desc nulls first, leg.place
           limit 1
         ),

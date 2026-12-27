@@ -2132,6 +2132,7 @@ input[type="radio"] {
    rhythm, one level down: §7.4's rule is that a container decides, and these are
    containers. Without it the filter bar and the table touched on four pages
    while the identical pair on /transactions sat 24px apart. */
+.loan-outlook,
 .account-transactions,
 .account-register {
   display: flex;
@@ -3749,8 +3750,21 @@ input[type="radio"] {
   align-items: start;
 }
 
-.category-leg-tags {
+.category-leg-tags,
+.split-part-note {
   grid-column: 1 / -1;
+}
+
+.split-part-note,
+.interest-offer {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.split-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
 
 /* A link button is the size of the words it sits in, and these sit in none:

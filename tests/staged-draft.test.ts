@@ -6,6 +6,7 @@ import {
   recurrenceShapeFromDraft,
   templateDraftFromDraft,
 } from "../src/client/staged-draft.js";
+import { partFields } from "../src/client/split-parts.js";
 import { tagChoice } from "../src/client/tag-choice.js";
 
 describe("malformed staged draft presentation", () => {
@@ -80,7 +81,7 @@ describe("saving a split as a template", () => {
     formKey: `test-${categoryId}-${amount}`,
     categoryId,
     categoryName: "",
-    amount,
+    ...partFields({ amount }),
     note: "",
     tags: tagChoice(),
   });
@@ -262,7 +263,7 @@ describe("saving a row as a recurring transaction", () => {
           formKey: "k1",
           categoryId: groceries,
           categoryName: "",
-          amount: "60",
+          ...partFields({ amount: "60" }),
           note: "",
           tags: tagChoice({ tagIds: [account], tagNames: ["Owed to me"] }),
         },
@@ -271,7 +272,7 @@ describe("saving a row as a recurring transaction", () => {
           formKey: "k2",
           categoryId: rent,
           categoryName: "",
-          amount: "40",
+          ...partFields({ amount: "40" }),
           note: "Rent share",
           tags: tagChoice(),
         },
@@ -299,7 +300,7 @@ describe("saving a row as a recurring transaction", () => {
           formKey: "k3",
           categoryId: groceries,
           categoryName: "",
-          amount: "150",
+          ...partFields({ amount: "150" }),
           note: "",
           tags: tagChoice(),
         },
@@ -308,7 +309,7 @@ describe("saving a row as a recurring transaction", () => {
           formKey: "k4",
           categoryId: rent,
           categoryName: "",
-          amount: "100",
+          ...partFields({ amount: "100" }),
           note: "",
           tags: tagChoice(),
         },

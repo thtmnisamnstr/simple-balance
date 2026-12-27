@@ -107,11 +107,13 @@ import { formatDate, movementSign, signedMoney } from "../money.js";
 import {
   largestStagedLeg,
   stagedLegs,
+  stagedMovedParts,
   stagedRowTags,
   stagedString,
   stagedStrings,
   summarizeStagedDraft,
 } from "../staged-draft.js";
+import { splitInWords } from "../split-parts.js";
 import { shownDraftTags } from "../tag-choice.js";
 import { EntryMarks } from "../tags.js";
 
@@ -1259,15 +1261,19 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                         // A row that could not be assembled is shown from its
                         // `partial`, which is exactly what the stage will store.
                         const draft: StagedDraft = row.draft ?? row.partial ?? {};
-                        const summary = summarizeStagedDraft(
-                          withOpenedAccounts(draft),
-                          previewAccounts,
-                        );
+                        const opened = withOpenedAccounts(draft);
+                        const summary = summarizeStagedDraft(opened, previewAccounts);
                         // The queue's own reading of an unreadable type: a string,
                         // never null, so `movementSign` takes it.
                         const { sign, className } = movementSign(stagedString(draft.type).trim());
                         const legs = stagedLegs(draft.legs);
                         const largest = largestStagedLeg(legs);
+                        const parts = splitInWords(
+                          stagedMovedParts(opened, previewAccounts, (id) =>
+                            id ? categoryLabel(id, undefined) : undefined,
+                          ),
+                          summary.currency,
+                        );
                         const date = stagedString(draft.date);
                         const issue = row.issues[0]?.message;
                         return (
@@ -1311,9 +1317,11 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                             <td>
                               {legs.length ? (
                                 <div className="cell-with-badge">
-                                  <span>
-                                    {categoryLabel(largest?.categoryId, largest?.categoryName)}
-                                  </span>
+                                  {largest ? (
+                                    <span>
+                                      {categoryLabel(largest.categoryId, largest.categoryName)}
+                                    </span>
+                                  ) : null}
                                   <Badge tone="blue">Split · {formatCount(legs.length)}</Badge>
                                 </div>
                               ) : (
@@ -1323,6 +1331,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                                   unfiledLabel(draft),
                                 )
                               )}
+                              {parts ? <small className="table-subtitle">{parts}</small> : null}
                             </td>
                           </tr>
                         );

@@ -3,6 +3,8 @@ import { plainAmount } from "../shared/amounts.js";
 import { cleanHumanName, listed, normalizeHumanName } from "../shared/names.js";
 import type { RecurrenceSchedule } from "../shared/domain.js";
 import { api, ApiClientError, changedSinceRead, json, type Account } from "./api.js";
+import type { LoanTermsTyped } from "./Loan.js";
+import { partAmount } from "./split-parts.js";
 import { stagedLegs, stagedString, stagedStrings } from "./staged-draft.js";
 import type { HasTags } from "./tag-choice.js";
 
@@ -43,10 +45,11 @@ export function entrySaid(draft: Record<string, unknown>): Said {
     amount: [sent, amountSaid(text("destinationAmount")) || sent],
     category: legs.length
       ? legs.map((leg) => [
-          categorySaid(leg),
-          amountSaid(leg.amount),
+          leg.accountId ?? categorySaid(leg),
+          amountSaid(partAmount(leg)),
           leg.note.trim(),
           tagsSaid(leg.tags),
+          leg.externalId.trim(),
         ])
       : categorySaid(draft),
     description: stagedString(draft.description).trim(),
@@ -106,7 +109,7 @@ export const recurrenceSaid = (of: {
 
 export const accountSaid = (
   of: Pick<Account, "name" | "type" | "currency" | "openingDate" | "openingBalance"> &
-    Partial<Pick<Account, "institution" | "notes" | "inBudget">>,
+    Partial<Pick<Account, "institution" | "notes" | "inBudget" | keyof LoanTermsTyped>>,
 ): Said => ({
   name: cleanHumanName(of.name),
   type: of.type,
@@ -116,6 +119,12 @@ export const accountSaid = (
   institution: (of.institution ?? "").trim(),
   notes: (of.notes ?? "").trim(),
   "place in the budget": of.inBudget,
+  "interest rate and payment": [
+    amountSaid(of.interestRate ?? ""),
+    amountSaid(of.loanPayment ?? ""),
+    amountSaid(of.loanPaymentExtras ?? ""),
+    of.interestCompounding ?? "monthly",
+  ],
 });
 
 /**

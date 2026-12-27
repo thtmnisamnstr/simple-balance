@@ -690,6 +690,9 @@ import type {
   BudgetLimitSource,
   StripeInterval,
   SuggestedCategory,
+  InterestCompounding,
+  LoanDifference,
+  LoanEndingStatus,
 } from "../shared/domain.js";
 export type { Theme } from "../shared/domain.js";
 
@@ -729,6 +732,11 @@ export type Account = {
   archivedAt?: string | null;
   /** Whether the budget's "left to assign" figure counts this account. */
   inBudget?: boolean;
+  /** What a lender says a loan costs. Sent for a loan alone, and by no 0.2.2 server. */
+  interestRate?: string | null;
+  loanPayment?: string | null;
+  loanPaymentExtras?: string | null;
+  interestCompounding?: InterestCompounding;
   /**
    * Whether this account refuses every change right now.
    *
@@ -760,6 +768,49 @@ export type Account = {
   version: number;
   balance: string;
   balancePresentation: { label: string; amount: string };
+};
+
+/**
+ * How a loan ends if it goes on as it is, or why there is no saying.
+ *
+ * The page names the month, so `monthsLeft` would say it twice. `lastPayment` is
+ * not shown: a few dollars more or less in a payment decades away is a figure
+ * that looks surer than the month it is in.
+ */
+export type LoanEnding = {
+  status: LoanEndingStatus;
+  monthsLeft: number | null;
+  /** The month of the last payment, as "2056-12". */
+  endsIn: string | null;
+  lastPayment: string | null;
+  interestLeft: string | null;
+  /** The month's interest that is the whole of the payment or more. */
+  interestDue: string | null;
+};
+
+/** What `GET /api/v1/accounts/:id/loan` works out. A projection, and no part of any balance. */
+export type Loan = {
+  accountId: string;
+  accountName: string;
+  currency: string;
+  interestRate: string | null;
+  loanPayment: string | null;
+  loanPaymentExtras: string | null;
+  interestCompounding: InterestCompounding;
+  asOf: string;
+  owed: string;
+  /** Null until the loan has a rate and a payment. */
+  projection: LoanEnding | null;
+  withExtra: (LoanEnding & { extra: string }) | null;
+  next: { date: string; owed: string; interest: string; principal: string | null } | null;
+  lastRecordedOn: string | null;
+  noneForAMonth: boolean;
+  recorded: {
+    months: number;
+    principal: string;
+    expectedPrincipal: string;
+    difference: LoanDifference;
+  } | null;
 };
 
 export type AccountBalanceSnapshot = {
@@ -839,13 +890,22 @@ export type {
 } from "../shared/domain.js";
 
 /**
- * One category's share of a split. `id` is what an edit sends back to keep
- * meaning this leg rather than replacing it with a new one.
+ * One part of a split: a category's share, or money moved to or from another
+ * account. `id` is what an edit sends back to keep meaning this leg rather than
+ * replacing it with a new one.
  */
 export type TransactionLeg = {
   id: string;
   categoryId: string | null;
   category: Category | null;
+  /**
+   * The account a part moved money to or from, in place of a category. The
+   * three are missing from a 0.2.2 server, which has no such part.
+   */
+  accountId?: string | null;
+  account?: Pick<Account, "id" | "name" | "currency"> | null;
+  externalId?: string | null;
+  /** Below zero only for a part in an account, where the money ran against the entry. */
   amount: string;
   note: string | null;
   /** Missing from a 0.2.2 server, which can answer while a release rolls out. */

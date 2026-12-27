@@ -145,11 +145,18 @@ export const openedAccounts = (
 ];
 
 export function withOpenedAccounts(draft: StagedDraft): StagedDraft {
-  const { fromAccountName, toAccountName } = draft as Record<string, unknown>;
+  const { fromAccountName, toAccountName, legs } = draft as Record<string, unknown>;
   return {
     ...draft,
     ...(fromAccountName ? { fromAccountId: fromAccountName } : {}),
     ...(toAccountName ? { toAccountId: toAccountName } : {}),
+    ...(Array.isArray(legs)
+      ? {
+          legs: legs.map((leg: { accountName?: string } | null) =>
+            leg?.accountName ? { ...leg, accountId: leg.accountName } : leg,
+          ),
+        }
+      : {}),
   } as StagedDraft;
 }
 

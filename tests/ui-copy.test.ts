@@ -1634,6 +1634,11 @@ describe("a read whose failure nothing on the page says", () => {
         "the same key and show its failure.",
     ],
     [
+      "src/client/SplitAccounts.tsx InterestOffer loan",
+      "A month's interest, offered beside a split. The form works without it, the statement has " +
+        "the exact figure, and nothing on the page says a loan has none.",
+    ],
+    [
       "src/client/writable-accounts.ts useFreeze session",
       "The shell's own session, served from its cache: the shell reads its failure and renders " +
         "no page without it, so this copy is never the one that failed.",

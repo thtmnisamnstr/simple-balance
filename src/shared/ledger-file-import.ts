@@ -1480,7 +1480,7 @@ function comparable(value: unknown): string {
 }
 
 /** Where a record names an account: its two sides, and a part of its split. */
-const SIDES = new Set(["to", "from", "account"]);
+const SIDES = new Set(["to", "account", "from"]);
 const MONEY_FIELDS = new Set([
   "amount",
   "destinationAmount",

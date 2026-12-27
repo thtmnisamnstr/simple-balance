@@ -15,6 +15,7 @@ import {
 } from "../../src/server/services/accounts.js";
 import { createCategory } from "../../src/server/services/categories.js";
 import { getLoan } from "../../src/server/services/loans.js";
+import { setPreferences } from "../../src/server/services/preferences.js";
 import { createRecurrence } from "../../src/server/services/recurrences.js";
 import { createStage } from "../../src/server/services/staging.js";
 import { createTransactionTemplate } from "../../src/server/services/transaction-templates.js";
@@ -213,6 +214,25 @@ integration("a loan's rate and installment", () => {
       expect(await getLoan(actor, mortgage, {})).toMatchObject({
         owed: "300000",
         lastRecordedOn: null,
+      });
+    });
+
+    it("reads today where the person lives", async () => {
+      // Twenty-five hours apart, so it is never the same day in both.
+      const [ahead, behind] = ["Pacific/Kiritimati", "Pacific/Pago_Pago"] as const;
+      await payment(todayIn(ahead), "271.20");
+      await setPreferences(actor, { timezone: ahead });
+      expect(await getLoan(actor, mortgage, {})).toMatchObject({
+        asOf: todayIn(ahead),
+        owed: "299728.8",
+        lastRecordedOn: todayIn(ahead),
+      });
+      await setPreferences(actor, { timezone: behind });
+      expect(await getLoan(actor, mortgage, {})).toMatchObject({
+        asOf: todayIn(behind),
+        owed: "300000",
+        lastRecordedOn: null,
+        next: { date: todayIn(behind), owed: "300000" },
       });
     });
 

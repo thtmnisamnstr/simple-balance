@@ -448,6 +448,21 @@ integration("the other account's own line for a part of a split", () => {
     await expect(join(elsewhere, entry, "committed")).rejects.toThrow(/no part in that account/);
     const both = await stage(payment({ payee: "Other lender" }));
     await expect(join(both, entry, "committed")).rejects.toThrow(/split/);
+    // A line already in the books would have to be taken out of them to be joined.
+    const recorded = await enter(received({ date: "2026-05-01", amount: "80" }), true);
+    const waiting = await stage(
+      payment({
+        date: "2026-05-01",
+        amount: "100",
+        legs: [
+          { accountId: mortgage, amount: "80" },
+          { categoryId: interest, amount: "20" },
+        ],
+      }),
+    );
+    await expect(join(waiting, recorded, "committed")).rejects.toThrow(
+      /in the books already.*Delete the transaction, or take the part out/,
+    );
 
     const line = await stage(received());
     await join(line, entry, "committed");
@@ -456,6 +471,26 @@ integration("the other account's own line for a part of a split", () => {
     await expect(join(again, now, "committed", { allowDuplicate: true })).rejects.toThrow(
       /has this account's line already/,
     );
+  });
+
+  it("takes a line for each of two parts in one account", async () => {
+    const legs = [
+      { accountId: mortgage, amount: "271.20" },
+      { accountId: mortgage, amount: "100.00" },
+      { categoryId: interest, amount: "1525.00" },
+    ];
+    const entry = await enter(payment({ legs }));
+    const principal = await stage(received({ externalId: "LN-1" }));
+    await join(principal, entry, "committed", { allowDuplicate: true });
+    const extra = await stage(received({ amount: "100", externalId: "LN-2" }));
+    await join(extra, await getTransaction(actor, entry.id), "committed", {
+      allowDuplicate: true,
+    });
+    expect((await getTransaction(actor, entry.id)).legs).toMatchObject([
+      { amount: "271.2", externalId: "LN-1" },
+      { amount: "100", externalId: "LN-2" },
+      { categoryId: interest, externalId: null },
+    ]);
   });
 
   it("answers a retry with the join it made, and remembers a pair turned down", async () => {
@@ -506,6 +541,32 @@ integration("the other account's own line for a part of a split", () => {
       } as Parameters<typeof bulkEditTransactions>[1]);
     await expect(bulk([line])).rejects.toMatchObject({ code: "DUPLICATE" });
     expect((await getTransaction(actor, entry.id)).version).toBe(1);
+  });
+
+  it.each([
+    ["the payment", true],
+    ["the lender's line", false],
+  ])("finds the two of them in one request with %s first", async (_which, paymentFirst) => {
+    // Rows are read in the order of their ids, which are random.
+    const inOrder = async (make: (draft: Record<string, unknown>) => Promise<Row>) => {
+      for (;;) {
+        const pair = [await make(payment()), await make(received())] as const;
+        if (pair[0].id < pair[1].id === paymentFirst) return [...pair];
+      }
+    };
+    const waiting = await inOrder((draft) => stage({ ...draft, date: "2026-03-01", payee: "HLS" }));
+    await expect(commit(...waiting)).rejects.toMatchObject({ code: "DUPLICATE" });
+    const recorded = await inOrder((draft) => enter({ ...draft, payee: randomUUID() }));
+    await expect(
+      bulkEditTransactions(actor, {
+        selection: {
+          mode: "ids",
+          items: recorded.map(({ id, version }) => ({ id, expectedVersion: version })),
+        },
+        patch: { date: "2026-04-01", payee: "HLS" },
+        idempotencyKey: key(),
+      } as Parameters<typeof bulkEditTransactions>[1]),
+    ).rejects.toMatchObject({ code: "DUPLICATE" });
   });
 
   it("holds a waiting split to the same rule about the line that went into it", async () => {

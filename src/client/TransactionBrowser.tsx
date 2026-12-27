@@ -83,12 +83,16 @@ import {
 import {
   draftForTransactionForm,
   stagedCategoryLabel,
+  stagedMovedOn,
+  stagedMovedParts,
+  stagedOnlyMoved,
   recurrenceShapeFromDraft,
   stagedRowTags,
   stagedStrings,
   summarizeStagedDraft,
   templateDraftFromDraft,
 } from "./staged-draft.js";
+import { movedOn, movedParts, splitInWords } from "./split-parts.js";
 import type { EntryType, TransactionSortField, TransactionType } from "../shared/domain.js";
 import { emptyScreen, waysOut, noAccountReason } from "./list-filters.js";
 import { useFreeze } from "./writable-accounts.js";
@@ -111,9 +115,13 @@ import { useTimezone, useToday } from "./timezone.js";
 /**
  * The share a split is named by in a list: its biggest one, or on a category's
  * own page the one filed there, because the amount beside it is that one's.
+ * Never one in an account, which is said in words beside it. None is left where
+ * all of them are, and such an entry is not uncategorized.
  */
 function namingLeg(legs: Transaction["legs"], fixedCategoryId?: string) {
-  const bySize = [...legs].sort((left, right) => compareMoney(right.amount, left.amount));
+  const bySize = legs
+    .filter((leg) => !leg.accountId)
+    .sort((left, right) => compareMoney(right.amount, left.amount));
   return bySize.find((leg) => leg.categoryId === fixedCategoryId) ?? bySize[0];
 }
 import { useDebounced } from "./debounce.js";
@@ -616,7 +624,8 @@ export function TransactionBrowser({
       .map((id) => (id ? frozenAccounts.get(id) : undefined))
       .find((account) => account !== undefined);
   /**
-   * The frozen account an entry touches, if either side is one.
+   * The frozen account an entry touches, if either side is one or a part of a
+   * split is in one.
    *
    * Either side, because the server checks both: editing, deleting and
    * restoring an entry each move money on every account the stored row names,
@@ -626,7 +635,11 @@ export function TransactionBrowser({
    * saying "This account" about no account in particular.
    */
   const frozenAccountOf = (transaction: Transaction) =>
-    frozenAmong([transaction.sourceAccountId, transaction.destinationAccountId]);
+    frozenAmong([
+      transaction.sourceAccountId,
+      transaction.destinationAccountId,
+      ...transaction.legs.map((leg) => leg.accountId),
+    ]);
   // The refusal's own sentence, naming the account the way the server now
   // names it: a row with two accounts needs to say which of them is meant, and
   // building a prefix of our own here made the disabled control's sentence a
@@ -1491,14 +1504,21 @@ export function TransactionBrowser({
                       // transfer reports an amount here rather than nothing and the
                       // figure is formatted like every other on the page.
                       const stagedSummary = summarizeStagedDraft(stage.draft, accounts.data ?? []);
-                      const stagedMovement = movementSign(stagedSummary.type ?? undefined);
+                      const stagedMoved = stagedMovedOn(viewedAccountId, draft);
+                      const stagedMovement = stagedMoved
+                        ? movementSign("transfer", stagedMoved.arrived)
+                        : movementSign(stagedSummary.type ?? undefined);
+                      const stagedAmount = stagedMoved?.amount ?? stagedSummary.amount;
                       // A draft names its category by id when it has one and by name
                       // when the import proposed one that does not exist yet, and a
                       // split holds them on its legs. The queue reads all three; this
                       // page wrote a literal dash and showed none of them.
-                      const stagedCategory = stagedCategoryLabel(
-                        draft,
-                        (id) => (categories.data ?? []).find((one) => one.id === id)?.name,
+                      const categoryNamed = (id: string) =>
+                        (categories.data ?? []).find((one) => one.id === id)?.name;
+                      const stagedCategory = stagedCategoryLabel(draft, categoryNamed);
+                      const stagedParts = splitInWords(
+                        stagedMovedParts(draft, accounts.data ?? [], categoryNamed),
+                        stagedSummary.currency,
                       );
                       return (
                         <tr key={`staged-${stage.id}`} className="row-staged">
@@ -1533,7 +1553,16 @@ export function TransactionBrowser({
                           wrote one as cell text rather than as a fallback, so a
                           staged row read as having no category on this page while
                           the review queue showed the one it has. */}
-                          <td>{stagedCategory ? stagedCategory : <NoCategory entry={draft} />}</td>
+                          <td>
+                            {stagedCategory ? (
+                              stagedCategory
+                            ) : stagedOnlyMoved(draft) ? null : (
+                              <NoCategory entry={draft} />
+                            )}
+                            {stagedParts ? (
+                              <small className="table-subtitle">{stagedParts}</small>
+                            ) : null}
+                          </td>
                           {/* The same cell the committed rows below use. This one
                           had the alignment and none of the other three parts —
                           no sign, no direction color, no `money` weight — so a
@@ -1541,10 +1570,10 @@ export function TransactionBrowser({
                           above a committed one reading −$45.00 in red, in one
                           column of one table. */}
                           <td className={`align-right money ${stagedMovement.className}`}>
-                            {stagedSummary.amount
+                            {stagedAmount
                               ? signedMoney(
                                   stagedMovement.sign,
-                                  stagedSummary.amount,
+                                  stagedAmount,
                                   stagedSummary.currency,
                                 )
                               : "—"}
@@ -1587,14 +1616,20 @@ export function TransactionBrowser({
                       : [];
                     // Narrowed to the uncategorized, a split is here for the part of
                     // it that is, so that is the part its cell names.
-                    const splitCategory = uncategorized
+                    const naming = namingLeg(transaction.legs, fixedCategoryId);
+                    const splitCategory = uncategorized ? null : naming?.category;
+                    // Seen from an account only a part of it is in, a split is
+                    // what moved there and which way, as a transfer is.
+                    const moved = categoryShare.length
                       ? null
-                      : namingLeg(transaction.legs, fixedCategoryId)?.category;
+                      : movedOn(viewedAccountId, transaction.type, transaction.legs);
                     const amount = categoryShare.length
                       ? sumMoney(categoryShare)
-                      : transaction.type === "deposit" || isInboundTransfer
-                        ? transaction.destinationAmount!
-                        : transaction.sourceAmount!;
+                      : moved
+                        ? moved.amount
+                        : transaction.type === "deposit" || isInboundTransfer
+                          ? transaction.destinationAmount!
+                          : transaction.sourceAmount!;
                     const currency =
                       transaction.type === "deposit" || isInboundTransfer
                         ? transaction.destinationCurrency!
@@ -1603,11 +1638,14 @@ export function TransactionBrowser({
                     // recurrences sign a movement the same way this register
                     // does. They used to show no sign at all.
                     const { sign, className: moneyClass } = movementSign(
-                      transaction.type,
-                      transaction.type === "transfer" && viewedAccountId
-                        ? isInboundTransfer
-                        : undefined,
+                      moved ? "transfer" : transaction.type,
+                      moved
+                        ? moved.arrived
+                        : transaction.type === "transfer" && viewedAccountId
+                          ? isInboundTransfer
+                          : undefined,
                     );
+                    const parts = splitInWords(movedParts(transaction), currency);
                     const accountLabel =
                       transaction.type === "transfer"
                         ? `${transaction.sourceAccount?.name} → ${transaction.destinationAccount?.name}`
@@ -1693,7 +1731,12 @@ export function TransactionBrowser({
                           {frozenAccount ? (
                             <div className="cell-with-badge">
                               <span>{accountLabel}</span>
-                              <Badge tone="amber">Frozen</Badge>
+                              <Badge tone="amber">
+                                {/* The one a part is in is not the one named here. */}
+                                {transaction.legs.some((leg) => leg.accountId === frozenAccount.id)
+                                  ? `${frozenAccount.name} is frozen`
+                                  : "Frozen"}
+                              </Badge>
                             </div>
                           ) : (
                             accountLabel
@@ -1714,9 +1757,9 @@ export function TransactionBrowser({
                                 >
                                   {splitCategory.name}
                                 </Link>
-                              ) : (
+                              ) : naming ? (
                                 <span className="subtle">Uncategorized</span>
-                              )}
+                              ) : null}
                               <Badge tone="blue">
                                 Split · {formatCount(transaction.legs.length)}
                               </Badge>
@@ -1739,6 +1782,7 @@ export function TransactionBrowser({
                           ) : (
                             <NoCategory entry={transaction} />
                           )}
+                          {parts ? <small className="table-subtitle">{parts}</small> : null}
                         </td>
                         <td className={`align-right money ${moneyClass}`}>
                           {signedMoney(sign, amount, currency)}

@@ -76,7 +76,17 @@ import {
 } from "../shared/reconciliation.js";
 import { ADJUSTMENT_LABEL, resolveOtherHalf } from "../shared/adjustment.js";
 import { useDebounced } from "./debounce.js";
+import { LoanTermsFields, loanTermsOf, loanTermsSent } from "./Loan.js";
 import { MoneyInput } from "./MoneyInput.js";
+import { InterestOffer, PartAccount, type InterestAsk } from "./SplitAccounts.js";
+import {
+  partAmount,
+  partFields,
+  partProblem,
+  partsKept,
+  splitRemainder,
+  withRest,
+} from "./split-parts.js";
 import {
   amountForInput,
   compareMoney,
@@ -89,7 +99,6 @@ import {
   isPositiveMoney,
   isZeroMoney,
   moneyLabel,
-  moneyRemainder,
   shownMoney,
 } from "./money.js";
 import {
@@ -172,6 +181,7 @@ export function AccountForm({
   // because spending on one empties an envelope; leaving cards out would say
   // there is more money to assign than there is.
   const [inBudget, setInBudget] = useState(account?.inBudget ?? true);
+  const [loanTerms, setLoanTerms] = useState(() => loanTermsOf(account));
 
   const changeAccountType = (nextType: UserAccountType) => {
     // Text that is still a question keeps its sign and goes on being asked
@@ -221,6 +231,8 @@ export function AccountForm({
   const saveOver = useSaveOver<Account>(accountSaid);
   const mutation = useMutation({
     mutationFn: async () => {
+      const { interestRate, loanPayment, loanPaymentExtras, interestCompounding } =
+        loanTermsSent(loanTerms);
       const payload = {
         name,
         type,
@@ -230,6 +242,9 @@ export function AccountForm({
         institution: institution || null,
         notes: notes || null,
         inBudget,
+        ...(type === "loan"
+          ? { interestRate, loanPayment, loanPaymentExtras, interestCompounding }
+          : {}),
       };
       return account
         ? saveOver(`/api/v1/accounts/${account.id}`, account, payload, accountSaid(payload))
@@ -341,6 +356,9 @@ export function AccountForm({
           />
         </Field>
       </div>
+      {type === "loan" ? (
+        <LoanTermsFields terms={loanTerms} currency={currency} onChange={setLoanTerms} />
+      ) : null}
       <Field label="Institution" optional name="institution">
         <Input
           value={institution}
@@ -492,6 +510,7 @@ export function draftFromTransaction(transaction: Transaction): TransactionDraft
           legs: transaction.legs.map((part) => ({
             id: part.id,
             categoryId: part.categoryId,
+            ...(part.accountId ? { accountId: part.accountId, externalId: part.externalId } : {}),
             amount: leg(part.amount),
             note: part.note,
             tagIds: part.tags?.map((tag) => tag.id),
@@ -1048,16 +1067,32 @@ function CategoryKindQuestions({
   );
 }
 
+/**
+ * The accounts a part of a split may name: the ones a select offers, in the one
+ * currency a split has, without the account the entry is on. One the part holds
+ * already stays whatever it is, for the reason `selectableAccounts` gives.
+ */
+function partAccounts(accounts: Account[], ownAccountId: string, held = "") {
+  const own = accounts.find((account) => account.id === ownAccountId);
+  return selectableAccounts(accounts, held).filter(
+    (account) =>
+      account.id === held ||
+      (account.id !== ownAccountId && (!own || account.currency === own.currency)),
+  );
+}
+
 /** Legs without the answers given for one direction, once the entry runs the other way. */
 const withoutOwnKinds = (legs: TransactionFormLeg[]) =>
   legs.some((leg) => leg.categoryKind) ? legs.map((leg) => ({ ...leg, categoryKind: "" })) : legs;
 
 /**
- * The category side of the form: one picker, or one row per share of a split.
+ * The category side of the form: one picker, or one row per part of a split,
+ * which is a category's share or money moved to or from another account.
  *
  * A split is only ever two legs or more. Removing the second one folds the
  * remaining category back into the single picker, so "one leg is not a split"
- * is as true of what is on screen as it is of what is stored.
+ * is as true of what is on screen as it is of what is stored. A part in an account
+ * has nothing to fold into, because an entry that only moved money is a transfer.
  *
  * The remainder is worked out in scaled integers rather than through Number,
  * because it decides whether the form may be submitted: with floats a receipt
@@ -1076,6 +1111,11 @@ function CategoryLegs({
   requireBalance = true,
   currency,
   addedBy,
+  type,
+  accounts,
+  ownAccountId,
+  accountHint,
+  interest,
 }: {
   categories: Category[];
   addedBy: CategoryAddedBy;
@@ -1097,24 +1137,48 @@ function CategoryLegs({
    * account is chosen, when the plain figure is all there is to say.
    */
   currency?: string;
+  /** Which way the entry runs, and so what "to" is. Empty in a template that leaves it out. */
+  type: TransactionType | "";
+  accounts: Account[];
+  /** The account the entry itself is on, which no part of it can name. */
+  ownAccountId: string;
+  /** What to say of a frozen account a part is holding, or nothing. */
+  accountHint: (accountId: string) => string | undefined;
+  /** Set where a month's interest on a loan can be offered: an entry with a day of its own. */
+  interest?: InterestAsk;
 }) {
   const blank = (): TransactionFormLeg => ({
     id: "",
     formKey: nextLegKey(),
     categoryId: "",
     categoryName: "",
-    amount: "",
+    ...partFields({}),
     note: "",
     tags: tagChoice(),
   });
+  const blankInAccount = () => ({ ...blank(), accountId: "" });
+  const canNameAccount = partAccounts(accounts, ownAccountId).length > 0;
   // The parts whose tag box somebody opened. One each under up to fifty parts
   // would be fifty boxes nobody asked for.
   const [tagging, setTagging] = useState<ReadonlySet<string>>(new Set());
   const openTags = (formKey: string) => setTagging(new Set([...tagging, formKey]));
+  const change = (next: TransactionFormLeg[]) => onLegsChange(withRest(total, next));
   const replace = (index: number, changes: Partial<TransactionFormLeg>) =>
-    onLegsChange(legs.map((leg, at) => (at === index ? { ...leg, ...changes } : leg)));
+    change(legs.map((leg, at) => (at === index ? { ...leg, ...changes } : leg)));
   const remainderId = useId();
   const capId = useId();
+  const onlyId = useId();
+
+  const split = (second: TransactionFormLeg) => {
+    // The category already chosen becomes the first leg, carrying the whole
+    // amount, so splitting starts from what is on screen rather than from
+    // nothing.
+    onCategoryChange("", "");
+    // A total nobody has settled yet stays the total's question: the leg would
+    // show the text as an amount and not ask about it.
+    const amount = isMoney(total) ? total : "";
+    onLegsChange([{ ...blank(), categoryId, categoryName, amount }, second]);
+  };
 
   if (!legs.length) {
     return (
@@ -1132,136 +1196,180 @@ function CategoryLegs({
           ariaLabel="Category"
           onChange={onCategoryChange}
         />
-        <button
-          type="button"
-          className="link-button"
-          onClick={() => {
-            // The category already chosen becomes the first leg, carrying the
-            // whole amount, so splitting starts from what is on screen rather
-            // than from nothing.
-            onCategoryChange("", "");
-            // A total nobody has settled yet stays the total's question: the
-            // leg would show the text as an amount and not ask about it.
-            const amount = isMoney(total) ? total : "";
-            onLegsChange([{ ...blank(), categoryId, categoryName, amount }, blank()]);
-          }}
-        >
-          Split across categories
-        </button>
+        <div className="split-add">
+          <button type="button" className="link-button" onClick={() => split(blank())}>
+            Split across categories
+          </button>
+          {canNameAccount ? (
+            <button type="button" className="link-button" onClick={() => split(blankInAccount())}>
+              Put part in another account
+            </button>
+          ) : null}
+        </div>
       </div>
     );
   }
 
-  const remainder = moneyRemainder(
-    total,
-    legs.map((leg) => leg.amount || "0"),
-  );
+  const remainder = splitRemainder(total, legs);
   const settled = isZeroMoney(remainder);
   const atCap = legs.length >= MAX_TRANSACTION_LEGS;
 
   return (
     <div className="category-legs">
-      {legs.map((leg, index) => (
-        <div className="category-leg" key={leg.id || leg.formKey}>
-          {/* Named, like the amount and the note beside it. The `<Field>` above
+      {legs.map((leg, index) => {
+        const inAccount = leg.accountId !== null;
+        const part = `${inAccount ? "part" : "category"} ${index + 1}`;
+        const wouldLeaveOne =
+          !inAccount && legs.length === 2 && legs.some((other) => other.accountId !== null);
+        return (
+          <div className="category-leg" key={leg.id || leg.formKey}>
+            {/* Named, like the amount and the note beside it. The `<Field>` above
               is a group precisely because it cannot name fifty controls, and
               until this prop was passed the first leg borrowed the group's
               label while every leg after it had no accessible name at all — the
               amount and note in the same row did, which is what made it look
               deliberate. */}
-          <CategoryPicker
-            categories={categories}
-            categoryId={leg.categoryId}
-            categoryName={leg.categoryName}
-            addedBy={addedBy}
-            ariaLabel={`Category ${index + 1}`}
-            onChange={(nextId, nextName) =>
-              replace(index, {
-                categoryId: nextId,
-                categoryName: nextName,
-                // An answer was about the name it was given for.
-                ...(normalizeHumanName(nextName) === normalizeHumanName(leg.categoryName)
-                  ? {}
-                  : { categoryKind: "" }),
-              })
-            }
-          />
-          <MoneyInput
-            value={leg.amount}
-            onChange={(next) => replace(index, { amount: next })}
-            placeholder="0.00"
-            aria-label={moneyLabel(`Amount for category ${index + 1}`, currency)}
-            // The line saying what is left to assign is about every amount
-            // here, and was pointed at by none of them.
-            aria-describedby={remainderId}
-          />
-          <Input
-            value={leg.note}
-            onChange={(event) => replace(index, { note: event.target.value })}
-            placeholder="Note"
-            aria-label={`Note for category ${index + 1}`}
-          />
+            {inAccount ? (
+              <PartAccount
+                part={leg}
+                number={index + 1}
+                type={type}
+                options={partAccounts(accounts, ownAccountId, leg.accountId ?? "")}
+                withCurrency={!currency}
+                frozen={accountHint(leg.accountId ?? "")}
+                onChange={(changes) => replace(index, { ...changes, takesRest: false })}
+              />
+            ) : (
+              <CategoryPicker
+                categories={categories}
+                categoryId={leg.categoryId}
+                categoryName={leg.categoryName}
+                addedBy={addedBy}
+                ariaLabel={`Category ${index + 1}`}
+                onChange={(nextId, nextName) =>
+                  replace(index, {
+                    categoryId: nextId,
+                    categoryName: nextName,
+                    // An answer was about the name it was given for.
+                    ...(normalizeHumanName(nextName) === normalizeHumanName(leg.categoryName)
+                      ? {}
+                      : { categoryKind: "" }),
+                  })
+                }
+              />
+            )}
+            <MoneyInput
+              value={leg.amount}
+              onChange={(next) => replace(index, { amount: next, takesRest: false })}
+              placeholder="0.00"
+              // Which way a part ran is kept in its amount, so a template cannot
+              // hold the one without the other.
+              required={inAccount && (requireBalance || leg.against)}
+              aria-label={moneyLabel(`Amount for ${part}`, currency)}
+              // The line saying what is left to assign is about every amount
+              // here, and was pointed at by none of them.
+              aria-describedby={remainderId}
+            />
+            <Input
+              value={leg.note}
+              onChange={(event) => replace(index, { note: event.target.value })}
+              placeholder="Note"
+              aria-label={`Note for ${part}`}
+            />
+            <button
+              type="button"
+              className="link-button"
+              aria-label={`Remove ${part}`}
+              disabled={wouldLeaveOne}
+              aria-describedby={wouldLeaveOne ? onlyId : undefined}
+              onClick={() => {
+                const rest = legs.filter((_, at) => at !== index);
+                if (rest.length >= 2) {
+                  change(rest);
+                  return;
+                }
+                // Down to one share, which is not a split. The category that
+                // survives goes back into the single picker rather than being
+                // dropped along with the row.
+                const [only] = rest;
+                onCategoryChange(only?.categoryId ?? "", only?.categoryName ?? "");
+                if (only) onUnsplit(only);
+                onLegsChange([]);
+              }}
+            >
+              Remove
+            </button>
+            <div className="category-leg-tags">
+              {tagging.has(leg.formKey) || hasTags(leg.tags) ? (
+                <TagsInput
+                  autoFocus={tagging.has(leg.formKey)}
+                  label={`Add a tag to ${part}`}
+                  value={leg.tags}
+                  onChange={(tags) => {
+                    // Kept open, or taking the last tag off would take the box
+                    // and the focus in it away.
+                    openTags(leg.formKey);
+                    replace(index, { tags });
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="link-button"
+                  aria-label={`Add tags to ${part}`}
+                  onClick={() => openTags(leg.formKey)}
+                >
+                  Add tags
+                </button>
+              )}
+            </div>
+            {wouldLeaveOne ? (
+              <small id={onlyId} className="split-part-note">
+                {type === ""
+                  ? "If all of it moves to another account, make this a transfer."
+                  : "If all of it moved to another account, choose Transfer above."}
+              </small>
+            ) : null}
+          </div>
+        );
+      })}
+      {interest && type === "withdrawal" ? (
+        <InterestOffer
+          legs={legs}
+          total={total}
+          accounts={accounts}
+          asks={interest}
+          blank={blank}
+          onFill={change}
+        />
+      ) : null}
+      <div className="category-legs-footer">
+        <div className="split-add">
           <button
             type="button"
             className="link-button"
-            aria-label={`Remove category ${index + 1}`}
-            onClick={() => {
-              const rest = legs.filter((_, at) => at !== index);
-              if (rest.length >= 2) {
-                onLegsChange(rest);
-                return;
-              }
-              // Down to one share, which is not a split. The category that
-              // survives goes back into the single picker rather than being
-              // dropped along with the row.
-              const [only] = rest;
-              onCategoryChange(only?.categoryId ?? "", only?.categoryName ?? "");
-              if (only) onUnsplit(only);
-              onLegsChange([]);
-            }}
+            onClick={() => change([...legs, blank()])}
+            disabled={atCap}
+            aria-describedby={atCap ? capId : undefined}
           >
-            Remove
+            Add category
           </button>
-          <div className="category-leg-tags">
-            {tagging.has(leg.formKey) || hasTags(leg.tags) ? (
-              <TagsInput
-                autoFocus={tagging.has(leg.formKey)}
-                label={`Add a tag to category ${index + 1}`}
-                value={leg.tags}
-                onChange={(tags) => {
-                  // Kept open, or taking the last tag off would take the box
-                  // and the focus in it away.
-                  openTags(leg.formKey);
-                  replace(index, { tags });
-                }}
-              />
-            ) : (
-              <button
-                type="button"
-                className="link-button"
-                aria-label={`Add tags to category ${index + 1}`}
-                onClick={() => openTags(leg.formKey)}
-              >
-                Add tags
-              </button>
-            )}
-          </div>
+          {canNameAccount ? (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => change([...legs, blankInAccount()])}
+              disabled={atCap}
+              aria-describedby={atCap ? capId : undefined}
+            >
+              Put part in another account
+            </button>
+          ) : null}
         </div>
-      ))}
-      <div className="category-legs-footer">
-        <button
-          type="button"
-          className="link-button"
-          onClick={() => onLegsChange([...legs, blank()])}
-          disabled={atCap}
-          aria-describedby={atCap ? capId : undefined}
-        >
-          Add category
-        </button>
         {/* `web.md` 12.3: a control that is dead says why, and this one went
             dead at the cap with nothing saying so. */}
         {atCap ? (
-          <small id={capId}>{`A split can name up to ${MAX_TRANSACTION_LEGS} categories.`}</small>
+          <small id={capId}>{`A split can have up to ${MAX_TRANSACTION_LEGS} parts.`}</small>
         ) : null}
         <small
           id={remainderId}
@@ -1272,9 +1380,11 @@ function CategoryLegs({
           }
         >
           {!requireBalance
-            ? "Amounts are optional. Leave one blank to fill it in each time."
+            ? type === "" && legs.some((leg) => leg.accountId !== null)
+              ? "Amounts are optional. Used for a deposit, “To” becomes “From”."
+              : "Amounts are optional. Leave one blank to fill it in each time."
             : remainder === null
-              ? "Enter an amount for the transaction and for each category."
+              ? "Enter an amount for the transaction and for each part."
               : settled
                 ? "The split adds up."
                 : isNegativeMoney(remainder)
@@ -1516,9 +1626,9 @@ export function TemplateForm({
   // The account each amount is in, for its label: the side the type reads, or,
   // with no type yet, whichever side has been filled in.
   const currencyOf = (id: string) => accounts.find((account) => account.id === id)?.currency;
-  const amountCurrency = currencyOf(
-    type === "deposit" ? toAccountId : type ? fromAccountId : fromAccountId || toAccountId,
-  );
+  const ownAccountId =
+    type === "deposit" ? toAccountId : type ? fromAccountId : fromAccountId || toAccountId;
+  const amountCurrency = currencyOf(ownAccountId);
   const [categoryId, setCategoryId] = useState(source.categoryId ?? "");
   const [categoryName, setCategoryName] = useState(
     categories.find((category) => category.id === source.categoryId)?.name ??
@@ -1534,7 +1644,7 @@ export function TemplateForm({
         categories.find((category) => category.id === leg.categoryId)?.name ??
         leg.categoryName ??
         "",
-      amount: leg.amount ?? "",
+      ...partFields(leg),
       note: leg.note ?? "",
       tags: tagChoice(leg),
     })),
@@ -1604,7 +1714,7 @@ export function TemplateForm({
       // Legs and a single category cannot both be stored, so whichever side the
       // form is showing is the one that is saved. A template leg may name only
       // a category: its amount is filled in when the template is used.
-      const kept = legs.filter(saysSomething);
+      const kept = partsKept(legs, saysSomething);
       // One part left is not a split. It goes back to being the category, as
       // removing the other part does; the single picker it would otherwise read
       // was emptied when the split was made.
@@ -1617,8 +1727,8 @@ export function TemplateForm({
         Object.assign(draft, { categoryId: id, categoryName: named });
       } else if (kept.length >= 2) {
         draft.legs = kept.map((leg) => ({
-          ...categorySent(leg, source.legs ?? []),
-          ...(trimmed(leg.amount) ? { amount: trimmed(leg.amount) } : {}),
+          ...(leg.accountId ? { accountId: leg.accountId } : categorySent(leg, source.legs ?? [])),
+          ...(trimmed(leg.amount) ? { amount: partAmount(leg) } : {}),
           ...(trimmed(leg.note) ? { note: trimmed(leg.note) } : {}),
           ...tagsSent(leg.tags, source.legs?.some(hasTags)),
         }));
@@ -1654,6 +1764,7 @@ export function TemplateForm({
   const accountOptions = selectableAccounts(accounts, fromAccountId, toAccountId);
   const accountHint = (id: string) =>
     frozenNote(accounts, id, "an entry made from this template cannot be committed");
+  const splitProblem = type === "transfer" ? undefined : partProblem(legs, accounts, ownAccountId);
   return (
     <Form
       error={mutation.error}
@@ -1663,7 +1774,7 @@ export function TemplateForm({
         // A reminder the shared contract refuses is not submitted, so the
         // refusal shows beside the field rather than as a server error naming a
         // rule the form was offering.
-        if (name.trim() && parsedReminder?.success !== false) mutation.mutate();
+        if (name.trim() && !splitProblem && parsedReminder?.success !== false) mutation.mutate();
       }}
     >
       <ErrorSummary error={mutation.error} />
@@ -1765,6 +1876,7 @@ export function TemplateForm({
           label="Category"
           optional
           as="group"
+          error={splitProblem}
           name={["draft.categoryId", "draft.categoryName", "draft.legs"]}
         >
           <CategoryLegs
@@ -1784,6 +1896,11 @@ export function TemplateForm({
             addedBy="template"
             total={amount}
             requireBalance={false}
+            currency={amountCurrency}
+            type={type}
+            accounts={accounts}
+            ownAccountId={ownAccountId}
+            accountHint={accountHint}
           />
         </Field>
       )}
@@ -2059,8 +2176,8 @@ export function TemplateForm({
         <Button
           type="submit"
           loading={mutation.isPending}
-          disabled={!name.trim()}
-          disabledReason="Give the template a name."
+          disabled={!name.trim() || Boolean(splitProblem)}
+          disabledReason={name.trim() ? FIX_SPLIT : "Give the template a name."}
         >
           {template ? "Save template" : "Save as template"}
         </Button>
@@ -2098,6 +2215,8 @@ function ArrivedAs({ rawData }: { rawData: StagedTransaction["rawData"] }) {
     </section>
   );
 }
+
+const FIX_SPLIT = "Fix the split above before saving.";
 
 const BANK_REFERENCE_HINT =
   "What the bank calls this line. If it is imported again, this is how it is found.";
@@ -2166,7 +2285,7 @@ export function TransactionForm({
         // A receipt is for the one purchase, which is why a recurrence holds
         // none. The tags stay, because the next one is usually the same trip.
         links: [],
-        legs: source.legs.map((leg) => ({ ...leg, id: "" })),
+        legs: source.legs.map((leg) => ({ ...leg, id: "", externalId: "" })),
       };
     }
     return null;
@@ -2388,14 +2507,11 @@ export function TransactionForm({
   // stored just because the form does not render it destroys a category on an
   // edit that never touched it.
   const showsCategoryPicker = !splitting && type !== "transfer";
-  const splitSettled =
-    !splitting ||
-    isZeroMoney(
-      moneyRemainder(
-        amount,
-        legs.map((leg) => leg.amount || "0"),
-      ),
-    );
+  const splitSettled = !splitting || isZeroMoney(splitRemainder(amount, legs));
+  const ownAccount = type === "deposit" ? destination : source;
+  const splitProblem = splitting
+    ? partProblem(legs, accounts, type === "deposit" ? toAccountId : fromAccountId)
+    : undefined;
 
   /**
    * Every category this entry will actually be filed under.
@@ -2642,13 +2758,15 @@ export function TransactionForm({
           // merely unfinished rather than wrong. Cleared and named instead,
           // which is what the single-category branch below already does.
           const category = leg.categoryId ? usable(leg.categoryId) : undefined;
+          const moved = partFields(leg);
           if (leg.categoryId && !category) missing.push("category");
           return {
             id: "",
             formKey: nextLegKey(),
             categoryId: category?.id ?? "",
             categoryName: category?.name ?? (leg.categoryId ? "" : (leg.categoryName ?? "")),
-            amount: leg.amount ?? "",
+            ...moved,
+            accountId: moved.accountId && resolveAccount(moved.accountId, ""),
             note: leg.note ?? "",
             tags: tagChoice(leg),
           };
@@ -2785,10 +2903,20 @@ export function TransactionForm({
                 const kind = waiting ? kindOf(leg.categoryName) : "";
                 return {
                   ...(leg.id ? { id: leg.id } : {}),
-                  categoryId: leg.categoryId || null,
-                  categoryName: leg.categoryId ? null : leg.categoryName.trim() || null,
-                  ...(kind ? { categoryKind: kind } : {}),
-                  amount: leg.amount,
+                  ...(leg.accountId === null
+                    ? {
+                        categoryId: leg.categoryId || null,
+                        categoryName: leg.categoryId ? null : leg.categoryName.trim() || null,
+                        ...(kind ? { categoryKind: kind } : {}),
+                        // Said only where silence would be read as "the account
+                        // it has": a part filed under nothing. A 0.2.2 server
+                        // refuses the field, and a rollout has both.
+                        ...(leg.id && !leg.categoryId && !leg.categoryName.trim()
+                          ? { accountId: null }
+                          : {}),
+                      }
+                    : { accountId: leg.accountId, externalId: leg.externalId.trim() || null }),
+                  amount: partAmount(leg),
                   note: leg.note.trim() || null,
                   ...tagsSent(
                     leg.tags,
@@ -3031,7 +3159,15 @@ export function TransactionForm({
               : moneyLabel("Amount", (type === "deposit" ? destination : source)?.currency)
           }
         >
-          <MoneyInput required value={amount} onChange={setAmount} placeholder="0.00" />
+          <MoneyInput
+            required
+            value={amount}
+            onChange={(next) => {
+              setAmount(next);
+              setLegs(withRest(next, legs));
+            }}
+            placeholder="0.00"
+          />
         </Field>
         {crossCurrency ? (
           <Field
@@ -3068,7 +3204,7 @@ export function TransactionForm({
           // it is about. It was an alert at the foot of the form, so the
           // Category group never said it was wrong and nothing pointed at the
           // sentence (`web.md` 8.1).
-          error={entrySideError || undefined}
+          error={entrySideError || splitProblem}
           name={["draft.categoryId", "draft.categoryName", "draft.categoryKind", "draft.legs"]}
         >
           <CategoryLegs
@@ -3093,7 +3229,12 @@ export function TransactionForm({
             }}
             addedBy={staged || mode === "stage" ? "commit" : "save"}
             total={amount}
-            currency={(type === "deposit" ? destination : source)?.currency}
+            currency={ownAccount?.currency}
+            type={type}
+            accounts={accounts}
+            ownAccountId={type === "deposit" ? toAccountId : fromAccountId}
+            accountHint={accountHint}
+            interest={{ date, exceptTransactionId: transaction?.id }}
           />
           <CategoryKindQuestions
             named={newCategories}
@@ -3154,6 +3295,30 @@ export function TransactionForm({
               />
             </Field>
           ) : null}
+          {splitting
+            ? legs.map((leg, index) =>
+                leg.accountId === null ? null : (
+                  <Field
+                    key={leg.id || leg.formKey}
+                    label={`${accounts.find(({ id }) => id === leg.accountId)?.name ?? `Part ${index + 1}`}’s bank reference`}
+                    optional
+                    hint={BANK_REFERENCE_HINT}
+                    name={`draft.legs.${index}.externalId`}
+                  >
+                    <Input
+                      value={leg.externalId}
+                      onChange={(event) =>
+                        setLegs(
+                          legs.map((one) =>
+                            one === leg ? { ...one, externalId: event.target.value } : one,
+                          ),
+                        )
+                      }
+                    />
+                  </Field>
+                ),
+              )
+            : null}
         </>
       ) : null}
       {staged ? <ArrivedAs rawData={staged.rawData} /> : null}
@@ -3222,13 +3387,15 @@ export function TransactionForm({
         <Button
           type="submit"
           loading={mutation.isPending}
-          disabled={!splitSettled || Boolean(entrySideError)}
+          disabled={!splitSettled || Boolean(entrySideError || splitProblem)}
           // The remainder line above already says what is left to assign, so
           // this names the other condition, which had nothing beside it.
           disabledReason={
             entrySideError
               ? "Fix the category above before saving."
-              : "The split has to add up before this can be saved."
+              : splitProblem
+                ? FIX_SPLIT
+                : "The split has to add up before this can be saved."
           }
         >
           {transaction || staged
@@ -3482,7 +3649,7 @@ export function RecurrenceForm({
         leg.categoryName ??
         "",
       categoryKind: asCategoryKind("categoryKind" in leg ? leg.categoryKind : undefined),
-      amount: leg.amount ?? "",
+      ...partFields(leg),
       note: leg.note ?? "",
       tags: tagChoice(leg),
     })),
@@ -3597,7 +3764,7 @@ export function RecurrenceForm({
   // a blank Category on a schedule that has one says nothing about why.
   const categoryLeftBlank =
     legs.length > 0
-      ? legs.some((leg) => !leg.categoryId && !leg.categoryName.trim())
+      ? legs.some((leg) => leg.accountId === null && !leg.categoryId && !leg.categoryName.trim())
       : !categoryId && !categoryName.trim();
   const archivedName = categoryLeftBlank
     ? categories.find(
@@ -3669,9 +3836,13 @@ export function RecurrenceForm({
                     ? kindOf(leg.categoryName)
                     : asCategoryKind(leg.categoryKind);
                   return {
-                    ...categorySent(leg, shape?.legs ?? []),
-                    ...(kind ? { categoryKind: kind } : {}),
-                    amount: trimmed(leg.amount),
+                    ...(leg.accountId === null
+                      ? {
+                          ...categorySent(leg, shape?.legs ?? []),
+                          ...(kind ? { categoryKind: kind } : {}),
+                        }
+                      : { accountId: leg.accountId }),
+                    amount: partAmount(leg),
                     ...(trimmed(leg.note) ? { note: trimmed(leg.note) } : {}),
                     ...tagsSent(leg.tags, shape?.legs?.some(hasTags)),
                   };
@@ -3780,20 +3951,18 @@ export function RecurrenceForm({
             .filter((kind): kind is CategoryKind => Boolean(kind)),
         );
   const entrySideError = entrySide && !entrySide.ok ? entrySide.message : "";
-  const splitSettled =
-    !splitting ||
-    isZeroMoney(
-      moneyRemainder(
-        amount,
-        legs.map((leg) => leg.amount || "0"),
-      ),
-    );
-  // Every leg of a split has to name a category and an amount, or the save
+  const splitSettled = !splitting || isZeroMoney(splitRemainder(amount, legs));
+  const splitProblem = splitting
+    ? partProblem(legs, accounts, type === "deposit" ? toAccountId : fromAccountId)
+    : undefined;
+  // Every leg of a split has to say where it went and how much, or the save
   // silently posts fewer legs than are on screen. A row left blank used to be
   // dropped, which took the split below two and sent no category at all.
   const legsComplete =
     !splitting ||
-    legs.every((leg) => (leg.categoryId || leg.categoryName.trim()) && leg.amount.trim());
+    legs.every(
+      (leg) => (leg.accountId ?? (leg.categoryId || leg.categoryName.trim())) && leg.amount.trim(),
+    );
   const ready = Boolean(
     name.trim() &&
     payee.trim() &&
@@ -3802,6 +3971,7 @@ export function RecurrenceForm({
     splitSettled &&
     legsComplete &&
     !entrySideError &&
+    !splitProblem &&
     parsedSchedule.success,
   );
 
@@ -3925,7 +4095,7 @@ export function RecurrenceForm({
           // it is about. It was an alert at the foot of the form, so the
           // Category group never said it was wrong and nothing pointed at the
           // sentence (`web.md` 8.1).
-          error={entrySideError || undefined}
+          error={entrySideError || splitProblem}
           hint={
             archivedName
               ? `“${archivedName}” is archived. Choose another category, or type its name to bring it back.`
@@ -3955,6 +4125,10 @@ export function RecurrenceForm({
             addedBy="proposal"
             total={amount}
             currency={(type === "deposit" ? receivingAccount : sendingAccount)?.currency}
+            type={type}
+            accounts={accounts}
+            ownAccountId={type === "deposit" ? toAccountId : fromAccountId}
+            accountHint={accountHint}
           />
           <CategoryKindQuestions
             named={newCategories}
@@ -4203,10 +4377,12 @@ export function RecurrenceForm({
                 : !accountReady || !transferReady
                   ? "Choose the account or accounts this moves money between."
                   : !splitSettled || !legsComplete
-                    ? "The split has to add up, and every leg needs a category."
+                    ? "The split has to add up, and every part needs a category or an account."
                     : entrySideError
                       ? "Fix the category above."
-                      : "Set a schedule this can repeat on."
+                      : splitProblem
+                        ? FIX_SPLIT
+                        : "Set a schedule this can repeat on."
           }
           disabled={!ready}
         >

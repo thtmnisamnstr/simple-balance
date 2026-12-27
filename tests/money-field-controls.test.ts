@@ -237,6 +237,12 @@ const NOT_MONEY: { binding: string; why: string }[] = [
     // fractional, and under the averaging rule a count of periods.
     why: "a percentage, or a count of periods, never an amount",
   },
+  {
+    binding: "terms.interestRate",
+    // A loan's rate, "Yearly interest rate (%)". It is typed into the same field
+    // as an amount so that "6,5" is asked about here too.
+    why: "a percentage, never an amount",
+  },
 ];
 
 const money = controls.filter(

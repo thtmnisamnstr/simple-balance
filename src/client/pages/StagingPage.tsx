@@ -122,12 +122,15 @@ import {
   stagedDraftAddsCategory,
   recurrenceShapeFromDraft,
   stagedLegs,
+  stagedMovedParts,
+  stagedOnlyMoved,
   stagedRowTags,
   stagedString,
   stagedStrings,
   summarizeStagedDraft,
   templateDraftFromDraft,
 } from "../staged-draft.js";
+import { splitInWords } from "../split-parts.js";
 import { newIdempotencyKey, retainedIdempotencyKey } from "../idempotency.js";
 import {
   BulkEditDateField,
@@ -1709,6 +1712,10 @@ export default function StagingPage() {
                       )
                     : null;
                   const category = stagedCategoryLabel(draft, (id) => categoryNames.get(id));
+                  const parts = splitInWords(
+                    stagedMovedParts(draft, accounts.data ?? [], (id) => categoryNames.get(id)),
+                    summary.currency,
+                  );
                   const addsCategory =
                     draftType(stage) !== "transfer" &&
                     categories.data !== undefined &&
@@ -1827,7 +1834,7 @@ export default function StagingPage() {
                               compares it against. */}
                             {category ? (
                               <span>{category}</span>
-                            ) : (
+                            ) : stagedOnlyMoved(draft) ? null : (
                               <span className="subtle">Uncategorized</span>
                             )}
                             <Badge tone="blue">
@@ -1920,6 +1927,7 @@ export default function StagingPage() {
                             {category || unfiledLabel(draft)}
                           </button>
                         )}
+                        {parts ? <small className="table-subtitle">{parts}</small> : null}
                         {addsCategory && !inlineFor(stage, "category") ? (
                           <small className="table-subtitle">
                             {stagedLegs(draft.legs).length

@@ -45,7 +45,8 @@ import { type Notice, NoticeAlert, type SavedAs, tellSaved } from "../notice.js"
 import { BulkEditTagFields, bulkTagPatch } from "../bulk-edit.js";
 import { shownDraftTags, tagChoice } from "../tag-choice.js";
 import { EntryMarks, useTags } from "../tags.js";
-import { stagedRowTags } from "../staged-draft.js";
+import { stagedMovedParts, stagedOnlyMoved, stagedRowTags } from "../staged-draft.js";
+import { splitInWords } from "../split-parts.js";
 
 const PAGE_SIZE = 25;
 
@@ -125,25 +126,33 @@ const categoryName = (categories: Category[] | undefined, id: string | undefined
 /**
  * What a template's category column says, whether it holds one category or a
  * split, or undefined for blank. A template's legs carry no amounts of their
- * own, so the first is as good a name for the row as any and the badge carries
- * the rest. A transfer is filed under nothing, whatever an earlier mass edit
- * stored on it, and using the template leaves that out.
+ * own, so the first in a category is as good a name for the row as any and the
+ * badge carries the rest. A transfer is filed under nothing, whatever an earlier
+ * mass edit stored on it, and using the template leaves that out.
  */
 function categoryLabel(categories: Category[] | undefined, { draft }: TransactionTemplate) {
   if (draft.type === "transfer") return undefined;
-  const held = draft.legs?.length ? draft.legs[0]! : draft;
-  const name = categoryName(categories, held.categoryId) ?? held.categoryName;
-  return name ?? (held.categoryId || draft.legs?.length ? "Unavailable" : undefined);
+  const held = draft.legs?.length ? draft.legs.find((leg) => !leg.accountId) : draft;
+  const name = categoryName(categories, held?.categoryId) ?? held?.categoryName;
+  return name ?? (held?.categoryId ? "Unavailable" : undefined);
 }
 
 /** The frozen account a template or a recurrence would put an entry on, if one is. */
 export function frozenAccountNamed(
   accounts: Account[] | undefined,
-  draft: { type?: string; fromAccountId?: string; toAccountId?: string },
+  draft: {
+    type?: string;
+    fromAccountId?: string;
+    toAccountId?: string;
+    legs?: readonly { accountId?: string | null }[];
+  },
 ) {
-  const named = (["fromAccountId", "toAccountId"] as const)
-    .filter((side) => !draft.type || accountAllowed(side, draft.type))
-    .map((side) => draft[side]);
+  const named = [
+    ...(["fromAccountId", "toAccountId"] as const)
+      .filter((side) => !draft.type || accountAllowed(side, draft.type))
+      .map((side) => draft[side]),
+    ...(draft.legs ?? []).map((leg) => leg.accountId),
+  ];
   return accounts?.find((account) => account.frozen && named.includes(account.id));
 }
 
@@ -688,6 +697,12 @@ export default function TemplatesPage() {
                 {visible.map((template) => {
                   const account = accountLabel(accounts.data, template);
                   const category = categoryLabel(categories.data, template);
+                  const parts = splitInWords(
+                    stagedMovedParts(template.draft, accounts.data ?? [], (id) =>
+                      categoryName(categories.data, id),
+                    ),
+                    currencyFor(template),
+                  );
                   const uses = template.totalTransactionCount ?? 0;
                   return (
                     <tr key={template.id}>
@@ -730,7 +745,11 @@ export default function TemplatesPage() {
                       <td>
                         {template.draft.legs?.length ? (
                           <div className="cell-with-badge">
-                            <span>{category}</span>
+                            {category ? (
+                              <span>{category}</span>
+                            ) : stagedOnlyMoved(template.draft) ? null : (
+                              <span className="template-blank">blank</span>
+                            )}
                             <Badge tone="blue">
                               Split · {formatCount(template.draft.legs.length)}
                             </Badge>
@@ -738,6 +757,7 @@ export default function TemplatesPage() {
                         ) : (
                           (category ?? <span className="template-blank">blank</span>)
                         )}
+                        {parts ? <small className="table-subtitle">{parts}</small> : null}
                       </td>
                       <td
                         className={`align-right money ${movementSign(template.draft.type).className}`}

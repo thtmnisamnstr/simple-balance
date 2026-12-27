@@ -410,6 +410,22 @@ describe("entries on a frozen account, in the transaction list", () => {
     expect(row.getByRole("button", { name: /^Edit / })).toHaveAccessibleDescription(reason);
   });
 
+  it("disables them when part of a split is in it, and says which account is frozen", async () => {
+    mountList([
+      entry("44444444-4444-4444-8444-000000000005", "Loan payment", {
+        legs: [
+          { id: "leg-1", categoryId: "cat-1", category: categories[0], amount: "2.34" },
+          { id: "leg-2", categoryId: null, accountId: FROZEN.id, account: FROZEN, amount: "10" },
+        ],
+      }),
+    ]);
+    const row = await rowOf("Loan payment");
+    await waitFor(() => expect(row.getByRole("button", { name: /^Delete / })).toBeDisabled());
+    expect(row.getByRole("button", { name: /^Edit / })).toHaveAccessibleDescription(reason);
+    // "Everyday · Frozen" would say it of the wrong account.
+    expect(row.getByText("Aardvark joint is frozen")).toBeInTheDocument();
+  });
+
   it("disables Restore on a deleted one, because restoring posts to it too", async () => {
     mountList([VOIDED]);
     const row = await rowOf("Old refund");

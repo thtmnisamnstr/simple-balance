@@ -18,6 +18,7 @@ import {
   setTransactionDeleted,
   updateTransaction,
 } from "../../src/server/services/transactions.js";
+import { createStage, listStages } from "../../src/server/services/staging.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
 const integration = describe.skipIf(!process.env.TEST_DATABASE_URL);
@@ -359,6 +360,33 @@ integration("a part of a split that lands in an account", () => {
     expect(await posted(entry.id)).toEqual({ Checking: -1896.2, Mortgage: 271.2, expense: 1625 });
   });
 
+  it("is a refund by its categories alone, beside money that came back from the loan", async () => {
+    const back = (legs: Record<string, unknown>[]) =>
+      paycheck({ payee: "Home Loan Servicing", amount: "371.20", legs });
+    const entry = await enter(
+      back([
+        { accountId: mortgage, amount: "271.20" },
+        { categoryId: interest, amount: "100.00" },
+      ]),
+    );
+    const refunded = { Checking: 371.2, Mortgage: -271.2, expense: -100 };
+    expect(await posted(entry.id)).toEqual(refunded);
+    const gone = await setTransactionDeleted(actor, entry.id, entry.version, true);
+    expect(await posted(entry.id)).toEqual({});
+    const here = await setTransactionDeleted(actor, entry.id, gone.version, false);
+    expect(await posted(entry.id)).toEqual(refunded);
+    // Filed under nothing it is what came in, and the loan's part is as it was.
+    const [principal, cost] = entry.legs!;
+    await edit(
+      here,
+      back([
+        { id: principal!.id, accountId: mortgage, amount: "271.20" },
+        { id: cost!.id, categoryId: null, amount: "100.00" },
+      ]),
+    );
+    expect(await posted(entry.id)).toEqual({ Checking: 371.2, Mortgage: -271.2, income: -100 });
+  });
+
   it("moves the payment to another account and leaves the loan as it was", async () => {
     const savings = await account("Savings", "savings", "5000");
     const entry = await enter(payment());
@@ -446,6 +474,103 @@ integration("a part of a split that lands in an account", () => {
     expect(items.map((row) => row.id)).toEqual([partly.id]);
     expect(items.map((row) => row.id)).not.toContain(whole.id);
     expect(items.map((row) => row.id)).not.toContain(filed.id);
+  });
+
+  it("does not call a waiting part unfiled while its account is still to be chosen", async () => {
+    const waiting = (legs: Record<string, unknown>[]) =>
+      createStage(actor, {
+        draft: payment({ legs }),
+        idempotencyKey: key(),
+      } as unknown as Parameters<typeof createStage>[1]);
+    await waiting([
+      { accountId: "", amount: "271.20" },
+      { categoryId: interest, amount: "1625.00" },
+    ]);
+    const unfiled = await waiting([{ accountId: "", amount: "271.20" }, { amount: "1625.00" }]);
+    const { items } = await listStages(actor, { uncategorized: true });
+    expect(items.map((row) => row.id)).toEqual([unfiled.id]);
+  });
+
+  it("sorts a waiting split by its largest category, however large its other parts are", async () => {
+    const [apples, bananas, cherries] = await Promise.all(
+      ["Apples", "Bananas", "Cherries"].map(
+        async (name) => (await createCategory(actor, { name, kind: "expense" })).id,
+      ),
+    );
+    const waiting = async (payee: string, extra: Record<string, unknown>) =>
+      (
+        await createStage(actor, {
+          draft: payment({ payee, amount: "100", ...extra }),
+          idempotencyKey: key(),
+        } as unknown as Parameters<typeof createStage>[1])
+      ).id;
+    const third = await waiting("Third", { legs: undefined, categoryId: cherries });
+    const second = await waiting("Second", {
+      legs: [
+        { accountId: "", amount: "90" },
+        { categoryId: bananas, amount: "10" },
+      ],
+    });
+    const first = await waiting("First", {
+      legs: [
+        { accountId: mortgage, amount: "90" },
+        { categoryId: apples, amount: "10" },
+      ],
+    });
+    const { items } = await listStages(actor, { sort: "category", direction: "asc" });
+    expect(items.map((row) => row.id)).toEqual([first, second, third]);
+  });
+
+  it("writes one entry for a request sent twice, one after the other or together", async () => {
+    const once = key();
+    const send = () => createTransaction(actor, payment(), once);
+    const first = await send();
+    expect((await send()).id).toBe(first.id);
+    const twice = key();
+    const later = payment({ date: "2026-04-01" });
+    const [a, b] = await Promise.all([
+      createTransaction(actor, later, twice),
+      createTransaction(actor, later, twice),
+    ]);
+    expect(a.id).toBe(b.id);
+    expect(await balances()).toMatchObject({ Mortgage: "-299457.6" });
+  });
+
+  it("does not deadlock when two accounts each hold a part of the other's entries", async () => {
+    const into = (from: string, to: string, day: number) =>
+      enter(
+        payment({
+          date: `2026-05-${String(day).padStart(2, "0")}`,
+          payee: `Payee ${from} ${day}`,
+          fromAccountId: from,
+          amount: "30",
+          legs: [
+            { accountId: to, amount: "10" },
+            { categoryId: groceries, amount: "20" },
+          ],
+        }),
+      );
+    const work = Array.from({ length: 12 }, (_, index) => [
+      into(checking, retirement, index + 1),
+      into(retirement, checking, index + 1),
+    ]).flat();
+    await expect(Promise.all(work)).resolves.toHaveLength(24);
+    // Each paid out twelve times thirty and was paid twelve times ten.
+    expect(await balances()).toMatchObject({ Checking: "9760", "401(k)": "-240" });
+  });
+
+  it("lets one of two changes made together through, and refuses the other", async () => {
+    const entry = await enter(payment());
+    const settled = await Promise.allSettled(
+      ["Refinanced", "Escrow included"].map((notes) =>
+        edit(entry, payment({ notes, legs: payment().legs })),
+      ),
+    );
+    expect(settled.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(settled.find(({ status }) => status === "rejected")).toMatchObject({
+      reason: { code: "STALE_VERSION" },
+    });
+    expect(await posted(entry.id)).toMatchObject({ Checking: -1896.2, Mortgage: 271.2 });
   });
 
   it("refuses a mass edit of a category or a type, as it refuses any split", async () => {

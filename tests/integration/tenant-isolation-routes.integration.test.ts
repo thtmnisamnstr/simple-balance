@@ -94,6 +94,7 @@ const PROBES: Record<string, Probe> = {
   "GET /api/v1/accounts/:id/balances": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/register": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/statement": (seed) => ({ id: seed.account.id }),
+  "GET /api/v1/accounts/:id/loan": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/reconciliations": (seed) => ({ id: seed.account.id }),
   "POST /api/v1/accounts/:id/reconciliations": (seed) => ({
     id: seed.account.id,

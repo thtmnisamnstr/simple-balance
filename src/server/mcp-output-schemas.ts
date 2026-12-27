@@ -30,6 +30,8 @@ import {
   budgetLimitSources,
   importBatchKinds,
   interestCompoundings,
+  loanDifferences,
+  loanEndings,
   savedFilterFieldsSchema,
   savedFilterPages,
   type PaginatedPage,
@@ -832,7 +834,7 @@ export const accountStatementResultSchema = z.object({
 
 const loanEndSchema = z.object({
   status: z
-    .enum(["paid_off", "payment_too_small", "too_long", "projected"])
+    .enum(loanEndings)
     .describe(
       "projected: it ends, and the fields beside this say when. paid_off: nothing is owed. payment_too_small: the installment does not cover interestDue, so what is owed never falls. too_long: more than 300 years.",
     ),
@@ -862,7 +864,7 @@ export const loanResultSchema = z.object({
   projection: loanEndSchema
     .nullable()
     .describe(
-      "Null until the account has both interestRate and loanPayment, which update_account sets.",
+      "Null until the account has both interestRate and loanPayment, which `update_account` sets.",
     ),
   withExtra: loanEndSchema
     .extend({ extra: decimalSchema.describe("The extra sum each month this supposes.") })
@@ -893,7 +895,7 @@ export const loanResultSchema = z.object({
       principal: decimalSchema.describe("What those months took off the loan here."),
       expectedPrincipal: decimalSchema.describe("What the terms say they should have."),
       difference: z
-        .enum(["as_expected", "less", "more"])
+        .enum(loanDifferences)
         .describe(
           "less: loanPayment may have tax or insurance in it, or the rate is wrong. more: extra was paid off, or interest was recorded as principal.",
         ),

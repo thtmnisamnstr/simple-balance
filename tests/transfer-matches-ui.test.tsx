@@ -270,6 +270,18 @@ describe("reviewing the possible halves of a transfer", () => {
       "Joining changes this entry in your books from what it is to a transfer.",
     );
   });
+
+  it("says a payment stays the split it is, and joins the row to one part of it", async () => {
+    show([arrived({ kind: "committed", splitTotal: "1896.2" })]);
+    const match = await card("PAYMENT RECEIVED");
+    expect(match).toHaveTextContent("SplitOne part of $1,896.20");
+    expect(match).toHaveTextContent("Joining keeps the split as it is");
+    expect(match).not.toHaveTextContent("to a transfer");
+    press(match, "Join to this part");
+    expect(
+      await screen.findByText(/CARD PAYMENT and PAYMENT RECEIVED are joined now\./),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("taking a joined transfer apart", () => {

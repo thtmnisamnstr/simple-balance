@@ -517,6 +517,50 @@ integration("a change proposed for somebody to decide", () => {
         ],
       },
     });
+    // Which way a part went is in its words, so its amount has no sign.
+    const inAccounts = {
+      type: "withdrawal",
+      fromAccountId: checking,
+      amount: "30",
+      notes: "Receipt in the drawer",
+    };
+    expect(
+      await seen({
+        ...inAccounts,
+        legs: [
+          { categoryId: food, amount: "40" },
+          { accountId: savings, amount: "-10" },
+        ],
+      }),
+    ).toEqual({
+      category: { before: [{ text: "Food" }], after: [] },
+      split: {
+        before: [],
+        after: [
+          { text: "Food", amount: "40", currency: "USD" },
+          { text: "From Savings", amount: "10", currency: "USD" },
+        ],
+      },
+    });
+    expect(
+      await seen({
+        ...inAccounts,
+        legs: [
+          { accountId: savings, amount: "25" },
+          { accountId: savings, amount: "5", note: "Holiday" },
+        ],
+      }),
+    ).toEqual({
+      category: { before: [{ text: "Food" }], after: [] },
+      split: {
+        before: [],
+        after: [
+          { text: "To Savings", amount: "25", currency: "USD" },
+          { text: "To Savings: Holiday", amount: "5", currency: "USD" },
+        ],
+      },
+      countsAs: { before: [{ text: "spending" }], after: [] },
+    });
     expect(
       await seen({
         type: "transfer",

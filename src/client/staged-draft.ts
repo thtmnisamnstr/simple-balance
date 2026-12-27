@@ -9,6 +9,15 @@ import {
 } from "../shared/domain.js";
 import { normalizeHumanName } from "../shared/names.js";
 import { compareMoney } from "./money.js";
+import {
+  movedOn,
+  partAmount,
+  partFields,
+  partGoesTo,
+  partsKept,
+  type PartInAccount,
+  type SplitPartSaid,
+} from "./split-parts.js";
 import { hasTags, joinedTags, tagChoice, tagsSent, type TagChoice } from "./tag-choice.js";
 
 type StageAccount = {
@@ -25,7 +34,7 @@ type StageAccount = {
  * `id` is empty for a leg the person has just added, which is exactly what the
  * wire means by a leg without one.
  */
-export type TransactionFormLeg = {
+export type TransactionFormLeg = PartInAccount & {
   id: string;
   /**
    * A client-only key for rows the server has not named yet. New legs were
@@ -42,7 +51,6 @@ export type TransactionFormLeg = {
    * can hold two answers, so editing the row must not replace them with one.
    */
   categoryKind?: string;
-  amount: string;
   note: string;
   tags: TagChoice;
 };
@@ -102,6 +110,7 @@ export type RecurrenceShapeSeed = {
     categoryId?: string;
     categoryName?: string;
     categoryKind?: CategoryKind;
+    accountId?: string;
     amount?: string;
     note?: string;
     tagIds?: string[];
@@ -147,9 +156,11 @@ function isUnknownRecord(value: unknown): value is Record<string, unknown> {
 let stagedLegKeySeed = 0;
 
 export const saysSomething = (leg: TransactionFormLeg) =>
+  leg.accountId !== null ||
   [leg.categoryId, leg.categoryName, leg.amount, leg.note, leg.tags.typed].some((value) =>
     value.trim(),
-  ) || hasTags(leg.tags);
+  ) ||
+  hasTags(leg.tags);
 
 /** A stored category kind, or empty for anything that is not one. */
 export function asCategoryKind(value: unknown): CategoryKind | "" {
@@ -164,7 +175,7 @@ export function stagedLegs(value: unknown): TransactionFormLeg[] {
     categoryId: stagedString(leg.categoryId),
     categoryName: stagedString(leg.categoryName),
     categoryKind: stagedString(leg.categoryKind),
-    amount: stagedString(leg.amount),
+    ...partFields(leg),
     note: stagedString(leg.note),
     tags: stagedTags(leg),
   }));
@@ -199,14 +210,18 @@ export function draftForTransactionForm(input: unknown): TransactionFormDraft {
 }
 
 /**
- * The share a split is named by in a list: its biggest one.
+ * The share a split is named by in a list: its biggest one that is a category's.
+ * Money moved to an account is said beside it, and is no answer to what the
+ * entry was for.
  *
  * Shared rather than repeated so the queue and the import preview name the same
  * split the same way; a list that named a split by its first leg on one screen
  * and its largest on another would look like two different rows.
  */
 export function largestStagedLeg(legs: TransactionFormLeg[]) {
-  return [...legs].sort((left, right) => compareMoney(right.amount, left.amount))[0];
+  return legs
+    .filter((leg) => leg.accountId === null)
+    .sort((left, right) => compareMoney(right.amount, left.amount))[0];
 }
 
 /**
@@ -236,6 +251,37 @@ export function stagedDraftAddsCategory(
     return Boolean(name) && !stagedString(held.categoryId) && !here.has(name);
   });
 }
+
+export function stagedMovedParts(
+  draft: Record<string, unknown>,
+  accounts: readonly StageAccount[],
+  categoryNameOf: (categoryId: string) => string | undefined,
+): SplitPartSaid[] {
+  const legs = stagedLegs(draft.legs);
+  if (!legs.some((leg) => leg.accountId !== null)) return [];
+  return legs.map((leg) => ({
+    amount: leg.amount,
+    ...(leg.accountId === null
+      ? { name: categoryNameOf(leg.categoryId) ?? (leg.categoryName.trim() || null), wentTo: null }
+      : {
+          name: accounts.find(({ id }) => id === leg.accountId)?.name ?? null,
+          wentTo: partGoesTo(stagedString(draft.type), leg),
+        }),
+  }));
+}
+
+/** Whether a waiting split is all in accounts, and so is not uncategorized for naming none. */
+export function stagedOnlyMoved(draft: Record<string, unknown>) {
+  const legs = stagedLegs(draft.legs);
+  return legs.length > 0 && legs.every((leg) => leg.accountId !== null);
+}
+
+export const stagedMovedOn = (accountId: string | undefined, draft: Record<string, unknown>) =>
+  movedOn(
+    accountId,
+    stagedString(draft.type),
+    stagedLegs(draft.legs).map((leg) => ({ ...leg, amount: partAmount(leg) })),
+  );
 
 export function summarizeStagedDraft(draft: StagedDraft, accounts: StageAccount[]) {
   const type = stagedType(draft.type);
@@ -283,10 +329,10 @@ export function summarizeStagedDraft(draft: StagedDraft, accounts: StageAccount[
  *
  * Two things a transaction carries are deliberately dropped rather than
  * offered: its date, because a template always means today; and its
- * `externalId`, because that is the reference a bank statement row was imported
- * under, and copying it into a template would copy it into every transaction
- * made from the template, so the next real import of that row would be
- * swallowed as one already seen.
+ * `externalId`, a part's own among them, because that is the reference a bank
+ * statement row was imported under, and copying it into a template would copy
+ * it into every transaction made from the template, so the next real import of
+ * that row would be swallowed as one already seen.
  */
 export function templateDraftFromDraft(
   draft: Partial<TransactionFormDraft>,
@@ -320,17 +366,18 @@ export function templateDraftFromDraft(
   // Legs are carried explicitly. `keep` only recognizes strings, so a split
   // saved as a template would quietly become a template with no category at
   // all, on a surface nobody would think to check.
-  const legs = (draft.legs ?? []).filter(saysSomething);
+  const legs = partsKept(draft.legs ?? [], saysSomething);
   // A transfer moves money between two accounts and files nothing under a
   // category, so its legs are never carried — the same guard the shape converter
   // below applies, and the same one both forms apply.
   if (type !== "transfer" && legs.length >= 2) {
     template.legs = legs.map((leg) => ({
+      ...(keep(leg.accountId) ? { accountId: keep(leg.accountId) } : {}),
       ...(keep(leg.categoryId) ? { categoryId: keep(leg.categoryId) } : {}),
       ...(!keep(leg.categoryId) && keep(leg.categoryName)
         ? { categoryName: keep(leg.categoryName) }
         : {}),
-      ...(keep(leg.amount) ? { amount: keep(leg.amount) } : {}),
+      ...(keep(leg.amount) ? { amount: partAmount(leg) } : {}),
       ...(keep(leg.note) ? { note: keep(leg.note) } : {}),
       ...tagsSent(leg.tags),
     }));
@@ -390,9 +437,10 @@ export function recurrenceShapeFromDraft(
   if (amount) shape.amount = amount;
   const kind = asCategoryKind(draft.categoryKind);
   if (kind) shape.categoryKind = kind;
-  const legs = (draft.legs ?? []).filter(saysSomething);
+  const legs = partsKept(draft.legs ?? [], saysSomething);
   if (type !== "transfer" && legs.length >= 2) {
     shape.legs = legs.map((leg) => ({
+      ...(keep(leg.accountId) ? { accountId: keep(leg.accountId) } : {}),
       ...(keep(leg.categoryId) ? { categoryId: keep(leg.categoryId) } : {}),
       ...(!keep(leg.categoryId) && keep(leg.categoryName)
         ? { categoryName: keep(leg.categoryName) }
@@ -400,7 +448,7 @@ export function recurrenceShapeFromDraft(
       ...(asCategoryKind(leg.categoryKind)
         ? { categoryKind: asCategoryKind(leg.categoryKind) as CategoryKind }
         : {}),
-      ...(keep(leg.amount) ? { amount: keep(leg.amount) } : {}),
+      ...(keep(leg.amount) ? { amount: partAmount(leg) } : {}),
       ...(keep(leg.note) ? { note: keep(leg.note) } : {}),
       ...tagsSent(leg.tags),
     }));

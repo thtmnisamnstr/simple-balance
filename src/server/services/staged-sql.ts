@@ -109,7 +109,7 @@ export const draftUncategorized = (draft: AnyPgColumn) => {
           and coalesce(${draft} ->> 'adjustment', '') <> 'true'
       else exists (
         select 1 from jsonb_array_elements(${legs}) as leg
-        where ${unsaid(sql`leg`)} and coalesce(leg ->> 'accountId', '') = ''
+        where ${unsaid(sql`leg`)} and leg ->> 'accountId' is null
       )
     end
   )`;

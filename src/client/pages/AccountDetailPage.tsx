@@ -41,6 +41,7 @@ import { liabilityAccountTypes, type PostingAdjustment } from "../../shared/doma
 import { onAccount } from "../narrowing.js";
 import { useFreeze } from "../writable-accounts.js";
 import { namesRecord, recordFailure } from "../record-address.js";
+import { LoanOutlook } from "../Loan.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 
 /**
@@ -346,6 +347,10 @@ export default function AccountDetailPage() {
       ) : (
         <Skeleton height={112} label="Loading account…" />
       )}
+      {/* An archived loan is closed at zero, which is nothing about when it was
+          paid off. The terms are missing altogether from a 0.2.2 server, which
+          has no such figures to ask for. */}
+      {known?.interestCompounding && !known.archivedAt ? <LoanOutlook account={known} /> : null}
       <section className="account-transactions">
         <TransactionBrowser
           heading={{

@@ -81,6 +81,9 @@ function doubts({ daysApart, otherCurrency, declined, alsoFitsCount }: TransferM
     .join(" ");
 }
 
+const inSplit = (half: TransferHalf, match: TransferMatch) =>
+  Boolean(half.splitTotal ?? match.splitTotal);
+
 /**
  * One waiting row, and every record that could be the other half of it.
  *
@@ -149,7 +152,12 @@ export default function TransferMatchesPage() {
     onMutate: () => setSaid(null),
     onSuccess: (_joined, { half, match }) => {
       const at = queue.settle(half.id, [half.id, match.id]) ?? half.id;
-      setSaid({ at, text: `${half.payee} and ${match.payee} are one transfer now.` });
+      setSaid({
+        at,
+        text: inSplit(half, match)
+          ? `${half.payee} and ${match.payee} are joined now.`
+          : `${half.payee} and ${match.payee} are one transfer now.`,
+      });
       return settled();
     },
     onError: () => queryClient.invalidateQueries({ queryKey: ["staged"] }),
@@ -286,9 +294,11 @@ export default function TransferMatchesPage() {
               >
                 <Note>
                   {doubts(match)}
-                  {match.kind === "committed"
-                    ? " Joining changes this entry in your books from what it is to a transfer."
-                    : ""}
+                  {inSplit(half, match)
+                    ? " Joining keeps the split as it is, and this part of it is counted once."
+                    : match.kind === "committed"
+                      ? " Joining changes this entry in your books from what it is to a transfer."
+                      : ""}
                 </Note>
                 {/* The entry keeps its day, so what is new is this row's money on that day. */}
                 {match.kind === "committed" ? (
@@ -326,7 +336,11 @@ export default function TransferMatchesPage() {
                     }
                   >
                     <ArrowLeftRight size={16} />
-                    {anywayWith === match.id ? "Join anyway" : "Join as one transfer"}
+                    {anywayWith === match.id
+                      ? "Join anyway"
+                      : inSplit(half, match)
+                        ? "Join to this part"
+                        : "Join as one transfer"}
                   </Button>
                 </div>
               </HalfCard>

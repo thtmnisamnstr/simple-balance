@@ -128,6 +128,13 @@ export function groupAccountsByType<T extends { type: string }>(
 export const interestCompoundings = ["monthly", "twice_yearly"] as const;
 export type InterestCompounding = (typeof interestCompoundings)[number];
 
+export const loanEndings = ["paid_off", "payment_too_small", "too_long", "projected"] as const;
+export type LoanEndingStatus = (typeof loanEndings)[number];
+
+/** What the last few payments took off a loan, beside what its terms expect. */
+export const loanDifferences = ["as_expected", "less", "more"] as const;
+export type LoanDifference = (typeof loanDifferences)[number];
+
 export const liabilityAccountTypes = new Set<UserAccountType>([
   "credit_card",
   "loan",
@@ -837,6 +844,14 @@ export const withoutSign = (amount: string) => amount.replace(/^-/, "");
  */
 export const PART_NAMES_OWN_ACCOUNT =
   "This part names the account the transaction is already on. Choose another account.";
+
+/** Said about the part, because changing the entry's own account is what usually meets it. */
+export const partInAnotherCurrency = (
+  name: string | undefined,
+  currency: string,
+  entryCurrency: string,
+) =>
+  `The part for ${name ? `"${name}"` : "that account"} is in ${currency} and this transaction is in ${entryCurrency}. A split has one currency, so choose another account for that part or record it as a transfer.`;
 
 function checkPartAccounts(
   draft: {
