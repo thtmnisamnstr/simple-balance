@@ -171,7 +171,7 @@ type BulkAction = {
   suggestedCategories?: Record<string, string>;
 };
 /** With the answer about copies as it was on screen, so one sent again is the same. */
-type SelectionAction = BulkAction & { allowDuplicates?: boolean };
+type SelectionAction = BulkAction & { allowCopies?: boolean };
 
 /**
  * Whether a commit that failed may have written some of its rows, or all of
@@ -470,23 +470,12 @@ export default function StagingPage() {
   ]);
 
   /**
-   * Read again everything a commit or a delete here can change. The categories
-   * too, because a row may name one nobody had, and the next row from its payee
-   * is then offered it by an id this page could put no name to.
+   * Read again everything, because a commit or a delete here changes nearly all
+   * of it. A row may name a category or a tag nobody had, and the next row is
+   * then offered it by an id this page could put no name to; and what was
+   * proposed on a schedule or made from a template is counted beside each.
    */
-  const refreshAfter = () =>
-    Promise.all(
-      [
-        ["staged"],
-        ["import-batches"],
-        ["transactions"],
-        ["accounts"],
-        ["categories"],
-        ["summary"],
-        ["budgets"],
-        ["forecast"],
-      ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-    );
+  const refreshAfter = () => queryClient.invalidateQueries();
   /**
    * One press answers for itself. What the last one said, and what it was
    * refused for, stood beside this one's result as though they were about it.
@@ -529,7 +518,7 @@ export default function StagingPage() {
   const bulkMutation = useMutation({
     // The rows that were asked about, not the selection as it is by now. A
     // search settles on a timer, which can empty the selection behind a question.
-    mutationFn: ({ rows, action, suggestedCategories, allowDuplicates }: SelectionAction) => {
+    mutationFn: ({ rows, action, suggestedCategories, allowCopies }: SelectionAction) => {
       const expectedVersions = Object.fromEntries(rows.map((stage) => [stage.id, stage.version]));
       if (action === "delete") {
         return api("/api/v1/staged-transactions/bulk-delete", {
@@ -542,7 +531,7 @@ export default function StagingPage() {
       const payload = {
         stagedIds: rows.map((stage) => stage.id),
         expectedVersions,
-        allowDuplicates,
+        allowDuplicates: allowCopies,
         suggestedCategories,
         dryRun: false,
       };
@@ -859,6 +848,9 @@ export default function StagingPage() {
   const duplicateCommitError =
     bulkMutation.error instanceof ApiClientError && bulkMutation.error.code === "DUPLICATE";
   const asksAboutCopies = duplicateSelected || duplicateCommitError;
+  // Only while the question is on screen. Its row taken out again, the answer
+  // went on allowing what nobody was asked of.
+  const allowCopies = asksAboutCopies && allowDuplicates;
 
   /**
    * Click-to-edit for the four fields a queue pass actually touches.
@@ -1551,14 +1543,7 @@ export default function StagingPage() {
                   return;
                 }
                 askAboutSuggestions("selection", rows, (suggestedCategories) =>
-                  bulkMutation.mutate({
-                    rows,
-                    action: "commit",
-                    suggestedCategories,
-                    // Only while the question is on screen. Its row taken out
-                    // again, the answer went on allowing what nobody was asked of.
-                    allowDuplicates: asksAboutCopies && allowDuplicates,
-                  }),
+                  bulkMutation.mutate({ rows, action: "commit", suggestedCategories, allowCopies }),
                 );
               }}
             >

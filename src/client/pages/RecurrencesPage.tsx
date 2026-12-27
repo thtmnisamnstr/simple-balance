@@ -113,6 +113,7 @@ export default function RecurrencesPage() {
       });
       await queryClient.invalidateQueries({ queryKey: ["recurrences"] });
       await queryClient.invalidateQueries({ queryKey: ["staged"] });
+      await queryClient.invalidateQueries({ queryKey: ["forecast"] });
     },
   });
 

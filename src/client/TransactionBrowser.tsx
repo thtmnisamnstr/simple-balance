@@ -524,6 +524,10 @@ export function TransactionBrowser({
       ),
     onMutate: () => startPress("export"),
   });
+  // All of it: the money is on an account, in a summary, a budget and a forecast,
+  // and the entry is counted beside its category, its payee, each of its tags and
+  // the template it came from.
+  const readAgain = () => queryClient.invalidateQueries();
   const deleteMutation = useMutation({
     mutationFn: ({
       transaction,
@@ -555,13 +559,7 @@ export function TransactionBrowser({
         kind: "success",
         message: `${deleted ? "Deleted" : "Restored"} “${transaction.payee}”, ${formatDate(transaction.date)}.`,
       });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
-        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
-        queryClient.invalidateQueries({ queryKey: ["summary"] }),
-        queryClient.invalidateQueries({ queryKey: ["budgets"] }),
-        queryClient.invalidateQueries({ queryKey: ["forecast"] }),
-      ]);
+      await readAgain();
     },
   });
   // A selected row the person changes on its own stays selected as it now is. Not
@@ -889,13 +887,7 @@ export function TransactionBrowser({
           result.updatedCount === 1 ? "" : "s"
         }.`,
       });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
-        queryClient.invalidateQueries({ queryKey: ["accounts"] }),
-        queryClient.invalidateQueries({ queryKey: ["summary"] }),
-        queryClient.invalidateQueries({ queryKey: ["budgets"] }),
-        queryClient.invalidateQueries({ queryKey: ["forecast"] }),
-      ]);
+      await readAgain();
     },
     // Without this, a selection that went stale leaves the same snapshot in
     // place and every retry fails against it again, with nothing on screen

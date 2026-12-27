@@ -258,6 +258,8 @@ export function AccountForm({
       // the Budgets page showed pre-mutation figures for its staleTime.
       await queryClient.invalidateQueries({ queryKey: ["budgets"] });
       await queryClient.invalidateQueries({ queryKey: ["forecast"] });
+      // An entry is listed with its accounts' names in it.
+      await queryClient.invalidateQueries({ queryKey: ["transactions"] });
       // The session carries how much of the plan's account allowance is used,
       // and this is the only place an account is created. Without it the
       // New account button stays offered after the last one the plan allows,
@@ -3055,6 +3057,8 @@ export function TransactionForm({
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
         queryClient.invalidateQueries({ queryKey: ["payees"] }),
         queryClient.invalidateQueries({ queryKey: ["tags"] }),
+        // A template says how many entries came of it.
+        queryClient.invalidateQueries({ queryKey: ["transaction-templates"] }),
       ]);
       if (!transaction && !staged && createAnother) {
         if (resetAfterSave) resetCreateDraft();
@@ -3913,6 +3917,8 @@ export function RecurrenceForm({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["recurrences"] }),
         queryClient.invalidateQueries({ queryKey: ["tags"] }),
+        // What is still to come is worked out from these.
+        queryClient.invalidateQueries({ queryKey: ["forecast"] }),
       ]);
       onSaved?.(saved);
       onDone();

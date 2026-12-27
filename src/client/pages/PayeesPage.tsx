@@ -119,12 +119,9 @@ export default function PayeesPage() {
       mergeKeys.current.clear();
       setParticipants(new Set());
       setTargetPayee("");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["payees"] }),
-        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
-        queryClient.invalidateQueries({ queryKey: ["staged"] }),
-        queryClient.invalidateQueries({ queryKey: ["audit-events"] }),
-      ]);
+      // All of it, because the templates and the recurring transactions that
+      // named one are rewritten as well as the entries.
+      await queryClient.invalidateQueries();
     },
   });
 

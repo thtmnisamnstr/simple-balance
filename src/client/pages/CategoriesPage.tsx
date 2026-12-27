@@ -405,6 +405,9 @@ export default function CategoriesPage() {
       // group leaves them behind without one.
       await queryClient.invalidateQueries({ queryKey: ["category-groups"] });
       await queryClient.invalidateQueries({ queryKey: ["categories"] });
+      // A budget set on a group goes with it, and one is shown by its name.
+      await queryClient.invalidateQueries({ queryKey: ["budgets"] });
+      await queryClient.invalidateQueries({ queryKey: ["forecast"] });
     },
   });
   const refusedGroup =
@@ -576,14 +579,10 @@ export default function CategoriesPage() {
       mergeKeys.current.clear();
       setSelectedIds(new Set());
       setTargetId("");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["categories"] }),
-        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
-        queryClient.invalidateQueries({ queryKey: ["staged"] }),
-        queryClient.invalidateQueries({ queryKey: ["summary"] }),
-        queryClient.invalidateQueries({ queryKey: ["budgets"] }),
-        queryClient.invalidateQueries({ queryKey: ["forecast"] }),
-      ]);
+      // All of it, as a merge of tags does: the templates and the recurring
+      // transactions that named one are rewritten too, and a group counts what
+      // is left in it.
+      await queryClient.invalidateQueries();
     },
   });
 
