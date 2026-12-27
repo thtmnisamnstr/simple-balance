@@ -717,7 +717,7 @@ const SPLIT_ACCOUNT_DESCRIPTION =
  * like an edit that rewrote both, which is the silent destruction Firefly III's
  * API documentation warns about.
  */
-export const transactionLegSchema = z
+const legObject = z
   .object({
     id: uuid()
       .optional()
@@ -769,19 +769,34 @@ export const transactionLegSchema = z
       ),
     ...tagFields,
   })
-  .strict()
-  .superRefine((part, context) => checkSplitPart(part, context));
+  .strict();
+export const transactionLegSchema = legObject.superRefine((part, context) =>
+  checkSplitPart(part, context),
+);
+/**
+ * A leg of an edit. One sent with its id and neither an account nor a category
+ * keeps the account it has, so what only a part in an account may say — a minus
+ * sign, a reference — waits for `withWhatItKeeps` to give that back, and the
+ * draft that makes is read by the schema above.
+ */
+const editedLegSchema = legObject.superRefine((part, context) => {
+  const filed = part.categoryId || part.categoryName;
+  if (part.id !== undefined && part.accountId === undefined && !filed) return;
+  checkSplitPart(part, context);
+});
 
 type TransactionLegInput = z.infer<typeof transactionLegSchema>;
 
-const legsField = z
-  .array(transactionLegSchema)
-  .min(2, "A split needs at least two legs")
-  .max(MAX_TRANSACTION_LEGS)
-  .optional()
-  .describe(
-    "Splits this entry into parts. Each leg names a category or one of the person's own accounts and carries its own amount, and the legs must add up to the entry's amount: a mortgage installment is its principal on the loan's account and its interest in a category. Omit it, or send a single categoryId, for an entry that belongs to one category.",
-  );
+const legsOf = (leg: typeof transactionLegSchema) =>
+  z
+    .array(leg)
+    .min(2, "A split needs at least two legs")
+    .max(MAX_TRANSACTION_LEGS)
+    .optional()
+    .describe(
+      "Splits this entry into parts. Each leg names a category or one of the person's own accounts and carries its own amount, and the legs must add up to the entry's amount: a mortgage installment is its principal on the loan's account and its interest in a category. Omit it, or send a single categoryId, for an entry that belongs to one category.",
+    );
+const legsField = legsOf(transactionLegSchema);
 
 /**
  * Legs and a single category are two ways of saying the same thing, so a
@@ -1112,6 +1127,13 @@ export const transactionDraftSchema = z.discriminatedUnion("type", [
 ]);
 
 export type TransactionDraft = z.infer<typeof transactionDraftSchema>;
+
+const editedLegs = { legs: legsOf(editedLegSchema) };
+const editedDraftSchema = z.discriminatedUnion("type", [
+  depositDraftSchema.safeExtend(editedLegs),
+  withdrawalDraftSchema.safeExtend(editedLegs),
+  transferDraftSchema,
+]);
 
 // Staging deliberately accepts incomplete normalized drafts so imported rows and
 // agents can preserve/correct validation errors without affecting the ledger.
@@ -1835,7 +1857,7 @@ export const directTransactionCreateSchema = z.object({
 });
 
 export const transactionUpdateSchema = z.object({
-  draft: transactionDraftSchema.describe(
+  draft: editedDraftSchema.describe(
     "The entry itself: what moved, when, between which accounts, and under which category. Amounts are always positive — which way the money went is the draft's `type`.",
   ),
   expectedVersion: expectedVersionSchema,
@@ -3577,7 +3599,7 @@ export const proposeTransactionUpdateSchema = z
   .object({
     transactionId: uuid().describe("The committed transaction to change, by its `id`."),
     expectedVersion: expectedVersionSchema,
-    draft: transactionDraftSchema.describe(
+    draft: editedDraftSchema.describe(
       "The entry as it should end up, whole: a field left out is cleared rather than kept, so start from what you read. Amounts are always positive — which way the money went is the draft's `type`.",
     ),
     ...proposalCommon,

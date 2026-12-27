@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ZodError } from "zod";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
 import { user } from "../../src/server/db/schema.js";
@@ -349,6 +350,36 @@ integration("a part of a split that lands in an account", () => {
     );
     expect(cleared.legs![0]).toMatchObject({ accountId: null, externalId: null });
     expect(await posted(entry.id)).toEqual({ Checking: -1896.2, expense: 1896.2 });
+  });
+
+  it("keeps it for a part that runs against the entry, and refuses that sign on any other", async () => {
+    const entry = await enter(paycheck());
+    const [pay, pension] = entry.legs!;
+    const sent = (part: Record<string, unknown>) =>
+      paycheck({
+        description: "January",
+        legs: [
+          { id: pay!.id, categoryId: salary, amount: "2300.00" },
+          { amount: "-300.00", ...part },
+        ],
+      });
+    const kept = await edit(entry, sent({ id: pension!.id, externalId: "PEN-1" }));
+    expect(kept.legs![1]).toMatchObject({
+      accountId: retirement,
+      amount: "-300",
+      externalId: "PEN-1",
+    });
+    expect(await posted(entry.id)).toEqual({ Checking: 2000, "401(k)": 300, income: -2300 });
+    for (const [part, field] of [
+      [{}, "draft.legs.1.amount"],
+      [{ id: pension!.id, accountId: null }, "draft.legs.1.amount"],
+      [{ id: pension!.id, categoryId: salary }, "draft.legs.1.amount"],
+      [{ id: randomUUID() }, "legs.1.amount"],
+    ] as const) {
+      const refused = await edit(kept, sent(part)).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(ZodError);
+      expect((refused as ZodError).issues.map(({ path }) => path.join("."))).toEqual([field]);
+    }
   });
 
   it("takes the principal off again when the payment is deleted, and back when restored", async () => {
