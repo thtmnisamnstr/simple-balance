@@ -128,6 +128,7 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
   PART_NAMES_OWN_ACCOUNT: { because: "A constant sentence, the one the form shows." },
   SPLIT_IS_NO_HALF: { because: "A constant sentence, for either half of a transfer." },
   ACCOUNT_UNAVAILABLE: { because: "A constant sentence." },
+  TICKS_CHANGED: { because: "A constant sentence, the one the page shows in the button's place." },
   "first.message": {
     because:
       "The first problem a Simple Balance file's reader or its import plan found, each a sentence from `src/shared`. Every problem travels in `issues`, and each one with a number in it carries that number as a field of its own — the places a free plan keeps, the template and recurring-transaction caps, a budget's conflicting periods, the rows waiting in Staged that stop a move, and a move's transactions still waiting in Staged, on a frozen account or filed so they would be both income and spending, as `count` — which `planRefusal` spreads beside the message.",

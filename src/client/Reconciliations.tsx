@@ -373,7 +373,10 @@ export function OutOfLine({
   const reopen = useReopen(account, record, onReopened);
   const changes = detail.data?.changes;
   const ticksChanged = changes !== undefined && !isZeroMoney(changes.fromTicks);
-  const canAlign = !ticksChanged && (record.kind === "stated" || record.adjustmentId !== null);
+  const canAlign =
+    !detail.isPending &&
+    !ticksChanged &&
+    (record.kind === "stated" || record.adjustmentId !== null);
   const failure = align.error ?? reopen.error;
   return (
     <div className="proposed-review">
@@ -446,7 +449,7 @@ export function OutOfLine({
               <Button
                 type="button"
                 loading={align.isPending}
-                disabled={reopen.isPending || detail.isPending}
+                disabled={reopen.isPending}
                 onClick={() => align.mutate()}
               >
                 Bring adjustment into line

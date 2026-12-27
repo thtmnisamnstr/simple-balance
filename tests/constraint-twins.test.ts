@@ -140,6 +140,10 @@ const TWINS: Readonly<Record<string, Twin>> = {
     serverWritten:
       "A balance and the day it is for come out of a file together or not at all. The import writes the row, and no request reaches it.",
   },
+  statement_balance_covers_check: {
+    serverWritten:
+      "The first and last day a file says it is for are taken together or not at all, from the file. The same import writes them, and no request reaches the row.",
+  },
 
   // Postings, which no request ever reaches.
   posting_leg_origin_check: {
