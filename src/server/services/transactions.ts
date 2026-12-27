@@ -2645,6 +2645,28 @@ async function selectedTransactions(
 }
 
 /**
+ * Every account a batch touches, held before its rows go in one at a time. A
+ * row that has changed is refused in its turn and not here.
+ */
+async function holdAccountsOf(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  onto?: string,
+) {
+  const ids = refs.map((ref) => ref.id);
+  const rows = await tx
+    .select()
+    .from(transactions)
+    .where(and(eq(transactions.userId, actor.userId), inArray(transactions.id, ids)));
+  const legs = await legsByTransaction(tx, actor, ids);
+  await lockAccountReferences(tx, actor, [
+    ...rows.flatMap((row) => heldAccountIds(row, legs.get(row.id))),
+    ...(onto ? [onto] : []),
+  ]);
+}
+
+/**
  * A category running against an entry's direction makes it a refund, which
  * moves the other half of it from income to expense or back. That is a
  * decision about what happened, and made across a filtered selection it
@@ -3030,6 +3052,10 @@ export async function bulkEditTransactions(
               done.filter((item) => item.nextVersion !== item.previousVersion).length,
             ),
         },
+        async (tx, batch) => {
+          await holdAccountsOf(tx, actor, batch, patch.accountId);
+          await lockCategoryNamespace(tx, actor);
+        },
       );
       return answer(
         { summary },
@@ -3199,6 +3225,7 @@ export async function bulkDeleteTransactions(
               done.filter((item) => item.deleted).length,
             ),
         },
+        (tx, batch) => holdAccountsOf(tx, actor, batch),
       );
       return answer(summary, items);
     },

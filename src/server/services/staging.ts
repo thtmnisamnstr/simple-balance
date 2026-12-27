@@ -1706,6 +1706,21 @@ type StageToCommit = {
  * for, and with this ledger's own records read once beneath them: nothing
  * between here and the last insert of this transaction can change those.
  */
+/**
+ * What a commit of these rows takes its locks for. A suggestion taken is on no
+ * draft yet, and a row filed under it takes the category lock all the same,
+ * which has to come before the payee one.
+ */
+const namedInCommit = (
+  rows: readonly { id: string; draft: unknown }[],
+  suggestedCategories: StageCommit["suggestedCategories"],
+) => [
+  ...rows.map((row) => row.draft),
+  ...rows.flatMap(({ id }) =>
+    suggestedCategories?.[id] ? [{ categoryId: suggestedCategories[id] }] : [],
+  ),
+];
+
 async function readyToCommit(
   tx: DbTransaction,
   actor: Actor,
@@ -1718,15 +1733,7 @@ async function readyToCommit(
 ): Promise<{ ready: StageToCommit[]; references: LedgerReferences }> {
   const rows = await stagedRowsNamed(tx, actor, ids);
   if (rows.length !== ids.length) throw stagedRowsMissing(ids, rows);
-  // A suggestion taken is on no draft yet, and a row filed under it takes the
-  // category lock all the same, which has to come before the payee one.
-  const suggested = rows.flatMap(({ id }) =>
-    suggestedCategories?.[id] ? [{ categoryId: suggestedCategories[id] }] : [],
-  );
-  const references = await referencesForBatch(tx, actor, [
-    ...rows.map((row) => row.draft),
-    ...suggested,
-  ]);
+  const references = await referencesForBatch(tx, actor, namedInCommit(rows, suggestedCategories));
   const checked: StageToCommit[] = [];
   for (const row of rows) {
     if (expectedVersions[row.id] !== row.version) {
@@ -2085,6 +2092,14 @@ export async function commitStages(
             ledgerWrites.inc({ operation: "create" }, done.length);
           },
         },
+        async (tx, batch) => {
+          const waiting = await stagedRowsNamed(
+            tx,
+            actor,
+            batch.map((row) => row.id),
+          );
+          await lockStagedDraftReferences(tx, actor, namedInCommit(waiting, suggestedCategories));
+        },
       );
       // Written in id order, for the lock order above, and answered in the order
       // the request named the rows, which is the order this reply always had.
@@ -2357,6 +2372,10 @@ async function selectStagesToEdit(
   return rows.map(({ id, version }) => ({ id, version }));
 }
 
+/** What an edit of these rows takes its locks for: their stored drafts too, for the reason `updateStage` gives. */
+const namedInEdit = (rows: readonly { draft: unknown }[], patch: BulkStagePatch) =>
+  rows.flatMap(({ draft }) => [patchedStageDraft(draft as Record<string, unknown>, patch), draft]);
+
 /** What one batch of the edit would write, or with `write` is about to. */
 async function planStageEdits(
   tx: DbTransaction,
@@ -2376,15 +2395,7 @@ async function planStageEdits(
   // updateStage held the namespace and waited on the row.
   let rows = await stagedRowsNamed(tx, actor, ids);
   assertRowsAsRead(ids, versions, rows);
-  // The rows' stored drafts too, for the reason `updateStage` gives.
-  await lockStagedDraftReferences(
-    tx,
-    actor,
-    rows.flatMap(({ draft }) => [
-      patchedStageDraft(draft as Record<string, unknown>, patch),
-      draft,
-    ]),
-  );
+  await lockStagedDraftReferences(tx, actor, namedInEdit(rows, patch));
   if (write) {
     // Now the rows, under the locks, and held to their versions again: one
     // edited between the read and here is stale, not a row to silently edit on
@@ -2607,6 +2618,18 @@ export async function bulkEditStages(
           rows: "staged rows",
           done: "changed",
           agent: "Call list_staged_transactions to read them again.",
+        },
+        async (tx, batch) => {
+          const waiting = await stagedRowsNamed(
+            tx,
+            actor,
+            batch.map((row) => row.id),
+          );
+          // One that changed is refused in its turn. Asked of here, a row that is
+          // a split by now would refuse the rest of the batch with it.
+          const versions = new Map(batch.map(({ id, version }) => [id, version]));
+          const unchanged = waiting.filter((row) => row.version === versions.get(row.id));
+          await lockStagedDraftReferences(tx, actor, namedInEdit(unchanged, patch));
         },
       );
       return stageEditResult(edited, false);

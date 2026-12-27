@@ -595,6 +595,13 @@ one table in one statement by id. Until 0.2.3 a category merge took the splits
 after the other entries, and PostgreSQL could end it as a deadlock beside a mass
 delete or a merge of payees.
 
+A batch that goes in a row at a time, because one of its rows changed after it
+was checked, is one transaction and keeps every lock each row takes. So it takes
+the whole batch's first, in the order above (`hold`, which `writeRows` in
+`src/server/services/batches.ts` is given), or the second row's account would
+come after the first row's payees. A new kind of divided write needs one too,
+unless it takes the same locks for every row.
+
 A sixth lock now sits in that range and is **not** part of the ordering.
 `lockBillingState` (`src/server/services/helpers.ts:515-531`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
@@ -617,6 +624,9 @@ what a merge is holding");
 the first of those files again for the order of rows, with a second connection
 holding the one that comes first ("takes the entries of a category merge in one
 order, split or not" and "takes recurrences before templates in a tag merge");
+`tests/integration/bulk-batches.integration.test.ts` for a batch written a row
+at a time ("holds nothing a mass edit of single rows would make somebody wait
+for", and the same of a mass delete);
 `tests/service-transactions.test.ts` for the two orders no recorder can see,
 read from the source — the duplicate fingerprint in `setTransactionDeleted` and
 the order both batches of a commit lock their rows in. `tests/integration/duplicate-lock.integration.test.ts`

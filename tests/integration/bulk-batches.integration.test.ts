@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
+import { Client as PgClient } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { serializeLedgerFile } from "../../src/shared/ledger-file.js";
@@ -52,14 +53,15 @@ const person = async (): Promise<Person> => {
   return { actor, accountId: account.id, categoryId: category.id };
 };
 
-const csv = [
-  "Date,Payee,Amount",
-  ...Array.from({ length: ROWS }, (_, row) => `2026-02-01,Shop ${row},-1.00`),
-].join("\n");
+const csv = (count: number) =>
+  [
+    "Date,Payee,Amount",
+    ...Array.from({ length: count }, (_, row) => `2026-02-01,Shop ${row},-1.00`),
+  ].join("\n");
 
-const stageAll = async ({ actor, accountId }: Person, key = randomUUID()) =>
+const stageAll = async ({ actor, accountId }: Person, key = randomUUID(), count = ROWS) =>
   (await stageCsv(actor, {
-    csv,
+    csv: csv(count),
     fileName: "statement.csv",
     idempotencyKey: key,
     defaultAccountId: accountId,
@@ -72,8 +74,8 @@ const everyRow = (stagedIds: string[]) => ({
   expectedVersions: Object.fromEntries(stagedIds.map((id) => [id, 1])),
 });
 
-const commitAll = async (someone: Person, key = randomUUID()) => {
-  const { stagedIds } = await stageAll(someone);
+const commitAll = async (someone: Person, key = randomUUID(), count = ROWS) => {
+  const { stagedIds } = await stageAll(someone, randomUUID(), count);
   return (await commitStages(someone.actor, {
     ...everyRow(stagedIds),
     allowDuplicates: false,
@@ -420,6 +422,119 @@ integration("a bulk write of more rows than one transaction takes", { timeout: 1
     await expect(commitStages(who.actor, request)).rejects.toMatchObject(left);
     expect(await written(who, "ledger_transaction")).toBe(ROWS - 1);
     expect(await saidTwice(who)).toBe(0);
+  });
+
+  /**
+   * A batch with a row that changed goes in a row at a time, in one transaction
+   * that keeps every lock it takes. Taking each row's own as it comes to it puts
+   * the second row's account after the first row's payees, and a new entry on
+   * that account, holding it and waiting for the payees, ends one of the two as
+   * a deadlock.
+   */
+  it.each([
+    { name: "a mass edit", act: "edit" as const },
+    { name: "a mass delete", act: "delete" as const },
+  ])("holds nothing $name of single rows would make somebody wait for", async ({ act }) => {
+    const who = await person();
+    const other = await createAccount(who.actor, {
+      name: "Savings",
+      type: "savings",
+      currency: "USD",
+      openingDate: "2025-01-01",
+      openingBalance: "0",
+    });
+    const [first, last] = [who.accountId, other.id].sort() as [string, string];
+    // One whole batch, and a second that is quick to write a row at a time.
+    const count = 520;
+    const { committed } = await commitAll(who, randomUUID(), count);
+    const ids = committed.map((row) => row.transactionId).sort();
+    const move = (moved: string[], accountId: string) =>
+      bulkEditTransactions(who.actor, {
+        selection: { mode: "ids", items: moved.map((id) => ({ id, expectedVersion: 1 })) },
+        patch: { accountId },
+        allowDuplicates: true,
+        idempotencyKey: randomUUID(),
+      });
+    // Every entry on the account that comes last, but one far into the second
+    // batch, so that it is met after the others' locks are held.
+    const [far, touched] = [ids[510]!, ids[515]!];
+    const elsewhere = last === who.accountId ? [far] : ids.filter((id) => id !== far);
+    for (let start = 0; start < elsewhere.length; start += 500) {
+      await move(elsewhere.slice(start, start + 500), other.id);
+    }
+
+    // The first batch stops at a gate and changes a row of the second, which
+    // by then has been checked.
+    await getDb().execute(
+      sql.raw(`
+      alter sequence rows_seen restart;
+      create or replace function touch_once() returns trigger language plpgsql as $$
+      begin
+        if nextval('rows_seen') = 1 then
+          perform pg_advisory_xact_lock(4242);
+          update ledger_transaction set version = version + 1 where id = '${touched}';
+        end if;
+        return new;
+      end $$;
+      create trigger touch_once before update on ledger_transaction
+        for each row execute function touch_once();
+    `),
+    );
+    const { rows } = await getDb().execute<{ id: string; version: number }>(
+      sql`select id, version from ledger_transaction where user_id = ${who.actor.userId}`,
+    );
+    const selection = {
+      mode: "ids" as const,
+      items: rows.map(({ id, version }) => ({ id, expectedVersion: version })),
+    };
+    const beside = new PgClient({ connectionString: process.env.DATABASE_URL });
+    await beside.connect();
+    const waiting = () =>
+      expect
+        .poll(
+          async () =>
+            (
+              await beside.query(
+                `select 1 from pg_stat_activity
+                  where datname = current_database() and wait_event_type = 'Lock'`,
+              )
+            ).rowCount,
+          { timeout: 20_000 },
+        )
+        .toBe(1);
+    const named = (name: string) => `hashtextextended('${name}', 0)`;
+    const account = (id: string) => named(`account-reference:${who.actor.userId}:${id}`);
+    try {
+      await beside.query("select pg_advisory_lock(4242)");
+      const writing = (
+        act === "edit"
+          ? bulkEditTransactions(who.actor, {
+              selection,
+              patch: { notes: "Seen" },
+              allowDuplicates: true,
+              idempotencyKey: randomUUID(),
+            })
+          : bulkDeleteTransactions(who.actor, { selection, idempotencyKey: randomUUID() })
+      ).catch((error: unknown) => error);
+      await waiting();
+      await beside.query("begin");
+      await beside.query(`select pg_advisory_xact_lock(${account(first)})`);
+      await beside.query("select pg_advisory_unlock(4242)");
+      await waiting();
+      // What a new entry on the first account goes on to ask for.
+      const { rows: free } = await beside.query<{ last: boolean; payees: boolean }>(
+        `select pg_try_advisory_xact_lock(${account(last)}) as last,
+                pg_try_advisory_xact_lock(${named(`payees:${who.actor.userId}`)}) as payees`,
+      );
+      await beside.query("rollback");
+      expect(await writing).toMatchObject({
+        code: "CONFLICT",
+        details: { written: count - 1, refused: [{ id: touched, code: "STALE_VERSION" }] },
+      });
+      expect(free).toEqual([{ last: true, payees: true }]);
+    } finally {
+      await beside.end();
+    }
   });
 
   it("is written once when it is sent twice at the same moment", async () => {

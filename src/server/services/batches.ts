@@ -350,12 +350,19 @@ type RowsWritten<Done> = {
  * that refuses the action and nothing is written. Divided, the rest of its
  * batch still goes in and the row is named at the end, because one row somebody
  * touched must not leave thousands that nobody did unwritten.
+ *
+ * `hold` takes the locks the whole batch needs, in the order `helpers.ts` gives,
+ * and is asked before the rows go in one at a time. Each row's own come with it,
+ * and all of them are kept until the batch commits, so without this the second
+ * row's account was taken after the first row's payees. A write that takes the
+ * same locks for every row has none to hold.
  */
 export async function writeRows<Row extends { id: string }, Done>(
   batches: Batches,
   rows: readonly Row[],
   put: (tx: DbTransaction, rows: readonly Row[]) => Promise<Done[]>,
   words: RowsWritten<Done>,
+  hold?: (tx: DbTransaction, rows: readonly Row[]) => Promise<void>,
 ): Promise<Done[]> {
   const count = (tx: DbTransaction, done: readonly Done[]) => {
     if (words.counted) countAfterCommit(tx, () => words.counted!(done));
@@ -376,7 +383,7 @@ export async function writeRows<Row extends { id: string }, Done>(
         const left = before
           ? chunk.filter((row) => before.refused.some(({ id }) => id === row.id))
           : chunk;
-        const next = await putWhatCanBe(tx, left, put);
+        const next = await putWhatCanBe(tx, left, put, hold);
         count(tx, next.done);
         return { done: [...(before?.done ?? []), ...next.done], refused: next.refused };
       },
@@ -397,6 +404,7 @@ async function putWhatCanBe<Row extends { id: string }, Done>(
   tx: DbTransaction,
   rows: readonly Row[],
   put: (tx: DbTransaction, rows: readonly Row[]) => Promise<Done[]>,
+  hold?: (tx: DbTransaction, rows: readonly Row[]) => Promise<void>,
 ): Promise<RowsBatch<Done>> {
   try {
     let savepoint: DbTransaction | undefined;
@@ -415,6 +423,7 @@ async function putWhatCanBe<Row extends { id: string }, Done>(
       };
     }
   }
+  await hold?.(tx, rows);
   const done: Done[] = [];
   const refused: RefusedRow[] = [];
   for (const row of rows) {
