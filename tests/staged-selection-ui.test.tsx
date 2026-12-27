@@ -302,3 +302,145 @@ describe("staged transaction selection", () => {
     });
   });
 });
+
+/**
+ * A queue that rows leave, as they do: a commit or a delete takes the rows it
+ * names, and one naming a row that has gone is refused, whatever else it names.
+ */
+function stubLeavingQueue(rows: StagedTransaction[]) {
+  let waiting = rows;
+  const asked: string[][] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (init?.method === "POST") {
+        const { stagedIds, dryRun } = JSON.parse(String(init.body)) as {
+          stagedIds: string[];
+          dryRun?: boolean;
+        };
+        // Whether a category is suggested for any of them, which writes nothing.
+        if (dryRun) return json({ items: [] });
+        asked.push(stagedIds);
+        if (stagedIds.some((id) => !waiting.some((row) => row.id === id))) {
+          return json(
+            {
+              error: {
+                code: "NOT_FOUND",
+                message: "One or more of those staged rows were not found.",
+                details: { stagedIds },
+              },
+            },
+            404,
+          );
+        }
+        waiting = waiting.filter((row) => !stagedIds.includes(row.id));
+        return json({ deletedIds: stagedIds });
+      }
+      if (url.pathname === "/api/v1/staged-transactions") {
+        const of = url.searchParams.get("type");
+        const items =
+          url.searchParams.get("validity") === "duplicate"
+            ? []
+            : waiting.filter((row) => !of || row.draft.type === of);
+        return json({
+          items,
+          nextCursor: null,
+          page: 1,
+          pageSize: 200,
+          totalCount: items.length,
+          cursorAvailable: false,
+          totalPages: 1,
+        } satisfies PaginatedPage<StagedTransaction>);
+      }
+      if (url.pathname === "/api/v1/accounts") return json([checkingAccount]);
+      if (url.pathname === "/api/v1/categories") return json([]);
+      return json({ items: [], nextCursor: null });
+    }),
+  );
+  return asked;
+}
+
+describe("a selected row that leaves the queue by its own button", () => {
+  it.each([
+    ["Commit", async () => undefined],
+    [
+      "Delete",
+      async () => fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" })),
+    ],
+  ])("is not in the selection after %s", async (press, confirm) => {
+    const asked = stubLeavingQueue(pageOne);
+    renderStaging();
+    await screen.findByText("Visible one");
+    fireEvent.click(pageCheckbox());
+
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${press} Visible one`) }));
+    await confirm();
+    await waitFor(() => expect(screen.queryByText("Visible one")).toBeNull());
+    expect(screen.getByText("1 staged transaction selected")).toBeInTheDocument();
+
+    // Every press after it named the row that had gone, and was refused.
+    fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]).toEqual([pageOne[1]!.id]);
+  });
+});
+
+/**
+ * Taking every matching row walks the queue a page at a time, and there is time
+ * to do something else while it does.
+ */
+describe("selecting every matching row while something else is pressed", () => {
+  const walking = async () => {
+    stubStagedQueue();
+    const answer = globalThis.fetch;
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const { searchParams } = new URL(String(input), window.location.origin);
+        if (searchParams.get("page") === "2" && !searchParams.get("type")) await held;
+        return answer(input, init);
+      }),
+    );
+    renderStaging();
+    await screen.findByText("Visible one");
+    fireEvent.click(pageCheckbox());
+    fireEvent.click(selectAllMatching()!);
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("page=2"))).toBe(
+        true,
+      ),
+    );
+    return async () => {
+      letGo();
+      await held;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+  };
+
+  it("does not select the last filter's rows under the next one", async () => {
+    const finish = await walking();
+    fireEvent.change(screen.getByRole("combobox", { name: "Filter by type" }), {
+      target: { value: "withdrawal" },
+    });
+    await waitFor(() => expect(screen.queryByText(/transactions selected$/)).toBeNull());
+    await finish();
+    expect(screen.queryByText(/transactions selected$/)).toBeNull();
+  });
+
+  it("does not select what was cleared", async () => {
+    const finish = await walking();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    await finish();
+    expect(screen.queryByText(/transactions selected$/)).toBeNull();
+  });
+});

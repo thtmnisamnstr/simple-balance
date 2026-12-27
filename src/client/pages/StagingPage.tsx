@@ -430,6 +430,13 @@ export default function StagingPage() {
   const selectableRows = stages;
 
   const payeeSuggestions = usePayeeSuggestions(bulkValues.payee, bulkEditing && bulkEnabled.payee);
+  /**
+   * Which selection a walk over every matching row is for. A filter changed or
+   * the selection cleared while one is under way moves it on, or the rows of the
+   * filter before came back ticked under this one, a press away from being
+   * committed or deleted.
+   */
+  const walk = useRef(0);
 
   useEffect(() => {
     // A selection is accumulated rather than worked out, so there is nothing to
@@ -440,6 +447,7 @@ export default function StagingPage() {
     // drop the selection, rather than only the ones somebody remembered.
     // oxlint-disable-next-line react/set-state-in-effect
     setSelected(new Map());
+    walk.current += 1;
     setAllowDuplicates(false);
     setBulkEditing(false);
     // One about the selection goes with it. What a press did stays true.
@@ -580,11 +588,12 @@ export default function StagingPage() {
     },
     // What is left is in the queue as it is now, and choosing it again is what
     // the next attempt needs. The same goes for a row somebody changed since it
-    // was ticked: the selection holds the row it was ticked as, so every press
-    // after the first sent the version that had just been refused.
+    // was ticked, or that has left the queue: the selection holds the row it was
+    // ticked as, so every press after the first sent what had just been refused.
     onError: async (error) => {
-      const stale = error instanceof ApiClientError && error.code === "STALE_VERSION";
-      if (!stale && !leftRowsOut(error)) return;
+      const moved =
+        error instanceof ApiClientError && ["STALE_VERSION", "NOT_FOUND"].includes(error.code);
+      if (!moved && !leftRowsOut(error)) return;
       setSelected(new Map());
       await queryClient.invalidateQueries({ queryKey: ["staged"] });
     },
@@ -792,6 +801,7 @@ export default function StagingPage() {
    * on screen never changes underneath the user.
    */
   const selectAllMatching = async () => {
+    const mine = (walk.current += 1);
     setSelectingAll(true);
     setNotice(null);
     try {
@@ -806,6 +816,7 @@ export default function StagingPage() {
             page: String(current),
           })}`,
         );
+        if (walk.current !== mine) return;
         for (const stage of result.items) {
           if (collected.size >= MAX_BULK_STAGES) break;
           collected.set(stage.id, stage);
@@ -823,6 +834,7 @@ export default function StagingPage() {
         });
       }
     } catch (error) {
+      if (walk.current !== mine) return;
       // Without this the walk rejects into nothing and the bar simply stops
       // growing, with no way to tell that from having finished.
       setNotice({
@@ -1300,6 +1312,10 @@ export default function StagingPage() {
     // showing it neither announces again nor gives focus to.
     onMutate: (): void => clearLastAnswer(suggestionCheck, bulkMutation),
     onSuccess: async (_result, { stage, action }) => {
+      // Out of the selection as well as the queue: one that stayed in it was
+      // named by the next bulk press, which was refused whole for a row that
+      // has gone.
+      setSelected((current) => new Map([...current].filter(([id]) => id !== stage.id)));
       /*
        * 13.3, and the shape `web.md` 9.8 names: committing a row runs straight
        * from the row with no dialog unless it is a possible repeat, and the
@@ -1552,7 +1568,14 @@ export default function StagingPage() {
             >
               <Trash2 size={16} /> Delete selected
             </Button>
-            <Button type="button" variant="ghost" onClick={() => setSelected(new Map())}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                walk.current += 1;
+                setSelected(new Map());
+              }}
+            >
               Clear selection
             </Button>
             {duplicateSelected || duplicateCommitError ? (
