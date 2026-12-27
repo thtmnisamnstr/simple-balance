@@ -70,8 +70,7 @@ values to the kinds of thing they may be, and one empty table, distributed with
 the rest on a cluster. Building the indexes reads both tables once, about what
 `0026` cost on the way to 0.2.2. Nobody can read or write either table from then
 until the last of the fifteen is done, because all fifteen are one transaction.
-That was a third of a second with 400,000 transactions and 690,000 entries of
-history.
+That was 0.6 seconds with 400,000 transactions and a million entries of history.
 
 This is also the one that can meet a 0.2.2 server's own writes the wrong way
 round, on a rolling update. PostgreSQL then ends one of the two. If it is the
@@ -126,11 +125,11 @@ has filed.
 
 **The fifteenth, `0042_month_start.sql`, adds one empty table**, of the days
 people chose for their months to start on. On a cluster it is distributed with
-the rest.
+the rest. No budget is rewritten when somebody chooses one.
 
 **Wait for the last 0.2.2 server to stop before importing a file or using what
-is new**, on a rolling update or after going back. Ten things go wrong where a
-0.2.2 server answers instead, and only the third says so:
+is new**, on a rolling update or after going back. This is what goes wrong where
+a 0.2.2 server answers instead, and most of it says nothing:
 
 - It does not know the new CSV choices and leaves them out without a word. A
   file staged with **An amount without a minus is** money out has its purchases
@@ -157,12 +156,27 @@ is new**, on a rolling update or after going back. Ten things go wrong where a
 - It puts a part of a split that is in an account down as income or spending
   when it edits, restores or mass edits the entry, and does the same with a
   balance adjustment. This release finds those and puts them right by itself, as
-  it starts and every few minutes after, and the entry's history says so. One it
-  cannot put right is logged with its id: 0.2.2 lets somebody move a payment
-  onto the account one of its parts is in, and that has to be edited.
+  it starts and every few minutes after, and the entry's history says so. There
+  are two it cannot: a split that 0.2.2 moved onto the account one of its parts
+  is in, and one it moved to an account in another currency. Open those and
+  choose the accounts again. The log has each one's id, and exporting your
+  ledger names them by payee and date.
+- A balance adjustment it commits from Staged goes in as ordinary spending or
+  income, and nothing puts that right. Delete the entry and set the balance
+  again.
+- It cannot save a split that has a part with a minus sign, or give a category to
+  a part that is in an account. It refuses and changes nothing. It cannot write a
+  Simple Balance file for somebody who has the first; a CSV works.
+- It cannot commit a waiting row with a part in an account. A commit of many rows
+  with one of those among them puts none of them in.
+- It does not propose a recurring transaction that has tags or a part in an
+  account, and logs an error for it every few minutes. This release proposes it.
+- It fails an agent's `list_transaction_templates` and
+  `get_transaction_template` where a template has either.
 - It asks a budget that saves for a repeating bill for what one that saves up
   once would ask for. If it edits one, the bill's date becomes the first day of
-  its period and has to be set again, and taking the target off one fails.
+  its period and has to be set again. Taking the target off one, or turning it
+  into another kind of budget, fails and changes nothing.
 - It shows calendar months to somebody who chose the day their month starts on.
   The budgets it writes are right from either server.
 - It keeps no closing balance from a bank file it stages, so none is offered when
@@ -317,6 +331,8 @@ and every field is where it was.
   `duplicateCount` on the preview of a mass edit counts every row so marked.
 - `payees` in what `summarize_own_data` counts leaves out those only deleted
   entries name, and includes those only waiting rows do.
+- `decimalSeparator` left out of a CSV import is worked out from the whole
+  column. One that holds both `1.234` and `5,00` is read as 1234 and 5.00.
 
 **Some forecast and budget figures change, with the books as they were.** The
 forecast now counts transactions already dated ahead and budgets set on a group,
@@ -336,8 +352,9 @@ saying what is wrong with it.
 **A part of a split can now name an account, and then its `amount` may be
 negative.** Such a part has `accountId` and no category, in what the API and the
 tools answer and in `legs_json` in a CSV. A script that adds up the parts of a
-split as spending should leave those out. Nothing changes until somebody writes
-one.
+split as spending should leave those out. One that changes a split should send
+each part's `id` back with it, because a part sent without one is a new part and
+has no account. Nothing changes until somebody writes one.
 
 **0.2.2 refuses some Simple Balance files this release writes**, because it does
 not know a field in them: one with a tag, a link, a part of a split in an
@@ -376,14 +393,8 @@ register one without. And the code an approval ends in has to be traded while
 the person who gave it is still signed in to that browser. Where it was not, ask
 them to approve it again. An agent that is connected stays connected.
 
-**Going back to 0.2.2 is putting the old image back.** Its tables are kept up to
-date by this release, so agents connected under either stay connected, and it
-does not read the four new ones. Rows from a bank file stay as they are, with the
-limits above on `list_import_batches` and `list_audit_events`, which last. A
-transfer made of two records stays one, and 0.2.2 cannot take it apart or tell
-that the statement its second half came from has been imported. Tags, links and
-saved filters stay in the database, where 0.2.2 shows none of them. A program using
-`/api/v1` stops working, because 0.2.2 takes no token there.
+**Going back to 0.2.2 is putting the old image back.** [Rolling back from
+0.2.3](#rolling-back-from-023) says what that leaves behind.
 
 **`docs/citus-runbook.md` has a second step** for moving a database that is
 already on this release onto a cluster. A cluster that upgrades to it has nothing
@@ -2600,6 +2611,25 @@ means stopping the app and restoring the backup you took in step 2, unless the
 release you moved to says otherwise.
 
 This is the reason step 2 is not optional.
+
+### Rolling back from 0.2.3
+
+**Put the 0.2.2 image back. There is nothing to restore**, on `single` or on
+`ha`, with the ledger distributed or not. 0.2.2 runs on this release's schema,
+and this release keeps 0.2.2's own OAuth tables up to date, so agents connected
+under either stay connected. A program using `/api/v1` stops working, because
+0.2.2 takes no token there.
+
+What is new stays in the database, and 0.2.2 shows none of it: tags, links,
+saved filters, reconciliations, a loan's rate and payment, the day a month
+starts on and changes an agent proposed. Rows from a bank file stay as they are.
+A transfer made of two records stays one, and 0.2.2 cannot take it apart or tell
+that the statement its second half came from has been imported.
+
+What it does to an entry that uses something new is the list under **Wait for the
+last 0.2.2 server to stop**, in the notes for 0.2.3. If you go back and mean to
+upgrade again, do not commit a balance adjustment from Staged there, or edit a
+split with a part in an account, until you have.
 
 ### Rolling back from 0.2.0
 
