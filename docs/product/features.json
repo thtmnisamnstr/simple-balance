@@ -82,7 +82,7 @@
       "tier": "B",
       "rank": 4,
       "name": "Budgets that roll over",
-      "plain": "Set a limit per category, or let your last year of spending suggest them. What you do not spend can carry into next month, a bill that comes once a year is saved up for a little each month, and money you get refunded goes back into the budget it came out of.",
+      "plain": "Set a limit per category, or let your last year of spending suggest them. The month can start on the day you are paid. What you do not spend can carry into next month, a bill that comes once a year is saved up for a little each month, and money you get refunded goes back into the budget it came out of.",
       "why": "A budget that resets to zero every month is one people abandon in March.",
       "screen": "/budgets",
       "screenshot": "budgets"

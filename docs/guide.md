@@ -173,10 +173,10 @@ only its entries. **Import/Export** also makes a **Simple Balance file**: one
 file holding everything you wrote, accounts and their opening balances,
 categories and groups, every transaction with its splits and both sides of every
 transfer, templates with their reminders, recurring transactions, budgets, rows
-still waiting in Staged transactions, and your regional defaults and theme once
-you have chosen them. Records name each other by name rather than by an id that
-means something in only one copy, so the file means the same thing in our cloud
-app and in a copy you run yourself.
+still waiting in Staged transactions, and your regional defaults, your theme and
+the day your month starts once you have chosen them. Records name each other by
+name rather than by an id that means something in only one copy, so the file
+means the same thing in our cloud app and in a copy you run yourself.
 
 Take everything, with a box for each kind of record, or some accounts — their
 details alone, or with their transactions, all of them or a date range. Anything
@@ -216,9 +216,10 @@ brings both as they were. A file of more than
 choosing the file again after one stopped picks up where it left off. On the free plan, which
 keeps three accounts in use, you choose which of the file's new accounts arrive
 archived; their transactions wait in Staged until there is room to restore them.
-Your regional defaults and theme come from the file only where this copy has
-none of its own yet, or if you say so; your account takes your browser's
-timezone and currency the first time you open it, so you are usually asked.
+Your regional defaults, your theme and the day your month starts come from the
+file only where this copy has none of its own yet, or if you say so; your account
+takes your browser's timezone and currency the first time you open it, so you are
+usually asked.
 
 **Moving a file brings everything, into a ledger that holds nothing else.** A
 new sign-up on our cloud app, or a copy you have just set up yourself, has
@@ -612,6 +613,17 @@ and spent, with a table for each currency. Spending stops at today, so a month
 still to come has only its plan, and the sums at the start of a row are over
 finished months alone. A budget by the quarter or the year has rows of its own;
 one by the week belongs to no month, so it is left out and named.
+
+**Your month can start on the day you are paid.** Somebody paid on the 25th has
+February's money in January, and a month that starts on the 1st splits it from
+what it is for. Settings asks which day you are usually paid, and says before you
+save how long the month you are in will run and when the new ones start. Budgets,
+the year, the forecast, reports by month and ranges such as This month then go by
+those months, and call each by its days instead of by a name that is about other
+ones. No budget is rewritten and no month that is over changes, its carry
+included. Weeks, a statement, the year summary and any dates you type yourself
+are as they were. It is one fixed day: it does not move for a weekend, and it
+does not follow pay that comes twice a month or every two weeks.
 
 **A first set of budgets can come from what you spent.** "Set up from what you
 spent" lists each category with its average over your finished months, its

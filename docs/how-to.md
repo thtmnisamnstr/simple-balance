@@ -911,6 +911,29 @@ On a phone each budget shows those three figures, and **Show months** opens the
 rest. **Download CSV** gives you the same table as a file. A weekly budget
 belongs to no month, so it is left out and named at the bottom.
 
+### Start your month on the day you are paid
+
+If you are paid on the 25th, the money for February arrives in January, and a
+month that starts on the 1st counts it in the wrong one. Open **Settings**, find
+**When your month starts**, and answer **What day are you usually paid?** If it
+moves, choose the earliest day it can arrive.
+
+Before you save, the page says how long the month you are in will run and which
+day the new ones start. Nothing that has already happened changes: no budget, no
+transaction, and nothing a finished month carried over. Changing your mind later
+works the same way.
+
+From then on a month is called by its days, "Jan 25 – Feb 24, 2027". That goes
+for Budgets and the whole year, the forecast, reports grouped by month, and
+ranges such as **This month**. A quarter is three of these months, and a year is
+twelve of them. If you choose a day some months do not have, such as the 31st,
+those months start on their last day.
+
+It is one day a month. It does not move for a weekend, and it cannot follow pay
+that comes twice a month or every two weeks. Weeks keep to the calendar, and so
+does the year summary, because a tax return does. Any two dates you type stay
+the dates you typed.
+
 ### Grouping categories
 
 On **Categories**, press **Add group**. Every category row then has a **group

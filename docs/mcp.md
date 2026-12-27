@@ -561,7 +561,15 @@ looks like, so set it when asked and not otherwise.
 `suggestCategories` is whether a waiting row with no category is offered the one
 its payee was last filed under. It is on until somebody turns it off.
 
-`set_preferences` changes any of the four; what you leave out keeps its current
+`monthStartDay` is the day of the month this person's months start on, which is
+the 1st unless they chose another, usually the day they are paid. Budgets, the
+year, the forecast, a report grouped by month, quarter or year, and a saved
+filter such as This month all go by it. `monthStarts` is every day they chose,
+with the date the first month on each one starts, which can be still to come. A
+new day counts from the next month it can start. No month already over changes,
+and nor does the first day of the one under way, though its last day can.
+
+`set_preferences` changes any of the five; what you leave out keeps its current
 value. There is no version to check on this record and no undo beyond setting it
 back, so confirm it with the person first.
 
@@ -803,7 +811,8 @@ person agreed to on to `create_budget_plans`, which creates up to 500
 together or none of them, and refuses naming the one it could not create.
 
 `get_budget_year` is one year at once: planned and spent for every month of
-each budget, and what the finished ones came to. Spending stops at today, so a
+each budget, and what the finished ones came to. The year is the twelve months
+named January to December, wherever this person's months start. Spending stops at today, so a
 month still to come has its plan alone. A weekly budget belongs to no month and
 is named in `leftOut` instead.
 
@@ -833,9 +842,14 @@ in `unprojectable` rather than being counted as nothing.
 
 `list_budget_entries`, `set_budget_entry` and `delete_budget_entry` handle a
 single period, of a category or of a group that holds a budget of its own.
-Use one for a one-time change, such as a larger food budget in December.
-`periodStart` is truncated to the period unit, so any day inside the period
-names it.
+Use one for a one-time change, such as a larger food budget in December. Any day
+inside the period names it.
+
+`periodStart` in a reply is the period's name, always the first day of a calendar
+month, quarter or year, or a Monday. `start` and `end` beside it are its first
+and last day. The two starts differ for somebody whose month starts on another
+day: with the 25th, the month named `2027-02-01` runs from 25 January to 24
+February. So tell the person the days and never the name, and send back either.
 
 `move_budget_amount` takes an amount out of one budget and puts it in another
 for one period, both or neither, so the two still add up to what they did. It

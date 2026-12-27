@@ -102,8 +102,8 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Set a budget",
-      tools: ["create_budget_plan", "create_budget_plans"],
-      how: "One `create_budget_plan` per category, with `amount`, `periodUnit` month and `activeFrom`. It covers every period from then on until `activeTo` ends it. `create_budget_plans` sets several together, or none of them.",
+      tools: ["create_budget_plan", "create_budget_plans", "set_preferences"],
+      how: "One `create_budget_plan` per category, with `amount`, `periodUnit` month and `activeFrom`. It covers every period from then on until `activeTo` ends it. `create_budget_plans` sets several together, or none of them. For somebody whose month runs from payday, `monthStartDay` in `set_preferences` starts every month on that day.",
     },
     {
       step: "Read your budget",
