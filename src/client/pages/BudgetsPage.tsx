@@ -2170,8 +2170,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
           <Alert kind="info">
             You also budget by{" "}
             {listed((forecast.data?.otherPeriodUnits ?? []).map((u) => unitNoun[u]))}, and this
-            projection reads only {unitNoun[periodUnit].toLowerCase()}ly budgets. Change "Budgeting
-            by" above to see what the others intend.
+            projection reads only {unitNoun[periodUnit].toLowerCase()}ly budgets. Change “Budgeting
+            by” above to see what the others intend.
           </Alert>
         ) : null}
       </section>
