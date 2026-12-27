@@ -281,17 +281,24 @@ const withPartRows = ({ named, from, where }: { named: SQL; from: SQL; where: SQ
  * parts say on other accounts. Read again by its id rather than taken from the
  * row being listed, because a cluster refuses a correlated subquery whose own
  * `from` names no table.
+ *
+ * Whose row it is comes as a value, here and in everything below, and never from
+ * the row being listed or the entry beside it. A cluster sends a query to one
+ * person's shard only where it can read the person in every part of it; one that
+ * asks a row whose it is goes to a planner that refuses `grouping sets`, and then
+ * the queue answers nothing at all.
  */
-const isThisRow = sql`
-  waiting.user_id = ${stagedTransactions.userId} and waiting.id = ${stagedTransactions.id}`;
-const thisRow = withPartRows({
-  named: sql`waiting`,
-  from: sql`staged_transaction waiting`,
-  where: isThisRow,
-});
+const isThisRow = (userId: string) => sql`
+  waiting.user_id = ${userId} and waiting.id = ${stagedTransactions.id}`;
+const thisRow = (userId: string) =>
+  withPartRows({
+    named: sql`waiting`,
+    from: sql`staged_transaction waiting`,
+    where: isThisRow(userId),
+  });
 /** The same without its parts, for what is asked of the record and not of its money. */
-const thisWhole = sql`
-  ${readOf(sql`waiting`)} from staged_transaction waiting where ${isThisRow}`;
+const thisWhole = (userId: string) => sql`
+  ${readOf(sql`waiting`)} from staged_transaction waiting where ${isThisRow(userId)}`;
 
 /**
  * The two records each joined transfer was made of, as their statements have
@@ -299,7 +306,7 @@ const thisWhole = sql`
  * payee, so the other's are only here, and each statement may bring its own
  * again. A split a line was joined to says its own, so there is only the line.
  */
-const joinedHalves = (userId: SQL) => sql`
+const joinedHalves = (userId: string) => sql`
   select half.joined_into_id as transfer_id, half.committed_transaction_id as entry_id,
     half.created_at,
     ${movedBy({
@@ -328,14 +335,15 @@ const joinedHalves = (userId: SQL) => sql`
 `;
 
 /** The other rows still waiting beside this one. */
-const waitingBeside = withPartRows({
-  named: sql`beside`,
-  from: sql`staged_transaction beside`,
-  where: sql`
-    beside.user_id = ${stagedTransactions.userId}
-    and beside.status = 'staged'
-    and beside.id <> ${stagedTransactions.id}`,
-});
+const waitingBeside = (userId: string) =>
+  withPartRows({
+    named: sql`beside`,
+    from: sql`staged_transaction beside`,
+    where: sql`
+      beside.user_id = ${userId}
+      and beside.status = 'staged'
+      and beside.id <> ${stagedTransactions.id}`,
+  });
 
 /**
  * Two rows that each carry an origin from a Simple Balance file, and different
@@ -416,10 +424,10 @@ const OWN_REFERENCES = [sql`mine.duplicate_key`, sql`mine.arrival_key`];
  * that is still waiting, the transfer it went into. Every row but that transfer
  * counts the half as waiting, because its statement brought it and may again.
  */
-export const stagedRowRepeated = sql`coalesce(
+export const stagedRowRepeated = (userId: string) => sql`coalesce(
   (
-    select other.id from (${thisRow}) mine cross join (${waitingBeside}) other
-    join staged_transaction dated on dated.user_id = ${stagedTransactions.userId}
+    select other.id from (${thisRow(userId)}) mine cross join (${waitingBeside(userId)}) other
+    join staged_transaction dated on dated.user_id = ${userId}
       and dated.id = other.id
     where ${anyOf(saysTheSame(MINE, OTHER))} and not ${differentOrigins(MINE, OTHER)}
     order by dated.created_at, other.id
@@ -427,7 +435,7 @@ export const stagedRowRepeated = sql`coalesce(
   ),
   (
     select other.transfer_id
-    from (${thisRow}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
+    from (${thisRow(userId)}) mine, (${joinedHalves(userId)}) other
     where other.entry_id is null and other.transfer_id <> mine.id
       and ${anyOf(saysTheSame(MINE, OTHER))} and not ${differentOrigins(MINE, OTHER)}
     order by other.created_at, other.transfer_id
@@ -436,9 +444,9 @@ export const stagedRowRepeated = sql`coalesce(
 )`;
 
 /** The row that went into this one when the two were made one transfer. */
-export const joinedRowOf = sql`(
+export const joinedRowOf = (userId: string) => sql`(
   select half.id from staged_transaction half
-  where half.user_id = ${stagedTransactions.userId}
+  where half.user_id = ${userId}
     and half.joined_into_id = ${stagedTransactions.id}
     and half.status = 'joined'
   order by half.updated_at desc, half.id
@@ -491,11 +499,12 @@ const likeAnEntry = (mine: SQL, entryIs: "whole" | "part" = "whole") => {
 };
 
 /** The same of one entry at a time, where its parts have no rows of their own. */
-const likeAPartOf = (mine: SQL) => sql`(
+const likeAPartOf = (userId: string, mine: SQL) => sql`(
   entry.leg_count > 0
   and ${mine}.stands_for = 'whole'
   and ${mine}.type <> 'transfer'
   and ${partArrived(
+    userId,
     sql`entry`,
     sql`coalesce(${mine}.reached_account, ${mine}.left_account)`,
     sql`coalesce(${mine}.reached_amount, -${mine}.left_amount)`,
@@ -515,17 +524,18 @@ const inTheBooksNear = (mine: SQL) => sql`
   and not ${fromAnotherEntry(mine)}
 `;
 
-const committedMatch = (row: SQL, alike: SQL[]) => sql`(
+const committedMatch = (userId: string, row: SQL, alike: SQL[]) => sql`(
   select entry.id
   from (${row}) mine, ledger_transaction entry
-  where entry.user_id = ${stagedTransactions.userId}
+  where entry.user_id = ${userId}
     and ${inTheBooksNear(MINE)}
     and ${anyOf(alike)}
   order by abs(entry.date - mine.day), (entry.type::text = mine.type) desc, entry.date desc,
     entry.id
   limit 1
 )`;
-const likelyCommittedMatch = committedMatch(thisRow, [...likeAnEntry(MINE), likeAPartOf(MINE)]);
+const likelyCommittedMatch = (userId: string) =>
+  committedMatch(userId, thisRow(userId), [...likeAnEntry(MINE), likeAPartOf(userId, MINE)]);
 
 /**
  * The same of a transfer somebody joined, by either of the records it was made
@@ -545,13 +555,13 @@ const nearAJoinedHalf = (mine: SQL, half: SQL) => sql`
  * on that account still, and the transfer this row says where it is one itself:
  * two that share a half are two unless they agree on the other one too.
  */
-const holdsTheHalf = (mine: SQL, half: SQL, userId: SQL) => sql`exists (
+const holdsTheHalf = (mine: SQL, half: SQL, userId: string) => sql`exists (
   select 1 from ledger_transaction entry
   where entry.user_id = ${userId}
     and entry.id = ${half}.entry_id
     and (
       entry.type = 'transfer'
-      or ${hasPartOn(sql`entry`, sql`coalesce(${half}.reached_account, ${half}.left_account)`)}
+      or ${hasPartOn(userId, sql`entry`, sql`coalesce(${half}.reached_account, ${half}.left_account)`)}
     )
     and entry.deleted_at is null
     and (
@@ -565,12 +575,12 @@ const holdsTheHalf = (mine: SQL, half: SQL, userId: SQL) => sql`exists (
     )
 )`;
 
-const likelyJoinedMatch = sql`(
+const likelyJoinedMatch = (userId: string) => sql`(
   select other.entry_id
-  from (${thisRow}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
+  from (${thisRow(userId)}) mine, (${joinedHalves(userId)}) other
   where ${nearAJoinedHalf(MINE, OTHER)}
     and ${anyOf(sameMoney(MINE, OTHER))}
-    and ${holdsTheHalf(MINE, OTHER, sql`${stagedTransactions.userId}`)}
+    and ${holdsTheHalf(MINE, OTHER, userId)}
   order by other.said_day, other.entry_id
   limit 1
 )`;
@@ -581,10 +591,10 @@ const likelyJoinedMatch = sql`(
  * compared as it is staged, and this is what says so of one that was waiting
  * before the entry was here.
  */
-const referencedMatch = sql`(
+const referencedMatch = (userId: string) => sql`(
   select entry.id
-  from (${thisRow}) mine, ledger_transaction entry
-  where entry.user_id = ${stagedTransactions.userId}
+  from (${thisRow(userId)}) mine, ledger_transaction entry
+  where entry.user_id = ${userId}
     and entry.deleted_at is null
     and ${anyOf(
       OWN_REFERENCES.flatMap((own) =>
@@ -606,13 +616,13 @@ const referencedMatch = sql`(
  * rather than from the entries, because an index answers each and neither would
  * be used for the two asked as one.
  */
-const referencedPart = sql`(
+const referencedPart = (userId: string) => sql`(
   select entry.id
-  from (${thisRow}) mine, transaction_leg part, ledger_transaction entry
-  where part.user_id = ${stagedTransactions.userId}
+  from (${thisRow(userId)}) mine, transaction_leg part, ledger_transaction entry
+  where part.user_id = ${userId}
     and starts_with(mine.duplicate_key, ${EXTERNAL_KEY})
     and part.external_id = substr(mine.duplicate_key, ${EXTERNAL_KEY.length + 1})
-    and entry.user_id = ${stagedTransactions.userId}
+    and entry.user_id = ${userId}
     and entry.id = part.transaction_id
     and entry.deleted_at is null
     and not ${fromAnotherEntry(MINE)}
@@ -620,15 +630,17 @@ const referencedPart = sql`(
   limit 1
 )`;
 
-export const likelyDuplicateOfId = sql`coalesce(
-  ${referencedMatch}, ${referencedPart}, ${likelyCommittedMatch}, ${likelyJoinedMatch}
+export const likelyDuplicateOfId = (userId: string) => sql`coalesce(
+  ${referencedMatch(userId)}, ${referencedPart(userId)}, ${likelyCommittedMatch(userId)},
+  ${likelyJoinedMatch(userId)}
 )`;
 /**
  * Without the parts of a split. A line that is the other end of one is in no
  * record of its own yet, and offering to join the two is how it gets there.
  */
-const repeatsCommittedRow = sql`(
-  exists ${committedMatch(thisWhole, likeAnEntry(MINE))} or exists ${likelyJoinedMatch}
+const repeatsCommittedRow = (userId: string) => sql`(
+  exists ${committedMatch(userId, thisWhole(userId), likeAnEntry(MINE))}
+  or exists ${likelyJoinedMatch(userId)}
 )`;
 
 /**
@@ -659,7 +671,7 @@ const wholeQueue = (userId: string) => sql`
       where: sql`waiting.user_id = ${userId} and waiting.status = 'staged'`,
     }),
   )}),
-  half as materialized (${joinedHalves(sql`${userId}`)})
+  half as materialized (${joinedHalves(userId)})
 `;
 
 /**
@@ -814,7 +826,7 @@ const possibleDuplicates = (userId: string, asked: SQL, others: SQL) => sql`
         sql`half other`,
         sql`other.entry_id`,
         sql`${same} and ${nearAJoinedHalf(MINE, OTHER)}
-          and ${holdsTheHalf(MINE, OTHER, sql`${userId}`)}`,
+          and ${holdsTheHalf(MINE, OTHER, userId)}`,
       ),
     ),
   )}
@@ -870,26 +882,27 @@ const draftField = (field: string) => sql`(${stagedTransactions.draft} ->> ${fie
  * A split with a part on this row's account is the pair too. A deleted entry
  * settles nothing: what it held is in no balance.
  */
-const settledElsewhere = sql`(
-  ${repeatsCommittedRow}
+const settledElsewhere = (userId: string) => sql`(
+  ${repeatsCommittedRow(userId)}
   or exists (
     select 1 from ledger_transaction settled
-    where settled.user_id = ${stagedTransactions.userId}
+    where settled.user_id = ${userId}
       and settled.id = ${stagedTransactions.duplicateOfId}
       and settled.type::text in (${draftField("type")}, 'transfer')
       and settled.deleted_at is null
       and not ${hasPartOn(
+        userId,
         sql`settled`,
         sql`coalesce(${draftField("toAccountId")}, ${draftField("fromAccountId")})`,
       )}
   )
   or exists (
     select 1
-    from (${thisWhole}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
+    from (${thisWhole(userId)}) mine, (${joinedHalves(userId)}) other
     where ${anyOf(saysTheSame(MINE, OTHER))}
       and not exists (
         select 1 from ledger_transaction gone
-        where gone.user_id = ${stagedTransactions.userId}
+        where gone.user_id = ${userId}
           and gone.id = other.entry_id
           and gone.deleted_at is not null
       )
@@ -1165,7 +1178,7 @@ export const possibleTransferIds = (userId: string, frozen: readonly string[]) =
     from (select distinct id from pair) in_a_pair
     join staged_transaction
       on staged_transaction.user_id = ${userId} and staged_transaction.id = in_a_pair.id
-    where ${settledElsewhere}
+    where ${settledElsewhere(userId)}
   )
   select pair.id from pair
   where pair.id not in (select id from settled)
@@ -1252,7 +1265,7 @@ export const transferMatchesOf = (
           select ${stagedTransactions.id} from staged_transaction
           where ${stagedTransactions.userId} = ${userId}
             and ${stagedTransactions.id} in (select id from candidate where kind = 'staged')
-            and ${settledElsewhere}
+            and ${settledElsewhere(userId)}
         )`
   }
   order by candidate.other_currency, candidate.declined, candidate.days_apart, candidate.day,

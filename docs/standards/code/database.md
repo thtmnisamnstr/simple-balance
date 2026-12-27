@@ -458,8 +458,13 @@ that is not immutable inside a `CASE` or a `coalesce` in a write. `jsonb_agg` an
 `to_jsonb` are both such functions. The way to find those is to run the
 integration tier against a cluster, which `docs/citus.md` says how to do.
 
+The review queue is held to more. What it asks about its rows uses `grouping
+sets`, which a cluster takes only in a query it can send to one person's shard
+whole, so every table in one is held to the owner as a value and none asks the
+row beside it whose it is.
+
 *Checked by:* `tests/database-guide.test.ts`, over the raw SQL and the builder
-both.
+both, and `tests/queue-owner-by-value.test.ts` for the queue.
 
 ### 3.8 A query is planned for a ledger nobody has counted yet
 

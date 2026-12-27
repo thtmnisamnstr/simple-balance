@@ -67,12 +67,15 @@ export type PartLine = { accountId: string; type: EntryType; amount: string };
  * Whether a split put this much on that account's statement, in one part or in
  * all of its parts there taken together: `partLines`, for a query. The account
  * is compared as text, because a draft may hold anything in its place.
+ *
+ * The owner is a value rather than the entry's own, though they are the same:
+ * `staged-sql.ts` says what a cluster makes of the other.
  */
-export const partArrived = (entry: SQL, account: SQL, arrived: SQL): SQL => {
+export const partArrived = (userId: string, entry: SQL, account: SQL, arrived: SQL): SQL => {
   const inPart = arrivedInPart(entry, sql`part`);
   return sql`exists (
     select 1 from transaction_leg part
-    where part.user_id = ${entry}.user_id
+    where part.user_id = ${userId}
       and part.transaction_id = ${entry}.id
       and part.account_id::text = ${account}
     group by part.account_id
@@ -80,17 +83,18 @@ export const partArrived = (entry: SQL, account: SQL, arrived: SQL): SQL => {
   )`;
 };
 
-export const partMoved = (entry: SQL, { accountId, type, amount }: PartLine): SQL =>
+export const partMoved = (userId: string, entry: SQL, { accountId, type, amount }: PartLine): SQL =>
   partArrived(
+    userId,
     entry,
     sql`${accountId}::text`,
     sql`${type === "deposit" ? amount : `-${amount}`}::numeric`,
   );
 
 /** Whether a split has any part on that account at all. */
-export const hasPartOn = (entry: SQL, account: SQL): SQL => sql`exists (
+export const hasPartOn = (userId: string, entry: SQL, account: SQL): SQL => sql`exists (
   select 1 from transaction_leg part
-  where part.user_id = ${entry}.user_id
+  where part.user_id = ${userId}
     and part.transaction_id = ${entry}.id
     and part.account_id::text = ${account}
 )`;

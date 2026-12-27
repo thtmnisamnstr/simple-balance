@@ -2573,7 +2573,7 @@ async function assertBulkDuplicatesAllowed(
         eq(stagedTransactions.userId, actor.userId),
         eq(stagedTransactions.status, "joined"),
         inArray(sql`${stagedTransactions.draft} ->> 'date'`, [...writtenDates]),
-        stillHoldsTheHalf,
+        stillHoldsTheHalf(actor.userId),
         isNull(transactions.deletedAt),
       ),
     )
@@ -3684,7 +3684,7 @@ export async function findDuplicate(
             ? or(
                 isEntry(lineOf(draft)),
                 and(eq(transactions.type, "transfer"), moved(lineOf(draft))),
-                partMoved(sql`${transactions}`, lineOf(draft)),
+                partMoved(actor.userId, sql`${transactions}`, lineOf(draft)),
               )
             : undefined,
           ...parts.map((part) => isEntry(lineOf(part))),
@@ -3749,7 +3749,7 @@ export async function findDuplicate(
             : undefined,
           referencesOnly ? undefined : sameLine,
         ),
-        stillHoldsTheHalf,
+        stillHoldsTheHalf(actor.userId),
         isNull(transactions.deletedAt),
         exclusion,
         importOrigin === null
@@ -3769,9 +3769,10 @@ export async function findDuplicate(
  * part of a split on the account that half was on. One somebody has since made a
  * plain withdrawal again has neither.
  */
-const stillHoldsTheHalf = sql`(
+const stillHoldsTheHalf = (userId: string) => sql`(
   ${transactions.type} = 'transfer'
   or ${hasPartOn(
+    userId,
     sql`${transactions}`,
     sql`case ${stagedTransactions.draft} ->> 'type'
       when 'deposit' then ${stagedTransactions.draft} ->> 'toAccountId'

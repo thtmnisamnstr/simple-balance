@@ -849,7 +849,7 @@ function stageSortPlan(
     case "account":
       return paged(sql`(
         select lower(name) from ledger_account
-        where ledger_account.user_id = ${stagedTransactions.userId}
+        where ledger_account.user_id = ${userId}
           and ledger_account.id::text = coalesce(
             ${draft} ->> 'fromAccountId',
             ${draft} ->> 'toAccountId'
@@ -881,7 +881,7 @@ function stageSortPlan(
       return paged(sql`case when coalesce(${draft} ->> 'type', '') <> 'transfer' then lower(coalesce(
         (
           select category.name from category
-          where category.user_id = ${stagedTransactions.userId}
+          where category.user_id = ${userId}
             and category.id::text = ${shown} ->> 'categoryId'
         ),
         nullif(btrim(${shown} ->> 'categoryName'), '')
@@ -1148,10 +1148,10 @@ export async function listStages(actor: Actor, input: unknown): Promise<Paginate
       repeatsStagedRow: isAmong(repeatedInQueueIds(actor.userId)),
       // Whether its other half is here, waiting or in the books.
       possibleTransfer: isAmong(possibleTransferIds(actor.userId, frozen)),
-      joinId: sql<string | null>`${joinedRowOf}`,
+      joinId: sql<string | null>`${joinedRowOf(actor.userId)}`,
       // Which committed transaction it looks like, so the review can open the
       // pair without asking again.
-      likelyDuplicateOfId: sql<string | null>`${likelyDuplicateOfId}`,
+      likelyDuplicateOfId: sql<string | null>`${likelyDuplicateOfId(actor.userId)}`,
       // The ordering expression itself, so a cursor carries the value the
       // comparison was actually made against.
       cursorSort: plan.sortValue ?? sql`null`,
@@ -1192,7 +1192,7 @@ export async function getStage(actor: Actor, id: string) {
   const [row] = await getDb()
     .select({
       ...getTableColumns(stagedTransactions),
-      joinId: sql<string | null>`${joinedRowOf}`,
+      joinId: sql<string | null>`${joinedRowOf(actor.userId)}`,
     })
     .from(stagedTransactions)
     .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
@@ -1231,8 +1231,8 @@ export async function getStagedDuplicateReview(actor: Actor, id: string) {
   const [row] = await db
     .select({
       ...getTableColumns(stagedTransactions),
-      likelyDuplicateOfId: sql<string | null>`${likelyDuplicateOfId}`,
-      repeats: sql<string | null>`${stagedRowRepeated}`,
+      likelyDuplicateOfId: sql<string | null>`${likelyDuplicateOfId(actor.userId)}`,
+      repeats: sql<string | null>`${stagedRowRepeated(actor.userId)}`,
     })
     .from(stagedTransactions)
     .where(and(eq(stagedTransactions.id, id), eq(stagedTransactions.userId, actor.userId)))
