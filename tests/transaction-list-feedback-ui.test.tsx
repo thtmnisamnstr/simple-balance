@@ -586,6 +586,77 @@ describe("an entry added from the list", () => {
       "/transactions?preset=custom&start=2026-08-03&end=2026-08-03",
     );
   });
+
+  it("is said to be missing from a template's list, where it was not made from it", async () => {
+    open({ ...saves("2026-07-20"), fixedTemplateId: id(5) });
+    await add("2026-07-20");
+    expect(
+      await screen.findByText(/^Added “Bakery”, Jul 20, 2026\. This list does not show it\./),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("an entry edited from the list", () => {
+  const mortgage: Account = { ...checking, id: id(3), name: "Mortgage", type: "loan" };
+  const part = (n: number, over: Partial<Transaction["legs"][number]>) => ({
+    id: id(n),
+    categoryId: null,
+    category: null,
+    accountId: null,
+    account: null,
+    amount: "6.17",
+    note: null,
+    ...over,
+  });
+  const principal = part(61, { accountId: mortgage.id, account: mortgage });
+  const split = (...legs: Transaction["legs"]) =>
+    spent(60, "Lender", { categoryId: null, category: null, legs });
+  const interest = part(62, { categoryId: groceries.id, category: groceries });
+  /** Opens the entry the list has, and saves it with the server answering this one. */
+  const save = async (
+    before: Transaction,
+    after: Transaction,
+    props: Partial<ComponentProps<typeof TransactionBrowser>> = {},
+  ) => {
+    const { to } = open({
+      items: () => [before],
+      totalCount: 1,
+      accounts: [checking, mortgage],
+      answer: ({ method, path }) =>
+        method === "PUT" && path === `/transactions/${before.id}`
+          ? Response.json({ ...after, version: 4 })
+          : undefined,
+      ...props,
+    });
+    await boxes();
+    if (!props.fixedAccountId) {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Uncategorized only" }));
+    }
+    press(new RegExp(`^Edit ${before.payee}`));
+    const dialog = inDialog("Edit transaction");
+    fireEvent.change(dialog.getByLabelText("Payee"), { target: { value: `${before.payee}.` } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(to(`/transactions/${before.id}`)).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  const gone = () => screen.queryByText(/This list does not show it/);
+
+  it("is still on the page of an account one of its parts is in", async () => {
+    const payment = split(interest, principal);
+    await save(payment, payment, { fixedAccountId: mortgage.id });
+    expect(gone()).toBeNull();
+  });
+
+  it.each([
+    ["a part moved to an account", split(interest, principal)],
+    [
+      "a balance adjustment",
+      spent(60, "Lender", { categoryId: null, category: null, adjustment: true }),
+    ],
+  ])("has left the uncategorized ones as %s", async (_what, after) => {
+    await save(split(interest, part(61, {})), after);
+    expect(gone()).toBeInTheDocument();
+  });
 });
 
 describe("rows still here from the last answer", () => {

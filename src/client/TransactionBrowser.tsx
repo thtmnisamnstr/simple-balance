@@ -1124,20 +1124,32 @@ export function TransactionBrowser({
 
   /** Why this list does not show an entry that has just been saved, if it does not. */
   const hiddenHere = (entry: Transaction) => {
-    const on = [entry.sourceAccountId, entry.destinationAccountId];
+    // The parts the list is about, and the accounts it has an entry on, as
+    // `transactionFilterConditions` reads both: a list by category has a split on
+    // the account the split is on, and any other has it on each a part is in.
+    const parts = entry.legs.filter((leg) =>
+      fixedCategoryId
+        ? leg.categoryId === fixedCategoryId
+        : !uncategorized || !(leg.categoryId || leg.accountId),
+    );
+    const on = [
+      entry.sourceAccountId,
+      entry.destinationAccountId,
+      ...(fixedCategoryId || uncategorized ? [] : parts.map((leg) => leg.accountId)),
+    ];
+    const tagged = [entry, ...parts].flatMap((one) => (one.tags ?? []).map((tag) => tag.id));
     const said = [entry.payee, entry.description, entry.notes].join("\n").toLowerCase();
     if (outsideRange(entry.date, range)) return "It is outside the dates shown here.";
     const listed =
       (!type || entry.type === type) &&
       (!accountIds.length || accountIds.some((id) => on.includes(id))) &&
       (!fixedAccountId || on.includes(fixedAccountId)) &&
-      (!tagIds.length || everyTag(entry).some((tag) => tag.id && tagIds.includes(tag.id))) &&
-      (!fixedCategoryId ||
-        entry.category?.id === fixedCategoryId ||
-        entry.legs.some((leg) => leg.categoryId === fixedCategoryId)) &&
+      (!tagIds.length || tagIds.some((id) => tagged.includes(id))) &&
+      (!fixedCategoryId || entry.category?.id === fixedCategoryId || parts.length > 0) &&
       (!uncategorized ||
         (entry.type !== "transfer" &&
-          (entry.legs.length ? entry.legs.some((leg) => !leg.categoryId) : !entry.category))) &&
+          (entry.legs.length ? parts.length > 0 : !(entry.category || entry.adjustment)))) &&
+      (!fixedTemplateId || entry.templateId === fixedTemplateId) &&
       (!fixedPayee || normalizeHumanName(entry.payee) === normalizeHumanName(fixedPayee)) &&
       said.includes(search.trim().toLowerCase());
     return listed ? null : "This list does not show it.";
