@@ -17,6 +17,7 @@ const person = {
 const today = todayIn(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 
 let page: Page;
+let accountId: string;
 
 async function post(path: string, data: unknown) {
   const response = await page.request.post(path, {
@@ -47,6 +48,11 @@ test.beforeAll(async ({ browser }) => {
     openingBalance: "100.00",
     openingDate: today,
   });
+  accountId = account.id;
+  await post(`/api/v1/accounts/${accountId}/reconciliations`, {
+    statementDate: today,
+    statementBalance: "80.00",
+  });
   const category = await post("/api/v1/categories", { name: "Groceries", kind: "expense" });
   await post("/api/v1/budget-plans", {
     categoryId: category.id,
@@ -72,7 +78,12 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => page.close());
 
 /** Every dialog that is a form, the press that opens it, and its first field. */
-const FORMS: { what: string; at: string; open: (on: Page) => Promise<void>; field: string }[] = [
+const FORMS: {
+  what: string;
+  at: string | (() => string);
+  open: (on: Page) => Promise<void>;
+  field: string;
+}[] = [
   {
     what: "New account",
     at: "/accounts",
@@ -87,6 +98,18 @@ const FORMS: { what: string; at: string; open: (on: Page) => Promise<void>; fiel
       await on.getByRole("button", { name: "Edit" }).click();
     },
     field: "Account name",
+  },
+  {
+    what: "Update balance",
+    at: () => `/accounts/${accountId}`,
+    open: (on) => on.getByRole("button", { name: "Update balance" }).click(),
+    field: "Day",
+  },
+  {
+    what: "Change statement",
+    at: () => `/accounts/${accountId}/reconcile`,
+    open: (on) => on.getByRole("button", { name: "Change statement" }).click(),
+    field: "Statement date",
   },
   {
     what: "Add transaction",
@@ -156,7 +179,7 @@ const FORMS: { what: string; at: string; open: (on: Page) => Promise<void>; fiel
 
 for (const { what, at, open, field } of FORMS) {
   test(`${what} opens with the cursor in ${field}`, async () => {
-    await page.goto(at);
+    await page.goto(typeof at === "string" ? at : at());
     await open(page);
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();

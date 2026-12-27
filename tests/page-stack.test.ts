@@ -376,7 +376,8 @@ describe("a scrolling table", () => {
     // what happens to each kind of record, and every record on request.
     // Seventeen with the example ledger's one table, drawn twice. Twenty with
     // the year summary, a statement's entries, and the entries behind a figure.
-    expect(checked).toBe(20);
+    // Twenty-two with an account's reconciliations and the entries of one.
+    expect(checked).toBe(22);
   });
 });
 

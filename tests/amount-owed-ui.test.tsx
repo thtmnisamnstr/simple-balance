@@ -99,6 +99,8 @@ function show(address: string, page: ReactElement, path: string, reply = stateme
           ],
         });
       if (pathname.endsWith("/statement")) return Response.json(reply);
+      if (pathname.endsWith("/reconciliations"))
+        return Response.json({ items: [], totalCount: 0, offer: null });
       if (pathname === "/api/v1/saved-filters" || pathname === "/api/v1/tags")
         return Response.json({ items: [], nextCursor: null });
       return Response.json([]);

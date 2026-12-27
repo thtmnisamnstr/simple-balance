@@ -46,6 +46,8 @@ const FORMATTERS = [
   "bucketLabel",
   // Formats the date it is given (`notice.tsx`).
   "rowName",
+  // Formats the day it is given (`Reconciliations.tsx`).
+  "adjustingEntry",
 ];
 /** An identifier path: `period.start`, `forecast.data?.from`. */
 const ACCESS = /[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+/g;

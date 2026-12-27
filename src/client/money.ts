@@ -13,6 +13,7 @@
 
 import type { DecimalSeparator } from "../shared/amounts.js";
 import { presentBalance, type UserAccountType } from "../shared/domain.js";
+import type { LedgerFigures } from "../shared/ledger-file-import.js";
 
 let isoCurrencyCodes: Set<string> | null = null;
 
@@ -564,6 +565,16 @@ export function formatDate(value: string) {
     }).format(day),
   );
 }
+
+/** How a card's or a loan's balance is said, since nobody types the ledger's minus sign for a debt. */
+export type LiabilitySide = "owed" | "credit";
+
+/**
+ * Money and days as the browser writes them, for a sentence the server and a
+ * page both say (common.md: formatted, never raw). The server writes the same
+ * one canonically.
+ */
+export const FIGURES: LedgerFigures = { money: formatMoney, date: formatDate };
 
 /**
  * A reminder's time of day, "HH:MM" as stored, in the reader's own clock

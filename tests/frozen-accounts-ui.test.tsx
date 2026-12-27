@@ -745,7 +745,9 @@ describe("a frozen account's own page", () => {
         ? Response.json(FROZEN)
         : url.pathname.endsWith("/balances")
           ? Response.json({})
-          : undefined,
+          : url.pathname.endsWith("/reconciliations")
+            ? Response.json({ items: [], totalCount: 0, offer: null })
+            : undefined,
     );
     window.history.replaceState(null, "", `/accounts/${FROZEN.id}`);
     render(

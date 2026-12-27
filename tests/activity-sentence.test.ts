@@ -124,6 +124,22 @@ describe("activitySentence", () => {
     ).toBe("transaction “Kiosk” brought in deleted from a Simple Balance file");
   });
 
+  it.each([
+    ["create", "created"],
+    ["finish", "finished"],
+    ["reopen", "reopened"],
+    ["delete", "deleted"],
+    ["align", "brought back into line"],
+    ["set_balance", "recorded by setting a balance"],
+  ])("names the account a reconciliation is of, on %s", (operation, said) => {
+    expect(
+      activitySentence(
+        { operation, entityType: "reconciliation", after: { accountId: "a1" } },
+        new Map([["a1", "Checking"]]),
+      ),
+    ).toBe(`reconciliation “Checking” ${said}`);
+  });
+
   it("says both halves of the choice of accounts in use", () => {
     expect(
       activitySentence({
@@ -156,6 +172,8 @@ describe("activitySentence", () => {
         "src/server/services/billing.ts: the state a billing operation's idempotency row finishes in.",
       failed:
         "src/server/services/billing.ts: the state a billing operation's idempotency row finishes in.",
+      "account.stated_balance":
+        "src/server/services/reconciliations.ts: what a balance somebody set is filed under for a retry. The record of it is audited as set_balance.",
       "stage.bulkEdit":
         "src/server/services/staging.ts: what a staged mass edit's idempotency record is filed under. Each row it changes is audited as an update.",
     };

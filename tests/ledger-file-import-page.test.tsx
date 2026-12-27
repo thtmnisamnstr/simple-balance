@@ -313,6 +313,35 @@ describe("checking the file", () => {
     expect(addButton()).toBeEnabled();
   });
 
+  it("says what becomes of the balances an account was reconciled to, either way in", async () => {
+    stubServer({ facts: qualifying(factsOf()) });
+    renderImport();
+    const file = wholeLedger() as { accounts: Json[] };
+    const stated = {
+      kind: "stated",
+      statementBalance: "1000",
+      finishedAt: "2026-02-01T09:00:00.000Z",
+    };
+    file.accounts[0]!.reconciliations = [
+      { ...stated, statementDate: "2026-01-31" },
+      { ...stated, statementDate: "2026-02-28" },
+    ];
+    choose(file);
+    await screen.findByRole("button", { name: "Import this file" });
+    fireEvent.click(screen.getByRole("radio", { name: "Add it to this ledger" }));
+    expect(
+      screen.getByText(
+        "2 balances reconciled or set where the file came from are not added, because the transactions they were made of wait in Staged.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Move it into this ledger" }));
+    expect(
+      screen.getByText(
+        "2 balances reconciled or set where the file came from come too, with what was ticked.",
+      ),
+    ).toBeVisible();
+  });
+
   it("says how many transactions are already here, and skips them", async () => {
     const here = new Set([origin(1), origin(2), origin(101)]);
     stubServer({ facts: factsOf(), here });

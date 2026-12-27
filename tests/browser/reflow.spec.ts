@@ -184,9 +184,21 @@ async function seedDetails(page: Page): Promise<Fill> {
     amount: "6.50",
     fromAccountId: accountId,
   });
+  // One balance that was set, which leaves an adjusting entry behind it, and one
+  // statement still being ticked.
+  const agreed = await post(page, `/api/v1/accounts/${accountId}/stated-balances`, {
+    date: today,
+    balance: "250.00",
+    idempotencyKey: randomUUID(),
+  });
+  const reconciling = await post(page, `/api/v1/accounts/${accountId}/reconciliations`, {
+    statementDate: today,
+    statementBalance: "240.00",
+  });
   return {
     params: {
       accountId: [accountId],
+      reconciliationId: [reconciling.id, agreed.id],
       categoryId: [categoryId],
       clientId: [clientId],
       templateId: [template.id],

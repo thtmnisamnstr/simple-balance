@@ -36,6 +36,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SortDirection } from "../shared/domain.js";
+import { type isUnfiledAdjustment, unfiledLabel } from "../shared/adjustment.js";
 import { APP_NAME } from "../shared/version.js";
 import { PROGRESS_VERB, type ProgressEvent } from "../shared/progress.js";
 import { errorIssues, worthAskingAgain } from "./api.js";
@@ -2054,6 +2055,11 @@ export function TransferCategory() {
     </span>
   );
 }
+
+/** What a deposit or a withdrawal with no category says where one would be. */
+export const NoCategory = ({ entry }: { entry: Parameters<typeof isUnfiledAdjustment>[0] }) => (
+  <span className="subtle">{unfiledLabel(entry)}</span>
+);
 
 /**
  * A muted paragraph: the sentence under a control that says what it means.

@@ -136,6 +136,8 @@ const NEAR_MISS: Readonly<Record<string, string>> = {
     "A disabled-submit blocked reason, not a field error, and `web.md` 12.3 wants the first blocked reason rather than all of them. It sits in one conditional chain with 'Select at least one row.', 'Change at least one field above.' and 'Give the payee a name.', and is written in their grammar; dropping the table's bare 'Use YYYY-MM-DD' in here would read as a label beside four instructions.",
   "This cursor was issued for a different set of filters. Start again from the first page.":
     "A different situation, split out deliberately and argued where it is thrown: the caller changed a filter rather than the ordering, and the move that works is the same either way, but a message naming the sort when the sort is unchanged sends somebody looking in the wrong place. It is a candidate for a sixteenth row rather than a duplicate of the thirteenth.",
+  "The difference has changed since you read it, and details.difference is what it is now. Read the reconciliation again and tell the person what is unexplained before sending it.":
+    "Not a version conflict. A tick leaves the version alone, so what went stale is a figure the caller sent, which is not something to read again and resend: somebody agreed to post one amount and it is now another. The refusal carries the figure rather than a version, and says to go back to the person.",
 };
 
 /** The table, as `common.md` publishes it. */

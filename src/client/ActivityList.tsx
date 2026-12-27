@@ -7,6 +7,7 @@ import { agentPath } from "./agent-access.js";
 import {
   api,
   queryString,
+  type Account,
   type AuditEvent,
   type Category,
   type CategoryGroup,
@@ -78,6 +79,10 @@ const operationWords: Record<string, string> = {
   create_from_stage: "committed from the staged queue",
   commit: "committed",
   discard: "discarded",
+  finish: "finished",
+  reopen: "reopened",
+  set_balance: "recorded by setting a balance",
+  align: "brought back into line",
   join: "joined to another as one transfer",
   unjoin: "taken back out of a transfer",
   decline_transfer: "marked as not half of a transfer",
@@ -101,6 +106,7 @@ const entityWords: Record<string, string> = {
   connected_app: "agent connection",
   import_batch: "import",
   payee: "payee",
+  reconciliation: "reconciliation",
   recurrence: "recurring transaction",
   saved_filter: "saved filter",
   staged_transaction: "staged row",
@@ -126,7 +132,10 @@ function recordName(snapshot: unknown, names?: ReadonlyMap<string, string>): str
       ? (record.draft as Record<string, unknown>)
       : {};
   // A budget has no name of its own: it is the category or the group it is for.
-  const target = [record.categoryId, record.groupId].find((id) => typeof id === "string");
+  // Nor has a reconciliation, which is of an account.
+  const target = [record.categoryId, record.groupId, record.accountId].find(
+    (id) => typeof id === "string",
+  );
   const name = [
     record.name,
     record.payee,
@@ -168,7 +177,7 @@ function payeeMerge({ before, after }: Partial<Pick<AuditEvent, "before" | "afte
 export function activitySentence(
   event: Pick<AuditEvent, "operation" | "entityType"> &
     Partial<Pick<AuditEvent, "before" | "after">>,
-  /** What each category and group is called, by id, for a budget's line. */
+  /** What each category, group and account is called, by id, for a line about one of them. */
   names?: ReadonlyMap<string, string>,
 ) {
   const merged =
@@ -252,8 +261,15 @@ export function ActivityList({
     queryFn: () => api<CategoryGroup[]>("/api/v1/category-groups"),
     enabled: aboutBudgets,
   });
+  const accounts = useQuery({
+    queryKey: ["accounts", "including-archived"],
+    queryFn: () => api<Account[]>("/api/v1/accounts?includeArchived=true"),
+    enabled: items.some((event) => event.entityType === "reconciliation"),
+  });
   const names = new Map(
-    [...(categories.data ?? []), ...(groups.data ?? [])].map(({ id, name }) => [id, name] as const),
+    [...(categories.data ?? []), ...(groups.data ?? []), ...(accounts.data ?? [])].map(
+      ({ id, name }) => [id, name] as const,
+    ),
   );
   // Where the rows a "Show older" press brings in begin. When that press was
   // the last one there is, the button goes with them and focus would fall to

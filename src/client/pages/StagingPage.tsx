@@ -18,12 +18,19 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   isoDateSchema,
+  transactionDraftSchema,
   type CategoryKind,
   type EntryType,
   type ProposalSummary,
 } from "../../shared/domain.js";
 import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import { unfiled } from "../../shared/category-suggestions.js";
+import { unfiledLabel } from "../../shared/adjustment.js";
+import {
+  accountDatesIn,
+  agreedAccountsSentence,
+  agreedBalancesAmong,
+} from "../../shared/reconciliation.js";
 import {
   api,
   ApiClientError,
@@ -71,7 +78,14 @@ import {
   TransferCategory,
   useConfirm,
 } from "../components.js";
-import { formatDate, formatTimestamp, moneyLabel, movementSign, signedMoney } from "../money.js";
+import {
+  FIGURES,
+  formatDate,
+  formatTimestamp,
+  moneyLabel,
+  movementSign,
+  signedMoney,
+} from "../money.js";
 import { useTimezone } from "../timezone.js";
 import {
   CategoryKindQuestion,
@@ -486,6 +500,19 @@ export default function StagingPage() {
   const askingAbout = asking[0];
   const answered = () => setAskingAbout((waiting) => waiting.slice(1));
 
+  /**
+   * The balances somebody agreed that these rows have just changed. Said after
+   * and not asked before: nothing here was in the books to be agreed about.
+   */
+  const agreedByCommitting = (rows: readonly StagedTransaction[]) => {
+    const drafts = rows.flatMap(({ draft }) => {
+      const read = transactionDraftSchema.safeParse(draft);
+      return read.success ? [read.data] : [];
+    });
+    const changed = agreedBalancesAmong(accounts.data ?? [], accountDatesIn(drafts), null);
+    return agreedAccountsSentence(changed, FIGURES) ?? [];
+  };
+
   const bulkMutation = useMutation({
     // The rows that were asked about, not the selection as it is by now. A
     // search settles on a timer, which can empty the selection behind a question.
@@ -535,9 +562,14 @@ export default function StagingPage() {
       // queue is read again below, which is where each row's absence is shown.
       setNotice({
         kind: "success",
-        message: `${formatCount(rows.length)} staged ${rows.length === 1 ? "row" : "rows"} ${
-          action === "commit" ? "committed" : "deleted"
-        }.`,
+        message: [
+          `${formatCount(rows.length)} staged ${rows.length === 1 ? "row" : "rows"} ${
+            action === "commit" ? "committed" : "deleted"
+          }.`,
+          action === "commit" ? agreedByCommitting(rows) : [],
+        ]
+          .flat()
+          .join(" "),
       });
       setSelected(new Map());
       setAllowDuplicates(false);
@@ -1276,9 +1308,14 @@ export default function StagingPage() {
        */
       setNotice({
         kind: "success",
-        message: `${stage.draft.payee || "The staged row"} ${
-          action === "commit" ? "committed" : "deleted"
-        }.`,
+        message: [
+          `${stage.draft.payee || "The staged row"} ${
+            action === "commit" ? "committed" : "deleted"
+          }.`,
+          action === "commit" ? agreedByCommitting([stage]) : [],
+        ]
+          .flat()
+          .join(" "),
       });
       rowCommitKeys.current.clear();
       await refreshAfter();
@@ -1868,7 +1905,7 @@ export default function StagingPage() {
                           <button
                             type="button"
                             className="inline-edit"
-                            aria-label={`${category || "Uncategorized"}, edit the category of ${payee}`}
+                            aria-label={`${category || unfiledLabel(draft)}, edit the category of ${payee}`}
                             data-inline-trigger={`category:${stage.id}`}
                             onClick={() =>
                               openInline(
@@ -1880,7 +1917,7 @@ export default function StagingPage() {
                               )
                             }
                           >
-                            {category || "Uncategorized"}
+                            {category || unfiledLabel(draft)}
                           </button>
                         )}
                         {addsCategory && !inlineFor(stage, "category") ? (

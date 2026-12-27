@@ -239,6 +239,7 @@ describe("transaction mass selection", () => {
                 currencies: ["USD"],
                 frozenCount: 0,
                 frozenAccounts: [],
+                accountDates: [],
               }
             : {
                 count: 2,
@@ -250,6 +251,7 @@ describe("transaction mass selection", () => {
                 currencies: ["USD"],
                 frozenCount: 0,
                 frozenAccounts: [],
+                accountDates: [],
               };
           return jsonResponse(preview);
         }
@@ -662,6 +664,7 @@ describe("transaction mass selection", () => {
             currencies: ["USD"],
             frozenCount: 0,
             frozenAccounts: [],
+            accountDates: [],
           } satisfies TransactionBulkSelectionPreview);
         }
         if (url.pathname === "/api/v1/transactions/bulk-edit") {

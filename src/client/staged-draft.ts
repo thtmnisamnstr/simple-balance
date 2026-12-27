@@ -78,6 +78,8 @@ export type TransactionFormDraft = {
   templateId: string;
   tags: TagChoice;
   links: string[];
+  /** Here to make a balance right, and not money that came in or was spent. */
+  adjustment: boolean;
 };
 
 /**
@@ -192,6 +194,7 @@ export function draftForTransactionForm(input: unknown): TransactionFormDraft {
     templateId: stagedString(draft.templateId),
     tags: stagedTags(draft),
     links: stagedStrings(draft.links),
+    adjustment: draft.adjustment === true,
   };
 }
 

@@ -121,6 +121,33 @@ describe("the activity history", () => {
     expect(await screen.findByText(/budget plan “Groceries” edited/i)).toBeInTheDocument();
   });
 
+  it("asks which account a reconciliation is of, one put away too", async () => {
+    const finished: AuditEvent = {
+      ...event("r", ""),
+      entityType: "reconciliation",
+      operation: "finish",
+      before: { accountId: "a1" },
+      after: { accountId: "a1" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname, searchParams } = new URL(String(input), window.location.origin);
+        if (pathname === "/api/v1/audit-events") return Response.json(page([finished], null));
+        const all = pathname === "/api/v1/accounts" && searchParams.get("includeArchived");
+        return Response.json(all ? [{ id: "a1", name: "Old card" }] : []);
+      }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TimezoneProvider timezone="UTC">
+          <ActivityPage />
+        </TimezoneProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/reconciliation “Old card” finished/i)).toBeInTheDocument();
+  });
+
   /** A write made on another page is on this one the moment it is opened. */
   it("reads again each time it is opened", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000 } } });

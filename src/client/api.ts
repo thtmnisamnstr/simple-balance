@@ -41,6 +41,7 @@ import type {
   ForecastBasis,
   ImportBatchKind,
 } from "../shared/domain.js";
+import type { AgreedBalance } from "../shared/reconciliation.js";
 
 export class ApiClientError extends Error {
   code: string;
@@ -745,6 +746,15 @@ export type Account = {
    * afterward offer only the places that have opened up.
    */
   active?: boolean;
+  /**
+   * What it was last reconciled to, what somebody last set it to, and how many
+   * of its entries no finished reconciliation has ticked. That count is null
+   * where nothing ever was reconciled, so nobody is told to begin. Missing from
+   * a server of the release before, which reads the same way.
+   */
+  reconciledTo?: AgreedBalance | null;
+  balanceSetTo?: AgreedBalance | null;
+  unreconciledCount?: number | null;
   version: number;
   balance: string;
   balancePresentation: { label: string; amount: string };
@@ -893,6 +903,8 @@ export type Transaction = {
   effectiveRate?: string | null;
   /** Set on a transfer made of two records, for taking it apart again. */
   joinId?: string | null;
+  /** Here to make a balance right. Counted as neither until it is filed. */
+  adjustment?: boolean;
   deletedAt?: string | null;
   /**
    * `legCount` is for a caller that asked for rows without their legs. Every
@@ -1240,6 +1252,7 @@ export type AccountStatement = {
     description: string | null;
     categories: string[];
     otherAccount: string | null;
+    adjustment?: true;
     amount: string;
     balance: string;
   }[];

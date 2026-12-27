@@ -33,6 +33,7 @@ import {
   type LedgerFileSelection,
 } from "../../shared/ledger-file.js";
 import { listed } from "../../shared/names.js";
+import { unfiledLabel } from "../../shared/adjustment.js";
 import { progressFraction, type ProgressEvent } from "../../shared/progress.js";
 import {
   decodeStatementBytes,
@@ -688,7 +689,11 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
    * category for, or an id this stage created a moment ago and the categories
    * list has not refetched yet.
    */
-  const categoryLabel = (categoryId: string | undefined, categoryName: string | undefined) => {
+  const categoryLabel = (
+    categoryId: string | undefined,
+    categoryName: string | undefined,
+    unfiled = "Uncategorized",
+  ) => {
     const known = categoryNames.get(categoryId ?? "");
     if (known) return known;
     const named = (categoryName ?? "").trim();
@@ -696,7 +701,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
     const created = result?.referenceResolution.categories.find(
       (item) => item.categoryId !== null && item.categoryId === categoryId,
     );
-    return created?.resolvedName ?? "Uncategorized";
+    return created?.resolvedName ?? unfiled;
   };
 
   /** Read the file as one was before, or as it is guessed with nothing to go by. */
@@ -1315,6 +1320,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                                 categoryLabel(
                                   stagedString(draft.categoryId),
                                   stagedString(draft.categoryName),
+                                  unfiledLabel(draft),
                                 )
                               )}
                             </td>
@@ -1408,7 +1414,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
               Import a file exported from Simple Balance into this ledger. Accounts, categories,
               templates, recurring transactions and budgets are created and transactions go to
               Staged for review. In an empty ledger, every transaction can optionally go straight
-              into the books.
+              into the books, with the reconciliations made of them.
             </p>
           </div>
         </div>

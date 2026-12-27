@@ -47,7 +47,13 @@ import {
   useConfirm,
 } from "../components.js";
 import { LongFigure } from "../LongFigure.js";
-import { formatMoney, isNegativeMoney, isPositiveMoney, compareMoney } from "../money.js";
+import {
+  compareMoney,
+  formatDate,
+  formatMoney,
+  isNegativeMoney,
+  isPositiveMoney,
+} from "../money.js";
 import { AccountForm } from "../forms.js";
 import { useToday } from "../timezone.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
@@ -477,6 +483,9 @@ export default function AccountsPage({ session }: { session: Session }) {
                         <span>{accountTypeLabels[account.type]}</span>
                         <h3>{account.name}</h3>
                         {account.institution ? <p>{account.institution}</p> : null}
+                        {account.reconciledTo ? (
+                          <p>Reconciled to {formatDate(account.reconciledTo.date)}</p>
+                        ) : null}
                       </div>
                       <footer>
                         <div>

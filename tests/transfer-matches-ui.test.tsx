@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Account } from "../src/client/api.js";
 import TransferMatchesPage from "../src/client/pages/TransferMatchesPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
@@ -58,11 +59,13 @@ function show(
     path = "/staged/transfers/staged-1",
     answer = () => ({ body: {} }),
     wider = [],
+    accounts = [],
   }: {
     queue?: string[];
     path?: string;
     answer?: (sent: { path: string; body: unknown }[]) => Answer;
     wider?: TransferMatch[];
+    accounts?: Partial<Account>[];
   } = {},
 ) {
   const sent: { path: string; body: unknown }[] = [];
@@ -83,6 +86,7 @@ function show(
           matchesTruncated: false,
         });
       }
+      if (url.pathname === "/api/v1/accounts") return Response.json(accounts);
       return Response.json({
         items: queue.map((id) => ({ id })),
         page: 1,
@@ -211,6 +215,31 @@ describe("reviewing the possible halves of a transfer", () => {
       false,
       true,
     ]);
+  });
+
+  it("says what joining does to a balance that was agreed, on the day the entry keeps", async () => {
+    const reconciledTo = (date: string) => ({
+      id: "checking",
+      name: "Checking",
+      type: "checking" as const,
+      currency: "USD",
+      reconciledTo: { date, balance: "900" },
+    });
+    // The row is dated the 6th and the entry the 9th, and the entry's day is
+    // the one the transfer gets, so a statement of the 8th is not touched.
+    const recorded = arrived({ kind: "committed" });
+    show([recorded, second], { accounts: [reconciledTo("2026-03-31")] });
+    await waitFor(async () =>
+      expect(await card("PAYMENT RECEIVED")).toHaveTextContent(
+        "You reconciled Checking to $900.00 on Mar 31, 2026. This takes $250.00 off what it held then.",
+      ),
+    );
+    // Two rows still in the queue change nothing by being joined.
+    expect(await card("THANK YOU")).not.toHaveTextContent("reconciled");
+    cleanup();
+    show([recorded], { accounts: [reconciledTo("2026-03-08")] });
+    expect(await card("PAYMENT RECEIVED")).toHaveTextContent("Joining changes this entry");
+    expect(screen.queryByText(/You reconciled/)).toBeNull();
   });
 
   it("shows other currencies and turned-down pairs only when somebody asks", async () => {

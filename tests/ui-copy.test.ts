@@ -265,8 +265,8 @@ describe("what the product says", () => {
    * a dialog with a verb in neither fails until somebody says which it is.
    */
   it("names the object of every confirmation, in red only when something goes", () => {
-    const TAKES_AWAY = new Set(["Delete", "Archive", "Merge", "Revoke", "Freeze"]);
-    const PUTS_IN_PLACE = new Set(["Restore", "Commit", "Switch", "Keep", "Bring"]);
+    const TAKES_AWAY = new Set(["Delete", "Archive", "Merge", "Revoke", "Freeze", "Discard"]);
+    const PUTS_IN_PLACE = new Set(["Restore", "Commit", "Switch", "Keep", "Bring", "Record"]);
     const wrong: string[] = [];
     let dialogs = 0;
     for (const file of sourceFiles("src/client")) {
@@ -1602,6 +1602,15 @@ describe("a read whose failure nothing on the page says", () => {
     [
       "src/client/ActivityList.tsx ActivityList groups",
       "The same name where a budget is for a group, on the same terms.",
+    ],
+    [
+      "src/client/ActivityList.tsx ActivityList accounts",
+      "Which account was reconciled, by name, on the same terms again.",
+    ],
+    [
+      "src/client/pages/ReconcilePage.tsx ReconcilePage accounts",
+      "What would bring a frozen account back, as on the account's own page. The account itself " +
+        "says it is frozen, and that read shows its failure.",
     ],
     [
       "src/client/pages/AccountDetailPage.tsx AccountDetailPage accounts",

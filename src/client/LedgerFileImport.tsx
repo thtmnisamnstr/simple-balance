@@ -25,7 +25,6 @@ import {
   planLedgerFileAdd,
   suggestLedgerRename,
   type LedgerDecisionAction,
-  type LedgerFigures,
   type LedgerFileDecision,
   type LedgerFileDrift,
   type LedgerFileFacts,
@@ -73,7 +72,7 @@ import {
   Skeleton,
 } from "./components.js";
 import { newIdempotencyKey } from "./idempotency.js";
-import { formatDate, formatMoney } from "./money.js";
+import { FIGURES, formatDate, formatMoney } from "./money.js";
 import { THEME_CHOICES } from "./pages/SettingsPage.js";
 import { Link } from "./router.js";
 
@@ -247,13 +246,6 @@ const MODE_CHOICES: Record<LedgerFileImportMode, { title: string; description: s
     description: "New records come in at once, and its transactions go to Staged for review.",
   },
 };
-
-/**
- * Money and days as this page writes them everywhere else, for the sentences
- * the shared planner and the move's refusals build (common.md: formatted,
- * never raw). The server writes the same sentences canonically.
- */
-const FIGURES: LedgerFigures = { money: formatMoney, date: formatDate };
 
 /** Names in quotes, the way a sentence here lists a few: "a", "b" and "c". */
 const quotedList = (names: readonly string[]) => listed(names.map((name) => `"${name}"`));
@@ -432,6 +424,9 @@ function rowSentences(plan: LedgerFilePlan, parts: number, file: LedgerFile): st
     rows.deleted > 0
       ? `${counted(rows.deleted, "deleted transaction")} in the file ${rows.deleted === 1 ? "is" : "are"} not added, because a row in Staged cannot be a deleted transaction.`
       : null,
+    rows.reconciliations > 0
+      ? `${counted(rows.reconciliations, "balance")} reconciled or set where the file came from ${rows.reconciliations === 1 ? "is" : "are"} not added, because the transactions ${rows.reconciliations === 1 ? "it was" : "they were"} made of wait in Staged.`
+      : null,
     // `postedAs` in the file: a refund written before its category was
     // widened. Reported rather than reproduced, because overriding the side
     // would be a second rule beside the one that decides it.
@@ -518,6 +513,9 @@ function moveSentences(plan: LedgerFilePlan, parts: number, file: LedgerFile): s
     // The page plans the whole file, which is the last part as far as the
     // planner is concerned, so its own count of recurring transactions held
     // back is always none; across parts, every one waits for the last.
+    rows.reconciliations > 0
+      ? `${counted(rows.reconciliations, "balance")} reconciled or set where the file came from ${rows.reconciliations === 1 ? "comes" : "come"} too, with what was ticked.`
+      : null,
     parts > 1 && recurring
       ? "Recurring transactions are created by the last part, so nothing they propose reaches Staged while the move is under way."
       : null,

@@ -1,3 +1,4 @@
+import { ADJUSTMENT_LABEL } from "../shared/adjustment.js";
 import type { AccountStatement } from "./api.js";
 import { isNegativeMoney, isZeroMoney } from "./money.js";
 import { linesToCsv } from "./report-csv.js";
@@ -38,7 +39,7 @@ export const statementOrigin = (entry: Entry) =>
 export const statementFiled = (entry: Entry) =>
   entry.otherAccount
     ? `${isNegativeMoney(entry.amount) ? "To" : "From"} ${entry.otherAccount}`
-    : entry.categories.join(", ") || null;
+    : entry.categories.join(", ") || (entry.adjustment ? ADJUSTMENT_LABEL : null);
 
 /** The statement as it is on screen: the sums, then a line for each entry. */
 export function statementCsv(statement: AccountStatement): string {

@@ -92,6 +92,9 @@ function stub(registerPayload: AccountRegister | "error" = register) {
         return Response.json(registerPayload);
       }
       if (url.pathname.endsWith("/balances")) return Response.json(balances);
+      if (url.pathname.endsWith("/reconciliations")) {
+        return Response.json({ items: [], totalCount: 0, offer: null });
+      }
       if (url.pathname === `/api/v1/accounts/${accountId}`) return Response.json(account);
       return Response.json([]);
     }),
@@ -380,6 +383,9 @@ describe("an account's own page", () => {
     vi.mocked(fetch).mockImplementation(async (input) => {
       const { pathname } = new URL(String(input), window.location.origin);
       if (pathname.endsWith("/balances")) return Response.json(balances);
+      if (pathname.endsWith("/reconciliations")) {
+        return Response.json({ items: [], totalCount: 0, offer: null });
+      }
       if (pathname === `/api/v1/accounts/${accountId}`)
         return Response.json({ ...account, ...over });
       return Response.json([]);

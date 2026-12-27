@@ -8,7 +8,12 @@ import {
   type TransferMatch,
   type TransferMatches,
 } from "../../shared/domain.js";
-import { api, ApiClientError, json, queryString } from "../api.js";
+import {
+  agreedBalanceChanges,
+  agreedBalanceSentence,
+  movementsOf,
+} from "../../shared/reconciliation.js";
+import { type Account, api, ApiClientError, json, queryString } from "../api.js";
 import {
   Alert,
   Badge,
@@ -17,9 +22,12 @@ import {
   formatCount,
   Note,
   PageHeader,
+  ReadFailures,
   Skeleton,
 } from "../components.js";
+import { AgreedBalanceWarning } from "../forms.js";
 import { retainedIdempotencyKey } from "../idempotency.js";
+import { FIGURES } from "../money.js";
 import { ReviewQueueNav, useReviewQueue } from "../review-queue.js";
 import { Link, Navigate, useParams } from "../router.js";
 import { halfAmount, HalfFacts } from "../TransferJoin.js";
@@ -101,6 +109,10 @@ export default function TransferMatchesPage() {
         })}`,
       ),
     enabled: Boolean(id),
+  });
+  const accounts = useQuery({
+    queryKey: ["accounts"],
+    queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
   // The button that asked for more goes when they arrive, and focus with it.
   const widerRead = wider && !matches.isPending;
@@ -245,6 +257,7 @@ export default function TransferMatchesPage() {
       ) : null}
       {failure ? <Alert takeFocus>{failure.message}</Alert> : null}
       {error ? <Alert>{error.message}</Alert> : null}
+      <ReadFailures reads={[["accounts", accounts.error]]} />
       {matches.error ? null : matches.isPending ? (
         <div className="duplicate-review">
           <Skeleton height={260} label="Looking for the other half…" />
@@ -277,6 +290,21 @@ export default function TransferMatchesPage() {
                     ? " Joining changes this entry in your books from what it is to a transfer."
                     : ""}
                 </Note>
+                {/* The entry keeps its day, so what is new is this row's money on that day. */}
+                {match.kind === "committed" ? (
+                  <AgreedBalanceWarning
+                    sentences={agreedBalanceChanges(
+                      accounts.data ?? [],
+                      [],
+                      movementsOf({
+                        ...half,
+                        date: match.date,
+                        fromAccountId: half.accountId,
+                        toAccountId: half.accountId,
+                      }),
+                    ).map((change) => agreedBalanceSentence(change, FIGURES))}
+                  />
+                ) : null}
                 <div className="duplicate-side-actions">
                   {match.declined ? null : (
                     <Button

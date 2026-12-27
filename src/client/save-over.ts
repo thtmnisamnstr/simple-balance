@@ -56,6 +56,8 @@ export function entrySaid(draft: Record<string, unknown>): Said {
         ? tagsSaid({ tagIds: stagedStrings(draft.tagIds), tagNames: stagedStrings(draft.tagNames) })
         : undefined,
     links: draft.links ? stagedStrings(draft.links) : undefined,
+    "balance adjustment box":
+      draft.adjustment === undefined ? undefined : draft.adjustment === true,
     "bank reference": "externalId" in draft ? text("externalId") : undefined,
     "receiving bank's reference":
       "destinationExternalId" in draft ? text("destinationExternalId") : undefined,

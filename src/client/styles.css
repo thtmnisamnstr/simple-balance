@@ -843,6 +843,7 @@ a {
    captioned button — the count beside Save on Accounts — gives that text a
    button's height, centered in it, so it keeps the line it had. */
 .form-actions:has(> .button-with-reason > .button-reason),
+.filter-bar:has(> .button-with-reason > .button-reason),
 .page-actions:has(> .button-with-reason > .button-reason),
 .modal-footer:has(> .button-with-reason > .button-reason) {
   align-items: flex-start;
@@ -2554,6 +2555,13 @@ input[type="radio"] {
 .selection-bar-actions {
   flex: 1 1 30rem;
   min-width: 0;
+}
+
+/* One button has nothing to wrap, so it keeps only its own width: the floor
+   sent the reconciliation's one button to a second line at 1280px, under a
+   difference with half the bar empty beside it. */
+.selection-bar-actions:where(:not(:has(> :nth-child(2), .button-reason))) {
+  flex-basis: auto;
 }
 
 /* A list's card: the frame around its table and the pager under it. The table
@@ -5663,6 +5671,12 @@ polyline.chart-line {
 .row-note {
   color: var(--muted);
   font-weight: 400;
+}
+
+.entry-says {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* Budgets.

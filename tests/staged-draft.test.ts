@@ -42,7 +42,15 @@ describe("malformed staged draft presentation", () => {
       destinationAmount: "",
       tags: { tagIds: [], tagNames: [], typed: "" },
       links: [],
+      adjustment: false,
     });
+  });
+
+  it("knows a balance adjustment by the one value the draft may say it with", () => {
+    const adjusts = (adjustment: unknown) =>
+      draftForTransactionForm({ type: "deposit", adjustment }).adjustment;
+    expect(adjusts(true)).toBe(true);
+    expect(["true", 1, null, undefined].map(adjusts)).toEqual([false, false, false, false]);
   });
 
   it("summarizes malformed known fields without returning objects to React", () => {

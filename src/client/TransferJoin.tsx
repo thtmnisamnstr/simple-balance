@@ -82,16 +82,21 @@ export function UndoJoin({
   });
   const undo = useMutation({
     mutationFn: ({ id, transfer }: TransferJoin) =>
-      api(`/api/v1/transfer-joins/${id}`, {
+      api<{ warnings?: string[] }>(`/api/v1/transfer-joins/${id}`, {
         ...json({ expectedVersion: transfer.version }),
         method: "DELETE",
       }),
-    onSuccess: async (_result, { transfer }) => {
+    onSuccess: async ({ warnings = [] }, { transfer }) => {
       onClose();
       onUndone(
-        transfer.kind === "committed"
-          ? "Transfer taken apart. One half is waiting in Staged again."
-          : "Transfer taken apart. Both halves are waiting again.",
+        [
+          transfer.kind === "committed"
+            ? "Transfer taken apart. One half is waiting in Staged again."
+            : "Transfer taken apart. Both halves are waiting again.",
+          // In the server's words, because only it knows what the transfer was
+          // changed to since the two were joined.
+          ...warnings,
+        ].join(" "),
       );
       await queryClient.invalidateQueries({
         predicate: ({ queryKey }) => queryKey[0] !== "transfer-joins",

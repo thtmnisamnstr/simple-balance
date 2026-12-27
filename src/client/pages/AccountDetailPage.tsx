@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowLeft, CalendarCheck, History, Landmark, Scale, TrendingUp } from "lucide-react";
-import { betweenPages, Link, useLocation, useParams } from "../router.js";
+import { betweenPages, Link, Navigate, useLocation, useParams } from "../router.js";
 import {
   api,
   queryString,
@@ -10,6 +10,7 @@ import {
   type AccountRegister,
 } from "../api.js";
 import {
+  Alert,
   Badge,
   Button,
   DateRangeBar,
@@ -29,6 +30,13 @@ import {
   isNegativeMoney,
 } from "../money.js";
 import { useDateRange } from "../date-range.js";
+import {
+  agreedFacts,
+  PastReconciliations,
+  reconcilePath,
+  UpdateBalanceDialog,
+  useReconciliations,
+} from "../Reconciliations.js";
 import { liabilityAccountTypes, type PostingAdjustment } from "../../shared/domain.js";
 import { onAccount } from "../narrowing.js";
 import { useFreeze } from "../writable-accounts.js";
@@ -120,6 +128,11 @@ export default function AccountDetailPage() {
     enabled: findable,
   });
 
+  const records = useReconciliations(accountId, findable);
+  const [updatingBalance, setUpdatingBalance] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const [reopened, setReopened] = useState<string | null>(null);
+
   // Loaded only when asked for. It is the row-by-row view somebody opens when a
   // balance is wrong, not something to fetch on every visit — and on a busy
   // account it is thousands of rows.
@@ -146,6 +159,8 @@ export default function AccountDetailPage() {
    * The eyebrow waits for the name, because an eyebrow and an `h1` saying the
    * same word is decoration that reads as structure (16).
    */
+  const known = account.data;
+  const canAdd = Boolean(known) && !known?.archivedAt && !known?.frozen;
   const header = (
     <>
       <Link
@@ -179,6 +194,23 @@ export default function AccountDetailPage() {
               {account.data.inBudget === false ? <Badge>Not in the budget</Badge> : null}
               {account.data.archivedAt ? <Badge>Archived</Badge> : null}
               {account.data.frozen ? <Badge tone="amber">Frozen</Badge> : null}
+              {canAdd ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setSaid(null);
+                      setUpdatingBalance(true);
+                    }}
+                  >
+                    Update balance
+                  </Button>
+                  <Link className="button button-secondary" to={reconcilePath(accountId)}>
+                    Reconcile account
+                  </Link>
+                </>
+              ) : null}
             </>
           ) : undefined
         }
@@ -186,7 +218,6 @@ export default function AccountDetailPage() {
     </>
   );
 
-  const known = account.data;
   const failure = known
     ? null
     : recordFailure({
@@ -202,7 +233,7 @@ export default function AccountDetailPage() {
         {failure}
       </>
     );
-  const canAdd = Boolean(known) && !known?.archivedAt && !known?.frozen;
+  if (reopened) return <Navigate to={reconcilePath(accountId, reopened)} />;
   // The register's own day rather than the browser's: it is the one the server
   // stopped at. "Widen the dates" was the advice here, under a list that had
   // just shown entries inside them.
@@ -214,6 +245,11 @@ export default function AccountDetailPage() {
   return (
     <>
       {header}
+      {said ? (
+        <Alert kind="success" takeFocus>
+          {said}
+        </Alert>
+      ) : null}
       {/* A sentence on the page and not only the badge, whatever the page has
           on it: with entries listed the only other place this was said was the
           reason under a gray button, and the way back was said nowhere. */}
@@ -239,6 +275,12 @@ export default function AccountDetailPage() {
             <dt>Opening date</dt>
             <dd>{formatDate(known.openingDate)}</dd>
           </div>
+          {agreedFacts(known).map(([label, fact]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{fact}</dd>
+            </div>
+          ))}
           {known.notes ? (
             <div>
               <dt>Notes</dt>
@@ -247,7 +289,12 @@ export default function AccountDetailPage() {
           ) : null}
         </dl>
       ) : null}
-      <ReadFailures reads={[["balances", balances.error]]} />
+      <ReadFailures
+        reads={[
+          ["balances", balances.error],
+          ["reconciliations", records.error],
+        ]}
+      />
       <DateRangeBar />
       {known ? (
         <section
@@ -321,6 +368,17 @@ export default function AccountDetailPage() {
           showDateRange={false}
         />
       </section>
+
+      {/* Nothing until there is one: Reconcile above says how to begin. */}
+      {known && records.data?.items.length ? (
+        <PastReconciliations
+          account={known}
+          records={records.data}
+          editable={canAdd}
+          onSettled={setSaid}
+          onReopened={(record) => setReopened(record.id)}
+        />
+      ) : null}
 
       <section className="account-register">
         <div className="section-title">
@@ -519,6 +577,14 @@ export default function AccountDetailPage() {
           )
         ) : null}
       </section>
+      {known ? (
+        <UpdateBalanceDialog
+          account={known}
+          open={updatingBalance}
+          onClose={() => setUpdatingBalance(false)}
+          onSaved={setSaid}
+        />
+      ) : null}
     </>
   );
 }

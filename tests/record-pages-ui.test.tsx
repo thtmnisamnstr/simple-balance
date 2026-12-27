@@ -196,6 +196,7 @@ describe("an account's figures while they are read again", () => {
             range: { today: "2026-07-01" },
           });
         }
+        if (pathname.endsWith("/reconciliations")) return Response.json(noRows);
         if (!pathname.endsWith("/register")) return undefined;
         return Response.json({
           asOf: "2026-07-01",

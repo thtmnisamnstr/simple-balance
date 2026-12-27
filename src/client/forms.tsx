@@ -68,11 +68,20 @@ import {
   Textarea,
   useFieldDescribedBy,
 } from "./components.js";
+import {
+  agreedBalanceChanges,
+  agreedBalanceSentence,
+  type Movement,
+  movementsOf,
+} from "../shared/reconciliation.js";
+import { ADJUSTMENT_LABEL, resolveOtherHalf } from "../shared/adjustment.js";
 import { useDebounced } from "./debounce.js";
 import { MoneyInput } from "./MoneyInput.js";
 import {
   amountForInput,
   compareMoney,
+  FIGURES,
+  type LiabilitySide,
   formatDate,
   formatTime,
   isMoney,
@@ -118,6 +127,15 @@ const nextLegKey = () => `leg-${(legKeySeed += 1)}`;
 const joinedNotes = (notes: string, note: string) =>
   note.trim() ? [notes.trim(), note.trim()].filter(Boolean).join("\n") : notes;
 
+/** What going on will do to a balance somebody has agreed. It never stops anybody. */
+export function AgreedBalanceWarning({ sentences }: { sentences: readonly (string | null)[] }) {
+  const said = sentences.filter(Boolean).join(" ");
+  return said ? <Alert kind="info">{said}</Alert> : null;
+}
+
+const agreedSentences = (changes: ReturnType<typeof agreedBalanceChanges>) =>
+  changes.map((change) => agreedBalanceSentence(change, FIGURES));
+
 export function AccountForm({
   account,
   defaultCurrency,
@@ -143,7 +161,7 @@ export function AccountForm({
     const stored = amountForInput(account.openingBalance, account.currency);
     return liabilityAccountTypes.has(account.type) ? stored.replace(/^-/, "") : stored;
   });
-  const [liabilityBalanceKind, setLiabilityBalanceKind] = useState<"owed" | "credit">(
+  const [liabilityBalanceKind, setLiabilityBalanceKind] = useState<LiabilitySide>(
     account && liabilityAccountTypes.has(account.type) && isPositiveMoney(account.openingBalance)
       ? "credit"
       : "owed",
@@ -179,19 +197,30 @@ export function AccountForm({
     setType(nextType);
   };
 
+  const liability = liabilityAccountTypes.has(type);
+  const openingMagnitude = openingBalance.replace(/^-/, "");
+  const signedOpening =
+    liability && liabilityBalanceKind === "owed"
+      ? isPositiveMoney(openingMagnitude)
+        ? `-${openingMagnitude}`
+        : openingMagnitude
+      : liability
+        ? openingMagnitude
+        : openingBalance;
+  // The opening balance is part of every balance after it, one somebody
+  // reconciled to among them.
+  const agreed =
+    account && openingDate && isMoney(signedOpening)
+      ? agreedBalanceChanges(
+          [account],
+          [{ accountId: account.id, date: account.openingDate, amount: account.openingBalance }],
+          [{ accountId: account.id, date: openingDate, amount: signedOpening }],
+        )
+      : [];
+
   const saveOver = useSaveOver<Account>(accountSaid);
   const mutation = useMutation({
     mutationFn: async () => {
-      const liability = liabilityAccountTypes.has(type);
-      const openingMagnitude = openingBalance.replace(/^-/, "");
-      const signedOpening =
-        liability && liabilityBalanceKind === "owed"
-          ? isPositiveMoney(openingMagnitude)
-            ? `-${openingMagnitude}`
-            : openingMagnitude
-          : liability
-            ? openingMagnitude
-            : openingBalance;
       const payload = {
         name,
         type,
@@ -290,7 +319,7 @@ export function AccountForm({
           <Field label="Starting balance type">
             <Select
               value={liabilityBalanceKind}
-              onChange={(event) => setLiabilityBalanceKind(event.target.value as "owed" | "credit")}
+              onChange={(event) => setLiabilityBalanceKind(event.target.value as LiabilitySide)}
             >
               <option value="owed">Amount owed</option>
               <option value="credit">Credit balance</option>
@@ -336,6 +365,7 @@ export function AccountForm({
         something the budget should not see, such as a retirement account. It changes no balance and
         no report.
       </Note>
+      <AgreedBalanceWarning sentences={agreedSentences(agreed)} />
       <div className="form-actions">
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
@@ -482,6 +512,7 @@ export function draftFromTransaction(transaction: Transaction): TransactionDraft
       type: "deposit",
       toAccountId: transaction.destinationAccountId!,
       amount: to(transaction.destinationAmount),
+      adjustment: transaction.adjustment,
       ...common,
     };
   }
@@ -490,6 +521,7 @@ export function draftFromTransaction(transaction: Transaction): TransactionDraft
       type: "withdrawal",
       fromAccountId: transaction.sourceAccountId!,
       amount: from(transaction.sourceAmount),
+      adjustment: transaction.adjustment,
       ...common,
     };
   }
@@ -2199,6 +2231,7 @@ export function TransactionForm({
   const startingTags = () => tagChoice({ tagIds: initialTagId ? [initialTagId] : [] });
   const [tags, setTags] = useState(() => initial?.tags ?? startingTags());
   const [links, setLinks] = useState<string[]>(initial?.links ?? []);
+  const [adjustment, setAdjustment] = useState(initial?.adjustment ?? false);
   const [externalId, setExternalId] = useState(initial?.externalId ?? "");
   const [destinationExternalId, setDestinationExternalId] = useState(
     initial?.destinationExternalId ?? "",
@@ -2424,8 +2457,8 @@ export function TransactionForm({
   const entrySide =
     type === "transfer"
       ? null
-      : resolveEntrySide(
-          type,
+      : resolveOtherHalf(
+          { type, adjustment, categoryId, categoryName, legs: splitting ? legs : [] },
           namedKinds
             // One about to be created counts as the kind it will be. Leaving
             // it out made the form approve a split naming an existing income
@@ -2478,6 +2511,7 @@ export function TransactionForm({
     setNotes("");
     setTags(startingTags());
     setLinks([]);
+    setAdjustment(false);
     setFromAccountId(accountIds.fromAccountId);
     setToAccountId(accountIds.toAccountId);
     setAmount("");
@@ -2665,6 +2699,41 @@ export function TransactionForm({
     }
   };
 
+  /** What the money on each account comes to with this saved, once the form says enough. */
+  const movements = (): Movement[] | null => {
+    if (!date || !isMoney(amount)) return null;
+    const entry = { date, payee, description, amount };
+    if (type === "deposit") {
+      return toAccountId ? movementsOf({ type, toAccountId, ...entry }) : null;
+    }
+    if (type === "withdrawal") {
+      return fromAccountId ? movementsOf({ type, fromAccountId, ...entry }) : null;
+    }
+    if (!fromAccountId || !toAccountId || (crossCurrency && !isMoney(destinationAmount))) {
+      return null;
+    }
+    return movementsOf({
+      type,
+      date,
+      payee,
+      description,
+      fromAccountId,
+      toAccountId,
+      sourceAmount: amount,
+      ...(crossCurrency ? { destinationAmount } : {}),
+    });
+  };
+  const moved = movements();
+  // A row in the queue moves nothing, and neither does a deleted entry.
+  const reaches = moved && !staged && (transaction ? !transaction.deletedAt : mode === "commit");
+  const agreed = reaches
+    ? agreedBalanceChanges(
+        accounts,
+        transaction ? movementsOf(draftFromTransaction(transaction)) : [],
+        moved,
+      )
+    : [];
+
   const saveTransaction = useSaveOver<Transaction>((row) => entrySaid(draftFromTransaction(row)));
   const saveStaged = useSaveOver<StagedTransaction>((row) => entrySaid(row.draft));
   const mutation = useMutation<SavedEntry, Error, boolean | undefined>({
@@ -2732,6 +2801,9 @@ export function TransactionForm({
         notes: notes || null,
         ...tagsSent(tags, hasTags(initial?.tags)),
         ...linksSent(links, initial?.links),
+        // Kept while the entry is filed, so that taking the category off again
+        // finds it what it was. Left out where it was never one.
+        ...(type !== "transfer" && (adjustment || initial?.adjustment) ? { adjustment } : {}),
         // Sent whether or not it changed, because an edit that leaves it out
         // clears it, and the next import of the statement would bring the row
         // back in as a new transaction. A transfer's second one below is the
@@ -3034,6 +3106,16 @@ export function TransactionForm({
           />
         </Field>
       )}
+      {type === "transfer" || splitting || categoryId || categoryName.trim() ? null : (
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={adjustment}
+            onChange={(event) => setAdjustment(event.target.checked)}
+          />
+          {ADJUSTMENT_LABEL}: counts as neither income nor spending
+        </label>
+      )}
       <TagsField path="draft" value={tags} onChange={setTags} />
       <Field label="Notes" optional name="draft.notes">
         <Textarea rows={3} value={notes ?? ""} onChange={(event) => setNotes(event.target.value)} />
@@ -3132,6 +3214,7 @@ export function TransactionForm({
         </>
       ) : null}
       {repeatNotice ? <Alert kind="success">{repeatNotice}</Alert> : null}
+      <AgreedBalanceWarning sentences={agreedSentences(agreed)} />
       <div className="form-actions">
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel

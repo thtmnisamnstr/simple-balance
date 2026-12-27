@@ -54,6 +54,7 @@ import {
   DateRangeBar,
   EmptyState,
   Modal,
+  NoCategory,
   PageHeader,
   Pagination,
   ReadFailures,
@@ -72,6 +73,7 @@ import {
 } from "./components.js";
 import {
   compareMoney,
+  FIGURES,
   formatDate,
   formatMoney,
   movementSign,
@@ -117,6 +119,15 @@ function namingLeg(legs: Transaction["legs"], fixedCategoryId?: string) {
 import { useDebounced } from "./debounce.js";
 import { normalizeHumanName } from "../shared/names.js";
 import {
+  type AccountDates,
+  accountDatesIn,
+  agreedAccountsSentence,
+  agreedBalanceChanges,
+  agreedBalancesAmong,
+  agreedBalanceSentence,
+  movementsOf,
+} from "../shared/reconciliation.js";
+import {
   BulkEditDateField,
   BulkEditDescriptionField,
   BulkEditNotesField,
@@ -136,6 +147,7 @@ import {
   RecurrenceForm,
   TemplateForm,
   TransactionForm,
+  AgreedBalanceWarning,
   draftFromTransaction,
   usePayeeSuggestions,
   type SavedEntry,
@@ -167,8 +179,12 @@ const typeMeta = {
  * and that is left to the server's refusal. Account ids rather than the
  * answer, because whether an account is frozen is read off the accounts list
  * at every render, and that can change while the row stays selected.
+ *
+ * With each account, the days the row moves money on it, which is what says
+ * whether a mass change reaches a balance somebody agreed. A deleted row moves
+ * none, and a change to it is still a change to its accounts.
  */
-type RowAccounts = Readonly<Record<string, readonly string[]>>;
+type RowAccounts = Readonly<Record<string, readonly (AccountDates & { counts: boolean })[]>>;
 
 type SelectionState =
   | { mode: "ids"; versions: Record<string, number>; rowAccounts: RowAccounts }
@@ -178,7 +194,7 @@ const accountsOfRows = (rows: readonly Transaction[]): RowAccounts =>
   Object.fromEntries(
     rows.map((row) => [
       row.id,
-      [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
+      accountDatesIn([draftFromTransaction(row)]).map((on) => ({ ...on, counts: !row.deletedAt })),
     ]),
   );
 
@@ -404,6 +420,7 @@ export function TransactionBrowser({
   const [page, setPage] = useState(1);
   const deletion = useConfirm<number>();
   const rowDeletion = useConfirm<Transaction>();
+  const rowRestoring = useConfirm<Transaction>();
   const [undoing, setUndoing] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState<TransactionSortField>>(sortSavedIn(opens));
   // Opening another filter without leaving the page puts every control where
@@ -687,21 +704,38 @@ export function TransactionBrowser({
   // needs no case of its own once the rows are read: every row a filter
   // narrowed to a frozen account shows names it. A filter selection also reaches
   // rows this page never showed, and the preview names the accounts those are on.
+  const accountsInSelection = Object.values({
+    ...Object.fromEntries(Object.entries(selection.rowAccounts).filter(([id]) => isSelected(id))),
+    ...accountsOfRows(selectedLoadedItems),
+  }).flat();
   const frozenInSelection = [
     ...new Set([
       ...(selection.mode === "filter"
         ? (filterSelectionPreview.data?.frozenAccounts ?? []).map((account) => account.name)
         : []),
-      ...[
-        ...Object.values(accountsOfRows(selectedLoadedItems)),
-        ...Object.entries(selection.rowAccounts)
-          .filter(([id]) => isSelected(id))
-          .map(([, accountIds]) => accountIds),
-      ]
-        .flat()
-        .flatMap((id) => frozenAccounts.get(id)?.name ?? []),
+      ...accountsInSelection.flatMap(({ accountId }) => frozenAccounts.get(accountId)?.name ?? []),
     ]),
   ];
+  /** What a mass change does to the balances somebody agreed: with no patch, deleting them. */
+  const agreedInSelection = (patch: TransactionBulkEditPatch | null) =>
+    agreedAccountsSentence(
+      agreedBalancesAmong(
+        accounts.data ?? [],
+        selection.mode === "filter"
+          ? (filterSelectionPreview.data?.accountDates ?? [])
+          : accountsInSelection.filter(({ counts }) => counts),
+        patch,
+      ),
+      FIGURES,
+    );
+  /** The same for one entry leaving the books or coming back, which has a figure to say. */
+  const agreedByRow = (transaction: Transaction | null, coming: boolean) => {
+    if (!transaction) return [];
+    const moved = movementsOf(draftFromTransaction(transaction));
+    return agreedBalanceChanges(accounts.data ?? [], coming ? [] : moved, coming ? moved : []).map(
+      (change) => agreedBalanceSentence(change, FIGURES),
+    );
+  };
   const selectedBulkAccount = writableAccounts.find(
     (account) => account.id === bulkValues.accountId,
   );
@@ -1499,13 +1533,7 @@ export function TransactionBrowser({
                           wrote one as cell text rather than as a fallback, so a
                           staged row read as having no category on this page while
                           the review queue showed the one it has. */}
-                          <td>
-                            {stagedCategory ? (
-                              stagedCategory
-                            ) : (
-                              <span className="subtle">Uncategorized</span>
-                            )}
-                          </td>
+                          <td>{stagedCategory ? stagedCategory : <NoCategory entry={draft} />}</td>
                           {/* The same cell the committed rows below use. This one
                           had the alignment and none of the other three parts —
                           no sign, no direction color, no `money` weight — so a
@@ -1709,7 +1737,7 @@ export function TransactionBrowser({
                               {transaction.category.name}
                             </Link>
                           ) : (
-                            <span className="subtle">Uncategorized</span>
+                            <NoCategory entry={transaction} />
                           )}
                         </td>
                         <td className={`align-right money ${moneyClass}`}>
@@ -1738,12 +1766,15 @@ export function TransactionBrowser({
                             screen reader's list of buttons read fifty
                             identical "Edit"s (web.md 9.8). */}
                               <button
-                                {...rowAction("Restore", () =>
-                                  deleteMutation.mutate({
-                                    transaction,
-                                    deleted: false,
-                                  }),
-                                )}
+                                {...rowAction("Restore", () => {
+                                  const restore = () =>
+                                    deleteMutation.mutate({ transaction, deleted: false });
+                                  // One press, as it is everywhere, unless it
+                                  // changes a balance somebody agreed.
+                                  if (agreedByRow(transaction, true).length) {
+                                    rowRestoring.ask(transaction, restore);
+                                  } else restore();
+                                })}
                               >
                                 <RotateCcw size={16} />
                               </button>
@@ -2214,6 +2245,10 @@ export function TransactionBrowser({
               of them never performs an FX conversion.
             </Alert>
           ) : null}
+
+          <AgreedBalanceWarning
+            sentences={[bulkEditing ? agreedInSelection(buildBulkPatch()) : null]}
+          />
         </form>
       </Modal>
       <Modal
@@ -2250,7 +2285,25 @@ export function TransactionBrowser({
         }
         onConfirm={rowDeletion.confirm}
         onCancel={rowDeletion.cancel}
-      />
+      >
+        <AgreedBalanceWarning sentences={agreedByRow(rowDeletion.value, false)} />
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={rowRestoring.open}
+        confirmLabel="Restore transaction"
+        confirmVariant="primary"
+        title="Restore this transaction?"
+        description={
+          rowRestoring.value
+            ? `“${rowRestoring.value.payee}” counts toward balances and reports again.`
+            : undefined
+        }
+        onConfirm={rowRestoring.confirm}
+        onCancel={rowRestoring.cancel}
+      >
+        <AgreedBalanceWarning sentences={agreedByRow(rowRestoring.value, true)} />
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={deletion.open}
@@ -2263,7 +2316,9 @@ export function TransactionBrowser({
         }
         onConfirm={deletion.confirm}
         onCancel={deletion.cancel}
-      />
+      >
+        <AgreedBalanceWarning sentences={[deletion.value ? agreedInSelection(null) : null]} />
+      </ConfirmDialog>
     </>
   );
 }

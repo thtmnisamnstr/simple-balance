@@ -54,6 +54,7 @@ import DashboardPage from "./pages/DashboardPage.js";
 import DuplicateReviewPage from "./pages/DuplicateReviewPage.js";
 import TransferMatchesPage from "./pages/TransferMatchesPage.js";
 import BudgetsPage from "./pages/BudgetsPage.js";
+import ReconcilePage from "./pages/ReconcilePage.js";
 import ReportsPage from "./pages/ReportsPage.js";
 import ImportPage from "./pages/ImportPage.js";
 import TemplateDetailPage from "./pages/TemplateDetailPage.js";
@@ -1276,6 +1277,12 @@ function Shell({ session }: { session: Session }) {
                 />
                 <Route path="/accounts" element={<AccountsPage session={session} />} />
                 <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
+                {/* Without an id it is the open one, or the form that starts one. */}
+                <Route path="/accounts/:accountId/reconcile" element={<ReconcilePage />} />
+                <Route
+                  path="/accounts/:accountId/reconcile/:reconciliationId"
+                  element={<ReconcilePage />}
+                />
                 <Route path="/budgets" element={<BudgetsPage session={session} />} />
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/reports/:report" element={<ReportsPage />} />
