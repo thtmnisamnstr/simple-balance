@@ -676,11 +676,13 @@ a {
    right edge, once they do not. Without the wrap a long set of actions held
    its width and pushed the page sideways: Staged with duplicates waiting was
    59px wider than an 820px window, with its title squeezed onto two lines.
-   And never wider than the page, so three of them wrap among themselves. */
+   And never wider than the page, so three of them wrap among themselves, each
+   line of them at that edge. */
 .page-actions {
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
+  justify-content: flex-end;
   max-width: 100%;
   align-items: center;
   gap: 9px;
@@ -1853,6 +1855,7 @@ input[type="radio"] {
 .account-mini-list {
   display: grid;
   gap: 14px;
+  padding-top: 14px;
 }
 
 .account-mini-heading,
@@ -6360,7 +6363,7 @@ polyline.chart-line {
     order: 3;
     margin-left: auto;
   }
-  :is(.table-card, .stacked-rows) .data-table tbody tr > th[scope="row"] {
+  :is(.table-card, .stacked-rows) .data-table tr > th:first-child {
     box-shadow: none;
   }
   .transaction-cell {
@@ -6547,6 +6550,18 @@ polyline.chart-line {
   }
   .page-heading > .page-actions {
     width: 100%;
+    justify-content: flex-start;
+  }
+  /* The badges end their own line. On the buttons' they took half of the first
+     one's, so an account's two were not the equal shares the next rule asks
+     for. */
+  .page-heading > .page-actions:has(> .badge):has(> .button) > .badge {
+    order: -2;
+  }
+  .page-heading > .page-actions:has(> .badge):has(> .button)::before {
+    order: -1;
+    flex: 0 0 100%;
+    content: "";
   }
   /* Equal shares while the labels fit, and a row each once they do not: the
      minimum is what lets the row wrap at all, since a zero basis always fits.

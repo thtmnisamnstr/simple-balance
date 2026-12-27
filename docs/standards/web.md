@@ -1204,7 +1204,8 @@ with the card it names rather than floating between two.
 What is **not** closed is `.panel` itself: it declares padding and no gap, so
 the distance under a card's heading is 20px where a page reached for
 `.panel-stack`, 0px where it used `.panel-header`, and whatever a child's own
-margin happens to be otherwise. Giving `.panel` the treatment `.content` has —
+margin happens to be otherwise. A note or an alert between that header and a
+table is the one child held clear of both, by 14px. Giving `.panel` the treatment `.content` has —
 `display: grid; grid-template-columns: minmax(0, 1fr); gap: <one number>`, and
 the `minmax(0, 1fr)` is not optional because a grid item takes its min-content
 width and a wide table would push past the card instead of scrolling in it — is
@@ -1307,18 +1308,21 @@ a fact that varies goes to a `Badge` in `actions`.**
 **The actions wrap; they never push.** `.page-heading` wraps (`styles.css:642`)
 and `.page-actions` keeps the right edge with `margin-left: auto` (`:680`), so
 actions that do not fit beside the title drop to a row of their own instead of
-holding their width. Staged with a duplicate waiting has the longest set in the
+holding their width, and where one row is not enough each row ends at that edge.
+Staged with a duplicate waiting has the longest set in the
 product, and it was 59px wider than an 820px window with its title squeezed onto
 two lines — which `reflow.spec.ts` never saw, because it visits Staged with
 nothing waiting. Below 780px each action takes an equal share of a full-width
 row with a floor at its own label (`styles.css:6361`): a zero basis always fits,
 so without the floor the row could not wrap and "Review 2 possible duplicates"
-broke inside its own button.
+broke inside its own button. Badges have a line of their own there, because
+beside a button they took part of its share.
 
 *Checked by:* `tests/browser/smoke-test-fixes.spec.ts` ("a page's header
 actions wrap"), which seeds a duplicate and asserts at five widths that the
 document does not scroll sideways and that neither the title nor any action's
-label breaks across lines.
+label breaks across lines, and `tests/browser/stylesheet.spec.ts` ("a page's
+buttons end at its edge").
 
 *Checked by:* `tests/page-stack.test.ts` for the absence of the hoist, and for
 the two silences above that a grep can reach: that no `PageHeader`'s `actions`

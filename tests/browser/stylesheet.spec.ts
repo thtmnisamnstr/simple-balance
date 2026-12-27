@@ -231,6 +231,47 @@ test("a period's name is not squeezed by the sentence beside it", async () => {
   }
 });
 
+test("a page's buttons end at its edge beside a menu, and share a phone's width", async () => {
+  await open(page, "/budgets", 820);
+  const actions = page.locator(".page-heading > .page-actions");
+  const ends = await actions.evaluate((element) => {
+    const lines = new Map<number, number>();
+    for (const button of element.querySelectorAll(".button")) {
+      const box = button.getBoundingClientRect();
+      lines.set(box.top, Math.max(lines.get(box.top) ?? 0, Math.round(box.right)));
+    }
+    return { lines: [...lines.values()], edge: Math.round(element.getBoundingClientRect().right) };
+  });
+  expect(ends.lines).toEqual([ends.edge, ends.edge]);
+
+  await open(page, "/accounts", 390);
+  await page.getByRole("link", { name: /Everyday Checking/ }).click();
+  await expect(actions.getByRole("link", { name: "Reconcile account" })).toBeVisible();
+  const widths = await actions
+    .locator(".button")
+    .evaluateAll((all) => all.map((button) => Math.round(button.getBoundingClientRect().width)));
+  expect(widths).toHaveLength(2);
+  expect(widths[0]).toBe(widths[1]);
+});
+
+test("a stacked list draws no rule for a column it has not pinned", async () => {
+  await open(page, "/recurrences", 820);
+  await expect(page.getByRole("columnheader", { name: "Name" })).toHaveCSS("box-shadow", "none");
+});
+
+test("the first account's heading stands clear of the line over it", async () => {
+  await open(page, "/", 1280);
+  const gap = await page
+    .locator(".account-mini-heading")
+    .first()
+    .evaluate(
+      (heading) =>
+        heading.getBoundingClientRect().top -
+        heading.closest(".panel")!.querySelector(".panel-header")!.getBoundingClientRect().bottom,
+    );
+  expect(gap).toBeGreaterThanOrEqual(10);
+});
+
 test("setting budgets shows the amount without a swipe wherever the rows are a table", async () => {
   for (const width of [1060, 1100, 1180]) {
     await open(page, "/budgets/set-up", width);
