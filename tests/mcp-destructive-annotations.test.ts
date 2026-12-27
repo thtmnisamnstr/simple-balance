@@ -112,6 +112,13 @@ describe("tools that overwrite say so", () => {
     expect([hint("commit_proposal"), hint("discard_proposal")]).toEqual([true, true]);
   });
 
+  it("annotates taking ticks off a statement destructive, and says what is lost", () => {
+    const tool = tools.find((entry) => entry.name === "tick_reconciliation_entries");
+    expect(tool?.annotations?.["destructiveHint"]).toBe(true);
+    expect(tool?.description).toMatch(/taking them all off/i);
+    expect(tool?.description).toMatch(/confirm/i);
+  });
+
   /**
    * And the one that was wrong carries the wording its class owes, since a
    * client that auto-approved it yesterday will prompt for it today and the

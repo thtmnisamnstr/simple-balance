@@ -2053,13 +2053,13 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Tick entries against a statement",
         description:
-          "Tick the entries that are on the statement, or take ticks off, and read back the difference still to find. Tick only what the person or their statement confirms: a tick says the bank had it. `all` ticks everything up to the statement date, for when they say the rest agrees. It changes no entry, no balance and not the reconciliation's version, and can be undone by sending the same entries with ticked false. An entry ticked on another reconciliation is refused.",
+          "Tick the entries that are on the statement, or take ticks off, and read back the difference still to find. Tick only what the person or their statement confirms: a tick says the bank had it. `all` ticks everything up to the statement date, for when they say the rest agrees. It changes no entry, no balance and not the reconciliation's version, and can be undone by sending the same entries with ticked false. Taking them all off loses which ones somebody had ticked, so confirm that with the person first. An entry ticked on another reconciliation is refused.",
         inputSchema: reconciliationTicksSchema.safeExtend({
           id: recordIdSchema,
           idempotencyKey: idempotencyKeySchema,
         }),
         outputSchema: mcpOutputSchema(reconciliationResultSchema),
-        annotations: additiveAnnotations,
+        annotations: destructiveAnnotations,
       },
       ({ id, idempotencyKey, ...input }) =>
         runTool(() =>

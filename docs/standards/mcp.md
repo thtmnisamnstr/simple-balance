@@ -1245,7 +1245,9 @@ claim, and a false claim is a defect.
   writes straight into the books with no queue between, and what it writes
   comes out only one transaction and one record at a time, so its description
   says to confirm the move itself, and names `set_preferences` for the same
-  field.
+  field. `tick_reconciliation_entries` is destructive for one field too:
+  `ticked: false` with `all` takes off every tick somebody placed by hand, and
+  ticking all again is not the same set.
 - **House, and the reason must be recorded or somebody will break it.**
   `idempotentHint: true` sits on every mutating tool, and it is true only
   because every one of them takes an idempotency key or an expected version —
