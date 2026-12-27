@@ -541,8 +541,9 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 /** "a, b and c", skipping the parts that do not apply to this account. */
 const readableList = (parts: (string | null)[]) => listed(parts.filter((part) => part !== null));
 
-/** One function and not an arrow in the page, which React would call at every render. */
+/** Functions and not arrows in the page, which React would call at every render. */
 const focusOnArrival = (element: HTMLElement | null) => element?.focus();
+const focusItsButton = (element: HTMLElement | null) => element?.querySelector("button")?.focus();
 
 /**
  * Leaving, and taking everything with you.
@@ -713,8 +714,8 @@ export function DeleteAccount({ session }: { session: Session }) {
           </div>
         </form>
       ) : (
-        <div className="form-actions">
-          <Button type="button" variant="danger" autoFocus={canceled} onClick={() => setOpen(true)}>
+        <div className="form-actions" ref={canceled ? focusItsButton : undefined}>
+          <Button type="button" variant="danger" onClick={() => setOpen(true)}>
             Delete this account
           </Button>
         </div>
