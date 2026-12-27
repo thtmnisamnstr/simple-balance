@@ -126,8 +126,13 @@ function createAuthInstance() {
       enabled: config.isProduction,
       storage: "database",
       modelName: "rateLimit",
-      // `api.ts` counts these, before the exchange rather than during it.
-      customRules: { "/oauth2/token": false },
+      customRules: {
+        // `api.ts` counts these, before the exchange rather than during it.
+        "/oauth2/token": false,
+        // The library limits every other path that takes a password to this,
+        // and leaves whoever holds a stolen session a hundred guesses at once.
+        "/verify-password": { window: 10, max: 3 },
+      },
     },
     advanced: {
       trustedProxyHeaders: config.trustProxy,

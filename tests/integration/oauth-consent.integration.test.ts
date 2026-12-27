@@ -203,6 +203,20 @@ integration("a burst of sign-in attempts from one address", () => {
     expect(statuses.filter((status) => status === 401)).toHaveLength(3);
     expect(statuses.filter((status) => status === 429)).toHaveLength(22);
   });
+
+  it("is stopped at the same limit where a session asks about its own password", async () => {
+    const { cookie } = await deployment.person("borrowed");
+    const guess = () =>
+      deployment.request("/api/auth/verify-password", {
+        method: "POST",
+        cookie,
+        headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.10" },
+        body: JSON.stringify({ password: "a wrong password" }),
+      });
+    const statuses = [];
+    for (let attempt = 0; attempt < 5; attempt += 1) statuses.push((await guess()).status);
+    expect(statuses).toEqual([400, 400, 400, 429, 429]);
+  });
 });
 
 /**
