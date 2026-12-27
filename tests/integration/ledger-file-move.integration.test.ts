@@ -1112,7 +1112,10 @@ integration("moving a Simple Balance file straight into the books", () => {
           .from(templateNotifications)
           .innerJoin(
             transactionTemplates,
-            eq(transactionTemplates.id, templateNotifications.templateId),
+            and(
+              eq(transactionTemplates.userId, templateNotifications.userId),
+              eq(transactionTemplates.id, templateNotifications.templateId),
+            ),
           )
           .where(eq(templateNotifications.userId, actor.userId))
       ).sort((left, right) => left.name.localeCompare(right.name));

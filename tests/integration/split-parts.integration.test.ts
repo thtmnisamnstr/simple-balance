@@ -109,7 +109,7 @@ const balances = async () => {
 const posted = async (id: string) => {
   const { rows } = await getDb().execute(sql`
     select coalesce(a.system_kind::text, a.name) as name, sum(p.amount)::text as amount
-    from posting p join ledger_account a on a.id = p.account_id
+    from posting p join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
     where p.transaction_id = ${id}::uuid group by 1 having sum(p.amount) <> 0
   `);
   return Object.fromEntries(

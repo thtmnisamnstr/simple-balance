@@ -27,7 +27,7 @@ async function unbalancedTransactions() {
   const result = await getDb().execute(sql`
     select t.id, p.currency, sum(p.amount)::text as total
     from ledger_transaction t
-    join posting p on p.transaction_id = t.id
+    join posting p on p.user_id = t.user_id and p.transaction_id = t.id
     where t.user_id = ${actor.userId}
     group by t.id, p.currency
     having sum(p.amount) <> 0
@@ -303,7 +303,7 @@ integration("double-entry ledger", () => {
     const equity = await getDb().execute(sql`
       select sum(p.amount)::text as total
       from posting p
-      join ledger_account a on a.id = p.account_id
+      join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
       where a.user_id = ${actor.userId}
         and a.system_kind = 'equity'
         and p.currency = 'USD'

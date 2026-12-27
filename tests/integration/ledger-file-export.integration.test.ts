@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { eq, sql } from "drizzle-orm";
@@ -307,7 +308,7 @@ integration("exporting a Simple Balance file", () => {
     await db
       .update(transactionTemplates)
       .set({
-        draft: sql`jsonb_set(${transactionTemplates.draft}, '{fromAccountId}', to_jsonb(gen_random_uuid()::text))`,
+        draft: sql`jsonb_set(${transactionTemplates.draft}, '{fromAccountId}', to_jsonb(${randomUUID()}::text))`,
       })
       .where(eq(transactionTemplates.name, "Rent"));
     voidedId = await entry("voided", {
@@ -559,7 +560,7 @@ integration("exporting a Simple Balance file", () => {
     const { file } = await exportFile(everything);
     const sides = await getDb().execute(sql`
       select a.system_kind as kind, sum(p.amount)::text as total
-      from posting p join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
+      from posting p join ledger_account a on a.user_id = p.user_id and a.user_id = p.user_id and a.id = p.account_id
       where p.user_id = ${actor.userId} and p.transaction_id = ${refundId}::uuid
         and a.system_kind in ('income', 'expense')
       group by a.system_kind
@@ -857,7 +858,7 @@ integration("exporting a Simple Balance file", () => {
            from ledger_transaction where user_id = ${actor.userId} and deleted_at is null) as text,
         (select coalesce(sum(octet_length(l::text)), 0)::int
            from transaction_leg l
-           join ledger_transaction t on t.id = l.transaction_id
+           join ledger_transaction t on t.user_id = l.user_id and t.id = l.transaction_id
           where l.user_id = ${actor.userId} and t.deleted_at is null and t.leg_count > 0) as legs
     `);
     const { text, legs } = expected.rows[0]!;

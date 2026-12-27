@@ -23,7 +23,7 @@ async function postingsOf(transactionId: string) {
   const result = await getDb().execute(sql`
     select p.leg_id, p.amount::text as amount, p.account_id, a.system_kind
     from posting p
-    join ledger_account a on a.id = p.account_id
+    join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
     where p.transaction_id = ${transactionId}::uuid
     order by p.created_at, p.amount
   `);
@@ -41,7 +41,7 @@ async function legPositions(transactionId: string) {
     select l.id, l.ordinal, l.category_id, l.amount::text as leg_amount,
            coalesce(sum(p.amount), 0)::text as posted
     from transaction_leg l
-    left join posting p on p.leg_id = l.id
+    left join posting p on p.user_id = l.user_id and p.leg_id = l.id
     where l.transaction_id = ${transactionId}::uuid
     group by l.id, l.ordinal, l.category_id, l.amount
     order by l.ordinal

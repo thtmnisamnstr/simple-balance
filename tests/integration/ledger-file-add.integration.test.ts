@@ -780,7 +780,10 @@ integration("adding a Simple Balance file to a ledger", () => {
       .from(templateNotifications)
       .innerJoin(
         transactionTemplates,
-        eq(transactionTemplates.id, templateNotifications.templateId),
+        and(
+          eq(transactionTemplates.userId, templateNotifications.userId),
+          eq(transactionTemplates.id, templateNotifications.templateId),
+        ),
       )
       .where(
         and(eq(transactionTemplates.userId, empty.userId), eq(transactionTemplates.name, "Coffee")),
