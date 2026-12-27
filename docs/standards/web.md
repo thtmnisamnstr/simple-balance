@@ -2278,6 +2278,31 @@ in it, so that is decided where it is drawn as well as where it is saved.
 
 *Checked by:* `tests/tags-ui.test.tsx` and `tests/tag-choice.test.ts`.
 
+### 8.13 A part of a split in another account
+
+**House.** **The account and the direction are one control, and no minus is
+shown.** `PartAccount` lists each account twice, "To Mortgage" and "From
+Mortgage", under "Money to another account" and "Money from another account",
+because neither half is an answer without the other. A stored minus means the
+first in one entry and the second in another, which nobody should have to work
+out. The amount beside it is the plain figure, and changing a withdrawal to a
+deposit turns every part round with it, so the split still adds up.
+
+**A list says a split's parts in words** once one of them is in an account:
+"$271.20 to Mortgage, $1,625.00 Interest" (`splitInWords`). On that account's own
+page the row shows what the entry did there, signed as a transfer seen from
+there is (10.1), and not the entry's whole amount.
+
+**A figure this product works out is offered beside the field and never put in
+it.** The interest of a loan payment is a sentence that says where it came from
+and who has the exact one, and a button. Pressing it fills the split in, and
+from then on the principal follows whatever is typed as the interest, until
+somebody types in the principal. A page that filled it in unasked would have
+the reader check nothing, and it is an estimate.
+
+*Checked by:* `tests/split-parts.test.ts`, `tests/split-in-account-ui.test.tsx` and
+`tests/browser/loan-payments.spec.ts`.
+
 ## 9. Tables
 
 ### 9.1 Table, not grid

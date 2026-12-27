@@ -562,6 +562,51 @@ describe("migration baseline", () => {
   });
 
   /**
+   * `0041` replaces a check on the legs and adds two, over every split anybody
+   * has. Added whole they would read all of them with reads and writes held back,
+   * so they are not. And each names its columns bare, because Citus adds a check
+   * to every shard, where no table has this one's name.
+   */
+  it("lets a part of a split name an account without reading the parts there are", async () => {
+    const statements = (
+      await readFile(path.join(migrationDirectory, "0041_split_parts_in_accounts.sql"), "utf8")
+    )
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    const added = [...statements.matchAll(/ALTER TABLE "(\w+)" ADD COLUMN ("\w+" [^;]*);/g)];
+    expect(added.map(([, table, column]) => [table, column])).toEqual([
+      ["ledger_account", `"interest_rate" numeric(9, 6)`],
+      ["ledger_account", `"loan_payment" numeric(44, 18)`],
+      ["ledger_account", `"loan_payment_extras" numeric(44, 18)`],
+      ["ledger_account", `"interest_compounding" text DEFAULT 'monthly' NOT NULL`],
+      ["transaction_leg", `"account_id" uuid`],
+      ["transaction_leg", `"external_id" text`],
+    ]);
+    const checks = [
+      ...statements.matchAll(/ALTER TABLE "(\w+)" ADD CONSTRAINT "\w+" CHECK ([^;]*);/g),
+    ];
+    expect(checks.map(([, table]) => table).sort()).toEqual([
+      "ledger_account",
+      "transaction_leg",
+      "transaction_leg",
+      "transaction_leg",
+    ]);
+    for (const [, table, check] of checks) {
+      expect(check).not.toMatch(/"(ledger_account|transaction_leg)"\./);
+      if (table === "transaction_leg") expect(check).toMatch(/ NOT VALID$/);
+    }
+    expect(statements.match(/\bDROP\b[^;]*/gi)).toEqual([
+      `DROP CONSTRAINT "transaction_leg_amount_check"`,
+    ]);
+    for (const [index] of statements.matchAll(/CREATE (?:UNIQUE )?INDEX[^;]*/g)) {
+      expect(index).toMatch(/WHERE "\w+"\."(account_id|external_id)" is not null$/);
+    }
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+  });
+
+  /**
    * 0026 is written and unreleased, so it can still be regenerated, and a
    * regeneration is where its two promises break without anybody meaning
    * them to. The columns are metadata-only: two nullable origins and a kind

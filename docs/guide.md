@@ -73,6 +73,18 @@ and the amounts left for you. An export carries a split by category name and
 reads back as the same split in another ledger. A transfer names an account on
 both sides, so there is no counter-side to divide and a transfer is never split.
 
+A leg can also land in another of your own accounts. A mortgage payment is one
+withdrawal: its interest is a category, and its principal goes to the loan, where
+it lowers what you owe and is in no spending. Each account shows what the entry did
+to it, so checking has the whole payment and the loan has its part. A paycheck
+that puts something in a pension on the way is the same thing seen from the other
+side: all of the salary is income, and what reached checking is the rest of it.
+
+A loan's account can hold its interest rate and its payment. With both, its page
+says about when it will be paid off, and the form offers a month's interest to
+start from. The lender's statement has the exact figure, so nothing is filled in
+until you ask for it.
+
 ## Importing and exporting
 
 Imported transactions go through **Staged transactions**, which is the review

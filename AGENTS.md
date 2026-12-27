@@ -74,7 +74,8 @@
   opening balance posts against the equity account, so the ledger as a whole
   nets to zero rather than starting from a number kept outside it.
 - Counter-accounts are server-owned, one per kind and currency, and never appear
-  in account lists or pickers, and no transaction may name one as a side.
+  in account lists or pickers, and no transaction may name one, as a side or as
+  a part of a split.
 - A posting carries its own date and stands on its own. Balances, cash flow, and
   spending by category all read the posting table; only a label such as a
   category is looked up elsewhere. A posting names the leg it belongs to, and
@@ -102,11 +103,28 @@
   changes. Widening a category to hold both kinds says nothing about the entries
   already in it, so an edit to the notes of a refund reads the side from its
   postings and does not work it out again.
-- A split is the counter-account side of one entry cut into legs, not a second
-  record of the money. Each leg has its own postings, so "the legs add up to the
-  total" is the zero-sum check that was already there and needs no rule of its
-  own. A transfer has no counter-account side and so is never split. A leg is
-  zeroed, never deleted, because the postings that name it are append-only.
+- A split is the other side of one entry cut into legs, not a second record of
+  the money. Each leg has its own posting, so "the legs add up to the total" is
+  the zero-sum check that was already there and needs no rule of its own. A
+  transfer has no such side to cut, because both of its sides are the person's
+  accounts, and so is never split. A leg is zeroed, never deleted, because the
+  postings that name it are append-only.
+- A leg names a category, or one of the person's own accounts, or neither, and
+  never both. One that names an account posts there instead of to income or
+  expense, so it is money that moved and is in no spending, no income, no budget
+  and no category's total: a mortgage payment is its interest in a category and
+  its principal on the loan. The account is another one than the entry's own, in
+  the same currency, and held to every rule a side is: archived, frozen, locked
+  and owned (`partAccount` in the transactions service). Such a leg, and no
+  other, may be below zero, for money that ran against the entry: $2,300 of pay
+  less $300 to a pension reaches checking as $2,000. Only the legs with no account
+  decide the side (`resolveEntrySide`), and one with neither is unfiled, so
+  whatever asks what is uncategorized leaves the account ones out.
+- What an entry did to an account is the sum of its postings there, and what its
+  income and spending belong to is the account the entry is on, which is the
+  posting with no `leg_id`. Asking who holds a posting of it counts the interest of a
+  loan payment once for checking and once for the loan. So a payment is one line
+  on checking's statement for the whole of it, and one on the loan's for its part.
 - Any write that changes a leg must bump the parent transaction's `version` in
   the same transaction. A mass edit describes the set it is about to change by
   `id:version`, so a leg relabeled underneath one would leave that description
@@ -349,6 +367,12 @@
   `destinationExternalId` for the one it reached, and an edit that says nothing
   of the second leaves it alone, because a client from before it had never heard
   of it.
+- A loan's own statement shows one part of a payment that checking's shows whole.
+  So a line there is compared with what the entry did to that account, each part
+  and the sum of them, and a waiting row that is the other end of a part is joined
+  to it: the entry stays the split it is, the row becomes `joined`, and the leg
+  keeps that bank's reference. An entry with a leg in an account is never offered
+  whole as half of a transfer, and no edit may drop a part a row is joined to.
 - Outside data reaches the books through the review queue. A Simple Balance
   file's transactions stage like any import — complete where every reference
   resolves, with both sides of a transfer filled in — and its deleted entries
@@ -486,6 +510,13 @@
   under nothing, so a new category leaves the transfers in a selection as they
   are and does not count them. A staged mass edit revalidates every row it
   writes, and refuses rather than skips a row it cannot give one account to.
+- A loan's rate and payment are what somebody read off its papers, kept for one
+  thing: when it ends. `src/server/services/loans.ts` works that out from the
+  balance in the books, says "about" of it, and writes nothing. It is a projection
+  on the forecast's terms, held to them by the same test: no figure in it may
+  reach a balance, a report or a budget. A month's interest is offered from it
+  in the form and by `get_loan`, and is never put in an entry unseen, because
+  the lender's own figure is the one that counts.
 - A transaction's `templateId` is provenance and carries no foreign key, so a
   deleted template leaves the transactions made from it untouched. Ownership is
   checked when an id is written, since nothing else constrains it, and not
@@ -618,8 +649,9 @@
   `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
   `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
   `0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql`,
-  `0039_reconciliation.sql` and `0040_repeating_funds.sql` are written and
-  unreleased; the next schema change after them starts at `0041`.
+  `0039_reconciliation.sql`, `0040_repeating_funds.sql` and
+  `0041_split_parts_in_accounts.sql` are written and unreleased; the next schema
+  change after them starts at `0042`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -665,7 +697,10 @@
   ticked in them, and what a bank's file said an account held — distributed as
   `0030`'s is.
   `0040` adds one nullable column to the budgets and a check that reads them
-  once, a row per budget.
+  once, a row per budget. `0041` adds two nullable columns to the legs and four
+  columns to the accounts, a foreign key and two partial indexes on columns that
+  are empty when it runs, and checks on both tables; its header says what each
+  costs.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on

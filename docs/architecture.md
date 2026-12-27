@@ -80,7 +80,8 @@ there holding money no total counted. A balance as of a day before the archive i
 untouched, because the money was genuinely there then.
 
 Those counter-accounts belong to the server, one per kind and currency. They
-never appear in a list or a picker, and no transaction can name one as a side.
+never appear in a list or a picker, and no transaction can name one, as a side or
+as part of a split.
 
 Postings are append-only. Correcting an entry works out the difference per
 account, currency, and date, then appends only that, so changing an amount costs
@@ -109,6 +110,16 @@ postings naming it are append-only; it falls out of every report through the
 same "sums to nothing" filters that void a deleted entry. A transfer names an
 account on both sides, so it has no counter-account side to partition and is
 never split.
+
+A leg may name one of the person's own accounts instead of a category, and then
+its share is posted to that account rather than to income or expense. That is how
+one loan payment is interest in a category and principal on the loan, and it
+still settles to zero by the same check. Such an entry touches more than two
+accounts, so nothing may infer from its columns which accounts it is about: what
+it did to an account is the sum of its postings there, and its income and
+spending belong to the account the entry is on, whose posting names no leg. The
+leg's amount is signed only then, because a pension taken out of pay runs
+against the deposit it is part of.
 
 Balances come from postings and nothing else. No query reads a running total off
 an account row.
@@ -224,7 +235,9 @@ the forecast. A forecast is
 a projection and never a balance. Money dated in the future has not moved, so
 no figure the forecast produces may reach a balance, a report total or the
 trial balance; only the two transports may import it, and it writes nothing.
-`tests/forecast-boundary.test.ts` holds all three properties.
+`tests/forecast-boundary.test.ts` holds all three properties. When a loan ends is
+the same kind of figure, worked out from its balance, its rate and its payment
+(`src/shared/loans.ts`), and the same test holds it to the same three.
 
 ## Tenancy
 

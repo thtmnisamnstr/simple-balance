@@ -161,9 +161,9 @@
       "id": "splits",
       "tier": "C",
       "rank": 1,
-      "name": "One purchase split across categories",
-      "plain": "Split a grocery run between groceries and household, each counted on its own.",
-      "why": "A supermarket trip is rarely one category.",
+      "name": "One payment split where it belongs",
+      "plain": "Split a grocery run between groceries and household, each counted on its own. Split a mortgage payment too: the interest is spending, and the rest lowers what you owe.",
+      "why": "A supermarket trip is rarely one category, and a loan payment recorded as spending hides that you are getting somewhere.",
       "screen": "/transactions",
       "screenshot": "transactions"
     },

@@ -11,6 +11,7 @@ the way they do; this page only tells you *what to do*.
 - [The three kinds of transaction](#the-three-kinds-of-transaction)
 - [Record a refund](#record-a-refund)
 - [Split one receipt across categories](#split-one-receipt-across-categories)
+- [Record a loan or mortgage payment](#record-a-loan-or-mortgage-payment)
 - [Fix a mistake](#fix-a-mistake)
 - [Import a bank file](#import-a-bank-file)
 - [Check an account against its statement](#check-an-account-against-its-statement)
@@ -148,6 +149,59 @@ One supermarket receipt that is partly food, partly household:
 Each part is reported under its own category, and the parts always add up to
 exactly what left the account. Transfers cannot be split, because they have no
 category side to divide.
+
+A part can go to another of your accounts instead of a category: cash back at
+the supermarket, or the part of your pay that goes to a pension. Press **Put
+part in another account**, choose where it went to or came from, and type the
+amount. That part is money you still have, so it is not spending and not income.
+
+## Record a loan or mortgage payment
+
+One payment to a lender is two things. The **interest** is what the loan cost you
+this month, and it is spending. The **principal** pays the loan down, and it is
+not spending, because you owe that much less.
+
+Your loan needs an account of its own first: [add one](#set-up-your-accounts) with
+the type **Loan** and what you owe today. Then, for each payment:
+
+1. Press **Add transaction** and record a withdrawal from the account you pay
+   from, for the whole payment your bank shows.
+2. Press **Put part in another account** under the category field, and choose
+   **To** and the name of the loan. That part is the principal.
+3. Give the other part a category for the interest, such as Mortgage interest.
+4. Copy both amounts from your lender's statement. If the loan's account has an
+   interest rate, the form offers the interest instead: press **Fill in interest**,
+   and correct it if the statement says something else. The principal takes the
+   rest.
+5. If the payment also covers property tax or insurance, press **Add category**
+   for each.
+6. Press **Commit transaction**.
+
+The payment is one entry. Your bank's statement finds it as one line, and the
+loan's page lists its part, with what you still owe after it.
+
+If you import the lender's statement too, its line shows only the principal. At the
+top of **Staged**, press **Review 1 possible transfer**, then **Join to this part**,
+and it is not counted a second time.
+
+To save typing, keep the payment as a
+[recurring transaction](#set-up-recurring-transactions) and correct the two
+amounts each month, since the interest falls a little every time.
+
+### See when a loan will be paid off
+
+1. On **Accounts**, edit the loan. Under **When it will be paid off**, type its
+   yearly interest rate and the monthly **Principal and interest**. Use the
+   interest rate and not the APR, which has fees in it.
+2. If your payment also collects taxes, insurance or fees, type those under
+   **Taxes, insurance and fees**. The form adds the two up, so you can check the
+   sum against the line your bank shows.
+3. Open the loan's page. **Paying it off** says about when the loan ends, how
+   much interest is still to come, and what paying a little more each month
+   would do.
+
+It is a projection, worked out from what your books say you owe today. It changes
+no balance and no report.
 
 ## Mark entries with tags
 

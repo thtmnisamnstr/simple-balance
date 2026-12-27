@@ -156,9 +156,12 @@ because the question is which element a real drop lands on, and asks for the
 four columns of the dry run's preview to be in view. `transfer-matches.spec.ts`
 joins two rows, commits them and takes the transfer apart from the keyboard,
 because each step removes the row or the dialog it was pressed in.
-`first-steps.spec.ts` starts from an account with nothing in it and takes a bank
-file to a balance with no account opened first, and looks at the example with
-every request counted, so that one sent to the ledger fails it.
+`loan-payments.spec.ts` enters a payment from the keyboard with its principal in
+the loan, takes the interest it is offered, and measures the form and the lists
+at a phone's width in a wide font, because a split's parts are the longest words
+a row holds. `first-steps.spec.ts` starts from an account with nothing in it and
+takes a bank file to a balance with no account opened first, and looks at the
+example with every request counted, so that one sent to the ledger fails it.
 `narrow-screens.spec.ts` reads the demo ledger at a phone's width and a
 tablet's: whether a row's name, amount and actions are on screen together,
 whether they still are at a desktop's width with a question open under an

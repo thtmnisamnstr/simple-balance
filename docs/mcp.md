@@ -201,6 +201,22 @@ them: it reports the beginning and ending balance of a range, what has actually
 moved by today, and what is still to come. Reach for it before telling somebody
 what they have.
 
+An account of type `loan` may keep what its papers say: `interestRate`, a yearly
+percentage and not the APR, `loanPayment` for the principal and interest due each
+month, `loanPaymentExtras` for the tax, insurance or fees collected with them, and
+`interestCompounding`, `twice_yearly` for most Canadian fixed-rate mortgages.
+`create_account` and `update_account` set them, `null` takes one off, and no
+balance reads any of them. Any other type of account refuses them.
+
+`get_loan` works out from those and from what is owed today about when the loan
+ends, the interest still to come, and what a little more each month would do. It is
+a projection, so say "about" and never report it as a balance. `next` is about one
+month's interest on the day in `date`, which is what to suggest while recording a
+payment as a withdrawal with [a leg on the loan](#splitting-one-entry-across-categories).
+Pass `exceptTransactionId` while changing one that is already here, so that it is
+not counted against itself. The lender's statement has the exact figure: ask for
+it before recording a payment, and never record the projected one unseen.
+
 An archived account still comes back from `get_account`, so read `archivedAt`
 rather than treating a result as proof the account is in use. Archiving posts
 whatever the account still holds out to equity, so it closes at zero and
@@ -324,6 +340,18 @@ at least two, each with its own `amount` and its own `categoryId` or
 rather than merged, because guessing which you meant would file money under a
 category you did not choose. The amounts must add up to the transaction's own,
 and a transfer cannot be split, having no counter-account side to partition.
+
+A leg may name one of the person's other accounts in `accountId` instead of a
+category: the principal of a loan payment, cash back, or a pension taken out of
+pay. It moves money there and is in no spending or income. It must be another
+account than the one the entry is on, in the same currency. Its `amount` is
+positive for money going the entry's own way, to that account on a withdrawal and
+from it on a deposit, and negative the other way: $2,300 of salary with $300 to a
+pension reaches checking as a deposit of `2000`, with legs of `2300` and `-300`. No
+other leg may be negative. `externalId` on such a leg is that account's own bank's
+reference for it, as `destinationExternalId` is a transfer's. An edit that sends a
+leg's `id` and says nothing of its account keeps the one it has, and
+`accountId: null` takes it off.
 
 Every transaction comes back with a `legs` list, empty for the ordinary
 single-category case. Each leg carries an `id`, and that id is how an edit says
@@ -683,7 +711,9 @@ the difference from the register: the register shows every posting and is for
 finding a mistake, and this is for reading or handing over. An account opened
 inside the dates says what it opened with in `openedWith`, and one archived
 inside them says what archiving moved out in `closedOut`, both apart from the
-money in and out.
+money in and out. On a loan, a payment is the part of it that reached the loan,
+and `otherAccount` is the account it came from. On the account that paid it is one
+line for all of it, with what went to accounts in `partAccounts`.
 
 Both list at most 150 entries in one call and refuse more with the count, for
 the register's reason.
@@ -927,6 +957,11 @@ waiting transfer. The transfer keeps the date and payee of the transaction in
 the books, or of the money leaving, and both banks' references, `externalId` and
 `destinationExternalId`, so either statement imported again is found to be here.
 Two currencies keep their two amounts, and no rate is worked out.
+
+A loan's own statement has only the principal of a payment. Its line matches that
+leg, and `splitTotal` on the match says it is one part of an entry of that much.
+Joining keeps the split as it is and gives the leg the lender's reference. It does
+not make a transfer of the entry.
 
 `joinId` on a staged row or a transaction says it was joined and names the join.
 Undoing puts the waiting row back in Staged and the other record back as it was

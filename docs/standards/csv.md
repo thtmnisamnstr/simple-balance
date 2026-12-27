@@ -690,6 +690,20 @@ not splits, because the header comes from the first row's keys and a file whose
 first transaction happened not to be split would otherwise lose the column for
 every row after it. A transfer never has legs.
 
+**House.** **A leg in an account names it in `accountName`**, with that bank's
+`externalId` beside it where there is one, and no `categoryName`. Its `amount` is
+signed as the services sign it, so a pension out of pay is below zero. Both keys
+are written on such a leg alone, so a file with none is what it was. 0.2.2 refuses a
+part that says more than it knows and stages the row without its split, which is
+the safe reading: taken as a category's, the principal of a loan payment would be
+spending. The name is resolved like any other the file names when the import
+reads accounts (section 9). Where it does not, or nobody chose an account for the
+name, the row waits with the part's account to be chosen. An entry with a leg in
+another account is in the export of both, and the second to arrive is skipped as
+a transfer's is.
+
+*Checked by:* `tests/integration/split-part-csv.integration.test.ts`.
+
 **House.** **An unreadable split costs the split, not the row.**
 `parseExportedLegs` returns nothing when the column is absent and `null` when it
 is present and unreadable; `null` stages the row with an issue telling the

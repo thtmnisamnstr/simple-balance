@@ -313,8 +313,8 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Counter-account** | A server-owned account, one per kind and currency, holding the other side of an entry. | Anything a person can name, see in a picker, or transact with. |
 | **Transaction** | One movement of money, of three shapes: deposit, withdrawal, transfer. | A posting. |
 | **Posting** | One signed amount against one account on one date. The thing every figure is computed from. | A transaction. A transaction has at least two. |
-| **Leg** | One category's share of the counter-account side of a split. | A posting, although each leg has its own. |
-| **Split** | One entry whose counter-account side is cut into legs. | Two transactions. |
+| **Leg** | One share of the other side of a split: a category's, or what reached one of the person's own accounts. A *part* on every screen. | A posting, although each leg has its own. |
+| **Split** | One entry whose other side is cut into legs. | Two transactions. |
 | **Category** | What a movement was for. | An account. |
 | **Category group** | A named set of categories. A budget may be about one, directly or as the sum of its members, never both at once. | A category. Nothing posts against a group. |
 | **Payee** | Who the money went to or came from, derived from transaction text. | A stored record with an id. |

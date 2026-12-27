@@ -30,10 +30,11 @@ distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
 `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
 `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
 `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
-`0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql` and
-`0039_reconciliation.sql` are written and unreleased, so they are the twelve
-files that may still change, under 1.5's condition; the next schema change after
-them starts at `0040`. A change to what
+`0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql`,
+`0039_reconciliation.sql`, `0040_repeating_funds.sql` and
+`0041_split_parts_in_accounts.sql` are written and unreleased, so they are the
+fourteen files that may still change, under 1.5's condition; the next schema
+change after them starts at `0042`. A change to what
 has shipped is a new forward-only migration, generated with `npm run db:generate`.
 
 The freeze line moves at every cut and this paragraph has to move with it. It
@@ -81,7 +82,7 @@ drops it should be far enough apart that a rollback is possible in between.
 *Checked by:* `tests/migrations.test.ts`, file by file rather than as a rule.
 Eighteen of the thirty-nine are asserted to add and never remove — `0005`
 through `0011`, and eleven of the additive ones since, `0022`, `0024` through
-`0026`, `0028` through `0031`, and `0036` through `0039` — and several go
+`0026`, `0028` through `0031`, and `0036` through `0040` — and several go
 further: a column added to an existing table carries a constant default, so
 PostgreSQL fills it without rewriting a row. `0000` is held separately, to
 adding no column to anything and running no `UPDATE`. `0010` is the one that
