@@ -2638,6 +2638,14 @@ input[type="radio"] {
   max-width: 320px;
 }
 
+/* A badge in a row's name breaks before the row's figures go out of sight.
+   "Saving $1,200 every 12 months, first by Jan 1, 2027" on one line left no
+   room for the amount beside it at 820px. */
+.data-table th[scope="row"] .badge {
+  border-radius: 9px;
+  white-space: normal;
+}
+
 /* And the least a record's name may be given. Every other column of a list of
    records is held open by a heading, a date or a badge that cannot break, so
    the name was the one that gave way: Staged's payee had 100px at 1100 and
@@ -6557,10 +6565,6 @@ polyline.chart-line {
   .table-wrap:not(.stacked-rows) .data-table tr > .row-actions {
     padding-right: 4px;
     padding-left: 4px;
-  }
-  .data-table th[scope="row"] .badge {
-    border-radius: 9px;
-    white-space: normal;
   }
   /* The house ad's box is the page's, in `.content`'s narrower gutter. */
   .house-ad-bar {
