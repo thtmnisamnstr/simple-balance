@@ -1014,21 +1014,22 @@ async function untickSome(tx: DbTransaction, actor: Actor, record: Reconciliatio
   return rowCount ?? 0;
 }
 
-/** Writes down what the ticked entries come to now, where that is not what was written before. */
+/** What the ticked entries come to now, where that is not what was written down for them. */
+const changedFigures = (actor: Actor, record: ReconciliationRow) => sql`
+  select o.transaction_id, t.date, coalesce(sum(p.amount), 0) as amount
+  from reconciliation_entry o
+  join ledger_transaction t on t.user_id = o.user_id and t.id = o.transaction_id
+  left join posting p
+    on p.user_id = o.user_id and p.account_id = o.account_id
+    and p.transaction_id = o.transaction_id
+  where o.user_id = ${actor.userId} and o.reconciliation_id = ${record.id}::uuid
+  group by o.user_id, o.account_id, o.transaction_id, t.user_id, t.id
+  having coalesce(sum(p.amount), 0) <> o.amount or t.date <> o.date
+`;
+
 async function noteFigures(tx: DbTransaction, actor: Actor, record: ReconciliationRow) {
   const { rowCount } = await tx.execute(sql`
-    with changed as materialized (
-      select o.transaction_id, t.date, coalesce(sum(p.amount), 0) as amount
-      from reconciliation_entry o
-      join ledger_transaction t on t.user_id = o.user_id and t.id = o.transaction_id
-      left join posting p
-        on p.user_id = o.user_id and p.account_id = o.account_id
-        and p.transaction_id = o.transaction_id
-      where o.user_id = ${actor.userId} and o.reconciliation_id = ${record.id}::uuid
-      group by o.user_id, o.account_id, o.transaction_id, t.user_id, t.id
-      having coalesce(sum(p.amount), 0) <> o.amount or t.date <> o.date
-      limit ${BATCH_ROWS}
-    )
+    with changed as materialized (${changedFigures(actor, record)} limit ${BATCH_ROWS})
     update reconciliation_entry e
     set date = changed.date, amount = changed.amount
     from changed
@@ -1067,13 +1068,17 @@ async function untilDone(
   }
 }
 
-/** So that ticking a ledger's worth waits its turn as a large write. */
-async function expectEntries(actor: Actor, record: ReconciliationRow) {
+/** So that ticking a ledger's worth, or noting what one comes to, waits its turn as a large write. */
+async function expectAsMany(rowsOf: SQL) {
   const { rows } = await getDb().execute<{ total: number }>(
-    sql`select count(*)::int as total from (${entriesOf(actor, record)}) entries`,
+    sql`select count(*)::int as total from (${rowsOf}) entries`,
   );
   expectRows(rows[0]!.total);
 }
+const expectEntries = (actor: Actor, record: ReconciliationRow) =>
+  expectAsMany(entriesOf(actor, record));
+const expectFigures = (actor: Actor, record: ReconciliationRow) =>
+  expectAsMany(changedFigures(actor, record));
 
 const fromAFile = (actor: Actor, record: ReconciliationRow) =>
   sql`entries.id in (${inAFile(actor, record.accountId)})`;
@@ -1312,7 +1317,9 @@ export async function finishReconciliation(actor: Actor, id: string, input: unkn
   // Ahead of the finish rather than in it, because a mass edit may have changed
   // more of the ticked entries than one transaction touches. It says what is
   // already so, and a finish refused after it has lost nothing.
-  if (!(await readRecord(getDb(), actor, id)).finishedAt) {
+  const reading = await readRecord(getDb(), actor, id);
+  if (!reading.finishedAt) {
+    await expectFigures(actor, reading);
     await untilDone(
       actor,
       id,
@@ -1596,6 +1603,7 @@ async function adjustmentOf(tx: DbTransaction, actor: Actor, record: Reconciliat
  */
 export async function alignAdjustment(actor: Actor, id: string, input: unknown) {
   const { expectedVersion, difference: seen } = reconciliationAlignSchema.parse(input);
+  await expectFigures(actor, await readRecord(getDb(), actor, id));
   let opened: DbTransaction | undefined;
   type Aligned = Reconciliation & { warnings?: string[] };
   const aligned = await getDb().transaction(async (tx): Promise<Aligned> => {

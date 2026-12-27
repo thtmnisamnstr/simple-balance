@@ -215,15 +215,13 @@ integration("one person's work and everybody else", { timeout: 30_000 }, () => {
     for (const imported of await Promise.all(imports)) expect(imported.status).toBe(200);
   });
 
-  it("is not kept waiting by as many people ticking a long statement", async () => {
-    const people = await Promise.all(
-      ["ticking-one", "ticking-two", "ticking-three"].map((name) => person(name)),
-    );
-    const open = await Promise.all(
-      people.map(async ({ cookie, userId }) => {
+  /** Each with a statement open that is one entry longer than a batch. */
+  const longStatements = (...names: string[]) =>
+    Promise.all(
+      names.map(async (name) => {
+        const { cookie, userId } = await person(name);
         const { id } = await account(cookie);
-        // One more than a batch, and only this account's half of each, because
-        // what is asked is who waits.
+        // Only this account's half of each, because what is asked is who waits.
         await outside.query(
           `with entry as (
              insert into ledger_transaction
@@ -236,21 +234,68 @@ integration("one person's work and everybody else", { timeout: 30_000 }, () => {
            select $1, id, $2, '2026-02-01', -1, 'USD' from entry`,
           [userId, id],
         );
-        return { cookie, id: await reconciling(cookie, id) };
+        return { cookie, userId, id: await reconciling(cookie, id) };
       }),
     );
+  const whileTicksAreHeld = async (ask: () => (Response | Promise<Response>)[]) => {
     await outside.query("begin");
     await outside.query("lock table reconciliation_entry in exclusive mode");
-    const ticked = open.map(({ cookie, id }) => tickEverything(cookie, id));
+    const asked = ask();
     try {
       await stuck(1);
       await everybodyElseIsAnswered();
     } finally {
       await outside.query("rollback");
     }
-    for (const answered of await Promise.all(ticked)) {
+    return Promise.all(asked);
+  };
+
+  it("is not kept waiting by as many people ticking a long statement", async () => {
+    const open = await longStatements("ticking-one", "ticking-two", "ticking-three");
+    const ticked = await whileTicksAreHeld(() =>
+      open.map(({ cookie, id }) => tickEverything(cookie, id)),
+    );
+    for (const answered of ticked) {
       expect(answered.status).toBe(200);
       expect(await answered.json()).toMatchObject({ difference: "498" });
+    }
+  });
+
+  it("is not kept waiting by as many people finishing one whose entries have changed", async () => {
+    const open = await longStatements("finishing-one", "finishing-two", "finishing-three");
+    const moveEveryEntry = (date: string) =>
+      outside.query("update ledger_transaction set date = $1 where user_id = any($2)", [
+        date,
+        open.map(({ userId }) => userId),
+      ]);
+    for (const { cookie, id } of open) {
+      expect((await tickEverything(cookie, id)).status).toBe(200);
+    }
+    await moveEveryEntry("2026-02-02");
+    const finished = await whileTicksAreHeld(() =>
+      open.map(({ cookie, id }) =>
+        deployment.json(
+          `/api/v1/reconciliations/${id}/finished`,
+          { expectedVersion: 1, difference: "498", adjust: true, idempotencyKey: randomUUID() },
+          cookie,
+        ),
+      ),
+    );
+    // And by as many bringing one into line, which writes the same figures down.
+    await moveEveryEntry("2026-02-03");
+    const aligned = await whileTicksAreHeld(() =>
+      open.map(({ cookie, id }) =>
+        deployment.request(`/api/v1/reconciliations/${id}/adjustment`, {
+          method: "PUT",
+          cookie,
+          headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+          body: JSON.stringify({ expectedVersion: 2, difference: "0" }),
+        }),
+      ),
+    );
+    for (const answered of [...finished, ...aligned]) {
+      expect(answered.status, await answered.clone().text()).toBe(200);
+      expect(await answered.json()).toMatchObject({ difference: "0" });
     }
   });
 
