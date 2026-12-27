@@ -541,6 +541,9 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 /** "a, b and c", skipping the parts that do not apply to this account. */
 const readableList = (parts: (string | null)[]) => listed(parts.filter((part) => part !== null));
 
+/** One function and not an arrow in the page, which React would call at every render. */
+const focusOnArrival = (element: HTMLElement | null) => element?.focus();
+
 /**
  * Leaving, and taking everything with you.
  *
@@ -557,6 +560,9 @@ const readableList = (parts: (string | null)[]) => listed(parts.filter((part) =>
 export function DeleteAccount({ session }: { session: Session }) {
   const [confirmEmail, setConfirmEmail] = useState("");
   const [open, setOpen] = useState(false);
+  // The button that opened the form is gone while it is open and comes back
+  // with Cancel, so each takes focus from the other.
+  const [canceled, setCanceled] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const summary = useQuery({
     queryKey: ["own-data"],
@@ -599,6 +605,9 @@ export function DeleteAccount({ session }: { session: Session }) {
         // Enter and nothing happening reads as a page that is broken.
         <form
           className="panel-stack"
+          aria-label="Delete this account"
+          tabIndex={-1}
+          ref={focusOnArrival}
           onSubmit={(event) => {
             event.preventDefault();
             if (matches) setConfirmDelete(true);
@@ -685,6 +694,7 @@ export function DeleteAccount({ session }: { session: Session }) {
               variant="ghost"
               onClick={() => {
                 setOpen(false);
+                setCanceled(true);
                 setConfirmEmail("");
                 deletion.reset();
               }}
@@ -704,7 +714,7 @@ export function DeleteAccount({ session }: { session: Session }) {
         </form>
       ) : (
         <div className="form-actions">
-          <Button type="button" variant="danger" onClick={() => setOpen(true)}>
+          <Button type="button" variant="danger" autoFocus={canceled} onClick={() => setOpen(true)}>
             Delete this account
           </Button>
         </div>
