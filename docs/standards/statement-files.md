@@ -43,8 +43,10 @@ CSV each came out as a table of nonsense.
 
 **The bytes are believed over the header.** `CHARSET:1252` heads plenty of files
 that are UTF-8, so a file is UTF-8 when its bytes are, otherwise what its XML
-declaration names, otherwise Windows-1252, which is what the older formats were
-written in (`decodeStatementBytes`). The page decodes; an agent sends text.
+declaration names where that could be so, otherwise Windows-1252, which is what
+the older formats were written in (`decodeStatementBytes`). A declaration of
+UTF-16 that can be read a byte at a time is not in UTF-16. The page decodes; an
+agent sends text.
 
 *Checked by:* `tests/statement-read.test.ts` ("telling what a file is") and
 `tests/statement-file-ui.test.tsx` ("is told from a CSV by what it holds, and

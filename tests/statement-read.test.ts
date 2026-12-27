@@ -55,6 +55,18 @@ describe("telling what a file is", () => {
     );
     expect(decodeStatementBytes(new Uint8Array([0xff, 0xfe, 0x44, 0, 0x31, 0]))).toBe("D1");
   });
+
+  it.each(["utf-16", "UTF-8", "martian"])("reads Windows-1252 that says it is %s", (said) => {
+    const header = `<?xml version="1.0" encoding="${said}"?><OFX>`;
+    const bytes = new Uint8Array([...new TextEncoder().encode(header), 0x43, 0xe9]);
+    expect(decodeStatementBytes(bytes)).toBe(`${header}Cé`);
+  });
+
+  it("reads the encoding a file says it is in where it could be", () => {
+    const header = '<?xml version="1.0" encoding="iso-8859-2"?>';
+    const bytes = new Uint8Array([...new TextEncoder().encode(header), 0xb3]);
+    expect(decodeStatementBytes(bytes)).toBe(`${header}ł`);
+  });
 });
 
 describe("reading an OFX", () => {

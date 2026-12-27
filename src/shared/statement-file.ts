@@ -111,12 +111,12 @@ export function decodeStatementBytes(bytes: Uint8Array): string {
     const head = new TextDecoder("windows-1252").decode(bytes.subarray(0, 200));
     const declared = /^<\?xml[^>]*\bencoding\s*=\s*["']([\w.:-]+)["']/i.exec(head)?.[1];
     try {
-      return new TextDecoder(
-        declared && !/^utf-?8$/i.test(declared) ? declared : "windows-1252",
-      ).decode(bytes);
-    } catch {
-      return new TextDecoder("windows-1252").decode(bytes);
-    }
+      const decoder = new TextDecoder(declared);
+      // Neither UTF-8, which it is not, nor UTF-16, whose declaration could not
+      // have been read a byte at a time. .NET writes that one over any file.
+      if (!decoder.encoding.startsWith("utf-")) return decoder.decode(bytes);
+    } catch {}
+    return new TextDecoder("windows-1252").decode(bytes);
   }
 }
 
