@@ -1700,13 +1700,6 @@ type StageToCommit = {
 };
 
 /**
- * A batch of rows ready to post, or a refusal, with nothing written.
- *
- * Under the locks the posting needs, taken here in the order `helpers.ts` asks
- * for, and with this ledger's own records read once beneath them: nothing
- * between here and the last insert of this transaction can change those.
- */
-/**
  * What a commit of these rows takes its locks for. A suggestion taken is on no
  * draft yet, and a row filed under it takes the category lock all the same,
  * which has to come before the payee one.
@@ -1721,6 +1714,13 @@ const namedInCommit = (
   ),
 ];
 
+/**
+ * A batch of rows ready to post, or a refusal, with nothing written.
+ *
+ * Under the locks the posting needs, taken here in the order `helpers.ts` asks
+ * for, and with this ledger's own records read once beneath them: nothing
+ * between here and the last insert of this transaction can change those.
+ */
 async function readyToCommit(
   tx: DbTransaction,
   actor: Actor,

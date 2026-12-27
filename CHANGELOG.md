@@ -851,6 +851,12 @@ the same moment.** Each could hold what the other was waiting for, and the
 database ended one of the two: usually the recurring transaction, which waited
 for the next check, and sometimes the merge, which answered with an error.
 
+**Merging a payee or a category works after years of imports.** Once tens of
+thousands of imported rows named it, the merge asked for more than the database
+takes in one statement and failed with an error every time. Merging categories
+while payees were being merged, or while transactions were being deleted, could
+fail with an error too, and no longer does.
+
 **A database connection that drops in the middle of a write no longer stops the
 server.** One dropped between two statements of a transaction, as a database
 restart does, raised an error nothing was listening for, and the process exited.
