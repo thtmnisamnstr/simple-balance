@@ -418,7 +418,7 @@ describe("what mcp.md says it measured", () => {
     );
     const read = new Set(reach[0]!.map((tool) => tool.name));
     const stage = new Set(reach[1]!.map((tool) => tool.name));
-    const gated = /all (\d+) gated tools \((\d+) write-only, (\d+) stage-tier\)/.exec(guide);
+    const gated = /all (\d+) gated\s+tools\s+\((\d+) write-only,\s+(\d+)\s+stage-tier\)/.exec(guide);
     expect(gated, "the gated-tools sentence is still in mcp.md").not.toBeNull();
     expect(tools.filter((tool) => !read.has(tool.name)).length).toBe(Number(gated![1]));
     expect(tools.filter((tool) => !stage.has(tool.name)).length).toBe(Number(gated![2]));

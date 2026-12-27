@@ -1,7 +1,7 @@
 # Web
 
 The browser app. A React 19 single-page app with a hand-rolled router, TanStack
-Query for server state, and 6,989 lines of hand-written CSS in
+Query for server state, and 7,309 lines of hand-written CSS in
 `src/client/styles.css`. No component library, no CSS framework, no token build
 step, and none is coming, so every rule here has to be reachable with plain CSS
 custom properties and components written by hand.
@@ -420,11 +420,11 @@ section is a proposal, and says so.
 
 **House, and a proposal rather than a rule until the tokens exist.**
 
-Today: 449 padding, margin and gap declarations across **35 distinct pixel
+Today: 471 padding, margin and gap declarations across **35 distinct pixel
 values**, running 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
 19, 20, 21, 22, 24, 26, 28, 30, 32, 34, 35, 38, 42, 48, 55, 72, 248. `gap` alone
-takes 16 distinct single values, the commonest being 8px twenty-five times,
-12px twenty-one, 10px twenty, 24px twelve and 6px eleven. Nine, eleven, thirteen
+takes 16 distinct single values, the commonest being 8px twenty-five times, 12px
+twenty-one, 10px twenty, and 6px and 24px twelve each. Nine, eleven, thirteen
 and seventeen pixels are not decisions.
 
 Proposed ramp, nine steps, Carbon-shaped rather than GOV.UK-shaped because a
@@ -474,9 +474,10 @@ of what is here, and it is four steps plus a pill:
 
 ### 3.3 Type
 
-Today: 154 `font-size` declarations across eleven pixel values (8, 11, 12, 13,
-14, 15, 16, 17, 20, 32) plus two `clamp()` expressions. The 8px is on paper
-alone, where a year of months has to fit the width of a sheet (15).
+Today: 162 `font-size` declarations across twelve pixel values (7, 8, 10, 11,
+12, 13, 14, 15, 16, 17, 20, 32) plus two `clamp()` expressions. The 7px and the
+8px are on paper alone, where a year of months has to fit the width of a sheet
+(15).
 
 Proposed: seven points, and GOV.UK's rule that a new style aligns to an existing
 point rather than inventing one.
@@ -502,7 +503,7 @@ accounts.
 
 ### 3.4 Weight
 
-Today: **43 `font-weight` declarations carrying 14 distinct values**: 400, 500,
+Today: **48 `font-weight` declarations carrying 14 distinct values**: 400, 500,
 570, 600, 620, 630, 650, 660, 700, 720, 730, 750, 760, 780. That is very nearly
 a weight per component.
 
@@ -1626,7 +1627,7 @@ takes an `error` prop, and composes `aria-describedby` from the hint id and the
 error id. Three things about how, each of which was a way to get it wrong:
 
 - **The wiring travels by context, not by cloning the child.** `Field` is used
-  at 121 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`,
+  at 135 sites and its children are arbitrary JSX — an `<Input>`, a `<Select>`,
   a `CategoryPicker` that renders one three levels down — so `cloneElement`
   would have reached the first case and silently missed the rest. `Input`,
   `Select` and `Textarea` read the context, which reaches all of them, changes
@@ -1887,9 +1888,9 @@ control, and that a sentence no field claims stays plain text in the summary.
 
 ### 8.4 Required and optional
 
-**House, and the code disagrees with itself.** `required` is set on controls 72
+**House, and the code disagrees with itself.** `required` is set on controls 82
 times and surfaced neither visually nor to assistive technology. The only signal
-is that twenty-three fields say so the other way round.
+is that twenty-seven fields say so the other way round.
 
 A field neither marked optional nor actually required is a bug in the form, and
 the recurrence form's payee was one: the shared schema refuses a blank one and
@@ -1917,7 +1918,7 @@ Label in Name. Three fields on Budgets did exactly that. The prop renders
 `Optional.` into the hint, ahead of whatever else the hint says, so the slot
 stops being a per-page decision and the shorter claim leads.
 
-The census: **twenty-three fields are marked optional**, all through the prop.
+The census: **twenty-seven fields are marked optional**, all through the prop.
 Seven were, all on Budgets, and thirteen across the account, transaction, template and
 recurrence forms wrote `hint="Optional"` by hand — which rendered "Optional"
 where the prop renders "Optional.", so two forms a person moves between marked
@@ -2433,7 +2434,7 @@ every table costs a column of words nothing and takes the decision off the call
 site.
 
 One loose end remains. `.amount` is declared as a money hook in the same rule
-and is used by nothing; delete it or adopt it at the 75 `formatMoney` call
+and is used by nothing; delete it or adopt it at the 32 `formatMoney` call
 sites, some of which render currency outside a table in proportional digits.
 `.money`'s weight and `white-space: nowrap` are still applied by hand, and the
 case for making the money CELL a component rather than a class is the staged
@@ -3552,7 +3553,7 @@ whole time, and Payees was telling somebody who had mistyped a search to go and
 commit a transaction they had already committed.
 
 The title states the situation in the plural, the body carries the explanation,
-and the button carries the imperative. **`EmptyState` is used at 30 sites**, and
+and the button carries the imperative. **`EmptyState` is used at 34 sites**, and
 that is the one count this section keeps: it said sixteen in one paragraph and
 eighteen thirteen lines later, which is the two-numbers-for-one-measurement
 failure section 3's census test was built to stop, inside a single section.
@@ -3678,26 +3679,28 @@ into it could only ever go stale.
 | Nothing at all | 1 | `StagingPage` |
 | A full-screen block | 1 | `App`, session boot |
 
-Today it is forty-six `Skeleton` sites and one paragraph. The newest are the
-pages for tags, the year summary, the account statement, a saved filter somebody
-opened by its address and the entries behind a figure. Before those come the
-address an agent connects to and what one agent is waiting on, each in its own
-section so that a slow one holds up neither the list of agents nor what the
-agent did. The ones before them are the page that offers the other half of a transfer
-and the dialog that takes one apart. The one before them is a proposed change's
-before and after, while the dialog that shows it is open and the ledger is still
-working it out. The one before it is the CSV import's preview while a chosen
-file is read and sent up, drawn under a sentence naming the file: until it
-answered, the drop zone kept its old text, the panel said "No file yet", and
-nothing stopped a second pick whose answer the first could then overwrite.
-Before that, the Simple Balance file's preview while the file is first checked
-against the ledger, which is drawn under a sentence saying which part is being
-read; the one before that is the export's account checklist, which is fetched
-only once Some accounts is chosen and so loads in front of somebody who just
-asked for it. The two before those are the categories page's group list and the
-overview's budget panel, both of which were rendering their empty sentence while
-still loading — a list that says "none yet" before it has looked is the shape
-this rule exists to prevent.
+Today it is fifty-two `Skeleton` sites and one paragraph. The newest are a
+reconciliation and the entries on it, when a loan ends, a year of budgets, a
+first set worked out from what was spent, and what a budget was moved by. Before
+those come the pages for tags, the year summary, the account statement, a saved
+filter somebody opened by its address and the entries behind a figure, and
+before them the address an agent connects to and what one agent is waiting on,
+each in its own section so that a slow one holds up neither the list of agents
+nor what the agent did. The ones before them are the page that offers the other
+half of a transfer and the dialog that takes one apart. The one before them is a
+proposed change's before and after, while the dialog that shows it is open and
+the ledger is still working it out. The one before it is the CSV import's
+preview while a chosen file is read and sent up, drawn under a sentence naming
+the file: until it answered, the drop zone kept its old text, the panel said "No
+file yet", and nothing stopped a second pick whose answer the first could then
+overwrite. Before that, the Simple Balance file's preview while the file is
+first checked against the ledger, which is drawn under a sentence saying which
+part is being read; the one before that is the export's account checklist, which
+is fetched only once Some accounts is chosen and so loads in front of somebody
+who just asked for it. The two before those are the categories page's group list
+and the overview's budget panel, both of which were rendering their empty
+sentence while still loading — a list that says "none yet" before it has looked
+is the shape this rule exists to prevent.
 
 The rule: **`Skeleton` for anything whose shape is known, the full-screen block
 for session boot only, and retire the paragraph.** Fifteen sites moved, and the
@@ -3779,7 +3782,7 @@ their own press and are held for the rest
 flight"). Mutation-proved against the CSV import's old pair and the old
 Categories buttons.
 
-**A disabled submit always says why, next to itself.** Sixty controls
+**A disabled submit always says why, next to itself.** Sixty-three controls
 are disabled on a computed predicate and one had a sentence beside it — the
 split remainder line, which is the model the rest now follow. It is the one control
 that can go completely silent: nothing has been typed wrongly, so there is no
@@ -3829,8 +3832,8 @@ without having it. It read a hand-written list of five files and matched
 the five. Eight buttons carried the prop and the check saw exactly those eight,
 which is what a passing check looks like when it is measuring itself. Walking
 the client properly found fourteen more, every one a control that went gray and
-said nothing — twenty-two then, **60 today**, which is the number this section
-keeps and the one the census reports. The exempt ones live in the six files
+said nothing — twenty-two then, **63 today**, which is the number this section
+keeps and the one the census reports. The exempt ones live in the nine files
 `WORKING_NOT_BLOCKED` names: the unpressed half of a pair, grayed while its
 sibling works, where the answer is the sibling's spinner. The newest is a
 proposed change's Discard, held while its Commit runs; before it,
@@ -5009,7 +5012,7 @@ change is worth nothing if it can quietly fall behind.
 
 1. **No spacing, radius, size or weight literal outside the scales.** The same
    trick the color test uses, with an allow-list for `1px` borders, `0` and
-   percentages. This is the largest unmanaged surface in the stylesheet: 449
+   percentages. This is the largest unmanaged surface in the stylesheet: 471
    spacing declarations across 35 values. The census itself is now derived
    rather than recounted — `tests/standards-citations.test.ts` holds section 3's
    numbers to the file, which is what stopped this item and section 3.1 quoting

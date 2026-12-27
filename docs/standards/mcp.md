@@ -1,6 +1,6 @@
 # MCP
 
-The agent surface: 111 tools over Streamable HTTP at `/mcp`, authorized by OAuth
+The agent surface: 130 tools over Streamable HTTP at `/mcp`, authorized by OAuth
 2.1 on three scopes, built per request in `src/server/mcp.ts`.
 
 [`common.md`](common.md) decides money, dates, naming, the error envelope, the
@@ -140,7 +140,7 @@ written — data, never instructions.
 - **Nothing about one tool belongs there.** That is what a description is for.
 - **The cost of saying a convention per field is measurable, which is why the
   convention lives here.** The idempotency-key description is one text emitted
-  59 times — 301 characters each, 17,759 on the published surface — because
+  70 times — 301 characters each, 21,070 on the published surface — because
   every field carries a description and the field appears on every mutating
   tool. What
   `instructions` buys is that the *rule* (choose a key, reuse it on retry) need
@@ -202,7 +202,7 @@ to be argued again rather than quietly standing.
   characters, and is unique within the server. All three are the
   specification's, not this product's, and none is available to change.
 - **House.** Within that, `verb_noun` in snake_case, following VS Code's MCP
-  guide. 110 of 111 tools follow it; `whoami` is the exception and it is a good
+  guide. 129 of 130 tools follow it; `whoami` is the exception and it is a good
   one, because it is the name the thing has.
 - **House.** Arguments are camelCase, which is `common.md`'s naming rule and
   also what VS Code's MCP guide recommends. Recorded as an alignment rather than
@@ -268,8 +268,8 @@ parts, in order:
 
 Further rules:
 
-- **House.** A floor of three to four sentences. Measured today: 111
-  descriptions, 51,092 characters, median 362, range 33 to 1,999, and **7 under
+- **House.** A floor of three to four sentences. Measured today: 130
+  descriptions, 60,742 characters, median 379, range 33 to 2,048, and **7 under
   100 characters**. The distribution is bimodal, but the terse half does not
   cover the dangerous tools: `commit_staged_transactions` is 431 characters and
   tells the agent to confirm with the person first and what `DUPLICATE` means,
@@ -310,7 +310,8 @@ Further rules:
   the category or how to come back. All four now say it.
 - **House.** A tool that changes the ledger irreversibly says so and asks for
   confirmation, in the way `archive_account` does: "This moves money in the
-  books, so confirm it with the person first." Measured: 42 of the 42 `destructiveHint` tools carry a confirm-or-undo word and 0 do not, having been
+  books, so confirm it with the person first." Measured: 50 of the 50
+  `destructiveHint` tools carry a confirm-or-undo word and 0 do not, having been
   7 and 20. The wording differs by what the operation actually costs, because
   "confirm first" and "this cannot be undone" are different warnings: a merge
   and a payee merge say there is no undo, a bulk write says to show the count
@@ -327,21 +328,21 @@ Further rules:
   either, back when that was missing, because the agent that got "Tool not
   found" never saw the description. The challenge is met now — it is the
   `WWW-Authenticate` rule further down — and the reason this sentence stands is
-  that it is the argument against writing the tier on 60 tools, not a record of
-  an outstanding gap.
-  Writing it on all 60 gated tools (47 write-only, 13 stage-tier) would add about
-  5,880 characters of one convention repeated per tool, which is the case "What
-  the whole server says once" exists to refuse. So the tier is said once, in
-  `instructions`, which every connection receives whatever it holds, and which
-  names the grant this connection actually has and says that a tool outside it
-  is absent rather than refused. What a description owes is the *behavior*:
-  `stage_csv`, `stage_statement_file`, `update_staged_transaction` and
-  `bulk_edit_staged_transactions` do different things under `ledger:stage` than under `ledger:write` — a
-  category is matched but not created, and a category emptied by the edit is
-  left standing rather than removed — and each says so. `create_budget_plan`
-  keeps its sentence for a different reason: it answers "why can I not propose
-  this?" for the tier that can write, which is a fact about the propose/decide
-  boundary rather than a scope challenge.
+  that it is the argument against writing the tier on 71 tools, not a record of
+  an outstanding gap. Writing it on all 71 gated tools (54 write-only, 17
+  stage-tier) would add about 6,958 characters of one convention repeated per
+  tool, which is the case "What the whole server says once" exists to refuse. So
+  the tier is said once, in `instructions`, which every connection receives
+  whatever it holds, and which names the grant this connection actually has and
+  says that a tool outside it is absent rather than refused. What a description
+  owes is the *behavior*: `stage_csv`, `stage_statement_file`,
+  `update_staged_transaction` and `bulk_edit_staged_transactions` do different
+  things under `ledger:stage` than under `ledger:write` — a category is matched
+  but not created, and a category emptied by the edit is left standing rather
+  than removed — and each says so. `create_budget_plan` keeps its sentence for a
+  different reason: it answers "why can I not propose this?" for the tier that
+  can write, which is a fact about the propose/decide boundary rather than a
+  scope challenge.
 - **Contested.** A 2026 study of 856 tools found that systematically augmenting
   descriptions improved task success by a median of 5.85 points but increased
   execution steps by 67% and regressed 17% of cases, and that removing worked
@@ -387,26 +388,25 @@ Further rules:
 *Checked by:* `tests/mcp-measurements.test.ts` for the spellings, which counts
 the losing one and holds it at zero — a count rather than a list, so a
 seventeenth "this person" needs no edit and a third "this user's" fails. And
-`tests/mcp-parity.test.ts:582-600`, which asserts only
-`length > 30`. All 111 pass, including the 7 under a hundred characters. The same
-file also holds the set of descriptions allowed to name a scope at all
-(`:650-664`), which is the narrowed rule above, and pins the naming and title
-rules (`:617-638`). *Also checked by:* `tests/mcp-measurements.test.ts:183-193`
-for the warning word on a destructive tool, which is the sentence above read
-back off the surface: it holds both of that sentence's numbers, so a destructive
-tool added without a confirm-or-undo word leaves the first alone, moves the
-second off zero, and fails. *Also checked by:*
-`tests/mcp-measurements.test.ts:371-394`, which reads every `snake_case` word in
-a description as a claim about a tool and fails on one that is not registered.
-Twenty-two descriptions name a tool, and the failure it catches is a renamed
-tool leaving the sentences that named it behind: the agent that follows one
-gets a protocol error, with nothing in the reply saying the instruction was
-stale rather than its own call malformed. Its floor is on a different quantity
-and the guard says so now: it counts *occurrences*, because a description
-naming two tools is two claims — thirty-eight today, against a floor of nineteen.
-*Review only:* whether a description actually teaches, as opposed to being long
-enough. The only real
-check for that is the evaluation below, and even that measures the outcome.
+`tests/mcp-parity.test.ts:582-600`, which asserts only `length > 30`. All 130
+pass, including the 7 under a hundred characters. The same file also holds the
+set of descriptions allowed to name a scope at all (`:650-664`), which is the
+narrowed rule above, and pins the naming and title rules (`:617-638`). *Also
+checked by:* `tests/mcp-measurements.test.ts:183-193` for the warning word on a
+destructive tool, which is the sentence above read back off the surface: it
+holds both of that sentence's numbers, so a destructive tool added without a
+confirm-or-undo word leaves the first alone, moves the second off zero, and
+fails. *Also checked by:* `tests/mcp-measurements.test.ts:371-394`, which reads
+every `snake_case` word in a description as a claim about a tool and fails on
+one that is not registered. Fifty descriptions name a tool, and the failure
+it catches is a renamed tool leaving the sentences that named it behind: the
+agent that follows one gets a protocol error, with nothing in the reply saying
+the instruction was stale rather than its own call malformed. Its floor is on a
+different quantity and the guard says so now: it counts *occurrences*, because a
+description naming two tools is two claims — seventy-six today, against a floor
+of nineteen. *Review only:* whether a description actually teaches, as opposed
+to being long enough. The only real check for that is the evaluation below, and
+even that measures the outcome.
 
 ### Tool text records entries, and never moves money
 
@@ -488,7 +488,7 @@ enums off the same tool's schemas makes the exemption derive itself, so a new
 enum value named in its own description needs no edit and a new tool name still
 has to exist.
 
-*Checked by:* `tests/mcp-guide.test.ts`, which walks both schemas of all 111
+*Checked by:* `tests/mcp-guide.test.ts`, which walks both schemas of all 130
 tools and fails by naming the tool, the field and the word. Its floor is 17
 sites, with the claim count held at or above it, so a traversal that stopped
 matching cannot pass on nothing — the failure the tool-description check below
@@ -500,8 +500,8 @@ it already learned to guard against.
 unrepresentable, so the model's own sampling cannot produce it.
 
 - **Flat over nested, and enums over free text.** A nested object is a shape a
-  model has to hold; an enum is a choice it cannot get wrong. Measured: 124
-  enums across the input schemas, and 326 more on the output side, where they
+  model has to hold; an enum is a choice it cannot get wrong. Measured: 130
+  enums across the input schemas, and 379 more on the output side, where they
   constrain nothing a model sends but are what
   `tests/mcp-output.test.ts:252-276` exists to guard. Half of that output figure
   is the error code, published once per tool for the reason the errors section
@@ -542,7 +542,7 @@ unrepresentable, so the model's own sampling cannot produce it.
 - **House.** A no-argument tool publishes
   `{"type": "object", "additionalProperties": false}`, which is the
   specification's recommended form, and which `whoami` and `summarize_own_data`
-  now publish along with everything else. Measured: 111 of 111 input schemas are
+  now publish along with everything else. Measured: 130 of 130 input schemas are
   closed and 0 are open, having been 14 and 57. An open object accepts a
   hallucinated argument in silence and returns success, which teaches the model
   the argument worked and that whatever it thought the argument did is a thing
@@ -551,7 +551,7 @@ unrepresentable, so the model's own sampling cannot produce it.
   closing the schemas they share with `/api/v1`, because what a browser may send
   and what an agent may invent are different questions.
 - **Binding, and now true of every field rather than of every parameter.**
-  Measured: **0 of 1227 carry none**, having been 146 of 225 at the top level
+  Measured: **0 of 1356 carry none**, having been 146 of 225 at the top level
   and 263 of 673 once anybody counted the fields inside `draft`, `shape`,
   `patch`, `selection`, `schedule` and `mapping` — which is to say the fields an
   agent has to fill in to write anything. The measurement said zero for a year
@@ -609,9 +609,9 @@ unrepresentable, so the model's own sampling cannot produce it.
   "MUST NOT automatically dereference `$ref` values that resolve to a network
   URI" and SHOULD bound schema depth and subschema count as a denial-of-service
   defense, so heavy `oneOf`/`anyOf` composition is both a strict-sampling risk
-  and a thing clients are told to refuse. Measured: 697 `anyOf` and 14 `oneOf`
-  across the surface. 563 of the 697 are two-member nullable pairs, 268 of them
-  on inputs; 287 of all the `anyOf` are on inputs and 410 on outputs. The 14
+  and a thing clients are told to refuse. Measured: 906 `anyOf` and 14 `oneOf`
+  across the surface. 750 of the 906 are two-member nullable pairs, 302 of them
+  on inputs; 324 of all the `anyOf` are on inputs and 582 on outputs. The 14
   `oneOf` are all on inputs, and each is a union a word tells apart: five are an
   entry's draft by its type, five are a selection by its mode, two are what
   `stage_csv` and `stage_statement_file` do with an account a file names, and
@@ -648,19 +648,19 @@ them more often.
 | Token holds | Tools | `tools/list` characters | Approx tokens |
 | --- | --- | --- | --- |
 | no ledger scope | 0 | `tools/list` is not offered at all | 0 |
-| `ledger:read` | 51 | 292,914 | ~73,000 |
-| `ledger:stage` | 64 | 427,179 | ~107,000 |
-| `ledger:write` | 111 | 832,741 | ~208,000 |
+| `ledger:read` | 59 | 383,970 | ~96,000 |
+| `ledger:stage` | 76 | 541,734 | ~135,000 |
+| `ledger:write` | 130 | 1,038,738 | ~260,000 |
 
-Composition at the write tier: names 2,058, titles 2,788, descriptions 51,092,
-input schemas 355,535, output schemas 393,369. **Descriptions are 6.1% of what
-an agent loads; names, titles and descriptions together are 6.7%.** Output
-schemas are 47.2%. Each title is counted once here and is sent twice since
+Composition at the write tier: names 2,427, titles 3,354, descriptions 60,742,
+input schemas 410,308, output schemas 529,143. **Descriptions are 5.8% of what
+an agent loads; names, titles and descriptions together are 6.4%.** Output
+schemas are 50.9%. Each title is counted once here and is sent twice since
 0.2.2, as `Tool.title` and as `annotations.title`, which is about 2,400
 characters of the write tier's total.
 
 The rises were bought on purpose: describing the output fields whose names
-mislead, publishing the error-code enum at 150 characters a tool and 16,650
+mislead, publishing the error-code enum at 150 characters a tool and 19,500
 across the write tier — each named in the rule it belongs to below — and, since,
 the budget, group and recurrence tools arriving with full schemas. Dropping `userId` from
 every schema and every payload took some of it back. `export_ledger_file` added
@@ -880,7 +880,7 @@ The rules:
   property except by named exception, and the walk leaves a `userId` inside
   each of the three maps alone. Nothing finds a fourth map before it ships.
 - **House.** Describe an output field whose meaning its name does not give — and
-  only those. Measured: **3,066 output properties, 984 with a description**,
+  only those. Measured: **3,895 output properties, 1487 with a description**,
   having been 52, and having gone up by forty-eight when the input fields were
   described — a schema shared between a draft and the row it becomes carries its
   sentences both ways. `decimalSchema` and `timestampSchema` were bare
@@ -893,7 +893,7 @@ The rules:
   `date`, `payee` or `notes`, which already give their meaning, and where a
   sentence would buy nothing and cost the payload budget three bullets down —
   one 113-character sentence on `version` costs about 4,900 characters, because
-  it is emitted 56 times. What was missing was the closed list of fields whose
+  it is emitted 66 times. What was missing was the closed list of fields whose
   names mislead, and the file already explained most of them in TypeScript
   comments an agent cannot read. Those are now `.describe()`, and the list is
   thirteen rather than the ten this paragraph named for a release: `version`,
@@ -1100,7 +1100,7 @@ envelope and the worked sentences.
   branch on a type it cannot see. It is the service half of `apiErrorCodes` and
   not the whole of it, because the five transport codes refuse before any tool
   runs and can never reach a tool result. It costs 150 characters per tool and
-  16,650 across the write tier's 111, which is the ceiling above being spent on
+  19,500 across the write tier's 130, which is the ceiling above being spent on
   purpose. Two sentences describe this cost — the other is in the payload
   section — and for a release they disagreed with each other and both were
   stale, which is the case for one of them citing the other rather than
@@ -1214,7 +1214,7 @@ claim, and a false claim is a defect.
 - **House.** Four shared constants, so a tool's class is one word at the call
   site: `readAnnotations`, `additiveAnnotations`, `destructiveAnnotations` and
   `unrecoverableAnnotations` (`src/server/mcp.ts:451-504`).
-  Measured: 51 read, 18 additive, 42 destructive.
+  Measured: 59 read, 21 additive, 50 destructive.
   Thirteen of the thirty-five are unrecoverable, and that fourth constant is
   identical to the third on the wire, for the reason the bullet below gives.
 - **House.** Every tool's annotations carry its title as well, the same words
@@ -1247,13 +1247,14 @@ claim, and a false claim is a defect.
   says to confirm the move itself, and names `set_preferences` for the same
   field.
 - **House, and the reason must be recorded or somebody will break it.**
-  `idempotentHint: true` sits on every mutating tool, and it is true only because
-  every one of them takes an idempotency key or an expected version — with one
-  exception, which is the shape rather than a gap: `set_active_accounts` states
-  the whole set it sets, so a replay lands on the state the first call left,
-  which is what makes a PUT a PUT. Measured: 60
-  mutating tools, 59 with `idempotencyKey` in the schema. Somebody adding a write
-  tool without a key would copy the constant and make the annotation false.
+  `idempotentHint: true` sits on every mutating tool, and it is true only
+  because every one of them takes an idempotency key or an expected version —
+  with one exception, which is the shape rather than a gap:
+  `set_active_accounts` states the whole set it sets, so a replay lands on the
+  state the first call left, which is what makes a PUT a PUT. Measured: 71
+  mutating tools, 70 with `idempotencyKey` in the schema. Somebody adding a
+  write tool without a key would copy the constant and make the annotation
+  false.
 - **House, and the fourth bucket is a wording rule rather than wire data.**
   Three buckets are too coarse at the destructive end: `set_transaction_deleted`
   posts a reversal and the same call restores it, and it wore the same
@@ -1362,7 +1363,7 @@ Anthropic's guidance is that "a common error we've observed is tools that merely
 wrap existing software functionality or API endpoints", that "Claude's ability to
 pick the right tool degrades once you exceed 30-50 available tools", and, in the
 platform docs, that related operations should be grouped "into a single tool with
-an `action` parameter". 111 tools sits above that band and this surface
+an `action` parameter". 130 tools sits above that band and this surface
 is not going to consolidate. The reason is mechanical rather than stylistic and
 it is the strongest specific argument available.
 
@@ -1374,8 +1375,8 @@ length because it is the one that decides the tool count.
 A tool is gated by which of three registration blocks it sits in
 (`src/server/mcp.ts:809`, `:1607` and `:1825`), and scope is enforced by
 non-registration, so a tool the caller cannot use is **absent from discovery**
-rather than present and refusing. Measured: 51 tools at `ledger:read`, 64 at
-`ledger:stage`, 111 at `ledger:write`, and a token with no ledger scope gets a
+rather than present and refusing. Measured: 59 tools at `ledger:read`, 76 at
+`ledger:stage`, 130 at `ledger:write`, and a token with no ledger scope gets a
 server that does not offer `tools/list` at all (verified live: `-32601 Method not
 found`). This is exactly the variation the specification permits: the tool set
 "MUST NOT vary per-connection" but "MAY vary by the authorization presented on
@@ -1576,8 +1577,8 @@ it means choosing which half to defer to anyway.
 - **Binding (MUST), met.** `hasScope` (`src/server/mcp.ts:652-657`) implements
   the scope hierarchy the specification requires servers to account for: stage
   and write both satisfy read.
-- **House, and its reason is an absence of evidence.** Whether 111 tightly
-  related, consistently named ledger tools behave like 111 unrelated ones could
+- **House, and its reason is an absence of evidence.** Whether 130 tightly
+  related, consistently named ledger tools behave like 130 unrelated ones could
   not be established: Anthropic's 30-to-50 band describes an aggregated
   multi-server context. So no rule here rests on the band in either direction,
   and the payload is measured rather than argued about.
@@ -1816,7 +1817,7 @@ polices the listings' register.
   tool on this surface takes an `idempotencyKey`, not only the ones that write
   postings — **with one named exemption**, which this bullet cited as a pinned
   sentence saying the opposite for a release. The annotations section has the
-  count and the exemption together: 60 mutating tools, 59 with `idempotencyKey`,
+  count and the exemption together: 71 mutating tools, 70 with `idempotencyKey`,
   and `set_active_accounts` is the fiftieth, exempt because it states the
   whole set it sets, so a replay lands on the state the first call left.
   Somebody adding a mutating tool reads this bullet, believes a key is mandatory, and
@@ -2055,8 +2056,8 @@ which is an evaluation rather than a test.
 | One spelling per concept across every description | `tests/mcp-measurements.test.ts` |
 | A mutating tool takes an idempotency key | `tests/mcp-measurements.test.ts:649-687` |
 | `readOnlyHint` is true only where nothing the handler calls writes, and a read-only token sees nothing else | `tests/mcp-parity.test.ts:493-501` and `:518-546`, both substantive directions |
-| A tool annotated `readOnlyHint: true` is registered behind a write scope | `tests/mcp-protocol-surface.test.ts`, off `TOOL_SCOPES`. Empty today: all 51 read-only tools are in the read block. It would waste a tier's tool list rather than lie about one, which is why it is the residue rather than the rule — and why the failure that matters is the agent's: a `ledger:read` token asking for a report it is entitled to is told the tool is absent, and `instructions` gives it nothing else to go on |
-| Tool order is deterministic | `tests/mcp-protocol-surface.test.ts`, which pins the whole 111-name order and that each tier's list is that order filtered. Registration order is the de facto order and is met by construction; what the check buys is that a silent reorder costs a prompt-cache miss on the write tier's half-million characters and is indistinguishable in a diff from a tool being added |
+| A tool annotated `readOnlyHint: true` is registered behind a write scope | `tests/mcp-protocol-surface.test.ts`, off `TOOL_SCOPES`. Empty today: all 59 read-only tools are in the read block. It would waste a tier's tool list rather than lie about one, which is why it is the residue rather than the rule — and why the failure that matters is the agent's: a `ledger:read` token asking for a report it is entitled to is told the tool is absent, and `instructions` gives it nothing else to go on |
+| Tool order is deterministic | `tests/mcp-protocol-surface.test.ts`, which pins the whole 130-name order and that each tier's list is that order filtered. Registration order is the de facto order and is met by construction; what the check buys is that a silent reorder costs a prompt-cache miss on the write tier's half-million characters and is indistinguishable in a diff from a tool being added |
 | CIMD is offered before DCR, and the documents say which is current | **Not a rule.** The priority order is a rule for a *client* choosing how to obtain a client id, and a server that advertises no CIMD support moves the client to the fallback this deployment implements. Concluded in the specification-gaps section below, where this row used to contradict it |
 | A convention an agent must obey appears in a description, not only in `docs/mcp.md` | **Not checked.** Review. |
 | The server instructions name the grant, the two error envelopes and untrusted text | `tests/mcp-instructions.test.ts`, fourteen rules by substance, the grant per tier, and a 2,400-character ceiling |

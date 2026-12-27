@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-850 top-level declarations across 44 modules, 323 of them exported functions.
+1120 top-level declarations across 54 modules, 374 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,19 +19,19 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 850 declarations — everything at the top level of the
+three rows count the same 1120 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
 | First parameter | What it is | Count |
 | --- | --- | --- |
-| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 157 |
-| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 191 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 502 |
+| `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 197 |
+| `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 231 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 692 |
 
 The three add up because they are one population read one way. Splitting them
-by export tells you something the totals hide: 135 of the 157 are exported and
-80 of the 191 are, which is the shape working. An entry point is reachable and a
+by export tells you something the totals hide: 155 of the 197 are exported and
+89 of the 231 are, which is the shape working. An entry point is reachable and a
 helper mostly is not.
 
 The third row is the one to read carefully, because *mostly* is doing work: most

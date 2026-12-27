@@ -203,7 +203,7 @@ export const reconciliationSchema = z.object({
     .int()
     .positive()
     .describe(
-      "Send this back as `expectedVersion` on the next write to it; a stale one is refused rather than applied. Ticking does not change it.",
+      "Send this back as `expectedVersion` on the next write to this record; a stale one is refused rather than applied.",
     ),
   createdAt: z.string(),
   updatedAt: z.string(),

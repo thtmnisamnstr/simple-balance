@@ -156,8 +156,8 @@ leaves out:
 
 **Those are the numbers the decision was made on, and they are not today's.**
 Re-measured with `npx oxlint -A all -D <category>`, 2026-12-27: correctness 120,
-`suspicious` 5,883, `perf` 1,967, `pedantic` 7,915, `style` 86,497,
-`restriction` 26,424. Five of those six are dated rather than held, which
+`suspicious` 6,731, `perf` 2,375, `pedantic` 8,871, `style` 100,404,
+`restriction` 31,416. Five of those six are dated rather than held, which
 `writing.md` §A measured number carries a test or a date allows only because
 holding a figure that moves with every file added would teach people to bump it
 without reading. The sixth is held, and it is the only one anybody acts on. The
@@ -343,9 +343,9 @@ five sites and is on. Four were measured and declined:
 | `noUnusedLocals`, `noUnusedParameters`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `allowUnreachableCode: false`, `allowUnusedLabels: false`, `verbatimModuleSyntax` | 0 | On. |
 | `erasableSyntaxOnly` | 5 | On. Two classes lost their constructor parameter properties. |
 | `noImplicitReturns` | 3 | **Declined.** All three are Hono middleware, where returning nothing is the contract. See `typescript.md`. |
-| `exactOptionalPropertyTypes` | 381 | Declined for now. |
+| `exactOptionalPropertyTypes` | 384 | Declined for now. |
 | `noUncheckedIndexedAccess` | 1,112 | Declined for now, and it is the one most worth coming back to. See `typescript.md` §1.4. |
-| `noPropertyAccessFromIndexSignature` | 1,924 | Declined. |
+| `noPropertyAccessFromIndexSignature` | 1,926 | Declined. |
 
 **The last three are readings, and this table needed saying so.** The lint
 section above has carried that caveat for two releases; this one did not, so it

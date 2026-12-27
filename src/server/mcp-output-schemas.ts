@@ -894,7 +894,7 @@ export const loanResultSchema = z.object({
       "One installment on the date asked about. Null without a rate, with nothing owed, or where alreadyPaidOn says why.",
     ),
   alreadyPaidOn: nullableStringSchema.describe(
-    "The day another payment in the same calendar month as date lowered what is owed, and why next is null: a month's interest is counted once. Tell the person, and ask what the statement says of this one.",
+    "The day an earlier transaction in the same calendar month as date lowered what is owed, and why next is null: a month's interest is counted once. Tell the person, and ask what the statement says of this one.",
   ),
   lastRecordedOn: nullableStringSchema.describe(
     "The last day something in the books lowered what is owed.",
@@ -2120,7 +2120,7 @@ export const budgetReportResultSchema = z.object({
           categoryId: nullableStringSchema.describe("Null is the share of a split nobody filed."),
           category: z.string(),
           limit: nullableStringSchema.describe(
-            "Null means nothing budgeted this category for this period at this period unit. Check otherPeriodUnits before reporting it as unbudgeted.",
+            "The amount budgeted, worked out where a rule decides it. Null means nothing budgeted this category for this period at this period unit. Check otherPeriodUnits before reporting it as unbudgeted.",
           ),
           actual: z
             .string()

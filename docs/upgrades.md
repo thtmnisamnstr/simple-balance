@@ -239,7 +239,7 @@ about 6,000 tokens at `ledger:read`, 8,000 at `ledger:stage` and 22,000 at
 say more, add about 800, 1,500 and 1,800. Nineteen are for reconciling, loans and
 budgets: eight at `ledger:read`, twelve at `ledger:stage` and all nineteen at
 `ledger:write`. With what they add to the tools for entries, accounts and budget
-reports, that is about 23,000, 29,000 and 51,000 tokens.
+reports, that is about 23,000, 29,000 and 51,500 tokens.
 
 **`get_report` can answer with one more report, `tags`,** and only when asked for
 it. The report routes and tools take more choices, all of them optional, and a

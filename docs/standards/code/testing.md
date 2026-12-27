@@ -5,10 +5,10 @@ keeping.
 
 | Tier | Files | Runs with | Needs |
 | --- | --- | --- | --- |
-| Unit (node) | 254 | `npm test` | nothing |
-| Unit (jsdom) | 95 | `npm test` | nothing |
-| Integration | 125 | `npm test` **or** `npm run test:integration` | PostgreSQL |
-| Browser | 21 | `npm run test:browser` | PostgreSQL, Chromium |
+| Unit (node) | 266 | `npm test` | nothing |
+| Unit (jsdom) | 105 | `npm test` | nothing |
+| Integration | 154 | `npm test` **or** `npm run test:integration` | PostgreSQL |
+| Browser | 25 | `npm run test:browser` | PostgreSQL, Chromium |
 
 **`npm test` collects the integration tier too**, which surprises people and is
 worth stating plainly. `vitest.config.ts:21` excludes four things and only two
@@ -23,9 +23,9 @@ environment, not on the command:
 
 | | Files | Tests |
 | --- | --- | --- |
-| `npm test`, no database | 351 pass, 123 skip | **4,749 pass, 1,542 skip** |
-| `npm test`, database set | 474 pass | **6,291 pass** |
-| `npm run test:integration` | 125 pass | 1,545 pass |
+| `npm test`, no database | 373 pass, 152 skip | **4,749 pass, 1,542 skip** |
+| `npm test`, database set | 525 pass | **6,291 pass** |
+| `npm run test:integration` | 154 pass | 1,545 pass |
 
 The integration tier reports 1,545 tests on its own and 1,542 skips inside a
 database-less `npm test`, and the three-test difference is not an error: three
@@ -649,15 +649,15 @@ it, drop it in `afterAll`. Files then do not race, which matters because
 
 The sequence has a helper, and a new file should take it rather than re-roll
 it: `scratchDatabase()` in `tests/integration/support/scratch-database.ts`
-creates, migrates and registers the drop in one call, and 85 of the 125 files
+creates, migrates and registers the drop in one call, and 113 of the 154 files
 use it. The files that predate it manage their own admin client, and their
 teardowns had drifted to an unguarded four-step sequence where the first step
 throwing strands the database and the connection both — the exact failure the
 helper exists to end, and its docstring says so. `dropScratchDatabase` covers
 the 13 hand-rolled files that only need the guarded teardown.
 
-Eighty-five, thirteen and twenty-seven, which is all hundred and twenty-five.
-The last twenty-seven take neither helper by name. Eight of them get a database
+A hundred and thirteen, thirteen and twenty-eight, which is all hundred and
+fifty-four. The last 28 take neither helper by name. Nine of them get a database
 from `agentDeployment()` (`tests/integration/support/agent-sign-in.ts`), which
 takes the helper for them. The other nineteen hand-roll all of it — their own
 admin client, their own `create database`, their own `runMigrations`, their own

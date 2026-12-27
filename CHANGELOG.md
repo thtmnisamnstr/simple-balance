@@ -67,8 +67,8 @@ a loan or a pension, a line says how much, because that lowers what is left to
 assign without being spending.
 
 Agents can do all of this too. Seven new tools for budgets and `get_loan` for a
-loan add about 8,200 tokens to an agent's tool list at `ledger:read` and
-`ledger:stage`, and 14,400 at `ledger:write`.
+loan add about 8,300 tokens to an agent's tool list at `ledger:read` and
+`ledger:stage`, and 14,500 at `ledger:write`.
 
 **Your month can start on the day you are paid.** Choose the day once in
 Settings, and budgets, the forecast, reports by month and ranges such as **This

@@ -90,9 +90,11 @@ const WORDS: Record<number, string> = {
   45: "forty-five",
   46: "forty-six",
   49: "forty-nine",
+  52: "fifty-two",
   57: "fifty-seven",
   58: "fifty-eight",
   60: "sixty",
+  63: "sixty-three",
 };
 
 const word = (count: number): string => {

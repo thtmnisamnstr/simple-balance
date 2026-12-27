@@ -143,8 +143,8 @@ without reading. So **68 is held by a test and 1,112 is a reading**, which is
 the same division `testing.md` makes about its own two tables and for the same
 reason.
 
-`exactOptionalPropertyTypes` (381) and `noPropertyAccessFromIndexSignature`
-(1,924) are declined outright. Both are readings, taken with the total above.
+`exactOptionalPropertyTypes` (384) and `noPropertyAccessFromIndexSignature`
+(1,926) are declined outright. Both are readings, taken with the total above.
 
 Each is the error count from `npx tsc -p tsconfig.json --noEmit --<flag>`, taken
 against the whole of `tsconfig.json`. What that is had been stated wrongly here:
