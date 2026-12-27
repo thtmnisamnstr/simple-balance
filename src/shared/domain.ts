@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { plainAmount, readTypedAmount } from "./amounts.js";
+import { MAX_TARGET_REPEAT_MONTHS, repeatRefusal } from "./budget-funds.js";
 import { datePresets } from "./date-presets.js";
 import { cleanHumanName, listed } from "./names.js";
 
@@ -2072,7 +2073,17 @@ const budgetCarry = {
     .nullable()
     .optional()
     .describe(
-      "The date the target amount is needed by. Requires targetAmount. Once the fund is full, or the date has passed, the amount for each period is nothing.",
+      "The date the target amount is needed by, and with targetRepeatMonths the first of the dates it is needed by. Requires targetAmount. Once the fund is full, or its only date has passed, the amount for each period is nothing.",
+    ),
+  targetRepeatMonths: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_TARGET_REPEAT_MONTHS)
+    .nullable()
+    .optional()
+    .describe(
+      "How many months lie between one bill and the next, for a fund whose bill comes back: 12 for a yearly insurance payment, 6 for one twice a year. Requires targetAmount and targetDate, which is then the first date it is due. It has to be longer than the budget's own period: 2 or more for a monthly budget, 6 for a quarterly one, 24 for a yearly one, 1 for a weekly one. Later dates are worked out when they are read. What is left after a bill counts toward the next, a shortfall is added to it, and a bill that comes early or late is settled against the date it is nearest. Null, or left out on a create, saves up once and stops.",
     ),
 };
 
@@ -2094,6 +2105,7 @@ type BudgetCarryFields = {
   rolloverCap?: string | null | undefined;
   targetAmount?: string | null | undefined;
   targetDate?: string | null | undefined;
+  targetRepeatMonths?: number | null | undefined;
 };
 
 /** Zero or below, read off the text rather than by parsing to a float. */
@@ -2124,6 +2136,16 @@ const targetIsPositive = (value: BudgetCarryFields) =>
 const targetIsPositiveMessage = {
   message: "A sinking fund's target has to be more than nothing.",
   path: ["targetAmount"],
+};
+
+// Read on a create alone. A patch may name the repeat by itself, about a fund
+// that is already there, and the service checks the two together.
+const repeatHasTarget = (value: BudgetCarryFields) =>
+  value.targetRepeatMonths == null || value.targetAmount != null;
+const repeatHasTargetMessage = {
+  message:
+    "How often it comes round is about something being saved for. Send targetAmount and targetDate with it.",
+  path: ["targetRepeatMonths"],
 };
 
 const capIsNotNegative = (value: BudgetCarryFields) =>
@@ -2225,6 +2247,7 @@ export const budgetPlanCreateSchema = z
   .refine(carryHalves, carryHalvesMessage)
   .refine(sinkingFundRolls, sinkingFundRollsMessage)
   .refine(targetIsPositive, targetIsPositiveMessage)
+  .refine(repeatHasTarget, repeatHasTargetMessage)
   .refine(capIsNotNegative, capIsNotNegativeMessage)
   .refine(oneRuleAtMost, oneRuleAtMostMessage)
   .refine(percentagesAreNumbers, percentagesAreNumbersMessage)
@@ -2257,18 +2280,22 @@ function decimalLessThan(left: string, right: string) {
  * none of these rules, and a rule the preview did not know is a part the
  * server refuses after the page said it was ready (`AGENTS.md`: a rule the
  * browser previews and the server enforces has to be one function). The rule
- * left to the service alone is a fund's target date, which is snapped to a
- * period by the database before it is compared.
+ * left to the service alone is a fund's target date, which is compared with the
+ * start of the window as a period.
  */
 export function budgetPlanRefusal(input: {
+  periodUnit: BudgetPeriodUnit;
   amount: string;
   rollover: boolean;
   rolloverCap: string | null;
   targetAmount: string | null;
+  targetRepeatMonths: number | null;
   priority: number;
   isGroup: boolean;
 }): { message: string; field?: string } | null {
   const isFund = input.targetAmount !== null;
+  const repeat = repeatRefusal(input);
+  if (repeat !== null) return { message: repeat, field: "targetRepeatMonths" };
   // Refused rather than ignored. A fund works out each period's figure from
   // what is left to save, so an amount beside it is a number nothing reads —
   // and a number nothing reads on a budget page is a number somebody will

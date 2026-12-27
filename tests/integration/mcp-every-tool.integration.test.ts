@@ -533,6 +533,27 @@ integration("every tool no other integration test calls, over a real connection"
     });
     expect(raised.amount).toBe("175");
 
+    // A fund that comes back, so the report carries a `goal` with a bill behind
+    // it rather than the null every other row has.
+    const insurance = await call<Versioned>("create_category", {
+      name: "Insurance",
+      kind: "expense",
+      idempotencyKey: "every-tool-fund-category",
+    });
+    const fund = await call<Versioned & { targetRepeatMonths: number }>("create_budget_plan", {
+      categoryId: insurance.id,
+      amount: "0",
+      currency: "USD",
+      periodUnit: "month",
+      activeFrom: "2026-01-01",
+      rollover: true,
+      targetAmount: "600.00",
+      targetDate: "2026-02-20",
+      targetRepeatMonths: 6,
+      idempotencyKey: "every-tool-fund",
+    });
+    expect(fund.targetRepeatMonths).toBe(6);
+
     const entry = await call<Versioned & { amount: string }>("set_budget_entry", {
       categoryId: groceriesId,
       currency: "USD",
@@ -543,13 +564,24 @@ integration("every tool no other integration test calls, over a real connection"
     });
     expect(await call("list_budget_entries")).toEqual([expect.objectContaining({ id: entry.id })]);
 
-    const report = await call<{ periods: unknown[]; rollover: unknown }>("get_budget_report", {
+    const report = await call<{
+      periods: { rows: { category: string; goal: unknown }[] }[];
+      rollover: unknown;
+    }>("get_budget_report", {
       start: "2026-01-01",
       end: "2026-03-31",
       periodUnit: "month",
     });
     expect(report.periods.length).toBeGreaterThanOrEqual(3);
     expect(report.rollover).not.toBeNull();
+    expect(
+      report.periods.at(-1)!.rows.find(({ category }) => category === "Insurance")!.goal,
+    ).toEqual(
+      expect.objectContaining({
+        dueDate: "2026-08-20",
+        previous: { dueDate: "2026-02-20", paid: null, held: "600" },
+      }),
+    );
     // Each basis is a different shape of reply, and a single call would hold
     // only one of them to the schema.
     for (const basis of ["recurring", "recurring_and_budgets", "recurring_and_history"]) {
@@ -570,6 +602,11 @@ integration("every tool no other integration test calls, over a real connection"
         idempotencyKey: "every-tool-plan-delete",
       }),
     ).toEqual({ id: diningPlanId });
+    await call("delete_budget_plan", {
+      id: fund.id,
+      expectedVersion: fund.version,
+      idempotencyKey: "every-tool-fund-delete",
+    });
     expect(
       await call("delete_category_group", {
         id: group.id,

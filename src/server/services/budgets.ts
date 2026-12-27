@@ -34,6 +34,7 @@ import {
   type BudgetPlanRow,
 } from "../db/schema.js";
 import { foldBudget } from "./budget-fold.js";
+import type { FundGoal } from "./budget-fund.js";
 import {
   assertRangeInOrder,
   canonicalDecimal,
@@ -85,7 +86,10 @@ export type BudgetPlanView = {
   rollover: boolean;
   rolloverCap: string | null;
   targetAmount: string | null;
+  /** The period it is needed by, or for a fund that repeats the day it is first due. */
   targetDate: string | null;
+  /** How many months lie between one bill and the next, or null to save up once. */
+  targetRepeatMonths: number | null;
   /** Periods a trailing average looks back over, or null for any other rule. */
   lookbackPeriods: number | null;
   /** The percentage added to the previous period, when that is the rule. */
@@ -166,6 +170,8 @@ type BudgetPeriodRow = {
    * read as though nothing were affordable.
    */
   funded: string | null;
+  /** How far a fund has got, and null for a budget that is not saving for anything. */
+  goal: FundGoal | null;
 };
 
 /**
@@ -193,6 +199,7 @@ type BudgetGroupRow = {
   carriedOut: string | null;
   priority: number;
   funded: string | null;
+  goal: FundGoal | null;
 };
 
 type BudgetPeriodView = {
@@ -325,6 +332,7 @@ export function planView(row: BudgetPlanRow, target: BudgetTargetName): BudgetPl
     rolloverCap: row.rolloverCap === null ? null : canonicalDecimal(row.rolloverCap),
     targetAmount: row.targetAmount === null ? null : canonicalDecimal(row.targetAmount),
     targetDate: row.targetDate,
+    targetRepeatMonths: row.targetRepeatMonths,
     lookbackPeriods: row.ruleLookback,
     // One stored column, two names, and the rule decides which one it answers
     // to. A reader should never have to know that they share a column.
@@ -599,6 +607,7 @@ export async function createBudgetPlan(
       rolloverCap: parsed.rolloverCap ?? null,
       targetAmount: parsed.targetAmount ?? null,
       targetDate: parsed.targetDate ?? null,
+      targetRepeatMonths: parsed.targetRepeatMonths ?? null,
       lookbackPeriods: parsed.lookbackPeriods ?? null,
       percentOfPrevious: parsed.percentOfPrevious ?? null,
       percentOfIncome: parsed.percentOfIncome ?? null,
@@ -707,13 +716,24 @@ export async function updateBudgetPlan(
     // The patch over the row, then the pair checked together. A patch that only
     // turns rollover off is wrong when the row it lands on is a sinking fund,
     // and the schema cannot see that: it reads the patch and the patch alone.
+    const targetAmount =
+      parsed.targetAmount === undefined ? before.targetAmount : (parsed.targetAmount ?? null);
     const carry = resolveCarry(before.periodUnit, activeFrom, {
       rollover: parsed.rollover ?? before.rollover,
       rolloverCap:
         parsed.rolloverCap === undefined ? before.rolloverCap : (parsed.rolloverCap ?? null),
-      targetAmount:
-        parsed.targetAmount === undefined ? before.targetAmount : (parsed.targetAmount ?? null),
+      targetAmount,
       targetDate: parsed.targetDate === undefined ? before.targetDate : (parsed.targetDate ?? null),
+      // Goes with the target it is about. A client from before funds could
+      // repeat takes a target off by naming its two halves and nothing else,
+      // and refusing that over a field it has never heard of would leave it
+      // unable to.
+      targetRepeatMonths:
+        parsed.targetRepeatMonths !== undefined
+          ? (parsed.targetRepeatMonths ?? null)
+          : targetAmount === null
+            ? null
+            : before.targetRepeatMonths,
       // Naming one rule's parameter clears whichever other rule was there,
       // which is what `update_budget_plan` says it does. Keeping the old one
       // and letting the pair be refused would be a patch that cannot change a
@@ -836,6 +856,7 @@ function resolveCarry(
     rolloverCap: string | null;
     targetAmount: string | null;
     targetDate: string | null;
+    targetRepeatMonths: number | null;
     lookbackPeriods: number | null;
     percentOfPrevious: string | null;
     percentOfIncome: string | null;
@@ -869,16 +890,21 @@ function resolveCarry(
   // Snapped like both ends of the window, and for the same reason: a fund
   // divides what is left by the periods left, so the date it is needed by has
   // to be one of them. Any day inside a period names that period.
-  const targetDate = input.targetDate ? periodStartOf(periodUnit, input.targetDate) : null;
-  if (targetDate !== null && targetDate < activeFrom) {
+  //
+  // One that comes back keeps the day. The dates after the first are counted
+  // from it, so rounding it to a Monday would put a bill due on the 20th in the
+  // week of the 14th for good.
+  const targetPeriod = input.targetDate ? periodStartOf(periodUnit, input.targetDate) : null;
+  const targetDate = input.targetRepeatMonths === null ? targetPeriod : input.targetDate;
+  if (targetPeriod !== null && targetPeriod < activeFrom) {
     throw validationError(
-      `A sinking fund cannot be needed before it starts saving. This one starts in ${periodInWords(periodUnit, activeFrom)} and is needed by ${periodInWords(periodUnit, targetDate)}.`,
-      { activeFrom, targetDate, fields: ["targetDate"] },
+      `A sinking fund cannot be needed before it starts saving. This one starts in ${periodInWords(periodUnit, activeFrom)} and is needed by ${periodInWords(periodUnit, targetPeriod)}.`,
+      { activeFrom, targetDate: targetPeriod, fields: ["targetDate"] },
     );
   }
   // The rest are shared, because an import previews the budgets it is about
   // to create and has to refuse the same ones this does.
-  const refusal = budgetPlanRefusal(input);
+  const refusal = budgetPlanRefusal({ ...input, periodUnit });
   if (refusal !== null) {
     throw validationError(
       refusal.message,
@@ -907,6 +933,7 @@ function resolveCarry(
       rolloverCap: input.rolloverCap === null ? null : canonicalDecimal(input.rolloverCap),
       targetAmount: input.targetAmount === null ? null : canonicalDecimal(input.targetAmount),
       targetDate,
+      targetRepeatMonths: input.targetRepeatMonths,
       ruleLookback: input.lookbackPeriods,
       rulePercent: rulePercent === null ? null : canonicalDecimal(rulePercent),
       priority: input.priority,
@@ -1374,6 +1401,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
         carriedOut: null,
         priority: 0,
         funded: null,
+        goal: null,
       });
       continue;
     }
@@ -1389,6 +1417,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
       carriedOut: null,
       priority: 0,
       funded: null,
+      goal: null,
     });
   }
 
@@ -1694,6 +1723,7 @@ function fillGroupRows(
         carriedOut: null,
         priority: 0,
         funded: null,
+        goal: null,
       });
     }
     period.groups.sort((left, right) => left.name.localeCompare(right.name));
@@ -1782,6 +1812,7 @@ async function rolloverPlans(actor: Actor, periodUnit: BudgetPeriodUnit) {
       rolloverCap: budgetPlans.rolloverCap,
       targetAmount: budgetPlans.targetAmount,
       targetDate: budgetPlans.targetDate,
+      targetRepeatMonths: budgetPlans.targetRepeatMonths,
       ruleLookback: budgetPlans.ruleLookback,
       rulePercent: budgetPlans.rulePercent,
       priority: budgetPlans.priority,

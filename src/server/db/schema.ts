@@ -19,6 +19,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { LEAST_TARGET_REPEAT_MONTHS, MAX_TARGET_REPEAT_MONTHS } from "../../shared/budget-funds.js";
 import {
   accountTypes,
   budgetAmountRules,
@@ -1782,6 +1783,16 @@ export const budgetPlans = pgTable(
     targetAmount: numeric("target_amount", { precision: 44, scale: 18 }),
     targetDate: date("target_date"),
     /**
+     * How many months lie between one bill and the next, or null for a fund
+     * that saves up once.
+     *
+     * `target_date` is then the first date it is due, kept to the day rather
+     * than to its period: the ones after it are worked out from it and never
+     * stored, and a weekly budget's fourth bill falls in the wrong week when
+     * the day it started from has been rounded away.
+     */
+    targetRepeatMonths: smallint("target_repeat_months"),
+    /**
      * How many finished periods a trailing average looks back over.
      *
      * Bounded by a check rather than by taste: an average over four hundred
@@ -1849,6 +1860,21 @@ export const budgetPlans = pgTable(
     check(
       "budget_plan_target_amount_check",
       sql`${table.targetAmount} is null or ${table.targetAmount} > 0`,
+    ),
+    // Beside a target or not at all, and longer than the budget's own period:
+    // a bill that comes in every period is what the period costs.
+    check(
+      "budget_plan_target_repeat_check",
+      sql`${table.targetRepeatMonths} is null or (
+        ${table.targetAmount} is not null
+        and ${table.targetRepeatMonths} <= ${sql.raw(String(MAX_TARGET_REPEAT_MONTHS))}
+        and ${table.targetRepeatMonths} >= case ${table.periodUnit}::text
+          when 'week' then ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.week))}
+          when 'month' then ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.month))}
+          when 'quarter' then ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.quarter))}
+          else ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.year))}
+        end
+      )`,
     ),
     // The rule and its parameters, held to each other in the one place both
     // transports go through. A sinking fund with no target is a fixed budget

@@ -698,6 +698,19 @@ integration("moving a Simple Balance file straight into the books", () => {
       activeFrom: "2026-01-01",
       lookbackPeriods: 3,
     });
+    // Kept to the day it is first due, which is what the later ones are counted
+    // from: a move that rounded it would save toward another month.
+    await createBudgetPlan(source, {
+      categoryId: ids.household,
+      currency: "EUR",
+      periodUnit: "month",
+      amount: "0",
+      activeFrom: "2026-01-01",
+      rollover: true,
+      targetAmount: "240.00",
+      targetDate: "2026-04-18",
+      targetRepeatMonths: 4,
+    });
     for (const [periodStart, amount] of [
       ["2026-03-01", "550.00"],
       ["2026-04-01", "420.00"],
@@ -1080,6 +1093,10 @@ integration("moving a Simple Balance file straight into the books", () => {
       await labels(whole),
     );
     expect(mine).toEqual(theirs);
+    const fund = (await getBudgetReport(whole, query)).periods
+      .at(-1)!
+      .rows.find((row) => row.category === "Household")!.goal!;
+    expect([fund.repeatMonths, fund.dueDate.slice(8)]).toEqual([4, "18"]);
   });
 
   it("sends no spent reminder again, and proposes no occurrence twice", async () => {

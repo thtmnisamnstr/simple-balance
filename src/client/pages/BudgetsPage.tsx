@@ -48,9 +48,12 @@ import {
 import {
   amountHint,
   BudgetEditDialog,
+  fundDateHint,
   FundingOrderField,
+  FundRepeatField,
   RuleValueField,
 } from "../BudgetEditDialog.js";
+import { FundBar, FundWords } from "../FundProgress.js";
 import { listed } from "../../shared/names.js";
 import { MoneyInput } from "../MoneyInput.js";
 import { periodSearch, periodsBack, useDateRange } from "../date-range.js";
@@ -64,6 +67,7 @@ import {
   fillPercent,
   groupMembers,
   periodName,
+  repeatInWords,
   rowState,
   runsInWords,
   stateLabel,
@@ -183,6 +187,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
   const [rolloverCap, setRolloverCap] = useState("");
   const [targetAmount, setTargetAmount] = useState("");
   const [targetDate, setTargetDate] = useState("");
+  const [targetRepeatMonths, setTargetRepeatMonths] = useState("");
   // One select and one box, because the rules are alternatives rather than a
   // set of switches. The select is not a "method": each option names what it
   // does to the amount, and picking one is what makes the budget that kind.
@@ -344,6 +349,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
           rollover,
           ...(rollover && rolloverCap !== "" ? { rolloverCap } : {}),
           ...(targetAmount !== "" ? { targetAmount, targetDate } : {}),
+          ...(targetAmount !== "" && targetRepeatMonths !== ""
+            ? { targetRepeatMonths: Number(targetRepeatMonths) }
+            : {}),
           // Sent as a number only when it is one. `Number("three")` is NaN,
           // which JSON writes as null, which the schema reads as "clear the
           // rule" — so a typo quietly became a fixed budget of nothing.
@@ -372,6 +380,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
       setRolloverCap("");
       setTargetAmount("");
       setTargetDate("");
+      setTargetRepeatMonths("");
       setRule("fixed");
       setRuleValue("");
       setPriority("");
@@ -804,14 +813,21 @@ export default function BudgetsPage({ session }: { session: Session }) {
             />
           </Field>
           {targetAmount === "" ? null : (
-            <Field label="Needed by">
-              <Input
-                required
-                type="date"
-                value={targetDate}
-                onChange={(event) => setTargetDate(event.target.value)}
+            <>
+              <Field label="Needed by" hint={fundDateHint(targetRepeatMonths)}>
+                <Input
+                  required
+                  type="date"
+                  value={targetDate}
+                  onChange={(event) => setTargetDate(event.target.value)}
+                />
+              </Field>
+              <FundRepeatField
+                unit={periodUnit}
+                value={targetRepeatMonths}
+                onChange={setTargetRepeatMonths}
               />
-            </Field>
+            </>
           )}
           <label className="check-label">
             <input
@@ -853,7 +869,11 @@ export default function BudgetsPage({ session }: { session: Session }) {
             ? rollover
               ? `What this ${unitNoun[periodUnit]} does not spend is added to the next one, and anything overspent is taken off it. Nothing is stored ${unitNoun[periodUnit]} by ${unitNoun[periodUnit]}: the figures are worked out from what you budgeted and what you spent, so turning this off leaves nothing behind.`
               : `Each ${unitNoun[periodUnit]} starts again at the amount. Check the box to carry the difference forward instead.`
-            : `Each ${unitNoun[periodUnit]} puts aside what is still needed, divided by the ${unitNoun[periodUnit]}s left before the date. There is no amount to type: the figure changes as the fund fills up, and stops once it is full.`}
+            : `Each ${unitNoun[periodUnit]} puts aside what is still needed, divided by the ${unitNoun[periodUnit]}s left before the date. There is no amount to type: the figure changes as the fund fills up, and stops once it is full.${
+                targetRepeatMonths === ""
+                  ? ""
+                  : " What is left after the bill counts toward the next one, and a shortfall is added to it."
+              }`}
         </Note>
       </section>
 
@@ -921,8 +941,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       {plan.groupId === null ? null : <Badge tone="neutral">Group</Badge>}{" "}
                       {plan.amountRule === "sinking_fund" ? (
                         <Badge tone="neutral">
-                          Saving {roundedMoney(plan.targetAmount ?? "0", plan.currency)} by{" "}
-                          {periodName(plan.periodUnit, plan.targetDate ?? plan.activeFrom)}
+                          Saving {roundedMoney(plan.targetAmount ?? "0", plan.currency)}{" "}
+                          {plan.targetRepeatMonths
+                            ? `every ${repeatInWords(plan.targetRepeatMonths)}, first by ${formatDate(plan.targetDate ?? plan.activeFrom)}`
+                            : `by ${periodName(plan.periodUnit, plan.targetDate ?? plan.activeFrom)}`}
                         </Badge>
                       ) : plan.rollover ? (
                         <Badge tone="neutral">
@@ -1333,6 +1355,15 @@ export default function BudgetsPage({ session }: { session: Session }) {
                                 <Badge tone="neutral">This {unitNoun[periodUnit]} only</Badge>
                               </>
                             ) : null}
+                            {group.goal ? (
+                              <FundWords
+                                goal={group.goal}
+                                unit={periodUnit}
+                                currency={period.currency}
+                                periodStart={period.periodStart}
+                                limit={group.limit}
+                              />
+                            ) : null}
                           </th>
                           <td className="align-right money">
                             {group.limit === null
@@ -1535,7 +1566,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           <td>
                             <div className="budget-progress">
                               <Badge tone={stateTone[state]}>{stateLabel[state]}</Badge>
-                              {row.limit === null ? null : (
+                              {row.goal ? (
+                                <FundBar goal={row.goal} />
+                              ) : row.limit === null ? null : (
                                 <div
                                   className="budget-bar"
                                   data-state={state}
@@ -1553,6 +1586,15 @@ export default function BudgetsPage({ session }: { session: Session }) {
                                 </div>
                               )}
                             </div>
+                            {row.goal ? (
+                              <FundWords
+                                goal={row.goal}
+                                unit={periodUnit}
+                                currency={period.currency}
+                                periodStart={period.periodStart}
+                                limit={row.limit}
+                              />
+                            ) : null}
                           </td>
                           <td className="row-actions">
                             {row.categoryId === null ? null : (

@@ -167,8 +167,18 @@ export function runsInWords(
 }
 
 /** A period inside a sentence, where a week needs its article. */
-const periodInSentence = (unit: BudgetPeriodUnitName, isoDate: string) =>
+export const periodInSentence = (unit: BudgetPeriodUnitName, isoDate: string) =>
   `${unit === "week" ? "the " : ""}${periodName(unit, isoDate)}`;
+
+/** How often a bill comes back, after the word "every". */
+export const repeatInWords = (months: number) =>
+  months % 12 === 0
+    ? months === 12
+      ? "year"
+      : `${formatCount(months / 12)} years`
+    : months === 1
+      ? "month"
+      : `${formatCount(months)} months`;
 
 /**
  * What a budget will do, said once it has been set.
@@ -181,7 +191,15 @@ export function budgetInWords(plan: BudgetPlan): string {
   const from = periodInSentence(plan.periodUnit, plan.activeFrom);
   const amount = roundedMoney(plan.amount, plan.currency);
   if (plan.amountRule === "sinking_fund" && plan.targetAmount && plan.targetDate) {
-    return `Saving ${roundedMoney(plan.targetAmount, plan.currency)} for ${plan.targetName} by ${periodInSentence(plan.periodUnit, plan.targetDate)}, some of it every ${unit} from ${from}.`;
+    // To the day for one that comes back, because the later dates are counted
+    // from it, and to the period for one that does not, which is all it keeps.
+    //
+    // Falsy and not null: a server one release back answers without the field
+    // while a rollout moves, and it holds no fund that comes back.
+    const by = plan.targetRepeatMonths
+      ? `${formatDate(plan.targetDate)} and every ${repeatInWords(plan.targetRepeatMonths)} after`
+      : periodInSentence(plan.periodUnit, plan.targetDate);
+    return `Saving ${roundedMoney(plan.targetAmount, plan.currency)} for ${plan.targetName} by ${by}, some of it every ${unit} from ${from}.`;
   }
   if (plan.amountRule === "percent_of_income") {
     return `Budgeting ${formatPercent(plan.percentOfIncome ?? "0")} of the income of the ${unit} before for ${plan.targetName}, every ${unit} from ${from}.`;

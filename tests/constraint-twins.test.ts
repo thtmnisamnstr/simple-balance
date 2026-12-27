@@ -220,6 +220,10 @@ const TWINS: Readonly<Record<string, Twin>> = {
     zod: "budgetPlanCreateSchema",
     why: "An amount and a date, or neither. `0019` added the constraint and the schema pairs them in the same shape.",
   },
+  budget_plan_target_repeat_check: {
+    zod: "budgetPlanCreateSchema",
+    why: "Beside a target, up to ten years, and longer than the budget's own period. The schema states the first two; the last needs the period length, which a patch does not carry, so `budgetPlanRefusal` states it for the service and the import preview alike.",
+  },
   budget_plan_rule_check: {
     zod: "budgetPlanCreateSchema",
     why: "`amount_rule` is derived from the row rather than asked for, so the twin is the schema's own rule that a plan carries one rule's parameter and no other.",

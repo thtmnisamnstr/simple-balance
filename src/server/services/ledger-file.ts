@@ -1337,6 +1337,9 @@ export function assembleLedgerFile(
       rolloverCap: view.rolloverCap,
       targetAmount: view.targetAmount,
       targetDate: view.targetDate,
+      // Written only where it says something, so a file from a ledger with no
+      // such fund is one a version from before them still reads.
+      ...(view.targetRepeatMonths === null ? {} : { targetRepeatMonths: view.targetRepeatMonths }),
       lookbackPeriods: view.lookbackPeriods,
       percentOfPrevious: view.percentOfPrevious,
       percentOfIncome: view.percentOfIncome,

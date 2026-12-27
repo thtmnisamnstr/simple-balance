@@ -275,6 +275,7 @@ describe("budgets", () => {
         rolloverCap: null,
         targetAmount: null,
         targetDate: null,
+        targetRepeatMonths: null,
         ruleLookback: null,
         rulePercent: null,
         priority: 0,
@@ -289,6 +290,14 @@ describe("budgets", () => {
         plans: [
           plan(1, { categoryId: groceries.id }),
           plan(2, { groupId: home.id, amountRule: "incremental", rulePercent: "3.5000" }),
+          plan(3, {
+            categoryId: groceries.id,
+            currency: "USD",
+            amountRule: "sinking_fund",
+            targetAmount: "600.000000000000000000",
+            targetDate: "2026-06-20",
+            targetRepeatMonths: 6,
+          }),
         ],
         budgetEntries: [
           {
@@ -309,7 +318,16 @@ describe("budgets", () => {
     expect(file.budgets.plans.map((it) => [it.category, it.group, it.amount])).toEqual([
       ["Groceries", undefined, "400"],
       [undefined, "Home", "400"],
+      ["Groceries", undefined, "400"],
     ]);
+    // Said only of a fund that comes back: 0.2.2 refuses a field it does not
+    // know, and has to go on reading the file of somebody with no such fund.
+    expect(file.budgets.plans.map((it) => it.targetRepeatMonths)).toEqual([
+      undefined,
+      undefined,
+      6,
+    ]);
+    expect(file.budgets.plans[0]).not.toHaveProperty("targetRepeatMonths");
     // One stored percentage, answering to the name its rule gives it.
     expect(file.budgets.plans[1]).toMatchObject({
       percentOfPrevious: "3.5",

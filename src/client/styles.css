@@ -5752,6 +5752,19 @@ polyline.chart-line {
 }
 .budget-bar[data-state="over"] > span { background: var(--red-fill); }
 
+/* What a fund has got to, in the cell its bar is in. Wrapped at a readable
+   width, because a table cell otherwise takes the whole sentence on one line
+   and pushes the figures beside it off a laptop. */
+.fund-words {
+  max-width: 34ch;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: normal;
+}
+
 .error-boundary {
   max-width: 560px;
   margin: 48px auto;

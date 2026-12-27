@@ -1702,7 +1702,14 @@ export const budgetPlanResultSchema = z
     targetDate: isoDateSchema
       .nullable()
       .describe(
-        "First day of the period the target is needed by, snapped like the window, or null when there is no target.",
+        "First day of the period the target is needed by, snapped like the window, or null when there is no target. With targetRepeatMonths it is the first date the bill is due, kept to the day.",
+      ),
+    targetRepeatMonths: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        "How many months lie between one bill and the next, or null for a fund that saves up once. Later dates are worked out from targetDate and never stored; a report row's goal says which one is being saved for.",
       ),
     lookbackPeriods: z
       .number()
@@ -1747,6 +1754,55 @@ export const budgetEntryResultSchema = z
     version: versionSchema,
   })
   .passthrough();
+
+const fundPaymentSchema = z
+  .object({
+    amount: z.string().describe("Decimal string."),
+    periodStart: isoDateSchema.describe("The period the last of it was spent in."),
+  })
+  .nullable();
+
+/** Declared once, because a group with a budget of its own can be a fund as well. */
+const fundGoalSchema = z
+  .object({
+    targetAmount: z.string(),
+    dueDate: isoDateSchema.describe(
+      "The bill being saved for now, or a fund's only date once it has passed.",
+    ),
+    repeatMonths: z.number().int().nullable(),
+    nextDueDate: isoDateSchema
+      .nullable()
+      .describe("The one after dueDate, for a fund that repeats."),
+    saved: z
+      .string()
+      .describe(
+        "What is here for this bill once the period is counted, with anything already paid toward it. Below zero when the last bill took more than there was.",
+      ),
+    periodsLeft: z
+      .number()
+      .int()
+      .describe("How many periods come after this one, up to and including the one it is due in."),
+    perPeriod: nullableStringSchema.describe(
+      "What each of those periods will be asked for if nothing else changes, or null with none left.",
+    ),
+    paid: fundPaymentSchema.describe("What has already been spent on this bill, or null."),
+    previous: z
+      .object({
+        dueDate: isoDateSchema,
+        paid: fundPaymentSchema,
+        held: z
+          .string()
+          .describe(
+            "What is still being kept for a bill that has not come. It is not counted in saved until the next bill is the nearer one.",
+          ),
+      })
+      .nullable()
+      .describe("The bill before this one, or null when this budget has not been through one."),
+  })
+  .nullable()
+  .describe(
+    "How far a fund has got, or null for a budget that is saving for nothing. Which bill a payment belongs to is worked out from the date it is nearest, so say what was assumed when it matters.",
+  );
 
 export const budgetReportResultSchema = z.object({
   periodUnit: z.enum(budgetPeriodUnits),
@@ -1854,6 +1910,7 @@ export const budgetReportResultSchema = z.object({
             carriedOut: nullableStringSchema,
             priority: z.number().int(),
             funded: nullableStringSchema,
+            goal: fundGoalSchema,
           }),
         )
         .describe(
@@ -1891,6 +1948,7 @@ export const budgetReportResultSchema = z.object({
           funded: nullableStringSchema.describe(
             "How much of this row's limit the period's income covers, filled in priority order. Null where no budget in this period names a priority, because a ledger that never asked the question should not be told its budgets are unfunded.",
           ),
+          goal: fundGoalSchema,
         }),
       ),
     }),

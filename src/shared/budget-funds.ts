@@ -1,0 +1,103 @@
+/**
+ * When a fund's bill is due, and how often one may come round.
+ *
+ * A fund that repeats keeps one date, the first, and how many months lie
+ * between one and the next. Every later date is worked out from those two and
+ * none is stored, which is the promise a recurrence makes and for the reason it
+ * makes it: a row that had to be moved on each time would be a write nobody
+ * made, and a fund nobody opened for a year would be a year behind.
+ *
+ * Shared, because the form says when the next one falls and the server saves
+ * toward it.
+ */
+import type { BudgetPeriodUnit } from "./domain.js";
+import { periodStartOf } from "./periods.js";
+import { daysInMonth } from "./recurrence-dates.js";
+
+/** Ten years, which is as far back as a carry is folded for a monthly budget. */
+export const MAX_TARGET_REPEAT_MONTHS = 120;
+
+/**
+ * The least a fund may repeat by, per period length.
+ *
+ * Longer than the budget's own period, because a bill that comes in every one
+ * of them is not saved for: it is what the period costs.
+ */
+export const LEAST_TARGET_REPEAT_MONTHS: Record<BudgetPeriodUnit, number> = {
+  week: 1,
+  month: 2,
+  quarter: 6,
+  year: 24,
+};
+
+/** The date `count` turns after the first, on the last day of a month too short for it. */
+export function dueDateAfter(first: string, repeatMonths: number, count: number): string {
+  const [year, month, day] = first.split("-").map(Number) as [number, number, number];
+  // From the first date every time and never from the one before, so a bill due
+  // on the 31st comes back to the 31st after a February.
+  const index = year * 12 + (month - 1) + repeatMonths * count;
+  const [dueYear, dueMonth] = [Math.floor(index / 12), (index % 12) + 1];
+  const dueDay = Math.min(day, daysInMonth(dueYear, dueMonth));
+  return [
+    String(dueYear).padStart(4, "0"),
+    String(dueMonth).padStart(2, "0"),
+    String(dueDay).padStart(2, "0"),
+  ].join("-");
+}
+
+export type FundDue = {
+  date: string;
+  /** The period it falls in. */
+  key: string;
+  /** How many turns after the first it is. Below zero is before there was one. */
+  turn: number;
+};
+
+type Fund = { targetDate: string; targetRepeatMonths: number | null };
+
+export function fundDueAt(unit: BudgetPeriodUnit, fund: Fund, turn: number): FundDue {
+  const date =
+    fund.targetRepeatMonths === null
+      ? fund.targetDate
+      : dueDateAfter(fund.targetDate, fund.targetRepeatMonths, turn);
+  return { date, key: periodStartOf(unit, date), turn };
+}
+
+/** The first due date in a period or after it, or null once a fund's only date has passed. */
+export function fundDueFrom(unit: BudgetPeriodUnit, fund: Fund, key: string): FundDue | null {
+  const first = fundDueAt(unit, fund, 0);
+  if (first.key >= key) return first;
+  if (fund.targetRepeatMonths === null) return null;
+  const monthsPast =
+    (Number(key.slice(0, 4)) - Number(first.date.slice(0, 4))) * 12 +
+    (Number(key.slice(5, 7)) - Number(first.date.slice(5, 7)));
+  // Whole turns is one too few at most, because the day of the month and the
+  // period's own length decide the last of them.
+  let due = fundDueAt(unit, fund, Math.floor(monthsPast / fund.targetRepeatMonths));
+  while (due.key < key) due = fundDueAt(unit, fund, due.turn + 1);
+  return due;
+}
+
+const UNIT_ADJECTIVE: Record<BudgetPeriodUnit, string> = {
+  week: "weekly",
+  month: "monthly",
+  quarter: "quarterly",
+  year: "yearly",
+};
+
+/** Why a fund may not come round this often, or null. */
+export function repeatRefusal(input: {
+  periodUnit: BudgetPeriodUnit;
+  targetAmount: string | null;
+  targetRepeatMonths: number | null;
+}): string | null {
+  if (input.targetRepeatMonths === null) return null;
+  if (input.targetAmount === null) {
+    return "How often it comes round is about something being saved for, and this budget has no target. Send the amount and the date it is first due, or leave the repeat out.";
+  }
+  const least = LEAST_TARGET_REPEAT_MONTHS[input.periodUnit];
+  if (input.targetRepeatMonths < least) {
+    return `A ${UNIT_ADJECTIVE[input.periodUnit]} budget can save for something that comes round every ${least} months or more. For a cost that comes in every period, set a budget for that amount instead.`;
+  }
+  return null;
+}

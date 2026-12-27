@@ -685,6 +685,43 @@ describe("budgets", () => {
     expect(record(decided, "budget_plan", key).action).toBe("skip");
   });
 
+  it("ask about a fund whose bill comes back at another pace, and refuse one that cannot", () => {
+    const fund = {
+      ...groceriesPlan,
+      amount: "0",
+      rolloverCap: null,
+      targetAmount: "600",
+      targetDate: "2025-06-20",
+      targetRepeatMonths: 6,
+    };
+    const withFund = { ...file, budgets: { ...file.budgets, plans: [fund] } };
+    const key = ledgerBudgetPlanKey(fund);
+    const against = (targetRepeatMonths: number | undefined) => {
+      const here = sameAs(file);
+      const { targetRepeatMonths: _paced, ...once } = fund;
+      here.here.budgets = {
+        plans: [targetRepeatMonths === undefined ? once : { ...once, targetRepeatMonths }],
+        entries: [],
+      };
+      return record(plan(withFund, here), "budget_plan", key).outcome;
+    };
+    expect([against(6), against(12), against(undefined)]).toEqual([
+      "exists",
+      "duplicate",
+      "duplicate",
+    ]);
+    // In the words the server refuses it in, before anything is written.
+    const monthly = {
+      ...file,
+      budgets: { ...file.budgets, plans: [{ ...fund, targetRepeatMonths: 1 }] },
+    };
+    expect(record(plan(monthly, factsOf({})), "budget_plan", key)).toMatchObject({
+      action: "refused",
+      message:
+        "It cannot come in as it is: A monthly budget can save for something that comes round every 2 months or more. For a cost that comes in every period, set a budget for that amount instead.",
+    });
+  });
+
   it("decide per-period amounts per budget, and write only the new ones", () => {
     const here = sameAs(file);
     const march = file.budgets.entries[0]!;

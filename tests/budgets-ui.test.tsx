@@ -71,6 +71,7 @@ const report: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
         {
           categoryId: rent,
@@ -84,6 +85,7 @@ const report: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
         {
           categoryId: transport,
@@ -97,6 +99,7 @@ const report: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
         {
           categoryId: null,
@@ -110,6 +113,7 @@ const report: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
       ],
     },
@@ -240,6 +244,7 @@ describe("the budgets page", () => {
               carriedOut: null,
               priority: 0,
               funded: null,
+              goal: null,
             },
           ],
         },
@@ -433,6 +438,7 @@ describe("the budgets page", () => {
       carriedOut: null,
       priority: 0,
       funded: null,
+      goal: null,
     };
     const withGroups: BudgetReport = {
       ...report,
@@ -785,6 +791,7 @@ describe("the budgets page", () => {
               carriedOut: "15",
               priority: 0,
               funded: null,
+              goal: null,
             },
           ],
         },
@@ -815,6 +822,7 @@ describe("the budgets page", () => {
               carriedOut: "0",
               priority: 0,
               funded: null,
+              goal: null,
             },
           ],
         },
@@ -849,6 +857,7 @@ describe("the budgets page", () => {
               ...report.periods[0]!.rows[0]!,
               priority: 1,
               funded: "150",
+              goal: null,
             },
           ],
         },
@@ -1130,6 +1139,7 @@ const householdRow = {
   carriedOut: "15",
   priority: 0,
   funded: null,
+  goal: null,
 };
 const inHousehold = categories.map((category) =>
   category.kind === "income" ? category : { ...category, groupId: householdId },
@@ -1448,6 +1458,17 @@ describe("setting a budget", () => {
         targetDate: "2026-12-01",
       }),
     ).toBe("Saving $600.00 for Groceries by December 2026, some of it every month from June 2026.");
+    expect(
+      said({
+        amount: "0",
+        amountRule: "sinking_fund",
+        targetAmount: "600",
+        targetDate: "2026-12-20",
+        targetRepeatMonths: 6,
+      }),
+    ).toBe(
+      "Saving $600.00 for Groceries by Dec 20, 2026 and every 6 months after, some of it every month from June 2026.",
+    );
     expect(said({ periodUnit: "week", activeFrom: "2026-06-01" })).toBe(
       "Budgeting $200.00 for Groceries every week, from the week of Jun 1, 2026.",
     );
@@ -1525,6 +1546,27 @@ describe("changing what a budget is worked out from", () => {
       targetDate: "2026-12-01",
       expectedVersion: 4,
     });
+  });
+
+  it("changes how often a fund's bill comes back, and stops it coming back", async () => {
+    const fund = {
+      amount: "0",
+      amountRule: "sinking_fund" as const,
+      rollover: true,
+      targetAmount: "600",
+      targetDate: "2026-12-20",
+    };
+    const { writes, dialog } = await editing(standingBudget({ ...fund, targetRepeatMonths: 6 }));
+    const every = dialog.getByLabelText(/Comes back every/);
+    expect(every).toHaveValue(6);
+    // A monthly budget has nothing to save up for a bill that comes monthly.
+    expect(every).toHaveAttribute("min", "2");
+    fireEvent.change(every, { target: { value: "12" } });
+    expect(await saved(writes)).toEqual({ targetRepeatMonths: 12, expectedVersion: 4 });
+    cleanup();
+    const again = await editing(standingBudget({ ...fund, targetRepeatMonths: 6 }));
+    fireEvent.change(again.dialog.getByLabelText(/Comes back every/), { target: { value: "" } });
+    expect(await saved(again.writes)).toEqual({ targetRepeatMonths: null, expectedVersion: 4 });
   });
 
   it("changes how many periods an average is taken over", async () => {

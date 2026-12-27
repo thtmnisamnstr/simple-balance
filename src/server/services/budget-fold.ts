@@ -1,6 +1,7 @@
 import type { BudgetPeriodUnit } from "../../shared/domain.js";
-import { periodsBetween, type Period } from "../../shared/periods.js";
+import type { Period } from "../../shared/periods.js";
 import type { BudgetPlanRow } from "../db/schema.js";
+import { fundAsk, fundGoal, type FundGoal, type FundMemory, settleDue } from "./budget-fund.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 
 /**
@@ -48,6 +49,7 @@ export type FoldPlan = Pick<
   | "rolloverCap"
   | "targetAmount"
   | "targetDate"
+  | "targetRepeatMonths"
   | "ruleLookback"
   | "rulePercent"
   | "priority"
@@ -83,6 +85,8 @@ export type FoldedPeriod<Plan extends FoldPlan = FoldPlan> = {
   remaining: string | null;
   /** What it hands on, inside the cap. */
   carriedOut: string | null;
+  /** Where a fund stands once this period is counted, and null for any other budget. */
+  goal: FundGoal | null;
 };
 
 /**
@@ -105,8 +109,8 @@ export function foldBudget<Plan extends FoldPlan>(
   let carry = decimal(ZERO);
   // What earlier periods of this same budget did, which is what the derived
   // rules are about: an average of what was spent, a step up from what was
-  // budgeted.
-  let history: Amount[] = [];
+  // budgeted, and which bill of a fund's a period's spending paid.
+  let memory: FundMemory = { spending: [], reached: [] };
   let previousLimit: string | null = null;
 
   return periods.map((period) => {
@@ -120,7 +124,7 @@ export function foldBudget<Plan extends FoldPlan>(
       ) ?? null;
     if (plan === null || !readsBackward(plan)) {
       carry = decimal(ZERO);
-      history = [];
+      memory = { spending: [], reached: [] };
       previousLimit = null;
       const limit = facts.entry ?? (plan === null ? null : canonicalDecimal(plan.amount));
       return {
@@ -131,18 +135,22 @@ export function foldBudget<Plan extends FoldPlan>(
         available: limit,
         remaining: limit === null ? null : canonicalDecimal(decimal(limit).minus(spent)),
         carriedOut: null,
+        goal: null,
       };
     }
     const limit =
       facts.entry ??
       derivedAmount(plan, unit, period, carry, {
-        history,
+        memory,
         previousLimit,
         previousIncome: facts.previousIncome,
       });
     const available = plan.rollover ? decimal(limit).plus(carry) : decimal(limit);
     const remaining = available.minus(spent);
     const handedOn = applyCap(remaining, plan.rolloverCap);
+    // What this period spent, kept for the averages and the bills that will ask
+    // about it a few periods from now.
+    memory.spending.push({ key: period.key, spent });
     const folded = {
       period,
       plan,
@@ -151,11 +159,10 @@ export function foldBudget<Plan extends FoldPlan>(
       available: canonicalDecimal(available),
       remaining: canonicalDecimal(remaining),
       carriedOut: plan.rollover ? canonicalDecimal(handedOn) : null,
+      goal: fundGoal(plan, unit, period.key, handedOn, memory),
     };
+    settleDue(plan, unit, period.key, memory);
     previousLimit = limit;
-    // What this period spent, kept for the trailing averages that will ask
-    // about it a few periods from now.
-    history.push(spent);
     carry = plan.rollover ? handedOn : decimal(ZERO);
     return folded;
   });
@@ -188,23 +195,23 @@ function derivedAmount(
   period: Period,
   carry: Amount,
   context: {
-    history: readonly Amount[];
+    memory: FundMemory;
     previousLimit: string | null;
     previousIncome: string | null;
   },
 ): string {
   switch (plan.amountRule) {
     case "sinking_fund":
-      return sinkingFundAmount(plan, unit, period, carry);
+      return fundAsk(plan, unit, period.key, carry, context.memory);
     case "trailing_average": {
       // The finished periods before this one, and never this one: a period is
       // not part of its own average, or the budget would chase the spending it
       // is meant to be measuring. Fewer periods than asked for is the honest
       // answer early in a budget's life — averaging over the periods that
       // exist beats treating the ones before it started as zeroes.
-      const window = context.history.slice(-(plan.ruleLookback ?? 1));
+      const window = context.memory.spending.slice(-(plan.ruleLookback ?? 1));
       if (window.length === 0) return canonicalDecimal(plan.amount);
-      const total = window.reduce((sum, value) => sum.plus(value), decimal(ZERO));
+      const total = window.reduce((sum, { spent }) => sum.plus(spent), decimal(ZERO));
       const average = total.div(window.length);
       // Spending is signed and a refunded period can end up negative. A budget
       // of less than nothing is not a budget, so the floor is zero.
@@ -235,28 +242,4 @@ function derivedAmount(
     case "fixed":
       return canonicalDecimal(plan.amount);
   }
-}
-
-/**
- * What a sinking fund puts aside this period: what is still needed, over the
- * periods left to need it in.
- *
- * Nothing once the fund is full, and everything still missing once the target
- * period has arrived — a fund that is short on the day it is needed asks for
- * the shortfall rather than a share of it.
- */
-function sinkingFundAmount(plan: FoldPlan, unit: BudgetPeriodUnit, period: Period, carry: Amount) {
-  if (plan.targetAmount === null || plan.targetDate === null) return ZERO;
-  const periodsLeft = periodsBetween(unit, period.key, plan.targetDate) + 1;
-  // Past its date, a fund asks for nothing at all. The money is either still
-  // there or it was spent on the thing it was for; either way the date has gone
-  // and another one is another budget. Without this a fund that was spent asked
-  // for its whole target again, every period, forever.
-  if (periodsLeft <= 0) return ZERO;
-  const needed = decimal(plan.targetAmount).minus(carry);
-  if (needed.cmp(0) <= 0) return ZERO;
-  // The period it is needed in asks for whatever is still short rather than a
-  // share of it.
-  if (periodsLeft === 1) return canonicalDecimal(needed);
-  return canonicalDecimal(needed.div(periodsLeft));
 }

@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { LEAST_TARGET_REPEAT_MONTHS, MAX_TARGET_REPEAT_MONTHS } from "../shared/budget-funds.js";
 import type { BudgetAmountRule } from "../shared/domain.js";
 import { type BudgetPeriodUnitName, type BudgetPlan } from "./api.js";
 import { unitNoun, unitNounPlural } from "./budget-display.js";
@@ -74,6 +75,45 @@ export function RuleValueField({
 }
 
 /**
+ * How often the bill a fund saves for comes back.
+ *
+ * A number of months and not a list of the usual ones, because a bill every
+ * four months or every eighteen is a real bill, and a list that left it out
+ * would be a budget only an agent could set.
+ */
+export function FundRepeatField({
+  unit,
+  value: months,
+  onChange,
+}: {
+  unit: BudgetPeriodUnitName;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <Field
+      label="Comes back every (months)"
+      name="targetRepeatMonths"
+      optional
+      hint="12 for once a year, 6 for twice. Leave blank to save up once and stop."
+    >
+      <Input
+        type="number"
+        min={LEAST_TARGET_REPEAT_MONTHS[unit]}
+        max={MAX_TARGET_REPEAT_MONTHS}
+        step={1}
+        value={months}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
+/** What the date a fund is saving toward is, which depends on whether it is the only one. */
+export const fundDateHint = (repeatMonths: string) =>
+  repeatMonths === "" ? undefined : "The first date. The ones after it are counted from this day.";
+
+/**
  * A budget's place in the funding order.
  *
  * A number field for the reason the lookback is one: as text, "first" was sent
@@ -115,6 +155,7 @@ const fieldsOf = (plan: BudgetPlan) => ({
   priority: plan.priority === 0 ? "" : String(plan.priority),
   targetAmount: plan.targetAmount ? amountForInput(plan.targetAmount, plan.currency) : "",
   targetDate: plan.targetDate ?? "",
+  targetRepeatMonths: plan.targetRepeatMonths ? String(plan.targetRepeatMonths) : "",
   ruleValue:
     plan.lookbackPeriods === null
       ? (plan.percentOfPrevious ?? plan.percentOfIncome ?? "")
@@ -129,6 +170,7 @@ const fieldsSaid = (fields: ReturnType<typeof fieldsOf>): Said => ({
   "place in the funding order": fields.priority,
   target: amountSaid(fields.targetAmount),
   "target date": fields.targetDate,
+  "how often it comes back": fields.targetRepeatMonths,
   rule: fields.ruleValue,
 });
 
@@ -136,7 +178,7 @@ const fieldsSaid = (fields: ReturnType<typeof fieldsOf>): Said => ({
  * Changing a budget that is running.
  *
  * What decides its amount stays what it is, and everything that decision is
- * made from can be changed: a fund's target and date, how many periods an
+ * made from can be changed: a fund's target, date and repeat, how many periods an
  * average looks back over, the step, the share of income. Those were settable
  * on the form that makes a budget and by an agent, and the dialog said to
  * delete the budget instead. Which rule it is, and where it starts, is a
@@ -200,6 +242,12 @@ export function BudgetEditDialog({
           // is refused before the stored plan is looked at.
           ...(changed("targetAmount", "targetDate")
             ? { targetAmount: typed.targetAmount, targetDate: typed.targetDate }
+            : {}),
+          ...(changed("targetRepeatMonths")
+            ? {
+                targetRepeatMonths:
+                  typed.targetRepeatMonths === "" ? null : Number(typed.targetRepeatMonths),
+              }
             : {}),
           ...(editing.amountRule === "trailing_average" && changed("ruleValue")
             ? { lookbackPeriods: Number(typed.ruleValue) }
@@ -281,7 +329,11 @@ export function BudgetEditDialog({
                   onChange={(targetAmount) => set({ targetAmount })}
                 />
               </Field>
-              <Field label="Needed by" name="targetDate">
+              <Field
+                label="Needed by"
+                name="targetDate"
+                hint={fundDateHint(fields.targetRepeatMonths)}
+              >
                 <Input
                   required
                   type="date"
@@ -289,6 +341,11 @@ export function BudgetEditDialog({
                   onChange={(event) => set({ targetDate: event.target.value })}
                 />
               </Field>
+              <FundRepeatField
+                unit={unit}
+                value={fields.targetRepeatMonths}
+                onChange={(targetRepeatMonths) => set({ targetRepeatMonths })}
+              />
             </>
           ) : rule === "percent_of_income" ? null : (
             <Field

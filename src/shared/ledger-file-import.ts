@@ -2496,10 +2496,12 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     const parsed = budgetPlanCreateSchema.safeParse(ledgerBudgetPlanInput(plan, planning));
     const broken = parsed.success
       ? budgetPlanRefusal({
+          periodUnit: parsed.data.periodUnit,
           amount: parsed.data.amount,
           rollover: parsed.data.rollover ?? false,
           rolloverCap: parsed.data.rolloverCap ?? null,
           targetAmount: parsed.data.targetAmount ?? null,
+          targetRepeatMonths: parsed.data.targetRepeatMonths ?? null,
           priority: parsed.data.priority ?? 0,
           isGroup: target.kind === "group",
         })

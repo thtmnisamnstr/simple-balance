@@ -69,6 +69,7 @@ const report: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
         {
           categoryId: rent,
@@ -82,6 +83,7 @@ const report: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
         {
           categoryId: null,
@@ -95,6 +97,7 @@ const report: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
       ],
     },
@@ -175,6 +178,7 @@ const unspent: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
       ],
       rows: [
@@ -218,6 +222,7 @@ const groupOnly: BudgetReport = {
           carriedOut: null,
           priority: 0,
           funded: null,
+          goal: null,
         },
       ],
       rows: [report.periods[0]!.rows[2]!],

@@ -505,6 +505,7 @@ describe("migration baseline", () => {
       ["reconciliation_entry", "reconciliation", "statement_balance"],
       [`"ledger_transaction" ADD COLUMN "adjustment" boolean DEFAULT false NOT NULL`],
     ],
+    ["0040_repeating_funds.sql", [], [`"budget_plan" ADD COLUMN "target_repeat_months" smallint`]],
   ])("adds what %s adds and rewrites nothing", async (file, tables, columns) => {
     const statements = (await readFile(path.join(migrationDirectory, file), "utf8"))
       .split("\n")

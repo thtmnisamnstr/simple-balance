@@ -143,7 +143,7 @@ it rather than copied from it.
 | Shape of a recurring transfer | `type`, `from`, `to`, `amount?`, `destinationAmount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `tagNames?` |
 | Recurring leg | `category?`, `categoryName?`, `amount`, `note?`, `tagNames?` |
 | Schedule | `frequency`, `interval?`, `anchorDate`, `monthPolicy?`, `weekendPolicy?`, `position?` |
-| Budget plan | `category?`, `group?`, `currency`, `periodUnit`, `amount`, `activeFrom`, `activeTo?`, `rollover?`, `rolloverCap?`, `targetAmount?`, `targetDate?`, `lookbackPeriods?`, `percentOfPrevious?`, `percentOfIncome?`, `priority?` |
+| Budget plan | `category?`, `group?`, `currency`, `periodUnit`, `amount`, `activeFrom`, `activeTo?`, `rollover?`, `rolloverCap?`, `targetAmount?`, `targetDate?`, `targetRepeatMonths?`, `lookbackPeriods?`, `percentOfPrevious?`, `percentOfIncome?`, `priority?` |
 | Budget amount | `category?`, `group?`, `currency`, `periodUnit`, `periodStart`, `amount` |
 | Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
 | Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
@@ -198,7 +198,9 @@ What the names alone do not say:
   view already gives it.
 - **A budget names a category or a group, never both** and never neither, and
   carries no `amount_rule`: that is derived from which parameter a row sets and
-  is never asked for (`AGENTS.md`).
+  is never asked for (`AGENTS.md`). `targetRepeatMonths` is new in 0.2.3 and is
+  written only for a fund that repeats, so 0.2.2 refuses a file with one and
+  still reads one from somebody who has none.
 - **An entry carries its own amounts.** A deposit or a withdrawal has `amount`;
   a transfer has both `sourceAmount` and `destinationAmount`, always, including
   where the currencies match, because a conversion's rate is implied by the two

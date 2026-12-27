@@ -601,9 +601,9 @@
   `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
   `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
   `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
-  `0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql` and
-  `0039_reconciliation.sql` are written and unreleased; the next schema change
-  after them starts at `0040`.
+  `0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql`,
+  `0039_reconciliation.sql` and `0040_repeating_funds.sql` are written and
+  unreleased; the next schema change after them starts at `0041`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -648,6 +648,8 @@
   default, on `0024`'s terms, and three empty tables — reconciliations, what was
   ticked in them, and what a bank's file said an account held — distributed as
   `0030`'s is.
+  `0040` adds one nullable column to the budgets and a check that reads them
+  once, a row per budget.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on

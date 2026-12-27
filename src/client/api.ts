@@ -1407,6 +1407,7 @@ export type BudgetPlan = {
   targetName: string;
   targetAmount: string | null;
   targetDate: string | null;
+  targetRepeatMonths: number | null;
   lookbackPeriods: number | null;
   percentOfPrevious: string | null;
   percentOfIncome: string | null;
@@ -1429,6 +1430,23 @@ export type BudgetEntry = {
   version: number;
 };
 
+/** How far a fund has got. The server settles which bill a payment was for. */
+export type FundGoal = {
+  targetAmount: string;
+  dueDate: string;
+  repeatMonths: number | null;
+  nextDueDate: string | null;
+  saved: string;
+  periodsLeft: number;
+  perPeriod: string | null;
+  paid: { amount: string; periodStart: string } | null;
+  previous: {
+    dueDate: string;
+    paid: { amount: string; periodStart: string } | null;
+    held: string;
+  } | null;
+};
+
 export type BudgetReportRow = {
   categoryId: string | null;
   category: string;
@@ -1443,6 +1461,7 @@ export type BudgetReportRow = {
   priority: number;
   /** Null unless some budget in the period names a funding order. */
   funded: string | null;
+  goal: FundGoal | null;
 };
 
 export type Forecast = {
@@ -1488,6 +1507,7 @@ export type BudgetGroupRow = {
   carriedOut: string | null;
   priority: number;
   funded: string | null;
+  goal: FundGoal | null;
 };
 
 export type BudgetReport = {

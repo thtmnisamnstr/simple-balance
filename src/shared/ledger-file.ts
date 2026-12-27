@@ -525,6 +525,7 @@ const budgetPlanSchema = z
     rolloverCap: exactAmount(planFields.rolloverCap).optional(),
     targetAmount: exactAmount(planFields.targetAmount).optional(),
     targetDate: planFields.targetDate,
+    targetRepeatMonths: planFields.targetRepeatMonths,
     lookbackPeriods: planFields.lookbackPeriods,
     percentOfPrevious: exactAmount(planFields.percentOfPrevious).optional(),
     percentOfIncome: exactAmount(planFields.percentOfIncome).optional(),

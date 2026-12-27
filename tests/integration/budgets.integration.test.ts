@@ -1829,6 +1829,150 @@ integration("budgets", () => {
       });
       expect(updated).toMatchObject({ amountRule: "fixed", targetAmount: null, rollover: true });
     });
+
+    /**
+     * One whose bill comes back. The arithmetic is held in
+     * `tests/budget-fold.test.ts`; these are what the ledger and the row have
+     * to do for it to be asked the right question.
+     */
+    describe("that comes back", () => {
+      const twiceAYear = (categoryId: string) => ({
+        categoryId,
+        currency: "USD",
+        periodUnit: "month" as const,
+        amount: "0",
+        activeFrom: "2025-01-01",
+        rollover: true,
+        targetAmount: "600.00",
+        targetDate: "2025-06-20",
+        targetRepeatMonths: 6,
+      });
+
+      it("goes on asking the same through a bill two months early, and says when it was paid", async () => {
+        const category = await createCategory(actor, { name: "Car insurance", kind: "expense" });
+        const plan = await createBudgetPlan(actor, twiceAYear(category.id));
+        // Kept to the day and not to the month, because the later ones are
+        // counted from it.
+        expect(plan).toMatchObject({ targetDate: "2025-06-20", targetRepeatMonths: 6 });
+        await spend(category.id, "600.00", "2025-04-08", "Car insurance early");
+
+        const report = await getBudgetReport(actor, {
+          start: "2025-01-01",
+          end: "2025-09-30",
+          periodUnit: "month",
+        });
+        const rows = report.periods
+          .filter((period) => period.currency === "USD")
+          .map((period) => period.rows.find((r) => r.category === "Car insurance")!);
+        expect(rows.map(({ limit }) => limit)).toEqual(Array(9).fill("100"));
+        expect(rows[3]!.goal).toMatchObject({
+          dueDate: "2025-06-20",
+          paid: { amount: "600", periodStart: "2025-04-01" },
+          saved: "400",
+          periodsLeft: 2,
+        });
+        expect(rows[8]!.goal).toMatchObject({
+          dueDate: "2025-12-20",
+          nextDueDate: "2026-06-20",
+          saved: "300",
+          previous: { paid: { amount: "600", periodStart: "2025-04-01" }, held: "0" },
+        });
+      });
+
+      it("works for a group that holds a budget of its own", async () => {
+        const group = await createCategoryGroup(actor, { name: "Fees", policy: "standalone" });
+        const category = await createCategory(actor, {
+          name: "Club fees",
+          kind: "expense",
+          groupId: group.id,
+        });
+        const { categoryId: _category, ...about } = twiceAYear(category.id);
+        await createBudgetPlan(actor, { ...about, groupId: group.id });
+        await spend(category.id, "660.00", "2025-06-08", "Club fees");
+        const report = await getBudgetReport(actor, {
+          start: "2025-07-01",
+          end: "2025-07-31",
+          periodUnit: "month",
+        });
+        expect(usd(report)!.groups.find(({ name }) => name === "Fees")).toMatchObject({
+          // The sixty it was short of, over the next six.
+          limit: "110",
+          goal: { previous: { paid: { amount: "660", periodStart: "2025-06-01" } } },
+        });
+      });
+
+      it("leaves a fund that says nothing of it as it was", async () => {
+        const category = await createCategory(actor, { name: "One roof", kind: "expense" });
+        const { targetRepeatMonths: _never, ...once } = twiceAYear(category.id);
+        const plan = await createBudgetPlan(actor, once);
+        expect(plan).toMatchObject({ targetDate: "2025-06-01", targetRepeatMonths: null });
+        const report = await getBudgetReport(actor, {
+          start: "2025-07-01",
+          end: "2025-08-31",
+          periodUnit: "month",
+        });
+        expect(row(report, "One roof")).toMatchObject({ limit: "0" });
+      });
+
+      it("refuses one as short as the budget's own period, and one with nothing to save", async () => {
+        const category = await createCategory(actor, { name: "Too often", kind: "expense" });
+        const base = twiceAYear(category.id);
+        await expect(createBudgetPlan(actor, { ...base, targetRepeatMonths: 1 })).rejects.toThrow(
+          "A monthly budget can save for something that comes round every 2 months or more.",
+        );
+        await expect(
+          createBudgetPlan(actor, { ...base, periodUnit: "quarter", targetRepeatMonths: 3 }),
+        ).rejects.toThrow("A quarterly budget can save for something that comes round every 6");
+        await expect(
+          createBudgetPlan(actor, { ...base, targetAmount: null, targetDate: null }),
+        ).rejects.toThrow(/Send targetAmount and targetDate with it/);
+        await expect(
+          createBudgetPlan(actor, { ...base, targetRepeatMonths: 121 }),
+        ).rejects.toThrow();
+      });
+
+      it("is taken off by a client that has never heard of it", async () => {
+        const category = await createCategory(actor, { name: "Old agent", kind: "expense" });
+        const plan = await createBudgetPlan(actor, twiceAYear(category.id));
+        // What 0.2.2 sends to change a fund's target, and what it sends to end
+        // one. Neither says anything of the repeat.
+        const raised = await updateBudgetPlan(actor, plan.id, {
+          expectedVersion: plan.version,
+          targetAmount: "900.00",
+          targetDate: "2025-06-20",
+        });
+        expect(raised).toMatchObject({ targetAmount: "900", targetRepeatMonths: 6 });
+        const ended = await updateBudgetPlan(actor, plan.id, {
+          expectedVersion: raised.version,
+          targetAmount: null,
+          targetDate: null,
+          amount: "25.00",
+        });
+        expect(ended).toMatchObject({ amountRule: "fixed", targetRepeatMonths: null });
+      });
+
+      it("is turned on and off by itself, and an edit that changes neither writes nothing", async () => {
+        const category = await createCategory(actor, { name: "On and off", kind: "expense" });
+        const plan = await createBudgetPlan(actor, twiceAYear(category.id));
+        const same = await updateBudgetPlan(actor, plan.id, {
+          expectedVersion: plan.version,
+          targetRepeatMonths: 6,
+        });
+        expect(same.version).toBe(plan.version);
+        const once = await updateBudgetPlan(actor, plan.id, {
+          expectedVersion: plan.version,
+          targetRepeatMonths: null,
+        });
+        // One date is a period again, as it is for every fund that has one.
+        expect(once).toMatchObject({ targetDate: "2025-06-01", targetRepeatMonths: null });
+        await expect(
+          updateBudgetPlan(actor, plan.id, {
+            expectedVersion: once.version,
+            targetRepeatMonths: 1,
+          }),
+        ).rejects.toThrow("every 2 months or more");
+      });
+    });
   });
 
   /**
