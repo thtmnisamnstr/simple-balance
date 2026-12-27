@@ -199,6 +199,20 @@ describe("putting part of an entry in another account", () => {
     expect(screen.queryByText("Put part in another account")).not.toBeInTheDocument();
   });
 
+  it("puts the cursor in the part a press made, or beside the one it took away", () => {
+    serve();
+    showEntry();
+    press("Put part in another account");
+    expect(field("Account for part 2")).toHaveFocus();
+    press("Add category");
+    press("Remove part 2");
+    expect(field("Category 2")).toHaveFocus();
+    press("Remove category 2");
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveFocus();
+    press("Split across categories");
+    expect(field("Category 2")).toHaveFocus();
+  });
+
   it("takes a pension out of pay as a positive amount that went to it", async () => {
     const { sent } = serve();
     showEntry({ initialType: "deposit" });
@@ -454,6 +468,7 @@ describe("a month's interest offered in the form", () => {
     press("Fill in interest");
     expect(field("Amount for category 1 (USD)")).toHaveValue("0.2");
     expect(field("Amount for category 2 (USD)")).toHaveValue("1625.00");
+    expect(field("Amount for category 2 (USD)")).toHaveFocus();
     expect(field("Amount for part 3 (USD)")).toHaveValue("271");
     expect(screen.queryByText(/^Interest about/)).not.toBeInTheDocument();
 

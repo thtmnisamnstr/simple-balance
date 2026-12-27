@@ -1169,8 +1169,18 @@ function CategoryLegs({
   const remainderId = useId();
   const capId = useId();
   const onlyId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  // Where focus goes once the parts are drawn again, after a press that took
+  // its own button away (`web.md` 13.3).
+  const lands = useRef<string | null>(null);
+  useEffect(() => {
+    if (!lands.current) return;
+    root.current?.querySelector<HTMLElement>(lands.current)?.focus();
+    lands.current = null;
+  });
 
   const split = (second: TransactionFormLeg) => {
+    lands.current = ".category-leg:nth-child(2) :is(input, select)";
     // The category already chosen becomes the first leg, carrying the whole
     // amount, so splitting starts from what is on screen rather than from
     // nothing.
@@ -1183,7 +1193,7 @@ function CategoryLegs({
 
   if (!legs.length) {
     return (
-      <div className="category-legs">
+      <div className="category-legs" ref={root}>
         {/* Named even though there is only one of it. The `<Field>` above is a
             group in both shapes — it holds a picker and a button here, and up to
             fifty rows of three controls once split — and a group labels itself
@@ -1216,7 +1226,7 @@ function CategoryLegs({
   const atCap = legs.length >= MAX_TRANSACTION_LEGS;
 
   return (
-    <div className="category-legs">
+    <div className="category-legs" ref={root}>
       {legs.map((leg, index) => {
         const inAccount = leg.accountId !== null;
         const part = `${inAccount ? "part" : "category"} ${index + 1}`;
@@ -1286,6 +1296,8 @@ function CategoryLegs({
               onClick={() => {
                 const rest = legs.filter((_, at) => at !== index);
                 if (rest.length >= 2) {
+                  const inItsPlace = Math.min(index + 1, rest.length);
+                  lands.current = `.category-leg:nth-child(${inItsPlace}) :is(input, select)`;
                   change(rest);
                   return;
                 }
@@ -1293,6 +1305,7 @@ function CategoryLegs({
                 // survives goes back into the single picker rather than being
                 // dropped along with the row.
                 const [only] = rest;
+                lands.current = "input";
                 onCategoryChange(only?.categoryId ?? "", only?.categoryName ?? "");
                 if (only) onUnsplit(only);
                 onLegsChange([]);
@@ -1341,7 +1354,16 @@ function CategoryLegs({
           accounts={accounts}
           asks={interest}
           blank={blank}
-          onFill={change}
+          onFill={(filled) => {
+            // The interest, which is what the statement may say otherwise about.
+            const interestAt = filled.findIndex(
+              ({ formKey, accountId, amount }) =>
+                accountId === null &&
+                amount !== legs.find((leg) => leg.formKey === formKey)?.amount,
+            );
+            lands.current = `.category-leg:nth-child(${interestAt + 1}) .money-input input`;
+            change(filled);
+          }}
         />
       ) : null}
       <div className="category-legs-footer">
