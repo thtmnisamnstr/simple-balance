@@ -134,22 +134,20 @@ integration("answering an authorization", () => {
       expect([path, response.status]).toEqual([path, 422]);
     }
     expect(await deployment.register("Nul\0agent")).toMatch(/^[A-Za-z]{32}$/);
-    // Half of an emoji is refused the same way, from inside a waiting row.
+    // Half of an emoji is not refused, here or anywhere: a text column writes
+    // U+FFFD for one, and a waiting row's JSON is given the same.
     const half = await deployment.request("/api/v1/staged-transactions", {
       method: "POST",
       cookie,
-      headers: {
-        origin: BASE,
-        "content-type": "application/json",
-      },
+      headers: { origin: BASE, "content-type": "application/json" },
       body: JSON.stringify({
         draft: { type: "withdrawal", payee: "a\ud83d" },
         idempotencyKey: "half-of-an-emoji",
       }),
     });
-    expect([half.status, await half.text()]).toEqual([
-      422,
-      expect.stringContaining("half of an emoji"),
+    expect([half.status, await half.json()]).toEqual([
+      201,
+      expect.objectContaining({ draft: expect.objectContaining({ payee: "a\ufffd" }) }),
     ]);
   });
 

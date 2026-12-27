@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  asRefusal,
   conflict,
   duplicate,
   notFound,
@@ -89,5 +90,18 @@ describe("every refusal a caller can act on says what it is about", () => {
   it("leaves the agent sentence unset where the advice is the same for everyone", () => {
     expect(notFound("Transaction not found").agentMessage).toBeUndefined();
     expect(validationError("Choose at least one field to change").agentMessage).toBeUndefined();
+  });
+});
+
+describe("a value the database will not hold", () => {
+  it("is refused in a sentence, however the query wrapped it", () => {
+    const failed = (cause: object) => new Error("Failed query", { cause });
+    const surrogate = { code: "22P02", detail: "Unicode low surrogate must follow a high one." };
+    expect(asRefusal(failed(surrogate))).toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining("half of an emoji"),
+    });
+    const other = failed({ code: "22P02", detail: 'Token "x" is invalid.' });
+    expect(asRefusal(other)).toBe(other);
   });
 });
