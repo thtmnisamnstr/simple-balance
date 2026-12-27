@@ -24,7 +24,7 @@ caller to fix something they did not do.
 Twenty-one throws in `src/server/services` are that second kind, and all
 twenty-one are correct. They come in seven shapes: three `TypeError`s in the idempotency
 canonicalizer for payload shapes that cannot occur
-(`src/server/services/helpers.ts:287`, `:303` and `:309`); two for a reference
+(`src/server/services/helpers.ts:287`, `:303` and `:311`); two for a reference
 count that came back non-numeric after being cast to one in SQL
 (`src/server/services/payees.ts:61` and
 `src/server/services/categories.ts:731`); four for an `insert().returning()`

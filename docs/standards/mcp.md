@@ -863,7 +863,7 @@ The rules:
   `preview_ledger_file`'s `here.ids` is the third: it maps each record's name
   to its id, so an account somebody called `userId` lost its id from the agent's
   preview while the page's preview of the same file had one. The three are
-  `OWNER_ID_OPAQUE_KEYS` (`src/server/services/helpers.ts:683`), and a reply
+  `OWNER_ID_OPAQUE_KEYS` (`src/server/services/helpers.ts:686`), and a reply
   that grows another map keyed by somebody's own text joins them. Audit
   `before`/`after` snapshots do lose it, which is display only — the stored row
   and the HTTP surface are untouched. `whoami` is not an exception: its own

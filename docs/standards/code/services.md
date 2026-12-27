@@ -3,7 +3,7 @@
 `src/server/services` is where the rules live. Everything above it — the HTTP
 routes, the MCP tools, the scheduler — is transport.
 
-1120 top-level declarations across 54 modules, 374 of them exported functions.
+1123 top-level declarations across 54 modules, 375 of them exported functions.
 This guide is what they have in common.
 
 Every count on this page is `topLevelDeclarations` (`tests/support/source.ts`)
@@ -19,7 +19,7 @@ directly to the directory; a file added there fails it until the prose moves.
 ### 1.1 A service function takes an actor first
 
 **Binding.** Three shapes, and which one a function has says what it is. All
-three rows count the same 1120 declarations — everything at the top level of the
+three rows count the same 1123 declarations — everything at the top level of the
 directory, exported or not — because the second shape is mostly not exported and
 a table that counted only entry points would report the helpers as a handful:
 
@@ -27,7 +27,7 @@ a table that counted only entry points would report the helpers as a handful:
 | --- | --- | --- |
 | `actor: Actor` | A public entry point. Scopes every query by `actor.userId`. | 197 |
 | `tx: DbTransaction` | A helper that runs inside somebody else's transaction. Takes `actor` second when it needs scoping. | 231 |
-| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 692 |
+| anything else | Mostly a pure function — `canonicalDecimal`, `encodeCursor`, `categoryKindForDraft` — touching no database and needing no actor. | 695 |
 
 The three add up because they are one population read one way. Splitting them
 by export tells you something the totals hide: 155 of the 197 are exported and
@@ -512,7 +512,7 @@ it.
 **Binding.** Anything that decides "does this name already exist?" takes an
 advisory lock on that namespace first, and there are five namespaces:
 accounts, categories, payees, templates and recurrences
-(`src/server/services/helpers.ts:457-538`). Otherwise two concurrent requests
+(`src/server/services/helpers.ts:459-540`). Otherwise two concurrent requests
 both read "no", and both create.
 
 Accounts were the fifth and were added late, which is the point of listing them.
@@ -553,7 +553,7 @@ name would skip it correctly and still be wrong.
 Two more rules ride on the locks, and both live in comments a new path will not
 stumble on by itself. First, the order is fixed: all account locks in sorted id
 order, then the account namespace, then the category namespace, then the payee
-namespace (`src/server/services/helpers.ts:439-445`), then the template and
+namespace (`src/server/services/helpers.ts:441-447`), then the template and
 the recurrence locks, then the duplicate lock — the order adding or moving a
 Simple Balance file takes all three in, which is the one path that does, so a
 second path taking them the other way round would deadlock against it. Two writers that take the
@@ -588,7 +588,7 @@ merge held the payees and waited for that recurrence. It reads the row, takes
 the locks, and only then claims it.
 
 A sixth lock now sits in that range and is **not** part of the ordering.
-`lockBillingState` (`src/server/services/helpers.ts:513-529`) is the same
+`lockBillingState` (`src/server/services/helpers.ts:515-531`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
 `reconcileSubscription`, because Stripe guarantees no ordering between
 deliveries and two replicas holding snapshots of one subscription would

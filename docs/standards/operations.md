@@ -851,7 +851,7 @@ is a real answer here — the honest spelling of "do not prune" — where on a c
 it would be a broken deployment. The sibling is right. What is missing is the
 line in `assertConfiguredLimits()`: the value is read inside a scheduler tick
 (`src/server/recurrence-scheduler.ts:220`) and inside the sweep itself
-(`src/server/services/helpers.ts:634`), so a typo in it warns on a timer rather
+(`src/server/services/helpers.ts:637`), so a typo in it warns on a timer rather
 than in front of whoever just deployed — and on a deployment that leaves
 retention off, which is the default, the warning says the value is having no
 effect in a log line nobody correlates with the deploy. `assertConfiguredLimits()`

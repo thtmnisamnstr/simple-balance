@@ -1346,7 +1346,7 @@ derives by reading the `(code, status)` pair off every `AppError` and
   envelope would change the wire for no reader.
 - **House, and settled the same way.** Field errors are `{field, message}` with
   `field` a dotted path. `zodIssues()` produces exactly that
-  (`src/server/services/errors.ts:260-265`) and MCP uses it
+  (`src/server/services/errors.ts:284-289`) and MCP uses it
   (`src/server/mcp.ts:451`); the global HTTP handler shipped `error.issues`
   straight from Zod, putting the validator's own discriminators on the wire as
   public contract. Each issue now carries `field` beside what it already had
@@ -1787,9 +1787,9 @@ so a second submit fails rather than duplicating."
   with a different request (`src/server/services/helpers.ts:197-229`). The
   request is canonicalized before hashing, with object keys sorted and `Date`
   instances stringified, so key order cannot change the fingerprint
-  (`src/server/services/helpers.ts:280-333`). Concurrent uses of one key are
+  (`src/server/services/helpers.ts:280-335`). Concurrent uses of one key are
   serialized by a transaction-scoped advisory lock
-  (`src/server/services/helpers.ts:343-352`), which is stronger than Stripe,
+  (`src/server/services/helpers.ts:345-354`), which is stronger than Stripe,
   which errors on a concurrent conflict rather than waiting.
 - **House, a deliberate divergence worth writing down.** Stripe replays
   failures, including 500s. Simple Balance writes the idempotency record inside
@@ -1984,7 +1984,7 @@ edit, a mass delete, a commit, a CSV import, and a ledger-file part."
   must send back (`src/server/api.ts:2631-2638`, `:2705-2712`). The fingerprint
   is a SHA-256 over the sorted `id:version` pairs, computed by one function so
   the transaction and staged paths cannot drift into accepting different sets
-  (`src/server/services/helpers.ts:423-438`).
+  (`src/server/services/helpers.ts:425-440`).
 - **House.** If the set has moved, the write is refused with the current count
   and fingerprint in the details, and the caller previews again. It is never
   silently applied to whatever matches now. The message is in

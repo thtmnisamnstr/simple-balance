@@ -859,7 +859,7 @@ history is the easy one to miss, because it is sent too — over both transports
 and inside every file that carries it — and the two merges and the mass delete
 snapshot the raw row rather than a view, so the views' omission never reached
 them. Every snapshot of an entry or a staged row goes through `auditedRow`
-(`src/server/services/helpers.ts:601-607`), which leaves the origin out.
+(`src/server/services/helpers.ts:604-610`), which leaves the origin out.
 
 **An origin found here is skipped and counted, never flagged.** One statement
 looks in five places (`findImportOrigins`,

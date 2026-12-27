@@ -501,9 +501,9 @@ answers is held by `tests/integration/duplicates.integration.test.ts`.
 **House, with a reason.** Names are compared after normalization — case folded,
 whitespace collapsed, NFKC — so a unique index on the raw column would not
 express the rule. The lock serializes the read-then-create
-(`src/server/services/helpers.ts:375`), and it is scoped per user so two people
+(`src/server/services/helpers.ts:377`), and it is scoped per user so two people
 naming a category at once do not queue behind each other.
-`src/server/services/helpers.ts:470` is the account namespace's, taken by every
+`src/server/services/helpers.ts:472` is the account namespace's, taken by every
 path that changes the live set.
 
 **Where a query compares payees it uses `isPayee`**
@@ -555,7 +555,7 @@ for the person the same commit wrote all 10,000.
 The duplicate check was exactly that until this release: one lock per
 fingerprint, up to two per row, taken by a commit, a mass edit and every entry
 a move writes. It is one lock per person now (`lockTransactionDuplicates`,
-`src/server/services/helpers.ts:558-560`). The finer locks looked like the
+`src/server/services/helpers.ts:560-562`). The finer locks looked like the
 concurrent choice and bought no concurrency at all, because every path that
 took them already held the person's payee namespace lock (2.4 in
 [`services.md`](services.md)), so no two of those writes ever ran at once. That
