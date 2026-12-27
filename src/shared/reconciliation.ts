@@ -42,7 +42,7 @@ export type ReconciliationKind = (typeof reconciliationKinds)[number];
 export const DAYS_AFTER_STATEMENT = 5;
 
 /** The most entries one request ticks by name, which is what one transaction writes. */
-export const MAX_TICKED_ENTRIES = 500;
+const MAX_TICKED_ENTRIES = 500;
 
 export const ADJUSTMENT_PAYEE = ADJUSTMENT_LABEL;
 
@@ -212,7 +212,7 @@ export type Reconciliation = z.infer<typeof reconciliationSchema>;
 
 const effectSchema = z.object({ date: day, amount: money });
 
-export const reconciliationChangeSchema = z.object({
+const reconciliationChangeSchema = z.object({
   transactionId: uuid()
     .nullable()
     .describe("The entry that changed, or null for the account's opening balance."),
@@ -226,7 +226,7 @@ export const reconciliationChangeSchema = z.object({
 });
 export type ReconciliationChange = z.infer<typeof reconciliationChangeSchema>;
 
-export const fileRowSchema = z.object({
+const fileRowSchema = z.object({
   id: uuid(),
   date: day.nullable(),
   payee: z.string().nullable(),
@@ -451,7 +451,7 @@ export function agreedBalanceChanges<Account extends AgreedAccount>(
 const isLiability = (type: string) => liabilityAccountTypes.has(type as UserAccountType);
 const unsigned = (amount: string) => amount.replace(/^-/, "");
 
-export function agreedInWords(
+function agreedInWords(
   account: Pick<AgreedAccount, "type" | "currency">,
   balance: string,
   figures: LedgerFigures,

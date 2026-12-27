@@ -21,14 +21,14 @@ export const datePresets = [
 
 export type DatePreset = (typeof datePresets)[number];
 
-export const dateOnlyUtc = (date: Date) => {
+const dateOnlyUtc = (date: Date) => {
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const day = String(date.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 };
 
-export const addDaysUtc = (date: Date, days: number) => {
+const addDaysUtc = (date: Date, days: number) => {
   const result = new Date(date);
   result.setUTCDate(result.getUTCDate() + days);
   return result;

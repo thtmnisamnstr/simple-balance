@@ -108,7 +108,7 @@ export type MoveStarted = {
  * change after the money has gone. It is never a surprise: the page says what
  * going past that leaves.
  */
-export function moveInWords(
+function moveInWords(
   { from, to, amount }: { from: Movable; to: Movable; amount: string },
   money: (amount: string) => string,
   when: string,

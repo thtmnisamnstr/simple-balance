@@ -178,7 +178,7 @@ export function differenceInWords(account: AccountOf, difference: string) {
  * Saying what an account holds, with no statement: one form, and the books are
  * made to agree as it is saved. What it will write is on it before that.
  */
-export function UpdateBalanceForm({
+function UpdateBalanceForm({
   account,
   onDone,
   onSaved,
@@ -476,7 +476,7 @@ export function OutOfLine({
  * again behind it, so what is on screen is the record being worked on and never
  * the form for a new one.
  */
-export function useReopen(account: AccountOf, record: Reconciliation, onReopened: () => void) {
+function useReopen(account: AccountOf, record: Reconciliation, onReopened: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>

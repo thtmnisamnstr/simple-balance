@@ -101,7 +101,7 @@ export const CALENDAR_MONTHS: MonthStarts = [];
  * Decided by the day chosen and never by where most of the days fall, which in
  * February would name one month twice and another not at all.
  */
-export const LAST_DAY_NAMING_ITS_OWN_MONTH = 15;
+const LAST_DAY_NAMING_ITS_OWN_MONTH = 15;
 
 const dayInForce = (starts: MonthStarts, key: string) =>
   starts.filter((one) => one.firstMonth <= key).at(-1)?.day ?? 1;

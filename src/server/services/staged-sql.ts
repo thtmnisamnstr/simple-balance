@@ -29,7 +29,7 @@ export const draftAmount = (field: string, draft: SQL = sql`${stagedTransactions
 )`;
 
 /** The parts of a draft's split, or none where it holds something that is not a list of them. */
-export const draftLegs = (draft: SQL | AnyPgColumn) => sql`case
+const draftLegs = (draft: SQL | AnyPgColumn) => sql`case
   when jsonb_typeof(${draft} -> 'legs') = 'array' then ${draft} -> 'legs'
   else '[]'::jsonb
 end`;

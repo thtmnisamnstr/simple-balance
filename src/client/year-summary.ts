@@ -3,7 +3,7 @@ import type { Report, ReportEntry } from "./api.js";
 import { moneyRemainder, sumMoney } from "./money.js";
 import { linesToCsv, rowName } from "./report-csv.js";
 
-export type SummaryLine = {
+type SummaryLine = {
   key: string;
   label: string;
   archived: boolean;

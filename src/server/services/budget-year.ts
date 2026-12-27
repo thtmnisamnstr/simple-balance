@@ -56,7 +56,7 @@ type LaidOutUnit = (typeof LAID_OUT)[number];
  * does not name the period again, because a year of forty categories says it
  * five hundred times over to a model that is paying for each.
  */
-export type BudgetYearCell = {
+type BudgetYearCell = {
   /** Null where nothing was budgeted, and where nobody can say yet. */
   planned: string | null;
   /** Null for a period that has not started. */
@@ -73,7 +73,7 @@ export type BudgetYearCell = {
  * is counted from June, and what went on the category before is in
  * `spentWithoutBudget` rather than taken off a plan that did not cover it.
  */
-export type BudgetYearSoFar = {
+type BudgetYearSoFar = {
   planned: string | null;
   spent: string;
   left: string | null;
@@ -83,7 +83,7 @@ export type BudgetYearSoFar = {
   spentWithoutBudget: string;
 };
 
-export type BudgetYearRow = {
+type BudgetYearRow = {
   kind: BudgetSubjectKind;
   /** Null for spending filed under no category. */
   id: string | null;
@@ -100,7 +100,7 @@ export type BudgetYearRow = {
   carriedIn: string | null;
 };
 
-export type BudgetYearSection = {
+type BudgetYearSection = {
   periodUnit: LaidOutUnit;
   periods: { periodStart: string; start: string; end: string; state: BudgetPeriodState }[];
   rows: BudgetYearRow[];

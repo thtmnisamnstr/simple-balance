@@ -18,7 +18,7 @@ export const monthStartDaySchema = z
  * Twenty years of choosing another day every month, and few enough that taking
  * one whole history for another stays inside the rows one transaction may write.
  */
-export const MAX_MONTH_STARTS = 240;
+const MAX_MONTH_STARTS = 240;
 
 /** Every day chosen and the month it counts from, as a Simple Balance file carries them. */
 export const monthStartsSchema = z

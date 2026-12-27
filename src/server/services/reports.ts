@@ -269,7 +269,7 @@ export function yearBefore(day: string, closes = false): string {
  * are not the same dates, and a month that began on 25 January is set beside
  * one that began on 1 February.
  */
-export function monthsYearBefore(monthStarts: MonthStarts, day: string, closes = false): string {
+function monthsYearBefore(monthStarts: MonthStarts, day: string, closes = false): string {
   const month = periodOf(monthStarts, "month", day);
   const before = periodAt(monthStarts, "month", addPeriods("month", month.key, -12));
   if (day === (closes ? month.end : month.start)) return closes ? before.end : before.start;

@@ -180,7 +180,7 @@ export async function agreedStates(
   return states;
 }
 
-export async function agreedAccounts(
+async function agreedAccounts(
   tx: Executor,
   actor: Actor,
   besides?: string,

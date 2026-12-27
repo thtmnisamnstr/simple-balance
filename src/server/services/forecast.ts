@@ -1188,7 +1188,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   };
 }
 
-export type ScheduledSpendingRow = {
+type ScheduledSpendingRow = {
   currency: string;
   /** What is still to come out. Below zero when more is due back than is due. */
   amount: string;

@@ -45,7 +45,7 @@ type SuggestedFund = {
   targetRepeatMonths: number;
 };
 
-export type BudgetSuggestion = {
+type BudgetSuggestion = {
   categoryId: string;
   category: string;
   currency: string;

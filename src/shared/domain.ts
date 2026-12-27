@@ -3597,7 +3597,7 @@ export const proposalKinds = [
   "merge_payees",
   "join_transfer",
 ] as const;
-export type ProposalKind = (typeof proposalKinds)[number];
+type ProposalKind = (typeof proposalKinds)[number];
 
 /** How many may wait at once, as templates and recurring transactions are capped. */
 export const MAX_PROPOSALS = 200;

@@ -422,7 +422,7 @@ export const MAX_CSV_ACCOUNT_NAMES = 500;
  * for the person, and a file with one is previewed and never staged.
  */
 export const csvAccountResolutions = ["existing", "new", "deferred", "undecided"] as const;
-export type CsvAccountResolution = (typeof csvAccountResolutions)[number];
+type CsvAccountResolution = (typeof csvAccountResolutions)[number];
 
 export type CsvFileAccount = {
   inputName: string;
