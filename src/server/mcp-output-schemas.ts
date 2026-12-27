@@ -299,6 +299,7 @@ export const categorySummaryResultSchema = z
     name: z.string(),
     kind: z.enum(categoryKinds),
     archivedAt: categoryArchivedAtSchema,
+    groupId: nullableStringSchema.describe("The group this category is filed under, or null."),
     transactionCount: z.number().int().nonnegative(),
     stagedTransactionCount: z.number().int().nonnegative(),
     totalCount: z.number().int().nonnegative(),
@@ -491,7 +492,7 @@ export const stagedTransactionResultSchema = z
     likelyDuplicateOfId: uuidSchema
       .nullable()
       .describe(
-        "A committed transaction that resembles this row closely enough to check before committing, or null.",
+        "A committed transaction that looks like the same money, to check before committing: same account, direction and amount, within three days. Null means none in a list, and from any other tool that nothing was compared: ask `get_staged_duplicate` about one row.",
       ),
     // This, the suggestion and the join may be missing: a create sent again is
     // answered with what was stored the first time, by a release from before

@@ -1006,15 +1006,14 @@ out never comes back as the same thing an explicit `null` does. Still not
 checked mechanically: that a *new* nullable field follows the three-way rule,
 which is a judgement about a field that does not exist yet.
 
-**And the two `patch` field descriptions contradict the code**, which is worth
-recording here rather than leaving to be re-found. Both parent schemas describe
-`patch` as "An empty string is refused rather than read as a clear" while
-`description` and `notes` transform `""` to `null` — and their own field
-descriptions say so, two lines below. The sentence is true of the three uuid
-fields and false of the two free-text ones. Resolving it is the same decision
-this section already names: document the distinction or remove the transform.
-Removing it changes what a client that sends `""` today gets, so it is a
-deprecation rather than a fix.
+**The description of each `patch` names the two fields an empty string clears.**
+It said "An empty string is refused rather than read as a clear" of all of them
+until 0.2.3, while `description` and `notes` transform `""` to `null`, so an
+agent that trusted it and sent one emptied that field on every row selected.
+Removing the transform instead changes what a client that sends `""` today gets,
+so it is a deprecation rather than a fix. *Checked by:*
+`tests/http-envelope-and-patch.test.ts`, which asks each field and then reads
+the sentence.
 
 ## Responses
 

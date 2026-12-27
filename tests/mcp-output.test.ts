@@ -510,6 +510,38 @@ describe("a write sent again after an upgrade", () => {
   });
 });
 
+describe("a record read in a list and by itself", () => {
+  const LISTED_AS_A_SUMMARY = new Set(["get_learn_article", "get_proposal", "get_reconciliation"]);
+
+  it("declares in the list every field it declares alone", async () => {
+    const tools = await publishedTools();
+    const declared = (name: string) => {
+      const result = (
+        tools.find((tool) => tool.name === name)?.outputSchema as
+          | { properties: { result: { anyOf: Node[] } } }
+          | undefined
+      )?.properties.result.anyOf[0];
+      const page = result?.properties?.["items"] ?? result;
+      return Object.keys((page?.items ?? page)?.properties ?? {});
+    };
+    type Node = { properties?: Record<string, Node>; items?: Node };
+    const missing: string[] = [];
+    let pairs = 0;
+    for (const { name } of tools) {
+      if (!name.startsWith("get_") || LISTED_AS_A_SUMMARY.has(name)) continue;
+      const plural = `list_${name.slice(4).replace(/y$/, "ie")}s`;
+      const listed = declared(plural);
+      if (listed.length === 0) continue;
+      pairs += 1;
+      for (const field of declared(name)) {
+        if (!listed.includes(field)) missing.push(`${plural}.${field}`);
+      }
+    }
+    expect(pairs).toBeGreaterThanOrEqual(6);
+    expect(missing).toEqual([]);
+  });
+});
+
 describe("output fields whose names mislead", () => {
   const MUST_DESCRIBE = [
     "version",

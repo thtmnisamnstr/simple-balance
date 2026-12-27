@@ -3507,7 +3507,7 @@ export const bulkTransactionEditSchema = z
       "Which rows to act on: either an explicit list with the version you read for each, or a filter plus the count and fingerprint a preview handed back. The filter form is refused if the matching set changed since the preview, so a row somebody added in between is never swept up silently.",
     ),
     patch: bulkTransactionPatchSchema.describe(
-      "The fields to set on every row in the selection. A key left out is left alone; a key set to null clears it. An empty string is refused rather than read as a clear, because the two mean different things and only one of them is ever what somebody meant.",
+      "The fields to set on every row in the selection. A key left out is left alone, and null clears one. In description and notes an empty string clears as well, on every row, so leave the key out to keep what is there. Anywhere else an empty string is refused.",
     ),
     idempotencyKey: idempotencyKeySchema,
     allowDuplicates: z
@@ -4122,7 +4122,7 @@ export const bulkStageEditSchema = z
       "Which rows to act on: either an explicit list with the version you read for each, or a filter plus the count and fingerprint a preview handed back. The filter form is refused if the matching set changed since the preview, so a row somebody added in between is never swept up silently.",
     ),
     patch: bulkStagePatchSchema.describe(
-      "The fields to set on every row in the selection. A key left out is left alone; a key set to null clears it. An empty string is refused rather than read as a clear, because the two mean different things and only one of them is ever what somebody meant.",
+      "The fields to set on every row in the selection. A key left out is left alone, and null clears one. In description and notes an empty string clears as well, on every row, so leave the key out to keep what is there. Anywhere else an empty string is refused.",
     ),
     idempotencyKey: idempotencyKeySchema,
     dryRun: z
