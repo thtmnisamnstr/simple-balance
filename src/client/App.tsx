@@ -895,7 +895,7 @@ export function OAuthConsent() {
             </Button>
           </>
         ) : !request.data ? (
-          <p>Checking what this client is asking for…</p>
+          <p role="status">Checking what this client is asking for…</p>
         ) : (
           <>
             {/* One paragraph: the screen's stack gives consecutive paragraphs no
@@ -1590,7 +1590,7 @@ function ResumeAuthorization({ at }: { at: string }) {
       <span className="brand-mark large">
         <CircleDollarSign size={29} />
       </span>
-      <p>Opening the request to connect…</p>
+      <p role="status">Opening the request to connect…</p>
     </div>
   );
 }
@@ -1619,7 +1619,7 @@ export default function App() {
         <span className="brand-mark large">
           <CircleDollarSign size={29} />
         </span>
-        <p>Opening your ledger…</p>
+        <p role="status">Opening your ledger…</p>
       </div>
     );
   }

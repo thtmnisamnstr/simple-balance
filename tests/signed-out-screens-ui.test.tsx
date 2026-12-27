@@ -271,7 +271,7 @@ describe("a first password, on an account that had none", () => {
     auth.changePassword.mockResolvedValue({ data: {}, error: null });
     show("/settings", <SettingsPage session={session(true)} />);
     expect(screen.getByRole("button", { name: "Change password" })).toHaveAccessibleDescription(
-      /disconnects every MCP client/,
+      /disconnects every agent/,
     );
     fill("Change password");
     expect(await screen.findByText(/agents have been disconnected/)).toBeInTheDocument();

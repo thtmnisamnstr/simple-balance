@@ -428,7 +428,7 @@ export default function SettingsPage({ session }: { session: Session }) {
                     nobody out and says so. */}
                 <p className="note" id={consequence}>
                   {session.auth.localPasswordConfigured
-                    ? "Changing your password signs out every other session and disconnects every MCP client, so an agent authorized before the change has to be authorized again."
+                    ? "Changing your password signs out every other session and disconnects every agent, so one you let in before has to be let in again."
                     : "Setting a password adds a second way to sign in. Your other sessions and connected agents stay as they are."}
                 </p>
                 {passwordMutation.error ? <Alert>{passwordMutation.error.message}</Alert> : null}
@@ -591,9 +591,9 @@ export function DeleteAccount({ session }: { session: Session }) {
         <div>
           <h2>Delete this account</h2>
           <p>
-            Everything in it goes: accounts, transactions, categories, payees, staged rows,
-            recurring transactions, import history, and every agent you have connected. This cannot
-            be undone and there is no copy kept.
+            Everything in it goes: accounts, transactions, categories, payees, tags, budgets,
+            templates, recurring transactions, staged rows, import history, and every agent you have
+            connected. This cannot be undone and there is no copy kept.
           </p>
         </div>
       </header>

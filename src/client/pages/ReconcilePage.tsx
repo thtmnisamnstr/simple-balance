@@ -65,6 +65,7 @@ import {
 } from "../Reconciliations.js";
 import { namesRecord, recordFailure } from "../record-address.js";
 import { betweenPages, Link, Navigate, useLocation, useParams } from "../router.js";
+import { amountSaid, useSaveOver } from "../save-over.js";
 import { useTimezone, useToday } from "../timezone.js";
 import { useFreeze } from "../writable-accounts.js";
 
@@ -237,12 +238,19 @@ function StatementForm({
   const queryClient = useQueryClient();
   const [statementDate, setStatementDate] = useState(record.statementDate);
   const [statementBalance, setStatementBalance] = useState(record.statementBalance);
+  const statementSaid = (of: Pick<Reconciliation, "statementDate" | "statementBalance">) => ({
+    "statement date": of.statementDate,
+    "statement balance": amountSaid(of.statementBalance),
+  });
+  const saveOver = useSaveOver<Reconciliation>(statementSaid);
   const save = useMutation({
     mutationFn: () =>
-      api<Reconciliation>(`/api/v1/reconciliations/${record.id}`, {
-        ...json({ expectedVersion: record.version, statementDate, statementBalance }),
-        method: "PUT",
-      }),
+      saveOver(
+        `/api/v1/reconciliations/${record.id}`,
+        record,
+        { statementDate, statementBalance },
+        statementSaid({ statementDate, statementBalance }),
+      ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["accounts", account.id] });
       onDone();

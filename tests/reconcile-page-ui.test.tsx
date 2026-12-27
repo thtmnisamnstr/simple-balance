@@ -392,6 +392,39 @@ describe("ticking a statement off", () => {
     expect(screen.queryByRole("region", { name: "Check the sign" })).toBeNull();
   });
 
+  it("says which part of the statement somebody else changed before it saves over it", async () => {
+    let elsewhere = true;
+    const { sent } = open({
+      detail: record(),
+      refuse: ({ method, path }) => {
+        if (!elsewhere || path !== `/reconciliations/${recordId}`) return undefined;
+        if (method === "PUT") {
+          return Response.json(
+            { error: { code: "STALE_VERSION", message: "It changed." } },
+            { status: 409 },
+          );
+        }
+        return sent.length
+          ? Response.json(record({ version: 2, statementBalance: "950" }))
+          : undefined;
+      },
+    });
+    fireEvent.click(await button("Change statement"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/^Balance/), {
+      target: { value: "945" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save statement" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The statement balance of this changed while you were editing it.",
+    );
+    elsewhere = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save statement" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map(({ body }) => body.expectedVersion)).toEqual([1, 2]);
+    expect(sent[1]!.body.statementBalance).toBe("945");
+  });
+
   it("keeps the page when the entries do not load, and says so", async () => {
     open({
       detail: record(),
