@@ -1825,6 +1825,14 @@ polices the listings' register.
   (`src/shared/domain.ts:395-402`), so the convention reads identically on every
   tool that takes it. An agent retrying a timed-out call is the normal case
   here, not the exceptional one.
+- **House.** The key's answer is kept in the transaction that did the work, by
+  `runIdempotentMcpMutation`, so there is no moment when one is here without the
+  other. A tool whose service opens transactions of its own, because it may
+  touch more rows than one of them holds, cannot do that and goes through
+  `runKeyedMcpWork`, which keeps the answer once the work is done. It is for
+  work that changes nothing when it is done a second time, and for nothing else:
+  a retry that arrives in between does it again. The reconciliation tools that
+  tick, move or put away a statement's worth of entries are the ones that use it.
 - **Binding.** Every id an agent holds is a state handle, and the specification's
   rule is the protocol's restatement of `AGENTS.md`'s "Never accept a public
   `userId`": "MCP servers MUST NOT treat possession of a state handle as

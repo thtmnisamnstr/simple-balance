@@ -245,6 +245,39 @@ have to run a release that has this: our cloud app does, and a copy you run
 yourself needs 0.2.2 or later before it can make a file, add one or take one
 in.
 
+## Agreeing with your bank
+
+An account's balance is only as good as what was entered, so you can check it
+against a statement. Open an account and press **Reconcile account**, give it the
+date and the balance printed on the statement, and tick what is on it. The
+difference still to find is on screen the whole time and moves with each tick.
+Where a bank's file has been imported, its lines arrive ticked, and the page lists
+what the file has and your books do not, and the other way round. It can read a
+balance out of the file too, and says which day the file gives for it, because
+that is often the day you downloaded it.
+
+If the last of a difference cannot be found, finishing records a **balance
+adjustment**: an ordinary entry, dated the statement date, and only when you ask.
+It is neither income nor spending, because nothing is known about it but its size.
+It posts against a counter-account of its own, as an opening balance does, and the
+cash flow and the trial balance show it on a line of its own. File it under a
+category when you learn what it was and it counts as that from then on. Nothing
+that was already in the books is ever edited to make a statement agree.
+
+**Update balance** does the same in one step without a statement, for cash or an
+account you only follow roughly.
+
+What was agreed stays true, or says that it is not. The statement balance, the
+date and the ticks are kept, and the difference is worked out again whenever the
+page is read. So an older entry added, changed or deleted since shows up as
+exactly how far out the reconciliation is now, beside what that entry was and is.
+You are told before you save such a change, and it is never refused: the books are
+yours to correct. From there you can reopen the reconciliation, which is recorded
+as finishing it was, or let its adjustment take up the difference.
+
+An agent can do all of the looking, and it is a person, or an agent given the
+right to write, who finishes one.
+
 ## Templates
 
 A transaction you enter often can be saved as a template from any row and picked

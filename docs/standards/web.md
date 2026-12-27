@@ -906,7 +906,10 @@ named here and left unbuilt costs:
   stacking rules at 560px, Delete-then-Edit on one bar and Edit-then-Delete on
   the other two, icons on two of three, and thousands grouped on one of three.
   **Mechanizing part of a debt and leaving the rest is how a bullet comes to
-  read as closed.**
+  read as closed.** The reconciliation page draws one with nothing selected in
+  it, for what is left to find: a figure that changes with every box ticked has
+  the same two needs, to stay on screen however far down the list the box is and
+  to be read out when it moves.
 - **A section heading.** `PageHeader` is a component and cannot drift; the
   heading one level down — the same job on Settings, Plan, Accounts,
   Categories, Payees, Reports, Budgets, Dashboard, Import, Duplicate review and
@@ -3850,10 +3853,11 @@ it look like a checkbox bug rather than a layout one.
 The fix is a basis that nothing in the group can inflate
 (`styles.css:2554-2557`): the count takes the width it needs, the actions share
 its line only while 30rem of it is left, and below that the bar wraps and the
-actions take a line of their own (`:2488-2494`). The obvious alternative was a
-zero basis, and it was tried: the count kept its line and the actions were
-starved instead, squeezed into one column under about 1050px with labels
-wrapping inside their buttons. The bar lines up on the tops with the count
+actions take a line of their own (`:2488-2494`). A bar with one button in it
+keeps only that button's width, because one has nothing to wrap. The obvious
+alternative was a zero basis, and it was tried: the count kept its line and the
+actions were starved instead, squeezed into one column under about 1050px with
+labels wrapping inside their buttons. The bar lines up on the tops with the count
 given a button's height, for the same reason as the form row above — the
 actions can grow a second line, and a centered count would float between the
 two. Until this was measured, the stylesheet carried a long and accurate-sounding

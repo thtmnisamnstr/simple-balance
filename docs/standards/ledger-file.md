@@ -129,7 +129,8 @@ it rather than copied from it.
 | Category group | `key`, `name`, `detail`, `policy` |
 | Category, whole | `key`, `name`, `detail`, `kind`, `group`, `archivedAt` |
 | Category, reference | `key`, `name`, `detail`, `kind`, `group` |
-| Account, whole | `key`, `name`, `detail`, `type`, `currency`, `openingDate`, `openingBalance`, `institution?`, `notes?`, `inBudget`, `archivedAt`, `inUse`, `carriedForward?`, `balance?` |
+| Account, whole | `key`, `name`, `detail`, `type`, `currency`, `openingDate`, `openingBalance`, `institution?`, `notes?`, `inBudget`, `archivedAt`, `inUse`, `carriedForward?`, `balance?`, `reconciliations?` |
+| Reconciliation | `kind`, `statementDate`, `statementBalance`, `finishedAt`, `adjustment?` |
 | Account, reference | `key`, `name`, `detail`, `type`, `currency` |
 | Template, whole | `key`, `name`, `detail`, `draft`, `notification?` |
 | Template, reference | `key`, `name`, `detail` |
@@ -144,12 +145,12 @@ it rather than copied from it.
 | Schedule | `frequency`, `interval?`, `anchorDate`, `monthPolicy?`, `weekendPolicy?`, `position?` |
 | Budget plan | `category?`, `group?`, `currency`, `periodUnit`, `amount`, `activeFrom`, `activeTo?`, `rollover?`, `rolloverCap?`, `targetAmount?`, `targetDate?`, `lookbackPeriods?`, `percentOfPrevious?`, `percentOfIncome?`, `priority?` |
 | Budget amount | `category?`, `group?`, `currency`, `periodUnit`, `periodStart`, `amount` |
-| Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `template?`, `deleted?`, `postedAs?` |
-| Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `template?`, `deleted?`, `postedAs?` |
-| Transfer | `id`, `type`, `date`, `from`, `to`, `sourceAmount`, `destinationAmount`, `payee`, `description?`, `category?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `destinationExternalId?`, `template?`, `deleted?` |
+| Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
+| Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
+| Transfer | `id`, `type`, `date`, `from`, `to`, `sourceAmount`, `destinationAmount`, `payee`, `description?`, `category?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `destinationExternalId?`, `reconciled?`, `template?`, `deleted?` |
 | Entry leg | `category`, `amount`, `note?`, `tagNames?` |
 | Staged row | `id`, `draft`, `rawData?` |
-| Staged draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `sourceAmount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `externalId?`, `destinationExternalId?`, `tagNames?`, `links?`, `template?` |
+| Staged draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `sourceAmount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `externalId?`, `destinationExternalId?`, `tagNames?`, `links?`, `adjustment?`, `template?` |
 | Staged leg | `category?`, `categoryName?`, `categoryKind?`, `amount?`, `note?`, `tagNames?` |
 | History event | `createdAt`, `actorSource`, `entityType`, `entityId`, `operation`, `before?`, `after?`, and anything else |
 
@@ -171,6 +172,17 @@ What the names alone do not say:
   nothing for a preview to ask. `tagNames` and `links` are new in 0.2.3 and are
   written only where there are some. 0.2.2 refuses a file with either, and still
   reads one from somebody who uses neither.
+- **A reconciliation is on its account and its ticks are on the entries.** An
+  account's `reconciliations` are the statements it was reconciled to and the
+  balances somebody set, oldest first. An entry's `reconciled` says which
+  statement it was ticked against, by date, for each account it was ticked on:
+  `{ "Checking": "2026-11-30" }`. A list of entries on the reconciliation would
+  not survive being cut into parts, since every part carries the accounts and
+  only one carries the entry. `adjustment` on a reconciliation is the `id` of the
+  entry that made up its difference, and on an entry it is `true` or absent, and
+  says the entry only makes a balance right. All three are new in 0.2.3 and are
+  written only where there are some. They travel with every entry on an account
+  or not at all: a file with a date range, or without entries, has none.
 - **The reminder is the API's `notification`, read-back fields and all**, under
   that name rather than a second word for one concept. The exporter writes the
   rule and `lastNotifiedDate` and never `repeats` or `nextNotificationDate`: one
@@ -314,6 +326,7 @@ row's identity once it is committed, so a later file adds nothing").
 | Accounts | Name, type, currency, institution, notes, whether the budget sees it, opening date and balance, and the instant it was archived |
 | Categories and groups | Name, the exact kind, the group, the instant it was archived, the group's budget policy |
 | Entries | Type, date, payee, description, notes, external id, both sides by key, both native amounts, the category or the split's legs, the template it came from, and whether it is deleted |
+| Reconciliations | Each statement's date and balance, whether and when it was finished, which entries were ticked against it, and the entry that made up its difference; and each balance somebody set. In a file with every entry only |
 | Templates | The draft with keys for its references, and the reminder with the date the last one went out |
 | Recurring transactions | The shape with keys, the whole schedule, whether it emails, and the last occurrence it decided |
 | Budgets | Every plan and every one-period amount, aimed at a category or a group by key |
@@ -327,6 +340,9 @@ row's identity once it is committed, so a later file adds nothing").
 | Versions, timestamps other than archive instants, ids other than origins and those inside the activity history | They belong to one deployment |
 | The active-account choice | Freezing is worked out from the plan the copy is on. `inUse` says how it stood and nothing reads it as a choice |
 | Committed and discarded staged rows, import batches, idempotency records | History with no write path |
+| What a bank's own file said an account held, and which entries it mentioned | They belong to the import, which stays behind |
+| Reconciliations, in a file with a date range | What one comes to is every entry up to its day |
+| What has changed on an account since it was reconciled | A record that did not add up still does not, and by as much. Which entries made it so is counted from the move on |
 | A staged row's recurrence provenance | Only the scheduler may write it, so nobody can forge "the scheduler proposed this" |
 | Users, sessions, passwords, agents and their tokens, billing | Credentials and the deployment's own state. A plan does not move with the data |
 
@@ -987,6 +1003,10 @@ itself held to.
 - **Deleted entries are not added.** A staged row cannot be voided money, and
   a deleted entry changes no figure. They are counted in `rows.deleted` and
   said on the page. Moving a whole ledger brings them (section 17).
+- **Reconciliations are not added.** What one is made of is entries, and an add
+  puts those in Staged, where they may be changed or thrown out. They are counted
+  in `rows.reconciliations` and said on the page. Moving a whole ledger brings
+  them (section 17).
 - **An account keeps no archive day.** One archived where the file came from
   arrives archived, closed today rather than on the day it was archived there:
   the instant travels in the file, and only a move, writing the account's
@@ -1159,12 +1179,24 @@ transaction, under every lock taken up front:
    that somebody deleted it today. It nets to nothing, as every deleted entry
    does, and it is history here as it was there: it is what keeps an account
    or a category it names from being deleted.
-4. The file's own staged rows, which stage as an add stages them.
-5. Every archived account a transaction was written into, closed once by
+4. The ticks, which are matched to the entries by origin, so a transfer that came
+   with one account's file is ticked on the other account by that account's.
+5. The file's own staged rows, which stage as an add stages them.
+6. Every archived account a transaction was written into, closed once by
    `postClosingBalance`, anchored on the day its archive instant falls on where
    this ledger lives, which is the file's day where the settings came with the
    file.
-6. On the part carrying the file's balances, the check below.
+7. On the part carrying the file's balances, the check below.
+
+**House. What an account was reconciled to comes with a move.** The records go
+in before the entries, each keeping the instant it was finished, so every part
+can tick what it carries. One already here, by its account and its statement's
+date, is left as it is and takes the ticks, and an open one stays behind where
+the account here has one open already. The last part then finds each record's
+adjusting entry and writes down what the record is made of. Changes are counted
+from there, because every posting a move writes is newer than the day the record
+was finished, and would otherwise all read as changes to it. An account that is
+frozen here is left as it is.
 
 **An archived account or category takes the transactions it held.** One archived
 where the file came from arrives archived at the instant it was archived there,

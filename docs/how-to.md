@@ -13,6 +13,7 @@ the way they do; this page only tells you *what to do*.
 - [Split one receipt across categories](#split-one-receipt-across-categories)
 - [Fix a mistake](#fix-a-mistake)
 - [Import a bank file](#import-a-bank-file)
+- [Check an account against its statement](#check-an-account-against-its-statement)
 - [Come from another finance program](#come-from-another-finance-program)
 - [Take your ledger with you](#take-your-ledger-with-you)
 - [Bring a Simple Balance file in](#bring-a-simple-balance-file-in)
@@ -351,6 +352,58 @@ mapped to put every row in one account instead.
 If you export two accounts separately from Simple Balance and import both files,
 a transfer between them is in both. It comes in once.
 
+## Check an account against its statement
+
+This is how you find out that nothing is missing, doubled or wrong.
+
+1. Open the account from **Accounts** and press **Reconcile account**.
+2. Enter the **Statement date** and the balance printed on the statement. If a
+   file you imported gave a balance, press **Use this balance** to take it. It
+   says which day the file gives for it, which is often the day you downloaded
+   the file rather than the last day it covers.
+3. Press **Start reconciliation**. Everything your bank's file mentioned is
+   ticked already.
+4. Tick the other entries that are on the statement. The bar at the top says how
+   much is **left to find**, and it changes with each tick. If they are all on
+   it, press **Tick everything up to this date**.
+5. While something is left, look at what the page lists: rows from a file that
+   are still in **Staged** or were thrown out of it, and, under **Not in an
+   imported file**, entries your bank never mentioned. Add what is missing, or
+   fix the entry that is wrong, and come back. Your ticks are saved.
+6. When it says **Nothing left to find**, press **Finish reconciliation**.
+
+If you cannot find the last of it, press **Finish reconciliation** anyway. It
+says what is still unexplained and offers to **Record adjustment**: one entry for
+the difference, dated the statement date. Nothing already in your books is
+changed. That entry counts as neither income nor spending, and reports show it on
+a line of its own, **Balance adjustments**. File it under a category later if you
+find out what it was.
+
+The account's page then says what day it is **Reconciled to** and how many
+entries since are not.
+
+**If something older changes.** Editing, deleting or adding an entry on or
+before that day still works. You are told first which balance it changes and by
+how much. Afterward the reconciliation says **Out by** that amount and names what
+changed. **Reopen reconciliation** takes you back to the ticks, and **Bring
+adjustment into line** changes the adjustment it recorded so the two agree again.
+
+### Set a balance without a statement
+
+For cash in a drawer, or an account you do not keep every entry for:
+
+1. Open the account and press **Update balance**.
+2. Enter what it holds, and the day it held that. For a card or a loan, choose
+   whether that is an amount owed.
+3. The form says what your books have for that day and the entry it will record.
+   Press **Update balance**.
+
+### Adjustments in a CSV
+
+A CSV exported from Simple Balance says `yes` for these entries in its
+`balance_adjustment` column, and importing the file marks them again. Anything
+else in that column reads as blank, and a transfer is never one.
+
 ## Come from another finance program
 
 Five programs' exports are recognized from their headings, and their columns are
@@ -519,8 +572,10 @@ Accounts, categories, templates, recurring transactions and budgets that were
 new are in the ledger as soon as the add finishes; only the transactions wait
 for review. A transfer in two accounts' files lands once, and adding a file
 again adds nothing it already brought. Deleted transactions are not brought,
-and an account that was archived arrives archived. An account you chose to
-arrive archived keeps its transactions in **Staged** until you restore it from
+and an account that was archived arrives archived. The times an account was
+reconciled are not brought either, because its transactions are still waiting
+for you: move the file instead to keep them. An account you chose to arrive
+archived keeps its transactions in **Staged** until you restore it from
 **Accounts** into a free place.
 
 If an add is refused partway, nothing from that part was written, and the

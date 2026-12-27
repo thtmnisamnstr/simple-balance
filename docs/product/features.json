@@ -53,14 +53,24 @@
       "rank": 1,
       "name": "A running balance for every account",
       "plain": "Every entry with the balance before and after it, so you can find the exact point a figure went wrong.",
-      "why": "This is how you reconcile against a real bank statement, and it is the screen that makes the tier A promise above something a person can actually do rather than something they are asked to believe.",
+      "why": "This is how you find the row a balance went wrong on, and it is the screen that makes the tier A promise above something a person can actually do rather than something they are asked to believe.",
+      "screen": "/accounts",
+      "screenshot": "accounts"
+    },
+    {
+      "id": "reconcile",
+      "tier": "B",
+      "rank": 2,
+      "name": "Check it against your statement",
+      "plain": "Tick what is on your bank statement and watch the difference go down to nothing. If you cannot find the last of it, one entry makes up the rest, and if something older changes later you are told which statement it put out and by how much.",
+      "why": "It is how somebody knows nothing is missing or counted twice, rather than hoping. Several competitors lock the entries once a statement is agreed; here a correction still goes in, and it says what it did.",
       "screen": "/accounts",
       "screenshot": "accounts"
     },
     {
       "id": "history",
       "tier": "B",
-      "rank": 2,
+      "rank": 3,
       "name": "A correction never erases what it corrected",
       "plain": "Corrections are added on top rather than replacing what was there, so the history of a mistake survives the fix.",
       "why": "It is the difference between a record and a guess, and the other half of why a figure here can be checked at all.",
@@ -70,7 +80,7 @@
     {
       "id": "budgets",
       "tier": "B",
-      "rank": 3,
+      "rank": 4,
       "name": "Budgets that roll over",
       "plain": "Set a limit per category. What you do not spend can carry into next month, and money you get refunded goes back into the budget it came out of.",
       "why": "A budget that resets to zero every month is one people abandon in March.",
@@ -80,7 +90,7 @@
     {
       "id": "recurring",
       "tier": "B",
-      "rank": 4,
+      "rank": 5,
       "name": "Rent and payday, set up once",
       "plain": "Rent, payday, a subscription: set it up once and it shows up when it is due, waiting for you to approve it.",
       "why": "A repeating payment somebody sets up themselves turns up on time. This does not go hunting for subscriptions nobody told it about, and competitors that do have made that a weak thing to lead on.",
@@ -90,7 +100,7 @@
     {
       "id": "find-anything",
       "tier": "B",
-      "rank": 5,
+      "rank": 6,
       "name": "Find any transaction",
       "plain": "Search everything you have ever entered by payee, description or notes, and narrow it by account, type, tag, date or what has no category yet. Each category and each payee has a page with its own entries on it, and a search you come back to can be saved.",
       "why": "\"When did I last pay for that?\" is the most common question anybody asks their own records.",
@@ -100,7 +110,7 @@
     {
       "id": "duplicates",
       "tier": "B",
-      "rank": 6,
+      "rank": 7,
       "name": "No duplicates",
       "plain": "Import the same statement twice and it shows you the rows you already have instead of adding them again.",
       "why": "Importing twice is easy to do and tedious to undo.",
@@ -110,7 +120,7 @@
     {
       "id": "transfers",
       "tier": "B",
-      "rank": 7,
+      "rank": 8,
       "name": "A card payment counts once",
       "plain": "Paying your card shows up on two statements, the bank's and the card's. When you import both, it spots the pair and asks whether they are one payment, so it does not count as spending and as income as well.",
       "why": "It happens every month to anybody with a card, and it quietly makes every total too high.",
@@ -120,7 +130,7 @@
     {
       "id": "suggested-categories",
       "tier": "B",
-      "rank": 8,
+      "rank": 9,
       "name": "Filed the way you filed it last time",
       "plain": "When something arrives from a shop you have paid before, it says what you filed that shop under last time. One press files it, or one answer files the whole statement. Nothing is filed until you say so.",
       "why": "Sorting the same shops by hand every month is the chore that makes people stop. It follows what you actually did, so there are no rules to write or look after.",
@@ -130,7 +140,7 @@
     {
       "id": "multi-currency",
       "tier": "B",
-      "rank": 9,
+      "rank": 10,
       "name": "More than one currency",
       "plain": "Hold accounts in different currencies. Totals are kept separate rather than converted at a rate that would be out of date tomorrow.",
       "why": "Anybody who has moved to another country, works abroad, or travels has this problem and most tools guess at it.",
@@ -140,7 +150,7 @@
     {
       "id": "categories",
       "tier": "B",
-      "rank": 10,
+      "rank": 11,
       "name": "Spending by category",
       "plain": "Group your spending the way you think about it, and see where the money actually went.",
       "why": "It is the first question people ask of their own records.",

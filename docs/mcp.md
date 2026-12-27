@@ -101,12 +101,15 @@ client holds for that person is revoked, so the person has to sign it in again.
 ## Scopes
 
 - `ledger:read`: accounts, categories, payees, tags, transactions, staging,
-  proposed changes, summaries, reports, saved filters, CSV export, the Simple
-  Balance file export and its preview, audit history, and the money guides.
+  proposed changes, reconciliations, summaries, reports, saved filters, CSV
+  export, the Simple Balance file export and its preview, audit history, and the
+  money guides.
 - `ledger:stage`: read access plus staged transactions, staging a CSV or a
-  bank's file, and proposing a change to what is already in the books.
+  bank's file, proposing a change to what is already in the books, and preparing
+  a reconciliation.
 - `ledger:write`: every ledger operation, including direct and staged commits,
-  committing a proposed change, and adding or moving a Simple Balance file.
+  committing a proposed change, finishing a reconciliation, and adding or moving
+  a Simple Balance file.
 
 Both discovery documents advertise all seven scopes — the three above plus
 `openid`, `profile`, `email` and `offline_access` — so a client that reads them
@@ -209,6 +212,73 @@ it in its schedule or draft. A category answers to the same list of holdouts, an
 to templates as well, but not to the archived rule: an archived category with
 nothing pointing at it can be deleted where an archived account cannot.
 
+`reconciledTo` and `balanceSetTo` say what day an account was last agreed at and
+what it held then, and `unreconciledCount` how many entries since no
+reconciliation has ticked. The next section is how to get there.
+
+## Checking an account against its bank
+
+An account is reconciled by ticking the entries on a statement until what is
+ticked comes to the balance the statement ends on. An agent can do all of the
+looking with `ledger:stage`, and the person decides when it is done.
+
+| Tool | Does | Scope |
+| --- | --- | --- |
+| `list_reconciliations` | Every time an account was checked, and the balance the last imported file gave | `ledger:read` |
+| `get_reconciliation` | One of them, with what might explain a difference | `ledger:read` |
+| `list_reconciliation_entries` | The entries it is about, and which are ticked | `ledger:read` |
+| `start_reconciliation` | Starts one, from a statement date and balance | `ledger:stage` |
+| `update_reconciliation` | Corrects the date or the balance of an open one | `ledger:stage` |
+| `tick_reconciliation_entries` | Ticks entries, or takes ticks off | `ledger:stage` |
+| `discard_reconciliation` | Drops an open one and its ticks | `ledger:stage` |
+| `finish_reconciliation` | Records that the account agreed that day | `ledger:write` |
+| `reopen_reconciliation` | Opens a finished one again | `ledger:write` |
+| `align_reconciliation` | Corrects the adjusting entry of one that has gone out | `ledger:write` |
+| `update_account_balance` | Makes an account agree with a balance, with no statement | `ledger:write` |
+
+Ask the person for the date and the balance printed on the statement. `offer` on
+`list_reconciliations` is what the last file imported for the account gave, with
+the day the file gives for it, and it is something to confirm rather than an
+answer. Never work the balance out from the books: a check that starts from its
+own answer finds nothing. Money owed is negative, so a card with 250 on it is
+`-250`.
+
+Starting ticks the entries an imported file mentions, because the bank has
+already said it had those. `difference` is the statement balance less what the
+opening balance and the ticks come to, and every answer carries it worked out
+again. `list_reconciliation_entries` holds everything up to the statement date
+that no other reconciliation has ticked, however old, and the few dated in the
+days after it. `get_reconciliation` names what might explain what is left:
+`waiting` is lines from a file that are still in the queue, `thrownOut` is lines
+somebody deleted from it, `counts.notInFile` is how many entries no file
+mentions, and `list_reconciliation_entries` with `inFile: false` lists those.
+
+`finish_reconciliation` takes the `difference` you last read and is refused if
+it has changed. At zero it is done. With anything left it is refused unless
+`adjust` is true, which records an adjusting entry for exactly that amount on
+the statement date. Say what is still unexplained and get a yes before sending
+it. Nothing already in the books is edited to make a statement agree.
+
+An adjusting entry is an ordinary transaction with `adjustment: true`. While it
+has no category it counts as neither income nor spending: its other half goes to
+Balance adjustments, which has a row of its own on `cash-flow` and
+`trial-balance` and is in no total on `income-expense`. File it under a category
+and it counts as that category says. `create_transaction` and
+`update_transaction` take the field, and an edit that leaves it out keeps it.
+
+`update_account_balance` is the same without a statement: say what the account
+holds on a day and the difference is recorded, or nothing is where the books
+already agree.
+
+**A finished reconciliation goes on being true or stops, and says which.** Its
+`difference` is worked out each time it is read, so an older entry added,
+changed or deleted since puts it out by exactly that. The write itself is never
+refused for it. Its answer carries `warnings`, a sentence for each account it
+did that to: pass them on. `changes` on `get_reconciliation` names what each
+entry was and is. From there `reopen_reconciliation` goes back to the ticks, and
+`align_reconciliation` corrects the adjusting entry the finish recorded, by the
+difference you name. Reopening is in the audit history, as finishing is.
+
 ## Transactions
 
 `list_transactions`, `get_transaction`, `create_transaction`,
@@ -233,7 +303,8 @@ of "Groceries".
 
 `uncategorized: true` lists what nobody has filed: an entry with no category, or
 a split with a part that has none. A transfer is never in it, having no category
-to be missing. It narrows with everything else, so `type` and a range beside it
+to be missing, and neither is a balance adjustment, which is waiting for none.
+It narrows with everything else, so `type` and a range beside it
 are the uncategorized spending of a month. The same argument is on
 `list_staged_transactions`, `export_transactions_csv`, the `filters` of a mass
 edit in the books or in the queue, and a saved filter. An uncategorized
@@ -567,7 +638,8 @@ most: a card purchase is an expense the day it is made, while the cash leaves on
 the day the bill is paid, in a different bucket and under `financing`. Both
 numbers are right and they answer different questions. Its rows are `operating`
 (earning and spending), `investing`, `financing`, `internal` (between your own
-spendable accounts, which nets to zero), `exchange` and `opening`. Spendable
+spendable accounts, which nets to zero), `exchange`, `opening` and `adjustment`,
+which is what was recorded to make an account agree with its bank. Spendable
 means an account typed `checking`, `savings` or `cash`.
 
 `get_account_register` lists one account's postings in date order with the
@@ -1255,7 +1327,9 @@ reads back. An account id that is not one of this person's is `NOT_FOUND`.
 the days its events happened where the person lives. With entries in a range,
 every account the file carries whole also carries what its postings held the
 day before `start` as `carriedForward`, whenever it was opened, so the file
-still adds up. Each
+still adds up. Without dates, an account carried whole also carries the times it
+was reconciled and which entries were ticked each time. A move brings those
+back; adding a file does not, and says how many it left. Each
 account's `balance` is a check as of `throughDate` — today, or `end` when that
 is earlier — and is left out when entries were not asked for, or when the
 range starts after today, because nothing in it has happened yet.

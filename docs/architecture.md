@@ -197,6 +197,19 @@ rather than scope, so it stays out of the fingerprinted bulk selection. A cursor
 records the ordering and the filters it was issued for and is refused if either
 changes; orderings a keyset cannot resume page by number instead.
 
+An entry that only makes a balance right posts its other half to a third
+counter-account beside income and expense, so it is in neither total and has a
+row of its own wherever counter-accounts are listed. Which entries those are is a
+marker on the transaction, and a category on the entry outweighs it.
+
+A reconciliation sits beside the ledger. It holds a statement's date and balance
+and which entries were ticked, and no figure the books produce reads any of it.
+Its difference is worked out from the postings each time it is read rather than
+stored, so nothing has to notice that an entry behind it has changed: the
+difference is no longer zero, and that is the notice. What each ticked entry came
+to when it was finished is written down for one purpose, to name what is
+different now. A tick is per account, because a transfer is on two statements.
+
 Budgeting sits over the ledger and never inside it. A budget is a comparison
 against the postings, not an entry among them: nothing in a budget writes a
 posting, deleting every budget leaves the books exactly as they were, and a

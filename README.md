@@ -56,6 +56,8 @@ three accounts in use and carries ads, and the paid plan lifts both;
   it will touch
 - A register for any account: every posting with the balance before and after it,
   for when a figure is wrong and you need the row it went wrong on
+- An account ticked off against its bank statement, with the difference still to
+  find beside it, and told to you if an older entry changes afterward
 - A budget per category, per group, or per period — standing or set for one
   month, compared against what was actually spent, including what a refund gave
   back. It carries what a period did not spend into the next one if you want it
@@ -300,10 +302,9 @@ Do not cut a version. Releases are the owner's.
 
 ## Not built yet
 
-Bank sync, account sharing, attachments, and reconciliation. What is planned, in
-what order, and the evidence behind each is in the
-[roadmap](docs/roadmap.md), which also says what is deliberately not planned and
-why, market prices among it.
+Bank sync, account sharing, and attachments. What is planned, in what order, and
+the evidence behind each is in the [roadmap](docs/roadmap.md), which also says what is
+deliberately not planned and why, market prices among it.
 
 ## More
 

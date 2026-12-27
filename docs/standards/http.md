@@ -259,6 +259,43 @@ stolen from (`src/server/api.ts:2252-2260`).
 | `PUT /api/v1/accounts/active` | `ledger:write` |
 | `DELETE /api/v1/accounts/{id}` | `ledger:write` |
 
+### Reconciliations
+
+| Route | Scope |
+| --- | --- |
+| `GET /api/v1/accounts/{id}/reconciliations` | `ledger:read` |
+| `POST /api/v1/accounts/{id}/reconciliations` | `ledger:stage` |
+| `POST /api/v1/accounts/{id}/stated-balances` | `ledger:write` |
+| `GET /api/v1/reconciliations/{id}` | `ledger:read` |
+| `PUT /api/v1/reconciliations/{id}` | `ledger:stage` |
+| `DELETE /api/v1/reconciliations/{id}` | `ledger:stage` |
+| `GET /api/v1/reconciliations/{id}/entries` | `ledger:read` |
+| `PUT /api/v1/reconciliations/{id}/entries` | `ledger:stage` |
+| `POST /api/v1/reconciliations/{id}/finished` | `ledger:write` |
+| `DELETE /api/v1/reconciliations/{id}/finished` | `ledger:write` |
+| `PUT /api/v1/reconciliations/{id}/adjustment` | `ledger:write` |
+
+Preparing one is staging work and deciding one is not, so the scope changes at
+the finish. Starting, ticking, correcting and discarding touch no entry and no
+balance. Finishing, reopening, bringing an adjusting entry back into line and
+setting a balance change what the ledger says was agreed, or post an entry.
+
+`/entries` is sent the ticks and not the whole set, because a page that has
+loaded a hundred of ten thousand entries cannot speak for the rest. It says
+whether the ones it names are ticked, so sending it twice leaves what sending it
+once did, and it takes no expected version: two tabs ticking different entries
+both mean it. What protects the finish is the `difference` it has to name, which
+is refused with the figure there is now if anything has moved since.
+
+`PUT /entries` with `all` and `DELETE /reconciliations/{id}` may write ten
+thousand ticks, five hundred to a transaction. A tick says nothing the next one
+has to finish, so a request that stops part-way has left fewer ticks and nothing
+wrong, and is sent again.
+
+A write that changes what an account held on a day it was reconciled to, or had
+its balance set for, is made and answered with `warnings`, a list of sentences.
+It is never a refusal, and the field is absent when there is nothing to say.
+
 ### Categories
 
 | Route | Scope |

@@ -570,6 +570,7 @@ unrecognizable.
 | `account_name` | Both, formula-neutralized | When the import reads accounts |
 | `tags` | A person, formula-neutralized | Fallback only |
 | `links` | A person | Fallback only |
+| `balance_adjustment` | Both | Yes, on a deposit or a withdrawal |
 | `source_account_id` | A person | No |
 | `source_account_name` | A person, formula-neutralized | No |
 | `source_amount` | Both | Yes, for a withdrawal and a transfer |
@@ -600,6 +601,12 @@ refuses a part there that says more than it knows, and would have lost the split
 over a tag. A row with neither writes neither into that JSON, so a file from
 somebody who uses none is what it was.
 
+**House.** **`balance_adjustment` is `yes` or blank.** It marks an entry that
+only makes a balance right. Read back, it is an adjustment again rather than
+spending or income nobody filed. A transfer is never one, and any other word in
+the cell is read as blank, because an entry wrongly called an adjustment is left
+out of every total.
+
 **House.** **A column may be output-only, and this table says which.** The two
 account ids are, and so is `source_account_name`, since `account_name` says the
 same thing. `transaction_id` identifies nothing here either: it is compared only
@@ -619,7 +626,8 @@ into one account").
 (`src/shared/csv.ts:111-114`) returns true when every name in `APP_CSV_COLUMNS`
 is present. That list is the recognition test, so adding to it would stop every
 file written by an earlier version from being recognized. `legs_json`,
-`external_id`, `account_name`, `tags` and `links` are deliberately outside it. **New data goes in
+`external_id`, `account_name`, `tags`, `links` and `balance_adjustment` are
+deliberately outside it. **New data goes in
 a column outside the recognition set, read when present and missed when
 absent.**
 

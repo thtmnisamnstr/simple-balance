@@ -99,7 +99,16 @@ sentence the browser app shows, so it may say to reload a page.
 
 A token with `ledger:stage` proposes and never decides, here as over MCP. It can
 stage a file and cannot open an account while doing it, which is a `422` that
-says so. A category the file names is left for whoever commits the row.
+says so. A category the file names is left for whoever commits the row. It can
+start a reconciliation and tick what is on the statement, and cannot finish one.
+
+## When it is done and there is more to say
+
+A write that changes what an account held on a day somebody had reconciled it
+to, or had set its balance for, goes in like any other and answers with
+`warnings`, a list of sentences saying which account and by how much. The field
+is there only when there is something to say. Show them to whoever the program
+works for.
 
 ## What it leaves behind
 
