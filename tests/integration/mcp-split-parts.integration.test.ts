@@ -110,6 +110,7 @@ integration("a loan, as an agent keeps one", () => {
       projection: { status: "projected", monthsLeft: 360 },
       withExtra: { extra: "100", monthsLeft: 312 },
       next: { interest: "1625", principal: "271.2" },
+      alreadyPaidOn: null,
       recorded: null,
     });
     const refused = await ask("get_loan", { id: checking });
@@ -121,6 +122,10 @@ integration("a loan, as an agent keeps one", () => {
     const entry = await call<Row>("create_transaction", {
       draft: installment({ date: "2026-02-01" }),
       ...key(),
+    });
+    expect(await call("get_loan", { id: mortgage, date: "2026-02-20" })).toMatchObject({
+      next: null,
+      alreadyPaidOn: "2026-02-01",
     });
     const part = {
       accountId: mortgage,

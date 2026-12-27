@@ -172,7 +172,8 @@ the type **Loan** and what you owe today. Then, for each payment:
 4. Copy both amounts from your lender's statement. If the loan's account has an
    interest rate, the form offers the interest instead: press **Fill in interest**,
    and correct it if the statement says something else. The principal takes the
-   rest.
+   rest. For a second payment in the same month no interest is offered, and the
+   form says so.
 5. If the payment also covers property tax or insurance, press **Add category**
    for each.
 6. Press **Commit transaction**.

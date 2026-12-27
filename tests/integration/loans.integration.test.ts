@@ -220,7 +220,7 @@ integration("a loan's rate and installment", () => {
     it("reads today where the person lives", async () => {
       // Twenty-five hours apart, so it is never the same day in both.
       const [ahead, behind] = ["Pacific/Kiritimati", "Pacific/Pago_Pago"] as const;
-      await payment(todayIn(ahead), "271.20");
+      const { id } = await payment(todayIn(ahead), "271.20");
       await setPreferences(actor, { timezone: ahead });
       expect(await getLoan(actor, mortgage, {})).toMatchObject({
         asOf: todayIn(ahead),
@@ -228,7 +228,7 @@ integration("a loan's rate and installment", () => {
         lastRecordedOn: todayIn(ahead),
       });
       await setPreferences(actor, { timezone: behind });
-      expect(await getLoan(actor, mortgage, {})).toMatchObject({
+      expect(await getLoan(actor, mortgage, { exceptTransactionId: id })).toMatchObject({
         asOf: todayIn(behind),
         owed: "300000",
         lastRecordedOn: null,
@@ -298,12 +298,12 @@ integration("a loan's rate and installment", () => {
 
   describe("the interest offered while an installment is entered", () => {
     it("is on the balance of the day it is for", async () => {
-      await payment(monthsFrom(-3), "271.20");
+      await payment(monthsFrom(-4), "271.20");
       await payment(monthsFrom(-2), "272.67");
-      expect(await getLoan(actor, mortgage, { date: monthsFrom(-2) })).toMatchObject({
+      expect(await getLoan(actor, mortgage, { date: monthsFrom(-1) })).toMatchObject({
         next: { owed: "299456.13", interest: "1622.05", principal: "274.15" },
       });
-      expect((await getLoan(actor, mortgage, { date: monthsFrom(-3, "02") })).next).toMatchObject({
+      expect((await getLoan(actor, mortgage, { date: monthsFrom(-3) })).next).toMatchObject({
         owed: "299728.8",
         interest: "1623.53",
         principal: "272.67",
@@ -320,6 +320,40 @@ integration("a loan's rate and installment", () => {
           })
         ).next,
       ).toMatchObject({ owed: "300000", interest: "1625", principal: "271.2" });
+    });
+
+    it("is offered once in a calendar month, and says which payment had it", async () => {
+      const asked = async (date: string, exceptTransactionId?: string) => {
+        const { next, alreadyPaidOn } = await getLoan(actor, mortgage, {
+          date,
+          exceptTransactionId,
+        });
+        return next ? next.interest : alreadyPaidOn;
+      };
+      const [first, middle, last] = ["01", "14", "28"].map((day) => monthsFrom(-3, day));
+      const entry = await payment(middle!, "271.20");
+      expect(await asked(first!)).toBe(middle);
+      expect(await asked(last!)).toBe(middle);
+      expect(await asked(middle!, entry.id)).toBe("1625");
+      expect(await asked(monthsFrom(-4, "28"))).toBe("1625");
+      expect(await asked(monthsFrom(-2))).toBe("1623.53");
+
+      await setTransactionDeleted(actor, entry.id, entry.version, true);
+      expect(await asked(last!)).toBe("1625");
+      // Interest the lender added to the loan is not a payment.
+      await createTransaction(
+        actor,
+        {
+          type: "withdrawal",
+          date: middle,
+          payee: "Interest charged",
+          fromAccountId: mortgage,
+          amount: "1625",
+          categoryId: interest,
+        } as unknown as Draft,
+        randomUUID(),
+      );
+      expect(await asked(last!)).toBe("1633.8");
     });
 
     it("never offers more principal than is owed", async () => {

@@ -88,14 +88,14 @@ test.describe("a loan payment", () => {
     await page.close();
   });
 
-  const add = async () => {
+  const add = async (date = "2026-02-01") => {
     await page.goto("/transactions?preset=all-time");
     await page.getByRole("button", { name: "Add transaction" }).first().click();
     const form = page.getByRole("dialog");
     await form
       .getByRole("combobox", { name: "Account", exact: true })
       .selectOption({ label: "Everyday checking · USD" });
-    await form.getByRole("textbox", { name: /^Date/ }).fill("2026-02-01");
+    await form.getByRole("textbox", { name: /^Date/ }).fill(date);
     await form.getByRole("combobox", { name: "Payee" }).fill("Harbor Bank");
     await form.getByRole("textbox", { name: "Amount (USD)" }).fill("1896.20");
     return form;
@@ -191,7 +191,7 @@ test.describe("a loan payment", () => {
     test(`the form and the lists hold at ${width}px, in a wide font too`, async () => {
       await layOutAt(page, width, 844);
       for (const font of ["its own", "Verdana"]) {
-        const form = await add();
+        const form = await add("2026-03-01");
         if (font === "Verdana") await inVerdana(page);
         await form.getByRole("button", { name: "Put part in another account" }).click();
         await form
@@ -199,6 +199,12 @@ test.describe("a loan payment", () => {
           .selectOption({ label: "To Mortgage" });
         await expect(form.getByRole("button", { name: "Fill in interest" })).toBeVisible();
         expect(await insideOf(form), `${width}px in ${font}`).toEqual([]);
+        await form.getByRole("textbox", { name: /^Date/ }).fill("2026-02-20");
+        await expect(form).toContainText(
+          "No interest is offered here, because a payment on Feb 1, 2026 already lowered this loan in the same month.",
+        );
+        await expect(form.getByRole("button", { name: "Fill in interest" })).toHaveCount(0);
+        expect(await insideOf(form), `the reason at ${width}px in ${font}`).toEqual([]);
         for (const path of [
           "/transactions?preset=all-time",
           `/accounts/${mortgage}?preset=all-time`,

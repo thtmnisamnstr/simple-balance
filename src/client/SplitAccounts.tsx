@@ -6,6 +6,7 @@ import { Select } from "./components.js";
 import {
   amountForInput,
   compareMoney,
+  formatDate,
   formatPercent,
   isMoney,
   isPositiveMoney,
@@ -179,15 +180,23 @@ export function InterestOffer({
       ),
     enabled: Boolean(part) && /^\d{4}-\d{2}-\d{2}$/.test(date),
   });
-  const next = loan.data?.next;
-  if (!part || !loan.data || !next || !isMoney(total)) return null;
-  if (!isPositiveMoney(next.interest)) return null;
-
-  const { currency, loanPayment, loanPaymentExtras, interestRate } = loan.data;
-  const others = legs.filter((leg) => leg !== part);
-  const goesIn = interestPart(legs, next.interest);
+  if (!part || !loan.data || !isMoney(total)) return null;
+  const { next, alreadyPaidOn, currency, loanPayment, loanPaymentExtras, interestRate } = loan.data;
   const settled = isZeroMoney(splitRemainder(total, legs));
   if (settled && (exceptTransactionId || part.takesRest)) return null;
+  if (alreadyPaidOn) {
+    if (settled && part.amount.trim()) return null;
+    return (
+      <p className="interest-offer">
+        No interest is offered here, because a payment on {formatDate(alreadyPaidOn)} already
+        lowered this loan in the same month.
+      </p>
+    );
+  }
+  if (!next || !isPositiveMoney(next.interest)) return null;
+
+  const others = legs.filter((leg) => leg !== part);
+  const goesIn = interestPart(legs, next.interest);
   if (settled && goesIn && compareMoney(goesIn.amount || "0", next.interest) === 0) return null;
 
   const typed = others.filter((leg) => leg !== goesIn && leg.amount.trim());

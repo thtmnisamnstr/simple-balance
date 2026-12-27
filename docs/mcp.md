@@ -214,7 +214,9 @@ a projection, so say "about" and never report it as a balance. `next` is about o
 month's interest on the day in `date`, which is what to suggest while recording a
 payment as a withdrawal with [a leg on the loan](#splitting-one-entry-across-categories).
 Pass `exceptTransactionId` while changing one that is already here, so that it is
-not counted against itself. The lender's statement has the exact figure: ask for
+not counted against itself. A calendar month has one month's interest: where another
+payment in it already lowered the loan, `next` is null and `alreadyPaidOn` is the
+day of that payment. The lender's statement has the exact figure: ask for
 it before recording a payment, and never record the projected one unseen.
 
 An archived account still comes back from `get_account`, so read `archivedAt`

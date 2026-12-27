@@ -890,7 +890,12 @@ export const loanResultSchema = z.object({
         .describe("The rest of loanPayment, or null where there is none to take it from."),
     })
     .nullable()
-    .describe("One installment on the date asked about. Null without a rate or with nothing owed."),
+    .describe(
+      "One installment on the date asked about. Null without a rate, with nothing owed, or where alreadyPaidOn says why.",
+    ),
+  alreadyPaidOn: nullableStringSchema.describe(
+    "The day another payment in the same calendar month as date lowered what is owed, and why next is null: a month's interest is counted once. Tell the person, and ask what the statement says of this one.",
+  ),
   lastRecordedOn: nullableStringSchema.describe(
     "The last day something in the books lowered what is owed.",
   ),

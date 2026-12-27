@@ -2315,7 +2315,10 @@ it.** The interest of a loan payment is a sentence that says where it came from
 and who has the exact one, and a button. Pressing it fills the split in, and
 from then on the principal follows whatever is typed as the interest, until
 somebody types in the principal. A page that filled it in unasked would have
-the reader check nothing, and it is an estimate.
+the reader check nothing, and it is an estimate. **Where it offers nothing the
+reader may have expected, the same place says why**: a second payment to a loan
+in one calendar month is offered no interest, since a month has one month's, and
+the sentence names the day of the first.
 
 *Checked by:* `tests/split-parts.test.ts`, `tests/split-in-account-ui.test.tsx` and
 `tests/browser/loan-payments.spec.ts`.

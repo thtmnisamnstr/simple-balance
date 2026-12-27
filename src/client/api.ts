@@ -823,6 +823,8 @@ export type Loan = {
   projection: LoanEnding | null;
   withExtra: (LoanEnding & { extra: string }) | null;
   next: { date: string; owed: string; interest: string; principal: string | null } | null;
+  /** The payment that had this calendar month's interest, which is why `next` has none. */
+  alreadyPaidOn: string | null;
   lastRecordedOn: string | null;
   noneForAMonth: boolean;
   recorded: {

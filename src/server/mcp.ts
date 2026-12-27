@@ -1446,7 +1446,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Work out when a loan ends",
         description:
-          'For an account of type loan: about when it is paid off if the installment and the rate stay as they are, the interest still to come, what a round sum more each month would change, and about how much of one installment is interest. Worked out from what the books say is owed and the terms kept on the account, so it is a projection: say "about", and never report it as a balance. `next` is what to suggest for the interest part of a split being recorded; the lender\'s own statement has the exact figure, so ask for that before recording it.',
+          'For an account of type loan: about when it is paid off if the installment and the rate stay as they are, the interest still to come, what a round sum more each month would change, and about how much of one installment is interest. Worked out from what the books say is owed and the terms kept on the account, so it is a projection: say "about", and never report it as a balance. `next` is what to suggest for the interest part of a split being recorded, and is null for a second payment in one calendar month; the lender\'s own statement has the exact figure, so ask for that before recording it.',
         inputSchema: loanQuerySchema.extend({ id: recordIdSchema }).strict(),
         outputSchema: mcpOutputSchema(loanResultSchema),
         annotations: readAnnotations,

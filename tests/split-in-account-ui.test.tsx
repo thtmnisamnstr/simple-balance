@@ -74,6 +74,7 @@ const loan: Loan = {
     interestDue: null,
   },
   next: { date: "2026-02-01", owed: "300000", interest: "1625", principal: "271.2" },
+  alreadyPaidOn: null,
   lastRecordedOn: "2026-01-15",
   noneForAMonth: false,
   recorded: null,
@@ -554,6 +555,22 @@ describe("a month's interest offered in the form", () => {
     await waitFor(() => expect(asked).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByText(/^Interest about/)).not.toBeInTheDocument();
+  });
+
+  it("says why it offers none for a second payment in one month, until the split adds up", async () => {
+    serve({ ...loan, next: null, alreadyPaidOn: "2026-02-01" });
+    showEntry();
+    type("Date", "2026-02-15");
+    type("Amount (USD)", "500");
+    press("Put part in another account");
+    choose(2, "To Mortgage");
+    const why = await screen.findByText(
+      "No interest is offered here, because a payment on Feb 1, 2026 already lowered this loan in the same month.",
+    );
+    expect(screen.queryByRole("button", { name: "Fill in interest" })).not.toBeInTheDocument();
+    type("Amount for category 1 (USD)", "0.01");
+    type("Amount for part 2 (USD)", "499.99");
+    expect(why).not.toBeInTheDocument();
   });
 
   it("asks nothing where one payment is on two loans, which have an interest each", async () => {

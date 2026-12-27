@@ -34,7 +34,9 @@ const monthAfter = (month: string, count: number) => {
  *
  * `next` is the figure a form offers for the interest of a payment being
  * entered, on the balance of that payment's own day and without the payment
- * itself, so changing one already here is not offered less for having it.
+ * itself, so changing one already here is not offered less for having it. A
+ * calendar month has one month's interest, so a second payment in it is offered
+ * none, and `alreadyPaidOn` is the day of the one that had it.
  */
 export async function getLoan(actor: Actor, id: string, input: unknown) {
   const query = loanQuerySchema.parse(input);
@@ -61,17 +63,31 @@ export async function getLoan(actor: Actor, id: string, input: unknown) {
   const exceptItself = query.exceptTransactionId
     ? sql`and p.transaction_id is distinct from ${query.exceptTransactionId}::uuid`
     : sql``;
+  const monthStart = `${date.slice(0, 7)}-01`;
   const [held] = (
     await getDb().execute(sql`
       select
         coalesce(-sum(p.amount) filter (where p.date <= ${today}::date), 0)::text as owed,
         coalesce(-sum(p.amount) filter (
           where p.date <= ${date}::date ${exceptItself}
-        ), 0)::text as owed_then
+        ), 0)::text as owed_then,
+        (
+          select max(paid.date)::text from (
+            select p.date from posting p
+            where p.user_id = ${actor.userId}
+              and p.account_id = ${id}::uuid
+              and p.transaction_id is not null
+              and p.date >= ${monthStart}::date
+              and p.date < ${monthStart}::date + interval '1 month'
+              ${exceptItself}
+            group by p.transaction_id, p.date
+            having sum(p.amount) > 0
+          ) paid
+        ) as paid_on
       from posting p
       where p.user_id = ${actor.userId} and p.account_id = ${id}::uuid
     `)
-  ).rows as { owed: string; owed_then: string }[];
+  ).rows as { owed: string; owed_then: string; paid_on: string | null }[];
   const owed = canonicalDecimal(held!.owed);
   const owedThen = canonicalDecimal(held!.owed_then);
   const months = await recordedMonths(actor, id, today);
@@ -92,6 +108,7 @@ export async function getLoan(actor: Actor, id: string, input: unknown) {
     rated && decimal(owedThen).isPositive() && !decimal(owedThen).isZero()
       ? canonicalDecimal(interestForMonth(rated, owedThen))
       : null;
+  const alreadyPaidOn = interest !== null && !decimal(interest).isZero() ? held!.paid_on : null;
   return {
     accountId: account.id,
     accountName: account.name,
@@ -105,7 +122,7 @@ export async function getLoan(actor: Actor, id: string, input: unknown) {
     projection,
     withExtra: sooner && extra ? { extra, ...sooner } : null,
     next:
-      interest === null
+      interest === null || alreadyPaidOn !== null
         ? null
         : {
             date,
@@ -120,6 +137,7 @@ export async function getLoan(actor: Actor, id: string, input: unknown) {
                   )
                 : null,
           },
+    alreadyPaidOn,
     lastRecordedOn,
     noneForAMonth:
       decimal(owed).greaterThan(0) &&
