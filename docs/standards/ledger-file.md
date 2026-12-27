@@ -177,8 +177,8 @@ What the names alone do not say:
   balances somebody set, oldest first. An entry's `reconciled` says which
   statement it was ticked against, by date, for each account it was ticked on:
   `{ "Checking": "2026-11-30" }`. That is the entry's own account, both of a
-  transfer's, and any a leg of it names, as the entry is now: a tick on an
-  account it was since moved off counts for nothing there and is not written. A list of entries on the reconciliation
+  transfer's, and any a leg of it names. An entry moved off an account since it
+  was ticked there is written without that tick. A list of entries on the reconciliation
   would not survive being cut into parts, since every part carries the accounts
   and only one carries the entry. `adjustment` on a reconciliation is the `id` of
   the entry that made up its difference, and on an entry it is `true` or absent,
@@ -485,6 +485,8 @@ download took, which on a one-connection pool is the deployment.
 **Read back before it is written out.** The exporter runs its own file through
 `parseLedgerFile` and answers 500 if it is refused, naming the field paths and
 nothing else, because the sentences quote keys and keys are names.
+A split 0.2.2 left with a part where no file can hold one is refused with a 422 instead,
+naming the transactions, because opening one is how it is put right.
 
 **It writes nothing**, not even a record that it was asked.
 

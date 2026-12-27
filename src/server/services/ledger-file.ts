@@ -184,7 +184,12 @@ import {
 } from "./reconciliations.js";
 import { createRecurrence, ruleOf } from "./recurrences.js";
 import { DRAFT_TAG_IDS } from "./staged-sql.js";
-import { entriesWithPartsIn, heldAccountIds } from "./transaction-legs.js";
+import {
+  entriesWithPartsIn,
+  heldAccountIds,
+  liveLegs,
+  partAccountIds,
+} from "./transaction-legs.js";
 import { insertImportedStages, withFreeze } from "./staging.js";
 import { createTransactionTemplate } from "./transaction-templates.js";
 import {
@@ -333,6 +338,36 @@ export async function exportLedgerFile(
 }
 
 /**
+ * The splits with a part in the account the entry itself is on, or in one in
+ * another currency. Nothing here writes one. A 0.2.2 server does when it moves an
+ * entry, because it has never heard that a part can be in an account, and
+ * `posting-repairs.ts` cannot put it right: where the part went is not known.
+ */
+const partsNowhere = (snapshot: LedgerSnapshot) => {
+  const currencyOf = new Map(snapshot.accounts.map(({ id, currency }) => [id, currency]));
+  return new Set(
+    snapshot.entries.filter((row) => {
+      if (row.type === "transfer") return false;
+      const own = row.sourceAccountId ?? row.destinationAccountId;
+      const currency = row.sourceCurrency ?? row.destinationCurrency;
+      return partAccountIds(liveLegs(snapshot.legs.get(row.id) ?? [])).some(
+        (id) => id === own || currencyOf.get(id) !== currency,
+      );
+    }),
+  );
+};
+
+const partsNowhereRefusal = (rows: readonly TransactionRow[]) => {
+  const NAMED = 5;
+  const said = rows.slice(0, NAMED).map(({ payee, date }) => `"${payee}" on ${date}`);
+  const unnamed = rows.length - said.length;
+  return validationError(
+    `Nothing was exported. A part of ${said.join(", ")}${unnamed ? ` and ${unnamed} more` : ""} is in the account the transaction is on, or in one in another currency, so a file cannot say where that money went. Open it, choose the right accounts, and export again.`,
+    { field: "entries", transactionIds: rows.map(({ id }) => id), unnamed },
+  );
+};
+
+/**
  * The ledger as a file holds it, before it is written as any one kind: a
  * statement in another program's format is made from the same one.
  */
@@ -347,6 +382,11 @@ export async function readLedgerFile(
   );
   const parsed = parseLedgerFile(assembleLedgerFile(selection, snapshot, new Date()));
   if (!parsed.ok) {
+    const misplaced = partsNowhere(snapshot);
+    const named = parsed.issues.map(({ field }) => /^entries\.(\d+)\.legs\./.exec(field)?.[1]);
+    if (named.every((at) => at !== undefined && misplaced.has(snapshot.entries[Number(at)]!))) {
+      throw partsNowhereRefusal([...misplaced]);
+    }
     // The exporter's own defect, or a stored row nobody foresaw, and either way
     // a 500 rather than a refusal: nothing the caller sent can fix it. The paths
     // and nothing else go into the message, because both transports log it
@@ -1157,23 +1197,19 @@ export function assembleLedgerFile(
 
   const entries = snapshot.entries.map((row) => {
     const draft = transactionToDraft(row, snapshot.legs.get(row.id) ?? []);
-    // A tick outlives an edit that moves the entry off the account it was ticked
-    // on, where it then counts for nothing. Written out, it is one the file's own
-    // reader refuses, and the whole export fails.
-    const on = new Set([
-      row.sourceAccountId,
-      row.destinationAccountId,
-      ...(draft.legs ?? []).map((leg) => leg.accountId ?? null),
-    ]);
+    // Only on an account the entry is still on. One moved to another account
+    // keeps the tick, which is how the page says what has changed since, and a
+    // file whose entry is ticked on an account it is not on is one no copy reads.
+    const on = new Set(heldAccountIds(row, snapshot.legs.get(row.id)));
     // By key, because the ticks are read in the order of the accounts' ids, and a
     // ledger moved to another copy would come out of it as a different file.
     const reconciled = [...(snapshot.ticks.get(row.id) ?? [])]
       .flatMap(([id, day]) =>
-        travelsWhole(id) && on.has(id) ? [[accountKeys.get(id)!, day] as const] : [],
+        on.has(id) && travelsWhole(id) ? [[accountKeys.get(id)!, day] as const] : [],
       )
       .sort(([a], [b]) => (a < b ? -1 : 1));
     const afterBalanceSet = (snapshot.enteredAfter.get(row.id) ?? [])
-      .flatMap((id) => (travelsWhole(id) ? [accountKeys.get(id)!] : []))
+      .flatMap((id) => (on.has(id) && travelsWhole(id) ? [accountKeys.get(id)!] : []))
       .sort();
     const common = {
       id: originOf(row),

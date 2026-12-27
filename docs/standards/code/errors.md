@@ -38,7 +38,8 @@ a subscription Stripe cannot return without a price
 (`src/server/services/billing.ts:686`, `:1000`, `:1029` and `:1616`). The Simple
 Balance file brought two more. The exporter checks its own output against its
 own reader, and the add and the move read this ledger's records through that
-reader too, so a failure there is the exporter disagreeing with itself
+reader too, so a failure there is the exporter disagreeing with itself, but for a
+split 0.2.2 left where only a person can put it right, which is refused by name
 (`src/server/services/ledger-file.ts:327` and `:1696`); and an argument only a
 move passes — an archive instant, a deferred close — is refused when it arrives
 somewhere it cannot mean anything (`src/server/services/accounts.ts:1143`,

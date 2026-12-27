@@ -17,6 +17,7 @@ import {
 } from "../../src/server/services/accounts.js";
 import { createCategory } from "../../src/server/services/categories.js";
 import { lockPayeeNamespace } from "../../src/server/services/helpers.js";
+import { exportLedgerFile } from "../../src/server/services/ledger-file.js";
 import { REPAIR_NOTE, repairMispostedEntries } from "../../src/server/services/posting-repairs.js";
 import { getReport } from "../../src/server/services/reports.js";
 import {
@@ -491,6 +492,57 @@ integration("entries a 0.2.2 server posted in the wrong place", () => {
 
     const { version } = await getTransaction(theirs.actor, stuck);
     await setTransactionDeleted(theirs.actor, stuck, version, true);
+  });
+
+  it("names the ones only a person can put right, where a file cannot hold them", async () => {
+    const kinds = ["accounts", "categories", "entries"];
+    const limits = {} as Parameters<typeof exportLedgerFile>[2];
+    const file = () => exportLedgerFile(mine.actor, { kinds }, limits);
+    const { actor, accounts } = mine;
+    const euros = await createAccount(actor, {
+      name: "Euros",
+      type: "checking",
+      currency: "EUR",
+      openingDate: "2026-01-01",
+      openingBalance: "0",
+    });
+    const ontoTheLoan = await pay(mine);
+    const intoEuros = await pay(mine, { payee: "Another lender" });
+    await file();
+    await writtenBy022(actor, ontoTheLoan, { sourceAccountId: accounts.Mortgage });
+    await getDb().execute(sql`
+      update ledger_transaction set source_account_id = ${euros.id}::uuid, source_currency = 'EUR'
+      where user_id = ${actor.userId} and id = ${intoEuros}::uuid
+    `);
+    await expect(file()).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringMatching(
+        /"Home Loan Servicing" on 2026-03-01.*"Another lender" on 2026-03-01|"Another lender" on 2026-03-01.*"Home Loan Servicing" on 2026-03-01/,
+      ),
+      details: { transactionIds: expect.arrayContaining([ontoTheLoan, intoEuros]) },
+    });
+
+    for (const id of [ontoTheLoan, intoEuros]) {
+      const { version, legs } = await getTransaction(actor, id);
+      await updateTransaction(actor, id, {
+        expectedVersion: version,
+        draft: {
+          type: "withdrawal",
+          date: "2026-03-01",
+          payee: "Home Loan Servicing",
+          fromAccountId: accounts.Checking!,
+          amount: "1896.20",
+          legs: legs.map((leg) => ({
+            id: leg.id,
+            amount: leg.amount,
+            ...(leg.accountId ? { accountId: leg.accountId } : { categoryId: leg.categoryId }),
+          })),
+        },
+        allowDuplicate: true,
+      });
+    }
+    await file();
+    expect(await balances(mine)).toMatchObject({ Checking: "6207.6", Mortgage: "-299457.6" });
   });
 
   it("does so many in a pass and the rest in the next, whatever came first", async () => {

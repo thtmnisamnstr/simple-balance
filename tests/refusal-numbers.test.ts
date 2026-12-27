@@ -72,6 +72,7 @@ const NOT_A_NUMBER: Record<string, string> = {
   "either(file.currencies)": "The currency codes the file states for an account, joined.",
   "either(currencies)": "The same, for the rows that name none.",
   label: "What a statement file's format is called.",
+  'said.join(", ")': "Transactions, by payee and day. How many are not said is sent.",
   "statement.dateExample": "A date as the caller's file writes it.",
   what: "What a mass edit's rows are called: transactions or staged rows.",
   noun: "What a transfer has too many of: tags or links.",

@@ -211,6 +211,44 @@ const transfer = entry(2, {
   destinationAmount: "50",
 });
 
+describe("what an entry was reconciled to", () => {
+  const tickedOn = (accountId: string) =>
+    exported(
+      { kinds: ["accounts", "entries"] },
+      {
+        entries: [deposit],
+        reconciliations: new Map(
+          [checking, savings].map(({ id }, n) => [
+            id,
+            [
+              {
+                id: origin(700 + n),
+                userId: USER,
+                accountId: id,
+                kind: "statement",
+                statementDate: "2026-03-31",
+                statementBalance: "100",
+                finishedAt: at(1),
+                adjustmentId: null,
+                version: 1,
+                ...stamps(n),
+              },
+            ],
+          ]),
+        ) as unknown as Snapshot["reconciliations"],
+        ticks: new Map([[deposit.id, new Map([[accountId, "2026-03-31"]])]]),
+      },
+    ).entries[0]!.reconciled;
+
+  it("travels with it on an account it is on", () => {
+    expect(tickedOn(checking.id)).toEqual({ Checking: "2026-03-31" });
+  });
+
+  it("stays behind on one it has been moved off, and the file is still one a copy reads", () => {
+    expect(tickedOn(savings.id)).toBeUndefined();
+  });
+});
+
 describe("what travels whole and what travels as a reference", () => {
   it("names a record of a kind left out by reference, so the file still resolves", () => {
     const file = exported(

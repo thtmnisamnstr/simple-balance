@@ -128,7 +128,10 @@ and is posted to income or expense. So the API looks for those as it starts and
 the scheduler on every tick, across every ledger at once, and appends what each
 lacks, in a transaction of its own under the locks any write to that entry
 takes. An entry that is right is never written to, and one put right has a line
-in its history saying so.
+in its history saying so. Two it cannot put right, because the entry no longer
+says where its money went: one 0.2.2 moved onto the account a part of it is in,
+and one it moved to an account in another currency. Those are logged once an hour,
+and an export of the ledger refuses and names them, until somebody edits them.
 
 Balances come from postings and nothing else. No query reads a running total off
 an account row.
