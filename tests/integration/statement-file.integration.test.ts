@@ -20,6 +20,7 @@ import {
 } from "../../src/server/db/schema.js";
 import { createMcpServer } from "../../src/server/mcp.js";
 import { createAccount, listAccounts } from "../../src/server/services/accounts.js";
+import { createCategory } from "../../src/server/services/categories.js";
 import {
   commitStages,
   deleteStages,
@@ -484,6 +485,45 @@ integration("a bank's own statement file", () => {
     ).toMatchObject({ kind: "expense" });
     await commitAll(actor, staged.stagedIds);
     expect(await balances(actor)).toEqual({ Checking: 974, Savings: 50 });
+  });
+
+  it("says on a dry run what staging says of a split a new category makes two things", async () => {
+    const actor = await person();
+    const { id } = await account(actor, "Mine");
+    await createCategory(actor, { name: "Pay", kind: "income" });
+    const file = qifFile(
+      "!Type:Bank",
+      "D2026-03-02 | T-30.00 | PShed shop | SPay | $-10.00 | SGarden | $-20.00 | ^",
+    );
+    const input = { defaultAccountId: id };
+    const { sample, ...counts } = await stage(actor, file, { ...input, dryRun: true });
+    const staged = await stage(actor, file, input);
+    expect(staged).toMatchObject({ validCount: 0, invalidCount: 1 });
+    expect(counts).toMatchObject({ validCount: 0, invalidCount: 1 });
+    expect(sample[0]!.issues).toEqual(staged.sample[0]!.issues);
+  });
+
+  it("leaves that question to the commit where only ledger:stage asks", async () => {
+    const actor = await person();
+    const { id } = await account(actor, "Mine");
+    await createCategory(actor, { name: "Pay", kind: "income" });
+    const input = {
+      file: qifFile(
+        "!Type:Bank",
+        "D2026-03-02 | T-30.00 | PShed shop | SPay | $-10.00 | SGarden | $-20.00 | ^",
+      ),
+      fileName: "split.qif",
+      idempotencyKey: randomUUID(),
+      defaultAccountId: id,
+    };
+    const proposing = { mayMutateCategories: false, mayCreateAccounts: false };
+    const waits = { validCount: 1, invalidCount: 0 };
+    expect(await stageStatementFile(actor, { ...input, dryRun: true }, proposing)).toMatchObject(
+      waits,
+    );
+    const staged = (await stageStatementFile(actor, input, proposing)) as unknown as Staged;
+    expect(staged).toMatchObject(waits);
+    await expect(commitAll(actor, staged.stagedIds)).rejects.toThrow(/not both/);
   });
 
   it("refuses an investment statement in words, and a file of another kind", async () => {

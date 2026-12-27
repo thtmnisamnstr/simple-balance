@@ -734,11 +734,13 @@ export async function foreseeImportedStages(
   inputs: readonly Pick<GeneratedStageInput, "draft" | "initialIssues">[],
   /** The accounts and categories here now, as the import would leave them. */
   asLeft: (here: LedgerReferences) => LedgerReferences,
+  makesCategories: boolean,
 ): Promise<ForeseenStage[]> {
   if (!inputs.length) return [];
   const drafts = inputs.map((input) => input.draft);
   const references = asLeft(await referencesForBatch(tx, actor, drafts));
   const referenceUsed = await referencesHere(tx, actor, drafts);
+  const kindsNamed = makesCategories ? await categoryKindsNamed(tx, actor) : undefined;
   const foreseen: ForeseenStage[] = [];
   for (const input of inputs) {
     const row = await prepareGeneratedStage(
@@ -748,6 +750,11 @@ export async function foreseeImportedStages(
       references,
       { withDuplicate: false },
     );
+    const draft = row.draft as TransactionDraft;
+    if (kindsNamed && !row.validationIssues.length && draft.type !== "transfer") {
+      const side = resolveEntrySide(draft.type, kindsNamed(draft));
+      if (!side.ok) row.validationIssues = [{ field: "draft", message: side.message }];
+    }
     foreseen.push({
       draft: row.draft,
       issues: withFreeze(references.freeze, { ...row, status: "staged" }).validationIssues,

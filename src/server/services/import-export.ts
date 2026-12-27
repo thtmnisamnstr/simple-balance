@@ -1914,16 +1914,22 @@ export async function stageImport<Row extends object>(
         foreseen.push(
           ...(await read((tx) => {
             seedCanonicalPayeeCache(tx, canonicalNames(plan.payees));
-            return foreseeImportedStages(tx, actor, chunk, (here) => ({
-              ...here,
-              accounts: new Map([...here.accounts, ...openedHere]),
-              categories: new Map(
-                [...here.categories].map(([id, category]) => [
-                  id,
-                  broughtBack.has(id) ? { ...category, archivedAt: null } : category,
-                ]),
-              ),
-            }));
+            return foreseeImportedStages(
+              tx,
+              actor,
+              chunk,
+              (here) => ({
+                ...here,
+                accounts: new Map([...here.accounts, ...openedHere]),
+                categories: new Map(
+                  [...here.categories].map(([id, category]) => [
+                    id,
+                    broughtBack.has(id) ? { ...category, archivedAt: null } : category,
+                  ]),
+                ),
+              }),
+              mayMutate,
+            );
           })),
         );
       }
