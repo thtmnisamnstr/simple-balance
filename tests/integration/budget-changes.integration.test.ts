@@ -63,6 +63,37 @@ integration("changing budgets part-way", () => {
   });
 
   describe("an amount changed from one period on", () => {
+    it("asks for a later date where what it saved up for has been", async () => {
+      const books = await openBooks();
+      const trip = await books.category("Trip");
+      const plan = await books.budget({ categoryId: trip.id }, "0", {
+        rollover: true,
+        targetAmount: "400.00",
+        targetDate: "2026-04-01",
+      });
+      const change = { priority: 2, expectedVersion: plan.version };
+      const onward = { ...change, appliesFrom: "2026-06-01" };
+      await expect(updateBudgetPlan(books.actor, plan.id, onward)).rejects.toMatchObject({
+        message:
+          "This budget saved up for something needed by April 2026, and the change starts in June 2026. Give it a later date to go on saving, or, to change every period this budget covers, finished ones too, leave out when the change starts.",
+        details: { fields: ["targetDate"] },
+      });
+      expect(
+        await updateBudgetPlan(books.actor, plan.id, {
+          ...onward,
+          targetAmount: "400.00",
+          targetDate: "2026-12-01",
+        }),
+      ).toMatchObject({ activeFrom: "2026-06-01", targetDate: "2026-12-01", priority: 2 });
+      const before = await getBudgetPlan(books.actor, plan.id);
+      expect(
+        await updateBudgetPlan(books.actor, plan.id, {
+          ...change,
+          expectedVersion: before.version,
+        }),
+      ).toMatchObject({ id: plan.id, targetDate: "2026-04-01", priority: 2 });
+    });
+
     it("leaves every earlier period as it was", async () => {
       const books = await openBooks();
       const groceries = await books.category("Groceries");

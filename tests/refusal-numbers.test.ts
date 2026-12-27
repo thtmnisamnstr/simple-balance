@@ -47,6 +47,8 @@ const NOT_A_NUMBER: Record<string, string> = {
   "sentenceStart(inWords(from))": "The same.",
   "inWords(running)": "The same.",
   "inWords(plan.activeTo)": "The same.",
+  "inWords(before.targetDate)": "The same.",
+  "inWords(splitAt)": "The same.",
   "inWords(clash.activeFrom)": "A period already stored, named so the caller can find the budget.",
   "inWords(clash.activeTo)": "The same.",
   instead: "What to do about it, the end of the sentence.",
