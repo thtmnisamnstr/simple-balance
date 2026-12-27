@@ -64,6 +64,7 @@ type Seed = {
   savedFilter: Record_;
   plan: Record_;
   entry: Record_;
+  budgetMove: { id: string };
   transaction: Record_;
   stage: Record_;
   recurrence: Record_;
@@ -171,6 +172,7 @@ const PROBES: Record<string, Probe> = {
   }),
   "DELETE /api/v1/budget-plans/:id": (seed) => versioned(seed.plan),
   "DELETE /api/v1/budget-entries/:id": (seed) => versioned(seed.entry),
+  "DELETE /api/v1/budget-moves/:id": (seed) => ({ id: seed.budgetMove.id, body: {} }),
   "GET /api/v1/transactions/:id": (seed) => ({ id: seed.transaction.id }),
   "PUT /api/v1/transactions/:id": (seed) => ({
     id: seed.transaction.id,
@@ -378,6 +380,22 @@ integration("another person's record, by every route that names one", () => {
       },
       "PUT",
     );
+    await created<Record_>("/api/v1/budget-plans", {
+      groupId: group.id,
+      currency: "USD",
+      periodUnit: "month",
+      amount: "500.00",
+      activeFrom: "2026-01-01",
+    });
+    const budgetMove = await created<{ id: string }>("/api/v1/budget-moves", {
+      idempotencyKey: "tenant-routes-budget-move",
+      fromCategoryId: category.id,
+      toGroupId: group.id,
+      currency: "USD",
+      periodUnit: "month",
+      periodStart: "2026-03-01",
+      amount: "25.00",
+    });
     const recurrence = await created<Record_>("/api/v1/recurrences", {
       name: "Owner rent",
       shape: { type: "withdrawal", payee: "Landlord", fromAccountId: account.id, amount: "900.00" },
@@ -444,6 +462,7 @@ integration("another person's record, by every route that names one", () => {
       savedFilter,
       plan,
       entry,
+      budgetMove,
       transaction,
       stage,
       recurrence,
@@ -526,6 +545,10 @@ integration("another person's record, by every route that names one", () => {
     );
     const entries = (await (await request("owner", "/api/v1/budget-entries")).json()) as Record_[];
     expect(entries.find((entry) => entry.id === seed.entry.id)?.version).toBe(seed.entry.version);
+    const moves = (await (
+      await request("owner", "/api/v1/budget-moves?periodUnit=month&start=2026-03-01")
+    ).json()) as { items: { id: string; movedBack: boolean }[] };
+    expect(moves.items).toMatchObject([{ id: seed.budgetMove.id, movedBack: false }]);
     const agents = JSON.stringify(await (await request("owner", "/api/v1/connected-apps")).json());
     expect(agents).toContain(seed.clientId);
   });

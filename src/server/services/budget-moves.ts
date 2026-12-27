@@ -27,6 +27,7 @@ import {
 } from "./cursor.js";
 import { AppError, conflict, notFound, validationError } from "./errors.js";
 import {
+  assertRangeInOrder,
   canonicalDecimal,
   decimal,
   getIdempotent,
@@ -126,8 +127,6 @@ const subjectsOf = (side: { categoryId?: string | null; groupId?: string | null 
   groupId: side.groupId ?? null,
 });
 
-const written = (amount: string, currency: string) => `${amount} ${currency}`;
-
 /**
  * What one budget plans for one period, by the fold the report uses, and the
  * amount set for that period alone if there is one.
@@ -145,6 +144,7 @@ async function plannedIn(tx: DbTransaction, actor: Actor, side: Side, place: Pla
   if (!budget || !covered) {
     throw validationError(
       `${side.name} has no ${currency} budget for ${when}. Set one first, and then move an amount.`,
+      { periodStart },
     );
   }
   const started = budget.plans[0]?.activeFrom ?? periodStart;
@@ -163,6 +163,7 @@ async function plannedIn(tx: DbTransaction, actor: Actor, side: Side, place: Pla
   if (folded.limit === null) {
     throw validationError(
       `${side.name} works its amount out from what happens before ${when}, so there is no amount to move yet. Set an amount for ${when} first.`,
+      { periodStart },
     );
   }
   return {
@@ -209,11 +210,16 @@ async function assertNotCoveringEachOther(tx: DbTransaction, actor: Actor, from:
   );
 }
 
+/**
+ * Both budgets, under the lock every other write to a budget takes, so that
+ * what each side plans is still what it plans when the two amounts are written.
+ */
 async function sidesOf(
   tx: DbTransaction,
   actor: Actor,
   move: { from: ReturnType<typeof subjectsOf>; to: ReturnType<typeof subjectsOf> },
 ): Promise<[Side, Side]> {
+  await lockCategoryNamespace(tx, actor);
   return [
     await requireBudgetableTarget(tx, actor, move.from),
     await requireBudgetableTarget(tx, actor, move.to),
@@ -230,9 +236,6 @@ export async function moveBudgetAmount(
     await lockIdempotencyKey(tx, actor, MOVED, idempotencyKey);
     const existing = await getIdempotent<BudgetMoveView>(tx, actor, MOVED, idempotencyKey, request);
     if (existing) return existing;
-    // The lock every other write to a budget takes, so what each side plans is
-    // still what it plans when the two amounts are written.
-    await lockCategoryNamespace(tx, actor);
     const amount = canonicalDecimal(request.amount);
     const place: Place = {
       currency: request.currency,
@@ -253,8 +256,8 @@ export async function moveBudgetAmount(
       throw validationError(
         onlyCarried
           ? `${from.name} plans nothing for ${when} itself: what it has was carried in from earlier periods, and only planned money moves. Raise ${to.name}'s amount for ${when} instead.`
-          : `${from.name} has ${written(source.planned, place.currency)} planned for ${when}, so ${written(amount, place.currency)} cannot come out of it.`,
-        { planned: source.planned, fields: ["amount"] },
+          : `${from.name} has ${source.planned} ${place.currency} planned for ${when}, so ${amount} ${place.currency} cannot come out of it.`,
+        { planned: source.planned, amount, currency: place.currency, fields: ["amount"] },
       );
     }
     const move: RecordedMove = {
@@ -309,6 +312,8 @@ export async function undoBudgetMove(
   transaction?: DbTransaction,
 ): Promise<BudgetMoveView> {
   return withTransaction(transaction, async (tx) => {
+    // Before the history is read, so that two requests to move the same amount
+    // back cannot both find that nobody has.
     await lockCategoryNamespace(tx, actor);
     const events = await tx
       .select()
@@ -332,15 +337,15 @@ export async function undoBudgetMove(
     const [from, to] = await sidesOf(tx, actor, move).catch((error: unknown) => {
       if (!(error instanceof AppError) || error.code !== "NOT_FOUND") throw error;
       throw conflict(
-        `${move.from.name} and ${move.to.name} are not both here any more, so the amount cannot be moved back.`,
+        `${move.from.name} and ${move.to.name} are not both here anymore, so the amount cannot be moved back.`,
       );
     });
     const source = await plannedIn(tx, actor, from, place);
     const destination = await plannedIn(tx, actor, to, place);
     if (decimal(destination.planned).cmp(amount) < 0) {
       throw validationError(
-        `${to.name} has ${written(destination.planned, currency)} planned for ${when} now, so ${written(amount, currency)} cannot be moved back out of it.`,
-        { planned: destination.planned },
+        `${to.name} has ${destination.planned} ${currency} planned for ${when} now, so ${amount} ${currency} cannot be moved back out of it.`,
+        { planned: destination.planned, amount, currency },
       );
     }
     const after = {
@@ -381,10 +386,13 @@ export async function undoBudgetMove(
 /** What was moved in a run of periods, newest first, and what has been moved back. */
 export async function listBudgetMoves(actor: Actor, input: unknown): Promise<Page<BudgetMoveView>> {
   const query = budgetMovesQuerySchema.parse(input);
+  assertRangeInOrder(query);
   const { timezone } = await getPreferences(actor);
   const { periodUnit, limit } = query;
   const first = periodStartOf(periodUnit, query.start ?? todayIn(timezone));
   const last = query.end === undefined ? null : periodStartOf(periodUnit, query.end);
+  // Again, for an end with no start, which may be before the period it starts at.
+  assertRangeInOrder({ start: first, end: last ?? undefined });
   // The periods and not the days that named them, so a page asked for on the
   // first of a month goes on from one asked for the evening before only where
   // the two really are the same list.

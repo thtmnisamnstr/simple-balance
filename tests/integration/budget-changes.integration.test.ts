@@ -452,7 +452,7 @@ integration("changing budgets part-way", () => {
       });
       await expect(undoBudgetMove(books.actor, moved.id)).rejects.toMatchObject({
         code: "CONFLICT",
-        message: expect.stringMatching(/Travel and Groceries are not both here any more/),
+        message: expect.stringMatching(/Travel and Groceries are not both here anymore/),
       });
       // It is still in the list, by the name it had, and not as moved back.
       expect((await listBudgetMoves(books.actor, {})).items).toMatchObject([
@@ -491,6 +491,22 @@ integration("changing budgets part-way", () => {
       await expect(
         listBudgetMoves(books.actor, { cursor: newest.nextCursor, start: "2026-05-01" }),
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a list that would end before it starts, and one that ends before this month", async () => {
+      const { books } = await two();
+      for (const range of [
+        { start: "2026-06-20", end: "2026-06-10" },
+        { start: "2026-07-01", end: "2026-06-30" },
+        // With no start it begins this month, so nothing before that is in it.
+        { end: "2026-05-31" },
+      ]) {
+        await expect(listBudgetMoves(books.actor, range), JSON.stringify(range)).rejects.toThrow(
+          "Start date must be on or before end date",
+        );
+      }
+      // The month under way, by a day in it that has gone by.
+      expect((await listBudgetMoves(books.actor, { end: "2026-06-01" })).items).toEqual([]);
     });
 
     it("is nobody else's to make, to see or to take back", async () => {

@@ -337,7 +337,9 @@ describe("a refusal that carries a sentence for an agent", () => {
    * `batches.ts` reads it to write it on: a refusal met part-way through a bulk
    * write is raised again with how far the write got after each sentence.
    * `staging.ts` asks only whether there is one: a commit raises that refusal
-   * itself, where its own sentence would say less.
+   * itself, where its own sentence would say less. `budgets.ts` reads it to
+   * write it on too: several budgets are made by the one that makes one, and a
+   * refusal of the fourth is raised again saying it was the fourth.
    */
   it("is rendered by the MCP transport and by nothing else", () => {
     const readers = [
@@ -350,6 +352,7 @@ describe("a refusal that carries a sentence for an agent", () => {
     expect(readers).toEqual([
       "src/server/mcp.ts",
       "src/server/services/batches.ts",
+      "src/server/services/budgets.ts",
       "src/server/services/errors.ts",
       "src/server/services/staging.ts",
     ]);

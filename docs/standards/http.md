@@ -1045,8 +1045,9 @@ deprecation rather than a fix.
   (`src/server/api.ts:2087-2107`) rather than each remembering it, because a
   route that forgot would be indistinguishable from a route that meant not to
   send one. Purely additive, so no client that worked against the previous
-  release stops working. `POST /api/v1/category-groups` is the one whose
-  `Location` has no `GET` behind it: `PUT` and `DELETE` answer there, and the
+  release stops working. `POST /api/v1/category-groups` and
+  `POST /api/v1/budget-moves` are the two whose `Location` has no `GET` behind
+  it: `PUT` and `DELETE` answer at the first and `DELETE` at the second, and the
   URI identifies the resource either way.
 - **Binding.** Money is a decimal string, everywhere, with the currency as a
   separate sibling ISO 4217 field. No response has anywhere to put a figure that
@@ -1128,7 +1129,7 @@ code.
   (`src/server/services/errors.ts:13-23`), which is also what keeps it out of
   the service vocabulary an MCP tool can raise. Adding a code is not a breaking
   change; changing `VALIDATION_ERROR`'s 400 site to 422 would have been.
-- **House, and recorded.** Six writes mint rows and answer 200.
+- **House, and recorded.** Seven writes mint rows and answer 200.
   `PUT /api/v1/budget-entries` inserts a row the first time a period's amount is
   set and updates it after: it is a set addressed by its key — a budget and a
   period — so the caller already knows where the row lives and a `Location`
@@ -1139,11 +1140,12 @@ code.
   address. `POST /api/v1/ledger-file:add` and `POST /api/v1/ledger-file:move`
   are the same case: each answers with a report of a whole file — what was
   created, matched, staged or written — and streams beside those two (§Streaming
-  a response), and a `Location` would have nothing to name. The budget entry, the
-  CSV stage and the commit have answered 200 since they shipped, and a client
-  checking for exactly 200 is a client a 201 would break; the statement and
-  ledger-file routes are newer and answer 200 for the report reason alone, not by
-  inheritance. *Not checked
+  a response), and a `Location` would have nothing to name.
+  `POST /api/v1/budget-plans:bulkCreate` answers with the list of budgets it
+  made, all of them or none, and a list has no one address either. The budget
+  entry, the CSV stage and the commit have answered 200 since they shipped, and a
+  client checking for exactly 200 is a client a 201 would break; the others are
+  newer and answer 200 for the reason given alone, not by inheritance. *Not checked
   mechanically*, and it fell behind once — this bullet named three while the
   two ledger-file routes answered 200 beside them. Whether a write mints a row
   is a fact about the services a handler reaches, several calls down, and

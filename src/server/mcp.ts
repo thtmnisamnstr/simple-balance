@@ -1689,7 +1689,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Get what is still to come this period",
         description:
-          "What is scheduled to be spent in the rest of the period under way, by category and by group: entries dated after today, and recurring payments that are not in the books yet, each counted once. It has not happened, so it is in no balance, no report and none of the figures `get_budget_report` gives; put it beside a budget's remaining and say it is still to come. It never changes what a budget allows.",
+          "What is scheduled to be spent in the rest of the period under way, by category and by group: entries dated after today, and occurrences of recurring transactions that are not in the books yet, each counted once. It has not happened, so it is in no balance, no report and none of the figures `get_budget_report` gives; put it beside a budget's remaining and say it is still to come. It never changes what a budget allows.",
         inputSchema: scheduledSpendingQuerySchema.strict(),
         outputSchema: mcpOutputSchema(scheduledSpendingResultSchema),
         annotations: readAnnotations,
@@ -2358,7 +2358,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Move an amount between budgets",
         description:
-          "Move part of one budget's planned amount to another for one period, in one currency and period length. Both change or neither does, what the two come to together stays the same, and the standing budgets and every other period are left alone. It takes at most what is planned for that period; money carried in from before is not part of the plan and does not move. It writes no posting and moves no money between accounts. `undo_budget_move` moves it back.",
+          "Move part of one budget's planned amount to another for one period, in one currency and period length. Both change or neither does, what the two come to together stays the same, and the standing budgets and every other period are left alone. It takes at most what is planned for that period; money carried in from before is not part of the plan and does not move. It writes no posting and moves no money between accounts. Confirm it with the person when they did not ask for this exact move; it can be undone with `undo_budget_move`.",
         inputSchema: budgetMoveCreateSchema.strict(),
         outputSchema: mcpOutputSchema(budgetMoveResultSchema),
         annotations: destructiveAnnotations,
@@ -2370,7 +2370,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Move an amount back",
         description:
-          "Take back a move between two budgets, by moving the same amount the other way in the same period. It works from what each budget plans now, so a change made since is kept, and it is refused when the budget it went to no longer plans that much. A move goes back once. Read the id with `list_budget_moves`.",
+          "Take back a move between two budgets, by moving the same amount the other way in the same period. It works from what each budget plans now, so a change made since is kept, and it is refused when the budget it went to no longer plans that much. A move goes back once, so confirm it with the person when they did not ask for it. Read the id with `list_budget_moves`.",
         inputSchema: toolInput({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema }),
         outputSchema: mcpOutputSchema(budgetMoveResultSchema),
         annotations: destructiveAnnotations,

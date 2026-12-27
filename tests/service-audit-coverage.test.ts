@@ -96,6 +96,8 @@ describe("every exported service write", () => {
       "The ticks a Simple Balance file carried, for the reason above. The record they are ticks of is audited as it arrives.",
     settleReconciliation:
       "Finishes writing down a record a move brought once the entries it names are in: which entry here is its adjustment, and what the account opened with. `bringReconciliation` audited the record in the same move.",
+    writeBudgetEntry:
+      "One period's amount, written for whoever is changing it. Its two callers each file an entry of their own: setting an amount is one change, and moving one between two budgets writes two of these and is one thing that happened.",
     setIdempotent:
       "The idempotency record, which is how a retry gets the first answer back rather than a second write. It is infrastructure for the mutation beside it, and that mutation audits what it did.",
     inBatches:

@@ -244,7 +244,11 @@ integration("a program calling the HTTP API with a token", () => {
    * over a field that is not there, on every route that reads a body.
    */
   it("is told about a field no route takes, where a browser's is passed over", async () => {
-    const noBody = ["DELETE /api/v1/proposals/:id", "DELETE /api/v1/connected-apps/:clientId"];
+    const noBody = [
+      "DELETE /api/v1/proposals/:id",
+      "DELETE /api/v1/connected-apps/:clientId",
+      "DELETE /api/v1/budget-moves/:id",
+    ];
     const quiet: string[] = [];
     for (const route of ROUTE_SCOPES.keys()) {
       const [method, pattern] = route.split(" ") as [string, string];

@@ -1,5 +1,5 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
-import type { Actor } from "../../shared/domain.js";
+import type { Actor, BudgetPeriodUnit, BudgetSubjectKind } from "../../shared/domain.js";
 import { compareCurrencies } from "../../shared/domain.js";
 import { dueDateAfter } from "../../shared/budget-funds.js";
 import { addPeriods, periodOf, periodsBetween, periodsCovering } from "../../shared/periods.js";
@@ -51,7 +51,7 @@ export type BudgetSuggestion = {
   /** What to save up instead, for a bill that comes a few times a year. */
   fund: SuggestedFund | null;
   /** The standing budgets it already has now or later, which this offers nothing beside. */
-  budgets: { id: string; periodUnit: "week" | "month" | "quarter" | "year"; activeFrom: string }[];
+  budgets: { id: string; periodUnit: BudgetPeriodUnit; activeFrom: string }[];
   /** The group it is in, when that group holds a budget that already covers it. */
   coveredBy: { groupId: string; name: string } | null;
 };
@@ -169,24 +169,35 @@ export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggesti
   // By month, on the month budgets are kept by, and through today, because the
   // month under way says when a bill last came. Archived accounts count: the
   // spending was somebody's, whichever card it went on.
+  // By day first: a deleted entry nets to nothing on its own day and still has a
+  // posting there, and a bill last came on a day something was really spent.
   const rows = await getDb().execute(sql`
+    with by_day as (
+      select
+        p.date as date,
+        case when p.leg_id is not null then l.category_id else t.category_id end as category_id,
+        p.currency as currency,
+        sum(p.amount) as spent
+      from posting p
+      join ledger_account a
+        on a.user_id = p.user_id and a.id = p.account_id and a.system_kind = 'expense'
+      left join transaction_leg l on l.user_id = p.user_id and l.id = p.leg_id
+      left join ledger_transaction t
+        on p.leg_id is null and t.user_id = p.user_id and t.id = p.transaction_id
+      where p.user_id = ${actor.userId}
+        and p.date >= ${start}::date
+        and p.date <= ${today}::date
+      group by 1, 2, 3
+    )
     select
-      ${periodStartSql("month", sql`p.date`)}::text as month,
-      case when p.leg_id is not null then l.category_id else t.category_id end as category_id,
-      p.currency as currency,
-      sum(p.amount)::text as spent,
-      (max(p.date) filter (where p.amount > 0))::text as last_spent
-    from posting p
-    join ledger_account a
-      on a.user_id = p.user_id and a.id = p.account_id and a.system_kind = 'expense'
-    left join transaction_leg l on l.user_id = p.user_id and l.id = p.leg_id
-    left join ledger_transaction t
-      on p.leg_id is null and t.user_id = p.user_id and t.id = p.transaction_id
-    where p.user_id = ${actor.userId}
-      and p.date >= ${start}::date
-      and p.date <= ${today}::date
+      ${periodStartSql("month", sql`d.date`)}::text as month,
+      d.category_id as category_id,
+      d.currency as currency,
+      sum(d.spent)::text as spent,
+      (max(d.date) filter (where d.spent > 0))::text as last_spent
+    from by_day d
     group by 1, 2, 3
-    having sum(p.amount) <> 0
+    having sum(d.spent) <> 0
     order by 1
   `);
   const spending = new Map<string, Month[]>();
@@ -215,7 +226,7 @@ export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggesti
   );
   const budgets = await readBudgets(getDb(), actor);
   const { groups, groupOf } = await readGroups(getDb(), actor);
-  const standing = (kind: "category" | "group", id: string, currency: string) =>
+  const standing = (kind: BudgetSubjectKind, id: string, currency: string) =>
     budgets
       .filter(
         ({ subject, currency: its }) =>

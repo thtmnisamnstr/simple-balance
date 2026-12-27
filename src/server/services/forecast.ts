@@ -1294,7 +1294,7 @@ export async function getScheduledSpending(
 
   const nameOf = new Map(active.map(({ id, name }) => [id, name]));
   for (const { recurrenceId, draft, date } of waiting) {
-    const shape = draft as unknown as RecurrenceShape;
+    const shape = draft as RecurrenceShape;
     count({ shape, date }, { id: recurrenceId!, name: nameOf.get(recurrenceId!) ?? shape.payee });
   }
   for (const row of active) {

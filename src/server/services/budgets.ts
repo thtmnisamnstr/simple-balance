@@ -4,6 +4,7 @@ import type {
   BudgetAmountRule,
   BudgetGroupPolicy,
   BudgetPeriodUnit,
+  BudgetSubjectKind,
 } from "../../shared/domain.js";
 import {
   budgetEntrySetSchema,
@@ -373,7 +374,7 @@ function entryView(row: BudgetEntryRow, target: BudgetTargetName): BudgetEntryVi
 }
 
 /** What a budget is about, and what to call it on a page. */
-type BudgetTargetName = { kind: "category" | "group"; id: string; name: string };
+type BudgetTargetName = { kind: BudgetSubjectKind; id: string; name: string };
 
 /**
  * The target exists, belongs to this person, and can carry a budget.
@@ -621,23 +622,17 @@ export async function createBudgetPlan(
       amount: parsed.amount,
       isGroup: parsed.groupId != null,
     });
-    const [created] = await tx
-      .insert(budgetPlans)
-      .values({
-        userId: actor.userId,
-        categoryId: parsed.categoryId ?? null,
-        groupId: parsed.groupId ?? null,
-        currency: parsed.currency,
-        periodUnit: parsed.periodUnit,
-        amount: carry.amount,
-        activeFrom,
-        activeTo,
-        ...carry.columns,
-      })
-      .returning();
-    // Impossible, not invalid: a plain insert with returning() either throws
-    // or hands back the row, so an empty result means the driver broke.
-    if (!created) throw new Error("Budget insert returned no row");
+    const created = await insertPlan(tx, {
+      userId: actor.userId,
+      categoryId: parsed.categoryId ?? null,
+      groupId: parsed.groupId ?? null,
+      currency: parsed.currency,
+      periodUnit: parsed.periodUnit,
+      amount: carry.amount,
+      activeFrom,
+      activeTo,
+      ...carry.columns,
+    });
     await writeAudit(tx, actor, {
       operation: options?.auditOperation ?? "budgetPlan.create",
       entityType: "budget_plan",
@@ -646,6 +641,14 @@ export async function createBudgetPlan(
     });
     return planView(created, target);
   });
+}
+
+async function insertPlan(tx: DbTransaction, plan: typeof budgetPlans.$inferInsert) {
+  const [created] = await tx.insert(budgetPlans).values(plan).returning();
+  // Impossible, not invalid: a plain insert with returning() either throws
+  // or hands back the row, so an empty result means the driver broke.
+  if (!created) throw new Error("Budget insert returned no row");
+  return created;
 }
 
 /**
@@ -680,12 +683,13 @@ export async function createBudgetPlans(
         budgets.push(await createBudgetPlan(actor, budget, {}, tx));
       } catch (error) {
         if (!(error instanceof AppError)) throw error;
+        const which = `Nothing was saved, because of budget ${index + 1} of ${request.budgets.length}.`;
         throw new AppError(
           error.code,
-          `Nothing was saved, because of budget ${index + 1} of ${request.budgets.length}. ${error.message}`,
+          `${which} ${error.message}`,
           error.status,
           { ...(error.details as object | undefined), index },
-          error.agentMessage,
+          error.agentMessage && `${which} ${error.agentMessage}`,
         );
       }
     }
@@ -862,18 +866,14 @@ export async function updateBudgetPlan(
       after: updated,
     });
     if (splitAt === null) return planView(updated, target);
-    const [takesOver] = await tx
-      .insert(budgetPlans)
-      .values({
-        userId: actor.userId,
-        categoryId: before.categoryId,
-        groupId: before.groupId,
-        currency: before.currency,
-        periodUnit: before.periodUnit,
-        ...next,
-      })
-      .returning();
-    if (!takesOver) throw new Error("Budget insert returned no row");
+    const takesOver = await insertPlan(tx, {
+      userId: actor.userId,
+      categoryId: before.categoryId,
+      groupId: before.groupId,
+      currency: before.currency,
+      periodUnit: before.periodUnit,
+      ...next,
+    });
     await writeAudit(tx, actor, {
       operation: "budgetPlan.changeFrom",
       entityType: "budget_plan",
@@ -2022,7 +2022,7 @@ function foldRollover(
   }
 
   for (const [key, plans] of byTarget) {
-    const [kind, targetId, currency] = key.split(":") as ["category" | "group", string, string];
+    const [kind, targetId, currency] = key.split(":") as [BudgetSubjectKind, string, string];
     const rowIn = (period: Period): BudgetPeriodRow | BudgetGroupRow | undefined => {
       const view = periods.get(`${period.key}:${currency}`);
       return kind === "group"

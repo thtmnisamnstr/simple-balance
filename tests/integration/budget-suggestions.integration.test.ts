@@ -173,6 +173,18 @@ integration("budgets suggested from what was spent", () => {
     });
   });
 
+  it("goes by the day a bill was paid and not by one an entry was taken off", async () => {
+    const books = await settled();
+    const insurance = await books.category("Insurance");
+    await books.spend("2026-03-04", "900.00", insurance.id);
+    const mistake = await books.spend("2026-03-28", "900.00", insurance.id);
+    await setTransactionDeleted(books.actor, mistake.id, mistake.version, true);
+    expect((await suggestionFor(books, "Insurance"))?.fund).toMatchObject({
+      targetAmount: "900",
+      targetDate: "2027-03-04",
+    });
+  });
+
   it("offers a budget that can be saved as it stands, and says what it saved", async () => {
     const books = await settled();
     const [insurance, food] = [await books.category("Insurance"), await books.category("Food")];

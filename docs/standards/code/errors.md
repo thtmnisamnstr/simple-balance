@@ -334,7 +334,7 @@ section to that number, after it said nine through a branch that brought six
 more — fails on an entry whose throw has gone, counts them,
 and refuses a sentence naming a `details.` field its own declaration neither
 guards nor builds. It also holds `agentMessage` to one reader: `src/server/mcp.ts`
-renders it, two services read it to write on a refusal of their own, and
+renders it, three services read it to write on a refusal of their own, and
 `src/server/api.ts` must not, or browser copy would change
 without anybody editing a browser sentence.
 

@@ -1,5 +1,11 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
-import type { Actor, BudgetGroupPolicy, BudgetPeriodUnit } from "../../shared/domain.js";
+import type {
+  Actor,
+  BudgetGroupPolicy,
+  BudgetPeriodState,
+  BudgetPeriodUnit,
+  BudgetSubjectKind,
+} from "../../shared/domain.js";
 import {
   BUDGET_YEARS,
   budgetYearQuerySchema,
@@ -78,7 +84,7 @@ export type BudgetYearSoFar = {
 };
 
 export type BudgetYearRow = {
-  kind: "category" | "group";
+  kind: BudgetSubjectKind;
   /** Null for spending filed under no category. */
   id: string | null;
   name: string;
@@ -96,7 +102,7 @@ export type BudgetYearRow = {
 
 export type BudgetYearSection = {
   periodUnit: LaidOutUnit;
-  periods: { periodStart: string; start: string; end: string; state: PeriodState }[];
+  periods: { periodStart: string; start: string; end: string; state: BudgetPeriodState }[];
   rows: BudgetYearRow[];
   /**
    * What these budgets come to between them, period by period, with nothing
@@ -105,8 +111,6 @@ export type BudgetYearSection = {
    */
   total: { cells: BudgetYearCell[]; soFar: BudgetYearSoFar };
 };
-
-type PeriodState = "finished" | "running" | "later";
 
 export type BudgetYearView = {
   year: number;
@@ -127,11 +131,11 @@ const yearOf = (date: string) => Number(date.slice(0, 4));
 const plus = (left: string, right: string | null) =>
   canonicalDecimal(decimal(left).plus(right ?? ZERO));
 
-const stateOf = ({ start, end }: Period, today: string): PeriodState =>
+const stateOf = ({ start, end }: Period, today: string): BudgetPeriodState =>
   // The last day of a period finishes it, as the report's own `partial` has it.
   end <= today ? "finished" : start > today ? "later" : "running";
 
-function soFarOf(cells: readonly BudgetYearCell[], states: readonly PeriodState[]) {
+function soFarOf(cells: readonly BudgetYearCell[], states: readonly BudgetPeriodState[]) {
   const finished = cells.filter((_, at) => states[at] === "finished");
   const budgeted = finished.filter(({ planned }) => planned !== null);
   // A row with no budget at all says what it cost over every finished period.
@@ -157,7 +161,7 @@ type Named = { id: string; name: string };
 function sectionOf(
   unit: LaidOutUnit,
   currency: string,
-  year: { periods: readonly Period[]; states: readonly PeriodState[]; today: string },
+  year: { periods: readonly Period[]; states: readonly BudgetPeriodState[]; today: string },
   from: {
     budgets: readonly Budget[];
     facts: BudgetFacts;

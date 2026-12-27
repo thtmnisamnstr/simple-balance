@@ -1507,6 +1507,8 @@ describe("what the browser can reach compared with an agent", () => {
         AGENT_ONLY["POST /api/v1/proposals"]!,
       ]),
     ),
+    undo_budget_move:
+      "It takes the move's id and nothing else. The browser puts the id in the path and sends an empty body, so there is no field on either side to compare.",
     revoke_connected_agent:
       "Its one field, clientId, names which agent, and the browser puts that in the path as it puts every record's id there. Settings sends the route an empty body, so there is no field on either side to compare.",
   };

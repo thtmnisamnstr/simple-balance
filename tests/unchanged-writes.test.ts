@@ -36,6 +36,8 @@ const ALWAYS_A_CHANGE: Record<string, string> = {
 const COMPARED_BY: Record<string, string> = {
   writeStageEdits: "planStageEdits",
   writeBulkEdits: "planBulkEdits",
+  // Its other caller moves an amount, which is always more than nothing.
+  writeBudgetEntry: "setBudgetEntry",
 };
 
 /**

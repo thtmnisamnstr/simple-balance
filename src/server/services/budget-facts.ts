@@ -1,5 +1,10 @@
 import { and, asc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
-import type { Actor, BudgetGroupPolicy, BudgetPeriodUnit } from "../../shared/domain.js";
+import type {
+  Actor,
+  BudgetGroupPolicy,
+  BudgetPeriodUnit,
+  BudgetSubjectKind,
+} from "../../shared/domain.js";
 import { addPeriods, type Period } from "../../shared/periods.js";
 import type { Database, DbTransaction } from "../db/client.js";
 import {
@@ -110,7 +115,7 @@ export async function incomeByPeriod(
 }
 
 /** What a budget is about. */
-export type BudgetSubject = { kind: "category" | "group"; id: string };
+export type BudgetSubject = { kind: BudgetSubjectKind; id: string };
 
 /** One subject's budgets in one currency and period length, in time order. */
 export type Budget = {

@@ -5,6 +5,8 @@ import {
   serviceErrorCodes,
   budgetAmountRules,
   budgetGroupPolicies,
+  budgetPeriodStates,
+  budgetSubjectKinds,
   budgetPeriodUnits,
   forecastBases,
   transactionTemplateBulkResultSchema,
@@ -1801,7 +1803,7 @@ const fundGoalSchema = z
   })
   .nullable()
   .describe(
-    "How far a fund has got, or null for a budget that is saving for nothing. Which bill a payment belongs to is worked out from the date it is nearest, so say what was assumed when it matters.",
+    "How far a fund has got, or null for a budget that is saving for nothing. Which bill an entry belongs to is worked out from the due date it is nearest, so say what was assumed when it matters.",
   );
 
 export const budgetReportResultSchema = z.object({
@@ -2204,7 +2206,7 @@ export const budgetYearResultSchema = z.object({
                 start: isoDateSchema,
                 end: isoDateSchema,
                 state: z
-                  .enum(["finished", "running", "later"])
+                  .enum(budgetPeriodStates)
                   .describe(
                     "A later period says what is planned and nothing has been spent in it.",
                   ),
@@ -2212,7 +2214,7 @@ export const budgetYearResultSchema = z.object({
             ),
             rows: z.array(
               z.object({
-                kind: z.enum(["category", "group"]),
+                kind: z.enum(budgetSubjectKinds),
                 id: nullableStringSchema.describe("Null is spending nobody filed."),
                 name: z.string(),
                 groupId: nullableStringSchema.describe("The group a category is in."),
@@ -2257,7 +2259,9 @@ const scheduledSpendingFields = {
   occurrences: z
     .number()
     .int()
-    .describe("How many recurring payments it counts, waiting in the queue or not proposed yet."),
+    .describe(
+      "How many occurrences of recurring transactions it counts, waiting in the queue or not proposed yet.",
+    ),
 };
 
 export const scheduledSpendingResultSchema = z.object({
@@ -2275,7 +2279,7 @@ export const scheduledSpendingResultSchema = z.object({
   withoutAmount: z
     .array(z.object({ recurrenceId: uuid(), name: z.string(), date: isoDateSchema }))
     .describe(
-      "Recurring payments due in the rest of the period that say no amount, so the figures are short by them. Mention them.",
+      "Recurring transactions due in the rest of the period that say no amount, so the figures are short by them. Mention them.",
     ),
 });
 

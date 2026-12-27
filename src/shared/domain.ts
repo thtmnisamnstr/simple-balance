@@ -1859,6 +1859,14 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 export type BudgetPeriodUnit = (typeof budgetPeriodUnits)[number];
 
+/** What a budget is about, which is one of the two and never both. */
+export const budgetSubjectKinds = ["category", "group"] as const;
+export type BudgetSubjectKind = (typeof budgetSubjectKinds)[number];
+
+/** Where a budget period stands against today, in its owner's timezone. */
+export const budgetPeriodStates = ["finished", "running", "later"] as const;
+export type BudgetPeriodState = (typeof budgetPeriodStates)[number];
+
 /**
  * Whether a group's budget stands on its own or is what its members add up to.
  *
@@ -2083,7 +2091,7 @@ const budgetCarry = {
     .nullable()
     .optional()
     .describe(
-      "How many months lie between one bill and the next, for a fund whose bill comes back: 12 for a yearly insurance payment, 6 for one twice a year. Requires targetAmount and targetDate, which is then the first date it is due. It has to be longer than the budget's own period: 2 or more for a monthly budget, 6 for a quarterly one, 24 for a yearly one, 1 for a weekly one. Later dates are worked out when they are read. What is left after a bill counts toward the next, a shortfall is added to it, and a bill that comes early or late is settled against the date it is nearest. Null, or left out on a create, saves up once and stops.",
+      "How many months lie between one bill and the next, for a fund whose bill comes back: 12 for a yearly insurance bill, 6 for one twice a year. Requires targetAmount and targetDate, which is then the first date it is due. It has to be longer than the budget's own period: 2 or more for a monthly budget, 6 for a quarterly one, 24 for a yearly one, 1 for a weekly one. Later dates are worked out when they are read. What is left after a bill counts toward the next, a shortfall is added to it, and a bill that comes early or late is settled against the date it is nearest. Null, or left out on a create, saves up once and stops.",
     ),
 };
 
