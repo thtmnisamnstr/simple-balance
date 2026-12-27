@@ -236,7 +236,10 @@ a report and saved filters: four at `ledger:read` and all ten at `ledger:write`.
 With the tags and links every tool that carries an entry now names, that is
 about 6,000 tokens at `ledger:read`, 8,000 at `ledger:stage` and 22,000 at
 `ledger:write`. The filter for what has no category, and descriptions that now
-say more, add about 800, 1,500 and 1,800.
+say more, add about 800, 1,500 and 1,800. Nineteen are for reconciling, loans and
+budgets: eight at `ledger:read`, twelve at `ledger:stage` and all nineteen at
+`ledger:write`. With what they add to the tools for entries, accounts and budget
+reports, that is about 23,000, 29,000 and 51,000 tokens.
 
 **`get_report` can answer with one more report, `tags`,** and only when asked for
 it. The report routes and tools take more choices, all of them optional, and a

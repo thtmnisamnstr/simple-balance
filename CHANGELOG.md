@@ -28,7 +28,9 @@ says how far out it is and what changed, and offers to bring its adjustment into
 line, or sends you to the earlier reconciliation where that is what changed.
 
 An agent with `ledger:stage` can prepare a reconciliation. Finishing one takes
-`ledger:write`.
+`ledger:write`. There are eleven tools for it: three at `ledger:read`, seven at
+`ledger:stage`, all eleven at `ledger:write`. They add about 4,700, 8,800 and
+13,400 tokens to an agent's tool list.
 
 **A loan payment is one transaction.** Your bank shows a mortgage payment as one
 line, and here it was two entries that matched neither. A part of a split can
@@ -63,6 +65,10 @@ transactions and what you have dated ahead. It has not happened yet, so it is in
 no other figure. And where money went to an account outside your budget, such as
 a loan or a pension, a line says how much, because that lowers what is left to
 assign without being spending.
+
+Agents can do all of this too. Seven new tools for budgets and `get_loan` for a
+loan add about 8,200 tokens to an agent's tool list at `ledger:read` and
+`ledger:stage`, and 14,400 at `ledger:write`.
 
 **Your month can start on the day you are paid.** Choose the day once in
 Settings, and budgets, the forecast, reports by month and ranges such as **This
