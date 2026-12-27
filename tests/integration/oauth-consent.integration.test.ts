@@ -165,6 +165,47 @@ integration("answering an authorization", () => {
     },
   );
 
+  // Each written by somebody else: the library, a guard ahead of it, a limit.
+  it("turns an agent away in words its client can read", async () => {
+    const refusalOf = async (response: Response) => {
+      const said = (await response.json()) as Record<string, unknown>;
+      return [response.status, said.error, typeof said.error_description];
+    };
+    const post = (endpoint: string, type: string, body: string) =>
+      deployment.request(`/api/auth/mcp/${endpoint}`, {
+        method: "POST",
+        headers: { "content-type": type, "x-forwarded-for": "203.0.113.60" },
+        body,
+      });
+    const form = "application/x-www-form-urlencoded";
+    const { getDb } = await import("../../src/server/db/client.js");
+    expect(await refusalOf(await post("register", "application/json", "{}"))).toEqual([
+      400,
+      "invalid_redirect_uri",
+      "string",
+    ]);
+    for (const endpoint of ["token", "register"]) {
+      expect(await refusalOf(await post(endpoint, "text/plain", "a"))).toEqual([
+        415,
+        "invalid_request",
+        "string",
+      ]);
+      expect(await refusalOf(await post(endpoint, form, `a=${"x".repeat(70_000)}`))).toEqual([
+        413,
+        "invalid_request",
+        "string",
+      ]);
+    }
+    await getDb().execute(sql`insert into auth_rate_limit (id, key, count, last_request)
+      values ('registered', '203.0.113.60|/mcp/register', 100, ${Date.now()})
+      on conflict (key) do update set count = 100, last_request = excluded.last_request`);
+    expect(await refusalOf(await post("register", "application/json", "{}"))).toEqual([
+      429,
+      "too_many_requests",
+      "string",
+    ]);
+  });
+
   it("asks again for a client this person has already approved", async () => {
     await deployment.connect(owner.cookie, "openid ledger:read", clientId);
     const { page } = await deployment.askConsent(clientId, owner.cookie, "openid ledger:read");

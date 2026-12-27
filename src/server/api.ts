@@ -81,6 +81,7 @@ import {
   securityHeaderOptions,
   withCountableClientAddress,
   envelopeAuthRefusals,
+  oauthRefusals,
   withholdSessionTokens,
 } from "./http-security.js";
 import { handleMcpRequest, satisfiesToolScope, stepUpScope } from "./mcp.js";
@@ -652,6 +653,9 @@ app.use("/api/auth/*", async (c, next) => {
 // Registered only when it was asked for, so a deployment that never set
 // `METRICS_ENABLED` has no such route rather than a route that refuses.
 if (getConfig().metrics.enabled) app.get("/metrics", serveMetrics);
+
+// Outside every guard, because each turns an agent's request away as well.
+app.use("/api/auth/mcp/*", oauthRefusals());
 
 const globalBodyLimit = boundRequestBody({
   maxBytes: (context) => requestBodyLimit(context.req.path),

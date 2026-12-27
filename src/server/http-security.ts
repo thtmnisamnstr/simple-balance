@@ -966,6 +966,33 @@ const AUTH_REFUSALS: Record<number, readonly [code: string, message: string]> = 
   429: ["TOO_MANY_REQUESTS", "Too many requests. Wait a moment and try again."],
 };
 
+async function saidBy(response: Response): Promise<Record<string, unknown>> {
+  let said: unknown;
+  try {
+    said = JSON.parse(await response.clone().text());
+  } catch {
+    // Empty, or the few the library answers in words: the status is all of it.
+    return {};
+  }
+  return said && typeof said === "object" && !Array.isArray(said)
+    ? (said as Record<string, unknown>)
+    : {};
+}
+
+function sayInstead(context: Context, body: object) {
+  const { status, statusText } = context.res;
+  const headers = new Headers(context.res.headers);
+  headers.delete("content-length");
+  headers.set("content-type", "application/json");
+  // Cleared first for the reason `withholdSessionTokens` gives.
+  context.res = undefined;
+  context.res = new Response(JSON.stringify(body), { status, statusText, headers });
+}
+
+const wordsFor = (status: number, statusText: string): readonly [code: string, message: string] =>
+  AUTH_REFUSALS[status] ??
+  (status >= 500 ? ["INTERNAL_ERROR", INTERNAL_ERROR_MESSAGE] : ["REFUSED", statusText]);
+
 /**
  * Gives a refusal Better Auth wrote the envelope every other refusal has.
  *
@@ -973,43 +1000,57 @@ const AUTH_REFUSALS: Record<number, readonly [code: string, message: string]> = 
  * reads the flat `code` and `message`, in every browser with this product open.
  * An `error` that is already there is left alone, because an object is an
  * envelope and a string is OAuth's own shape, whose reader is an OAuth client.
- * The three `/mcp` endpoints are left alone whole for the same reason, their
- * rate limiter's answer included.
+ * The `/mcp` endpoints are `oauthRefusals`' to answer.
  */
 export function envelopeAuthRefusals(): MiddlewareHandler {
   return async (context, next) => {
     await next();
     const { status, statusText } = context.res;
     if (status < 400 || context.req.path.startsWith("/api/auth/mcp/")) return;
-    let said: unknown;
-    try {
-      said = JSON.parse(await context.res.clone().text());
-    } catch {
-      // Empty, or the few the library answers in words: the status is all of it.
-      said = null;
-    }
-    const flat =
-      said && typeof said === "object" && !Array.isArray(said)
-        ? (said as Record<string, unknown>)
-        : {};
+    const flat = await saidBy(context.res);
     if (flat.error !== undefined) return;
-    const [code, message] =
-      AUTH_REFUSALS[status] ??
-      (status >= 500 ? ["INTERNAL_ERROR", INTERNAL_ERROR_MESSAGE] : ["REFUSED", statusText]);
+    const [code, message] = wordsFor(status, statusText);
     const refusal = {
       code: typeof flat.code === "string" && flat.code ? flat.code : code,
       message: typeof flat.message === "string" && flat.message ? flat.message : message,
     };
-    const headers = new Headers(context.res.headers);
-    headers.delete("content-length");
-    headers.set("content-type", "application/json");
-    // Cleared first for the reason `withholdSessionTokens` gives.
-    context.res = undefined;
-    context.res = new Response(JSON.stringify({ ...flat, ...refusal, error: refusal }), {
-      status,
-      statusText,
-      headers,
-    });
+    sayInstead(context, { ...flat, ...refusal, error: refusal });
+  };
+}
+
+/**
+ * Says a refusal of the endpoints an agent signs in through the way OAuth does,
+ * whoever wrote it: the library, a guard ahead of it, or a failure here.
+ *
+ * An agent's client reads `error` as a string and takes anything else for a
+ * server that failed. During a refresh it answers that by starting over, which
+ * sends the person of one that only came too fast to the consent screen.
+ * `too_many_requests` is in no RFC and is what the MCP SDK calls a limit.
+ */
+export function oauthRefusals(): MiddlewareHandler {
+  return async (context, next) => {
+    await next();
+    const { status, statusText } = context.res;
+    // A path that is not one of them has no client of theirs to answer.
+    if (status < 400 || status === 404) return;
+    const said = await saidBy(context.res);
+    if (typeof said.error === "string") return;
+    const { error, ...flat } = said;
+    const inner = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
+    const message = inner.message ?? flat.message ?? wordsFor(status, statusText)[1];
+    const registering = context.req.path.endsWith("/register") && status === 400;
+    const code =
+      status === 429
+        ? "too_many_requests"
+        : status >= 500
+          ? "server_error"
+          : !registering
+            ? "invalid_request"
+            : /redirect_uri/.test(String(message))
+              ? "invalid_redirect_uri"
+              : "invalid_client_metadata";
+    // Beside what was said, because a client from before this read that.
+    sayInstead(context, { ...inner, ...flat, error: code, error_description: message });
   };
 }
 

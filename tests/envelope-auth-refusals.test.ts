@@ -1,6 +1,8 @@
+import { refreshAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";
+import { TooManyRequestsError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { envelopeAuthRefusals } from "../src/server/http-security.js";
+import { envelopeAuthRefusals, oauthRefusals } from "../src/server/http-security.js";
 
 /**
  * Better Auth's refusals in this product's envelope, whatever shape each came
@@ -68,10 +70,95 @@ describe("a refusal the auth library wrote", () => {
       const response = await answering(() => Response.json(body, { status }));
       expect(await response.json()).toEqual(body);
     }
-    const limited = await answering(
-      () => Response.json({ message: "Too many requests." }, { status: 429 }),
-      "/api/auth/mcp/token",
+  });
+});
+
+describe("a refusal of an endpoint an agent signs in through", () => {
+  const asking = (response: () => Response, endpoint = "token") => {
+    const app = new Hono();
+    app.onError(() =>
+      Response.json({ error: { code: "INTERNAL_ERROR", message: "It failed." } }, { status: 500 }),
     );
-    expect(await limited.json()).toEqual({ message: "Too many requests." });
+    app.use("/api/auth/mcp/*", oauthRefusals());
+    app.use("/api/auth/*", envelopeAuthRefusals());
+    app.all("/api/auth/mcp/*", response);
+    return app.request(`http://books.example/api/auth/mcp/${endpoint}`);
+  };
+
+  it("tells a client that came too fast to wait, and not to sign in again", async () => {
+    const refreshing = refreshAuthorization("http://books.example", {
+      clientInformation: { client_id: "agent" },
+      refreshToken: "still-good",
+      fetchFn: async () =>
+        asking(() =>
+          Response.json(
+            { message: "Too many requests." },
+            { status: 429, headers: { "X-Retry-After": "7" } },
+          ),
+        ),
+    });
+    await expect(refreshing).rejects.toBeInstanceOf(TooManyRequestsError);
+    await expect(refreshing).rejects.toThrow("Too many requests.");
+  });
+
+  it.each([
+    [
+      "a guard's",
+      () =>
+        Response.json(
+          { error: { code: "PAYLOAD_TOO_LARGE", message: "Too big.", details: { limit: 5 } } },
+          { status: 413 },
+        ),
+      "token",
+      {
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Too big.",
+        details: { limit: 5 },
+        error: "invalid_request",
+        error_description: "Too big.",
+      },
+    ],
+    [
+      "a failure's",
+      () => {
+        throw new Error("no database");
+      },
+      "token",
+      {
+        code: "INTERNAL_ERROR",
+        message: "It failed.",
+        error: "server_error",
+        error_description: "It failed.",
+      },
+    ],
+    [
+      "a registration's, over where it is sent back to",
+      () => Response.json({ message: "[body.redirect_uris] Required" }, { status: 400 }),
+      "register",
+      {
+        message: "[body.redirect_uris] Required",
+        error: "invalid_redirect_uri",
+        error_description: "[body.redirect_uris] Required",
+      },
+    ],
+    [
+      "a registration's, over anything else",
+      () => Response.json({ code: "BAD_REQUEST", message: "Not JSON" }, { status: 400 }),
+      "register",
+      {
+        code: "BAD_REQUEST",
+        message: "Not JSON",
+        error: "invalid_client_metadata",
+        error_description: "Not JSON",
+      },
+    ],
+    [
+      "one that is in that shape already",
+      () => Response.json({ error: "invalid_grant", error_description: "Gone." }, { status: 400 }),
+      "token",
+      { error: "invalid_grant", error_description: "Gone." },
+    ],
+  ])("says %s as OAuth does", async (_whose, response, endpoint, body) => {
+    expect(await (await asking(response, endpoint)).json()).toEqual(body);
   });
 });

@@ -1324,7 +1324,10 @@ derives by reading the `(code, status)` pair off every `AppError` and
   ones it sends with neither, and leaves the library's flat pair, because its own
   client reads that in every browser that has this product open. **Three named
   exceptions.** The endpoints an agent signs in through, `/api/auth/mcp/*`, answer
-  in OAuth's shape, where `error` is a string. The
+  in OAuth's shape, where `error` is a string. `oauthRefusals`
+  (`src/server/http-security.ts`) puts the refusals that are not the library's
+  own into it, a guard's and a limit's among them, because an agent's client
+  takes one it cannot read for a server that failed and signs in again. The
   `/.well-known` catch-all returns `{error, error_description}`
   (`src/server/api.ts:1434-1436`). That is the OAuth error shape, its reader is
   an OAuth client, and it is correct there. And `/metrics`, for the same reason:
