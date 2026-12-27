@@ -921,7 +921,9 @@ export default function ReconcilePage() {
               ? record.kind === "stated"
                 ? "The balance you set that day, and whether your books still match it."
                 : "What you checked against this statement, and whether your books still match it."
-              : "Tick the entries your statement has, until nothing is left to find. Your ticks are saved as you make them."
+              : known && !editable
+                ? "Where this account is checked against a statement from your bank."
+                : "Tick the entries your statement has, until nothing is left to find. Your ticks are saved as you make them."
         }
         actions={
           record && known ? (
@@ -1013,7 +1015,7 @@ export default function ReconcilePage() {
         <Note>
           {known.archivedAt ? (
             <>
-              This account is archived, so it can be read here and not reconciled. Restore it from{" "}
+              This account is archived, so it cannot be reconciled. Restore it from{" "}
               <Link to="/accounts?archived=1">Accounts</Link> first.
             </>
           ) : (

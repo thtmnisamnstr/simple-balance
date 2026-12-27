@@ -270,8 +270,9 @@ describe("starting a reconciliation", () => {
   it("is not offered on an account put away, which says how to bring it back", async () => {
     open({ account: { ...checking, archivedAt: "2026-12-01T00:00:00.000Z" } });
     expect(await screen.findByText(/This account is archived/)).toHaveTextContent(
-      "Restore it from Accounts first.",
+      "This account is archived, so it cannot be reconciled. Restore it from Accounts first.",
     );
+    expect(screen.queryByText(/^Tick the entries/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start reconciliation" })).toBeNull();
   });
 });
