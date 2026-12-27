@@ -838,6 +838,9 @@ deliberately leaves out:
   transport, because for a release it *was* a line at one transport: the HTTP
   handler narrowed the error and the MCP tool path logged it whole, so an
   agent's failing call wrote what a browser's failing call did not.
+  PostgreSQL's own explanation is narrowed there too: a constraint's `detail` is
+  the whole row it refused, and an unreadable value is quoted in the message, so
+  both go and the table, the column and the constraint stay.
 - **A line the auth library writes** goes through `log.fromLibrary`
   (`src/server/log.ts:156`), tagged `[Better Auth]`, with every email address
   in the message and in whatever is passed beside it replaced by
