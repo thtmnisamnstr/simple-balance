@@ -1097,6 +1097,8 @@ const TEMPLATE_PASSTHROUGH = [
 
 /** What somebody said about a loan, and nothing for a loan they said nothing about. */
 function loanTerms(account: LedgerSnapshot["accounts"][number]): JsonRecord {
+  // 0.2.2 leaves them on an account it makes something else.
+  if (account.type !== "loan") return {};
   const { interestRate, loanPayment, loanPaymentExtras, interestCompounding } = account;
   const figures = { interestRate, loanPayment, loanPaymentExtras };
   return {

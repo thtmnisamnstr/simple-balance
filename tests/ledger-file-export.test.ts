@@ -249,6 +249,19 @@ describe("what an entry was reconciled to", () => {
   });
 });
 
+describe("what a lender says about a loan", () => {
+  const rateOf = (type: string) =>
+    exported(
+      { kinds: ["accounts"] },
+      { accounts: [account(1, "Home loan", { type, interestRate: "6.250000" })] },
+    ).accounts[0];
+
+  it("travels with a loan, and not with one a 0.2.2 server has made another kind of account", () => {
+    expect(rateOf("loan")).toMatchObject({ interestRate: "6.25" });
+    expect(rateOf("savings")).not.toHaveProperty("interestRate");
+  });
+});
+
 describe("a split that 0.2.2 left with every part in an account", () => {
   it("is written without the mark of a balance adjustment, which says nothing there", () => {
     const adjusted = entry(3, {
