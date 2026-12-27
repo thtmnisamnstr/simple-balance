@@ -161,7 +161,8 @@ is new**, on a rolling update or after going back. Ten things go wrong where a
   cannot put right is logged with its id: 0.2.2 lets somebody move a payment
   onto the account one of its parts is in, and that has to be edited.
 - It asks a budget that saves for a repeating bill for what one that saves up
-  once would ask for, until the last of them stops. Nothing stored changes.
+  once would ask for. If it edits one, the bill's date becomes the first day of
+  its period and has to be set again, and taking the target off one fails.
 - It shows calendar months to somebody who chose the day their month starts on.
   The budgets it writes are right from either server.
 - It keeps no closing balance from a bank file it stages, so none is offered when

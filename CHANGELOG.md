@@ -626,6 +626,14 @@ under. Budgets set on a group are in the comparison too.
 **"All time" on Budgets starts at your first budget.** It showed the current
 period and nothing before it.
 
+**A budget that grows by a step says one amount everywhere.** Past 120 periods,
+a little over two years by the week, a report over one week and a report over
+twenty gave the same week different amounts, and the forecast a third.
+
+**A funding order on one budget no longer changes the next one.** An average or
+a share of income that followed a ranked budget started its first month from
+the wrong figure.
+
 **A category's page keeps income and spending apart**, says which day its
 figures go up to, and follows a change made on the same page. One total held
 both, so a refund and a purchase canceled out in it. It counts what you filed on

@@ -372,6 +372,7 @@ touches the same page.
 | Amounts typed the way a page here writes them in India, Switzerland and in Arabic digits | `12,34,567.89` and `1'234.56` are refused, never misread, beside the same figure shown that way |
 | The last cramped places on a phone | The import preview's status takes a swipe to see, and at 320px the picker that says a group adds up its categories' budgets is cut short |
 | Refuse an odd address or another server's name in an agent's sign-in, after a release that only warns | An agent may register `http` on another machine to come back to, and may name a server that is not this one. Neither gives it anything today |
+| Keep the day of a repeating bill due on the 29th to the 31st | Changing its budget from this month on can leave later due dates on the 28th. The amounts are right but for a month that starts on one of those days |
 | A stated screen reader promise, tested | Blind users choose on it, and no rival read makes one |
 
 ## Deliberately not planned
