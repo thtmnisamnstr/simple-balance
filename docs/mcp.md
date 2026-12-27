@@ -843,7 +843,8 @@ period stay as they are.
 currency, what the finished months averaged, with a month that spent nothing
 counted as zero, the highest of them, and how many had any spending. Where a
 category spends in only a few months of the year it also offers `fund`, a bill
-to save up for and how often it comes round. It writes nothing. Pass what the
+to save up for, how often it comes round and the month to start saving in,
+which is the next one where this month's bill is already paid. It writes nothing. Pass what the
 person agreed to on to `create_budget_plans`, which creates up to 500
 together or none of them, and refuses naming the one it could not create.
 

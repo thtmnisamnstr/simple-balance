@@ -63,6 +63,12 @@ const amountIn = (row: BudgetSuggestion, { way, amounts }: Answer) =>
     row.currency,
   );
 
+type ToSave = { picked: BudgetSuggestion[]; budgets: { activeFrom: string }[] };
+
+/** Whether a fund waits for the month after, because this month's bill is paid. */
+const startsLater = ({ fund }: BudgetSuggestion, { startsIn }: BudgetSuggestions) =>
+  fund !== null && fund.activeFrom !== startsIn.periodStart;
+
 /** Which of the budgets sent a refusal is about, whichever half of the server refused it. */
 const refusedAt = (error: unknown): number | null => {
   if (!(error instanceof ApiClientError)) return null;
@@ -111,42 +117,40 @@ export default function BudgetSetUpPage() {
   const chosen = offered.filter((row) => answerTo(row).chosen);
   const every = inOneGo.length > 0 && inOneGo.every((row) => answerTo(row).chosen);
 
+  /** The budget one row asks for, in the month under way unless its fund starts in another. */
+  const budgetFor = (row: BudgetSuggestion, activeFrom: string) => {
+    const answer = answerTo(row);
+    const amount = amountIn(row, answer);
+    const about = { categoryId: row.categoryId, currency: row.currency, periodUnit: "month" };
+    return answer.way === "fund" && row.fund
+      ? {
+          ...about,
+          activeFrom: row.fund.activeFrom,
+          // What it puts aside each month is worked out from the target, as
+          // it is for one made on Budgets.
+          amount: "0",
+          rollover: true,
+          targetAmount: amount,
+          targetDate: row.fund.targetDate,
+          targetRepeatMonths: row.fund.targetRepeatMonths,
+        }
+      : { ...about, activeFrom, amount };
+  };
+
   const save = useMutation({
-    mutationFn: ({ picked, activeFrom }: { picked: BudgetSuggestion[]; activeFrom: string }) => {
-      const budgets = picked.map((row) => {
-        const answer = answerTo(row);
-        const amount = amountIn(row, answer);
-        const about = {
-          categoryId: row.categoryId,
-          currency: row.currency,
-          periodUnit: "month",
-          activeFrom,
-        };
-        return answer.way === "fund" && row.fund
-          ? {
-              ...about,
-              // What it puts aside each month is worked out from the target, as
-              // it is for one made on Budgets.
-              amount: "0",
-              rollover: true,
-              targetAmount: amount,
-              targetDate: row.fund.targetDate,
-              targetRepeatMonths: row.fund.targetRepeatMonths,
-            }
-          : { ...about, amount };
-      });
-      return api<{ budgets: BudgetPlan[] }>(
+    mutationFn: ({ budgets }: ToSave) =>
+      api<{ budgets: BudgetPlan[] }>(
         "/api/v1/budget-plans:bulkCreate",
         json({ budgets, idempotencyKey: retainedIdempotencyKey(keys.current, budgets) }),
-      );
-    },
+      ),
     onMutate: () => setNotice(null),
-    onSuccess: ({ budgets }, { activeFrom }) => {
+    onSuccess: ({ budgets }, { budgets: sent }) => {
+      const months = [...new Set(sent.map(({ activeFrom }) => activeFrom))].sort();
       keys.current.clear();
       setAnswers(new Map());
       setNotice({
         kind: "success",
-        message: `${formatCount(budgets.length)} ${budgets.length === 1 ? "budget" : "budgets"} set, from ${startInSentence(monthStarts, "month", activeFrom)}.`,
+        message: `${formatCount(budgets.length)} ${budgets.length === 1 ? "budget" : "budgets"} set, from ${listed(months.map((month) => startInSentence(monthStarts, "month", month)))}.`,
         link: {
           to: { pathname: "/budgets", search: betweenPages(location.search) },
           label: "See them on Budgets",
@@ -196,7 +200,11 @@ export default function BudgetSetUpPage() {
           onSubmit={(event) => {
             event.preventDefault();
             if (!save.isPending && chosen.length) {
-              save.mutate({ picked: chosen, activeFrom: data.startsIn.periodStart });
+              const { periodStart } = data.startsIn;
+              save.mutate({
+                picked: chosen,
+                budgets: chosen.map((row) => budgetFor(row, periodStart)),
+              });
             }
           }}
         >
@@ -204,7 +212,11 @@ export default function BudgetSetUpPage() {
             From {monthsInWords(monthStarts, data)}. A month with nothing spent counts as zero, so a
             bill paid once in the year is spread over all of it. One large purchase raises an
             average too, so look at the highest month beside it before you keep the figure. Each
-            budget starts in {periodInSentence(monthStarts, "month", data.startsIn.periodStart)}.
+            budget starts in {periodInSentence(monthStarts, "month", data.startsIn.periodStart)}
+            {offered.some((row) => startsLater(row, data))
+              ? ", unless its own line says another month"
+              : ""}
+            .
           </Note>
           {inOneGo.length > 1 ? (
             <label className="check-label">
@@ -266,7 +278,7 @@ export default function BudgetSetUpPage() {
                         <SuggestionRow
                           key={keyOf(row)}
                           row={row}
-                          months={data.months}
+                          data={data}
                           answer={answerTo(row)}
                           refusal={
                             refused && keyOf(refused) === keyOf(row) ? save.error!.message : null
@@ -328,13 +340,13 @@ const UnbrokenMonth = ({ starts, month }: { starts: MonthStarts; month: string }
 
 function SuggestionRow({
   row,
-  months,
+  data,
   answer,
   refusal,
   onChange,
 }: {
   row: BudgetSuggestion;
-  months: number;
+  data: BudgetSuggestions;
   answer: Answer;
   refusal: string | null;
   onChange: (to: Partial<Answer>) => void;
@@ -346,7 +358,11 @@ function SuggestionRow({
   const here = budgets.length > 0;
   const byThen =
     answer.way === "fund" && fund
-      ? `By ${formatDate(fund.targetDate)}, and every ${repeatInWords(fund.targetRepeatMonths)} after.`
+      ? `By ${formatDate(fund.targetDate)}, and every ${repeatInWords(fund.targetRepeatMonths)} after.${
+          startsLater(row, data)
+            ? ` Starts in ${periodInSentence(monthStarts, "month", fund.activeFrom)}.`
+            : ""
+        }`
       : null;
   return (
     <tr>
@@ -382,7 +398,7 @@ function SuggestionRow({
         <UnbrokenMonth starts={monthStarts} month={row.highest.periodStart} />
       </td>
       <td data-label="Months with spending">
-        {formatCount(row.monthsWithSpending)} of {formatCount(months)}
+        {formatCount(row.monthsWithSpending)} of {formatCount(data.months)}
       </td>
       {here ? (
         <td colSpan={2}>

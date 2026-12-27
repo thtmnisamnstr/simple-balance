@@ -138,11 +138,13 @@ integration("budgets suggested from what was spent", () => {
       await books.spend(`2026-0${month}-08`, "80.00", groceries.id);
     }
     expect((await suggestionFor(books, "Insurance"))!.fund).toEqual({
+      activeFrom: "2026-06-01",
       targetAmount: "600",
       targetDate: "2026-09-15",
       targetRepeatMonths: 6,
     });
     expect((await suggestionFor(books, "Holiday"))!.fund).toEqual({
+      activeFrom: "2026-06-01",
       targetAmount: "1200",
       targetDate: "2026-07-20",
       targetRepeatMonths: 12,
@@ -170,6 +172,41 @@ integration("budgets suggested from what was spent", () => {
     await books.spend("2026-06-03", "75.00", license.id);
     expect((await suggestionFor(books, "License"))!.fund).toMatchObject({
       targetDate: "2027-06-03",
+    });
+  });
+
+  it("starts a fund the month after when this month's bill is paid, so it is not charged with it", async () => {
+    const books = await settled();
+    const [insurance, holiday] = [await books.category("Insurance"), await books.category("Trip")];
+    await books.spend("2025-06-03", "1200.00", insurance.id);
+    await books.spend("2026-06-03", "1200.00", insurance.id);
+    await books.spend("2025-09-20", "1200.00", holiday.id);
+    const { startsIn, suggestions } = await suggest(books);
+    expect(startsIn.periodStart).toBe("2026-06-01");
+    const place = { currency: "USD", periodUnit: "month", activeFrom: startsIn.periodStart };
+    const planFor = (id: string) => ({
+      ...place,
+      categoryId: id,
+      amount: "0",
+      rollover: true,
+      ...suggestions.find(({ categoryId }) => categoryId === id)!.fund!,
+    });
+    await createBudgetPlans(books.actor, {
+      budgets: [planFor(insurance.id), planFor(holiday.id)],
+      idempotencyKey: nextKey(),
+    });
+    const { periods } = await getBudgetReport(books.actor, { start: "2026-06-01" });
+    const june = periods.find(({ periodStart }) => periodStart === "2026-06-01")!.rows;
+    expect(june.find(({ category }) => category === "Insurance")).toMatchObject({
+      limit: null,
+      actual: "1200",
+    });
+    expect(june.find(({ category }) => category === "Trip")).toMatchObject({ limit: "300" });
+    vi.setSystemTime(new Date("2026-07-10T12:00:00Z"));
+    const [july] = (await getBudgetReport(books.actor, { start: "2026-07-01" })).periods;
+    expect(july!.rows.find(({ category }) => category === "Insurance")).toMatchObject({
+      limit: "100",
+      goal: { dueDate: "2027-06-03", perPeriod: "100", saved: "100" },
     });
   });
 

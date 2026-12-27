@@ -39,6 +39,13 @@ const MONTHS_LOOKED_AT = 12;
 const MOST_TIMES_A_YEAR = 4;
 
 type SuggestedFund = {
+  /**
+   * The month to start it in: the one under way, or the next where this month's
+   * bill is already paid. A fund is charged with everything spent in a month it
+   * covers, so one begun beside a $1,200 bill nobody had saved for opened that
+   * much short and asked $192 a month for the next one, which is $100 a month.
+   */
+  activeFrom: string;
   targetAmount: string;
   /** The day the next one is due, going by the last. */
   targetDate: string;
@@ -69,7 +76,7 @@ export type BudgetSuggestionsView = {
   months: number;
   start: string | null;
   end: string | null;
-  /** The month a budget set up from this would start in. */
+  /** The month a budget set up from this starts in, but for a fund that names its own. */
   startsIn: PeriodView;
   /**
    * With no finished month to go by, the last day of the first one there will
@@ -122,6 +129,7 @@ function fundFor(
   let turn = 1;
   while (dueDateAfter(last.lastSpent, targetRepeatMonths, turn) < running.start) turn += 1;
   return {
+    activeFrom: last.key === running.key ? addPeriods("month", running.key, 1) : running.key,
     targetAmount: canonicalDecimal(highest.spent),
     targetDate: dueDateAfter(last.lastSpent, targetRepeatMonths, turn),
     targetRepeatMonths,

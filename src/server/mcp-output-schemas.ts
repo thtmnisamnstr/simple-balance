@@ -2297,7 +2297,9 @@ export const budgetSuggestionsResultSchema = z.object({
   end: isoDateSchema.nullable().describe("The last day of the last of them."),
   startsIn: z
     .object(periodDaysSchema)
-    .describe("The month under way, to start a budget in. Its periodStart is the activeFrom."),
+    .describe(
+      "The month under way, to start a budget in. Its periodStart is the activeFrom, but for a fund, which names its own.",
+    ),
   firstMonthEnds: isoDateSchema
     .nullable()
     .describe(
@@ -2327,6 +2329,9 @@ export const budgetSuggestionsResultSchema = z.object({
         .describe("The average at the currency's own precision, for a monthly budget."),
       fund: z
         .object({
+          activeFrom: periodKeySchema.describe(
+            "The month to start it in, as periodStart names one. It is the month after the one under way where this month's bill is already paid: started any sooner, the fund would be charged with a bill it never saved for and ask too much every month after.",
+          ),
           targetAmount: z.string(),
           targetDate: isoDateSchema,
           targetRepeatMonths: z.number().int(),

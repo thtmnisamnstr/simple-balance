@@ -60,7 +60,12 @@ const history = (over: Partial<BudgetSuggestions> = {}): BudgetSuggestions => ({
       },
       monthsWithSpending: 2,
       monthly: { amount: "125" },
-      fund: { targetAmount: "750", targetDate: "2027-02-14", targetRepeatMonths: 6 },
+      fund: {
+        activeFrom: "2027-01-01",
+        targetAmount: "750",
+        targetDate: "2027-02-14",
+        targetRepeatMonths: 6,
+      },
     }),
   ],
   uncategorized: [],
@@ -178,6 +183,34 @@ describe("setting budgets from what was spent", () => {
         ],
       },
     });
+  });
+
+  it("starts a fund the month after when this month's bill is paid, and says so", async () => {
+    const paid = history();
+    paid.suggestions[2]!.fund = {
+      activeFrom: "2027-02-01",
+      targetAmount: "750",
+      targetDate: "2027-07-09",
+      targetRepeatMonths: 6,
+    };
+    const writes = serve(paid);
+    await screen.findByRole("table");
+    expect(rowFor("Insurance").getByRole("textbox")).toHaveAccessibleDescription(
+      "By Jul 9, 2027, and every 6 months after. Starts in February 2027.",
+    );
+    expect(screen.getByText(/your last 12 finished months/)).toHaveTextContent(
+      /Each budget starts in January 2027, unless its own line says another month\.$/,
+    );
+    choose("Groceries");
+    choose("Insurance");
+    fireEvent.click(screen.getByRole("button", { name: "Save 2 budgets" }));
+    expect(
+      await screen.findByText(/2 budgets set, from January 2027 and February 2027\./),
+    ).toBeInTheDocument();
+    expect(writes[0]!.body.budgets).toMatchObject([
+      { categoryId: groceries, activeFrom: "2027-01-01" },
+      { categoryId: insurance, activeFrom: "2027-02-01" },
+    ]);
   });
 
   it("sends every one that was chosen in one request, with the amount somebody typed", async () => {

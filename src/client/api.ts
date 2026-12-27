@@ -1696,7 +1696,12 @@ export type BudgetSuggestion = {
   highest: { amount: string } & PeriodDays;
   monthsWithSpending: number;
   monthly: { amount: string };
-  fund: { targetAmount: string; targetDate: string; targetRepeatMonths: number } | null;
+  fund: {
+    activeFrom: string;
+    targetAmount: string;
+    targetDate: string;
+    targetRepeatMonths: number;
+  } | null;
   budgets: { id: string; periodUnit: BudgetPeriodUnitName; activeFrom: string }[];
   coveredBy: { groupId: string; name: string } | null;
 };

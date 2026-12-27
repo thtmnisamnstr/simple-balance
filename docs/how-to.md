@@ -823,7 +823,8 @@ its highest month, and how many months had any spending.
    the same way, which is what the highest month is there to show you.
 3. For a category you spend on in only a few months of the year, **Save up for
    it** is offered in place of **Every month**, with the amount, the date and
-   how often it comes back already filled in.
+   how often it comes back already filled in. If you have paid this month's
+   already, saving for the next one starts next month, and the line says so.
 
 A category that has a budget is listed underneath and left alone. If your first
 month has not finished, the page says when it does.
