@@ -149,9 +149,13 @@ The departures, all on the read side, all deliberate:
    and no figure in it, below something narrower. What it passed over is handed
    back as `linesAbove` and shown, because it is not imported. It never looks
    past a first line that will do, nor past one holding every heading the caller
-   has already mapped, so a file that imported before is read the same way.
-   **House.** *Checked by:* `tests/csv-layout.test.ts` ("where a file's headings
-   are").
+   has already mapped, so a file that imported before is read the same way. A
+   file that starts with a transaction, as Wells Fargo's and TD's do, has no
+   headings to find, and is given `Column 1`, `Column 2` and so on: its first
+   transaction was taken for them and was in none of the rows. **House.**
+   *Checked by:* `tests/csv-layout.test.ts` ("where a file's headings are"), and
+   `tests/integration/csv-layouts.integration.test.ts` ("brings in the first
+   transaction of a file with no headings").
 6. **A blank field past the last heading is nothing.** Chase ends every row with
    a comma its headings do not have, and each was reported as a fault. A row
    with something in that field still is, and it is staged asking for its amount

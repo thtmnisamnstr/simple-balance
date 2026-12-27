@@ -1,5 +1,5 @@
 import { describeCsv, type CsvPreview } from "../shared/csv.js";
-import { findCsvTable } from "./csv-layout.js";
+import { findCsvTable, type CsvTable } from "./csv-layout.js";
 import { CSV_WORKER, readCsv, type CsvReading, type ParsedCsv } from "./csv-worker.js";
 import { readFileOffThread } from "./read-in-worker.js";
 
@@ -9,6 +9,21 @@ const read = (reading: CsvReading): Promise<ParsedCsv> =>
     reading,
     readCsv,
   );
+
+/** What is wrong with a row is said by its line in the file, which has no line for headings put on it. */
+async function readTable(
+  { csv, delimiter, headingsAdded }: Omit<CsvTable, "linesAbove">,
+  rows: Pick<CsvReading, "maxRows" | "firstRows">,
+): Promise<ParsedCsv> {
+  const parsed = await read({ csv, delimiter, ...rows });
+  if (!headingsAdded) return parsed;
+  return {
+    ...parsed,
+    errors: parsed.errors.map((error) =>
+      error.row === undefined ? error : { ...error, row: error.row - 1 },
+    ),
+  };
+}
 
 /**
  * A whole CSV file, parsed off the one thread that answers everybody.
@@ -27,8 +42,8 @@ export async function parseCsvFile(
   maxRows: number,
   mapped?: readonly string[],
 ): Promise<ParsedCsv & { linesAbove: string[] }> {
-  const { csv, delimiter, linesAbove } = findCsvTable(file, mapped);
-  return { ...(await read({ csv, delimiter, maxRows })), linesAbove };
+  const { linesAbove, ...table } = findCsvTable(file, mapped);
+  return { ...(await readTable(table, { maxRows })), linesAbove };
 }
 
 /**
@@ -36,9 +51,9 @@ export async function parseCsvFile(
  * for each delimiter it tries, however few rows it is asked for.
  */
 export async function previewCsvFile(file: string, firstRows = 25): Promise<CsvPreview> {
-  const { csv, delimiter, linesAbove } = findCsvTable(file);
+  const { linesAbove, ...table } = findCsvTable(file);
   return describeCsv({
-    ...(await read({ csv, delimiter, maxRows: firstRows, firstRows })),
+    ...(await readTable(table, { maxRows: firstRows, firstRows })),
     linesAbove: linesAbove.length,
   });
 }

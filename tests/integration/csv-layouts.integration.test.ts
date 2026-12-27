@@ -230,6 +230,30 @@ integration("files laid out by somebody else", () => {
     expect(await balances(actor)).toEqual({ Dollars: 0 });
   });
 
+  it("brings in the first transaction of a file with no headings", async () => {
+    const actor = await person();
+    const { id } = await account(actor, "Checking");
+    const csv = [
+      '"01/15/2026","-5.75","*","","STORE"',
+      '"01/14/2026","-120.00","*","","FUEL"',
+      '"01/13/2026","1500.00","*","","PAYROLL"',
+    ].join("\n");
+    const { headers, rows } = await previewCsvAccounts(actor, { csv });
+    expect([headers, rows[0]]).toEqual([
+      ["Column 1", "Column 2", "Column 3", "Column 4", "Column 5"],
+      expect.objectContaining({ "Column 1": "01/15/2026", "Column 5": "STORE" }),
+    ]);
+    const mapping = { date: "Column 1", amount: "Column 2", payee: "Column 5" };
+    const { stagedIds } = await stage(actor, csv, { mapping, defaultAccountId: id });
+    await commitAll(actor, stagedIds);
+    expect((await listAccounts(actor))[0]!.balance).toBe("1374.25");
+    // The next month's starts with another transaction and is known all the same.
+    const next = await previewCsvAccounts(actor, {
+      csv: '"02/15/2026","-6.00","*","","STORE"\n"02/16/2026","-7.00","*","","FUEL"',
+    });
+    expect(next.remembered).toEqual([expect.objectContaining({ accountId: id })]);
+  });
+
   it("asks for the amount of a row a comma without quotes has cut in two", async () => {
     const actor = await person();
     const { id } = await account(actor, "Checking");

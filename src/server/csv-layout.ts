@@ -62,13 +62,13 @@ const readsAsHeadings = (cells: readonly string[]) => {
   return keys.some((key) => dateHeadings.has(key)) && keys.some((key) => moneyHeadings.has(key));
 };
 
-const holdsValue = (cell: string) =>
+const holdsDay = (cell: string) =>
   /\d/.test(cell) &&
-  (readCsvDay(cell, "YMD") ??
-    readCsvDay(cell, "MDY") ??
-    readCsvDay(cell, "DMY") ??
-    readCsvAmount(cell, ".") ??
-    readCsvAmount(cell, ",")) !== null;
+  (readCsvDay(cell, "YMD") ?? readCsvDay(cell, "MDY") ?? readCsvDay(cell, "DMY")) !== null;
+
+const holdsValue = (cell: string) =>
+  holdsDay(cell) ||
+  (/\d/.test(cell) && (readCsvAmount(cell, ".") ?? readCsvAmount(cell, ",")) !== null);
 
 export type CsvTable = {
   /** The file from its row of headings on. */
@@ -77,6 +77,8 @@ export type CsvTable = {
   delimiter?: string;
   /** The lines before the headings, blank ones included. */
   linesAbove: string[];
+  /** Whether the headings are ones put on a file that starts with a transaction. */
+  headingsAdded?: boolean;
 };
 
 /**
@@ -91,14 +93,15 @@ export function findCsvTable(csv: string, mapped: readonly string[] = []): CsvTa
   const text = csv.startsWith("\ufeff") ? csv.slice(1) : csv;
   const head = text.slice(0, HEADING_CHARACTERS);
   const linesOf = (delimiter?: string) => {
-    const lines: { cells: string[]; start: number }[] = [];
+    const lines: { cells: string[]; start: number; delimiter: string }[] = [];
     let start = 0;
     Papa.parse<string[]>(head, {
       delimiter,
       newline: csvNewline(head),
       preview: HEADING_LINES,
       step: ({ data, meta }) => {
-        lines.push({ cells: data.map((cell) => cell.trim()), start });
+        const cells = data.map((cell) => cell.trim());
+        lines.push({ cells, start, delimiter: meta.delimiter });
         start = meta.cursor;
       },
     });
@@ -123,6 +126,24 @@ export function findCsvTable(csv: string, mapped: readonly string[] = []): CsvTa
     const line = linesOf(delimiter).find(({ cells }) => readsAsHeadings(cells));
     if (line) return from(line.start, delimiter);
   }
+  // Wells Fargo and TD write no headings, and the first transaction was taken for
+  // them: it named the columns and was in none of the rows.
+  const second = sniffed.slice(sniffed.indexOf(first) + 1).find(({ cells }) => cells.some(Boolean));
+  const day = first.cells.findIndex(holdsDay);
+  const isEntry =
+    day >= 0 &&
+    first.cells.some((cell, at) => at !== day && holdsValue(cell)) &&
+    (!second || holdsDay(second.cells[day] ?? ""));
+  const headings = first.cells.map((_, at) => `Column ${at + 1}`).join(first.delimiter);
+  const ending = /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
+  const unfound: CsvTable = isEntry
+    ? {
+        csv: `${headings}${ending}${text}`,
+        delimiter: first.delimiter,
+        linesAbove: [],
+        headingsAdded: true,
+      }
+    : whole;
   // Headings in a language nobody listed: the first line as wide as the table
   // that holds no day and no figure, below something narrower. A first line as
   // wide as the rest is the headings, however its cells would split at some
@@ -130,7 +151,7 @@ export function findCsvTable(csv: string, mapped: readonly string[] = []): CsvTa
   const filledIn = (lines: readonly { cells: string[] }[]) =>
     lines.map(({ cells }) => cells.filter(Boolean).length);
   const already = filledIn(sniffed.slice(sniffed.indexOf(first)));
-  if (already[0]! > 1 && already[0]! >= Math.max(...already) - 1) return whole;
+  if (already[0]! > 1 && already[0]! >= Math.max(...already) - 1) return unfound;
   for (const delimiter of delimiters) {
     const lines = linesOf(delimiter).filter(({ cells }) => cells.some(Boolean));
     const filled = filledIn(lines);
@@ -145,7 +166,7 @@ export function findCsvTable(csv: string, mapped: readonly string[] = []): CsvTa
     );
     if (at > 0) return from(lines[at]!.start, delimiter);
   }
-  return whole;
+  return unfound;
 }
 
 /**

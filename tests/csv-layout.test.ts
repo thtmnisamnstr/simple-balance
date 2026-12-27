@@ -10,8 +10,9 @@ import {
   readCsvLayout,
   suggestCsvLayout,
 } from "../src/server/csv-layout.js";
+import { parseCsvFile } from "../src/server/csv-parse.js";
 import { readCsv } from "../src/server/csv-worker.js";
-import { normalizeCsvRows, type CsvMapping } from "../src/shared/csv.js";
+import { csvFileLine, normalizeCsvRows, type CsvMapping } from "../src/shared/csv.js";
 
 /**
  * Small files with the headings real ones have. The exports themselves are
@@ -94,6 +95,37 @@ describe("where a file's headings are", () => {
       "2026-01-03,Kauppa,munat; 2.50; leipä",
     );
     expect(read(file)).toMatchObject({ headers: ["Pvm", "Saaja", "Viesti"], linesAbove: [] });
+  });
+
+  it("puts headings on a file that starts with its first transaction, and keeps that", async () => {
+    for (const [ending, file] of [
+      ["\n", ['"01/15/2026","-5.75","*","","STORE"', '"01/14/2026","-120.00","*","","FUEL"']],
+      ["\r\n", ["15.01.2026;STORE;-5,75", "16.01.2026;FUEL;-120,00"]],
+      ["\r", ["01/15/2026,STORE,5.75,,94.25", "01/16/2026,PAY,,100.00,194.25"]],
+    ] as const) {
+      const { headers, rows, linesAbove } = await parseCsvFile(file.join(ending), 10);
+      expect(headers.slice(0, 3)).toEqual(["Column 1", "Column 2", "Column 3"]);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]!["Column 1"]).toMatch(/15/);
+      expect(linesAbove).toEqual([]);
+    }
+    // Sent back by the names it was given, and by a client from before they were.
+    const file = lines("01/15/2026,STORE,-5.75", "01/16/2026,FUEL,-9.00,x");
+    const again = await parseCsvFile(file, 10, ["Column 1", "Column 2", "Column 3"]);
+    expect(again.rowCount).toBe(2);
+    expect(again.errors.map((error) => csvFileLine(error))).toEqual([2]);
+    expect((await parseCsvFile(file, 10, ["01/15/2026", "-5.75"])).rowCount).toBe(1);
+  });
+
+  it("puts none above headings it does not know, or below a line that is not an entry", () => {
+    expect(read(lines("Pvm,Saaja,Summa", "2026-01-02,Kauppa,-1.00")).headers[0]).toBe("Pvm");
+    expect(read(lines("2026-01-31,100.00,Saldo", "Pvm,Saaja,Summa")).headers[0]).toBe("2026-01-31");
+    const summary = ["2026-01-01;100.00", "2026-01-31;90.00"];
+    const under = ["Pvm;Saaja;Viesti;Summa;Saldo", "2026-01-02;Kauppa;maito;-10.00;90.00"];
+    expect(read(lines(...summary, ...under))).toMatchObject({
+      headers: ["Pvm", "Saaja", "Viesti", "Summa", "Saldo"],
+      linesAbove: summary,
+    });
   });
 
   // What worked before any of this was looked for has to be read the same way.
