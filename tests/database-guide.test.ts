@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { repoRoot, sourceFiles } from "./support/source.js";
@@ -320,5 +320,20 @@ describe("3.7 — a join between two of somebody's tables names the owner", () =
     const joins = ownedJoins();
     expect(joins.filter((join) => join.spelling === "sql").length).toBeGreaterThan(25);
     expect(joins.filter((join) => join.spelling === "builder").length).toBeGreaterThan(5);
+  });
+
+  /**
+   * A helper given the row to ask about (`stillHere(sql`s`, …)`) can be put
+   * anywhere, and inside a window or a `materialized` a cluster refuses it.
+   */
+  it("by value, in a question asked of a row somebody else names", () => {
+    const taken = readdirSync(path.join(repoRoot, "src/server/services"))
+      .filter((file) => file.endsWith(".ts"))
+      .flatMap((file) =>
+        [
+          ...read(`src/server/services/${file}`).matchAll(/user_id\s*=\s*\$\{[^}]*\}\.user_id/g),
+        ].map((match) => `${file}: ${match[0]}`),
+      );
+    expect(taken).toEqual([]);
   });
 });

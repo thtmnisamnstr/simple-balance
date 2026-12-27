@@ -461,7 +461,9 @@ integration tier against a cluster, which `docs/citus.md` says how to do.
 The review queue is held to more. What it asks about its rows uses `grouping
 sets`, which a cluster takes only in a query it can send to one person's shard
 whole, so every table in one is held to the owner as a value and none asks the
-row beside it whose it is.
+row beside it whose it is. So is a helper given the row to ask about, because
+whoever calls it can put it where a cluster refuses the other: reconciling did,
+and every page of it was an error on a cluster.
 
 *Checked by:* `tests/database-guide.test.ts`, over the raw SQL and the builder
 both, and `tests/queue-owner-by-value.test.ts` for the queue.

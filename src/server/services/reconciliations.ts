@@ -520,12 +520,12 @@ async function waitingRows(db: Executor, actor: Actor, accountId: string, throug
  * Asked of the postings and not of the row's status, because an entry may be
  * deleted or moved to another account long after its row was dealt with.
  */
-const stillHere = (row: SQL, accountId: string) => sql`(
+const stillHere = (actor: Actor, row: SQL, accountId: string) => sql`(
   ${row}.status = 'staged'
   or (${row}.status = 'joined' and ${row}.committed_transaction_id is null)
   or exists (
     select 1 from posting p
-    where p.user_id = ${row}.user_id
+    where p.user_id = ${actor.userId}
       and p.account_id = ${accountId}::uuid
       and p.transaction_id in (${row}.committed_transaction_id, ${row}.duplicate_of_id)
     group by p.transaction_id
@@ -547,7 +547,7 @@ const standsFor = (actor: Actor, accountId: string, batchId: SQL) => {
   return sql`(
     exists (
       select 1 from staged_transaction ${row}
-      where ${ofIt} and ${draftIsOn(sql`${row}.draft`, accountId)} and ${stillHere(row, accountId)}
+      where ${ofIt} and ${draftIsOn(sql`${row}.draft`, accountId)} and ${stillHere(actor, row, accountId)}
     )
     or not exists (
       select 1 from staged_transaction ${row}
@@ -557,7 +557,7 @@ const standsFor = (actor: Actor, accountId: string, batchId: SQL) => {
           coalesce(${row}.draft ->> 'fromAccountId', ${row}.draft ->> 'toAccountId') is not null
           and not exists (
             select 1 from statement_balance about
-            where about.user_id = ${row}.user_id
+            where about.user_id = ${actor.userId}
               and about.import_batch_id = ${row}.import_batch_id
               and about.account_id::text in (
                 ${row}.draft ->> 'fromAccountId', ${row}.draft ->> 'toAccountId'
@@ -589,7 +589,7 @@ async function missingRows(
   const { rows } = await db.execute<QueueRow>(sql`
     with line as materialized (
       select s.id, s.draft, ${dayOf(sql`s`)} as day, b.id as batch_id,
-        b.created_at as brought_at, ${stillHere(sql`s`, accountId)} as here,
+        b.created_at as brought_at, ${stillHere(actor, sql`s`, accountId)} as here,
         case ${accountId}
           when s.draft ->> 'fromAccountId' then
             -coalesce(${draftAmount("amount", sql`s.draft`)}, ${draftAmount("sourceAmount", sql`s.draft`)})
