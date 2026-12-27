@@ -18,14 +18,14 @@ If the last of a difference cannot be found, one entry records it. It counts as
 neither income nor spending until you file it under a category, and reports show
 it on a line of its own, **Balance adjustments**. **Update balance** does the
 same on any account without a statement: say what your pension or your cash
-holds today, and the difference is recorded. Set it again the same day and the
-last one counts.
+holds today, and the difference is recorded. What you spend later that day comes
+after it. Set it again the same day and the last one counts.
 
 Each account then says the day it was last reconciled to and how many entries
 since are not. Changing an entry that alters a balance you agreed says so before
 you save. Nothing is locked, and nothing changes by itself: the reconciliation
 says how far out it is and what changed, and offers to bring its adjustment into
-line.
+line, or sends you to the earlier reconciliation where that is what changed.
 
 An agent with `ledger:stage` can prepare a reconciliation. Finishing one takes
 `ledger:write`.
