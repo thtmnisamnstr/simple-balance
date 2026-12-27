@@ -154,9 +154,14 @@ The departures, all on the read side, all deliberate:
    are").
 6. **A blank field past the last heading is nothing.** Chase ends every row with
    a comma its headings do not have, and each was reported as a fault. A row
-   with something in that field still is. Nor is a file faulted for being one
-   field short on every row alike, which is how Firefly III writes its own.
-   **House.** *Checked by:* `tests/csv-parse.test.ts`.
+   with something in that field still is, and it is staged asking for its amount
+   (`rowsRunOver`, `src/server/csv-layout.ts`): `Rent,-1,200.00` with no quotes
+   is an amount of -1 that looks right. Every row alike is a column the file
+   never named and is read as it stands, unless the figure goes on in the value
+   after it. Nor is a file faulted for being one field short on every row alike,
+   which is how Firefly III writes its own. **House.** *Checked by:*
+   `tests/csv-parse.test.ts`, and `tests/integration/csv-layouts.integration.test.ts`
+   ("asks for the amount of a row a comma without quotes has cut in two").
 
 ## 3. Bytes
 

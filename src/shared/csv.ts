@@ -596,6 +596,8 @@ export type CsvNormalizeOptions = {
   mapping: CsvMapping;
   /** Whether the file writes money out with no minus, so that one says something else. */
   outUnsigned?: boolean;
+  /** Whether a row's values may be under the wrong headings. */
+  runsOver?: (row: Record<string, string>) => boolean;
   defaultAccountId?: string;
   accountOf?: (row: Record<string, string>) => CsvRowAccount;
   dateFormat: CsvDateFormat;
@@ -793,7 +795,14 @@ export function normalizeCsvRows(
       amount = null;
     }
 
-    if (!amount || !positiveDecimalStringSchema.safeParse(amount).success) {
+    if (options.runsOver?.(row)) {
+      amount = null;
+      issues.push({
+        field: "amount",
+        message:
+          "This row has more values than the file has headings, as one does with a comma in an amount and no quotes around it. Check it against the file, then fill in its amount.",
+      });
+    } else if (!amount || !positiveDecimalStringSchema.safeParse(amount).success) {
       issues.push({ field: "amount", message: "A non-zero amount is required" });
     }
 

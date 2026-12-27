@@ -22,7 +22,7 @@ import {
   type CsvDateFormat,
 } from "../shared/csv-cells.js";
 import { currencyCodeSchema } from "../shared/domain.js";
-import { csvNewline } from "./csv-worker.js";
+import { csvNewline, EXTRA } from "./csv-worker.js";
 import { validationError } from "./services/errors.js";
 
 /**
@@ -568,6 +568,34 @@ export function csvEntries(
     }
   }
   return { rows, fees, openings, about, ...leftOut };
+}
+
+/**
+ * Which rows have more values than the file has headings, so that the amount may
+ * be another value or a part of one.
+ *
+ * `Rent,-1,200.00` with no quotes is an amount of -1, and it looks right. Every
+ * row alike is a file with a column it never named, unless the figure goes on in
+ * the value after it, as `-12,50` does in a file of nothing else.
+ */
+export function rowsRunOver(rows: readonly CsvRow[], mapping: CsvMapping) {
+  const extra = (row: CsvRow) => [(row[EXTRA] as string | string[] | undefined) ?? []].flat();
+  const alike =
+    rows.length > 1 && rows.every((row) => extra(row).length === extra(rows[0]!).length);
+  const figures = [mapping.amount, mapping.debit, mapping.credit];
+  const isCut = (row: CsvRow) => {
+    const cells = Object.entries(row).flatMap(([heading, value]) =>
+      [value].flat().map((cell) => ({ heading, cell })),
+    );
+    return cells.some(
+      ({ heading, cell }, at) =>
+        figures.includes(heading) &&
+        /^\D*\d+$/.test(cell) &&
+        /^\d{1,3}(?:\.\d+)?$/.test(cells[at + 1]?.cell ?? ""),
+    );
+  };
+  return (row: CsvRow) =>
+    extra(row).length > 0 && ((!alike && extra(row).some(Boolean)) || isCut(row));
 }
 
 /** Whether any row says money out beside an amount with no minus. */

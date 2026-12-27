@@ -81,6 +81,7 @@ import {
   csvStatusValues,
   feeIsNegative,
   outIsUnsigned,
+  rowsRunOver,
   readCsvLayout,
   rowsThatMoved,
   suggestCsvLayout,
@@ -1199,6 +1200,7 @@ function mappedReading(
   const { mapping, decimalSeparator } = layout;
   const { rows, fees, openings, about, ...leftOut } = csvEntries(fileRows, headers, layout);
   const outUnsigned = outIsUnsigned(rows, layout);
+  const runsOver = rowsRunOver(fileRows, mapping);
   const { fee, feeCategory } = mapping;
   const feeMapping: CsvMapping | null = fee
     ? {
@@ -1210,7 +1212,12 @@ function mappedReading(
       }
     : null;
   const feeDraft = (row: CsvRow, accountOf: (row: CsvRow) => CsvRowAccount): CsvStageRow => {
-    const [read] = normalizeCsvRows([row], { ...layout, mapping: feeMapping!, accountOf });
+    const [read] = normalizeCsvRows([row], {
+      ...layout,
+      mapping: feeMapping!,
+      runsOver,
+      accountOf,
+    });
     const reference = csvCell(row, mapping.externalId).trim();
     const said = {
       description: "Fee",
@@ -1236,7 +1243,7 @@ function mappedReading(
       return kept.flatMap((row): CsvStageRow[] =>
         fees.has(row)
           ? [feeDraft(row, accountOf)]
-          : normalizeCsvRows([row], { ...layout, outUnsigned, accountOf }),
+          : normalizeCsvRows([row], { ...layout, outUnsigned, runsOver, accountOf }),
       );
     },
     categoryColumn: mapping.category,

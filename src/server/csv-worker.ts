@@ -28,7 +28,7 @@ export type CsvReading = {
 };
 
 /** What Papa keeps the fields past the last heading under. */
-const EXTRA = "__parsed_extra";
+export const EXTRA = "__parsed_extra";
 
 /**
  * What ends a line, or nothing to have Papa work it out. Papa takes one ending
@@ -50,12 +50,14 @@ export function readCsv({ csv, maxRows, firstRows = 0, delimiter }: CsvReading):
   });
   // Chase ends every row with a comma its headings do not have. A blank field
   // past the last heading is nothing at all, so it is neither kept on the row
-  // nor reported about each of them.
+  // nor reported about each of them. A row that has one where the rest do not is
+  // kept with it, because the comma may be one inside a value (`rowsRunOver`).
   const padded = new Set<number>();
+  const alike = data.every((row) => row[EXTRA]?.length === data[0]![EXTRA]?.length);
   for (const [index, row] of data.entries()) {
     const extra: unknown = row[EXTRA];
     if (!Array.isArray(extra) || extra.some(Boolean)) continue;
-    delete row[EXTRA];
+    if (alike) delete row[EXTRA];
     padded.add(index);
   }
   // Firefly III writes a heading more than it writes values, on every row. A

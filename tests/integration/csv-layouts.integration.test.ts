@@ -230,6 +230,64 @@ integration("files laid out by somebody else", () => {
     expect(await balances(actor)).toEqual({ Dollars: 0 });
   });
 
+  it("asks for the amount of a row a comma without quotes has cut in two", async () => {
+    const actor = await person();
+    const { id } = await account(actor, "Checking");
+    const mapping = { date: "Date", payee: "Payee", amount: "Amount" };
+    const staged = async (...lines: string[]) => {
+      const { sample, stagedIds } = await stage(actor, lines.join("\n"), {
+        mapping,
+        defaultAccountId: id,
+      });
+      const ready = sample.map(({ draft }) => (draft ? draft.amount : "asks"));
+      return { sample, stagedIds, ready };
+    };
+    const odd = await staged(
+      "Date,Payee,Amount",
+      "2026-03-01,Cafe,-4.50",
+      "2026-03-02,Rent,-1,200.00",
+    );
+    expect(odd.ready).toEqual(["4.50", "asks"]);
+    expect(odd.sample[1]!.partial).toMatchObject({ date: "2026-03-02", payee: "Rent" });
+    expect(odd.sample[1]!.partial).not.toHaveProperty("amount");
+    await expect(commitAll(actor, odd.stagedIds)).rejects.toThrow(/complete/);
+
+    // The last column is blank, so nothing is left over at the end of the row.
+    expect(
+      (
+        await staged(
+          "Date,Payee,Amount,Check",
+          "2026-03-03,Cafe,-4.50,",
+          "2026-03-04,Rent,-1,200.00,",
+        )
+      ).ready,
+    ).toEqual(["4.50", "asks"]);
+    // Every row alike, and a decimal comma in each.
+    expect(
+      (await staged("Date,Payee,Amount", "2026-03-05,Cafe,-4,50", "2026-03-06,Shop,-12,75")).ready,
+    ).toEqual(["asks", "asks"]);
+
+    // A column the file has no heading for, or a comma at the end of each row.
+    expect(
+      (
+        await staged(
+          "Date,Payee,Amount",
+          "2026-03-07,Cafe,-4.50,995.50",
+          "2026-03-08,Shop,-12.75,982.75",
+        )
+      ).ready,
+    ).toEqual(["4.50", "12.75"]);
+    expect(
+      (
+        await staged(
+          "Date,Payee,Amount,Balance",
+          "2026-03-09,Cafe,-5,995,",
+          "2026-03-10,Shop,-12,983,",
+        )
+      ).ready,
+    ).toEqual(["5", "12"]);
+  });
+
   it("refuses to guess the order of a date it was not told", async () => {
     const actor = await person();
     const dollars = await account(actor, "Dollars");
