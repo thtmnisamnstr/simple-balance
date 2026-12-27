@@ -295,12 +295,8 @@ export async function canonicalizeStagedDraftPayee(
   };
 }
 
-const enteredFor = (actor: Actor, payees: string[]) =>
-  and(eq(transactions.userId, actor.userId), inArray(transactions.payee, payees));
-
-const waitingFor = (actor: Actor, payees: string[]) =>
+const waitingFor = (payees: string[]) =>
   and(
-    eq(stagedTransactions.userId, actor.userId),
     sql`jsonb_typeof(${stagedTransactions.draft} -> 'payee') = 'string'`,
     inArray(sql<string>`${stagedTransactions.draft} ->> 'payee'`, payees),
   );
@@ -322,8 +318,14 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
   // A payee can be on every entry there is, and one transaction renames them all.
   if (!transaction) {
     expectRows(
-      (await getDb().$count(transactions, enteredFor(actor, sourcePayees))) +
-        (await getDb().$count(stagedTransactions, waitingFor(actor, sourcePayees))),
+      (await getDb().$count(
+        transactions,
+        and(eq(transactions.userId, actor.userId), inArray(transactions.payee, sourcePayees)),
+      )) +
+        (await getDb().$count(
+          stagedTransactions,
+          and(eq(stagedTransactions.userId, actor.userId), waitingFor(sourcePayees)),
+        )),
     );
   }
   return withTransaction(transaction, async (tx) => {
@@ -343,13 +345,15 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     const transactionRows = await tx
       .select()
       .from(transactions)
-      .where(enteredFor(actor, requestedPayees))
+      .where(
+        and(eq(transactions.userId, actor.userId), inArray(transactions.payee, requestedPayees)),
+      )
       .orderBy(transactions.id)
       .for("update");
     const stagedRows = await tx
       .select()
       .from(stagedTransactions)
-      .where(waitingFor(actor, requestedPayees))
+      .where(and(eq(stagedTransactions.userId, actor.userId), waitingFor(requestedPayees)))
       .orderBy(stagedTransactions.id)
       .for("update");
 
@@ -389,7 +393,9 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
             version: sql`${transactions.version} + 1`,
             updatedAt: now,
           })
-          .where(enteredFor(actor, sourcePayees))
+          .where(
+            and(eq(transactions.userId, actor.userId), inArray(transactions.payee, sourcePayees)),
+          )
           .returning()
       : [];
     const updatedStages = stagedRowsBefore.length
@@ -405,7 +411,7 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
             version: sql`${stagedTransactions.version} + 1`,
             updatedAt: now,
           })
-          .where(waitingFor(actor, sourcePayees))
+          .where(and(eq(stagedTransactions.userId, actor.userId), waitingFor(sourcePayees)))
           .returning()
       : [];
 
