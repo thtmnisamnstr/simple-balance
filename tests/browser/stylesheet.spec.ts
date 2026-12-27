@@ -881,3 +881,41 @@ test("a date and a figure that run right to left read in their own order", async
   expect(listed.indexOf("−")).toBe(owed.indexOf("-"));
   await arabic.context().close();
 });
+
+/**
+ * Last in the file, because the two records it makes are in every list after.
+ * A legend, a panel's heading and a sentence in one are each a flex row, whose
+ * items hold their longest word whatever the page says of breaking it.
+ */
+test("nor does an account's or a category's, in a heading, a legend or a sentence", async () => {
+  const name = UNBROKEN.slice(0, 80);
+  const account = await post("/api/v1/accounts", {
+    name,
+    type: "savings",
+    currency: "USD",
+    openingDate: today,
+    openingBalance: "50",
+    inBudget: false,
+  });
+  const category = await post("/api/v1/categories", { name, kind: "expense" });
+  await post("/api/v1/transactions", {
+    idempotencyKey: randomUUID(),
+    draft: {
+      type: "withdrawal",
+      date: today,
+      payee: "Corner Market",
+      amount: "9000",
+      fromAccountId: account.id,
+      categoryId: category.id,
+    },
+  });
+  for (const [url, where] of [
+    ["/budgets", ".panel-header > span"],
+    ["/reports/categories?preset=last-90&bucket=month", ".chart-legend li"],
+    [`/reports/account-statement?accounts=${account.id}`, ".panel-header h2"],
+  ] as const) {
+    await open(page, url, 390);
+    await expect(page.locator(where).filter({ hasText: name }).first()).toBeVisible();
+    expect(await sidewaysBy(page), url).toBe(0);
+  }
+});

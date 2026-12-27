@@ -1001,6 +1001,16 @@ a {
   font-size: 14px;
 }
 
+/* An item in a flex row is never narrower than its longest word, whatever the
+   body says of breaking one, so a name with nowhere to break held the page wide
+   from each of these three. */
+.panel-header > *,
+.alert > div,
+.chart-legend li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .panel-header > span {
   color: var(--muted);
   font-size: 11px;
