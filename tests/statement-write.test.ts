@@ -53,11 +53,34 @@ const linesOf = (rows: readonly StatementRow[], words: (row: StatementRow) => un
 
 const wordsOf = ({ payee, description }: StatementRow) => [payee, description ?? ""];
 
-const expected = (statements: readonly WrittenStatement[]) =>
+type WrittenLine = WrittenStatement["lines"][number];
+
+/**
+ * A line as the entries it is read back as. A QIF split with a part in another
+ * account is a transfer for that part, and an entry each way for the rest.
+ */
+const entriesOf = (line: WrittenLine, format: StatementFormat) => {
+  const { splits, amount, description } = line;
+  if (format !== "qif" || !splits.some(({ other }) => other)) return [{ amount, description }];
+  const said = (part: (typeof splits)[number]) => ({
+    amount: part.amount,
+    description: part.note || description,
+  });
+  const filed = [false, true].flatMap((out) => {
+    const group = splits.filter((part) => !part.other && part.amount.startsWith("-") === out);
+    if (group.length < 2) return group.map(said);
+    return [{ amount: Decimal.sum(...group.map((part) => part.amount)).toFixed(), description }];
+  });
+  return [...filed, ...splits.filter(({ other }) => other).map(said)];
+};
+
+const expected = (statements: readonly WrittenStatement[], format: StatementFormat) =>
   statements
     .flatMap(({ name, lines }) =>
-      lines.map(({ date, amount, payee, description }) =>
-        JSON.stringify([name, date, number(amount), payee, description]),
+      lines.flatMap((line) =>
+        entriesOf(line, format).map(({ amount, description }) =>
+          JSON.stringify([name, line.date, number(amount), line.payee, description]),
+        ),
       ),
     )
     .sort();
@@ -75,13 +98,17 @@ describe("a statement file of our own", () => {
         rows.map(({ row }) => row),
         wordsOf,
       ),
-    ).toEqual(expected(statements));
+    ).toEqual(expected(statements, format));
     // Both halves of every transfer became one row.
     const transfers = demo.entries.filter(
       (entry) => entry.type === "transfer" && !entry.deleted && entry.date <= demo.throughDate,
     );
+    const parts = statements.flatMap(({ lines }) =>
+      lines.flatMap(({ splits }) => splits.filter(({ other }) => other)),
+    );
+    if (format === "qif") expect(parts.length).toBeGreaterThan(0);
     expect(rows.filter(({ row }) => row.other_account && row.other_amount)).toHaveLength(
-      transfers.length,
+      transfers.length + (format === "qif" ? parts.length : 0),
     );
     expect(openings.size).toBe(statements.length);
     for (const { name, opening } of statements) {
