@@ -3,6 +3,7 @@ import Papa from "papaparse";
 import { Client as PgClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
+import { decodeStatementBytes } from "../../src/shared/statement-file.js";
 import { getDb } from "../../src/server/db/client.js";
 import { runMigrations } from "../../src/server/db/migrate.js";
 import { dropScratchDatabase } from "./support/scratch-database.js";
@@ -20,6 +21,7 @@ import {
   getStage,
   listStages,
 } from "../../src/server/services/staging.js";
+import { createTransactionTemplate } from "../../src/server/services/transaction-templates.js";
 import {
   createTransaction,
   setTransactionDeleted,
@@ -1006,6 +1008,36 @@ integration("CSV import and export identification", () => {
     expect(empty.csv).not.toBe("");
     expect(empty.csv.split("\r\n")).toHaveLength(1);
     expect(empty.csv).toBe(populatedHeader);
+  });
+
+  it("keeps a row whose text has what PostgreSQL will not keep", async () => {
+    const lines = "Date,Payee,Amount\r\n2026-03-02,Café Zoë,-4.50\r\n";
+    // UTF-16 without its mark: a NUL after every letter, and no UTF-8.
+    const csv = decodeStatementBytes(Buffer.from(lines, "utf16le"));
+    expect(csv).toContain("\0");
+    const staged = await stageCsv(actor, {
+      csv,
+      fileName: "utf-16.csv",
+      idempotencyKey: "a-utf-16-file-with-no-mark",
+      defaultAccountId: checkingId,
+      dateFormat: "YMD",
+      mapping: { date: "Date", payee: "Payee", amount: "Amount" },
+    });
+    expect(staged).toMatchObject({ validCount: 1, sample: [{ draft: { payee: "Café Zoë" } }] });
+
+    const half = "Lunch \ud83d";
+    const row = await createStage(actor, {
+      draft: { type: "withdrawal", payee: `${half}\0`, legs: [{ note: half }] },
+      rawData: { [half]: half },
+      idempotencyKey: "a-row-with-half-a-character",
+    });
+    expect(row.draft).toMatchObject({ payee: "Lunch \ufffd", legs: [{ note: "Lunch \ufffd" }] });
+    expect(row.rawData).toEqual({ "Lunch \ufffd": "Lunch \ufffd" });
+    const template = await createTransactionTemplate(actor, {
+      name: half,
+      draft: { type: "withdrawal", payee: half },
+    });
+    expect(template).toMatchObject({ name: "Lunch \ufffd", draft: { payee: "Lunch \ufffd" } });
   });
 
   /**

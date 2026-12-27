@@ -37,7 +37,7 @@ import {
   updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { joinTransfer } from "../../src/server/services/transfer-matches.js";
-import { statementFormats } from "../../src/shared/statement-file.js";
+import { decodeStatementBytes, statementFormats } from "../../src/shared/statement-file.js";
 import { camtFile, ofxFile, qifFile } from "../support/statement-files.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -361,6 +361,23 @@ integration("a bank's own statement file", () => {
       ]),
     );
     expect(half.sample[0]!.draft).toMatchObject({ payee: "a&#55357;b" });
+  });
+
+  it("reads a file saved as UTF-16 with nothing at its start to say so", async () => {
+    const actor = await person();
+    const { id } = await account(actor, "Everyday");
+    const file = Buffer.from(
+      "!Type:Bank\r\nD2026-03-02\r\nT-4.50\r\nPCafé Zoë\r\n^\r\n",
+      "utf16le",
+    );
+    const text = decodeStatementBytes(file);
+    expect(await previewStatementFile(actor, { file: text })).toMatchObject({
+      rows: [{ date: "2026-03-02", amount: "-4.50", payee: "Café Zoë" }],
+    });
+    expect(await stage(actor, text, { defaultAccountId: id })).toMatchObject({
+      validCount: 1,
+      sample: [{ draft: { payee: "Café Zoë" } }],
+    });
   });
 
   it("makes one transfer of the two lines two accounts have of it", async () => {

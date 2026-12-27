@@ -15,6 +15,26 @@ export function cleanHumanName(value: string) {
 export const cutText = (value: string, limit: number) =>
   value.length > limit ? value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "") : value;
 
+/**
+ * A text PostgreSQL will keep. It has no NUL, which is every other byte of a
+ * UTF-16 file saved without its mark, and `jsonb` refuses half of a character
+ * where a text column writes U+FFFD for one, so this writes the same.
+ */
+export const storableText = (value: string) =>
+  value.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\uFFFD");
+
+export const storable = <T>(value: T): T => {
+  const clean = (part: unknown): unknown => {
+    if (typeof part === "string") return storableText(part);
+    if (Array.isArray(part)) return part.map(clean);
+    if (part === null || typeof part !== "object" || part instanceof Date) return part;
+    return Object.fromEntries(
+      Object.entries(part).map(([key, held]) => [storableText(key), clean(held)]),
+    );
+  };
+  return clean(value) as T;
+};
+
 /** "a", "a and b", "a, b and c": the house's list, with no serial comma. */
 export const listed = (items: readonly string[], word: "and" | "or" = "and") =>
   items.length > 1 ? `${items.slice(0, -1).join(", ")} ${word} ${items.at(-1)}` : items.join("");

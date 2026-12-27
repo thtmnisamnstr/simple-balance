@@ -66,7 +66,7 @@ import {
   type ValidationIssue,
 } from "./domain.js";
 import { monthStartsSchema } from "./month-start.js";
-import { normalizeHumanName } from "./names.js";
+import { normalizeHumanName, storable } from "./names.js";
 import { reconciliationKinds } from "./reconciliation.js";
 import { APP_VERSION } from "./version.js";
 
@@ -805,7 +805,8 @@ const stagedDraftFileSchema = z
     adjustment: stagedFields.adjustment,
     template: keySchema.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .overwrite(storable);
 
 /** A row waiting in Staged transactions, with the origin it is recognized by on a second import. */
 const stagedRowSchema = z

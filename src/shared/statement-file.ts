@@ -18,6 +18,7 @@ import {
   type CsvDecimalSeparator,
   type CsvFileAccount,
 } from "./csv.js";
+import { storableText } from "./names.js";
 import { atMost, enter, idempotencyKeySchema, isoDateSchema, uuid } from "./domain.js";
 import { MAX_LEDGER_FILE_ACCOUNT_CHOICES } from "./ledger-file.js";
 
@@ -188,7 +189,10 @@ export type StatementPreview = {
   amountExample: string | null;
 };
 
-const fileText = z.string().min(1, { error: () => "Choose a file" });
+const fileText = z
+  .string()
+  .overwrite(storableText)
+  .min(1, { error: () => "Choose a file" });
 
 export const statementPreviewInputSchema = z.object({
   file: fileText.describe("The file's text: QIF, OFX, QFX or a camt.053 XML document."),

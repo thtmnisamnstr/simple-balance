@@ -170,6 +170,14 @@ The departures, all on the read side, all deliberate:
   that mark, and as Windows-1252 where the bytes are not valid UTF-8, because a
   German bank still writes one and its umlauts otherwise arrive as question
   marks. **House.**
+- **What PostgreSQL will not keep is taken out before a file is read**
+  (`storableText`, `src/shared/names.ts`). A NUL goes, which is also what makes
+  a UTF-16 file saved without its mark readable, and half of a character becomes
+  U+FFFD, which is what a text column writes for one and `jsonb` refuses. The
+  schemas do it to everything they take, a staged draft and its `rawData`
+  included, so none of it is a server error. **House.** *Checked by:*
+  `tests/integration/import-export.integration.test.ts` ("keeps a row whose text
+  has what PostgreSQL will not keep").
 - **The export writes no BOM.** `rowsToCsv` starts with the first header name.
   **House.**
 - **A BOM on read is stripped, unconditionally, and by two mechanisms rather

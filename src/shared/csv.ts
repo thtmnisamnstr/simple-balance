@@ -24,7 +24,7 @@ import {
   type CsvAmount,
   type CsvDateFormat,
 } from "./csv-cells.js";
-import { cleanHumanName, cutText } from "./names.js";
+import { cleanHumanName, cutText, storableText } from "./names.js";
 
 export { csvDateFormats, type CsvDateFormat };
 
@@ -941,7 +941,7 @@ export function rowsToCsv(
 }
 
 export const csvPreviewInputSchema = z.object({
-  csv: z.string().min(1, EMPTY_FILE).describe("The file's text."),
+  csv: z.string().overwrite(storableText).min(1, EMPTY_FILE).describe("The file's text."),
   accountColumn: z
     .string()
     .min(1, enter("a column heading"))
@@ -1071,6 +1071,7 @@ export const csvStageInputSchema = z
   .object({
     csv: z
       .string()
+      .overwrite(storableText)
       .min(1, EMPTY_FILE)
       .describe("The file's text, decoded. Send the whole file; rows are not streamed."),
     fileName: z
