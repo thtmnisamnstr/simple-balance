@@ -326,7 +326,7 @@ function MissingFromBooks({
       <header className="section-title">
         <div>
           <h2 id="missing-heading">In a file and not in your books</h2>
-          <p>What your bank sent that has no entry here to tick.</p>
+          <p>What your bank sent or is waiting for review, with no entry here to tick.</p>
         </div>
       </header>
       {waiting.count ? (
@@ -363,7 +363,7 @@ function Unexplained({ detail }: { detail: ReconciliationDetail }) {
   const left = [
     counts.unticked ? `${entries(counts.unticked)} up to that day not ticked` : null,
     waiting.count
-      ? `${formatCount(waiting.count)} ${waiting.count === 1 ? "row" : "rows"} from a file waiting in Staged`
+      ? `${formatCount(waiting.count)} ${waiting.count === 1 ? "row" : "rows"} waiting in Staged`
       : null,
     thrownOut.count
       ? `${formatCount(thrownOut.count)} ${thrownOut.count === 1 ? "row" : "rows"} from a file deleted, or moved to another account`

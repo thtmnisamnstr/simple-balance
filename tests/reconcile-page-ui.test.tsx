@@ -404,7 +404,7 @@ describe("finishing a reconciliation", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "1 entry up to that day not ticked",
-      "1 row from a file waiting in Staged",
+      "1 row waiting in Staged",
       "1 entry that no imported file has",
     ]);
     expect(asked).toHaveTextContent(

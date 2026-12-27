@@ -260,7 +260,7 @@ export const reconciliationDetailSchema = reconciliationSchema.extend({
       "The days the files imported for this account cover, or null where none ever was, so what a bank's file holds and the books do not cannot be known.",
     ),
   waiting: fileRowsSchema.describe(
-    "Rows from a file that are waiting for review and dated on or before the statement date: on the statement and not in the books yet.",
+    "Rows of the queue on this account, from a file or not, dated on or before the statement date: what is on the statement may be among them and not in the books yet.",
   ),
   thrownOut: fileRowsSchema.describe(
     "Rows a file brought that this account has nothing for now: deleted from the queue, or committed and since deleted or moved to another account. One that another import still has here is not listed, and neither is anything from a file with nothing left on this account, which was imported to the wrong one.",

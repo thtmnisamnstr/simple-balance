@@ -152,7 +152,7 @@ test("finishes with what is left recorded, and says so where it was", async () =
   const finish = page.getByRole("button", { name: "Finish reconciliation" });
   await press(finish);
   const dialog = page.getByRole("dialog", { name: "Finish with a balance adjustment" });
-  await expect(dialog).toContainText("2 rows from a file waiting in Staged");
+  await expect(dialog).toContainText("2 rows waiting in Staged");
   await page.keyboard.press("Escape");
   await expect(finish).toBeFocused();
   // The browser says a dialog closed a moment after it has, and a key pressed

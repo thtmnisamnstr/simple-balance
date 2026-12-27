@@ -265,9 +265,9 @@ opening balance and the ticks come to, and every answer carries it worked out
 again. `list_reconciliation_entries` holds everything up to the statement date
 that no other reconciliation has ticked, however old, and the few dated in the
 days after it. `get_reconciliation` names what might explain what is left:
-`waiting` is lines from a file that are still in the queue, `thrownOut` is lines
-somebody has since deleted or moved to another account, `counts.notInFile` is how
-many entries no file mentions on a day one covers, and
+`waiting` is rows still in the queue, from a file or not, `thrownOut` is lines
+of a file somebody has since deleted or moved to another account,
+`counts.notInFile` is how many entries no file mentions on a day one covers, and
 `list_reconciliation_entries` with `inFile: false` lists those. A file put on the
 wrong account says nothing of it once its rows are deleted or moved.
 
