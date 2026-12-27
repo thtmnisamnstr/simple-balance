@@ -1748,7 +1748,9 @@ describe("a read whose failure nothing on the page says", () => {
       [...code.matchAll(/const\s+(\w+)\s*=\s*use(?:Infinite)?Query\b/g)]
         .map((match) => match[1]!)
         .filter((query) =>
-          new RegExp(`<Alert[^>]*>\\s*\\{${query}\\.error\\.message\\}`).test(code),
+          new RegExp(`<Alert[^>]*>[^<]*\\{\\(?${query}\\.error( as Error\\))?\\.message\\}`).test(
+            code,
+          ),
         )
         .map((query) => `${path} ${query}`),
     );

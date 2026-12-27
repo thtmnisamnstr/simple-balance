@@ -205,7 +205,7 @@ export default function YearSummaryPage({
             ahead
               ? ahead.body
               : narrowed
-                ? `Nothing in this date range is on what you narrowed it to. ${waysOut(ways)}`
+                ? `No entry in this date range matches what you chose. ${waysOut(ways)}`
                 : `Nothing was earned or spent between these dates. Widen them to look further back. ${waysOut(ways)}`
           }
         />

@@ -408,7 +408,7 @@ function ReportPage({
             ahead
               ? ahead.body
               : narrowed
-                ? `Nothing in this date range is on what you narrowed it to. ${waysOut(ways)}`
+                ? `No entry in this date range matches what you chose. ${waysOut(ways)}`
                 : `This report is worked out from the transactions in this date range. Add some, or bring in a bank file, and it fills in.${
                     ways.length ? ` ${waysOut(ways)}` : ""
                   }`

@@ -704,7 +704,7 @@ describe("the Overview's budget panel", () => {
     renderOverview();
     expect(await screen.findByRole("heading", { name: "Budget" })).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByText(/budget figures could not be loaded/)).toBeInTheDocument(),
+      expect(screen.getByText(/^Your budget figures did not load/)).toBeInTheDocument(),
     );
   });
 });

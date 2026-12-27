@@ -761,10 +761,7 @@ export default function CategoriesPage() {
             page silently offered nothing but "No group" — which reads exactly
             like a product where categories cannot be grouped at all. */}
         {groups.isError ? (
-          <Alert kind="error">
-            The groups could not be loaded, so this list and every group picker on this page are
-            empty for a reason that is not the ledger. {(groups.error as Error).message}
-          </Alert>
+          <ReadFailures reads={[["category groups", groups.error]]} />
         ) : groups.isPending ? (
           <Skeleton height={90} label="Loading groups…" />
         ) : groups.data.length === 0 ? (

@@ -245,8 +245,8 @@ function YearTable({
         <h2>{currency}</h2>
         {sections.some(hasBudgets) ? (
           <span>
-            All budgets is what was planned and what was spent against it. Spending with no budget
-            is in its own row and not in that one.
+            “All budgets” adds up what was planned and what was spent against it. Spending with no
+            budget has a row of its own.
           </span>
         ) : null}
       </header>

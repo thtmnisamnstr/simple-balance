@@ -267,7 +267,7 @@ describe("filing a category under a group", () => {
 
     // The failure used to render as "No groups yet." beside a picker offering
     // only "No group" — indistinguishable from a product that cannot group.
-    expect(await screen.findByText(/groups could not be loaded/i)).toBeInTheDocument();
+    expect(await screen.findByText(/^Your category groups did not load/)).toBeInTheDocument();
     expect(screen.queryByText("No groups yet.")).toBeNull();
   });
 });

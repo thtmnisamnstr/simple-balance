@@ -288,10 +288,7 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                     </span>
                   </header>
                   {budgets.isError ? (
-                    <Alert kind="error">
-                      The budget figures could not be loaded, so this panel is empty for a reason
-                      that is not the ledger. {(budgets.error as Error).message}
-                    </Alert>
+                    <ReadFailures reads={[["budget figures", budgets.error]]} />
                   ) : null}
                   {budgets.isPending ? <Skeleton height={54} label="Loading budgets…" /> : null}
                   {!budgets.isError &&
@@ -558,12 +555,12 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
             {/* Said rather than left blank. Both of these feed pickers, and a
                 picker with nothing in it because a request failed looks exactly
                 like a ledger with no accounts or no categories in it. */}
-            {accounts.isError || categories.isError ? (
-              <Alert kind="error">
-                {accounts.isError ? "Accounts" : "Categories"} could not be loaded, so the picker
-                below is short. Reload before entering anything.
-              </Alert>
-            ) : null}
+            <ReadFailures
+              reads={[
+                ["accounts", accounts.error],
+                ["categories", categories.error],
+              ]}
+            />
             <TransactionForm
               accounts={accounts.data ?? []}
               categories={categories.data ?? []}

@@ -1827,11 +1827,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
           );
         })
       )}
-      {scheduled.isError && periods.some((period) => period.partial) ? (
-        <Alert>
-          What is still to come this {unitNoun[periodUnit]} did not load, so nothing here says what
-          is due. {scheduled.error.message}
-        </Alert>
+      {periods.some((period) => period.partial) ? (
+        <ReadFailures reads={[["entries still to come", scheduled.error]]} />
       ) : null}
       {periods.length > 0 ? (
         <BudgetMoves
@@ -1858,12 +1855,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
         </Note>
       ) : null}
 
-      {entries.isError ? (
-        <Alert kind="error">
-          Single-period amounts could not be loaded, so any that exist are not shown and the rows
-          above may be overridden without saying so. {(entries.error as Error).message}
-        </Alert>
-      ) : null}
+      <ReadFailures reads={[["amounts for a single period", entries.error]]} />
     </Fragment>
   );
 
