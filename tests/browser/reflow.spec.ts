@@ -438,6 +438,7 @@ test.describe("every page reflows", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/staged");
     await expect(page.getByRole("combobox", { name: /batch/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Filter by tag/ })).toBeVisible();
     await frame();
     // The checkboxes may start a line, all of them together. A select may not.
     const rows = await page
