@@ -272,6 +272,49 @@ test("the first account's heading stands clear of the line over it", async () =>
   expect(gap).toBeGreaterThanOrEqual(10);
 });
 
+test("a sentence held in a budget table starts with the names and ends in the frame", async () => {
+  for (const [url, held] of [
+    ["/budgets", ".row-words p"],
+    ["/budgets/year", ".budget-year-section span"],
+  ] as const) {
+    for (const width of [790, 820, 1040, 1280]) {
+      await open(page, url, width);
+      const astray = await page.locator(`.table-wrap ${held}`).evaluateAll((all) => {
+        const around = (element: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect();
+        };
+        return all.flatMap((element) => {
+          const frame = element.closest(".table-wrap")!;
+          const words = around(element);
+          const name = around(frame.querySelector('tbody th[scope="row"]')!);
+          return words.right > frame.getBoundingClientRect().right ||
+            Math.abs(words.left - name.left) > 1
+            ? [element.textContent]
+            : [];
+        });
+      });
+      expect(astray, `${url} at ${width}px`).toEqual([]);
+    }
+  }
+});
+
+test("a category is set in under its group beside a menu as it is on a wide screen", async () => {
+  await open(page, "/budgets/year", 820);
+  const [group, under] = await page
+    .locator(".budget-year tbody:has(.budget-year-under)")
+    .first()
+    .evaluate((body) =>
+      ["tr:has(+ .budget-year-under)", ".budget-year-under"].map((row) => {
+        const range = document.createRange();
+        range.selectNodeContents(body.querySelector(`${row} > th`)!);
+        return range.getBoundingClientRect().left;
+      }),
+    );
+  expect(under! - group!).toBeGreaterThanOrEqual(12);
+});
+
 test("setting budgets shows the amount without a swipe wherever the rows are a table", async () => {
   for (const width of [1060, 1100, 1180]) {
     await open(page, "/budgets/set-up", width);

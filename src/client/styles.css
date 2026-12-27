@@ -6278,6 +6278,26 @@ polyline.chart-line {
     padding-right: 8px;
     padding-left: 8px;
   }
+  /* What is set in from that padding, or level with it, moves with it. */
+  .budget-year .budget-year-under > th,
+  .summary-table .summary-entry th {
+    padding-left: 22px;
+  }
+  .budget-year .budget-year-section th {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+  /* Held in the frame, which here is the window less the sidebar and what is
+     around it. The room a phone has let a fund's line run 121px past the edge
+     at 820px. */
+  .row-words p,
+  .budget-year-section span {
+    left: 8px;
+    max-width: min(70ch, calc(100vw - 392px));
+  }
+  .budget-year-section span {
+    display: inline-block;
+  }
   .data-table tr > th:first-child:not(.checkbox-cell) {
     box-shadow: inset -1px 0 0 var(--line);
   }
@@ -6628,9 +6648,8 @@ polyline.chart-line {
     white-space: normal;
     overflow-wrap: break-word;
   }
-  /* As far in as those names are. */
   .row-words p {
-    left: 8px;
+    max-width: min(70ch, calc(100vw - 112px));
   }
   .table-wrap:not(.stacked-rows) .data-table tr > .row-actions {
     padding-right: 4px;
@@ -6726,6 +6745,7 @@ polyline.chart-line {
     }
     .budget-year-section span {
       position: static;
+      max-width: none;
     }
     /* As tall as a target has to be, since the name over it is often a link and
        the two are one line apart. */
