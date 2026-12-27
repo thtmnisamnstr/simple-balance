@@ -985,8 +985,9 @@ exactly one, at `docs/architecture.md:8-19`.
 Screenshots are two populations with opposite cadences, and this rule used to
 describe only the smaller one. `docs/images/dashboard.png` is the README's, and
 it is replaced when the thing it shows changes **shape** rather than when it
-changes colour. It was last retaken against a real production build during the
-0.1.5 cut, which is the standard: a seeded ledger and the real
+changes colour. It was last retaken on 2026-12-27, once the sidebar had
+gained two screens since the picture before it, and against a real production
+build, which is the standard: the demo ledger and the real
 Content-Security-Policy in force, not a development server. The other 42 are
 `docs/product/screenshots/` — every screen in both themes,
 rebuilt against a committed seed and pinned to the release — and those are
