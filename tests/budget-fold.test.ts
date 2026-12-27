@@ -30,20 +30,32 @@ const plan = (over: Partial<FoldPlan>): FoldPlan => ({
 const fund = (over: Partial<FoldPlan>) =>
   plan({ targetAmount: "600", targetDate: "2026-06-15", amountRule: "sinking_fund", ...over });
 
-/** What came in and out, by the number of the period, counting from one. */
-type Happened = { spent?: Record<number, string>; set?: Record<number, string> };
+/**
+ * What came in and out, by the number of the period, counting from one, and
+ * which one is under way when the ones after it have not come.
+ */
+type Happened = {
+  spent?: Record<number, string>;
+  set?: Record<number, string>;
+  running?: number;
+};
 
 function run(
   plans: FoldPlan | FoldPlan[],
   periods: number,
-  { spent = {}, set = {} }: Happened = {},
+  { spent = {}, set = {}, running = Infinity }: Happened = {},
   unit: BudgetPeriodUnit = "month",
   from = "2026-01-01",
 ) {
   const list = periodsCovering(unit, from, addPeriods(unit, from, periods - 1));
   return foldBudget(unit, [plans].flat(), list, ({ key }) => {
     const number = list.findIndex((period) => period.key === key) + 1;
-    return { spent: spent[number] ?? "0", entry: set[number] ?? null, previousIncome: null };
+    return {
+      spent: spent[number] ?? "0",
+      entry: set[number] ?? null,
+      previousIncome: null,
+      ...(number < running ? {} : { ahead: number === running ? "running" : "later" }),
+    };
   });
 }
 
@@ -273,6 +285,79 @@ describe("how a fund says it is getting on", () => {
       paid: { amount: "600", periodStart: "2026-06-01" },
     });
     expect(run(plan({ amount: "50" }), 1)[0]!.goal).toBeNull();
+  });
+});
+
+describe("a budget that steps up", () => {
+  const stepped = (over: Partial<FoldPlan>) =>
+    plan({ amount: "100", rulePercent: "10", amountRule: "incremental", rollover: false, ...over });
+
+  it("starts again from its own amount where another one ends", () => {
+    // Changed from April on: April is the new amount as typed, and not a tenth
+    // more than what March's budget had stepped up to.
+    const folded = run(
+      [
+        stepped({ activeTo: "2026-03-01" }),
+        stepped({ activeFrom: "2026-04-01", amount: "200", rulePercent: "5" }),
+      ],
+      6,
+    );
+    expect(asks(folded)).toEqual([100, 110, 121, 200, 210, 220.5]);
+  });
+
+  it("steps from an amount somebody set for one month", () => {
+    expect(asks(run(stepped({}), 4, { set: { 2: "50" } }))).toEqual([100, 50, 55, 60.5]);
+  });
+});
+
+describe("the months that have not come", () => {
+  it("takes a bill to be paid on its date, and the next to be saved for after it", () => {
+    const folded = run(fund({ targetRepeatMonths: 6 }), 12, { running: 3 });
+    expect(asks(folded)).toEqual(Array<number>(12).fill(100));
+    // Assumed for what comes after it, and never said to have been spent.
+    expect(folded[5]).toMatchObject({ remaining: "600", goal: { paid: null } });
+    expect(folded[6]).toMatchObject({ carriedIn: "0" });
+  });
+
+  it("takes the rest of one that has been paid in part, and nothing of one paid", () => {
+    const partly = run(fund({ targetRepeatMonths: 6 }), 8, { running: 6, spent: { 5: "250" } });
+    expect(asks(partly).slice(6)).toEqual([100, 100]);
+    const paid = run(fund({ targetRepeatMonths: 6 }), 8, { running: 6, spent: { 6: "650" } });
+    expect(asks(paid).slice(6).map(Math.round)).toEqual([108, 108]);
+  });
+
+  it("assumes nothing about a bill in a month that is over", () => {
+    const folded = run(fund({ targetRepeatMonths: 6 }), 8, { running: 7 });
+    expect(folded[6]!.carriedIn).toBe("600");
+  });
+
+  it("does the same for a fund that saves up once", () => {
+    const folded = run(fund({}), 8, { running: 2 });
+    expect(asks(folded)).toEqual([100, 100, 100, 100, 100, 100, 0, 0]);
+    expect(folded[7]!.carriedIn).toBe("0");
+  });
+
+  it("says an amount that waits for figures is not known yet, unless somebody set it", () => {
+    const average = plan({ amount: "80", ruleLookback: 2, amountRule: "trailing_average" });
+    const folded = run(average, 5, {
+      running: 3,
+      spent: { 1: "60", 2: "120" },
+      set: { 5: "75" },
+    });
+    expect(folded.map(({ limit, undecided }) => (undecided ? "?" : limit))).toEqual([
+      "80",
+      "60",
+      "90",
+      "?",
+      "75",
+    ]);
+    expect(folded[3]).toMatchObject({ limit: null, available: null, remaining: null });
+    // A share of what came in waits too, and a step does not: what it steps
+    // from is already decided.
+    const share = plan({ rulePercent: "10", amountRule: "percent_of_income" });
+    expect(run(share, 3, { running: 2 }).map((one) => one.undecided)).toEqual([false, false, true]);
+    const stepped = plan({ amount: "100", rulePercent: "10", amountRule: "incremental" });
+    expect(asks(run(stepped, 3, { running: 1 }))).toEqual([100, 110, 121]);
   });
 });
 

@@ -2355,9 +2355,19 @@ export const budgetPlanUpdateSchema = z
       ),
     ...budgetCarry,
     ...budgetRule,
+    appliesFrom: isoDateSchema
+      .optional()
+      .describe(
+        "Make the change from this period on, named by any day in it, and leave the periods before it, and what they carry, as they were. The period under way or a later one. The budget ends at the period before, and another takes over with the change made and everything else kept, its end date included; the answer is that one, which has an id of its own. Left out, the change is to every period the budget covers, finished ones too.",
+      ),
     expectedVersion: expectedVersionSchema,
   })
   .strict()
+  .refine((value) => value.appliesFrom === undefined || value.activeFrom === undefined, {
+    message:
+      "appliesFrom says which periods the change is about, and activeFrom moves where the whole budget starts. Send one of them.",
+    path: ["appliesFrom"],
+  })
   // The same four rules as a create, and they read the patch rather than the
   // row: a field left out keeps what the row already had, so the service fills
   // the gaps from the stored plan and re-checks the pair. What is caught here
@@ -2417,6 +2427,135 @@ export const budgetReportQuerySchema = z
     includeUnbudgeted: queryBoolean(true).describe(
       "Include categories with no budget set, so spending that nobody planned for is visible rather than quietly absent. Their limit comes back null.",
     ),
+  })
+  .strict();
+
+/** The most budgets one request sets up, which is what one transaction may write. */
+export const MAX_BUDGETS_AT_ONCE = 500;
+
+/** Several standing budgets made together or not at all. */
+export const budgetPlanBulkCreateSchema = z
+  .object({
+    budgets: z
+      .array(budgetPlanCreateSchema)
+      .min(1, "Name at least one budget to create.")
+      .max(MAX_BUDGETS_AT_ONCE, `At most ${MAX_BUDGETS_AT_ONCE} budgets are created at once.`)
+      .describe(
+        "The budgets to create, each as `create_budget_plan` takes one. All of them are created or none is, and a refusal names the one it is about.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict();
+
+/**
+ * Planned money moved from one budget to another for one period.
+ *
+ * It says what moves and not what each side is to be, so nothing a page read a
+ * minute ago is written over: both sides are worked out from what they are when
+ * it arrives. That is what an expected version would have been for.
+ */
+export const budgetMoveCreateSchema = z
+  .object({
+    fromCategoryId: uuid()
+      .optional()
+      .describe("The category whose budget the amount comes out of. Send this or fromGroupId."),
+    fromGroupId: uuid()
+      .optional()
+      .describe(
+        "The group whose own budget the amount comes out of. Send this or fromCategoryId. A group budgeted as whatever its categories add up to has nothing of its own to move.",
+      ),
+    toCategoryId: uuid()
+      .optional()
+      .describe("The category whose budget the amount goes to. Send this or toGroupId."),
+    toGroupId: uuid()
+      .optional()
+      .describe("The group whose own budget the amount goes to. Send this or toCategoryId."),
+    currency: currencyCodeSchema.describe("The one currency both budgets are in."),
+    periodUnit: z
+      .enum(budgetPeriodUnits)
+      .default("month")
+      .describe("The one period length both budgets are set by."),
+    periodStart: isoDateSchema.describe(
+      "Any day in the period to move it in. Only that period changes: each side gets an amount of its own for it, and the standing budgets are left as they are.",
+    ),
+    amount: unsignedDecimalString("Amount must be greater than zero")
+      .refine((value) => !/^0+(\.0*)?$/.test(value), "Amount must be greater than zero")
+      .describe(
+        "How much moves, as a decimal string greater than zero. At most what the budget it comes from plans for the period: a budget cannot plan less than nothing, and what an earlier period left over is not part of the plan.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict()
+  .refine((value) => (value.fromCategoryId == null) !== (value.fromGroupId == null), {
+    message: "Name the budget the amount comes from: one of fromCategoryId and fromGroupId.",
+    path: ["fromCategoryId"],
+  })
+  .refine((value) => (value.toCategoryId == null) !== (value.toGroupId == null), {
+    message: "Name the budget the amount goes to: one of toCategoryId and toGroupId.",
+    path: ["toCategoryId"],
+  })
+  .refine(
+    (value) =>
+      (value.fromCategoryId ?? value.fromGroupId) !== (value.toCategoryId ?? value.toGroupId),
+    { message: "Choose two different budgets to move an amount between.", path: ["toCategoryId"] },
+  );
+
+export const budgetMovesQuerySchema = z
+  .object({
+    periodUnit: z
+      .enum(budgetPeriodUnits)
+      .default("month")
+      .describe("Moves between budgets of this period length."),
+    start: isoDateSchema
+      .optional()
+      .describe("Any day in the first period to list. Left out, the list starts at this period."),
+    end: isoDateSchema
+      .optional()
+      .describe("Any day in the last period to list. Left out, it has no end."),
+    cursor: z
+      .string()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe("Resume token from a previous page, taken from `nextCursor`."),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .default(50)
+      .describe("Moves per page, 1 to 200. Defaults to 50."),
+  })
+  .strict();
+
+/**
+ * The years a year of budgets is laid out for. A date before or after them is a
+ * typo, and laying one out would ask for the hundred and twenty years before it
+ * or for the day after the last there is.
+ */
+export const BUDGET_YEARS = { first: 1000, last: 9998 } as const;
+
+export const budgetYearQuerySchema = z
+  .object({
+    year: z.coerce
+      .number()
+      .int()
+      .min(BUDGET_YEARS.first)
+      .max(BUDGET_YEARS.last)
+      .optional()
+      .describe("The calendar year to lay out, for example 2026. Left out, it is this one."),
+    includeUnbudgeted: queryBoolean(true).describe(
+      "Include categories with no budget that were spent on, with nothing planned beside what they cost. Turn it off to see the budgets alone.",
+    ),
+  })
+  .strict();
+
+export const scheduledSpendingQuerySchema = z
+  .object({
+    periodUnit: z
+      .enum(budgetPeriodUnits)
+      .default("month")
+      .describe("The length of the period under way to look at the rest of."),
   })
   .strict();
 

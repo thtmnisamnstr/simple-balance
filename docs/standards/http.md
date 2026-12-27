@@ -449,12 +449,19 @@ with that reason.
 | `GET /api/v1/budget-plans/{id}` | `ledger:read` |
 | `GET /api/v1/budget-entries` | `ledger:read` |
 | `GET /api/v1/budget-report` | `ledger:read` |
+| `GET /api/v1/budget-year` | `ledger:read` |
+| `GET /api/v1/budget-suggestions` | `ledger:read` |
+| `GET /api/v1/budget-moves` | `ledger:read` |
+| `GET /api/v1/scheduled-spending` | `ledger:read` |
 | `GET /api/v1/forecast` | `ledger:read` |
 | `POST /api/v1/budget-plans` | `ledger:write` |
+| `POST /api/v1/budget-plans:bulkCreate` | `ledger:write` |
 | `PUT /api/v1/budget-plans/{id}` | `ledger:write` |
 | `DELETE /api/v1/budget-plans/{id}` | `ledger:write` |
 | `PUT /api/v1/budget-entries` | `ledger:write` |
 | `DELETE /api/v1/budget-entries/{id}` | `ledger:write` |
+| `POST /api/v1/budget-moves` | `ledger:write` |
+| `DELETE /api/v1/budget-moves/{id}` | `ledger:write` |
 
 ### Import and export
 

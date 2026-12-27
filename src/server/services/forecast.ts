@@ -11,10 +11,12 @@ import {
   forecastQuerySchema,
   MAX_FORECAST_PERIODS,
   resolveEntrySide,
+  scheduledSpendingQuerySchema,
 } from "../../shared/domain.js";
 import { normalizeHumanName } from "../../shared/names.js";
 import {
   addPeriods,
+  periodOf,
   periodsBetween,
   periodsCovering,
   periodStartOf,
@@ -29,15 +31,15 @@ import {
 } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import {
-  budgetPlans,
   categories,
-  categoryGroups,
   ledgerAccounts,
   recurrences,
   stagedTransactions,
   transactions,
 } from "../db/schema.js";
 import { otherUnits } from "./budgets.js";
+import { type Budget, readBudgets, readGroups } from "./budget-facts.js";
+import { foldBudget } from "./budget-fold.js";
 import { preferredCategory } from "./categories.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
@@ -219,6 +221,333 @@ function amountOf(shape: RecurrenceShape): string | null {
   return null;
 }
 
+/**
+ * Every recurrence this person has. One runs until it is deleted: there is no
+ * end date and no pause, so there is nothing to filter and nothing to forget to
+ * filter.
+ */
+const recurrencesOf = (actor: Actor) =>
+  getDb()
+    .select({
+      id: recurrences.id,
+      name: recurrences.name,
+      shape: recurrences.shape,
+      frequency: recurrences.frequency,
+      interval: recurrences.interval,
+      anchorDate: recurrences.anchorDate,
+      monthPolicy: recurrences.monthPolicy,
+      weekendPolicy: recurrences.weekendPolicy,
+      positionOrdinal: recurrences.positionOrdinal,
+      positionWeekday: recurrences.positionWeekday,
+      proposesFrom: recurrences.proposesFrom,
+      lastOccurrenceDate: recurrences.lastOccurrenceDate,
+    })
+    .from(recurrences)
+    .where(eq(recurrences.userId, actor.userId));
+
+type ScheduledRow = Awaited<ReturnType<typeof recurrencesOf>>[number];
+
+async function accountCurrencies(actor: Actor) {
+  const rows = await getDb()
+    .select({ id: ledgerAccounts.id, currency: ledgerAccounts.currency })
+    .from(ledgerAccounts)
+    .where(eq(ledgerAccounts.userId, actor.userId));
+  return new Map<string, string>(rows.map((row) => [row.id, row.currency]));
+}
+
+type NamedCategory = { categoryId?: string; categoryName?: string; categoryKind?: CategoryKind };
+
+/**
+ * This person's categories, and which one a shape or a leg means.
+ *
+ * Which way each runs is read with it, so a recurrence is projected the way the
+ * ledger would post it: `resolveEntrySide` decides it, as it does for an entry.
+ * Reading the type alone projected a monthly refund into a spending category as
+ * income, beside a historical baseline that — reading the postings — had always
+ * counted it as spending going down.
+ */
+async function categoriesNamed(actor: Actor) {
+  const categoryRows = await getDb()
+    .select({
+      id: categories.id,
+      name: categories.name,
+      kind: categories.kind,
+      groupId: categories.groupId,
+      archivedAt: categories.archivedAt,
+    })
+    .from(categories)
+    .where(eq(categories.userId, actor.userId));
+  const categoryKind = new Map<string, CategoryKind>(
+    categoryRows.map((row) => [row.id, row.kind as CategoryKind]),
+  );
+  // And by name, for a recurrence that names its category rather than citing
+  // it — the browser's form does whenever the category is new, and an agent may
+  // at any time. Resolved as the ledger resolves one, ignoring case and space
+  // and preferring a live category to an archived one, because a shape keeps
+  // the name it was saved with after the first occurrence creates the category,
+  // so reading ids alone projected a named refund as income for good.
+  const categoryByName = new Map<string, string>();
+  for (const row of [...categoryRows].sort(preferredCategory)) {
+    const key = normalizeHumanName(row.name);
+    if (!categoryByName.has(key)) categoryByName.set(key, row.id);
+  }
+  // The category a shape or a leg names, and the kind it runs: the category's
+  // own where one exists, and otherwise the kind the name will be created as —
+  // the leg's, or the entry's, which is the fallback the ledger uses.
+  const resolveCategory = (named: NamedCategory, entry: NamedCategory) => {
+    const id =
+      named.categoryId ??
+      (named.categoryName ? categoryByName.get(normalizeHumanName(named.categoryName)) : undefined);
+    const kind = id
+      ? categoryKind.get(id)
+      : named.categoryName
+        ? (named.categoryKind ?? entry.categoryKind)
+        : undefined;
+    return { categoryId: id, kind };
+  };
+  return { categoryRows, resolveCategory };
+}
+
+type ResolveCategory = Awaited<ReturnType<typeof categoriesNamed>>["resolveCategory"];
+
+/** What a shape is filed under, part by part, and whether that makes it a refund. */
+function attribute(
+  shape: RecurrenceShape,
+  amount: string,
+  resolveCategory: ResolveCategory,
+):
+  | { refusal: string }
+  | { attributions: { categoryId: string | undefined; amount: string }[]; reversal: boolean } {
+  const entry = shape as NamedCategory;
+  const legs = (shape as { legs?: (NamedCategory & { amount: string })[] }).legs ?? [];
+  // A split names its categories on its legs and carries none of its own.
+  const attributions =
+    legs.length > 0
+      ? legs.map((leg) => ({ ...resolveCategory(leg, entry), amount: leg.amount }))
+      : [{ ...resolveCategory(entry, entry), amount }];
+  if (shape.type === "transfer") return { attributions, reversal: false };
+  const side = resolveEntrySide(
+    shape.type,
+    attributions.flatMap(({ kind }) => (kind ? [kind] : [])),
+  );
+  return side.ok ? { attributions, reversal: side.reversal } : { refusal: side.message };
+}
+
+/**
+ * What a schedule still has to bring, with nothing in it that is here already.
+ *
+ * One reader for the projection and for what is left of a budget's period, so
+ * that a payment is never still to come on one page and in the books on the
+ * other.
+ */
+async function readSchedule(
+  actor: Actor,
+  active: readonly ScheduledRow[],
+  window: {
+    from: string;
+    through: string;
+    /** The earliest an entry could stand for something, when that is before today's reach. */
+    since?: string;
+  },
+) {
+  const { from, through, since = from } = window;
+  // Which occurrences an entry already stands for, so none is counted twice.
+  //
+  // Two ways to know, and the schedule's own record is asked first. Every row a
+  // recurrence proposes names it and the occurrence, so where there is a row
+  // there is an answer: committed, it is a posting, counted above or already in
+  // today's balance; dismissed, somebody said it is not happening; waiting, it
+  // is money nobody has decided about, so the schedule goes on counting it and
+  // the row itself, which touches no figure anywhere, does not.
+  const windowStart = addDays(since < from ? since : from, -POLICY_REACH_DAYS);
+  const windowEnd = addDays(through, POLICY_REACH_DAYS);
+  const decided = new Map<string, string>();
+  // The other way is an entry nobody linked: next month's rent typed in by hand
+  // beside the recurrence that will propose it. An entry that has stood for an
+  // occurrence is spoken for, so it answers for one and not for every schedule
+  // that happens to share its date, payee, account and amount.
+  //
+  // A transfer is two payments, one out of an account and one into another, and
+  // each may be expected by a schedule of its own. So it is spoken for half by
+  // half.
+  type Half = { spoken: boolean };
+  const typedAhead = new Map<string, Half[][]>();
+  if (active.length > 0) {
+    const rows = await getDb()
+      .select({
+        recurrenceId: stagedTransactions.recurrenceId,
+        occurrenceDate: stagedTransactions.occurrenceDate,
+        status: stagedTransactions.status,
+        entryId: stagedTransactions.committedTransactionId,
+      })
+      .from(stagedTransactions)
+      .where(
+        and(
+          eq(stagedTransactions.userId, actor.userId),
+          isNotNull(stagedTransactions.recurrenceId),
+          gte(stagedTransactions.occurrenceDate, windowStart),
+          lte(stagedTransactions.occurrenceDate, windowEnd),
+        ),
+      );
+    const proposed = new Map<string, typeof rows>();
+    for (const row of rows) {
+      if (row.entryId !== null) {
+        proposed.set(row.entryId, [...(proposed.get(row.entryId) ?? []), row]);
+      }
+      // One joined to another as a transfer is wherever that transfer is.
+      const status =
+        row.status === "joined" ? (row.entryId === null ? "staged" : "committed") : row.status;
+      decided.set(`${row.recurrenceId}:${row.occurrenceDate}`, status);
+    }
+    const entries = await getDb()
+      .select({
+        id: transactions.id,
+        type: transactions.type,
+        date: transactions.date,
+        payee: transactions.payee,
+        from: transactions.sourceAccountId,
+        to: transactions.destinationAccountId,
+        sourceAmount: transactions.sourceAmount,
+        destinationAmount: transactions.destinationAmount,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, actor.userId),
+          isNull(transactions.deletedAt),
+          gte(transactions.date, windowStart),
+          lte(transactions.date, windowEnd),
+        ),
+      );
+    // One joined out of two records says one half's day and payee, and the
+    // schedule that expects the other half knows it by the ones it had.
+    const joined = await joinedHalvesOf(getDb(), actor, {
+      column: "committedTransactionId",
+      origins: new Map(
+        entries.filter(({ type }) => type === "transfer").map(({ id }) => [id, null]),
+      ),
+    });
+    for (const entry of entries) {
+      const left = entry.sourceAmount ?? entry.destinationAmount;
+      const arrived = entry.destinationAmount ?? entry.sourceAmount;
+      if (left === null || arrived === null) continue;
+      const out: Half = { spoken: false };
+      const into: Half = entry.type === "transfer" ? { spoken: false } : out;
+      const halfOf = (type: string) => (type === "deposit" ? into : out);
+      const [went, stayed] = (joined.get(entry.id) ?? []).map(({ draft }) => draft);
+      // One that came out of a schedule's own row has stood for that occurrence
+      // already, and may not stand for another schedule's as well. Where that
+      // row was joined to another record, it stood for the half it was.
+      for (const row of proposed.get(entry.id) ?? []) {
+        const was = row.status === "joined" ? went : stayed;
+        for (const half of was ? [halfOf(was.type)] : [out, into]) half.spoken = true;
+      }
+      const standFor = (key: string, halves: Half[]) => {
+        const alike = typedAhead.get(key);
+        if (alike) alike.push(halves);
+        else typedAhead.set(key, [halves]);
+      };
+      for (const words of [entry, went, stayed]) {
+        if (!words) continue;
+        const { date, payee } = words;
+        const money = movedMoney({ ...entry, date, payee, amount: left, arrives: arrived });
+        standFor(transactionHeuristicDuplicateKey(money), [out, into]);
+        if (money.type !== "transfer") continue;
+        for (const half of halvesOfTransfer(money)) {
+          if (words === entry || words.type === half.type) {
+            standFor(transferHalfKey(half), [halfOf(half.type)]);
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    /** The occurrences nothing has decided, and the count one stopped at if it did. */
+    stillToCome(row: ScheduledRow) {
+      // A ceiling on how many occurrences one recurrence contributes. Daily over
+      // two years of months is 730, so the bound is generous — and a schedule
+      // that hits it is reported rather than quietly cut short, because a
+      // projection missing its last months looks exactly like one with nothing
+      // scheduled in them.
+      const ceiling = MAX_FORECAST_PERIODS * 40;
+      const scheduled = occurrencesBetween(
+        // `ruleOf` reads the six schedule columns and nothing else, so the narrow
+        // row this query selects is all it needs. The cast says that rather than
+        // widening the query to columns no projection reads.
+        ruleOf(row as Parameters<typeof ruleOf>[0]),
+        // Wider than the window at both ends, because the two dates an occurrence
+        // has are not always the same one. A Saturday moved to the Monday after
+        // is due today and still to be paid; one moved back to the Friday before
+        // falls inside a window its own date is outside of.
+        windowStart,
+        windowEnd,
+        ceiling,
+      );
+      const cursor = scheduleCursor(row);
+      const undecided = ({ occurrenceDate, postedDate }: Occurrence) => {
+        if (postedDate === null) return false;
+        const status = decided.get(`${row.id}:${occurrenceDate}`);
+        if (status !== undefined && status !== "staged") return false;
+        // Behind the watermark with no row waiting, the scheduler will never
+        // propose it: it was settled somewhere else, which is what a recurrence
+        // that arrived with a moved ledger looks like.
+        if (status === undefined && occurrenceDate <= cursor) return false;
+        if (proposalFloorSwallows(postedDate, row.proposesFrom)) return false;
+        // Due already and dated today or before: a row in the queue about the
+        // past, which is not a thing a projection is about.
+        return occurrenceDate > from || postedDate > from;
+      };
+      return {
+        occurrences: scheduled.filter(undecided),
+        cappedAt: scheduled.length === ceiling ? ceiling : null,
+      };
+    },
+    /** Whether a row in the queue is waiting for somebody to decide about it. */
+    waitsInQueue: (row: ScheduledRow, { occurrenceDate }: Occurrence) =>
+      decided.get(`${row.id}:${occurrenceDate}`) === "staged",
+    /** Whether an entry already stands for this money, which is then spoken for. */
+    alreadyEntered(expected: Parameters<typeof movedMoney>[0]) {
+      const { repeats } = duplicateClaims(movedMoney(expected));
+      const standing = repeats
+        .flatMap((key) => typedAhead.get(key) ?? [])
+        .find((halves) => halves.every(({ spoken }) => !spoken));
+      for (const half of standing ?? []) half.spoken = true;
+      return standing !== undefined;
+    },
+  };
+}
+
+/** The two rules whose amount is on the budget and waits for nothing. */
+const saysItsAmount = (plan: Budget["plans"][number]) =>
+  plan.amountRule === "fixed" || plan.amountRule === "incremental";
+
+/**
+ * What a budget intends in each period to the end of a projection, where it can
+ * be said, by the fold the report uses, so a month has one figure on both.
+ *
+ * An amount somebody set for one period is one, whatever the budget under it
+ * works from: moving fifty from Dining to Groceries for December is a thing
+ * somebody intends. Everything else a fold reads has not happened, and the two
+ * rules that are counted read none of it.
+ */
+function intendedBy(budget: Budget, through: string) {
+  const { periodUnit: unit, plans, entries } = budget;
+  const began = [...plans.map(({ activeFrom }) => activeFrom), ...entries.keys()].sort()[0]!;
+  const folded = foldBudget(unit, plans, periodsCovering(unit, began, through), ({ key }) => ({
+    spent: ZERO,
+    entry: entries.get(key)?.amount ?? null,
+    previousIncome: null,
+  }));
+  return new Map(
+    folded.flatMap(({ period, plan, limit }) =>
+      limit !== null && (entries.has(period.key) || (plan !== null && saysItsAmount(plan)))
+        ? [[period.key, decimal(limit)] as const]
+        : [],
+    ),
+  );
+}
+
 export async function getForecast(actor: Actor, input: unknown): Promise<ForecastView> {
   const parsed = forecastQuerySchema.parse(input);
   const { timezone, defaultCurrency } = await getPreferences(actor);
@@ -380,80 +709,9 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     group by a.currency
   `);
 
-  const active = await getDb()
-    .select({
-      id: recurrences.id,
-      name: recurrences.name,
-      shape: recurrences.shape,
-      frequency: recurrences.frequency,
-      interval: recurrences.interval,
-      anchorDate: recurrences.anchorDate,
-      monthPolicy: recurrences.monthPolicy,
-      weekendPolicy: recurrences.weekendPolicy,
-      positionOrdinal: recurrences.positionOrdinal,
-      positionWeekday: recurrences.positionWeekday,
-      proposesFrom: recurrences.proposesFrom,
-      lastOccurrenceDate: recurrences.lastOccurrenceDate,
-    })
-    .from(recurrences)
-    // Every recurrence this person has. A recurrence in this product runs until
-    // it is deleted: there is no end date and no pause, so there is nothing to
-    // filter and nothing to forget to filter.
-    .where(eq(recurrences.userId, actor.userId));
-
-  const accountCurrency = new Map<string, string>(
-    (
-      await getDb()
-        .select({ id: ledgerAccounts.id, currency: ledgerAccounts.currency })
-        .from(ledgerAccounts)
-        .where(eq(ledgerAccounts.userId, actor.userId))
-    ).map((row) => [row.id, row.currency]),
-  );
-
-  // Which way each category runs, so a recurrence is projected the way the
-  // ledger would post it: `resolveEntrySide` decides it, as it does for an
-  // entry. Reading the type alone projected a monthly refund into a spending
-  // category as income, beside a historical baseline that — reading the
-  // postings — had always counted it as spending going down.
-  const categoryRows = await getDb()
-    .select({
-      id: categories.id,
-      name: categories.name,
-      kind: categories.kind,
-      groupId: categories.groupId,
-      archivedAt: categories.archivedAt,
-    })
-    .from(categories)
-    .where(eq(categories.userId, actor.userId));
-  const categoryKind = new Map<string, CategoryKind>(
-    categoryRows.map((row) => [row.id, row.kind as CategoryKind]),
-  );
-  // And by name, for a recurrence that names its category rather than citing
-  // it — the browser's form does whenever the category is new, and an agent may
-  // at any time. Resolved as the ledger resolves one, ignoring case and space
-  // and preferring a live category to an archived one, because a shape keeps
-  // the name it was saved with after the first occurrence creates the category,
-  // so reading ids alone projected a named refund as income for good.
-  const categoryByName = new Map<string, string>();
-  for (const row of [...categoryRows].sort(preferredCategory)) {
-    const key = normalizeHumanName(row.name);
-    if (!categoryByName.has(key)) categoryByName.set(key, row.id);
-  }
-  type NamedCategory = { categoryId?: string; categoryName?: string; categoryKind?: CategoryKind };
-  // The category a shape or a leg names, and the kind it runs: the category's
-  // own where one exists, and otherwise the kind the name will be created as —
-  // the leg's, or the entry's, which is the fallback the ledger uses.
-  const resolveCategory = (named: NamedCategory, entry: NamedCategory) => {
-    const id =
-      named.categoryId ??
-      (named.categoryName ? categoryByName.get(normalizeHumanName(named.categoryName)) : undefined);
-    const kind = id
-      ? categoryKind.get(id)
-      : named.categoryName
-        ? (named.categoryKind ?? entry.categoryKind)
-        : undefined;
-    return { categoryId: id, kind };
-  };
+  const active = await recurrencesOf(actor);
+  const accountCurrency = await accountCurrencies(actor);
+  const { categoryRows, resolveCategory } = await categoriesNamed(actor);
 
   // `earned` is the part of `income` that is income rather than money arriving
   // from another currency or an account opened later. Only that part is what an
@@ -577,116 +835,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     bucket.datedEntries = Number(row.entries);
   }
 
-  // Which occurrences an entry already stands for, so none is counted twice.
-  //
-  // Two ways to know, and the schedule's own record is asked first. Every row a
-  // recurrence proposes names it and the occurrence, so where there is a row
-  // there is an answer: committed, it is a posting, counted above or already in
-  // today's balance; dismissed, somebody said it is not happening; waiting, it
-  // is money nobody has decided about, so the schedule goes on counting it and
-  // the row itself, which touches no figure anywhere, does not.
-  const windowStart = addDays(from, -POLICY_REACH_DAYS);
-  const windowEnd = addDays(through, POLICY_REACH_DAYS);
-  const decided = new Map<string, string>();
-  // The other way is an entry nobody linked: next month's rent typed in by hand
-  // beside the recurrence that will propose it. An entry that has stood for an
-  // occurrence is spoken for, so it answers for one and not for every schedule
-  // that happens to share its date, payee, account and amount.
-  //
-  // A transfer is two payments, one out of an account and one into another, and
-  // each may be expected by a schedule of its own. So it is spoken for half by
-  // half.
-  type Half = { spoken: boolean };
-  const typedAhead = new Map<string, Half[][]>();
-  if (active.length > 0) {
-    const rows = await getDb()
-      .select({
-        recurrenceId: stagedTransactions.recurrenceId,
-        occurrenceDate: stagedTransactions.occurrenceDate,
-        status: stagedTransactions.status,
-        entryId: stagedTransactions.committedTransactionId,
-      })
-      .from(stagedTransactions)
-      .where(
-        and(
-          eq(stagedTransactions.userId, actor.userId),
-          isNotNull(stagedTransactions.recurrenceId),
-          gte(stagedTransactions.occurrenceDate, windowStart),
-          lte(stagedTransactions.occurrenceDate, windowEnd),
-        ),
-      );
-    const proposed = new Map<string, typeof rows>();
-    for (const row of rows) {
-      if (row.entryId !== null) {
-        proposed.set(row.entryId, [...(proposed.get(row.entryId) ?? []), row]);
-      }
-      // One joined to another as a transfer is wherever that transfer is.
-      const status =
-        row.status === "joined" ? (row.entryId === null ? "staged" : "committed") : row.status;
-      decided.set(`${row.recurrenceId}:${row.occurrenceDate}`, status);
-    }
-    const entries = await getDb()
-      .select({
-        id: transactions.id,
-        type: transactions.type,
-        date: transactions.date,
-        payee: transactions.payee,
-        from: transactions.sourceAccountId,
-        to: transactions.destinationAccountId,
-        sourceAmount: transactions.sourceAmount,
-        destinationAmount: transactions.destinationAmount,
-      })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, actor.userId),
-          isNull(transactions.deletedAt),
-          gte(transactions.date, windowStart),
-          lte(transactions.date, windowEnd),
-        ),
-      );
-    // One joined out of two records says one half's day and payee, and the
-    // schedule that expects the other half knows it by the ones it had.
-    const joined = await joinedHalvesOf(getDb(), actor, {
-      column: "committedTransactionId",
-      origins: new Map(
-        entries.filter(({ type }) => type === "transfer").map(({ id }) => [id, null]),
-      ),
-    });
-    for (const entry of entries) {
-      const left = entry.sourceAmount ?? entry.destinationAmount;
-      const arrived = entry.destinationAmount ?? entry.sourceAmount;
-      if (left === null || arrived === null) continue;
-      const out: Half = { spoken: false };
-      const into: Half = entry.type === "transfer" ? { spoken: false } : out;
-      const halfOf = (type: string) => (type === "deposit" ? into : out);
-      const [went, stayed] = (joined.get(entry.id) ?? []).map(({ draft }) => draft);
-      // One that came out of a schedule's own row has stood for that occurrence
-      // already, and may not stand for another schedule's as well. Where that
-      // row was joined to another record, it stood for the half it was.
-      for (const row of proposed.get(entry.id) ?? []) {
-        const was = row.status === "joined" ? went : stayed;
-        for (const half of was ? [halfOf(was.type)] : [out, into]) half.spoken = true;
-      }
-      const standFor = (key: string, halves: Half[]) => {
-        const alike = typedAhead.get(key);
-        if (alike) alike.push(halves);
-        else typedAhead.set(key, [halves]);
-      };
-      for (const words of [entry, went, stayed]) {
-        if (!words) continue;
-        const { date, payee } = words;
-        const money = movedMoney({ ...entry, date, payee, amount: left, arrives: arrived });
-        standFor(transactionHeuristicDuplicateKey(money), [out, into]);
-        if (money.type !== "transfer") continue;
-        for (const half of halvesOfTransfer(money)) {
-          if (words === entry || words.type === half.type) {
-            standFor(transferHalfKey(half), [halfOf(half.type)]);
-          }
-        }
-      }
-    }
-  }
+  const schedule = await readSchedule(actor, active, { from, through });
   for (const row of active) {
     const shape = row.shape as RecurrenceShape;
     const amount = amountOf(shape);
@@ -698,66 +847,20 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       });
       continue;
     }
-    // A ceiling on how many occurrences one recurrence contributes. Daily over
-    // two years of months is 730, so the bound is generous — and a schedule
-    // that hits it is reported rather than quietly cut short, because a
-    // projection missing its last months looks exactly like one with nothing
-    // scheduled in them.
-    const ceiling = MAX_FORECAST_PERIODS * 40;
-    const scheduled = occurrencesBetween(
-      // `ruleOf` reads the six schedule columns and nothing else, so the narrow
-      // row this query selects is all it needs. The cast says that rather than
-      // widening the query to columns no projection reads.
-      ruleOf(row as Parameters<typeof ruleOf>[0]),
-      // Wider than the window at both ends, because the two dates an occurrence
-      // has are not always the same one. A Saturday moved to the Monday after
-      // is due today and still to be paid; one moved back to the Friday before
-      // falls inside a window its own date is outside of.
-      windowStart,
-      windowEnd,
-      ceiling,
-    );
-    const cursor = scheduleCursor(row);
-    const stillToCome = ({ occurrenceDate, postedDate }: Occurrence) => {
-      if (postedDate === null) return false;
-      const status = decided.get(`${row.id}:${occurrenceDate}`);
-      if (status !== undefined && status !== "staged") return false;
-      // Behind the watermark with no row waiting, the scheduler will never
-      // propose it: it was settled somewhere else, which is what a recurrence
-      // that arrived with a moved ledger looks like.
-      if (status === undefined && occurrenceDate <= cursor) return false;
-      if (proposalFloorSwallows(postedDate, row.proposesFrom)) return false;
-      // Due already and dated today or before: a row in the queue about the
-      // past, which is not a thing a projection is about.
-      return occurrenceDate > from || postedDate > from;
-    };
-    const occurrences = scheduled.filter(stillToCome);
-    if (scheduled.length === ceiling) {
+    const { occurrences, cappedAt } = schedule.stillToCome(row);
+    if (cappedAt !== null) {
       unprojectable.push({
         id: row.id,
         name: row.name,
-        reason: `It has more than ${ceiling} occurrences in this window, so the projection stops counting it partway and the later periods are short by whatever it would have added.`,
+        reason: `It has more than ${cappedAt} occurrences in this window, so the projection stops counting it partway and the later periods are short by whatever it would have added.`,
       });
     }
-    const entry = shape as NamedCategory;
-    const legs = (shape as { legs?: (NamedCategory & { amount: string })[] }).legs ?? [];
-    // A split names its categories on its legs and carries none of its own.
-    const attributions =
-      legs.length > 0
-        ? legs.map((leg) => ({ ...resolveCategory(leg, entry), amount: leg.amount }))
-        : [{ ...resolveCategory(entry, entry), amount }];
-    const side =
-      shape.type === "transfer"
-        ? null
-        : resolveEntrySide(
-            shape.type,
-            attributions.flatMap(({ kind }) => (kind ? [kind] : [])),
-          );
-    if (side && !side.ok) {
-      unprojectable.push({ id: row.id, name: row.name, reason: side.message });
+    const attributed = attribute(shape, amount, resolveCategory);
+    if ("refusal" in attributed) {
+      unprojectable.push({ id: row.id, name: row.name, reason: attributed.refusal });
       continue;
     }
-    const reversal = side?.reversal ?? false;
+    const { attributions, reversal } = attributed;
     const source = (shape as { fromAccountId?: string }).fromAccountId;
     const destination = (shape as { toAccountId?: string }).toAccountId;
     for (const occurrence of occurrences) {
@@ -771,8 +874,8 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       const starts = periods[0]!.start;
       const periodStart = periodOf(occurrence.postedDate < starts ? starts : occurrence.postedDate);
       if (periodStart === undefined) continue;
-      const { repeats } = duplicateClaims(
-        movedMoney({
+      if (
+        schedule.alreadyEntered({
           type: shape.type,
           date: occurrence.postedDate,
           payee: shape.payee,
@@ -780,13 +883,8 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
           to: destination,
           amount,
           arrives: (shape as { destinationAmount?: string }).destinationAmount ?? amount,
-        }),
-      );
-      const standing = repeats
-        .flatMap((key) => typedAhead.get(key) ?? [])
-        .find((halves) => halves.every(({ spoken }) => !spoken));
-      if (standing) {
-        for (const half of standing) half.spoken = true;
+        })
+      ) {
         continue;
       }
       if (shape.type === "deposit" || shape.type === "withdrawal") {
@@ -852,79 +950,46 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     }
   }
 
-  // What the budgets intend for each period, per currency, from the plans alone.
+  // What the budgets intend for each period, per currency.
   //
-  // Only the plans whose amount is the number on them. A trailing average, a
+  // Only the ones whose amount can be said, `intendedBy` above. A trailing average, a
   // share of income and a sinking fund all work their figure out from periods
   // that have not happened, so a projection of one would be a projection of a
   // projection — and their stored amount is zero, which would have quietly
   // reported them as intending nothing. They are counted in `unprojectable`
   // instead, so the reply says the budgeted figure is short rather than
   // implying it is complete.
-  const plans = await getDb()
-    .select({
-      id: budgetPlans.id,
-      categoryId: budgetPlans.categoryId,
-      groupId: budgetPlans.groupId,
-      categoryName: categories.name,
-      groupName: categoryGroups.name,
-      groupPolicy: categoryGroups.policy,
-      currency: budgetPlans.currency,
-      amount: budgetPlans.amount,
-      amountRule: budgetPlans.amountRule,
-      rulePercent: budgetPlans.rulePercent,
-      periodUnit: budgetPlans.periodUnit,
-      activeFrom: budgetPlans.activeFrom,
-      activeTo: budgetPlans.activeTo,
-    })
-    .from(budgetPlans)
-    .where(and(eq(budgetPlans.userId, actor.userId), eq(budgetPlans.periodUnit, parsed.periodUnit)))
-    // Both joins carry the owner, the way every equivalent query in
-    // `budgets.ts` does. Matching a category by its id alone is the one shape
-    // the composite foreign keys exist to make impossible, and it was the only
-    // place in the service that did it.
-    //
-    // It is also the only query that fails on a Citus cluster, with `complex
-    // joins are only supported when all distributed tables are co-located and
-    // joined on their distribution columns`. That is the same defect seen from
-    // the other side: the distribution column *is* the owner, so a join that
-    // omits it is a join across every tenant's shard.
-    .leftJoin(
-      categories,
-      and(eq(categories.userId, budgetPlans.userId), eq(categories.id, budgetPlans.categoryId)),
-    )
-    .leftJoin(
-      categoryGroups,
-      and(
-        eq(categoryGroups.userId, budgetPlans.userId),
-        eq(categoryGroups.id, budgetPlans.groupId),
-      ),
-    );
+  const { groups, membersOf } = await readGroups(getDb(), actor);
+  const nameOf = new Map([...categoryRows, ...groups].map(({ id, name }) => [id, name]));
+  const budgets = (await readBudgets(getDb(), actor, { periodUnit: unit })).map((budget) => ({
+    ...budget,
+    intended: intendedBy(budget, through),
+  }));
 
-  for (const plan of plans) {
-    if (plan.amountRule === "fixed" || plan.amountRule === "incremental") continue;
-    if (plan.activeTo !== null && plan.activeTo < firstBucket) continue;
-    unprojectable.push({
-      id: plan.id,
-      name: plan.categoryName ?? plan.groupName ?? "A budget",
-      reason:
-        "Its amount is worked out from periods that have not happened yet, so no projection can say what it intends.",
-    });
-  }
-
-  // Which categories each group holds, whatever they are budgeted: a group's
-  // budget is over all of its categories' spending, so an unbudgeted member's
-  // rent covers it as surely as a budgeted one's.
-  const membersOf = new Map<string, string[]>();
-  for (const row of categoryRows) {
-    if (row.groupId === null) continue;
-    membersOf.set(row.groupId, [...(membersOf.get(row.groupId) ?? []), row.id]);
+  for (const { subject, plans } of budgets) {
+    for (const plan of plans) {
+      if (saysItsAmount(plan)) continue;
+      if (plan.activeTo !== null && plan.activeTo < firstBucket) continue;
+      unprojectable.push({
+        id: plan.id,
+        name: nameOf.get(subject.id) ?? "A budget",
+        reason:
+          "Its amount is worked out from periods that have not happened yet, so no projection can say what it intends.",
+      });
+    }
   }
 
   const currencies = new Set<string>([
     ...balances.rows.map((row) => String(row.currency)),
     ...byCurrency.keys(),
-    ...plans.map((plan) => plan.currency),
+    ...budgets
+      // An amount set for a month long over is a budget this has nothing to say
+      // about, and a currency with nothing else in it is not one to draw.
+      .filter(
+        ({ plans, entries }) =>
+          plans.length > 0 || [...entries.keys()].some((key) => key >= firstBucket),
+      )
+      .map(({ currency }) => currency),
   ]);
 
   const result: ForecastCurrency[] = [];
@@ -945,52 +1010,35 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
             ? (spentThisPeriod.get(`${currency}:${categoryId}`) ?? ZERO)
             : ZERO,
         );
-      const intendedBy = (plan: (typeof plans)[number]) => {
-        if (plan.currency !== currency) return null;
-        if (plan.amountRule !== "fixed" && plan.amountRule !== "incremental") return null;
-        if (plan.activeFrom > period.start) return null;
-        if (plan.activeTo !== null && plan.activeTo < period.start) return null;
-        // An incremental plan's stored amount is only its first period's; the
-        // report compounds the step from there, so the projection has to
-        // compound it the same way or the two surfaces answer one month with
-        // two figures — and the projection's error grows every period. No
-        // override chain exists out here in the future, so the closed form
-        // over the period count is exactly the report's fold.
-        return plan.amountRule === "incremental"
-          ? decimal(plan.amount).times(
-              decimal("1")
-                .plus(decimal(plan.rulePercent ?? ZERO).div(100))
-                .pow(periodsBetween(unit, plan.activeFrom, period.start)),
-            )
-          : decimal(plan.amount);
-      };
       let budgeted = decimal(ZERO);
       let uncovered = decimal(ZERO);
       // The categories first, and what each one intends and leaves uncovered
       // kept, because a group's budget counts only for what they do not.
       const byCategory = new Map<string, { intended: Decimal; gap: Decimal }>();
-      for (const plan of plans) {
-        if (plan.categoryId === null) continue;
-        const intended = intendedBy(plan);
-        if (!intended) continue;
-        const gap = atLeastZero(intended.minus(coveredIn(plan.categoryId)));
-        byCategory.set(plan.categoryId, { intended, gap });
+      for (const { subject, currency: its, intended: plannedIn } of budgets) {
+        const intended = plannedIn.get(period.key);
+        if (subject.kind !== "category" || its !== currency || !intended) continue;
+        const gap = atLeastZero(intended.minus(coveredIn(subject.id)));
+        byCategory.set(subject.id, { intended, gap });
         budgeted = budgeted.plus(intended);
         uncovered = uncovered.plus(gap);
       }
-      for (const plan of plans) {
+      for (const { subject, currency: its, intended: plannedIn } of budgets) {
         // A group that is the sum of its categories holds no plan of its own;
         // one left over from before it became one would count them twice.
-        if (plan.groupId === null || plan.groupPolicy === "sum_of_children") continue;
-        const intended = intendedBy(plan);
+        if (subject.kind !== "group" || its !== currency) continue;
+        if (groups.find(({ id }) => id === subject.id)?.policy === "sum_of_children") continue;
+        const intended = plannedIn.get(period.key);
         if (!intended) continue;
         // A group's budget is a second plan over its categories' spending, so
         // adding both would intend the same money twice, and leaving it out,
         // which is what this did, projected a household that budgets only by
         // group as intending to spend nothing at all. What it adds is whatever
         // its own categories have not said already — the reading `toAssign` takes
-        // of a group's envelope in `budgets.ts`.
-        const members = membersOf.get(plan.groupId) ?? [];
+        // of a group's envelope in `budgets.ts`. Its categories are all of them,
+        // whatever they are budgeted: an unbudgeted one's rent covers it as
+        // surely as a budgeted one's.
+        const members = membersOf(subject.id);
         const sumOver = (of: (categoryId: string) => Decimal) =>
           members.reduce((total, member) => total.plus(of(member)), decimal(ZERO));
         const planned = sumOver((member) => byCategory.get(member)?.intended ?? decimal(ZERO));
@@ -1068,5 +1116,239 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       (entry, index) => unprojectable.findIndex((other) => other.id === entry.id) === index,
     ),
     otherPeriodUnits: await otherUnits(actor, parsed.periodUnit),
+  };
+}
+
+export type ScheduledSpendingRow = {
+  currency: string;
+  /** What is still to come out. Below zero when more is due back than is due. */
+  amount: string;
+  /** How many entries already in the books and dated later in the period it counts. */
+  datedEntries: number;
+  /** How many payments of recurring transactions, waiting in the queue or not proposed yet. */
+  occurrences: number;
+};
+
+export type ScheduledSpendingView = {
+  periodUnit: BudgetPeriodUnit;
+  periodStart: string;
+  start: string;
+  end: string;
+  /** The day it is counted from, which is today where this person lives. */
+  from: string;
+  categories: ({ categoryId: string; category: string } & ScheduledSpendingRow)[];
+  /** The same added up for each group, over all of the categories in it. */
+  groups: ({ groupId: string; name: string } & ScheduledSpendingRow)[];
+  /** Recurring payments due in the rest of the period that say no amount to count. */
+  withoutAmount: { recurrenceId: string; name: string; date: string }[];
+};
+
+/**
+ * What is still due in the period under way, by category.
+ *
+ * For the page to put beside a budget: two hundred left, and ninety of it is
+ * spoken for by Friday. It has not happened, so it is in no balance, no report
+ * and no budget's figures, and the budget report does not hold it either; this
+ * is a second answer, asked for on its own.
+ *
+ * Three things, each counted once. An entry in the books dated after today; a
+ * recurring transaction's payment that has not been proposed; and one that has,
+ * and is waiting in the queue, which is taken as the row stands, because
+ * somebody may have put the real amount on it. One waiting that is dated earlier
+ * in the period is still to come too: it is in no figure until it is committed.
+ */
+export async function getScheduledSpending(
+  actor: Actor,
+  input: unknown,
+): Promise<ScheduledSpendingView> {
+  const { periodUnit } = scheduledSpendingQuerySchema.parse(input);
+  const { timezone, defaultCurrency } = await getPreferences(actor);
+  const from = todayIn(timezone);
+  const period = periodOf(periodUnit, from);
+  const { categoryRows, resolveCategory } = await categoriesNamed(actor);
+  const accountCurrency = await accountCurrencies(actor);
+
+  const found = new Map<string, ScheduledSpendingRow & { categoryId: string }>();
+  const add = (
+    categoryId: string,
+    currency: string,
+    amount: string,
+    counted: Partial<Pick<ScheduledSpendingRow, "datedEntries" | "occurrences">>,
+  ) => {
+    const key = `${currency}:${categoryId}`;
+    const was = found.get(key) ?? {
+      categoryId,
+      currency,
+      amount: ZERO,
+      datedEntries: 0,
+      occurrences: 0,
+    };
+    found.set(key, {
+      ...was,
+      amount: canonicalDecimal(decimal(was.amount).plus(amount)),
+      datedEntries: was.datedEntries + (counted.datedEntries ?? 0),
+      occurrences: was.occurrences + (counted.occurrences ?? 0),
+    });
+  };
+
+  // Netted per entry, so one that was voided or moved to another category is
+  // not counted as one that is coming.
+  const dated = await getDb().execute(sql`
+    with entry as (
+      select
+        case when p.leg_id is not null then l.category_id else t.category_id end as category_id,
+        p.currency as currency,
+        p.transaction_id as transaction_id,
+        sum(p.amount) as amount
+      from posting p
+      join ledger_account a
+        on a.user_id = p.user_id and a.id = p.account_id and a.system_kind = 'expense'
+      left join transaction_leg l on l.user_id = p.user_id and l.id = p.leg_id
+      left join ledger_transaction t
+        on p.leg_id is null and t.user_id = p.user_id and t.id = p.transaction_id
+      where p.user_id = ${actor.userId}
+        and p.date > ${from}::date
+        and p.date <= ${period.end}::date
+      group by 1, 2, 3
+      having sum(p.amount) <> 0
+    )
+    select category_id, currency, sum(amount)::text as amount, count(*)::int as entries
+    from entry
+    where category_id is not null
+    group by 1, 2
+  `);
+  for (const row of dated.rows) {
+    add(String(row.category_id), String(row.currency), String(row.amount), {
+      datedEntries: Number(row.entries),
+    });
+  }
+
+  const rowDate = sql<string>`${stagedTransactions.draft}->>'date'`;
+  const waiting = await getDb()
+    .select({
+      recurrenceId: stagedTransactions.recurrenceId,
+      draft: stagedTransactions.draft,
+      date: rowDate,
+    })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "staged"),
+        isNotNull(stagedTransactions.recurrenceId),
+        sql`${rowDate} between ${period.start} and ${period.end}`,
+      ),
+    )
+    .orderBy(rowDate, stagedTransactions.id);
+
+  const active = await recurrencesOf(actor);
+  const schedule = await readSchedule(actor, active, {
+    from,
+    through: period.end,
+    // As far back as the oldest of them, whose payment somebody may have typed
+    // in by hand since, beside the row that is still waiting to say it.
+    ...(waiting[0] ? { since: waiting[0].date } : {}),
+  });
+
+  const withoutAmount: ScheduledSpendingView["withoutAmount"] = [];
+  const count = (
+    { shape, date }: { shape: RecurrenceShape; date: string },
+    recurrence: { id: string; name: string },
+  ) => {
+    // A transfer spends nothing, and neither does a paycheck: only what falls
+    // on the spending side is asked about below.
+    if (shape.type === "transfer") return;
+    const accounts = shape as { fromAccountId?: string; toAccountId?: string };
+    const amount = amountOf(shape);
+    if (amount === null) {
+      const spends = shape.type === "withdrawal";
+      if (spends) withoutAmount.push({ recurrenceId: recurrence.id, name: recurrence.name, date });
+      return;
+    }
+    const attributed = attribute(shape, amount, resolveCategory);
+    if ("refusal" in attributed) return;
+    const currency = accountCurrency.get(
+      (shape.type === "withdrawal" ? accounts.fromAccountId : accounts.toAccountId) ?? "",
+    );
+    if (currency === undefined) return;
+    if (
+      schedule.alreadyEntered({
+        type: shape.type,
+        date,
+        payee: shape.payee,
+        from: accounts.fromAccountId,
+        to: accounts.toAccountId,
+        amount,
+        arrives: amount,
+      })
+    ) {
+      return;
+    }
+    if ((shape.type === "withdrawal") === attributed.reversal) return;
+    for (const { categoryId, amount: share } of attributed.attributions) {
+      if (!categoryId) continue;
+      const signed = shape.type === "withdrawal" ? decimal(share) : decimal(share).negated();
+      add(categoryId, currency, canonicalDecimal(signed), { occurrences: 1 });
+    }
+  };
+
+  const nameOf = new Map(active.map(({ id, name }) => [id, name]));
+  for (const { recurrenceId, draft, date } of waiting) {
+    const shape = draft as unknown as RecurrenceShape;
+    count({ shape, date }, { id: recurrenceId!, name: nameOf.get(recurrenceId!) ?? shape.payee });
+  }
+  for (const row of active) {
+    for (const occurrence of schedule.stillToCome(row).occurrences) {
+      // The row waiting for it is what counts, on the date that row says, which
+      // can be in another period.
+      if (schedule.waitsInQueue(row, occurrence)) continue;
+      const { postedDate } = occurrence;
+      // One a weekend moves out of this period is the next one's, and one it
+      // moves in from the last is this one's.
+      if (postedDate === null || postedDate < period.start || postedDate > period.end) continue;
+      count({ shape: row.shape as RecurrenceShape, date: postedDate }, row);
+    }
+  }
+
+  const { groups, groupOf } = await readGroups(getDb(), actor);
+  const named = new Map(categoryRows.map(({ id, name }) => [id, name]));
+  const byCurrency = compareCurrencies(defaultCurrency);
+  const rows = [...found.values()];
+  const grouped = new Map<string, { groupId: string; name: string } & ScheduledSpendingRow>();
+  for (const { categoryId, ...row } of rows) {
+    const group = groups.find(({ id }) => id === groupOf.get(categoryId));
+    if (!group) continue;
+    const key = `${row.currency}:${group.id}`;
+    const was = grouped.get(key);
+    grouped.set(key, {
+      groupId: group.id,
+      name: group.name,
+      currency: row.currency,
+      amount: canonicalDecimal(decimal(was?.amount ?? ZERO).plus(row.amount)),
+      datedEntries: (was?.datedEntries ?? 0) + row.datedEntries,
+      occurrences: (was?.occurrences ?? 0) + row.occurrences,
+    });
+  }
+  return {
+    periodUnit,
+    periodStart: period.key,
+    start: period.start,
+    end: period.end,
+    from,
+    categories: rows
+      .map(({ categoryId, ...row }) => ({
+        categoryId,
+        category: named.get(categoryId) ?? "Unnamed",
+        ...row,
+      }))
+      .sort(
+        (left, right) =>
+          byCurrency(left.currency, right.currency) || left.category.localeCompare(right.category),
+      ),
+    groups: [...grouped.values()].sort(
+      (left, right) =>
+        byCurrency(left.currency, right.currency) || left.name.localeCompare(right.name),
+    ),
+    withoutAmount,
   };
 }

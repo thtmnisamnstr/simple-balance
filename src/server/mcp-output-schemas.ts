@@ -2063,6 +2063,222 @@ export const forecastResultSchema = z.object({
 
 export const deletedBudgetResultSchema = z.object({ id: uuid() });
 
+const moveSideSchema = z.object({
+  categoryId: nullableStringSchema,
+  groupId: nullableStringSchema,
+  name: z.string().describe("What the category or group was called when the amount moved."),
+  before: z.string().describe("What it planned for the period before the move."),
+  after: z.string().describe("What it planned for the period after it."),
+});
+
+export const budgetMoveResultSchema = z.object({
+  id: uuid(),
+  periodUnit: z.enum(budgetPeriodUnits),
+  periodStart: isoDateSchema,
+  currency: z.string(),
+  amount: z.string(),
+  from: moveSideSchema.describe("The budget the amount came out of."),
+  to: moveSideSchema.describe("The budget it went to."),
+  movedBack: z.boolean().describe("True once `undo_budget_move` has taken it back."),
+  movedAt: z.string(),
+});
+
+export const budgetPlansCreatedResultSchema = z.object({
+  budgets: z
+    .array(budgetPlanResultSchema)
+    .describe("The budgets created, in the order they were sent."),
+});
+
+export const budgetSuggestionsResultSchema = z.object({
+  months: z
+    .number()
+    .int()
+    .describe(
+      "How many finished months every figure is over, at most 12. Zero when the ledger holds no whole month yet.",
+    ),
+  start: isoDateSchema.nullable(),
+  end: isoDateSchema.nullable(),
+  startsIn: isoDateSchema.describe("The first day of the month under way, to start a budget in."),
+  firstMonthEnds: isoDateSchema
+    .nullable()
+    .describe(
+      "With no whole month to go by, the day the first one ends. Until then there is nothing to suggest.",
+    ),
+  suggestions: z.array(
+    z.object({
+      categoryId: uuid(),
+      category: z.string(),
+      currency: z.string(),
+      average: z
+        .string()
+        .describe(
+          "What was spent, less refunds, divided by every month counted, so a month with none counts as zero.",
+        ),
+      highest: z
+        .object({ amount: z.string(), periodStart: isoDateSchema })
+        .describe("The most any one month came to, and which month."),
+      monthsWithSpending: z
+        .number()
+        .int()
+        .describe(
+          "How many of the months had any. A low count beside a high average is one large purchase and not a monthly cost.",
+        ),
+      monthly: z
+        .object({ amount: z.string() })
+        .describe("The average at the currency's own precision, for a monthly budget."),
+      fund: z
+        .object({
+          targetAmount: z.string(),
+          targetDate: isoDateSchema,
+          targetRepeatMonths: z.number().int(),
+        })
+        .nullable()
+        .describe(
+          "For a cost that came one to four times in a full year, evenly spaced: the fields that save up for the next one, to pass with amount 0 and rollover true. Null otherwise.",
+        ),
+      budgets: z
+        .array(
+          z.object({
+            id: uuid(),
+            periodUnit: z.enum(budgetPeriodUnits),
+            activeFrom: isoDateSchema,
+          }),
+        )
+        .describe("The standing budgets it already has. Offer nothing where there is one."),
+      coveredBy: z
+        .object({ groupId: uuid(), name: z.string() })
+        .nullable()
+        .describe("The group whose own budget already covers it, or null."),
+    }),
+  ),
+  uncategorized: z
+    .array(z.object({ currency: z.string(), average: z.string() }))
+    .describe("Spending filed under no category, which no budget can be about until it is."),
+});
+
+const budgetYearCellSchema = z.object({
+  planned: nullableStringSchema.describe("Null where nothing is budgeted, or undecided is true."),
+  spent: nullableStringSchema.describe("Null for a period that has not started."),
+  undecided: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Present when the amount will be worked out from spending or income that has not happened, so nobody can say what it is yet.",
+    ),
+});
+
+const budgetYearSoFarSchema = z
+  .object({
+    planned: nullableStringSchema,
+    spent: z.string(),
+    left: nullableStringSchema.describe("planned less spent. Negative is over."),
+    periods: z.number().int().describe("How many finished periods these are over."),
+    spentWithoutBudget: z
+      .string()
+      .describe(
+        "Spending in finished periods this row had no budget for, which the three figures leave out.",
+      ),
+  })
+  .describe(
+    "Finished periods only, and only the ones with a budget. The period under way is in none of it.",
+  );
+
+export const budgetYearResultSchema = z.object({
+  year: z.number().int(),
+  start: isoDateSchema,
+  end: isoDateSchema,
+  asOf: isoDateSchema.describe("The last day whose spending is counted, never after today."),
+  years: z
+    .object({ first: z.number().int(), last: z.number().int() })
+    .describe("The years with something to lay out."),
+  currencies: z.array(
+    z.object({
+      currency: z.string(),
+      sections: z
+        .array(
+          z.object({
+            periodUnit: z.enum(budgetPeriodUnits),
+            periods: z.array(
+              z.object({
+                periodStart: isoDateSchema,
+                start: isoDateSchema,
+                end: isoDateSchema,
+                state: z
+                  .enum(["finished", "running", "later"])
+                  .describe(
+                    "A later period says what is planned and nothing has been spent in it.",
+                  ),
+              }),
+            ),
+            rows: z.array(
+              z.object({
+                kind: z.enum(["category", "group"]),
+                id: nullableStringSchema.describe("Null is spending nobody filed."),
+                name: z.string(),
+                groupId: nullableStringSchema.describe("The group a category is in."),
+                policy: z.enum(budgetGroupPolicies).nullable(),
+                cells: z
+                  .array(budgetYearCellSchema)
+                  .describe("One for each of the section's periods, in the same order."),
+                soFar: budgetYearSoFarSchema,
+                carriedIn: nullableStringSchema.describe(
+                  "What the year's first period started with, for a budget that carries. It is not in planned or left.",
+                ),
+              }),
+            ),
+            total: z
+              .object({ cells: z.array(budgetYearCellSchema), soFar: budgetYearSoFarSchema })
+              .describe(
+                "What the budgets come to between them, a group's and its categories' counted once. Spending no budget covers is in the rows and not here.",
+              ),
+          }),
+        )
+        .describe("One for the budgets by the month, and one each for the quarter and the year."),
+    }),
+  ),
+  leftOut: z
+    .array(
+      z.object({ name: z.string(), currency: z.string(), periodUnit: z.enum(budgetPeriodUnits) }),
+    )
+    .describe(
+      "Budgets by the week, which belong to no month and are not in the table. Say so before calling the year complete.",
+    ),
+});
+
+const scheduledSpendingFields = {
+  currency: z.string(),
+  amount: z
+    .string()
+    .describe("What is still to come out. Negative when more is due back than is due."),
+  datedEntries: z
+    .number()
+    .int()
+    .describe("How many entries already in the books and dated later in the period it counts."),
+  occurrences: z
+    .number()
+    .int()
+    .describe("How many recurring payments it counts, waiting in the queue or not proposed yet."),
+};
+
+export const scheduledSpendingResultSchema = z.object({
+  periodUnit: z.enum(budgetPeriodUnits),
+  periodStart: isoDateSchema,
+  start: isoDateSchema,
+  end: isoDateSchema,
+  from: isoDateSchema.describe("Today, where this person lives. What is counted comes after it."),
+  categories: z.array(
+    z.object({ categoryId: uuid(), category: z.string(), ...scheduledSpendingFields }),
+  ),
+  groups: z
+    .array(z.object({ groupId: uuid(), name: z.string(), ...scheduledSpendingFields }))
+    .describe("The same added up over every category in each group. Never add the two together."),
+  withoutAmount: z
+    .array(z.object({ recurrenceId: uuid(), name: z.string(), date: isoDateSchema }))
+    .describe(
+      "Recurring payments due in the rest of the period that say no amount, so the figures are short by them. Mention them.",
+    ),
+});
+
 /**
  * One money guide as `list_learn_articles` names it.
  *

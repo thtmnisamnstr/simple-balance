@@ -193,6 +193,12 @@ describe("every mutating route", () => {
       "A create, protected by its own name being unique among theirs.",
     "POST /api/v1/budget-plans":
       "A create. A second one for the same target, currency and period overlaps the first and is refused on that rather than on a version.",
+    "POST /api/v1/budget-plans:bulkCreate":
+      "Several of the same create, all or none, and it changes no budget that is here. A second submit under the same key repeats the first answer, and under another overlaps what the first made and is refused.",
+    "POST /api/v1/budget-moves":
+      "Says how much moves and not what either side is to be, so there is no figure in it to be stale: both amounts are worked out under the lock every budget write takes. It carries an idempotency key, because sent twice it would move the amount twice.",
+    "DELETE /api/v1/budget-moves/:id":
+      "Moves the same amount back, worked out from what each budget plans now. A move is never edited, so there is no revision to hold, and one already moved back is refused.",
     "POST /api/v1/categories": "A create, protected by its own name being unique among theirs.",
     "POST /api/v1/transaction-templates":
       "A create, protected by its own name being unique among theirs.",

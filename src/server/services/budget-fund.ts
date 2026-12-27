@@ -242,6 +242,28 @@ export function fundGoal(
   };
 }
 
+/**
+ * What is still to be paid of a bill due in this period, taking it to come in at
+ * its target. `memory` already holds the period's own spending.
+ */
+export function billToCome(
+  plan: FundPlan,
+  unit: BudgetPeriodUnit,
+  key: string,
+  memory: FundMemory,
+): Amount {
+  if (plan.targetAmount === null || plan.targetDate === null) return decimal(ZERO);
+  const { targetDate, targetRepeatMonths } = plan;
+  const due = fundDueFrom(unit, { targetDate, targetRepeatMonths }, key);
+  if (due?.key !== key) return decimal(ZERO);
+  const paid =
+    targetRepeatMonths === null
+      ? sum(memory.spending.filter((one) => one.key >= key))
+      : position({ ...plan, targetRepeatMonths }, unit, key, due, decimal(ZERO), memory).early;
+  const left = decimal(plan.targetAmount).minus(paid);
+  return left.cmp(0) > 0 ? left : decimal(ZERO);
+}
+
 /** Remembers that a due period has been through, at the end of the one it is in. */
 export function settleDue(
   plan: FundPlan,

@@ -12,8 +12,13 @@ import {
   budgetPlanCreateSchema,
   categoryGroupCreateSchema,
   categoryGroupUpdateSchema,
+  budgetMoveCreateSchema,
+  budgetMovesQuerySchema,
+  budgetPlanBulkCreateSchema,
   budgetPlanUpdateSchema,
   budgetReportQuerySchema,
+  budgetYearQuerySchema,
+  scheduledSpendingQuerySchema,
   forecastQuerySchema,
   auditListQuerySchema,
   bulkDeleteStageSchema,
@@ -239,6 +244,7 @@ import {
 import { getSummary } from "./services/summary.js";
 import {
   createBudgetPlan,
+  createBudgetPlans,
   deleteBudgetEntry,
   deleteBudgetPlan,
   getBudgetPlan,
@@ -248,7 +254,10 @@ import {
   setBudgetEntry,
   updateBudgetPlan,
 } from "./services/budgets.js";
-import { getForecast } from "./services/forecast.js";
+import { listBudgetMoves, moveBudgetAmount, undoBudgetMove } from "./services/budget-moves.js";
+import { getBudgetSuggestions } from "./services/budget-suggestions.js";
+import { getBudgetYear } from "./services/budget-year.js";
+import { getForecast, getScheduledSpending } from "./services/forecast.js";
 import { getLearnArticle, listLearnArticles } from "./services/learn.js";
 import {
   createCategoryGroup,
@@ -336,7 +345,12 @@ import {
   budgetPlanResultSchema,
   categoryGroupResultSchema,
   deletedCategoryGroupResultSchema,
+  budgetMoveResultSchema,
+  budgetPlansCreatedResultSchema,
   budgetReportResultSchema,
+  budgetSuggestionsResultSchema,
+  budgetYearResultSchema,
+  scheduledSpendingResultSchema,
   forecastResultSchema,
   deletedBudgetResultSchema,
   recurrenceListResultSchema,
@@ -629,6 +643,10 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["list_budget_entries", "ledger:read"],
   ["get_budget_report", "ledger:read"],
   ["get_forecast", "ledger:read"],
+  ["get_budget_year", "ledger:read"],
+  ["get_scheduled_spending", "ledger:read"],
+  ["suggest_budgets", "ledger:read"],
+  ["list_budget_moves", "ledger:read"],
   ["list_learn_articles", "ledger:read"],
   ["get_learn_article", "ledger:read"],
   ["create_staged_transaction", "ledger:stage"],
@@ -659,6 +677,9 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["delete_budget_plan", "ledger:write"],
   ["set_budget_entry", "ledger:write"],
   ["delete_budget_entry", "ledger:write"],
+  ["create_budget_plans", "ledger:write"],
+  ["move_budget_amount", "ledger:write"],
+  ["undo_budget_move", "ledger:write"],
   ["create_recurrence", "ledger:write"],
   ["update_recurrence", "ledger:write"],
   ["delete_recurrence", "ledger:write"],
@@ -1651,6 +1672,54 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       },
       (input) => runTool(() => getBudgetReport(actor, input)),
     );
+    server.registerTool(
+      "get_budget_year",
+      {
+        title: "Get a year of budgets",
+        description:
+          "Every budget over one calendar year: what each period planned and what was spent, with the year so far beside it. Finished periods say both, the one under way says both so far, and later ones say what is planned. The later plans come from the budgets alone and assume that a bill being saved for arrives on its date; an amount that will be worked out from spending or income is marked undecided. soFar counts finished periods with a budget only, so name the months it covers when quoting it. Budgets by the quarter and the year are sections of their own, and ones by the week are named in leftOut. One table per currency, and never a total across them. For one month in detail, with what was carried and what is left to assign, use `get_budget_report`.",
+        inputSchema: budgetYearQuerySchema.strict(),
+        outputSchema: mcpOutputSchema(budgetYearResultSchema),
+        annotations: readAnnotations,
+      },
+      (input) => runTool(() => getBudgetYear(actor, input)),
+    );
+    server.registerTool(
+      "get_scheduled_spending",
+      {
+        title: "Get what is still to come this period",
+        description:
+          "What is scheduled to be spent in the rest of the period under way, by category and by group: entries dated after today, and recurring payments that are not in the books yet, each counted once. It has not happened, so it is in no balance, no report and none of the figures `get_budget_report` gives; put it beside a budget's remaining and say it is still to come. It never changes what a budget allows.",
+        inputSchema: scheduledSpendingQuerySchema.strict(),
+        outputSchema: mcpOutputSchema(scheduledSpendingResultSchema),
+        annotations: readAnnotations,
+      },
+      (input) => runTool(() => getScheduledSpending(actor, input)),
+    );
+    server.registerTool(
+      "suggest_budgets",
+      {
+        title: "Suggest budgets from past spending",
+        description:
+          "What each category really cost over the last twelve finished months, or as many whole ones as the ledger covers, as budgets the person could set: the average, the highest month, and how many months had any spending. It writes nothing. Show the figures and let the person choose and change them, then create the chosen ones with `create_budget_plans`. One large purchase raises an average, so point out a category that was spent on in only a month or two.",
+        inputSchema: toolInput({}),
+        outputSchema: mcpOutputSchema(budgetSuggestionsResultSchema),
+        annotations: readAnnotations,
+      },
+      () => runTool(() => getBudgetSuggestions(actor)),
+    );
+    server.registerTool(
+      "list_budget_moves",
+      {
+        title: "List moves between budgets",
+        description:
+          "What was moved from one budget to another in a run of periods, newest first, with the id `undo_budget_move` takes. It lists what was done; what each budget plans now is in `get_budget_report`.",
+        inputSchema: budgetMovesQuerySchema.strict(),
+        outputSchema: mcpOutputSchema(cursorPageResultSchema(budgetMoveResultSchema)),
+        annotations: readAnnotations,
+      },
+      (input) => runTool(() => listBudgetMoves(actor, input)),
+    );
     /**
      * The money guides, the one pair here that reads no ledger.
      *
@@ -2167,11 +2236,23 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         ),
     );
     server.registerTool(
+      "create_budget_plans",
+      {
+        title: "Set several standing budgets",
+        description:
+          "Create several standing budgets at once, all of them or none: at most 500, each as `create_budget_plan` takes one. A budget that is refused stops the rest, and the refusal says which it was. It changes no budget that is already here; a category that has one for the same periods is refused. Budgets write no postings and never change a balance.",
+        inputSchema: budgetPlanBulkCreateSchema.strict(),
+        outputSchema: mcpOutputSchema(budgetPlansCreatedResultSchema),
+        annotations: additiveAnnotations,
+      },
+      (input) => runTool(() => createBudgetPlans(actor, input)),
+    );
+    server.registerTool(
       "update_budget_plan",
       {
         title: "Change a standing budget",
         description:
-          "Change the amount, the window, or the carry of a standing budget. Changing the amount changes every period the window covers, including ones already past, so to leave history alone end this standing budget and create another from the next period. Every field left out is left alone; activeTo, rolloverCap, targetAmount, targetDate, targetRepeatMonths, lookbackPeriods, percentOfPrevious and percentOfIncome accept null to clear them, clearing the target takes its repeat with it, which is how a sinking fund or a worked-out amount becomes an ordinary budget again. Sending one rule's parameter clears whichever other rule was there, because a budget works out its amount one way. Turning rollover off on a fund is refused rather than silently emptying it. Needs the current version, which `get_budget_plan` returns. Confirm it with the person when they did not ask for this exact change. It writes no postings, so nothing about the books moves.",
+          "Change the amount, the window, or the carry of a standing budget. Without appliesFrom the change is to every period the window covers, including ones already past. With it, the change starts in that period and the ones before stay as they were: this budget ends and another takes over, whose id and version the answer gives, and what was carried goes on unbroken. An amount set for one later period with `set_budget_entry` still wins there, so say so when `list_budget_entries` has one. Every field left out is left alone; activeTo, rolloverCap, targetAmount, targetDate, targetRepeatMonths, lookbackPeriods, percentOfPrevious and percentOfIncome accept null to clear them, clearing the target takes its repeat with it, which is how a sinking fund or a worked-out amount becomes an ordinary budget again. Sending one rule's parameter clears whichever other rule was there, because a budget works out its amount one way. Turning rollover off on a fund is refused rather than silently emptying it. Needs the current version, which `get_budget_plan` returns. Confirm it with the person when they did not ask for this exact change. It writes no postings, so nothing about the books moves.",
         inputSchema: budgetPlanUpdateSchema
           .extend({
             id: recordIdSchema,
@@ -2269,6 +2350,35 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             idempotencyKey,
             { id, expectedVersion },
             (tx) => deleteBudgetEntry(actor, id, expectedVersion, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "move_budget_amount",
+      {
+        title: "Move an amount between budgets",
+        description:
+          "Move part of one budget's planned amount to another for one period, in one currency and period length. Both change or neither does, what the two come to together stays the same, and the standing budgets and every other period are left alone. It takes at most what is planned for that period; money carried in from before is not part of the plan and does not move. It writes no posting and moves no money between accounts. `undo_budget_move` moves it back.",
+        inputSchema: budgetMoveCreateSchema.strict(),
+        outputSchema: mcpOutputSchema(budgetMoveResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      (input) => runTool(() => moveBudgetAmount(actor, input)),
+    );
+    server.registerTool(
+      "undo_budget_move",
+      {
+        title: "Move an amount back",
+        description:
+          "Take back a move between two budgets, by moving the same amount the other way in the same period. It works from what each budget plans now, so a change made since is kept, and it is refused when the budget it went to no longer plans that much. A move goes back once. Read the id with `list_budget_moves`.",
+        inputSchema: toolInput({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema }),
+        outputSchema: mcpOutputSchema(budgetMoveResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(actor, "budgetMove.undo", idempotencyKey, { id }, (tx) =>
+            undoBudgetMove(actor, id, tx),
           ),
         ),
     );

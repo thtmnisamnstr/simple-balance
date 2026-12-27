@@ -12,6 +12,8 @@ import {
   accountUpdateSchema,
   activeAccountsSchema,
   budgetEntrySetSchema,
+  budgetMoveCreateSchema,
+  budgetPlanBulkCreateSchema,
   budgetPlanCreateSchema,
   budgetPlanUpdateSchema,
   bulkDeleteStageSchema,
@@ -175,6 +177,7 @@ import {
 } from "./services/recurrences.js";
 import {
   createBudgetPlan,
+  createBudgetPlans,
   deleteBudgetEntry,
   deleteBudgetPlan,
   getBudgetPlan,
@@ -184,7 +187,10 @@ import {
   setBudgetEntry,
   updateBudgetPlan,
 } from "./services/budgets.js";
-import { getForecast } from "./services/forecast.js";
+import { listBudgetMoves, moveBudgetAmount, undoBudgetMove } from "./services/budget-moves.js";
+import { getBudgetSuggestions } from "./services/budget-suggestions.js";
+import { getBudgetYear } from "./services/budget-year.js";
+import { getForecast, getScheduledSpending } from "./services/forecast.js";
 import {
   createCategoryGroup,
   deleteCategoryGroup,
@@ -2495,6 +2501,31 @@ app.get("/api/v1/budget-report", async (c) =>
       c.req.query(),
     ),
   ),
+);
+app.get("/api/v1/budget-year", async (c) =>
+  c.json(await getBudgetYear(c.get("actor"), c.req.query())),
+);
+app.get("/api/v1/scheduled-spending", async (c) =>
+  c.json(await getScheduledSpending(c.get("actor"), c.req.query())),
+);
+app.get("/api/v1/budget-suggestions", async (c) =>
+  c.json(await getBudgetSuggestions(c.get("actor"))),
+);
+app.post("/api/v1/budget-plans:bulkCreate", async (c) =>
+  c.json(await createBudgetPlans(c.get("actor"), await body(c, budgetPlanBulkCreateSchema))),
+);
+app.get("/api/v1/budget-moves", async (c) =>
+  c.json(await listBudgetMoves(c.get("actor"), c.req.query())),
+);
+app.post("/api/v1/budget-moves", async (c) =>
+  created(
+    c,
+    "budget-moves",
+    await moveBudgetAmount(c.get("actor"), await body(c, budgetMoveCreateSchema)),
+  ),
+);
+app.delete("/api/v1/budget-moves/:id", async (c) =>
+  c.json(await undoBudgetMove(c.get("actor"), pathId(c))),
 );
 app.get("/api/v1/transaction-templates", async (c) =>
   c.json(await listTransactionTemplates(c.get("actor"))),

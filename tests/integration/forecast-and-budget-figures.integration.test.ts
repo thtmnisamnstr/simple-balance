@@ -667,6 +667,59 @@ integration("the figures a forecast and a budget report give", () => {
     });
   });
 
+  describe("an amount set for one period alone", () => {
+    it("is what that period intends, and the period after goes back to the budget", async () => {
+      const books = await ledger();
+      const food = await books.category("Food");
+      const gifts = await books.category("Gifts");
+      await books.budget({ categoryId: food.id }, "300.00");
+      const only = (categoryId: string, periodStart: string, amount: string) =>
+        setBudgetEntry(books.actor, {
+          categoryId,
+          currency: "USD",
+          periodUnit: "month",
+          periodStart,
+          amount,
+        });
+      await only(food.id, "2026-07-01", "450.00");
+      // With no standing budget under it at all.
+      await only(gifts.id, "2026-08-01", "80.00");
+      const [june, july, august] = await books.dollars({ basis: "recurring_and_budgets" });
+      expect([june, july, august].map((period) => period!.budgetedSpending)).toEqual([
+        "300",
+        "450",
+        "380",
+      ]);
+      // And what the budget page says of July, once it is here, is the same.
+      at("2026-07-02");
+      const report = await getBudgetReport(books.actor, { start: "2026-07-01", end: "2026-07-31" });
+      expect(report.periods[0]!.budgeted).toBe(july!.budgetedSpending);
+    });
+
+    it("is what a budget that steps goes on from", async () => {
+      const books = await ledger();
+      const rent = await books.category("Rent");
+      await books.budget({ categoryId: rent.id }, "100.00", {
+        activeFrom: "2026-06-01",
+        percentOfPrevious: "10",
+      });
+      await setBudgetEntry(books.actor, {
+        categoryId: rent.id,
+        currency: "USD",
+        periodUnit: "month",
+        periodStart: "2026-07-01",
+        amount: "200.00",
+      });
+      const periods = await books.dollars({ basis: "recurring_and_budgets" });
+      at("2026-08-02");
+      const report = await getBudgetReport(books.actor, { start: "2026-06-01", end: "2026-08-31" });
+      expect(periods.map((period) => period.budgetedSpending)).toEqual(["100", "200", "220"]);
+      expect(
+        report.periods.map((period) => period.budgeted).sort((a, b) => Number(a) - Number(b)),
+      ).toEqual(["100", "200", "220"]);
+    });
+  });
+
   describe("a whole period against its budgets", () => {
     async function budgeted() {
       const books = await ledger();

@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
 import { categories, transactions, user } from "../../src/server/db/schema.js";
@@ -72,6 +72,13 @@ const TOOLS_UNDER_TEST = [
   "delete_budget_plan",
   "set_budget_entry",
   "delete_budget_entry",
+  "create_budget_plans",
+  "suggest_budgets",
+  "get_budget_year",
+  "get_scheduled_spending",
+  "move_budget_amount",
+  "list_budget_moves",
+  "undo_budget_move",
   "revoke_connected_agent",
   "archive_account",
   "set_active_accounts",
@@ -617,6 +624,108 @@ integration("every tool no other integration test calls, over a real connection"
     expect(await call<unknown[]>("list_budget_plans")).toEqual([
       expect.objectContaining({ id: groceriesPlanId }),
     ]);
+  });
+
+  it("sets several budgets, moves between them, and looks at the year and what is due", async () => {
+    // Held, because which payments are still to come depends on the day it is.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-10T12:00:00Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    const month = "2026-06-01";
+    const nextMonth = "2026-07-01";
+    const budget = (categoryId: string, amount: string, rest = {}) => ({
+      categoryId,
+      currency: "USD",
+      periodUnit: "month",
+      amount,
+      activeFrom: month,
+      ...rest,
+    });
+    // One that works itself out, so the year has a figure nobody can say yet.
+    const { budgets } = await call<{ budgets: (Versioned & { categoryId: string })[] }>(
+      "create_budget_plans",
+      {
+        budgets: [
+          budget(diningId, "150.00"),
+          budget(rentId, "900.00"),
+          budget(unusedId, "20.00", { lookbackPeriods: 3 }),
+        ],
+        idempotencyKey: "every-tool-budgets-create",
+      },
+    );
+    expect(budgets.map(({ categoryId }) => categoryId)).toEqual([diningId, rentId, unusedId]);
+
+    const move = {
+      fromCategoryId: rentId,
+      toCategoryId: diningId,
+      currency: "USD",
+      periodStart: month,
+      amount: "50.00",
+      idempotencyKey: "every-tool-budget-move",
+    };
+    const moved = await call<{ id: string }>("move_budget_amount", move);
+    expect(await call("move_budget_amount", move)).toEqual(moved);
+    const { items } = await call<{ items: unknown[] }>("list_budget_moves", { start: month });
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: moved.id,
+        movedBack: false,
+        from: expect.objectContaining({ name: "Rent", before: "900", after: "850" }),
+        to: expect.objectContaining({ name: "Dining", before: "150", after: "200" }),
+      }),
+    ]);
+    const back = { id: moved.id, idempotencyKey: "every-tool-budget-move-back" };
+    expect(await call("undo_budget_move", back)).toMatchObject({ movedBack: true });
+    // Sent again under its key it says the same thing, where without one the
+    // second would be refused.
+    expect(await call("undo_budget_move", back)).toMatchObject({ movedBack: true });
+
+    const rent = budgets[1]!;
+    expect(
+      await call("update_budget_plan", {
+        id: rent.id,
+        amount: "950.00",
+        appliesFrom: nextMonth,
+        expectedVersion: rent.version,
+        idempotencyKey: "every-tool-plan-from-here",
+      }),
+    ).toMatchObject({ amount: "950", activeFrom: nextMonth });
+
+    const year = await call<{
+      currencies: {
+        sections: { rows: { name: string; cells: { undecided?: true }[] }[] }[];
+      }[];
+    }>("get_budget_year", { year: 2026 });
+    const rows = year.currencies[0]!.sections[0]!.rows;
+    expect(rows.map(({ name }) => name)).toEqual(expect.arrayContaining(["Dining", "Rent"]));
+    expect(rows.find(({ name }) => name === "Unused")!.cells.at(-1)!.undecided).toBe(true);
+
+    const recurrence = await call<Versioned>("create_recurrence", {
+      name: "Rent on the twentieth",
+      schedule: { frequency: "monthly", interval: 1, anchorDate: "2026-06-20" },
+      shape: {
+        type: "withdrawal",
+        fromAccountId: checkingId,
+        payee: "Landlord",
+        amount: "900.00",
+        categoryId: rentId,
+      },
+      idempotencyKey: "every-tool-scheduled-recurrence",
+    });
+    expect(await call("get_scheduled_spending")).toMatchObject({
+      from: "2026-06-10",
+      end: "2026-06-30",
+      categories: [{ category: "Rent", amount: "900", occurrences: 1 }],
+    });
+    await call("delete_recurrence", {
+      id: recurrence.id,
+      expectedVersion: recurrence.version,
+      idempotencyKey: "every-tool-scheduled-recurrence-delete",
+    });
+
+    const { suggestions } = await call<{ suggestions: { category: string; budgets: unknown[] }[] }>(
+      "suggest_budgets",
+    );
+    expect(suggestions.map(({ category }) => category)).toContain("Groceries");
   });
 
   it("archives, restores, keeps active and deletes accounts", async () => {

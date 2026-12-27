@@ -1,7 +1,14 @@
 import type { BudgetPeriodUnit } from "../../shared/domain.js";
 import type { Period } from "../../shared/periods.js";
 import type { BudgetPlanRow } from "../db/schema.js";
-import { fundAsk, fundGoal, type FundGoal, type FundMemory, settleDue } from "./budget-fund.js";
+import {
+  billToCome,
+  fundAsk,
+  fundGoal,
+  type FundGoal,
+  type FundMemory,
+  settleDue,
+} from "./budget-fund.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 
 /**
@@ -71,14 +78,26 @@ export type FoldFacts = {
    * previous plan saw, however long ago that was.
    */
   previousIncome: string | null;
+  /**
+   * Set on a period that is not over: the one under way, or one still to come.
+   *
+   * Only the year page looks past today, and it may assume two things. A fund's
+   * bill arrives on its date, because the budget itself says it will, and
+   * otherwise the months after it would go on saving for a bill already paid.
+   * And an amount worked out from spending or income that has not happened is
+   * not an amount yet, so it is said to be undecided rather than guessed.
+   */
+  ahead?: "running" | "later";
 };
 
 export type FoldedPeriod<Plan extends FoldPlan = FoldPlan> = {
   period: Period;
   /** The plan whose window covers it, or null where only an entry could. */
   plan: Plan | null;
-  /** Null where nothing budgets it. */
+  /** Null where nothing budgets it, or where nothing can say yet what it will be. */
   limit: string | null;
+  /** Whether it is budgeted by a rule that reads figures which are not in yet. */
+  undecided: boolean;
   /** Null unless the plan carries. Negative is a debt. */
   carriedIn: string | null;
   available: string | null;
@@ -112,6 +131,7 @@ export function foldBudget<Plan extends FoldPlan>(
   // budgeted, and which bill of a fund's a period's spending paid.
   let memory: FundMemory = { spending: [], reached: [] };
   let previousLimit: string | null = null;
+  let previousPlan: Plan | null = null;
 
   return periods.map((period) => {
     const facts = factsOf(period);
@@ -125,15 +145,36 @@ export function foldBudget<Plan extends FoldPlan>(
     if (plan === null || !readsBackward(plan)) {
       carry = decimal(ZERO);
       memory = { spending: [], reached: [] };
-      previousLimit = null;
+      previousPlan = null;
       const limit = facts.entry ?? (plan === null ? null : canonicalDecimal(plan.amount));
       return {
         period,
         plan,
         limit,
+        undecided: false,
         carriedIn: null,
         available: limit,
         remaining: limit === null ? null : canonicalDecimal(decimal(limit).minus(spent)),
+        carriedOut: null,
+        goal: null,
+      };
+    }
+    // A plan's own first period is the amount somebody typed for it, so a step
+    // is never taken from what a different budget allowed. Changing a budget
+    // from June on is two plans side by side, and reading the first one's last
+    // limit would have stepped up the new amount before anybody saw it.
+    if (previousPlan !== plan) previousLimit = null;
+    previousPlan = plan;
+    if (facts.entry === null && facts.ahead === "later" && waitsForFigures(plan)) {
+      carry = decimal(ZERO);
+      return {
+        period,
+        plan,
+        limit: null,
+        undecided: true,
+        carriedIn: null,
+        available: null,
+        remaining: null,
         carriedOut: null,
         goal: null,
       };
@@ -155,18 +196,29 @@ export function foldBudget<Plan extends FoldPlan>(
       period,
       plan,
       limit,
+      undecided: false,
       carriedIn: plan.rollover ? canonicalDecimal(carry) : null,
       available: canonicalDecimal(available),
       remaining: canonicalDecimal(remaining),
       carriedOut: plan.rollover ? canonicalDecimal(handedOn) : null,
       goal: fundGoal(plan, unit, period.key, handedOn, memory),
     };
+    // After the figures above, which are about what happened. The rest of a bill
+    // that is due here is taken out of what the next period starts with, and out
+    // of nothing this one says.
+    const toArrive =
+      facts.ahead === undefined ? decimal(ZERO) : billToCome(plan, unit, period.key, memory);
+    if (toArrive.cmp(0) > 0) memory.spending.push({ key: period.key, spent: toArrive });
     settleDue(plan, unit, period.key, memory);
     previousLimit = limit;
-    carry = plan.rollover ? handedOn : decimal(ZERO);
+    carry = plan.rollover ? applyCap(remaining.minus(toArrive), plan.rolloverCap) : decimal(ZERO);
     return folded;
   });
 }
+
+/** The two rules whose amount is a figure that a period still to come has not got. */
+const waitsForFigures = (plan: FoldPlan) =>
+  plan.amountRule === "trailing_average" || plan.amountRule === "percent_of_income";
 
 /** A carry held inside its cap, in both directions, or left alone without one. */
 function applyCap(carry: Amount, cap: string | null) {
