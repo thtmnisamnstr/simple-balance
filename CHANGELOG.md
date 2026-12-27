@@ -6,6 +6,61 @@ Notable changes, newest first.
 
 ### Added
 
+**An account can be checked against its statement.** Staged shows what arrived
+and cannot show what never did. On an account's page, **Reconcile** asks for the
+date and the balance on a statement and lists what is in your books. Tick what is
+on the statement, and what is left to find goes down to nothing. If you imported
+your bank's file, its entries start ticked, and the balance in the file is
+offered with the day the file gives for it. What the file has and your books do
+not is listed, and so is what your books have that no file mentions.
+
+If the last of a difference cannot be found, one entry records it. It counts as
+neither income nor spending until you file it under a category, and reports show
+it on a line of its own, **Balance adjustments**. **Update balance** does the
+same on any account without a statement: say what your pension or your cash holds
+today, and the difference is recorded.
+
+Each account then says the day it was last reconciled to and how many entries
+since are not. Changing an entry that alters a balance you agreed says so before
+you save. Nothing is locked, and nothing changes by itself: the reconciliation
+says how far out it is and what changed, and offers to bring its adjustment into
+line.
+
+An agent with `ledger:stage` can prepare a reconciliation. Finishing one takes
+`ledger:write`.
+
+**A loan payment is one transaction.** Your bank shows a mortgage payment as one
+line, and here it was two entries that matched neither. A part of a split can now
+go to another of your accounts, so the principal comes off the loan and only the
+interest and the rest count as spending. Cash back at a till, and a retirement
+contribution taken out of your pay, work the same way. When the lender's own
+statement brings the principal as a line, you are offered to join it to that
+part, so it is counted once.
+
+A loan can hold its rate and its monthly payment. Its page then says about when
+it will be paid off, how much interest is still to come, and what paying a little
+more would do. When you enter a payment, the form offers the month's interest and
+works out the principal, for you to correct from your statement.
+
+**A budget can save for a bill that comes back.** $600 every six months for car
+insurance used to be a new budget each time. Say how often it comes round, and
+when it has been paid the budget starts on the next one, counting what was left
+over or adding what it went over by. Every budget that is saving up says how far
+it has got: "$860.00 of $3,000.00. 14 months to go."
+
+**Budgets do four more things you used to work out yourself:**
+
+- **Set up from what you spent** works out a first set from your finished months,
+  with each category's average and highest month beside the amount. You change
+  any of them before anything is saved.
+- **Whole year** shows every month of a year side by side, planned and spent,
+  with a table for each currency and a file to download.
+- An amount can be moved from one budget to another for one month, and moved
+  back.
+- Each budget says what is still to come this month, from your recurring
+  transactions and what you have dated ahead. It has not happened yet, so it is
+  in no other figure.
+
 **An agent can propose a change to what is already in your books.** One allowed
 only to propose could add entries for you to check and nothing else, so asking
 it to recategorize six months of groceries meant granting it everything,
@@ -342,6 +397,15 @@ lockfiles.
 
 ### Changed
 
+**Changing a budget starts in the current month** unless you choose another, and
+the months before it stay as they were. It used to change every month the budget
+had ever covered. Over the API and to an agent, an update that names no month
+still does.
+
+**Budgets opens on the current month** once you have a budget, with the form for
+a new one below it. Setting one month's amount is in the menu at the end of the
+row, where it was a calendar button.
+
 **Agents sign in through better-auth 1.7's OAuth server.** 1.7 replaced the one
 this product was built on, with different endpoints, tables and rules. Every
 address an agent already uses still answers, every agent connected to 0.2.2
@@ -439,6 +503,10 @@ recurring transactions cover weekly schedules, weekdays of the month and moves
 off a weekend.
 
 ### Fixed
+
+**What happens next counts an amount you set for a single month.** It used the
+standing budget instead, so the projection and the budget disagreed about that
+month.
 
 **A form opens at its top, with the first field ready to type in.** The larger
 ones opened scrolled part of the way down, with the first fields out of sight

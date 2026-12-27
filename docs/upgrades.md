@@ -109,8 +109,21 @@ an index over each. Building the indexes reads both tables once, as `0032` does.
 people save by name. It and the table of tags are distributed with the rest on a
 cluster.
 
+**The twelfth, `0039_reconciliation.sql`, rewrites no row.** It adds one value to
+the kinds of account the server keeps for itself, one column with a constant
+default to the transactions, and three empty tables, distributed with the rest
+on a cluster.
+
+**The thirteenth, `0040_repeating_funds.sql`, rewrites no row.** It adds one empty
+column to the budgets and a check that reads them once, one row to a budget.
+
+**The fourteenth, `0041_split_parts_in_accounts.sql`, rewrites no row.** It adds
+two empty columns to the parts of a split, with an index over each, and four to
+the accounts, for a loan's rate and payment. It reads the parts of splits once
+for the indexes and once for a foreign key. Only a split has rows there.
+
 **Wait for the last 0.2.2 server to stop before importing a file or using what
-is new**, on a rolling update or after going back. Six things go wrong where a
+is new**, on a rolling update or after going back. Ten things go wrong where a
 0.2.2 server answers instead, and only the third says so:
 
 - It does not know the new CSV choices and leaves them out without a word. A
@@ -135,6 +148,13 @@ is new**, on a rolling update or after going back. Six things go wrong where a
   It leaves the choice out and answers for everything, under a page that still
   shows what you chose. Transactions and Staged on one account are right from
   either server.
+- It puts a part of a split that is in an account down as income or spending when
+  it edits the entry. The next edit this release answers puts it right.
+- It does the same with a balance adjustment it edits, with the same cure.
+- It asks a budget that saves for a repeating bill for what one that saves up
+  once would ask for, until the last of them stops. Nothing stored changes.
+- It keeps no closing balance from a bank file it stages, so none is offered when
+  you reconcile that account.
 
 **The Overview no longer shows an empty Budget panel** to somebody who has never
 set a budget. Budgets is still in the sidebar, and the panel is there as soon as
@@ -293,15 +313,25 @@ period in the budget report has a new figure, `againstBudget`, which is what to
 use for whether the period is over: `spent` beside it has always counted
 categories nobody budgeted.
 
-**An exported CSV has three more columns, `account_name`, `tags` and `links`.**
-They come after `roundtrip_text_json`, in that order. Every other column keeps
+**An exported CSV has four more columns, `account_name`, `tags`, `links` and
+`balance_adjustment`.** They come after `roundtrip_text_json`, in that order. Every other column keeps
 its name and meaning, but a script that reads the file by position rather than by
 heading needs a look. Older exports still import. 0.2.2 can import a file this
-release writes, and leaves the tags and links out.
+release writes, and leaves out the tags, the links and what marks a balance
+adjustment. A row with a part of a split in an account waits in Staged there,
+saying what is wrong with it.
+
+**A part of a split can now name an account, and then its `amount` may be
+negative.** Such a part has `accountId` and no category, in what the API and the
+tools answer and in `legs_json` in a CSV. A script that adds up the parts of a
+split as spending should leave those out. Nothing changes until somebody writes
+one.
 
 **0.2.2 refuses some Simple Balance files this release writes**, because it does
-not know a field in them: one with a tag or a link anywhere in it, or with a
-joined transfer whose two records both had a bank reference. It says which field,
+not know a field in them: one with a tag, a link, a part of a split in an
+account, a balance adjustment, a reconciliation, a loan's rate or payment, or a
+repeating fund anywhere in it, or with a joined transfer whose two records both
+had a bank reference. It says which field,
 and reads nothing. A copy you are moving to has to be on this release first.
 
 **Reading a large CSV takes memory for a moment.** It always did, and still does
