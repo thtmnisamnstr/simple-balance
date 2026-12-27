@@ -254,6 +254,21 @@ integration("files laid out by somebody else", () => {
     expect(next.remembered).toEqual([expect.objectContaining({ accountId: id })]);
   });
 
+  it("asks for the amount of that first transaction where a comma has cut it in two", async () => {
+    const actor = await person();
+    const { id } = await account(actor, "Checking");
+    const csv = "2026-12-01,Rent,-1,200.00\n2026-12-02,Market,-31.40\n2026-12-03,Coffee,-4.50";
+    const { headers } = await previewCsvAccounts(actor, { csv });
+    expect(headers).toEqual(["Column 1", "Column 2", "Column 3"]);
+    const { sample } = await stage(actor, csv, {
+      mapping: { date: "Column 1", payee: "Column 2", amount: "Column 3" },
+      defaultAccountId: id,
+    });
+    const ready = sample.map(({ draft }) => (draft ? draft.amount : "asks"));
+    expect(ready).toEqual(["asks", "31.40", "4.50"]);
+    expect(sample[0]!.partial).toMatchObject({ date: "2026-12-01", payee: "Rent" });
+  });
+
   it("asks for the amount of a row a comma without quotes has cut in two", async () => {
     const actor = await person();
     const { id } = await account(actor, "Checking");

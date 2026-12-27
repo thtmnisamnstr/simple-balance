@@ -134,7 +134,16 @@ export function findCsvTable(csv: string, mapped: readonly string[] = []): CsvTa
     day >= 0 &&
     first.cells.some((cell, at) => at !== day && holdsValue(cell)) &&
     (!second || holdsDay(second.cells[day] ?? ""));
-  const headings = first.cells.map((_, at) => `Column ${at + 1}`).join(first.delimiter);
+  // As wide as most of the file, because the first row may be the one a comma has
+  // cut in two, and one as wide as its headings is a row nothing is wrong with.
+  const widths = sniffed
+    .filter(({ cells }) => cells.some(Boolean))
+    .map(({ cells }) => cells.length);
+  const timesSeen = (width: number) => widths.filter((other) => other === width).length;
+  const width = widths.reduce((most, one) => (timesSeen(one) > timesSeen(most) ? one : most));
+  const headings = Array.from({ length: width }, (_, at) => `Column ${at + 1}`).join(
+    first.delimiter,
+  );
   const ending = /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
   const unfound: CsvTable = isEntry
     ? {
