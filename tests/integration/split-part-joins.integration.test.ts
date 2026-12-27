@@ -493,6 +493,94 @@ integration("the other account's own line for a part of a split", () => {
     ]);
   });
 
+  const partsOf = (...amounts: string[]) =>
+    payment({
+      amount: String(amounts.reduce((total, amount) => total + Number(amount), 50)),
+      legs: [
+        ...amounts.map((amount) => ({ accountId: mortgage, amount })),
+        { categoryId: interest, amount: "50" },
+      ],
+    });
+  const lineOf = (amount: string) => stage(received({ amount, externalId: `LN-${amount}` }));
+  const offered = async (line: Row) => (await matches(line.id)).length;
+  const now = (entry: Row) => getTransaction(actor, entry.id);
+  const TAKEN = /has this account's line already/;
+
+  it.each([
+    ["the line for all of them", "160", "100"],
+    ["the line for one of them", "100", "160"],
+  ])("takes no more lines for one account's parts after %s", async (_which, first, second) => {
+    const entry = await enter(partsOf("100", "60"));
+    const [taken, left] = [await lineOf(first), await lineOf(second)];
+    expect([await offered(taken), await offered(left)]).toEqual([1, 1]);
+    await join(taken, entry, "committed");
+    expect(await offered(left)).toBe(0);
+    await expect(join(left, await now(entry), "committed")).rejects.toThrow(TAKEN);
+  });
+
+  it("takes a line for each of two parts of one amount, and no third", async () => {
+    const entry = await enter(partsOf("50", "50"));
+    const [first, second, third] = [
+      await stage(received({ amount: "50", externalId: "LN-1" })),
+      await stage(received({ amount: "50", externalId: "LN-2", date: "2026-03-04" })),
+      await stage(received({ amount: "50", externalId: "LN-3", date: "2026-03-05" })),
+    ];
+    await join(first, entry, "committed");
+    expect(await offered(second)).toBe(1);
+    await join(second, await now(entry), "committed");
+    expect((await now(entry)).legs.map(({ externalId }) => externalId)).toEqual([
+      "LN-1",
+      "LN-2",
+      null,
+    ]);
+    expect(await offered(third)).toBe(0);
+    await expect(join(third, await now(entry), "committed")).rejects.toThrow(TAKEN);
+    await undoTransferJoin(actor, first.id, (await now(entry)).version);
+    expect((await now(entry)).legs.map(({ externalId }) => externalId)).toEqual([
+      null,
+      "LN-2",
+      null,
+    ]);
+  });
+
+  it("keeps the part a line went into, whatever other part is in that account", async () => {
+    const entry = await enter(partsOf("100", "60"));
+    await join(await lineOf("100"), entry, "committed");
+    const joined = await now(entry);
+    const [hundred, sixty, rest] = joined.legs.map(({ id, accountId, categoryId, amount }) => ({
+      id,
+      amount,
+      ...(accountId ? { accountId } : { categoryId }),
+    }));
+    const edit = (total: string, legs: unknown[]) =>
+      updateTransaction(actor, entry.id, {
+        expectedVersion: joined.version,
+        draft: payment({ amount: total, legs }) as unknown as Draft,
+        allowDuplicate: false,
+      });
+    for (const kept of [sixty, { accountId: mortgage, amount: "60" }]) {
+      await expect(edit("110", [kept, rest])).rejects.toThrow(/would leave that line out/);
+    }
+    const after = await edit("140", [{ ...hundred, amount: "90" }, rest]);
+    expect(after.legs).toMatchObject([
+      { amount: "90", externalId: "LN-100" },
+      { categoryId: interest },
+    ]);
+  });
+
+  it("keeps a waiting split's part the same way, where no part has an id", async () => {
+    const split = await stage(partsOf("100", "60"));
+    await join(await lineOf("100"), split, "staged");
+    const row = await getStage(actor, split.id);
+    const edit = (total: string, ...amounts: string[]) =>
+      updateStage(actor, split.id, {
+        expectedVersion: row.version,
+        draft: { ...partsOf(...amounts), amount: total },
+      } as Parameters<typeof updateStage>[2]);
+    await expect(edit("110", "60")).rejects.toThrow(/would leave that line out/);
+    expect((await edit("150", "100")).draft).toMatchObject({ amount: "150" });
+  });
+
   it("answers a retry with the join it made, and remembers a pair turned down", async () => {
     const entry = await enter(payment());
     const line = await stage(received());

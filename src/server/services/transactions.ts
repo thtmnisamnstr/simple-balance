@@ -3226,7 +3226,7 @@ export async function updateTransaction(
     const kept = withWhatItKeeps(stored, draft);
     if (!apart && (before.type === "transfer" || beforeLegs)) {
       const joined = { column: "committedTransactionId", ids: [id] } as const;
-      await assertKeepsJoinedHalf(tx, actor, joined, kept);
+      await assertKeepsJoinedHalf(tx, actor, joined, { before: stored, after: kept });
     }
     const allowedArchivedAccountIds = new Set(heldAccountIds(before, beforeLegs));
     // `prepareTransaction` below checks the accounts the draft names. These are
@@ -3832,23 +3832,72 @@ export async function joinedHalvesOf(
   return halves;
 }
 
+type LoosePart = { id: unknown; reference: string; amount: string; arrived: boolean };
+
+function partsIn(draft: Record<string, unknown>, accountId: string): LoosePart[] {
+  if (!Array.isArray(draft.legs)) return [];
+  return (draft.legs as (Record<string, unknown> | null)[]).flatMap((leg) => {
+    if (leg?.accountId !== accountId || typeof leg.amount !== "string") return [];
+    const { success, data } = decimalStringSchema.safeParse(leg.amount);
+    return [
+      {
+        id: leg.id,
+        reference: typeof leg.externalId === "string" ? leg.externalId.trim() : "",
+        amount: success ? canonicalDecimal(data) : leg.amount,
+        arrived: leg.amount.startsWith("-") !== (draft.type === "withdrawal"),
+      },
+    ];
+  });
+}
+
 /**
- * Whether a draft has the line that was joined into it: as a transfer between
- * that account and another, or as a part of a split on that account going the
- * same way.
+ * A part that was there for no line, and is there still, stands for none now:
+ * it is what is left when somebody drops the part beside it. So the parts are
+ * told apart as they were before the change, by the line's own reference and
+ * then by its amount, and one that was put right since is still the line's.
  */
-function holdsJoinedHalf(draft: Record<string, unknown>, half: TransactionDraft) {
-  const { accountId, type } = lineOf(half as EntryHalf);
+function holdsJoinedHalves(
+  draft: Record<string, unknown>,
+  before: Record<string, unknown>,
+  accountId: string,
+  lines: readonly EntryHalf[],
+) {
   if (draft.type === "transfer") {
-    return (type === "deposit" ? draft.toAccountId : draft.fromAccountId) === accountId;
+    return lines.every(
+      ({ type }) => (type === "deposit" ? draft.toAccountId : draft.fromAccountId) === accountId,
+    );
   }
-  if (!Array.isArray(draft.legs)) return false;
-  const arrivals = draft.legs.flatMap((leg: { accountId?: unknown; amount?: unknown } | null) =>
-    leg?.accountId === accountId && typeof leg.amount === "string"
-      ? [leg.amount.startsWith("-") !== (draft.type === "withdrawal")]
-      : [],
-  );
-  return arrivals.includes(type === "deposit");
+  const others = partsIn(before, accountId);
+  const take = (from: LoosePart[], like: (part: LoosePart) => boolean) => {
+    const at = from.findIndex(like);
+    if (at >= 0) from.splice(at, 1);
+    return at >= 0;
+  };
+  for (const line of lines) {
+    const reference = line.externalId?.trim();
+    const amount = canonicalDecimal(line.amount);
+    const arrived = line.type === "deposit";
+    const own = (part: LoosePart) => part.amount.replace("-", "") === amount;
+    const found =
+      take(
+        others,
+        (part) => own(part) && part.arrived === arrived && part.reference === reference,
+      ) ||
+      take(others, (part) => own(part) && part.arrived === arrived) ||
+      take(others, (part) => Boolean(reference) && part.reference === reference);
+    // For all of them together, or put right with nothing to know it by since,
+    // so any of them may be its own.
+    if (!found) others.length = 0;
+  }
+  const kept = partsIn(draft, accountId);
+  for (const other of others) {
+    take(kept, (part) =>
+      part.id !== undefined && other.id !== undefined
+        ? part.id === other.id
+        : part.amount === other.amount && part.reference === other.reference,
+    );
+  }
+  return lines.every(({ type }) => take(kept, (part) => part.arrived === (type === "deposit")));
 }
 
 /**
@@ -3863,10 +3912,17 @@ export async function assertKeepsJoinedHalf(
   tx: DbTransaction,
   actor: Actor,
   transfer: JoinedTransfer,
-  draft: unknown,
+  { before, after }: { before: unknown; after: unknown },
 ) {
-  for (const row of await joinedRowsOf(tx, actor, transfer)) {
-    if (holdsJoinedHalf(draft as Record<string, unknown>, row.draft as TransactionDraft)) continue;
+  type Loose = Record<string, unknown>;
+  const rows = await joinedRowsOf(tx, actor, transfer);
+  const accountOf = (row: (typeof rows)[number]) => lineOf(row.draft as EntryHalf).accountId;
+  for (const row of rows) {
+    const accountId = accountOf(row);
+    const lines = rows
+      .filter((one) => accountOf(one) === accountId)
+      .map((one) => one.draft as EntryHalf);
+    if (holdsJoinedHalves(after as Loose, before as Loose, accountId, lines)) continue;
     if (joinedPartOf(row.joinedDraft)) {
       throw conflict(
         "Another account's own line was joined to one part of this split, and this change would leave that line out. Undo the join to get it back, then make the change.",

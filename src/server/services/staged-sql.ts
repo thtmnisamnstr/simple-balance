@@ -203,6 +203,13 @@ const readOf = (row: SQL) => sql`
       origin: sql`${row}.import_origin`,
     })}`;
 
+const partsBeside = (account: SQL, part: SQL, arrived: SQL) => {
+  const one = sql`case when grouping(${part}) = 0 then sum(${arrived}) end`;
+  return sql`
+    array_remove(array_agg(${one}) over (partition by ${account}), null) as parts,
+    sum(${one}) over (partition by ${account}) as total`;
+};
+
 /**
  * What the split a draft holds puts on the statements of the accounts its parts
  * name, a line for each part and one for all of an account's together:
@@ -210,7 +217,8 @@ const readOf = (row: SQL) => sql`
  */
 export const draftPartLines = (draft: SQL) => sql`(
   select said.account, sum(said.arrived) as arrived, grouping(said.place) = 1 as whole,
-    case when grouping(said.place) = 0 then max(said.reference) end as reference
+    case when grouping(said.place) = 0 then max(said.reference) end as reference,
+    ${partsBeside(sql`said.account`, sql`said.place`, sql`said.arrived`)}
   from (
     select one.leg ->> 'accountId' as account, one.place,
       nullif(btrim(one.leg ->> 'externalId'), '') as reference,
@@ -875,15 +883,30 @@ const settledElsewhere = sql`(
   )
 )`;
 
-/** Whether an account's own line for this part of a split has been joined to it already. */
-const partHasItsLine = (userId: string, wentInto: SQL, part: SQL) => sql`exists (
-  select 1 from staged_transaction went
-  where went.user_id = ${userId}
-    and went.status = 'joined'
-    and ${wentInto}
-    and coalesce(went.draft ->> 'toAccountId', went.draft ->> 'fromAccountId') = ${part}.account
-    and went.draft ->> 'type' = case when ${part}.arrived > 0 then 'deposit' else 'withdrawal' end
-    and ${draftAmount("amount", sql`went.draft`)} = abs(${part}.arrived)
+/** `hasRoomForLine`, for a query and the other way about. */
+const partHasItsLine = (userId: string, wentInto: SQL, part: SQL) => sql`(
+  select case
+      when ${part}.arrived = any(${part}.parts) then
+        count(*) >= cardinality(${part}.parts)
+        or count(*) filter (where went.arrived = ${part}.arrived)
+          >= cardinality(array_positions(${part}.parts, ${part}.arrived))
+        or coalesce(bool_or(
+          went.arrived <> all(${part}.parts)
+          and went.arrived = ${part}.total
+        ), false)
+      else count(*) > 0
+    end
+  from (
+    select case went.draft ->> 'type'
+        when 'deposit' then ${draftAmount("amount", sql`went.draft`)}
+        else -${draftAmount("amount", sql`went.draft`)}
+      end as arrived
+    from staged_transaction went
+    where went.user_id = ${userId}
+      and went.status = 'joined'
+      and ${wentInto}
+      and coalesce(went.draft ->> 'toAccountId', went.draft ->> 'fromAccountId') = ${part}.account
+  ) went
 )`;
 
 /**
@@ -1006,7 +1029,9 @@ const committedHalves = (userId: string) => sql`
     coalesce(entry.destination_amount, entry.source_amount)
   from ledger_transaction entry
   cross join lateral (
-    select leg.account_id::text as account, sum(${arrivedInPart(sql`entry`, sql`leg`)}) as arrived
+    select leg.account_id::text as account,
+      sum(${arrivedInPart(sql`entry`, sql`leg`)}) as arrived,
+      ${partsBeside(sql`leg.account_id`, sql`leg.id`, arrivedInPart(sql`entry`, sql`leg`))}
     from transaction_leg leg
     where leg.user_id = ${userId} and leg.transaction_id = entry.id
       and leg.account_id is not null

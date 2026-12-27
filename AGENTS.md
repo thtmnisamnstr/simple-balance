@@ -389,8 +389,10 @@
   So a line there is compared with what the entry did to that account, each part
   and the sum of them, and a waiting row that is the other end of a part is joined
   to it: the entry stays the split it is, the row becomes `joined`, and the leg
-  keeps that bank's reference. An entry with a leg in an account is never offered
-  whole as half of a transfer, and no edit may drop a part a row is joined to.
+  keeps that bank's reference. Where one account has several parts, each takes one
+  line, and a line for all of them together leaves room for no other. An entry
+  with a leg in an account is never offered whole as half of a transfer, and no
+  edit may drop a part a row is joined to, whatever other part that account has.
 - Outside data reaches the books through the review queue. A Simple Balance
   file's transactions stage like any import — complete where every reference
   resolves, with both sides of a transfer filled in — and its deleted entries

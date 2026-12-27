@@ -56,7 +56,13 @@ import {
   validateDraft,
   withFreeze,
 } from "./staging.js";
-import { legsByTransaction, partLines, type PartLine } from "./transaction-legs.js";
+import {
+  arrivedBy,
+  hasRoomForLine,
+  legsByTransaction,
+  partLines,
+  type PartLine,
+} from "./transaction-legs.js";
 import {
   findDuplicate,
   heldSides,
@@ -596,21 +602,27 @@ async function joinToPart(
         ),
       ),
     );
-  const taken = already.find((row) => {
-    const half = entryOf(row.draft, row.id);
-    return (
-      accountOf(half) === part.accountId &&
-      half.type === part.type &&
-      decimal(half.amount).eq(decimal(part.amount))
-    );
-  });
-  if (taken) {
+  const taken = already
+    .map((row) => ({ id: row.id, line: entryOf(row.draft, row.id) }))
+    .filter((one) => accountOf(one.line) === part.accountId);
+  if (
+    !hasRoomForLine(
+      split,
+      part,
+      taken.map((one) => one.line),
+    )
+  ) {
+    const same = taken.find((one) => arrivedBy(one.line).eq(arrivedBy(part)));
     throw conflict(
       "That part of the split has this account's line already. If this is the same line again, delete it.",
-      { id: goes.id, joinId: taken.id },
+      { id: goes.id, joinId: (same ?? taken[0]!).id },
     );
   }
-  const place = legWithTheLine(split, part);
+  const place = legWithTheLine(
+    split,
+    part,
+    taken.map((one) => one.line.externalId?.trim()),
+  );
   const before = split.legs![place]!.externalId ?? null;
   const reference = line.externalId?.trim() || before;
   const joined = {
@@ -662,17 +674,20 @@ const withReference = (split: EntryHalf, place: number, externalId: string | nul
 
 /**
  * The leg that holds a line's reference: the one it is the other end of, and
- * the first there is in that account where the line is for all of them.
+ * the first there is in that account where the line is for all of them. Of two
+ * for one amount, the one without another line's reference on it already.
  */
-function legWithTheLine(split: EntryHalf, part: PartLine) {
-  const arrived = part.type === "deposit" ? decimal(part.amount) : decimal(part.amount).negated();
+function legWithTheLine(split: EntryHalf, part: PartLine, taken: readonly (string | undefined)[]) {
+  const arrived = split.type === "withdrawal" ? arrivedBy(part) : arrivedBy(part).negated();
   const legs = split.legs!;
-  const exact = legs.findIndex(
-    (leg) =>
-      leg.accountId === part.accountId &&
-      decimal(leg.amount).eq(split.type === "withdrawal" ? arrived : arrived.negated()),
+  const exact = legs.flatMap((leg, index) =>
+    leg.accountId === part.accountId && decimal(leg.amount).eq(arrived) ? [index] : [],
   );
-  return exact < 0 ? legs.findIndex((leg) => leg.accountId === part.accountId) : exact;
+  const free = exact.find((index) => {
+    const reference = legs[index]!.externalId?.trim();
+    return !reference || !taken.includes(reference);
+  });
+  return free ?? exact[0] ?? legs.findIndex((leg) => leg.accountId === part.accountId);
 }
 
 /**

@@ -130,6 +130,39 @@ export function partLines(entry: {
   return [...lines.values()];
 }
 
+export const arrivedBy = ({ type, amount }: Pick<PartLine, "type" | "amount">) =>
+  type === "deposit" ? decimal(amount) : decimal(amount).negated();
+
+/**
+ * A part takes one line, and a line for all of an account's parts together
+ * leaves room for no other: the same money would have gone in twice.
+ *
+ * `partHasItsLine` in `staged-sql.ts` is the same rule for a query, so that what
+ * is offered is what a join takes.
+ */
+export function hasRoomForLine(
+  split: { type: string; legs?: readonly (NamesAnAccount & { amount: string })[] | null },
+  line: PartLine,
+  taken: readonly Pick<PartLine, "type" | "amount">[],
+) {
+  const parts = (split.legs ?? [])
+    .filter(({ accountId }) => accountId === line.accountId)
+    .map(({ amount }) =>
+      split.type === "withdrawal" ? decimal(amount) : decimal(amount).negated(),
+    );
+  const total = parts.reduce((sum, part) => sum.plus(part), decimal("0"));
+  const lines = taken.map(arrivedBy);
+  const count = (among: typeof parts, one: (typeof parts)[number]) =>
+    among.filter((each) => each.eq(one)).length;
+  const places = count(parts, arrivedBy(line));
+  if (!places) return !lines.length;
+  return (
+    lines.length < parts.length &&
+    count(lines, arrivedBy(line)) < places &&
+    !lines.some((one) => one.eq(total) && !count(parts, one))
+  );
+}
+
 /**
  * A transaction as the audit log should record it: the row and its legs.
  *

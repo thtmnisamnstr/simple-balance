@@ -992,7 +992,8 @@ Two currencies keep their two amounts, and no rate is worked out.
 A loan's own statement has only the principal of a payment. Its line matches that
 leg, and `splitTotal` on the match says it is one part of an entry of that much.
 Joining keeps the split as it is and gives the leg the lender's reference. It does
-not make a transfer of the entry.
+not make a transfer of the entry. Two legs in one account take a line each, or one
+line for both.
 
 `joinId` on a staged row or a transaction says it was joined and names the join.
 Undoing puts the waiting row back in Staged and the other record back as it was

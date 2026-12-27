@@ -1324,7 +1324,8 @@ export async function updateStage(
     if (!before || before.status !== "staged") throw notFound("Staged transaction not found");
     if (before.version !== expectedVersion) throw staleVersion({ currentVersion: before.version });
     const joined = { column: "joinedIntoId", ids: [id] } as const;
-    await assertKeepsJoinedHalf(tx, actor, joined, canonicalDraft);
+    const change = { before: before.draft, after: canonicalDraft };
+    await assertKeepsJoinedHalf(tx, actor, joined, change);
     const validation = await validateDraft(tx, actor, canonicalDraft, {
       importOrigin: before.importOrigin,
       keepsWaiting: true,
