@@ -320,17 +320,27 @@ integration("a program calling the HTTP API with a token", () => {
     }
   });
 
-  it("is told what is wrong with JSON nested deeper than the database reads", async () => {
-    const depth = 30_000;
-    const nested = await server.request("/api/v1/staged-transactions", {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokens.stage}`, "content-type": "application/json" },
-      body: `{"idempotencyKey":"nested-too-deeply","draft":{"payee":"Deep","more":${'{"a":'.repeat(depth)}1${"}".repeat(depth)}}}`,
-    });
-    expect([nested.status, (await refusal(nested)).message]).toEqual([
-      422,
-      expect.stringContaining("nested too deeply"),
-    ]);
+  /**
+   * Node gives out before PostgreSQL on some versions and after it on others,
+   * and at a different depth in each thing that walks a draft. One depth was
+   * tested once, on the version that never gives out there.
+   */
+  it("is told what is wrong with JSON nested too deeply, wherever that is found out", async () => {
+    const nested = (depth: number) =>
+      server.request("/api/v1/staged-transactions", {
+        method: "POST",
+        headers: { authorization: `Bearer ${tokens.stage}`, "content-type": "application/json" },
+        body: `{"idempotencyKey":"nested-${depth}","draft":{"payee":"Deep","more":${'{"a":'.repeat(depth)}1${"}".repeat(depth)}}}`,
+      });
+    for (const depth of [1_000, 2_500, 3_500, 4_500, 6_000, 9_000, 30_000]) {
+      const answer = await nested(depth);
+      if (depth < 6_000 && answer.status === 201) continue;
+      expect([depth, answer.status, (await refusal(answer)).message]).toEqual([
+        depth,
+        422,
+        expect.stringContaining("nested too deeply"),
+      ]);
+    }
   });
 
   it("is told a name cut short in the middle of an emoji is taken, as any other is", async () => {

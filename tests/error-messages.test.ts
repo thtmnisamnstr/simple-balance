@@ -7,6 +7,7 @@ import {
   staleVersion,
   validationError,
 } from "../src/server/services/errors.js";
+import { idempotencyRequestHash, serializeRow } from "../src/server/services/helpers.js";
 
 /**
  * What each caller is told to do next.
@@ -107,5 +108,35 @@ describe("a value the database will not hold", () => {
     });
     const other = failed({ code: "22P02", detail: 'Token "x" is invalid.' });
     expect(asRefusal(other)).toBe(other);
+  });
+});
+
+describe("running out of stack", () => {
+  const nested = (levels: number): unknown =>
+    JSON.parse(`${'{"a":'.repeat(levels)}1${"}".repeat(levels)}`);
+  const thrownBy = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  };
+
+  it("is about the request where what overflowed was walking it", () => {
+    const refused = { status: 422, message: expect.stringContaining("nested too deeply") };
+    const deep = nested(50_000);
+    expect(thrownBy(() => idempotencyRequestHash(deep))).toMatchObject(refused);
+    expect(thrownBy(() => serializeRow(deep))).toMatchObject(refused);
+    // What Drizzle does with a JSON column, which only some versions of Node run out in.
+    const overflow = thrownBy(() => JSON.stringify(deep));
+    if (overflow) expect(asRefusal(overflow)).toMatchObject(refused);
+  });
+
+  it("stays the server's own failure where a function of ours never ends", () => {
+    const forever = (count: number): number => forever(count + 1) + 1;
+    const overflow = thrownBy(() => forever(0));
+    expect(overflow).toBeInstanceOf(RangeError);
+    expect(asRefusal(overflow)).toBe(overflow);
   });
 });

@@ -180,6 +180,26 @@ export function retold(
   );
 }
 
+const nestedTooDeeply = () =>
+  validationError(
+    "Something in this request is nested too deeply to be stored. Send it with fewer levels.",
+  );
+
+const outOfStack = (error: unknown): error is RangeError =>
+  error instanceof RangeError && /call stack/i.test(error.message);
+
+/**
+ * Walks something a request sent, one call a level, and says so when there are
+ * more levels than calls.
+ */
+export function walkingWhatWasSent<T>(walk: () => T): T {
+  try {
+    return walk();
+  } catch (error) {
+    throw outOfStack(error) ? nestedTooDeeply() : error;
+  }
+}
+
 /**
  * What a failed write says about the request rather than about the server.
  *
@@ -189,9 +209,17 @@ export function retold(
  * before the first, which a report on the first year's opening month asks for,
  * nor room for JSON nested tens of thousands deep. Each would be the server's
  * failure to anybody watching, and anyone at all can send one.
+ *
+ * Node 22 and 24 run out of room for that JSON before the database is asked,
+ * while Drizzle writes it out as a parameter, and Node 26 never does. Only an
+ * overflow inside `JSON.stringify` is read as one: that calls itself for data
+ * and for nothing else, and an overflow anywhere else is a loop of ours.
  */
 export function asRefusal(error: unknown): unknown {
   for (let each = error; each; each = (each as { cause?: unknown }).cause) {
+    if (outOfStack(each) && /^\s*at JSON\.stringify\b/.test(each.stack?.split("\n")[1] ?? "")) {
+      return nestedTooDeeply();
+    }
     const { code, detail } = each as { code?: unknown; detail?: unknown };
     if (code === "22021" || code === "22P05") {
       return validationError(
@@ -208,11 +236,7 @@ export function asRefusal(error: unknown): unknown {
         "A date in this request, or a period it falls in, is outside the years 0001 to 9999. Choose another date.",
       );
     }
-    if (code === "54001") {
-      return validationError(
-        "Something in this request is nested too deeply to be stored. Send it with fewer levels.",
-      );
-    }
+    if (code === "54001") return nestedTooDeeply();
   }
   return error;
 }

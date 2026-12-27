@@ -4,7 +4,7 @@ import { MAX_BULK_SELECTION_ENTRIES, type Actor } from "../../shared/domain.js";
 import { getDb, type Database, type DbTransaction } from "../db/client.js";
 import { auditEvents, idempotencyRecords } from "../db/schema.js";
 import { and, eq, lt, or, sql } from "drizzle-orm";
-import { conflict, validationError } from "./errors.js";
+import { conflict, validationError, walkingWhatWasSent } from "./errors.js";
 import { idempotencyReplays } from "../metrics.js";
 import { IDEMPOTENCY_SWEEP_BATCH, configuredIdempotencyRetentionHours } from "../config-limits.js";
 
@@ -38,7 +38,7 @@ export function sameStoredValue(left: unknown, right: unknown, numeric = false):
     return new Date(left as string).getTime() === new Date(right as string).getTime();
   }
   if (typeof left === "object" || typeof right === "object") {
-    return stableJson(left) === stableJson(right);
+    return walkingWhatWasSent(() => stableJson(left) === stableJson(right));
   }
   return left === right;
 }
@@ -304,7 +304,9 @@ function canonicalizeRequestPayload(value: unknown): unknown {
 }
 
 export function idempotencyRequestHash(requestPayload: unknown): string {
-  const canonicalPayload = JSON.stringify(canonicalizeRequestPayload(requestPayload));
+  const canonicalPayload = walkingWhatWasSent(() =>
+    JSON.stringify(canonicalizeRequestPayload(requestPayload)),
+  );
   if (canonicalPayload === undefined) {
     throw new TypeError("Idempotency payload must be JSON serializable");
   }
@@ -582,9 +584,10 @@ export async function setIdempotent(
 }
 
 export function serializeRow<T>(row: T): T {
-  return JSON.parse(
+  const written = walkingWhatWasSent(() =>
     JSON.stringify(row, (_key, value) => (value instanceof Date ? value.toISOString() : value)),
-  ) as T;
+  );
+  return JSON.parse(written) as T;
 }
 
 /**
