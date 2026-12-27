@@ -582,8 +582,20 @@ function Worksheet({
     },
     onSuccess: answered,
     onError: setRefused,
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["accounts", account.id, "reconciliations", id] }),
+    onSettled: async (_record, error, ticked) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["accounts", account.id, "reconciliations", id],
+      });
+      // With nothing left to tick the button is disabled, and lets go of focus.
+      const read = queryClient.getQueryData<ReconciliationDetail>([
+        "accounts",
+        account.id,
+        "reconciliations",
+        id,
+      ]);
+      if (!error && ticked && read?.counts.unticked === 0)
+        say(`Every entry up to ${day} is ticked.`);
+    },
   });
 
   const finish = useMutation({

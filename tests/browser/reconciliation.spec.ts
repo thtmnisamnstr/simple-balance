@@ -147,6 +147,7 @@ test("finishes with what is left recorded, and says so where it was", async () =
   await page.goto(`/accounts/${checking}/reconcile`);
   await press(page.getByRole("button", { name: "Tick everything up to this date" }));
   // Thirty at $10, and the two the bank has are still in the queue.
+  await expect(said(/^Every entry up to .* is ticked\.$/)).toBeFocused();
   await expect(page.getByText("$45.00 left to find")).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /^After the statement/ })).not.toBeChecked();
   const finish = page.getByRole("button", { name: "Finish reconciliation" });
