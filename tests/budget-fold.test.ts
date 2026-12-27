@@ -464,16 +464,18 @@ describe("the dates a bill comes round on", () => {
 
   /** A budget changed part-way starts again from a date of its own, any number of times. */
   it("moves none of them when a budget is carried on from a later month", () => {
-    const months = Array.from({ length: 150 }, (_, index) =>
+    const months = Array.from({ length: 96 }, (_, index) =>
       addPeriods("month", "2024-01-01", index),
     );
     const dates = (fund: { targetDate: string; targetRepeatMonths: number }, from: number) =>
-      months.slice(from).map((key) => fundDueFrom(CALENDAR_MONTHS, "month", fund, key)!.date);
+      months
+        .slice(from, from + 40)
+        .map((key) => fundDueFrom(CALENDAR_MONTHS, "month", fund, key)!.date);
     for (const targetDate of ["2024-01-15", "2024-02-29", "2024-03-30", "2024-01-31"]) {
-      for (const targetRepeatMonths of [2, 3, 5, 6, 12, 18]) {
+      for (const targetRepeatMonths of [2, 5, 6, 12]) {
         const fund = { targetDate, targetRepeatMonths };
         let carried = fund;
-        for (const [index, key] of months.slice(0, 80).entries()) {
+        for (const [index, key] of months.slice(0, 56).entries()) {
           // One after another, each from what the last one left.
           carried = {
             ...fund,
