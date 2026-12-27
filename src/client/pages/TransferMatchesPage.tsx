@@ -68,7 +68,7 @@ function doubts({ daysApart, otherCurrency, declined, alsoFitsCount }: TransferM
       ? "The same day."
       : `${formatCount(daysApart)} ${daysApart === 1 ? "day" : "days"} apart.`,
     alsoFitsCount
-      ? `It could as well be the other half of ${
+      ? `It could also be the other half of ${
           alsoFitsCount === 1 ? "another row" : `${formatCount(alsoFitsCount)} other rows`
         } waiting here.`
       : null,
@@ -190,7 +190,7 @@ export default function TransferMatchesPage() {
     <PageHeader
       eyebrow={place ? `Possible transfer ${place}` : "Review queue"}
       title="Two halves of one transfer"
-      description="Money moved between two of your accounts is on both statements, so until the two are one it counts as spending and as income. Nothing is joined until you say so."
+      description="Money moved between two of your accounts is on both statements. Until you join the two, it counts once as spending and once as income. Nothing is joined until you say so."
       actions={
         id && !queue.advanceTo ? (
           <ReviewQueueNav previous={queue.previous} next={queue.next} back={queue.back} />
@@ -250,7 +250,7 @@ export default function TransferMatchesPage() {
   const pending = join.isPending || decline.isPending;
   const widen = wider ? null : (
     <Button type="button" variant="secondary" onClick={() => setWidened(id)}>
-      Show other currencies and turned-down pairs
+      Show other currencies and pairs kept separate
     </Button>
   );
 
@@ -353,7 +353,7 @@ export default function TransferMatchesPage() {
                 body={
                   wider
                     ? `Nothing on another account went the other way within ${TRANSFER_MATCH_DAYS} days.`
-                    : `Nothing you have not turned down moved the same amount the other way on another account within ${TRANSFER_MATCH_DAYS} days. Its statement may not be here yet.`
+                    : `No other account has the same amount going the other way within ${TRANSFER_MATCH_DAYS} days, apart from any you kept separate. Its statement may not be here yet.`
                 }
                 action={
                   widen ??

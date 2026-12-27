@@ -163,7 +163,7 @@ export function LoanOutlook({ account }: { account: Account }) {
       return (
         <Note>
           {account.frozen ? (
-            "This loan has no interest rate and payment saved, so there is no end of it to work out."
+            "This loan has no interest rate and payment saved, so this page cannot say when it will be paid off."
           ) : (
             <>
               Edit this loan on <Link to="/accounts">Accounts</Link> to add its interest rate and

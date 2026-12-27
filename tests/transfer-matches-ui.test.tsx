@@ -138,7 +138,7 @@ describe("reviewing the possible halves of a transfer", () => {
     expect(first).toHaveTextContent("+$250.00");
     expect(first).toHaveTextContent("AccountCard");
     expect(first).toHaveTextContent(
-      "3 days apart. It could as well be the other half of another row waiting here.",
+      "3 days apart. It could also be the other half of another row waiting here.",
     );
     expect(await card("THANK YOU")).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Join as one transfer" })).toHaveLength(2);
@@ -252,7 +252,7 @@ describe("reviewing the possible halves of a transfer", () => {
     });
     expect(await screen.findByText("No other half to offer")).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", { name: "Show other currencies and turned-down pairs" }),
+      screen.getByRole("button", { name: "Show other currencies and pairs kept separate" }),
     );
     expect(await card("PAYMENT RECEIVED")).toHaveTextContent(
       "It is in another currency, so only you can say whether the two belong together. Each keeps its own amount.",
