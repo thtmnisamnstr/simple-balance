@@ -208,9 +208,16 @@ integration("changing budgets part-way", () => {
         expectedVersion: plan.version,
       };
       await updateBudgetPlan(books.actor, plan.id, change);
+      // And not that the budget ends in June, which the first one is what made
+      // true and which reads as though it had never been changed at all.
       await expect(updateBudgetPlan(books.actor, plan.id, change)).rejects.toMatchObject({
         code: "STALE_VERSION",
+        status: 409,
+        details: { currentVersion: plan.version + 1 },
       });
+      await expect(
+        updateBudgetPlan(books.actor, plan.id, { ...change, appliesFrom: "2026-05-01" }),
+      ).rejects.toMatchObject({ code: "STALE_VERSION" });
       expect(await listBudgetPlans(books.actor)).toHaveLength(2);
     });
 

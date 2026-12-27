@@ -132,6 +132,8 @@ type Write = { method: string; path: string; body: Record<string, unknown> };
 function serve(over: {
   report?: BudgetReport;
   plans?: BudgetPlan[];
+  /** What a budget says when it is read again by its id. */
+  now?: () => BudgetPlan;
   entries?: BudgetEntry[];
   moves?: BudgetMove[];
   scheduled?: ScheduledSpending;
@@ -160,6 +162,7 @@ function serve(over: {
           { id: dining, name: "Dining", kind: "expense", archivedAt: null, version: 1 },
         ],
       };
+      if (over.now && path === `budget-plans/${plan().id}`) return Response.json(over.now());
       return Response.json(answers[path] ?? []);
     }),
   );
@@ -279,6 +282,34 @@ describe("changing a budget from one month on", () => {
       expectedVersion: 4,
     });
     expect(await screen.findByText(/Groceries changes from November 2026 on/)).toBeInTheDocument();
+  });
+
+  it("is said to have changed when it is sent again, and is not quietly sent a third time", async () => {
+    // The answer to the first one was lost, so the budget has been ended and
+    // the amount on it is still the one it always had.
+    const stale = () =>
+      Response.json(
+        {
+          error: {
+            code: "STALE_VERSION",
+            message: "This changed while you were editing it. Reload to see the current version.",
+            details: { currentVersion: 5 },
+          },
+        },
+        { status: 409 },
+      );
+    const writes = serve({
+      now: () => plan({ activeTo: "2026-10-01", version: 5 }),
+      write: stale,
+    });
+    await screen.findByRole("button", { name: /Actions for Groceries, / });
+    const dialog = await edit();
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "450.00" } });
+    press("Save budget");
+    expect(
+      await dialog.findByText(/The end date of this changed while you were editing it/),
+    ).toBeInTheDocument();
+    expect(writes.map(({ body }) => body.expectedVersion)).toEqual([4]);
   });
 
   it("changes all of it when that is what was asked for", async () => {

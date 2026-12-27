@@ -362,7 +362,14 @@ export function BudgetEditDialog({
         },
         Object.fromEntries(
           Object.entries(fieldsSaid(typed)).filter(
-            ([part, said]) => said !== fieldsSaid(opened)[part],
+            ([part, said]) =>
+              said !== fieldsSaid(opened)[part] ||
+              // A change part way through moves the end of the budget it is
+              // made to, so it is about the end whether or not anybody touched
+              // that field. One sent again after its answer was lost finds the
+              // budget ended and the amount as it was, and saving over that
+              // was refused for having nothing left to change.
+              (part === "end date" && startsPartWay(editing, typed, starting)),
           ),
         ),
       );
