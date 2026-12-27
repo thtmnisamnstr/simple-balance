@@ -802,7 +802,11 @@ async function retagDrafts(
   return waiting.length;
 }
 
-/** Which of these tags something still names: a deleted entry counts, and so does a saved filter. */
+/**
+ * Which of these tags something still names: a deleted entry counts, and so does
+ * a saved filter, and a proposed change, which nobody can edit: without its tag
+ * it could never be committed, only turned down.
+ */
 async function tagsCarried(tx: DbTransaction, actor: Actor, ids: readonly string[]) {
   const wanted = uuidArray(ids);
   const inBooks = await tx.execute<{ tag_id: string }>(sql`
@@ -827,7 +831,14 @@ async function tagsCarried(tx: DbTransaction, actor: Actor, ids: readonly string
     cross join lateral jsonb_array_elements_text(
       jsonb_path_query_array(held.draft, ${DRAFT_TAG_IDS})
     ) as named (tag_id)
-    where named.tag_id = any (${wanted}::text[])`);
+    where named.tag_id = any (${wanted}::text[])
+    union
+    select named.tag_id
+    from change_proposal
+    cross join lateral jsonb_array_elements_text(
+      jsonb_path_query_array(request, '$.** ? (@.type() == "string")')
+    ) as named (tag_id)
+    where user_id = ${actor.userId} and named.tag_id = any (${wanted}::text[])`);
   return new Set([
     ...[...inBooks.rows, ...inDrafts.rows].map((row) => row.tag_id),
     ...(await tagsInSavedFilters(tx, actor, ids)),

@@ -730,6 +730,9 @@ same change. `categoriesInUse` is the third that has to: it decides what is
 tidied away after an edit left it empty, for many categories in one query, and
 it counts budgets where the guard does not. Somebody who deletes a category is
 told its budgets go with it, and nobody is asked about a tidy-up.
+A proposed change holds what it names against a tidy-up as well, a tag
+(`tagsCarried`) as much as a category: nobody can edit one, so without it the
+proposal could only be turned down.
 
 Tags are the third thing merged this way, and deleting one is the same rewrite
 with nothing in its place. What names a tag is the entry, its parts, a waiting

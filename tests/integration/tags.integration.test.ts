@@ -1016,6 +1016,36 @@ integration("tags", () => {
         { field: "tags", before: [], after: [{ text: "Work", isNew: true }] },
       ]);
     });
+
+    it("hold their tags while they wait, when the last entry carrying one drops it", async () => {
+      const agent: Actor = { ...actor, source: "mcp" };
+      const said = (tag: string) => ({ tagNames: [tag] });
+      for (const [tag, asked] of [
+        ["Edited", (tagName: string) => ({ draft: spent({ payee: "Ferry", ...said(tagName) }) })],
+        ["Mass", (tagName: string) => ({ patch: { addTagNames: [tagName] } })],
+      ] as const) {
+        const last = await enter({ payee: `Last with ${tag}`, ...said(tag) });
+        const entry = await enter({ payee: "Ferry" });
+        const proposal = await createProposal(agent, {
+          idempotencyKey: key(),
+          ...("draft" in asked(tag)
+            ? {
+                kind: "update_transaction",
+                transactionId: entry.id,
+                expectedVersion: entry.version,
+              }
+            : { kind: "bulk_edit_transactions", selection: picked(entry) }),
+          ...asked(tag),
+        });
+        await updateTransaction(actor, last.id, {
+          expectedVersion: last.version,
+          draft: spent({ payee: last.payee, tagIds: [] }),
+        });
+        expect(await names()).toContain(tag);
+        await commitProposal(actor, { id: proposal.id, idempotencyKey: key() });
+        expect(on(await getTransaction(actor, entry.id))).toEqual([tag]);
+      }
+    });
   });
 
   describe("in a file", () => {
