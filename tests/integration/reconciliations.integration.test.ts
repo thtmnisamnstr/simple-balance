@@ -34,6 +34,7 @@ import {
   tickReconciliationEntries,
   updateReconciliation,
 } from "../../src/server/services/reconciliations.js";
+import { lockAccountReferences } from "../../src/server/services/helpers.js";
 import { setPreferences } from "../../src/server/services/preferences.js";
 import {
   commitProposal,
@@ -1057,6 +1058,36 @@ integration("agreeing an account with its bank", () => {
           "You set the balance of Checking to 990 USD on 2026-11-30. This adds 30 USD to what it held then.",
         ]);
         expect(await record(id)).toEqual(still);
+      });
+
+      /**
+       * Both sent at once and the entry second, so its transaction begins before
+       * the balance is set and writes after. By its beginning it was there, and
+       * bringing that into line would have put the account out by the entry.
+       */
+      it("leaves out an entry that waited while it was set", async () => {
+        const waiting = async (count: number) => {
+          for (;;) {
+            const { rows } = await getDb().execute<{ held: number }>(sql`
+              select count(*)::int as held from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'
+            `);
+            if (rows[0]!.held >= count) return;
+            await new Promise((next) => setTimeout(next, 10));
+          }
+        };
+        let work: [ReturnType<typeof setTo>, ReturnType<typeof spend>] | undefined;
+        await getDb().transaction(async (tx) => {
+          await lockAccountReferences(tx, actor, [checking]);
+          const set = setTo("990");
+          await waiting(1);
+          work = [set, spend("25", day)];
+          await waiting(2);
+        });
+        const [{ id }, dinner] = await Promise.all(work!);
+        expect(dinner).not.toHaveProperty("warnings");
+        expect(await record(id)).toEqual({ difference: "0", changed: [] });
+        expect((await getAccount(actor, checking)).balance).toBe("965");
       });
 
       it("counts what was there when it was set, wherever up to that day it is moved", async () => {

@@ -1104,6 +1104,15 @@ export const postings = pgTable(
     amount: numeric("amount", { precision: 44, scale: 18 }).notNull(),
     currency: text("currency").notNull(),
     ...timestamps,
+    // When the posting was written, and not when its transaction began, which is
+    // what the column's own default says. A write that waits for an account began
+    // before whatever it waited for, so an entry made after a balance was set
+    // read as one that balance had. It is one instant for every posting of one
+    // insert, which is what the register tells one write from the next by.
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .$defaultFn(() => sql`statement_timestamp()`)
+      .notNull(),
   },
   (table) => [
     foreignKey({

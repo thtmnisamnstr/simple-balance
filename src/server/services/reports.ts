@@ -811,11 +811,11 @@ async function cashFlowCells(
  * before and after each write, on every account the write touched: this account
  * alone would call an entry moved to another account a deleted one.
  *
- * Writes are told apart by `created_at`, which is the transaction's own clock
- * and so the same on every posting of one write. An entry a Simple Balance file
- * brought in deleted was written and voided in one of them, so it is told by
- * itself, in `bornVoid`: which of its postings undoes the other is for whoever
- * reads the postings to say.
+ * Writes are told apart by `created_at`, which is one instant for every posting
+ * of one insert. Up to 0.2.2 it was the transaction's own clock, and an entry a
+ * Simple Balance file brought in deleted was written and voided in one of them,
+ * so that is told by itself, in `bornVoid`: which of its postings undoes the
+ * other is for whoever reads the postings to say.
  */
 async function registerAdjustments(
   actor: Actor,
@@ -916,10 +916,10 @@ async function registerAdjustments(
  * alone. Two postings can share a day, and `id` is a random uuid, so ordering
  * on it alone is a coin flip: a correction's reversal could be listed before
  * the posting it reverses, walking the balance through a figure the account
- * never held. Writing order settles it. An entry brought in deleted was written
- * and reversed at one instant, so the posting going the entry's own way comes
- * first, and the uuid only breaks a remaining tie so the answer stays stable
- * between two calls.
+ * never held. Writing order settles it. An entry 0.2.2 brought in deleted was
+ * written and reversed at one instant, so the posting going the entry's own way
+ * comes first, and the uuid only breaks a remaining tie so the answer stays
+ * stable between two calls.
  *
  * Opening postings come before the rest of their day, in writing order among
  * themselves. One written when somebody put the opening balance right a year on
