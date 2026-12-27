@@ -525,6 +525,11 @@ describe("a month's interest offered in the form", () => {
     ["the server has no answer", new Response("{}", { status: 500 }), "1896.20"],
     ["nothing is owed that day", { ...loan, next: null }, "1896.20"],
     ["the payment is less than the interest", loan, "1000"],
+    [
+      "the loan charges none",
+      { ...loan, interestRate: "0", next: { ...loan.next!, interest: "0", principal: "1896.2" } },
+      "1896.20",
+    ],
   ])("offers nothing when %s", async (_why, answer, total) => {
     const { asked } = serve(answer);
     showEntry();

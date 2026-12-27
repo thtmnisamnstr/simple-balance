@@ -271,17 +271,19 @@ integration("a loan's rate and installment", () => {
       expect(await getLoan(actor, paid, {})).toMatchObject(over);
     });
 
-    it("rounds to the currency's own decimals", async () => {
-      const yen = (
-        await account({
-          name: "Yen",
-          currency: "JPY",
-          openingBalance: "-30000001",
-          interestRate: "1.5",
-          loanPayment: "100000",
-        })
-      ).id;
-      expect(await getLoan(actor, yen, {})).toMatchObject({ next: { interest: "37500" } });
+    it.each([
+      ["JPY", "-30000001", "100000", "37500"],
+      ["BTC", "-0.5", "0.01", "0.000625"],
+      ["USDC", "-1000.5", "50", "1.250625"],
+    ])("rounds to the decimals of %s", async (currency, openingBalance, loanPayment, interest) => {
+      const { id } = await account({
+        name: currency,
+        currency,
+        openingBalance,
+        interestRate: "1.5",
+        loanPayment,
+      });
+      expect(await getLoan(actor, id, {})).toMatchObject({ next: { interest } });
     });
 
     it("is nobody else's, and only a loan's", async () => {

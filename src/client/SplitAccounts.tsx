@@ -181,6 +181,7 @@ export function InterestOffer({
   });
   const next = loan.data?.next;
   if (!part || !loan.data || !next || !isMoney(total)) return null;
+  if (!isPositiveMoney(next.interest)) return null;
 
   const { currency, loanPayment, loanPaymentExtras, interestRate } = loan.data;
   const others = legs.filter((leg) => leg !== part);

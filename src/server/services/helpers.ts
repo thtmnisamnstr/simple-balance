@@ -113,6 +113,19 @@ export function canonicalDecimal(value: string | Decimal): string {
   return result === "-0" ? "0" : result;
 }
 
+const currenciesKnown = new Set(Intl.supportedValuesOf("currency"));
+
+/**
+ * How many decimals a currency is spent in. A code `Intl` does not know is a
+ * crypto asset, where two would round a real amount to nothing, and three
+ * letters do not make BTC one it knows.
+ */
+export const currencyPlaces = (currency: string) =>
+  currenciesKnown.has(currency)
+    ? (new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
+        .maximumFractionDigits ?? 2)
+    : 8;
+
 /**
  * What says, in somebody's history, where a record came from. A form and a
  * tool create with `create`; adding a Simple Balance file passes its own, the

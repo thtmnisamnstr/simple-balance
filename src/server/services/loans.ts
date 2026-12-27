@@ -5,7 +5,7 @@ import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { getAccount } from "./accounts.js";
 import { validationError } from "./errors.js";
-import { canonicalDecimal, decimal } from "./helpers.js";
+import { canonicalDecimal, currencyPlaces, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 
 /** How many finished months of a loan are compared with what its terms expect. */
@@ -17,16 +17,6 @@ const MONTHS_COMPARED = 3;
  * out in a month, and tax collected with the installment is far more than that.
  */
 const EXPECTED_WITHIN = "0.05";
-
-/** The currency's own decimals, or a crypto asset's usual eight. */
-function currencyDigits(currency: string) {
-  if (!/^[A-Z]{3}$/.test(currency)) return 8;
-  const { maximumFractionDigits } = new Intl.NumberFormat("en", {
-    style: "currency",
-    currency,
-  }).resolvedOptions();
-  return maximumFractionDigits ?? 2;
-}
 
 const monthAfter = (month: string, count: number) => {
   const [year, number] = month.split("-").map(Number) as [number, number];
@@ -61,7 +51,7 @@ export async function getLoan(actor: Actor, id: string, input: unknown) {
   const interestCompounding = account.interestCompounding as InterestCompounding;
   const rate = {
     interestCompounding,
-    digits: currencyDigits(account.currency),
+    digits: currencyPlaces(account.currency),
   };
   const rated = interestRate ? { ...rate, interestRate } : null;
   const terms = rated && loanPayment ? { ...rated, payment: loanPayment } : null;

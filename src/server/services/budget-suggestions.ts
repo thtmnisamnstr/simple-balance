@@ -15,7 +15,7 @@ import { getDb } from "../db/client.js";
 import { categories, transactions } from "../db/schema.js";
 import { readBudgets, readGroups } from "./budget-facts.js";
 import { periodView, type PeriodView } from "./budgets.js";
-import { canonicalDecimal, decimal } from "./helpers.js";
+import { canonicalDecimal, currencyPlaces, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { periodBuckets } from "./report-sql.js";
 
@@ -81,19 +81,9 @@ export type BudgetSuggestionsView = {
   uncategorized: { currency: string; average: string }[];
 };
 
-const currenciesKnown = new Set(Intl.supportedValuesOf("currency"));
-
-/**
- * An average at the precision its currency is spent in.
- *
- * Its extra digits are the division's. A code that is no currency `Intl` knows
- * is a crypto asset, where two places would round a real amount to nothing.
- */
+/** An average at the precision its currency is spent in: its extra digits are the division's. */
 function atOwnPrecision(amount: ReturnType<typeof decimal>, currency: string) {
-  const places = currenciesKnown.has(currency)
-    ? (new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
-        .maximumFractionDigits ?? 2)
-    : 8;
+  const places = currencyPlaces(currency);
   const rounded = amount.toDecimalPlaces(places);
   // The least there is of it, or a budget offered for something that costs
   // money would be a budget of nothing.
