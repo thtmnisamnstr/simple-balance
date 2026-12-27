@@ -357,6 +357,21 @@ test("a row's buttons and its menu stand on one line", async () => {
   }
 });
 
+test("a printed year's badges are no larger than the names they are beside", async () => {
+  await open(page, "/budgets/year", 1280);
+  await page.emulateMedia({ media: "print" });
+  const sizes = await page
+    .locator('.budget-year th[scope="row"]:has(.badge)')
+    .first()
+    .evaluate((name) =>
+      [name, name.querySelector(".badge")!].map((one) =>
+        Number.parseFloat(getComputedStyle(one).fontSize),
+      ),
+    );
+  await page.emulateMedia({ media: null });
+  expect(sizes[1]!).toBeLessThanOrEqual(sizes[0]!);
+});
+
 test("setting budgets shows the amount without a swipe wherever the rows are a table", async () => {
   for (const width of [1060, 1100, 1180]) {
     await open(page, "/budgets/set-up", width);
