@@ -229,7 +229,10 @@ test("the pinned actions cast an edge over a figure they cut, and only then", as
     [1440, false],
   ] as const) {
     await open("/budgets", width);
-    const table = page.locator(".table-wrap", { hasText: "Remaining" }).last();
+    const dollars = page
+      .locator(".panel", { has: page.getByRole("heading", { level: 2, name: /, USD/ }) })
+      .first();
+    const table = dollars.locator(".table-wrap", { hasText: "Remaining" }).last();
     const edge = () =>
       table.evaluate((frame) => ({
         hidden: frame.scrollWidth - frame.clientWidth - frame.scrollLeft > 1,
