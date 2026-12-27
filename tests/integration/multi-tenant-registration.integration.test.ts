@@ -283,13 +283,18 @@ integration("a list of domains and addresses admits exactly those", () => {
   });
 
   it("says a body that is not JSON is not JSON", async () => {
-    const response = await app.request("http://localhost:3000/api/auth/sign-up/email", {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "http://localhost:3000" },
-      body: "{",
-    });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: "MALFORMED_BODY" } });
+    for (const type of [
+      "application/json",
+      "application/json; application/x-www-form-urlencoded",
+    ]) {
+      const response = await app.request("http://localhost:3000/api/auth/sign-up/email", {
+        method: "POST",
+        headers: { "content-type": type, origin: "http://localhost:3000" },
+        body: "{",
+      });
+      expect(response.status, type).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "MALFORMED_BODY" } });
+    }
   });
 
   // The library's own refusals, in the envelope every other route answers with

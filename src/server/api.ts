@@ -840,13 +840,14 @@ app.post("/api/auth/sign-up/email", async (c) => {
     return c.json(transportError("LOCAL_AUTH_DISABLED", "Local authentication is disabled"), 403);
   }
   const contentType = c.req.header("content-type") ?? "";
-  const payload = contentType.includes("application/x-www-form-urlencoded")
-    ? Object.fromEntries(await c.req.raw.clone().formData())
-    : await c.req.raw
-        .clone()
-        .json()
-        // A body that is not JSON is the client's input rather than a failure.
-        .catch(() => null);
+  const sent = c.req.raw.clone();
+  const payload = await (
+    contentType.includes("application/x-www-form-urlencoded")
+      ? sent.formData().then((form) => Object.fromEntries(form))
+      : sent.json()
+  )
+    // A body that cannot be read is the client's input rather than a failure.
+    .catch(() => null);
   if (!payload || typeof payload !== "object") {
     return c.json(transportError("MALFORMED_BODY", "Request body must be JSON"), 400);
   }
