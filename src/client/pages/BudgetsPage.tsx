@@ -224,6 +224,31 @@ function PeriodActions({
   );
 }
 
+/**
+ * Why what is left to assign is not what somebody has. Each reason only where it
+ * holds: a month nobody has budgeted yet has every figure the same.
+ */
+function whyLess(
+  period: { toAssign: string | null; perimeter: string },
+  leftOut: readonly { name: string }[] | undefined,
+) {
+  const reasons = [
+    compareMoney(period.toAssign ?? "0", period.perimeter) < 0
+      ? "because your budgets have claimed the rest"
+      : "",
+    // By name, because an account left out months ago is otherwise found by
+    // opening each one's Edit.
+    leftOut === undefined
+      ? "because accounts can be left out"
+      : leftOut.length
+        ? `because ${listed(leftOut.map((account) => account.name))} ${leftOut.length === 1 ? "is" : "are"} not in the budget`
+        : "",
+  ].filter(Boolean);
+  return reasons.length
+    ? ` It is less than you have in all your accounts ${reasons.join(", and ")}.`
+    : null;
+}
+
 export default function BudgetsPage({ session }: { session: Session }) {
   const queryClient = useQueryClient();
   const location = useLocation();
@@ -1479,16 +1504,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
                         {roundedMoney(period.toAssign, period.currency)} left to assign
                       </strong>
                       , out of {roundedMoney(period.perimeter, period.currency)} in the accounts
-                      this budget is about. It is less than you have in all your accounts because
-                      your budgets have claimed the rest
-                      {/* By name, because an account left out months ago is
-                          otherwise found by opening each one's Edit. */}
-                      {leftOut === undefined
-                        ? ", and because accounts can be left out"
-                        : leftOut.length
-                          ? `, and because ${listed(leftOut.map((account) => account.name))} ${leftOut.length === 1 ? "is" : "are"} not in the budget`
-                          : ""}
-                      .
+                      this budget is about.
+                      {whyLess(period, leftOut)}
                     </>
                   )}
                 </span>

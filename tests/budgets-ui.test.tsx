@@ -1287,6 +1287,28 @@ describe("what a budget's figures and rows say about themselves", () => {
     expect(await screen.findByText(/your budgets have claimed the rest\./)).toBeInTheDocument();
   });
 
+  it("gives no reason for a figure that is all there is", async () => {
+    const untouched = reportWithGroups({}, { toAssign: "1000", perimeter: "1000" });
+    const checking = { id: "Checking", name: "Checking", currency: "USD", inBudget: true };
+    serveBudgets({ report: untouched, accounts: [checking] });
+    const first = renderBudgets();
+    const said = await screen.findByText(/in the accounts this budget is about\./);
+    // The accounts answer after the figures do.
+    await waitFor(() => expect(said).not.toHaveTextContent("It is less than"));
+    first.unmount();
+
+    serveBudgets({
+      report: untouched,
+      accounts: [checking, { ...checking, id: "Roth IRA", name: "Roth IRA", inBudget: false }],
+    });
+    renderBudgets();
+    expect(
+      await screen.findByText(
+        /It is less than you have in all your accounts because Roth IRA is not in the budget\./,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("says dates that have not come are still to come, not that nothing is budgeted", async () => {
     serveBudgets({ report: { ...report, periods: [] }, plans: [standingBudget()] });
     renderBudgets("?preset=custom&start=2999-01-01&end=2999-12-31");
