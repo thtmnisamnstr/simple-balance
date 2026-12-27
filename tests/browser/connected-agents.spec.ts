@@ -18,7 +18,7 @@ const person = {
 };
 const today = todayIn(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 
-async function signUp(page: Page) {
+async function signUp(page: Page, email = person.email) {
   await page.goto("/");
   const toggle = page.getByRole("button", { name: "Sign up" });
   const heading = page.getByRole("heading", { name: "Create your account" });
@@ -26,7 +26,7 @@ async function signUp(page: Page) {
   if (await toggle.isVisible()) await toggle.click();
   await expect(heading).toBeVisible();
   await page.getByLabel("Your name").fill(person.name);
-  await page.getByLabel("Email address").fill(person.email);
+  await page.getByLabel("Email address").fill(email);
   await page.getByLabel(/^Password/).fill(person.password);
   await page.getByLabel(/^Confirm password/).fill(person.password);
   await page.getByRole("button", { name: "Create account" }).click();
@@ -104,4 +104,34 @@ test("an agent is given less than it asked for, and is shown out", async ({ page
   expect((await asAgent("/api/v1/accounts")).status).toBe(401);
   // What it did outlives its access.
   await expect(page.getByText(/“Corner shop” created/)).toBeVisible();
+});
+
+/**
+ * A link in the mail opens a tab of its own, and somebody signs in there. The
+ * agent's tab reads who is signed in when it is looked at again, as it does
+ * here on being loaded again, and it went to the Overview: the request was gone
+ * with its address, and the agent waited for an answer nobody could give.
+ */
+test("an agent's request is still there after signing in from another tab", async ({
+  page,
+  context,
+}) => {
+  const email = `other-tab-${Date.now()}@example.com`;
+  await signUp(page, email);
+  const { origin } = new URL(page.url());
+  await context.clearCookies();
+
+  const { authorize } = await askingAgent(origin, "Waiting agent");
+  await page.goto(authorize);
+  await expect(page.getByRole("heading", { name: "Sign in with your email" })).toBeVisible();
+  const elsewhere = await context.request.post("/api/auth/sign-in/email", {
+    data: { email, password: person.password },
+    headers: { Origin: origin },
+  });
+  expect(elsewhere.status()).toBe(200);
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Allow access to your ledger?" })).toBeVisible();
+  await expect(page.getByText("Waiting agent")).toBeVisible();
+  await expect(page.getByText(email)).toBeVisible();
 });

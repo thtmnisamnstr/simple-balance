@@ -248,6 +248,9 @@ function SignIn({
   const [recovering, setRecovering] = useState(false);
   const [resetRequested, setResetRequested] = useState(false);
   const [awaitingVerification, setAwaitingVerification] = useState(false);
+  // Back from one of the two panels that stand in for the form, whose button
+  // went with its panel. The form takes focus then, and never on a page load.
+  const [cameBack, setCameBack] = useState(false);
   const options = useQuery({
     queryKey: ["auth-methods"],
     queryFn: () => api<AuthPublicOptions>("/api/auth/methods"),
@@ -366,6 +369,12 @@ function SignIn({
       setResetRequested(true);
     },
   });
+  const backToSignIn = () => {
+    setRecovering(false);
+    setResetRequested(false);
+    setAwaitingVerification(false);
+    setCameBack(true);
+  };
   const submitReset = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLocalFormError("");
@@ -412,9 +421,9 @@ function SignIn({
         {error && !signedOut(error) ? <Alert>{error.message}</Alert> : null}
         {options.isPending ? <p role="status">Loading sign-in options…</p> : null}
         {options.error ? <Alert>{options.error.message}</Alert> : null}
-        {oauthParams.has("auth_error") ? (
+        {oauthParams.has("auth_error") && !options.isPending ? (
           <Alert>
-            Google sign-in did not complete. Try again, or sign in with your email and password.
+            {googleRefusal(oauthParams.get("error"), options.data?.localEnabled ?? false)}
           </Alert>
         ) : null}
         {awaitingVerification ? (
@@ -439,7 +448,7 @@ function SignIn({
               type="button"
               variant="secondary"
               onClick={() => {
-                setAwaitingVerification(false);
+                backToSignIn();
                 setRegistering(false);
                 setPassword("");
                 setConfirmation("");
@@ -460,14 +469,7 @@ function SignIn({
                   If {email} has an account here, a link to choose a new password is on its way. It
                   works once and expires in an hour.
                 </Alert>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    setRecovering(false);
-                    setResetRequested(false);
-                  }}
-                >
+                <Button type="button" variant="secondary" onClick={backToSignIn}>
                   Back to sign in
                 </Button>
               </>
@@ -480,6 +482,7 @@ function SignIn({
                 <Field label="Email address">
                   <Input
                     required
+                    autoFocus
                     name="email"
                     type="email"
                     autoComplete="username"
@@ -492,11 +495,7 @@ function SignIn({
                   Send reset link
                 </Button>
                 <p className="auth-switch">
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => setRecovering(false)}
-                  >
+                  <button type="button" className="link-button" onClick={backToSignIn}>
                     Back to sign in
                   </button>
                 </p>
@@ -532,6 +531,7 @@ function SignIn({
             <Field label="Email address">
               <Input
                 required
+                autoFocus={cameBack}
                 name="email"
                 type="email"
                 autoComplete="username"
@@ -691,8 +691,10 @@ function SignIn({
               Continue with Google
             </Button>
             <small>
-              Who may register with Google is set by the server. If you already have an account with
-              a password, connect Google once in Settings before using this button.
+              Who may register with Google is set by the server.
+              {options.data.localEnabled
+                ? " If you already have an account with a password, connect Google once in Settings before using this button."
+                : null}
             </small>
           </>
         ) : null}
@@ -1441,7 +1443,10 @@ function ResetPassword() {
         ) : done ? (
           <>
             <h1>Your password is changed.</h1>
-            <p>Sign in with the new one.</p>
+            <Alert kind="success" takeFocus>
+              Sign in with the new password. Every browser and agent that was signed in has been
+              signed out.
+            </Alert>
             <Button type="button" onClick={() => window.location.assign("/sign-in")}>
               Sign in
             </Button>
@@ -1530,6 +1535,24 @@ const authErrorSentences: Record<string, string> = {
     "That Google account could not be connected. Sign in with your password and try again from Settings.",
 };
 
+/**
+ * Why Google brought somebody back to the sign-in screen without signing them
+ * in, and what is left to try. Trying again never gets past an account Google
+ * was not connected to, so that one is said by name; and a password is offered
+ * only where this server still takes one, since only a session opened with it
+ * can connect the two.
+ */
+function googleRefusal(code: string | null, takesPasswords: boolean) {
+  if (code === "account_not_linked") {
+    return takesPasswords
+      ? authErrorSentences.account_not_linked
+      : "There is an account here with that address, but it is not connected to this Google account, and this server takes no passwords to sign in and connect it with. Ask whoever runs this server.";
+  }
+  return takesPasswords
+    ? "Google sign-in did not complete. Try again, or sign in with your email and password."
+    : "Google sign-in did not complete. Try again in a moment.";
+}
+
 function AuthError() {
   const raw = new URLSearchParams(window.location.search).get("error") ?? "";
   const code = /^[A-Za-z0-9_'-]{1,64}$/.test(raw) ? raw : "";
@@ -1551,6 +1574,24 @@ function AuthError() {
         </Button>
       </section>
     </main>
+  );
+}
+
+/**
+ * Signed in at the address an agent's request waits in, by some other way than
+ * the form here: in the tab a link from the mail opened, most often, with this
+ * one looked at again afterward. On to what the agent asked, because the
+ * Overview would drop the request with the address and leave it waiting.
+ */
+function ResumeAuthorization({ at }: { at: string }) {
+  useEffect(() => window.location.replace(at), [at]);
+  return (
+    <div className="loading-screen">
+      <span className="brand-mark large">
+        <CircleDollarSign size={29} />
+      </span>
+      <p>Opening the request to connect…</p>
+    </div>
   );
 }
 
@@ -1606,5 +1647,8 @@ export default function App() {
     return <SignIn error={session.error ?? undefined} interrupted={opened} />;
   }
   if (window.location.pathname === "/oauth/consent") return <OAuthConsent />;
+  if (window.location.pathname === "/sign-in" && returnAddress(window.location) !== "/") {
+    return <ResumeAuthorization at={returnAddress(window.location)} />;
+  }
   return <Shell session={session.data} />;
 }

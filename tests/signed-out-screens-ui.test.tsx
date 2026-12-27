@@ -40,13 +40,13 @@ const methods = {
   minimumPasswordLength: 12,
 };
 
-function show(path: string, page = <App />, session: unknown = null) {
+function show(path: string, page = <App />, session: unknown = null, over: object = {}) {
   window.history.replaceState({}, "", path);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const { pathname } = new URL(String(input), window.location.origin);
-      if (pathname === "/api/auth/methods") return Response.json(methods);
+      if (pathname === "/api/auth/methods") return Response.json({ ...methods, ...over });
       if (pathname === "/api/v1/session") return Response.json(session);
       if (pathname === "/api/v1/auth/local-password") return Response.json({});
       return Response.json([]);
@@ -104,7 +104,89 @@ describe("signing in with Google", () => {
   });
 });
 
+describe("coming back from Google without being signed in", () => {
+  const back = "/sign-in?auth_error=google";
+
+  it("says a password account has to be connected first, which trying again never does", async () => {
+    show(`${back}&error=account_not_linked`);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That Google account is not connected to an account here. Sign in with your password, then connect Google under Settings.",
+    );
+  });
+
+  it("offers a password where one can be typed", async () => {
+    show(back);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Google sign-in did not complete. Try again, or sign in with your email and password.",
+    );
+    expect(screen.getByText(/connect Google once in Settings/)).toBeInTheDocument();
+  });
+
+  it("offers none on a server that takes none", async () => {
+    show(back, <App />, null, { mode: "google", localEnabled: false });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Google sign-in did not complete. Try again in a moment.",
+    );
+    expect(document.body).not.toHaveTextContent(/password|Settings/);
+    cleanup();
+
+    show(`${back}&error=account_not_linked`, <App />, null, {
+      mode: "google",
+      localEnabled: false,
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ask whoever runs this server.");
+  });
+});
+
+/** The link in the mail opens a tab of its own, and somebody signs in there. */
+describe("a tab an agent sent here, looked at again once signed in", () => {
+  const session = {
+    user: { id: "u1", name: "Ada", email: "ada@example.com" },
+    preferences: { timezone: "UTC", defaultCurrency: "USD", chosen: true, theme: "system" },
+    auth: { localEnabled: true, googleEnabled: true },
+  };
+
+  it("goes on to what the agent asked, and not to the Overview", async () => {
+    show("/sign-in?client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcb", <App />, session);
+    expect(await screen.findByText("Opening the request to connect…")).toBeInTheDocument();
+    expect(window.location.search).toContain("client_id=abc");
+    cleanup();
+
+    show("/sign-in", <App />, session);
+    expect(await screen.findByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
+  });
+});
+
+describe("the panels that stand in for the sign-in form", () => {
+  it("put the cursor in the address, going and coming back, and never on a load", async () => {
+    show("/");
+    const forgot = await screen.findByRole("button", { name: "Forgot your password?" });
+    expect(document.body).toHaveFocus();
+    fireEvent.click(forgot);
+    expect(screen.getByRole("heading", { name: "Reset your password" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Email address")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Back to sign in" }));
+    expect(screen.getByRole("heading", { name: "Sign in with your email" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Email address")).toHaveFocus();
+  });
+});
+
 describe("choosing a new password from a reset link", () => {
+  it("says it is changed, and who that signed out, where focus lands", async () => {
+    auth.resetPassword.mockResolvedValue({ data: {}, error: null });
+    show("/reset-password?token=abc");
+    for (const label of [/^New password/, "Confirm new password"]) {
+      fireEvent.change(screen.getByLabelText(label), {
+        target: { value: "a-password-long-enough" },
+      });
+    }
+    fireEvent.submit(screen.getByLabelText("Confirm new password").closest("form")!);
+    expect(await screen.findByRole("heading")).toHaveTextContent("Your password is changed.");
+    const said = screen.getByRole("status");
+    expect(said).toHaveTextContent(/^Sign in with the new password\. Every browser and agent/);
+    expect(said).toHaveFocus();
+  });
+
   it("puts a mismatch on the field it is about, and moves focus there", () => {
     show("/reset-password?token=abc");
     fireEvent.change(screen.getByLabelText(/^New password/), {
