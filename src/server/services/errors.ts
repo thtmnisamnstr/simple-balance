@@ -271,7 +271,8 @@ const MISSING_FIELD: Record<string, string> = {
  * the path is walked to see whether anything is there.
  */
 function missingFieldMessage(issue: ZodError["issues"][number], input: unknown) {
-  if (issue.code !== "invalid_type") return undefined;
+  // The second is a draft with no type, which is what its fields are chosen by.
+  if (issue.code !== "invalid_type" && issue.code !== "invalid_union") return undefined;
   let value = input;
   for (const key of issue.path) {
     if (value === null || typeof value !== "object") return undefined;

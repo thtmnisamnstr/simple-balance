@@ -357,7 +357,8 @@ touches the same page.
 | Group and order accounts, one level, with a subtotal | [152 votes at Actual][actual-groups], 207 at Simplifi |
 | An entry's history, on the entry, and Activity by record | Monarch shipped the first as a headline in July. An agent can read what an edit changed and a person cannot |
 | Sort, page and deleted entries in the address | Going back to a list loses the three. What it is narrowed to is kept. The forecast's three choices are lost the same way |
-| Say which fields of a request were ignored | `category` where `categoryName` was meant saves the entry uncategorized and says nothing, over MCP and `/api/v1` both. Name them in the answer for a release, then refuse them |
+| Tell an agent which fields of a draft were ignored | `note` where `notes` was meant takes the notes off an entry and says nothing. `/api/v1` refuses it from the start; an agent's tool took it in 0.2.2, so name it in `warnings` for a release and refuse it in the next |
+| Ask which way a card's amounts go | A card's CSV from a program nobody has listed, with purchases as positive and payments as negative, is read the usual way round. The choice is on the page, and nothing asks |
 | Saying when a paid plan ended | The Overview asks which accounts to keep, and nothing says what ended or when: no mail, and nothing in Activity |
 | What a recurring transaction has made | Its page counts what was committed and discarded, and neither number opens anything. It needs a filter on `list_transactions` |
 | Skip one occurrence of an expected bill | 209 votes, first on Lunch Money's recurring board. Makes the forecast honest |

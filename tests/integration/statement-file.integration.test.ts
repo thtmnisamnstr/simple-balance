@@ -537,9 +537,11 @@ integration("a bank's own statement file", () => {
     const oneWay = camtFile("DE1", [
       { date: "2026-03-01", amount: "-50.00", id: "C1", name: "Hotel" },
     ]).replace("<CdtDbtInd>DBIT</CdtDbtInd>", "");
-    for (const [file, asks, blank, answer, came] of [
-      [abroad, /50\.00 EUR.*its account is in USD/, "amount", { amount: "54.31" }, -54.31],
-      [oneWay, /came in or went out/, "type", { type: "deposit" }, 50],
+    const amount = "Enter an amount";
+    const type = "Choose deposit, withdrawal or transfer";
+    for (const [file, asks, blank, message, answer, came] of [
+      [abroad, /50\.00 EUR.*its account is in USD/, "amount", amount, { amount: "54.31" }, -54.31],
+      [oneWay, /came in or went out/, "type", type, { type: "deposit" }, 50],
     ] as const) {
       const actor = await person();
       const name = blank === "amount" ? "AAA" : "DE1";
@@ -557,7 +559,7 @@ integration("a bank's own statement file", () => {
         expectedVersion: row.version,
         draft: { ...row.draft, notes: "Trip" },
       });
-      expect(edited.validationIssues).toEqual([expect.objectContaining({ field: blank })]);
+      expect(edited.validationIssues).toEqual([{ field: blank, message }]);
       await expect(commitAll(actor, stagedIds)).rejects.toThrow(/complete/);
       expect(await balances(actor)).toEqual({ [name]: 0 });
       await updateStage(actor, row.id, {
