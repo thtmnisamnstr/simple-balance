@@ -2,16 +2,16 @@
   "currencies": [
     {
       "currency": "USD",
-      "balance": "39961.1",
-      "deposits": "6287.7",
+      "balance": "40231.63",
+      "deposits": "6587.7",
       "withdrawals": "5768.22",
-      "netCashFlow": "519.48",
+      "netCashFlow": "819.48",
       "accounts": [
         {
           "id": "Brokerage",
           "name": "Brokerage",
           "type": "investment",
-          "balance": "18246.22",
+          "balance": "18546.22",
           "archivedAt": null
         },
         {
@@ -25,21 +25,21 @@
           "id": "Cash",
           "name": "Cash",
           "type": "cash",
-          "balance": "282.47",
+          "balance": "268.72",
           "archivedAt": null
         },
         {
           "id": "Everyday Checking",
           "name": "Everyday Checking",
           "type": "checking",
-          "balance": "4404.25",
+          "balance": "4387.35",
           "archivedAt": null
         },
         {
           "id": "Savings",
           "name": "Savings",
           "type": "savings",
-          "balance": "26135.66",
+          "balance": "26136.84",
           "archivedAt": null
         },
         {

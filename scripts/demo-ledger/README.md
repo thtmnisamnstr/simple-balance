@@ -20,7 +20,13 @@ for the six months after it, February through July 2027.
 - **Accounts:** seven, in two currencies. In USD there's everyday checking,
   savings, a credit card, a brokerage account, cash and a car loan; the
   brokerage and the loan are left out of the budget. In EUR there's a euro
-  checking account.
+  checking account. The loan has its rate and payment, so its page says when it
+  ends.
+- **Reconciliations:** Everyday Checking is reconciled to three statements in a
+  row. An entry was changed after the second, so that one is out, and the third
+  was finished with a small balance adjustment. Travel Card has one finished and
+  one still open, with some of its entries ticked. Savings and Cash each had
+  their balance set, and Savings' adjustment was filed later.
 - **Categories:** twenty-eight, five of them income. Three groups: *Essentials*
   and *Getting around* are budgeted as the sum of their categories, and
   *Lifestyle* holds a budget of its own. *Coworking* is archived.
@@ -34,12 +40,15 @@ for the six months after it, February through July 2027.
   - freelance invoices in both currencies, and quarterly estimated taxes, set
     aside in savings each month and moved back when they are due
   - a trip to Italy each June, paid in euros
-  - thirteen splits, including the December paychecks
+  - twenty-six splits, including the December paychecks. In the last twelve car
+    loan payments one part is the interest and the other goes to the loan, where
+    2025's are a transfer and the interest on its own. The latest payday has a
+    retirement contribution taken out of it.
   - six conversions between euros and dollars
   - refunds into spending categories, and one returned overpayment out of
     an income category
   - three deleted entries
-  - about three hundred and fifty entries made from templates
+  - about three hundred and sixty-five entries made from templates
   - sixty-one entries dated ahead, about ten in each of the six months after
     the last finished one: booked trips, invoices that are due, transfers
     already arranged. None is something a recurring transaction proposes.
@@ -49,22 +58,24 @@ for the six months after it, February through July 2027.
   a template, two recurring transactions and four rows in Staged have one too.
 - **Links:** on seven entries, to a booking, a receipt or a document. Every one is
   under `example.com`, which nobody can register.
-- **Budgets:** thirty monthly plans across both currencies, with eighteen
-  single-month amounts for holidays and travel. The plans use every way of
-  working out an amount: fixed, a trailing average, a monthly taper, a share
-  of income and a sinking fund. Some carry what's left over, with and without
+- **Budgets:** thirty-one monthly plans across both currencies, a weekly one and
+  a yearly one, with eighteen single-month amounts for holidays and travel. The
+  plans use every way of working out an amount: fixed, a trailing average, a
+  monthly taper, a share of income, saving up once and saving up for a bill that
+  comes round again. Some carry what's left over, with and without
   a cap. Some categories have a funding order, and some plans change partway
   through.
 - **Other records:**
-  - fifteen templates, one of them a split and one with a reminder
-  - thirty-two recurring transactions: weekly, every two and every six weeks,
+  - sixteen templates, two of them splits and one with a reminder
+  - thirty-one recurring transactions: weekly, every two and every six weeks,
     monthly, quarterly, twice a year and yearly. Some land on a weekday of the
-    month (the first Tuesday, the last Friday), some move off a weekend, two
-    have no amount because the figure changes, one is a split, and two send an
+    month (the first Tuesday, the last Friday), some move off a weekend, three
+    have no amount because the figure changes, three are splits, and two send an
     email when they come up.
-  - thirty-four rows waiting in Staged. Ten are in the last finished month,
-    one of them a refund into a spending category, and two of them the halves
-    of one card payment. Four more are in each of the six months after it, some
+  - thirty-five rows waiting in Staged. Eleven are in the last finished month,
+    one of them a refund into a spending category, two of them the halves of one
+    card payment, and one the lender's own line for the principal in that month's
+    car loan payment. Four more are in each of the six months after it, some
     with an account or a category still to choose.
 
 `tests/demo-ledger.test.ts` fails if a screen the product kit photographs
@@ -144,13 +155,16 @@ of the recurring transactions are already due, and the scheduler would add the
 rows they propose to Staged, and to the file.
 
 **Date nothing after the 28th.** A month too short to hold a day moves it to
-its last one, and moving back can't tell that it did.
+its last one, and moving back can't tell that it did. That goes for the day of a
+statement too. Start a weekly budget in the middle of a month, because its day
+moves to the nearest one of the same name.
 
 `save.mjs` makes the diff show only what changed, and keeps the file loadable,
 in three ways:
 
 - **It moves the dates back.** It finds an entry that's in both files and
-  shifts every date by however many months that entry moved.
+  shifts every date by however many months that entry moved. A reconciliation
+  made in the copy is dated as finished two days after its statement.
 - **It reads the balances at the end of the last finished month,** from a
   second export that stops there. By the time you save, some of what was dated
   ahead has come due in the copy you changed.

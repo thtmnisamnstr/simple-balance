@@ -26,7 +26,10 @@
  * lands on its last day, which is what the app's own `last_day` month policy
  * does. A weekday is not kept, except for a weekly schedule, where the weekday
  * is what the schedule says: its anchor lands on the nearest day of the same
- * name. A weekly budget would need the same and the file has none.
+ * name, and so does the day a weekly budget starts. A quarterly or a yearly
+ * budget moves by whole quarters or years, the number of them nearest to the
+ * months everything else moved, because a budget has to start on the first day
+ * of one of its own periods.
  *
  * **Nothing in this month is dated past today.** An entry of the last finished
  * month that lands ahead of today is dated today instead, because money dated
@@ -96,6 +99,19 @@ function sameWeekday(moved, date) {
   return day.toISOString().slice(0, 10);
 }
 
+const PERIOD_MONTHS = { quarter: 3, year: 12 };
+
+/**
+ * `months` as the nearest whole number of `unit`s, still in months. Half way
+ * between two goes the way the move is going, so moving the file back lands on
+ * the period it started on.
+ */
+function wholePeriods(months, unit) {
+  const length = PERIOD_MONTHS[unit];
+  if (length === undefined) return months;
+  return Math.sign(months) * Math.floor(Math.abs(months) / length + 0.5) * length;
+}
+
 /** How many whole months separate the month of `from` and the month of `to`. */
 export const monthsBetween = (from, to) => monthIndex(to) - monthIndex(from);
 
@@ -115,6 +131,12 @@ export function shiftLedgerFile(file, months) {
     frequency === "weekly" && typeof value === "string"
       ? sameWeekday(day(value), value)
       : day(value);
+  const budgeted = (unit) => (value) =>
+    typeof value !== "string"
+      ? value
+      : unit === "week"
+        ? sameWeekday(day(value), value)
+        : shiftDay(value, wholePeriods(months, unit));
   // Only the fields a record carries are touched, so an optional one the file
   // left out stays left out rather than coming back as `undefined`.
   const each = (record, keys, change) => {
@@ -129,6 +151,10 @@ export function shiftLedgerFile(file, months) {
   for (const account of next.accounts) {
     each(account, ["openingDate"], day);
     each(account, ["archivedAt"], instant);
+    for (const reconciliation of account.reconciliations ?? []) {
+      each(reconciliation, ["statementDate"], day);
+      each(reconciliation, ["finishedAt"], instant);
+    }
   }
   for (const category of next.categories) each(category, ["archivedAt"], instant);
   for (const template of next.templates) {
@@ -144,9 +170,16 @@ export function shiftLedgerFile(file, months) {
     each(recurrence.schedule, ["anchorDate"], occurrence);
     each(recurrence, ["lastOccurrenceDate"], occurrence);
   }
-  for (const plan of next.budgets.plans) each(plan, ["activeFrom", "activeTo", "targetDate"], day);
-  for (const amount of next.budgets.entries) each(amount, ["periodStart"], day);
-  for (const entry of next.entries) each(entry, ["date"], day);
+  for (const plan of next.budgets.plans) {
+    each(plan, ["activeFrom", "activeTo", "targetDate"], budgeted(plan.periodUnit));
+  }
+  for (const amount of next.budgets.entries) {
+    each(amount, ["periodStart"], budgeted(amount.periodUnit));
+  }
+  for (const entry of next.entries) {
+    each(entry, ["date"], day);
+    each(entry.reconciled, Object.keys(entry.reconciled ?? {}), day);
+  }
   for (const row of next.staged) each(row.draft, ["date"], day);
   return next;
 }

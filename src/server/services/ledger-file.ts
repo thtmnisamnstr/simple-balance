@@ -1134,9 +1134,11 @@ export function assembleLedgerFile(
 
   const entries = snapshot.entries.map((row) => {
     const draft = transactionToDraft(row, snapshot.legs.get(row.id) ?? []);
-    const reconciled = [...(snapshot.ticks.get(row.id) ?? [])].flatMap(([id, day]) =>
-      travelsWhole(id) ? [[accountKeys.get(id)!, day] as const] : [],
-    );
+    // By key, because the ticks are read in the order of the accounts' ids, and a
+    // ledger moved to another copy would come out of it as a different file.
+    const reconciled = [...(snapshot.ticks.get(row.id) ?? [])]
+      .flatMap(([id, day]) => (travelsWhole(id) ? [[accountKeys.get(id)!, day] as const] : []))
+      .sort(([a], [b]) => (a < b ? -1 : 1));
     const common = {
       id: originOf(row),
       date: draft.date,

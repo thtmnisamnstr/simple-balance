@@ -5,6 +5,7 @@ import {
   serializeLedgerFile,
   type LedgerFile,
 } from "../src/shared/ledger-file.js";
+import { periodStartOf } from "../src/shared/periods.js";
 import {
   DEMO_LEDGER_PATH,
   demoLedgerMove,
@@ -67,6 +68,7 @@ describe("the committed demo ledger", () => {
           .flatMap((entry) => [
             "from" in entry ? entry.from : undefined,
             "to" in entry ? entry.to : undefined,
+            ...("legs" in entry && entry.legs ? entry.legs.map((leg) => leg.account) : []),
           ])
           .filter((account) => account !== undefined),
       );
@@ -82,7 +84,15 @@ describe("the committed demo ledger", () => {
     const days = committed.entries.map((entry) => entry.date);
     const waiting = committed.staged.map(waitingDay);
     const anchors = committed.recurrences.map((recurrence) => recurrence.schedule.anchorDate);
-    expect([...days, ...waiting, ...anchors].filter((day) => day.slice(8) > "28")).toEqual([]);
+    const statements = committed.accounts.flatMap((account) =>
+      account.detail === "full"
+        ? (account.reconciliations ?? []).map((each) => each.statementDate)
+        : [],
+    );
+    expect(statements.length).toBeGreaterThan(0);
+    expect(
+      [...days, ...waiting, ...anchors, ...statements].filter((day) => day.slice(8) > "28"),
+    ).toEqual([]);
   });
 
   it("has something on every screen the product kit photographs", () => {
@@ -112,6 +122,35 @@ describe("the committed demo ledger", () => {
     expect(new Set([...owned, ...shared].flat()).size).toBeGreaterThan(3);
     expect(owned.some((names) => names.length > 1)).toBe(true);
     expect(shared.some((names) => names.length > 0)).toBe(true);
+    // An account checked against its statements, one still being checked, and
+    // one whose balance somebody set.
+    const checked = committed.accounts.flatMap((account) =>
+      account.detail === "full" ? (account.reconciliations ?? []) : [],
+    );
+    expect(new Set(checked.map((each) => each.kind))).toEqual(new Set(["statement", "stated"]));
+    expect(checked.some((each) => each.finishedAt === null)).toBe(true);
+    expect(entries.some((entry) => "adjustment" in entry && entry.adjustment)).toBe(true);
+    // A loan with its terms, and what is paid on it as one entry in two parts.
+    expect(
+      committed.accounts.some(
+        (account) => account.detail === "full" && account.interestRate && account.loanPayment,
+      ),
+    ).toBe(true);
+    const parts = (sign: string) =>
+      entries.filter(
+        (entry) =>
+          "legs" in entry &&
+          entry.legs?.some(
+            (leg) => leg.account !== undefined && leg.amount.startsWith("-") === (sign === "-"),
+          ),
+      ).length;
+    expect(parts("+")).toBeGreaterThanOrEqual(12);
+    expect(parts("-")).toBeGreaterThan(0);
+    // Budgets by the week and the year beside the months, and a bill that
+    // comes round again.
+    const units = committed.budgets.plans.map((plan) => plan.periodUnit);
+    expect(units).toEqual(expect.arrayContaining(["week", "month", "year"]));
+    expect(committed.budgets.plans.some((plan) => plan.targetRepeatMonths)).toBe(true);
   });
 
   it("links to nowhere anybody could put a page", () => {
@@ -193,8 +232,46 @@ describe("bringing the demo ledger up to this month", () => {
     }
   });
 
-  it("starts every budget on the first of a month, as the file's did", () => {
-    for (const plan of file.budgets.plans) expect(plan.activeFrom.endsWith("-01")).toBe(true);
+  it("starts every budget on the first day of one of its own periods, and finds it again", () => {
+    const startsItsPeriod = (plan: LedgerFile["budgets"]["plans"][number]) =>
+      periodStartOf(plan.periodUnit, plan.activeFrom) === plan.activeFrom;
+    expect(committed.budgets.plans.every(startsItsPeriod)).toBe(true);
+    for (const by of [-13, -7, -6, -2, -1, 1, 2, 3, 5, 6, 7, 18]) {
+      const there = shiftLedgerFile(committed, by);
+      expect(
+        there.budgets.plans.filter((plan) => !startsItsPeriod(plan)),
+        `${by}`,
+      ).toEqual([]);
+      expect(shiftLedgerFile(there, -by).budgets, `${by}`).toEqual(committed.budgets);
+    }
+  });
+
+  it("keeps every tick on a statement its account still has", () => {
+    for (const loaded of [file, rebased("2027-04-30"), rebased(today, 1)]) {
+      const statements = new Map(
+        loaded.accounts.map((account) => [
+          account.key,
+          account.detail === "full"
+            ? (account.reconciliations ?? []).map((each) => each.statementDate)
+            : [],
+        ]),
+      );
+      const ticks = loaded.entries.flatMap((entry) => Object.entries(entry.reconciled ?? {}));
+      expect(ticks.length).toBeGreaterThan(0);
+      for (const [account, day] of ticks) expect(statements.get(account)).toContain(day);
+    }
+  });
+
+  it("finished no reconciliation after today", () => {
+    for (const day of ["2027-03-01", today]) {
+      const finished = rebased(day).accounts.flatMap((account) =>
+        account.detail === "full"
+          ? (account.reconciliations ?? []).flatMap((each) => each.finishedAt ?? [])
+          : [],
+      );
+      expect(finished.length).toBeGreaterThan(0);
+      expect(finished.filter((at) => at.slice(0, 10) > day)).toEqual([]);
+    }
   });
 
   it("comes out the same on the same day, so a second load replays the first", () => {

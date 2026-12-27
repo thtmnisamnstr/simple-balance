@@ -5,7 +5,7 @@
  *   npx tsx scripts/demo-ledger/save.mjs [--url http://localhost:3000]
  *
  * The other half of `load.mjs --months-back 1`; the README beside this has the
- * whole loop. Three things make the file what the next load needs and the diff
+ * whole loop. Four things make the file what the next load needs and the diff
  * show only what changed:
  *
  * - **The balances are read at the end of the last finished month.** An export
@@ -22,6 +22,11 @@
  *   were created, comes out differently from the file they came from. Records
  *   already in the file keep their places and new ones follow, in the export's
  *   order. Entries are not reordered: the writer sorts them by date and origin.
+ *
+ * - **A reconciliation made in this copy is finished two days after its
+ *   statement.** It was really finished today, and today is after the months the
+ *   file ends in, so moving it back with everything else would leave it finished
+ *   in a month that has not come.
  *
  * Read the diff before committing it. Anything in it beyond what you changed —
  * an amount written differently, a field the format gained — is the export's
@@ -112,6 +117,19 @@ function keepOrder(fresh, old, identity) {
     .map(({ record }) => record);
 }
 const byKey = (record) => record.key;
+const known = new Set(
+  committed.accounts.flatMap((account) =>
+    (account.reconciliations ?? []).map((each) => `${account.key}|${each.statementDate}`),
+  ),
+);
+for (const account of file.accounts) {
+  for (const each of account.reconciliations ?? []) {
+    if (each.finishedAt === null || known.has(`${account.key}|${each.statementDate}`)) continue;
+    const day = new Date(`${each.statementDate}T17:00:00Z`);
+    day.setUTCDate(day.getUTCDate() + 2);
+    each.finishedAt = day.toISOString();
+  }
+}
 // A budget has no key; what makes one is its target, currency, period and start.
 const plan = (row) =>
   [row.category ?? "", row.group ?? "", row.currency, row.periodUnit, row.activeFrom].join("|");
