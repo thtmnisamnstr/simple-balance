@@ -24,15 +24,22 @@ export const storableText = (value: string) =>
   value.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\uFFFD");
 
 export const storable = <T>(value: T): T => {
-  const clean = (part: unknown): unknown => {
-    if (typeof part === "string") return storableText(part);
-    if (Array.isArray(part)) return part.map(clean);
-    if (part === null || typeof part !== "object" || part instanceof Date) return part;
-    return Object.fromEntries(
-      Object.entries(part).map(([key, held]) => [storableText(key), clean(held)]),
-    );
-  };
-  return clean(value) as T;
+  const root: [T] = [value];
+  // A list of what is left rather than a call for each level: a file may nest
+  // deeper than the stack goes.
+  const waiting: object[] = [root];
+  for (const held of waiting as unknown as Record<string, unknown>[]) {
+    for (const [key, part] of Object.entries(held)) {
+      if (typeof part === "string") held[key] = storableText(part);
+      if (part === null || typeof part !== "object" || part instanceof Date) continue;
+      const copy = Array.isArray(part)
+        ? [...part]
+        : Object.fromEntries(Object.entries(part).map(([name, one]) => [storableText(name), one]));
+      held[key] = copy;
+      waiting.push(copy);
+    }
+  }
+  return root[0];
 };
 
 /** "a", "a and b", "a, b and c": the house's list, with no serial comma. */
