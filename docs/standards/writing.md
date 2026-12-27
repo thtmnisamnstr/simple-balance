@@ -375,8 +375,11 @@ its token does not reach answers 403 however the JSON spells the method, where
 one spelling was told there is no such tool. The first three each stop something
 wrong reaching the books, the last four each correct an answer that said
 something untrue, and the other five came with better-auth 1.7 or the server it
-runs on. The rule stands for every release after this one. `docs/upgrades.md`
-§Before you upgrade to 0.2.3 tells a client what to do about each.
+runs on. A thirteenth came with that server, was found on 2026-12-27 and waits
+for the owner's answer: a code sent twice ends the access its first use gave,
+where 0.2.2 refused the second request alone. The rule stands for every release
+after this one. `docs/upgrades.md` §Before you upgrade to 0.2.3 tells a client
+what to do about each.
 
 **What would make it 1.0.0 is not decided.** Recorded as an open question rather
 than answered with something invented here.

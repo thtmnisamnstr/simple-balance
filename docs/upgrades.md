@@ -39,7 +39,8 @@ or client of this product sends one.
 
 **The `ha` profile's database image moves from PostgreSQL 18.6 to 18.7**, which
 reads the same data directory. The tag is still `14.2.0-pg18`, so a node that
-already holds the image keeps running 18.6 until it pulls again.
+already holds the image keeps running 18.6 until it pulls again. Nothing here
+needs 18.7, so there is nothing to do.
 
 **Agents sign in through a new OAuth server, in tables of its own.** better-auth
 1.7 replaced the one 0.2.2 uses. `0028_oauth_provider_tables.sql` creates four
@@ -74,8 +75,8 @@ That was 0.6 seconds with 400,000 transactions and a million entries of history.
 
 This is also the one that can meet a 0.2.2 server's own writes the wrong way
 round, on a rolling update. PostgreSQL then ends one of the two. If it is the
-migration it is run again, up to three times, and if it is somebody's request
-they are told it failed and nothing of it was written.
+migration it is run again, three attempts in all, and if it is somebody's
+request they are told it failed and nothing of it was written.
 
 **The sixth, `0033_suggested_categories.sql`, rewrites no row.** It adds one
 column to each person's settings: whether waiting rows are offered a category.
@@ -145,14 +146,19 @@ a 0.2.2 server answers instead, and most of it says nothing:
   transfer in the books, as it should be, but without the second bank's
   reference: importing that statement again marks the line as a possible
   duplicate where this release would refuse it.
-- It has never heard of a tag or a link. A waiting row it commits goes in without
-  either, and a split, a template or a recurring transaction it edits loses the
-  tags it had. An ordinary transaction it edits keeps both.
+- It has never heard of a tag or a link. A waiting row it saves or commits loses
+  both, and a template or a recurring transaction it edits loses the tags it
+  had, as a split does where its parts are sent without their ids. Its own form
+  sends them. An ordinary transaction it edits keeps both.
 - It cannot narrow a report to some of your accounts, or anything to several
   accounts, a tag or what is uncategorized, or set a year beside the one before.
   It leaves the choice out and answers for everything, under a page that still
   shows what you chose. Transactions and Staged on one account are right from
-  either server.
+  either server, except that it leaves out a split with only a part in that
+  account: a loan's page shows the right balance and none of its payments.
+- Its cash flow report is wrong where a split has a part in an account, and
+  shows a balance adjustment as Other. Income and expenses and the trial balance
+  are right from either server.
 - It puts a part of a split that is in an account down as income or spending
   when it edits, restores or mass edits the entry, and does the same with a
   balance adjustment. This release finds those and puts them right by itself, as
@@ -303,7 +309,8 @@ keep both, as for any other duplicate. An edit that moves no money is not
 affected.
 
 **An amount sent with a comma is read where it was refused.** `"8,40"` is taken
-as `8.40`, over the API and by an agent's tools. `"1,234"` could be either of
+as `8.40`, over the API and by an agent's tools, and so is one with spaces, a
+currency sign or a plus. `"1,234"` could be either of
 two amounts and is still refused, now with both of them in the message. A plain
 `1234.56` is what to send, and means what it always did.
 
@@ -329,13 +336,13 @@ and every field is where it was.
 - `suggestedMapping` on a CSV preview no longer gives one column as both the
   payee and the description.
 - An account's register lists its opening balance first on its day.
-- When `set_active_accounts` is refused for naming too many, `details.current`
-  is the number of places in use, as it is on every other refusal of that limit.
-  How many were named is `details.named`.
+- When `set_active_accounts` is refused for naming too many, or because nothing
+  is frozen, `details.current` is the number of places in use, as it is on every
+  other refusal of that limit. How many were named is `details.named`.
 - A budget group that adds up its categories says what they carried over, in
   `carriedIn` and `carriedOut`, where both were null.
-- `get_forecast` and `/api/v1/forecast` list the currency chosen in Settings
-  first, as the summary does. They were in alphabetical order.
+- `get_forecast`, `get_budget_report` and their routes list the currency chosen
+  in Settings first, as the summary does. They were in alphabetical order.
 - A waiting row whose bank reference is in the books already is marked
   `possibleDuplicate` and matched by the `duplicate` filter, and
   `duplicateCount` on the preview of a mass edit counts every row so marked.
@@ -395,18 +402,26 @@ answer, for a client whose reply was lost. Sent again later it revokes everythin
 that agent holds for that person, who has to connect it again. An agent that
 keeps two copies of its credentials, on two machines, is the one that meets this.
 
+**A code sent twice disconnects the agent.** The code an approval ends in has
+always worked once. Sent again, it now also ends the access the first one gave,
+as the OAuth specification asks, because one of the two senders may have stolen
+it. An agent that sends its code twice, or a proxy that repeats the request, has
+to stop.
+
 **A program that signs in to an agent's address may meet three more changes.** A
 token request refused for its code or its refresh token answers 400 where it was
-401, with the same `error` beside it, so read the `error` and not the number. An
-address registered with a `#` or a username in it cannot be signed in to:
-register one without. And the code an approval ends in has to be traded while
-the person who gave it is still signed in to that browser. Where it was not, ask
-them to approve it again. An agent that is connected stays connected.
+401. The `error` beside it is the same where either is unknown or used. A wrong
+     `code_verifier` or `redirect_uri` is now `invalid_grant`, and a missing
+     `client_id` is `invalid_request`. An address registered with a `#` or a
+     username in it cannot be signed in to: register one without. And the code
+     an approval ends in has to be traded while the person who gave it is still
+     signed in to that browser. Where it was not, ask them to approve it again.
+     An agent that is connected stays connected.
 
 **Going back to 0.2.2 is putting the old image back.** [Rolling back from
 0.2.3](#rolling-back-from-023) says what that leaves behind.
 
-**`docs/citus-runbook.md` has a second step** for moving a database that is
+**`docs/citus-runbook.md` has more steps** for moving a database that is
 already on this release onto a cluster. A cluster that upgrades to it has nothing
 to do.
 
@@ -2637,7 +2652,8 @@ A transfer made of two records stays one, and 0.2.2 cannot take it apart or tell
 that the statement its second half came from has been imported.
 
 What it does to an entry that uses something new is the list under **Wait for the
-last 0.2.2 server to stop**, in the notes for 0.2.3. If you go back and mean to
+last 0.2.2 server to stop**, in the notes for 0.2.3, and its cash flow report is
+wrong for some of them. If you go back and mean to
 upgrade again, do not commit a balance adjustment from Staged there, or edit a
 split with a part in an account, until you have.
 

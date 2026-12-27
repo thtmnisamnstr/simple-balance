@@ -436,17 +436,19 @@ this product was built on, with different endpoints, tables and rules. Every
 address an agent already uses still answers, every agent connected to 0.2.2
 stays connected, and what each may do is unchanged.
 
-Six things look different to a client. A token request that is refused for its
+Seven things look different to a client. A token request that is refused for its
 code or its refresh token answers 400, as the specification has it, where it was
-401; the `error` beside it is the same. The address an agent is sent back to
-carries `iss`, naming this deployment, and discovery says so. An authorization
-link naming an address the agent never registered opens a page that says so,
-where it answered with JSON. And an agent that registered an address on
-`127.0.0.1`, `localhost` or `[::1]` may come back on another port, which a
-program that picks a free one each time needs. The code an approval ends in has
-to be traded while the person who gave it is still signed in to that browser;
-once it has been, signing out disconnects nothing. And an address registered
-with a `#` in it, or a username, can no longer be signed in to.
+401, and a wrong `code_verifier` or `redirect_uri` is named `invalid_grant`. A
+code sent twice ends the access its first use gave, where only the second
+request was refused. The address an agent is sent back to carries `iss`, naming
+this deployment, and discovery says so. An authorization link naming an address
+the agent never registered opens a page that says so, where it answered with
+JSON. And an agent that registered an address on `127.0.0.1`, `localhost` or
+`[::1]` may come back on another port, which a program that picks a free one
+each time needs. The code an approval ends in has to be traded while the person
+who gave it is still signed in to that browser; once it has been, signing out
+disconnects nothing. And an address registered with a `#` in it, or a username,
+can no longer be signed in to.
 
 **The log says when an agent signs in with something a later release will
 refuse.** Two things are still taken, as they were in 0.2.2: an address to come
