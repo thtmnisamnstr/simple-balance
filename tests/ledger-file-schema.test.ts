@@ -448,6 +448,15 @@ describe("an origin", () => {
     ]);
   });
 
+  it("is the same one in capitals, as some programs write a uuid", () => {
+    const id = "a1b2c3d4-0000-4000-8000-00000000abcd";
+    const file = edit(wholeLedger(), "entries.0.id", id.toUpperCase());
+    expect(refusals(edit(file, "entries.1.id", id))).toContainEqual({
+      field: expect.stringMatching(/^entries\.\d\.id$/),
+      message: `An entry in this file already has the id ${id}. An id names one entry.`,
+    });
+  });
+
   it("is a uuid", () => {
     expect(refusals(edit(wholeLedger(), "entries.0.id", "42"))[0]?.field).toBe("entries.0.id");
   });

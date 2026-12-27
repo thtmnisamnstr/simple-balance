@@ -211,6 +211,9 @@ const keySchema = oneLine(
     .max(160, atMost("A key", 160)),
 );
 
+/** In small letters, as PostgreSQL gives back every id a file's are compared with. */
+const originSchema = uuid().overwrite((id) => id.toLowerCase());
+
 /** An instant, RFC 3339 with its offset, which is what `common.md` makes every instant. */
 const instantSchema = z.iso.datetime({
   offset: true,
@@ -274,7 +277,7 @@ const accountReconciliation = z
     statementDate: isoDateSchema,
     statementBalance: exactAmount(decimalStringSchema),
     finishedAt: instantSchema.nullable(),
-    adjustment: uuid().optional(),
+    adjustment: originSchema.optional(),
   })
   .strict();
 
@@ -635,7 +638,7 @@ const entryLegs = z
  * being deleted.
  */
 const entryCommon = {
-  id: uuid(),
+  id: originSchema,
   date: isoDateSchema,
   payee: depositFields.payee,
   description: templateDraftFields.description,
@@ -811,7 +814,7 @@ const stagedDraftFileSchema = z
 /** A row waiting in Staged transactions, with the origin it is recognized by on a second import. */
 const stagedRowSchema = z
   .object({
-    id: uuid(),
+    id: originSchema,
     draft: stagedDraftFileSchema,
     rawData: stageCreateSchema.shape.rawData,
   })
