@@ -337,6 +337,26 @@ test("a cell given a line of its own is not held to a column's width", async () 
   }
 });
 
+test("a row's buttons and its menu stand on one line", async () => {
+  for (const url of ["/transactions", "/staged"]) {
+    for (const width of [390, 1280]) {
+      await open(page, url, width);
+      const middles = await page
+        .locator("tbody .row-actions:has(summary):has(> button)")
+        .first()
+        .locator("xpath=.//button[not(ancestor::details)] | .//summary")
+        .evaluateAll((all) =>
+          all.map((one) => {
+            const { top, height } = one.getBoundingClientRect();
+            return top + height / 2;
+          }),
+        );
+      expect(middles.length).toBeGreaterThan(1);
+      expect(Math.max(...middles) - Math.min(...middles), `${url} at ${width}px`).toBeLessThan(1);
+    }
+  }
+});
+
 test("setting budgets shows the amount without a swipe wherever the rows are a table", async () => {
   for (const width of [1060, 1100, 1180]) {
     await open(page, "/budgets/set-up", width);

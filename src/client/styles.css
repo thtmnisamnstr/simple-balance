@@ -2971,8 +2971,11 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
+/* On the middle, as the menu beside it is: on the baseline a square of icon
+   stood 4.6px above it. */
 .row-actions button {
   display: inline-grid;
+  vertical-align: middle;
   width: 29px;
   height: 29px;
   place-items: center;
