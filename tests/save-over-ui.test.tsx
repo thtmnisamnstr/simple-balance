@@ -260,7 +260,7 @@ const forms = [
     path: `/api/v1/budget-plans/${id}`,
     row: plan as Row,
     take: ((row: BudgetPlan, body: object) => ({ ...row, ...body })) as never,
-    form: <BudgetEditDialog plan={plan} onClose={vi.fn()} onSaved={done} />,
+    form: <BudgetEditDialog plan={plan} entries={[]} onClose={vi.fn()} onSaved={done} />,
     field: /^End date|^Last day|^Until|^Ends/,
     read: (row: never) => (row as BudgetPlan).activeTo,
     word: "end date",

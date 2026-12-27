@@ -120,6 +120,14 @@ const report: BudgetReport = {
   ],
 };
 
+/** What a page of lists is told by a route the test has nothing to say about. */
+const elsewhere = (input: RequestInfo | URL) =>
+  Response.json(
+    new URL(String(input), window.location.origin).pathname === "/api/v1/budget-moves"
+      ? { items: [], nextCursor: null }
+      : [],
+  );
+
 function stub(payload: BudgetReport = report) {
   vi.stubGlobal(
     "fetch",
@@ -130,7 +138,7 @@ function stub(payload: BudgetReport = report) {
       // which a loose matcher would have accepted and nobody would have seen.
       if (url.pathname === "/api/v1/budget-report") return Response.json(payload);
       if (url.pathname === "/api/v1/categories") return Response.json(categories);
-      return Response.json([]);
+      return elsewhere(input);
     }),
   );
 }
@@ -332,13 +340,13 @@ describe("the budgets page", () => {
         if (url.pathname === "/api/v1/categories") {
           return Response.json(categories);
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
 
     // Two actions, so both in the row's menu and no icon (`web.md` 9.8).
-    fireEvent.click(await screen.findByRole("button", { name: /Actions for Groceries/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Actions for Groceries, / }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(within(screen.getByRole("dialog")).getByLabelText(/Ends after/), {
       target: { value: "2026-06-30" },
@@ -378,9 +386,9 @@ describe("the budgets page", () => {
             writes.push({ method: init.method, body: JSON.parse(String(init.body)) });
             return Response.json({});
           }
-          return Response.json([]);
+          return elsewhere(input);
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -392,9 +400,10 @@ describe("the budgets page", () => {
     ).closest("tr")!;
     fireEvent.click(
       within(groceriesRow).getByRole("button", {
-        name: "Set the amount for Groceries in March 2026, USD",
+        name: "Actions for Groceries in March 2026, USD",
       }),
     );
+    fireEvent.click(within(groceriesRow).getByRole("button", { name: "Set amount" }));
     const dialog = within(screen.getByRole("dialog", { name: /Groceries, March 2026/ }));
     // The standing budget's amount, at the currency's decimals rather than as
     // it arrives: "200" opened as "200", and "12.5" as "12.5".
@@ -467,7 +476,7 @@ describe("the budgets page", () => {
           writes.push(JSON.parse(String(init.body)));
           return Response.json({});
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -477,9 +486,10 @@ describe("the budgets page", () => {
     expect(within(leisure).queryByRole("button")).toBeNull();
     fireEvent.click(
       within(household).getByRole("button", {
-        name: "Set the amount for Household in March 2026, USD",
+        name: "Actions for Household in March 2026, USD",
       }),
     );
+    fireEvent.click(within(household).getByRole("button", { name: "Set amount" }));
     const dialog = within(screen.getByRole("dialog", { name: /Household, March 2026/ }));
     fireEvent.change(dialog.getByLabelText(/Amount/), { target: { value: "950.00" } });
     fireEvent.click(dialog.getByRole("button", { name: "Save override" }));
@@ -508,9 +518,9 @@ describe("the budgets page", () => {
             writes.push({ body: JSON.parse(String(init.body)) });
             return Response.json({});
           }
-          return Response.json([]);
+          return elsewhere(input);
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -567,7 +577,7 @@ describe("the budgets page", () => {
           deletes.push({ path: url.pathname, body: JSON.parse(String(init!.body)) });
           return Response.json({ id: entry.id });
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -581,9 +591,10 @@ describe("the budgets page", () => {
     // The row already carries an override, so the action says so.
     fireEvent.click(
       within(rentRow).getByRole("button", {
-        name: "Change the amount for Rent in March 2026, USD",
+        name: "Actions for Rent in March 2026, USD",
       }),
     );
+    fireEvent.click(within(rentRow).getByRole("button", { name: "Change amount" }));
     fireEvent.click(
       within(screen.getByRole("dialog", { name: /Rent, March 2026/ })).getByRole("button", {
         name: /Use standing budget/,
@@ -612,7 +623,7 @@ describe("the budgets page", () => {
             { status: 500 },
           );
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -638,7 +649,7 @@ describe("the budgets page", () => {
             { status: 500 },
           );
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -668,7 +679,7 @@ describe("the budgets page", () => {
           return Response.json(report);
         }
         if (url.pathname === "/api/v1/categories") return Response.json(categories);
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -721,7 +732,7 @@ describe("the budgets page", () => {
             { id: home, name: "Home", policy: "standalone", categoryCount: 1, version: 1 },
           ]);
         }
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     renderBudgets();
@@ -914,7 +925,7 @@ describe("the budgets page over all time", () => {
         }
         if (url.pathname === "/api/v1/budget-plans") return Response.json(plans);
         if (url.pathname === "/api/v1/budget-entries") return Response.json(entries);
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
     return asked;
@@ -1006,7 +1017,7 @@ describe("the budgets page's projection", () => {
         const url = new URL(String(input), window.location.origin);
         if (url.pathname === "/api/v1/budget-report") return Response.json(report);
         if (url.pathname === "/api/v1/forecast") return Response.json(forecast);
-        return Response.json([]);
+        return elsewhere(input);
       }),
     );
   }
@@ -1119,7 +1130,7 @@ function serveBudgets(
       if (url.pathname === "/api/v1/accounts") return Response.json(answers.accounts ?? []);
       if (url.pathname === "/api/v1/forecast" && answers.forecast)
         return Response.json(answers.forecast);
-      return Response.json([]);
+      return elsewhere(input);
     }),
   );
   return { writes, reads };
@@ -1334,13 +1345,16 @@ describe("the standing budgets and the single periods", () => {
       })),
     });
     renderBudgets();
-    const menus = await screen.findAllByRole("button", { name: /^Actions for/ });
+    await screen.findByRole("button", { name: "Actions for Rent in March 2026, USD" });
+    const menus = screen.getAllByRole("button", { name: /^Actions for/ });
     const removals = await screen.findAllByRole("button", { name: /^Remove the override/ });
     const names = [...menus, ...removals].map(
       (button) => button.getAttribute("aria-label") ?? button.textContent,
     );
-    expect(names).toHaveLength(8);
-    expect(new Set(names).size).toBe(8);
+    // Five standing budgets, three single periods, and the three rows of March
+    // that are about a category.
+    expect(names).toHaveLength(11);
+    expect(new Set(names).size).toBe(11);
   });
 
   it("puts either list in the order of the column pressed", async () => {
@@ -1418,7 +1432,7 @@ describe("setting a budget", () => {
   it("takes the funding order as a whole number, here and in the dialog", async () => {
     serveBudgets({ plans: [standingBudget()] });
     renderBudgets();
-    fireEvent.click(await screen.findByRole("button", { name: /Actions for Groceries/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Actions for Groceries, / }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const fields = screen.getAllByLabelText(/Funded first/);
     expect(fields).toHaveLength(2);
@@ -1511,9 +1525,12 @@ describe("changing what a budget is worked out from", () => {
   async function editing(plan: BudgetPlan, write?: () => Response) {
     const served = serveBudgets({ plans: [plan], ...(write ? { write } : {}) });
     renderBudgets();
-    fireEvent.click(await screen.findByRole("button", { name: /Actions for Groceries/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Actions for Groceries, / }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const dialog = within(screen.getByRole("dialog", { name: "Budget for Groceries" }));
+    // All of it, because these are about the fields. When a change starts has
+    // tests of its own in tests/budget-changes-ui.test.tsx.
+    fireEvent.change(dialog.getByLabelText(/^Change it from/), { target: { value: "" } });
     return { ...served, dialog };
   }
   const saved = async (writes: { body: Record<string, unknown> }[]) => {

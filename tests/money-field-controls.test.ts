@@ -283,6 +283,12 @@ const SPINNER_IS_RIGHT: { binding: string; why: string }[] = [
     // null.
     why: "a place in the funding order is a whole number, not an amount",
   },
+  {
+    binding: "months",
+    // "Comes back every", the months between one bill a fund saves for and the
+    // next, bounded by the period it saves in and by ten years.
+    why: "how often a bill comes back is a count of months, not an amount",
+  },
 ];
 
 /**

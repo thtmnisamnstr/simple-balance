@@ -377,7 +377,9 @@ describe("a scrolling table", () => {
     // Seventeen with the example ledger's one table, drawn twice. Twenty with
     // the year summary, a statement's entries, and the entries behind a figure.
     // Twenty-two with an account's reconciliations and the entries of one.
-    expect(checked).toBe(22);
+    // Twenty-five with a year of budgets, what each category has cost, and what
+    // was moved between budgets.
+    expect(checked).toBe(25);
   });
 });
 
@@ -456,6 +458,14 @@ describe("focus and the sticky layers", () => {
         by: "nothing",
         why: "The heading over those buttons, which holds nothing but its hidden name.",
       },
+    ".row-words p": {
+      by: "nothing",
+      why: "What a budget says in words, on a line of its own and held at the left of the same kind of table. Nothing in it takes focus, and nothing passes under it.",
+    },
+    ".budget-year-section span": {
+      by: "nothing",
+      why: "Which budgets the rows under it are, held at the left of a table that scrolls sideways. It is words in a row of its own, with no figure and no control in it.",
+    },
     ".skip-link": { by: "nothing", why: "Shown only while it is the focused control itself." },
     ".nav-scrim": { by: "nothing", why: "Over the page only while the drawer makes it inert." },
     ".mobile-header": { by: "html", why: "Sticks to the top of the document below 780px." },
@@ -804,6 +814,17 @@ describe("a page-scoped class", () => {
         for (const match of code.matchAll(used)) {
           const name = match[0];
           if (UTILITIES.has(name) || COMPONENTS.has(name)) continue;
+          // The longer name is the page it is for: `budget-year-cell` belongs to
+          // the year of budgets, and only starts like one of Budgets' own.
+          if (
+            prefixesOf(other).some(
+              (own) =>
+                (name === own || name.startsWith(`${own}-`)) &&
+                prefixes.every((prefix) => own.length > prefix.length),
+            )
+          ) {
+            continue;
+          }
           // A real class rather than a word that happens to start the same way.
           // Keyed on the stylesheet and not on "does its own page use it too":
           // that guard let the worse case through, a `.settings-` class used on

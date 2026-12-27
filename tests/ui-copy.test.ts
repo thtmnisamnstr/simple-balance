@@ -1193,6 +1193,12 @@ describe("a filtered list with nothing in it", () => {
     // the one thing that can.
     "src/client/pages/BudgetsPage.tsx#Nothing budgeted in this range":
       "the only narrowing is the shared date range",
+    // What each category cost in the finished months, on a page with no control
+    // that narrows them.
+    "src/client/pages/BudgetSetUpPage.tsx#No spending is filed under a category":
+      "nothing on the page narrows the months it goes by",
+    "src/client/pages/BudgetSetUpPage.tsx#No month has finished yet":
+      "nothing on the page narrows the months it goes by",
     // The one list whose "nothing matches" answer differs per control value
     // rather than being one sentence: it reads the basis select and says what
     // that basis counts and why there is none of it.
@@ -1477,6 +1483,16 @@ describe("a list whose query failed", () => {
       "No other half to offer",
       // Guarded at the head of the same chain, a card and a list above it.
       /matches\.error \? null :/,
+    ],
+    // Drawn by a component of their own, behind the failure in the page that
+    // asked and holding the answer it is handed.
+    [
+      "No spending is filed under a category",
+      /query\.error \|\| !data \? null : rows\.length === 0 \? \(\s*<NothingToOffer/,
+    ],
+    [
+      "No month has finished yet",
+      /query\.error \|\| !data \? null : rows\.length === 0 \? \(\s*<NothingToOffer/,
     ],
     // Handed to the list that asks, which is the one place either is drawn: the
     // test below holds it to drawing one only behind its own failure.

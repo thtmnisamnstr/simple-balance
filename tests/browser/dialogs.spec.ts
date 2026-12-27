@@ -61,6 +61,15 @@ test.beforeAll(async ({ browser }) => {
     periodUnit: "month",
     activeFrom: `${today.slice(0, 8)}01`,
   });
+  // A second one, or there is nothing to move an amount to.
+  const other = await post("/api/v1/categories", { name: "Dining out", kind: "expense" });
+  await post("/api/v1/budget-plans", {
+    categoryId: other.id,
+    currency: "USD",
+    amount: "80.00",
+    periodUnit: "month",
+    activeFrom: `${today.slice(0, 8)}01`,
+  });
   await post("/api/v1/transactions", {
     idempotencyKey: randomUUID(),
     draft: {
@@ -160,7 +169,7 @@ const FORMS: {
     what: "Edit budget",
     at: "/budgets",
     open: async (on) => {
-      await on.getByLabel("Actions for Groceries").first().click();
+      await on.getByRole("button", { name: /^Actions for Groceries, / }).click();
       await on.getByRole("button", { name: "Edit" }).click();
     },
     field: "Amount",
@@ -168,12 +177,21 @@ const FORMS: {
   {
     what: "Budget one period",
     at: "/budgets",
-    open: (on) =>
-      on
-        .getByRole("button", { name: /^Set the amount for Groceries/ })
-        .first()
-        .click(),
+    open: async (on) => {
+      await on.getByRole("button", { name: /^Actions for Groceries in / }).click();
+      await on.getByRole("button", { name: "Set amount" }).click();
+    },
     field: "Amount",
+  },
+  {
+    what: "Move an amount between budgets",
+    at: "/budgets",
+    open: async (on) => {
+      await on.getByRole("button", { name: /^Actions for Groceries in / }).click();
+      await on.getByRole("button", { name: "Move some to another budget" }).click();
+    },
+    // The side the row is not, because the row was pressed on.
+    field: "Give it to",
   },
 ];
 

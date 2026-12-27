@@ -176,6 +176,8 @@ describe("activitySentence", () => {
         "src/server/services/reconciliations.ts: what a balance somebody set is filed under for a retry. The record of it is audited as set_balance.",
       "stage.bulkEdit":
         "src/server/services/staging.ts: what a staged mass edit's idempotency record is filed under. Each row it changes is audited as an update.",
+      "budgetPlan.createMany":
+        "src/server/services/budgets.ts: what creating several budgets at once files its idempotency record under. Each budget is audited as created.",
     };
     const written = new Map<string, string>();
     for (const file of sourceFiles("src/server/services")) {
@@ -209,6 +211,44 @@ describe("activitySentence", () => {
       Object.keys(NOT_AN_AUDIT_OPERATION).filter((name) => !written.has(name)),
       "the register excuses something the scan no longer finds",
     ).toEqual([]);
+  });
+
+  it("says how much moved between which budgets, and for when", () => {
+    const after = {
+      periodUnit: "month",
+      periodStart: "2026-11-01",
+      currency: "USD",
+      amount: "50",
+      from: { categoryId: "dining", name: "Dining", before: "200", after: "150" },
+      to: { categoryId: "groceries", name: "Groceries", before: "400", after: "450" },
+    };
+    const about = { entityType: "budget_move", after };
+    expect(activitySentence({ operation: "budgetMove.create", ...about })).toBe(
+      "$50.00 moved from the “Dining” budget to the “Groceries” budget for November 2026",
+    );
+    expect(activitySentence({ operation: "budgetMove.undo", ...about })).toBe(
+      "$50.00 moved back from the “Groceries” budget to the “Dining” budget for November 2026",
+    );
+    expect(activitySentence({ operation: "budgetMove.create", entityType: "budget_move" })).toBe(
+      "budget move created",
+    );
+  });
+
+  it("says which month a budget was changed from", () => {
+    const names = new Map([["rent", "Rent"]]);
+    const plan = { categoryId: "rent", periodUnit: "month", activeFrom: "2026-12-01" };
+    expect(
+      activitySentence(
+        { operation: "budgetPlan.changeFrom", entityType: "budget_plan", after: plan },
+        names,
+      ),
+    ).toBe("budget plan “Rent” changed from December 2026 on");
+    expect(
+      activitySentence(
+        { operation: "budgetPlan.endForChange", entityType: "budget_plan", after: plan },
+        names,
+      ),
+    ).toBe("budget plan “Rent” ended where a change to it starts");
   });
 
   it("falls back to the words of an operation it does not know", () => {

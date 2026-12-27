@@ -167,6 +167,11 @@ to its last link, where a row's menu opens, whether the panel over a list ever
 hides what has focus, and whether a printed report holds its last month.
 `dialogs.spec.ts` opens every kind of dialog and asks where the cursor is,
 whether it opens at its top, and whether the page behind it moves.
+`budget-changes.spec.ts` lives a year with budgets: a first set of them checked
+and saved from the keyboard, an amount moved from one to another with focus on
+the sentence saying so and moved back after a reload, whether the line a row says
+in words is inside the table's own frame at 1280px and at 320px, a real download
+of the year, and its months hidden on a phone until a button is pressed.
 `stylesheet.spec.ts` asks what only a drawn page answers: where a long name, a
 balance or a date breaks, what paper and forced colors keep, what moves when an
 advertisement arrives, and which way a Hebrew or an Arabic figure reads. The

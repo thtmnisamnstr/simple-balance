@@ -1160,8 +1160,11 @@ the four widths, the pointer, reduced motion, forced colors and print, in that
 order — and
 holds this paragraph to it. And "adds no width condition outside the four
 blocks", in `tests/styles-order.test.ts`, refuses a `@container` anywhere and
-holds every at-rule nested inside a block to a register, which names two: that
-one, and the `@page` a printed report is laid out on.
+holds every at-rule nested inside a block to a register, which names three: that
+one, the `@page` a printed report is laid out on, and a `@media screen` inside
+the 780 block. A sheet of paper is as narrow as a phone, and a year of budgets
+on a phone puts its months behind a button that paper cannot press, so the phone
+layout is for a screen only (9.7).
 
 ### 7.4 The page stack
 
@@ -2528,6 +2531,19 @@ differently.
   cast a shadow on what is under them, and only while something is: "$300.00"
   cut clean at a button's edge read as "$30".
 
+- **A year of budgets is neither, below 780px.** It has three sums and twelve
+  months to a row, and twelve swipes is no way to read either. The sums are what
+  the row is for, so a phone shows the name and those, and **Show months** opens
+  the twelve under them. A button and not a second page, because the question
+  after "is it over?" is "since when?" (`src/client/pages/BudgetYearPage.tsx`).
+
+**What a row says in words has a line of its own under it, never a cell.** How
+far a fund has got and what is still to come were sentences in the last column
+of the budget table. At 1280px the pinned menu covered the end of each, and a
+phone showed none of them. `RowWords` (`src/client/StillToCome.tsx`) draws a row
+under the row, as wide as the table and held at the left of the scroller, with
+the row's name said first for a screen reader, which comes to it by itself.
+
 A name somebody typed has no width it stops at, so a cell has one: the row's
 name and its other text each wrap at a limit, and break inside a word that is
 longer than it, rather than pushing the amount off the card. The name keeps a
@@ -2555,7 +2571,9 @@ together, over the demo ledger at a phone's width and a tablet's and, with a
 question open under an amount, at a desktop's, for the shadow a pinned cell
 casts, for the table a screen reader still has, for a chart's labels at every
 phone width, and for the import's columns and status on a laptop.
-`tests/browser/csv-import-accounts.spec.ts` holds the preview's four columns.
+`tests/browser/csv-import-accounts.spec.ts` holds the preview's four columns, and
+`tests/browser/budget-changes.spec.ts` the year on a phone and the line under a
+row at 1280px and 320px.
 `tests/table-overflow.test.ts` covers the wrapper. `tests/page-stack.test.ts`
 covers the `tabindex`: all twenty scrolling containers in `src/client` carry
 one, with a role and a name. It asserts the count as well as the absence of

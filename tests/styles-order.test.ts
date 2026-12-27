@@ -93,6 +93,9 @@ describe("the order of the stylesheet", () => {
       // stop being pinned, because there each stacked with the mobile header
       // over the ledger.
       "@media (max-width: 780px) @media (max-height: 480px)",
+      // A phone and not a sheet of paper, which is as narrow as one: a year of
+      // budgets puts its months behind a button that paper cannot press.
+      "@media (max-width: 780px) @media screen",
       // Not a width at all: the sheet a report asks for, on its side.
       "@media print @page figures",
     ]);

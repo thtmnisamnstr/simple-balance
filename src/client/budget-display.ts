@@ -1,5 +1,13 @@
 import { budgetPeriodUnits } from "../shared/domain.js";
-import type { BudgetPeriodUnitName, BudgetPlan, BudgetReportRow, Category } from "./api.js";
+import { addPeriods, periodStartOf } from "../shared/periods.js";
+import { listed } from "../shared/names.js";
+import type {
+  BudgetEntry,
+  BudgetPeriodUnitName,
+  BudgetPlan,
+  BudgetReportRow,
+  Category,
+} from "./api.js";
 import { formatCount } from "./components.js";
 import {
   compareMoney,
@@ -169,6 +177,60 @@ export function runsInWords(
 /** A period inside a sentence, where a week needs its article. */
 export const periodInSentence = (unit: BudgetPeriodUnitName, isoDate: string) =>
   `${unit === "week" ? "the " : ""}${periodName(unit, isoDate)}`;
+
+/** How far ahead a change to a budget may be asked to start, counting the period under way. */
+const PERIODS_OFFERED = 12;
+
+/**
+ * The periods a change to a budget can start in, the one under way first.
+ *
+ * Never one that is over: leaving those alone is the reason for asking when, and
+ * the server refuses it. None at all where the budget has ended.
+ */
+export function changeableFrom(
+  { periodUnit, activeFrom, activeTo }: Pick<BudgetPlan, "periodUnit" | "activeFrom" | "activeTo">,
+  today: string,
+): string[] {
+  const running = periodStartOf(periodUnit, today);
+  const first = activeFrom > running ? activeFrom : running;
+  return Array.from({ length: PERIODS_OFFERED }, (_, ahead) =>
+    addPeriods(periodUnit, first, ahead),
+  ).filter((start) => activeTo === null || start <= activeTo);
+}
+
+type BudgetSubject = Pick<BudgetPlan, "categoryId" | "groupId" | "currency" | "periodUnit">;
+
+/** The amounts set for single periods from this one on, which go on winning over the budget. */
+export const amountsKept = (
+  entries: readonly BudgetEntry[] | undefined,
+  subject: BudgetSubject,
+  from: string,
+) =>
+  (entries ?? [])
+    .filter(
+      (entry) =>
+        entry.categoryId === subject.categoryId &&
+        entry.groupId === subject.groupId &&
+        entry.currency === subject.currency &&
+        entry.periodUnit === subject.periodUnit &&
+        entry.periodStart >= from,
+    )
+    .sort((left, right) => left.periodStart.localeCompare(right.periodStart));
+
+export function keptInWords(kept: readonly BudgetEntry[]): string | null {
+  const [only, ...rest] = kept;
+  if (!only) return null;
+  const named = ({ periodUnit, periodStart }: BudgetEntry) =>
+    periodInSentence(periodUnit, periodStart);
+  const amount = (entry: BudgetEntry) => roundedMoney(entry.amount, entry.currency);
+  if (!rest.length) {
+    const when = named(only);
+    return `${when.charAt(0).toUpperCase()}${when.slice(1)} keeps the amount set for it alone, ${amount(only)}.`;
+  }
+  return `These keep the amounts set for them alone: ${listed(
+    kept.map((entry) => `${named(entry)} (${amount(entry)})`),
+  )}.`;
+}
 
 /** How often a bill comes back, after the word "every". */
 export const repeatInWords = (months: number) =>

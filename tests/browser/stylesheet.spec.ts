@@ -265,7 +265,14 @@ test("a report keeps a figure and its sign together, and a heading's date whole"
 });
 
 test("a control on a phone shows the whole of what it is set to", async () => {
-  for (const url of ["/reports/categories", "/reports/cash-flow", "/budgets", "/settings"]) {
+  for (const url of [
+    "/reports/categories",
+    "/reports/cash-flow",
+    "/budgets",
+    "/budgets/year",
+    "/budgets/set-up",
+    "/settings",
+  ]) {
     await open(page, url, 375, 812);
     const cut = await page.evaluate(() => {
       const pen = document.createElement("canvas").getContext("2d")!;
@@ -557,6 +564,8 @@ test("paper has the ledger on it, what it was narrowed to, and nothing to press"
     "/categories",
     "/payees",
     "/budgets",
+    "/budgets/year",
+    "/budgets/set-up",
     "/recurrences",
     "/templates",
     "/activity",

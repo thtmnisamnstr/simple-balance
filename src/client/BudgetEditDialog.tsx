@@ -1,9 +1,17 @@
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { LEAST_TARGET_REPEAT_MONTHS, MAX_TARGET_REPEAT_MONTHS } from "../shared/budget-funds.js";
 import type { BudgetAmountRule } from "../shared/domain.js";
-import { type BudgetPeriodUnitName, type BudgetPlan } from "./api.js";
-import { unitNoun, unitNounPlural } from "./budget-display.js";
+import { type BudgetEntry, type BudgetPeriodUnitName, type BudgetPlan } from "./api.js";
+import {
+  amountsKept,
+  changeableFrom,
+  keptInWords,
+  periodInSentence,
+  periodName,
+  unitNoun,
+  unitNounPlural,
+} from "./budget-display.js";
 import {
   Button,
   ErrorSummary,
@@ -13,10 +21,12 @@ import {
   Modal,
   Note,
   RequiredNote,
+  Select,
 } from "./components.js";
 import { amountForInput, moneyLabel } from "./money.js";
 import { MoneyInput } from "./MoneyInput.js";
 import { amountSaid, type Said, useSaveOver } from "./save-over.js";
+import { useTimezone, useToday } from "./timezone.js";
 
 /** What the amount is for, under a rule that works the rest out from it. */
 export const amountHint: Partial<Record<BudgetAmountRule, string>> = {
@@ -95,7 +105,7 @@ export function FundRepeatField({
       label="Comes back every (months)"
       name="targetRepeatMonths"
       optional
-      hint="12 for once a year, 6 for twice. Leave blank to save up once and stop."
+      hint="Once a year is 12, and twice a year is 6. Leave blank to save up once and stop."
     >
       <Input
         type="number"
@@ -112,6 +122,48 @@ export function FundRepeatField({
 /** What the date a fund is saving toward is, which depends on whether it is the only one. */
 export const fundDateHint = (repeatMonths: string) =>
   repeatMonths === "" ? undefined : "The first date. The ones after it are counted from this day.";
+
+/**
+ * Whether an amount is for one period or for every one from it on.
+ *
+ * Asked where one period's amount is set, because that is where somebody is
+ * when a cost has gone up for good, and the answer that changes one month is
+ * the one that does the least where the question is not read.
+ */
+export function ReachChoice({
+  unit,
+  period,
+  onward,
+  onChange,
+}: {
+  unit: BudgetPeriodUnitName;
+  period: string;
+  onward: boolean;
+  onChange: (onward: boolean) => void;
+}) {
+  const id = useId();
+  const when = periodInSentence(unit, period);
+  return (
+    <>
+      <span className="radio-question" id={`${id}-question`}>
+        Which {unitNounPlural[unit].toLowerCase()} is it for?
+      </span>
+      <div className="radio-row" role="radiogroup" aria-labelledby={`${id}-question`}>
+        {[false, true].map((reaches) => (
+          <label className="check-label" key={String(reaches)}>
+            <input
+              type="radio"
+              name={id}
+              checked={onward === reaches}
+              onChange={() => onChange(reaches)}
+            />
+            {reaches ? `From ${when} on` : `Only ${when}`}
+          </label>
+        ))}
+      </div>
+    </>
+  );
+}
 
 /**
  * A budget's place in the funding order.
@@ -162,6 +214,25 @@ const fieldsOf = (plan: BudgetPlan) => ({
       : String(plan.lookbackPeriods),
 });
 
+/** The answer to when a change starts that means from the budget's own beginning. */
+const EVERY_PERIOD = "";
+
+/**
+ * Whether what was changed is anything a period could be told apart by.
+ *
+ * Where a budget ends is not: ending it in March from December on is ending it in
+ * March, and asking for both would cut it in two for nothing.
+ */
+const startsPartWay = (
+  plan: BudgetPlan,
+  { activeTo: _end, ...typed }: ReturnType<typeof fieldsOf>,
+  from: string,
+) => {
+  if (from === EVERY_PERIOD) return false;
+  const opened: Record<string, unknown> = fieldsOf(plan);
+  return Object.entries(typed).some(([name, value]) => value !== opened[name]);
+};
+
 const fieldsSaid = (fields: ReturnType<typeof fieldsOf>): Said => ({
   amount: amountSaid(fields.amount),
   "end date": fields.activeTo,
@@ -183,22 +254,44 @@ const fieldsSaid = (fields: ReturnType<typeof fieldsOf>): Said => ({
  * on the form that makes a budget and by an agent, and the dialog said to
  * delete the budget instead. Which rule it is, and where it starts, is a
  * different budget and is made as one.
+ *
+ * It asks when a change starts, and starts it in the period under way unless
+ * somebody says otherwise. Rent goes up from January, and a dialog that quietly
+ * changed every month before it as well rewrote what those months had been meant
+ * to be, which is the half nobody would notice.
  */
 export function BudgetEditDialog({
   plan,
+  entries,
   onClose,
   onSaved,
 }: {
   plan: BudgetPlan | null;
+  /** The amounts set for single periods, so the ones a change leaves can be named. */
+  entries: readonly BudgetEntry[] | undefined;
   onClose: () => void;
-  onSaved: () => void;
+  /** Told what to say where the change made a second budget of the one it was about. */
+  onSaved: (outcome: string | null) => void;
 }) {
+  const today = useToday(useTimezone());
   const [fields, setFields] = useState<ReturnType<typeof fieldsOf> | null>(null);
+  const [from, setFrom] = useState(EVERY_PERIOD);
+  const starts = plan ? changeableFrom(plan, today) : [];
+  const hasPast = plan !== null && plan.activeFrom < (starts[0] ?? today);
+  // A change from its first period on is a change to all of it, and is offered
+  // once and not under two names.
+  const offered = starts.filter((start) => start !== plan?.activeFrom);
   useEffect(() => {
     // Seeded from the record once, and then the fields are the truth until
     // Save, as `CategoryDialog` does and for the reason it gives.
+    if (!plan) return;
     // oxlint-disable-next-line react/set-state-in-effect
-    if (plan) setFields(fieldsOf(plan));
+    setFields(fieldsOf(plan));
+    const [first] = changeableFrom(plan, today);
+    setFrom(first !== undefined && first > plan.activeFrom ? first : EVERY_PERIOD);
+    // The day it opened on and not the day it is: midnight is no reason to
+    // take back what somebody has typed.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [plan]);
   const set = (change: Partial<ReturnType<typeof fieldsOf>>) =>
     setFields((current) => (current ? { ...current, ...change } : current));
@@ -208,9 +301,11 @@ export function BudgetEditDialog({
     mutationFn: ({
       plan: editing,
       fields: typed,
+      from: starting,
     }: {
       plan: BudgetPlan;
       fields: ReturnType<typeof fieldsOf>;
+      from: string;
     }) => {
       const opened = fieldsOf(editing);
       const changed = (...names: (keyof typeof opened)[]) =>
@@ -263,6 +358,7 @@ export function BudgetEditDialog({
           ...(changed("priority")
             ? { priority: typed.priority === "" ? 0 : Number(typed.priority) }
             : {}),
+          ...(startsPartWay(editing, typed, starting) ? { appliesFrom: starting } : {}),
         },
         Object.fromEntries(
           Object.entries(fieldsSaid(typed)).filter(
@@ -271,7 +367,12 @@ export function BudgetEditDialog({
         ),
       );
     },
-    onSuccess: onSaved,
+    onSuccess: (saved, { plan: editing, fields: typed, from: starting }) =>
+      onSaved(
+        startsPartWay(editing, typed, starting) && saved.id !== editing.id
+          ? `${editing.targetName} changes from ${periodInSentence(editing.periodUnit, starting)} on. Every ${unitNoun[editing.periodUnit]} before it is as it was.`
+          : null,
+      ),
   });
   const close = () => {
     // Its refusal was about a change that has been given up on.
@@ -282,11 +383,13 @@ export function BudgetEditDialog({
   const rule = plan?.amountRule ?? "fixed";
   const unit = plan?.periodUnit ?? "month";
   const fund = rule === "sinking_fund";
+  const kept = plan
+    ? keptInWords(amountsKept(entries, plan, from === EVERY_PERIOD ? plan.activeFrom : from))
+    : null;
   return (
     <Modal
       open={plan !== null}
       title={plan ? `Budget for ${plan.targetName}` : "Budget"}
-      description="A change here applies to every period this budget covers, past ones included. To leave earlier periods as they were, give it an end date and set a new budget starting after it."
       onClose={close}
       footer={
         <>
@@ -306,7 +409,7 @@ export function BudgetEditDialog({
           error={save.error}
           onSubmit={(event) => {
             event.preventDefault();
-            if (!save.isPending) save.mutate({ plan, fields });
+            if (!save.isPending) save.mutate({ plan, fields, from });
           }}
         >
           <ErrorSummary error={save.error} />
@@ -401,6 +504,33 @@ export function BudgetEditDialog({
               onChange={(event) => set({ activeTo: event.target.value })}
             />
           </Field>
+          {offered.length ? (
+            <Field
+              label="Change it from"
+              name="appliesFrom"
+              hint={
+                from !== EVERY_PERIOD
+                  ? `Every ${unitNoun[unit]} before it stays as it was, and so does what was carried over from them.`
+                  : hasPast
+                    ? `Finished ${unitNounPlural[unit].toLowerCase()} change too, and so does what they carried over.`
+                    : `From its first ${unitNoun[unit]}, so all of it changes.`
+              }
+            >
+              <Select value={from} onChange={(event) => setFrom(event.target.value)}>
+                {offered.map((start) => (
+                  <option key={start} value={start}>
+                    {`${periodName(unit, start)} on`}
+                  </option>
+                ))}
+                <option value={EVERY_PERIOD}>
+                  {hasPast
+                    ? `Every ${unitNoun[unit]} it covers, finished ones too`
+                    : `Every ${unitNoun[unit]} it covers`}
+                </option>
+              </Select>
+            </Field>
+          ) : null}
+          {kept ? <Note>{kept}</Note> : null}
         </Form>
       ) : null}
     </Modal>

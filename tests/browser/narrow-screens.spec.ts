@@ -85,6 +85,8 @@ const TABLES: readonly { url: () => string; atLeast: number }[] = [
   { url: () => "/recurrences", atLeast: 1 },
   { url: () => "/categories", atLeast: 1 },
   { url: () => "/budgets", atLeast: 6 },
+  { url: () => "/budgets/year", atLeast: 2 },
+  { url: () => "/budgets/set-up", atLeast: 2 },
   { url: () => `/accounts/${checking}`, atLeast: 2 },
   { url: () => `/reports/net-worth?${yearOfMonths}`, atLeast: 2 },
   { url: () => `/reports/categories?${yearOfMonths}`, atLeast: 2 },
@@ -122,12 +124,18 @@ async function hiddenFromTheirNames() {
       const box = wrap.getBoundingClientRect();
       const missing: string[] = [];
       for (const row of rows) {
-        const label = row.querySelector('th[scope="row"]')!;
+        // A heading over some rows, or the line of words under one, which says
+        // whose it is and holds no figure of its own.
+        const label = row.querySelector('th[scope="row"]');
+        if (!label) continue;
         const actions = row.querySelector(".row-actions");
         const buttons = actions?.childElementCount ? actions : null;
         const figures = [
-          ...row.querySelectorAll(".money, .row-amount, .report-table .align-right"),
-        ];
+          ...row.querySelectorAll(
+            ".money, .row-amount, .report-table .align-right, .budget-year .align-right",
+          ),
+          // A year's months are put away on a phone until they are asked for.
+        ].filter((figure) => figure.getClientRects().length > 0);
         /** What is between the scroller's edge, or the cell pinned at it, and the other one. */
         const room = (figure: Element) => {
           const at = words(figure);

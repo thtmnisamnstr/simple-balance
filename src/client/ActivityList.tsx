@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useRef, type ReactNode } from "react";
 import { Bot, CalendarClock, History, Monitor, Terminal } from "lucide-react";
-import type { ActorSource } from "../shared/domain.js";
+import { budgetPeriodUnits, type ActorSource } from "../shared/domain.js";
 import { listed } from "../shared/names.js";
 import { agentPath } from "./agent-access.js";
 import {
@@ -13,8 +13,9 @@ import {
   type CategoryGroup,
   type Page,
 } from "./api.js";
+import { periodInSentence } from "./budget-display.js";
 import { Alert, Badge, Button, formatCount, Skeleton } from "./components.js";
-import { formatTimestamp } from "./money.js";
+import { formatTimestamp, roundedMoney } from "./money.js";
 import { Link } from "./router.js";
 import { useTimezone } from "./timezone.js";
 
@@ -87,6 +88,11 @@ const operationWords: Record<string, string> = {
   unjoin: "taken back out of a transfer",
   decline_transfer: "marked as not half of a transfer",
   moveOnMerge: "moved by a category merge",
+  // The two halves of changing a budget from one month on: the one that was
+  // there stops, and the one with the new amount goes on from it.
+  endForChange: "ended where a change to it starts",
+  changeFrom: "changed from one period on",
+  undo: "taken back",
   activate: "marked in use",
   // The other half of the one-time choice of accounts in use: the ones left
   // unchecked while a plan's limit was in force. Frozen is what the person was
@@ -99,6 +105,7 @@ const operationWords: Record<string, string> = {
 const entityWords: Record<string, string> = {
   account: "account",
   budget_entry: "budget entry",
+  budget_move: "budget move",
   budget_plan: "budget plan",
   category: "category",
   category_group: "category group",
@@ -164,6 +171,39 @@ function payeeMerge({ before, after }: Partial<Pick<AuditEvent, "before" | "afte
   )} merged into “${shortened(target)}”`;
 }
 
+/** The period a budget's snapshot names, as a sentence says it. */
+function periodOfSnapshot(unit: unknown, start: unknown): string | null {
+  const known = budgetPeriodUnits.find((one) => one === unit);
+  return known && typeof start === "string" ? periodInSentence(known, start) : null;
+}
+
+/** How much went from which budget to which, and for when. */
+function budgetMove({ operation, after }: Pick<AuditEvent, "operation" | "after">) {
+  const move = after as {
+    amount?: unknown;
+    currency?: unknown;
+    periodUnit?: unknown;
+    periodStart?: unknown;
+    from?: { name?: unknown };
+    to?: { name?: unknown };
+  } | null;
+  const when = periodOfSnapshot(move?.periodUnit, move?.periodStart);
+  if (!move || !when || typeof move.amount !== "string" || !move.from || !move.to) return null;
+  const amount = roundedMoney(move.amount, String(move.currency));
+  const [from, to] = [move.from, move.to].map(({ name }) => `“${shortened(String(name))}”`);
+  return operation === "budgetMove.undo"
+    ? `${amount} moved back from the ${to} budget to the ${from} budget for ${when}`
+    : `${amount} moved from the ${from} budget to the ${to} budget for ${when}`;
+}
+
+/** Which period a budget's change starts in, which is the whole of what sets it apart. */
+function changedFrom({ operation, after }: Pick<AuditEvent, "operation" | "after">) {
+  if (operation !== "budgetPlan.changeFrom") return null;
+  const plan = after as { periodUnit?: unknown; activeFrom?: unknown } | null;
+  const when = periodOfSnapshot(plan?.periodUnit, plan?.activeFrom);
+  return when && `changed from ${when} on`;
+}
+
 /**
  * An audit event as the line somebody reads: "transaction “Grocer” edited".
  *
@@ -183,8 +223,13 @@ export function activitySentence(
   const merged =
     event.entityType === "payee" && event.operation === "merge" ? payeeMerge(event) : null;
   if (merged) return merged;
+  const { operation: written, after = null } = event;
+  const moved =
+    event.entityType === "budget_move" ? budgetMove({ operation: written, after }) : null;
+  if (moved) return moved;
   const operation = event.operation.slice(event.operation.lastIndexOf(".") + 1);
   const verb =
+    changedFrom({ operation: written, after }) ??
     operationWords[operation] ??
     operation
       .replace(/([a-z])([A-Z])/g, "$1 $2")

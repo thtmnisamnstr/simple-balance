@@ -510,6 +510,9 @@ export function moneyScalePercent(amount: string, low: string, high: string): st
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
+/** "Aug", or "August" where a page has the room. */
+export type MonthLength = "short" | "long";
+
 /**
  * A month named for an axis, "Aug 2026", or for a page that has the room,
  * "August 2026".
@@ -518,10 +521,17 @@ export function moneyScalePercent(amount: string, low: string, high: string): st
  * `Intl.DateTimeFormat` outside this module — every date rendering shares one
  * gate, and the axis label was the one path around it.
  */
-export function formatMonth(value: string, month: "short" | "long" = "short") {
+export function formatMonth(value: string, month: MonthLength = "short") {
   const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(day.getTime())) return formatDate(value);
   return isolated(dateFormat({ month, year: "numeric", timeZone: "UTC" }).format(day));
+}
+
+/** A month with no year, for a page about one year that has said which. */
+export function formatMonthOfYear(value: string, month: MonthLength = "short") {
+  const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(day.getTime())) return formatDate(value);
+  return isolated(dateFormat({ month, timeZone: "UTC" }).format(day));
 }
 
 /** A day with no year, "Aug 5", for an axis whose caption already says the year. */
@@ -541,10 +551,11 @@ export function formatDay(value: string) {
  */
 export const formatYear = (value: string) => formatOrdinal(Number(value.slice(0, 4)));
 
-export function formatQuarter(value: string) {
-  const quarter = Math.floor((Number(value.slice(5, 7)) - 1) / 3) + 1;
-  return `Q${formatOrdinal(quarter)} ${formatYear(value)}`;
-}
+export const formatQuarterOfYear = (value: string) =>
+  `Q${formatOrdinal(Math.floor((Number(value.slice(5, 7)) - 1) / 3) + 1)}`;
+
+export const formatQuarter = (value: string) =>
+  `${formatQuarterOfYear(value)} ${formatYear(value)}`;
 
 /**
  * Total on purpose. A staged row is allowed to hold whatever a CSV put in its

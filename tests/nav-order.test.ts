@@ -76,6 +76,11 @@ describe("the sidebar", () => {
       // thirteenth place somebody goes on purpose, and it is a page most people
       // open twice: once to subscribe and once to cancel.
       "/settings/plan",
+      // Two more ways into Budgets, reached from its header: a first set of
+      // them, which is made once, and a year of them, which is the same budgets
+      // laid out another way.
+      "/budgets/set-up",
+      "/budgets/year",
       // Somebody else's month, read from the first screen by whoever has not
       // decided yet. The sidebar is the places that hold a person's own books.
       "/example",

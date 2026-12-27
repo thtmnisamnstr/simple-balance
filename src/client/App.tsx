@@ -53,8 +53,10 @@ import TagsPage from "./pages/TagsPage.js";
 import DashboardPage from "./pages/DashboardPage.js";
 import DuplicateReviewPage from "./pages/DuplicateReviewPage.js";
 import TransferMatchesPage from "./pages/TransferMatchesPage.js";
+import BudgetSetUpPage from "./pages/BudgetSetUpPage.js";
 import BudgetsPage from "./pages/BudgetsPage.js";
 import ReconcilePage from "./pages/ReconcilePage.js";
+import BudgetYearPage from "./pages/BudgetYearPage.js";
 import ReportsPage from "./pages/ReportsPage.js";
 import ImportPage from "./pages/ImportPage.js";
 import TemplateDetailPage from "./pages/TemplateDetailPage.js";
@@ -1284,6 +1286,8 @@ function Shell({ session }: { session: Session }) {
                   element={<ReconcilePage />}
                 />
                 <Route path="/budgets" element={<BudgetsPage session={session} />} />
+                <Route path="/budgets/set-up" element={<BudgetSetUpPage />} />
+                <Route path="/budgets/year" element={<BudgetYearPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/reports/:report" element={<ReportsPage />} />
                 <Route path="/transactions" element={<TransactionsPage />} />

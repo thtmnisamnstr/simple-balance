@@ -102,6 +102,25 @@ const HEADER_COMPONENTS: { file: string; component: string; why: string }[] = [
   },
 ];
 
+/**
+ * A row drawn by a component of its own, which writes the cell that names it.
+ *
+ * Its `<th>` heads the row rather than a column, so the scope it is held to is
+ * the other one, and the table it is in is the caller's.
+ */
+const ROW_COMPONENTS: { file: string; component: string; why: string }[] = [
+  {
+    file: "src/client/pages/BudgetSetUpPage.tsx",
+    component: "SuggestionRow",
+    why: "one category's figures and the two controls that turn them into a budget",
+  },
+  {
+    file: "src/client/pages/BudgetYearPage.tsx",
+    component: "YearRow",
+    why: "one budget across the year, drawn for every row and again for the total under them",
+  },
+];
+
 describe("column headers", () => {
   /**
    * The population, before the verdict. §17.2's rule is that a check derives
@@ -170,10 +189,13 @@ describe("column headers", () => {
   });
 
   it("writes a header cell outside a table only where there is an argument for it", () => {
-    const explained = new Set(HEADER_COMPONENTS.map((entry) => entry.file));
+    const explained = new Map([
+      ...HEADER_COMPONENTS.map((entry) => [entry.file, "col"] as const),
+      ...ROW_COMPONENTS.map((entry) => [entry.file, "row"] as const),
+    ]);
     const loose = headers.filter((header) => header.section === "loose" && header.kind === "th");
     const unexplained = loose
-      .filter((header) => !explained.has(header.file) || header.scope !== "col")
+      .filter((header) => header.scope === null || explained.get(header.file) !== header.scope)
       .map(
         (header) =>
           `${header.file}:${header.line} <th> outside a table, scope=${header.scope ?? "absent"}`,
@@ -181,7 +203,7 @@ describe("column headers", () => {
     expect(unexplained).toEqual([]);
     // And the register is not excusing something that has gone: the shared
     // component has to still be there, writing the cell it is registered for.
-    for (const entry of HEADER_COMPONENTS) {
+    for (const entry of [...HEADER_COMPONENTS, ...ROW_COMPONENTS]) {
       expect(
         loose.some((header) => header.file === entry.file),
         `${entry.component} no longer writes a header cell of its own`,

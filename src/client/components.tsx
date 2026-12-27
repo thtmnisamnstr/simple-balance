@@ -20,6 +20,7 @@ import {
   type ComponentType,
   type InputHTMLAttributes,
   type PropsWithChildren,
+  type RefObject,
   type ReactNode,
   createContext,
   forwardRef,
@@ -865,9 +866,7 @@ export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTML
     const field = useContext(FieldContext);
     const input = useRef<HTMLInputElement>(null);
     useImperativeHandle(ref, () => input.current as HTMLInputElement);
-    useLayoutEffect(() => {
-      input.current?.toggleAttribute("autofocus", Boolean(props.autoFocus));
-    }, [props.autoFocus]);
+    useAutofocusAttribute(input, props.autoFocus);
     return (
       <input
         ref={input}
@@ -879,11 +878,20 @@ export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTML
   },
 );
 
+function useAutofocusAttribute(control: RefObject<HTMLElement | null>, on: boolean | undefined) {
+  useLayoutEffect(() => {
+    control.current?.toggleAttribute("autofocus", Boolean(on));
+  }, [control, on]);
+}
+
 export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
   const field = useContext(FieldContext);
+  const select = useRef<HTMLSelectElement>(null);
+  useAutofocusAttribute(select, props.autoFocus);
   return (
     <span className="select-wrap">
       <select
+        ref={select}
         {...fieldProps(props, field)}
         {...props}
         className={`input select ${props.className ?? ""}`}

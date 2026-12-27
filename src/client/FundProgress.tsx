@@ -45,7 +45,7 @@ export function goalInWords({ goal, unit, currency, periodStart, limit }: Standi
   const { previous, paid, saved, periodsLeft } = goal;
   const words: string[] = [];
 
-  // Its only date has gone, and nothing is being saved for any more.
+  // Its only date has gone, and nothing is being saved for anymore.
   if (periodStart > periodStartOf(unit, goal.dueDate)) {
     words.push(paid ? `${paidInWords(paid)}.` : `It was needed by ${due}.`);
     if (!isNegativeMoney(saved) && !showsNothing(saved)) words.push(`${money(saved)} is left.`);
@@ -106,8 +106,4 @@ export function FundBar({ goal }: { goal: FundGoal }) {
       <span style={{ width: `${fillPercent(goal.targetAmount, goal.saved)}%` }} />
     </div>
   );
-}
-
-export function FundWords(standing: Standing) {
-  return <p className="fund-words">{goalInWords(standing).join(" ")}</p>;
 }

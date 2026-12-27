@@ -83,6 +83,8 @@ describe("the browser tab", () => {
  *
  * **What it cannot see**, said here rather than left to be assumed: it reads
  * the component's FIRST JSX return and asks whether the header is in it. A
+ * return inside a call is a callback's, a row drawn by a `.map`, and is passed
+ * over: a page that builds a panel above its own return draws rows there. A
  * page that renders the header and then returns a second screen below it is
  * outside this check, and so is one whose header is reached through a name
  * this does not recognise as a header.
@@ -114,6 +116,13 @@ describe("a page's header", () => {
     return at < 0 ? null : code.slice(at);
   };
 
+  /** The component's first JSX return, and not one inside a call it makes. */
+  const firstReturn = (body: string) =>
+    [...body.matchAll(/\breturn (\(\s*<|<)/g)].find(({ index }) => {
+      const above = body.slice(0, index);
+      return above.split("(").length === above.split(")").length;
+    });
+
   /**
    * `TransactionBrowser` is in the population beside the pages because the
    * heading of `TransactionsPage` belongs to it: the export link's href is
@@ -128,8 +137,8 @@ describe("a page's header", () => {
       const code = readFileSync(path, "utf8");
       const body = componentBody(path, code);
       expect(body, `${path}: no page component found`).not.toBeNull();
-      const first = /\breturn (\(\s*<|<)/.exec(body!);
-      expect(first, `${path}: the page component returns no JSX`).not.toBeNull();
+      const first = firstReturn(body!);
+      expect(first, `${path}: the page component returns no JSX`).toBeDefined();
       const at = first!.index;
       const returned = first![1]!.startsWith("(")
         ? balanced(body!, at + "return ".length, "(", ")")

@@ -5752,17 +5752,109 @@ polyline.chart-line {
 }
 .budget-bar[data-state="over"] > span { background: var(--red-fill); }
 
-/* What a fund has got to, in the cell its bar is in. Wrapped at a readable
-   width, because a table cell otherwise takes the whole sentence on one line
-   and pushes the figures beside it off a laptop. */
-.fund-words {
-  max-width: 34ch;
-  margin: 6px 0 0;
+/* What a row says under its figures: one entry with the row above it, so no
+   line is between them. Held at the left of a table that scrolls sideways, and
+   never wider than a phone shows of it. */
+.data-table tr:has(+ .row-words) > :is(th, td) {
+  border-bottom: 0;
+}
+
+.data-table .row-words > td {
+  padding-top: 0;
+}
+
+/* Pointed at together too, or the row under a finger loses its lower half. */
+.data-table tbody :is(tr:hover + .row-words, tr:has(+ .row-words:hover)) {
+  background: var(--surface-soft);
+}
+
+.row-words p {
+  position: sticky;
+  left: 14px;
+  width: max-content;
+  max-width: min(70ch, calc(100vw - 112px));
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
-  font-weight: 400;
   line-height: 1.45;
   white-space: normal;
+}
+
+/* A sentence under what a cell says, for a cell that has to explain itself. */
+.cell-note {
+  display: block;
+  max-width: 34ch;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+/* Over the words under it. Any other amount typed into a table is in a column
+   of figures, at the right of its cell. */
+.data-table .budget-set-up-amount .money-input {
+  margin-left: 0;
+}
+
+/* A year of budgets: three sums, then twelve months, and the frame scrolls. */
+.budget-year td {
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-year thead small {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.budget-year-cell > small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.budget-year-cell > .budget-year-over {
+  color: var(--red);
+  font-weight: 650;
+}
+
+.data-table .budget-year-later {
+  color: var(--muted);
+}
+
+.budget-year .budget-year-section th {
+  padding: 18px 14px 6px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+/* It heads the whole width, so its words are held where they can be read and
+   not scrolled off with the first months. */
+.budget-year-section span {
+  position: sticky;
+  left: 14px;
+}
+
+.budget-year .budget-year-under > th {
+  padding-left: 28px;
+}
+
+.budget-year .budget-year-total > :is(th, td) {
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* What a phone has in place of the months, and a wide window has no use for. */
+.budget-year-toggle {
+  display: none;
 }
 
 .error-boundary {
@@ -6444,6 +6536,10 @@ polyline.chart-line {
     white-space: normal;
     overflow-wrap: break-word;
   }
+  /* As far in as those names are. */
+  .row-words p {
+    left: 8px;
+  }
   .table-wrap:not(.stacked-rows) .data-table tr > .row-actions {
     padding-right: 4px;
     padding-left: 4px;
@@ -6473,6 +6569,79 @@ polyline.chart-line {
     .merge-panel,
     .selection-bar {
       position: static;
+    }
+  }
+  /* A year has sixteen columns, and a phone has room for the three that answer
+     the question. Each budget is a name over its sums, and its months open
+     under them, two to a line. On a screen only: a sheet of paper is as narrow
+     as a phone, has nothing to press, and turns on its side for the months. */
+  @media screen {
+    /* How to budget it and how much, each on a line of its own. Beside the
+       choice, the amount began wherever the choice happened to end. */
+    .data-table.budget-set-up-table tr > :is(.budget-set-up-way, .budget-set-up-amount) {
+      flex: 0 0 100%;
+    }
+    .data-table.budget-year,
+    .budget-year > tbody {
+      display: block;
+    }
+    .budget-year > thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .data-table.budget-year tr {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .data-table.budget-year:not(.stacked-rows *) tr > :is(th, td) {
+      display: block;
+      position: static;
+      min-width: 0;
+      max-width: 100%;
+      padding: 0;
+      border: 0;
+      box-shadow: none;
+      text-align: left !important;
+    }
+    .data-table.budget-year:not(.stacked-rows *) tr > th {
+      flex: 1 1 100%;
+    }
+    .data-table.budget-year .budget-year-under {
+      padding-left: 14px;
+    }
+    /* As wide as its figure at least, so one too long for a third of the row
+       goes to the next line whole. */
+    .data-table.budget-year:not(.stacked-rows *) tr > td {
+      min-width: max-content;
+      flex: 1 1 26%;
+    }
+    .data-table.budget-year td::before {
+      display: block;
+      color: var(--muted);
+      content: attr(data-figure);
+      content: attr(data-figure) / "";
+      font-size: 11px;
+      font-weight: 400;
+    }
+    .data-table.budget-year:not(.stacked-rows *) tr > .budget-year-cell {
+      display: none;
+    }
+    .data-table.budget-year:not(.stacked-rows *) tr[data-open] > .budget-year-cell {
+      display: block;
+      flex-basis: 42%;
+    }
+    .budget-year-section span {
+      position: static;
+    }
+    .budget-year-toggle {
+      display: block;
+      margin-top: 4px;
     }
   }
 }
@@ -6859,7 +7028,7 @@ polyline.chart-line {
     width: auto;
     padding: 0;
   }
-  body:has(.report-table) {
+  body:has(:is(.report-table, .budget-year)) {
     page: figures;
   }
   /* A list of July's groceries has to say so, and only the bars that chose it
@@ -6997,10 +7166,13 @@ polyline.chart-line {
   .data-table tr {
     break-inside: avoid;
   }
-  .report-table :is(td, th[scope]) {
+  :is(.report-table, .budget-year) :is(td, th[scope]) {
     padding: 4px 2px;
     font-size: 8px;
     letter-spacing: 0;
+  }
+  .budget-year small {
+    font-size: 7px;
   }
   /* Two years of months. Smaller is hard to read, and a column past the edge
      cannot be read at all. */

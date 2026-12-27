@@ -29,7 +29,9 @@ import type {
   SavedFilterFields,
   SavedFilterPage,
   AuthMode,
+  BudgetPeriodState,
   BudgetPeriodUnit,
+  BudgetSubjectKind,
   StagedDraft,
   StagedStatus,
   TransactionTemplateDraft,
@@ -1536,6 +1538,121 @@ export type BudgetReport = {
     rows: BudgetReportRow[];
     groups: BudgetGroupRow[];
   }[];
+};
+
+/** One budget in one period of a year, in the order its section names the periods. */
+export type BudgetYearCell = {
+  planned: string | null;
+  spent: string | null;
+  /** Budgeted by a rule that reads figures which are not in yet. */
+  undecided?: true;
+};
+
+export type BudgetYearSoFar = {
+  planned: string | null;
+  spent: string;
+  left: string | null;
+  periods: number;
+  spentWithoutBudget: string;
+};
+
+export type BudgetYearRow = {
+  kind: BudgetSubjectKind;
+  id: string | null;
+  name: string;
+  groupId: string | null;
+  policy: BudgetGroupPolicy | null;
+  cells: BudgetYearCell[];
+  soFar: BudgetYearSoFar;
+  carriedIn: string | null;
+};
+
+export type BudgetYearPeriod = {
+  periodStart: string;
+  start: string;
+  end: string;
+  state: BudgetPeriodState;
+};
+
+export type BudgetYearSection = {
+  /** Never a week, which belongs to no month. */
+  periodUnit: Exclude<BudgetPeriodUnitName, "week">;
+  periods: BudgetYearPeriod[];
+  rows: BudgetYearRow[];
+  total: { cells: BudgetYearCell[]; soFar: BudgetYearSoFar };
+};
+
+export type BudgetYear = {
+  year: number;
+  start: string;
+  end: string;
+  asOf: string;
+  years: { first: number; last: number };
+  currencies: { currency: string; sections: BudgetYearSection[] }[];
+  leftOut: { name: string; currency: string; periodUnit: BudgetPeriodUnitName }[];
+};
+
+export type BudgetSuggestion = {
+  categoryId: string;
+  category: string;
+  currency: string;
+  average: string;
+  highest: { amount: string; periodStart: string };
+  monthsWithSpending: number;
+  monthly: { amount: string };
+  fund: { targetAmount: string; targetDate: string; targetRepeatMonths: number } | null;
+  budgets: { id: string; periodUnit: BudgetPeriodUnitName; activeFrom: string }[];
+  coveredBy: { groupId: string; name: string } | null;
+};
+
+export type BudgetSuggestions = {
+  months: number;
+  start: string | null;
+  end: string | null;
+  startsIn: string;
+  firstMonthEnds: string | null;
+  suggestions: BudgetSuggestion[];
+  uncategorized: { currency: string; average: string }[];
+};
+
+type BudgetMoveSide = {
+  categoryId: string | null;
+  groupId: string | null;
+  name: string;
+  before: string;
+  after: string;
+};
+
+export type BudgetMove = {
+  id: string;
+  periodUnit: BudgetPeriodUnitName;
+  periodStart: string;
+  currency: string;
+  amount: string;
+  from: BudgetMoveSide;
+  to: BudgetMoveSide;
+  movedBack: boolean;
+  movedAt: string;
+};
+
+type StillDue = {
+  currency: string;
+  /** Below zero where more is due back than is due. */
+  amount: string;
+  datedEntries: number;
+  occurrences: number;
+};
+
+/** What is due in the rest of the period under way. None of it has happened. */
+export type ScheduledSpending = {
+  periodUnit: BudgetPeriodUnitName;
+  periodStart: string;
+  start: string;
+  end: string;
+  from: string;
+  categories: (StillDue & { categoryId: string; category: string })[];
+  groups: (StillDue & { groupId: string; name: string })[];
+  withoutAmount: { recurrenceId: string; name: string; date: string }[];
 };
 
 export function queryString(values: Record<string, string | undefined | null>) {

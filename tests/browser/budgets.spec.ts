@@ -415,9 +415,11 @@ test.describe("the budgets page in a browser", () => {
     const row = page
       .getByRole("table", { name: /Budget against spending/ })
       .getByRole("row", { name: new RegExp(groceries) });
-    await row
-      .getByRole("button", { name: `Set the amount for ${groceries} in ${currentMonthName}` })
-      .click();
+    const menu = row.getByRole("button", {
+      name: `Actions for ${groceries} in ${currentMonthName}, USD`,
+    });
+    await menu.click();
+    await row.getByRole("button", { name: "Set amount" }).click();
 
     const dialog = page.getByRole("dialog", {
       name: new RegExp(`${groceries}, ${currentMonthName}`),
@@ -432,9 +434,8 @@ test.describe("the budgets page in a browser", () => {
       currentMonthName,
     );
 
-    await row
-      .getByRole("button", { name: `Change the amount for ${groceries} in ${currentMonthName}` })
-      .click();
+    await menu.click();
+    await row.getByRole("button", { name: "Change amount" }).click();
     await page
       .getByRole("dialog", { name: new RegExp(`${groceries}, ${currentMonthName}`) })
       .getByRole("button", { name: /use standing budget/i })
@@ -720,6 +721,9 @@ test.describe("the budgets page in a browser", () => {
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: `Budget for ${fund}` });
     await expect(dialog.getByLabel(/^Amount/)).toHaveCount(0);
+    await dialog
+      .getByLabel(/^Change it from/)
+      .selectOption({ label: "Every month it covers, finished ones too" });
     await dialog.getByLabel(/^Saving up for/).fill("900.00");
     await dialog.getByLabel(/^Needed by/).fill("2026-05-20");
     await dialog.getByRole("button", { name: "Save budget" }).click();
@@ -767,6 +771,9 @@ test.describe("the budgets page in a browser", () => {
     const dialog = page.getByRole("dialog", { name: `Budget for ${share}` });
     await expect(dialog.getByLabel(/^Share of income/)).toBeFocused();
     await dialog.getByLabel(/^Share of income/).fill("12.5");
+    await dialog
+      .getByLabel(/^Change it from/)
+      .selectOption({ label: "Every month it covers, finished ones too" });
     await submitDialog(dialog, "Save budget");
     await expect(row).toContainText("12.5% of income");
   });
@@ -931,9 +938,12 @@ test.describe("the budgets page in a browser", () => {
       `no "Set a budget" heading in ${headings.join(" | ")}`,
     ).toBeGreaterThanOrEqual(0);
     expect(period, `no budget report in ${headings.join(" | ")}`).toBeGreaterThanOrEqual(0);
+    // This ledger has budgets, so the month under way is first and the form for
+    // another one is after it. Before the first budget it is the other way
+    // round (`budget-changes.spec.ts`).
+    expect(setBudget).toBeGreaterThan(period);
     expect(standing).toBeGreaterThan(setBudget);
-    expect(period).toBeGreaterThan(standing);
-    expect(next).toBeGreaterThan(period);
+    expect(next).toBeGreaterThan(standing);
   });
 
   /**

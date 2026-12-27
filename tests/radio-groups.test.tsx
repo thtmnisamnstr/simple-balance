@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, Category, Session } from "../src/client/api.js";
 import { AccessChoice } from "../src/client/App.js";
+import { ReachChoice } from "../src/client/BudgetEditDialog.js";
 import {
   CategoryKindQuestion,
   RecurrenceForm,
@@ -438,6 +439,17 @@ describe("radio groups", () => {
         levels={["ledger:read", "ledger:stage", "ledger:write"]}
         chosen="ledger:stage"
         onChoose={() => {}}
+      />,
+    ],
+    [
+      "ReachChoice",
+      "one period's amount",
+      <ReachChoice
+        key="ReachChoice"
+        unit="month"
+        period="2026-12-01"
+        onward={false}
+        onChange={() => {}}
       />,
     ],
     ["SettingsPage", "the settings page", <SettingsPage key="SettingsPage" session={session} />],

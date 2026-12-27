@@ -43,6 +43,7 @@ const FORMATTERS = [
   "formatTimestamp",
   "formatTime",
   "periodName",
+  "periodInSentence",
   "bucketLabel",
   // Formats the date it is given (`notice.tsx`).
   "rowName",
