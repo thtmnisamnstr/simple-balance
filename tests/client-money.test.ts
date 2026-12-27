@@ -8,29 +8,41 @@ import {
   isNegativeMoney,
   isPositiveMoney,
   moneyRatioPercent,
+  roundedMoney,
 } from "../src/client/money.js";
 
 describe("exact client money rendering", () => {
   it("keeps every integer digit exact without converting through Number", () => {
     expect(formatMoney("99999999999999999999999999.123456789012", "USD", "en-US")).toBe(
-      "$99,999,999,999,999,999,999,999,999.12",
+      "$99,999,999,999,999,999,999,999,999.123456789012",
     );
     expect(formatMoney("42", "USD", "en-US")).toBe("$42.00");
   });
 
-  it("shows a real currency at its own precision", () => {
-    // Ledger amounts are stored with far more scale than a currency displays.
-    expect(formatMoney("1234.56789", "USD", "en-US")).toBe("$1,234.57");
-    expect(formatMoney("0.005", "USD", "en-US")).toBe("$0.01");
-    expect(formatMoney("0.004", "USD", "en-US")).toBe("$0.00");
-    expect(formatMoney("9.999", "USD", "en-US")).toBe("$10.00");
+  it("shows a real currency at its own precision, and past it where the ledger does", () => {
+    // A column read at its full scale, with nothing past the cents.
+    expect(formatMoney("3250.000000000000000000", "USD", "en-US")).toBe("$3,250.00");
+    expect(formatMoney("12.5", "USD", "en-US")).toBe("$12.50");
+    expect(formatMoney("1234.56789", "USD", "en-US")).toBe("$1,234.56789");
+    // Three of these stood as $0.01 each over a balance of $0.02.
+    expect(formatMoney("0.005", "USD", "en-US")).toBe("$0.005");
+    expect(formatMoney("0.015000", "USD", "en-US")).toBe("$0.015");
     expect(formatMoney("1234", "JPY", "en-US")).toBe("¥1,234");
-    expect(formatMoney("1234.6", "JPY", "en-US")).toBe("¥1,235");
+    expect(formatMoney("1234.6", "JPY", "en-US")).toBe("¥1,234.6");
+  });
+
+  it("rounds a figure that was divided to the currency's own precision", () => {
+    expect(roundedMoney("33.333333333333333333", "USD", "en-US")).toBe("$33.33");
+    expect(roundedMoney("0.005", "USD", "en-US")).toBe("$0.01");
+    expect(roundedMoney("9.999", "USD", "en-US")).toBe("$10.00");
+    expect(roundedMoney("1234.6", "JPY", "en-US")).toBe("¥1,235");
+    expect(roundedMoney("12.5", "USD", "en-US")).toBe("$12.50");
+    expect(roundedMoney("0.123456789", "BTC", "en-US")).toContain("0.123456789");
   });
 
   it("never renders a rounded-away amount as negative zero", () => {
-    expect(formatMoney("-0.000000000001", "USD", "en-US")).toBe("$0.00");
-    expect(formatMoney("-0.006", "USD", "en-US")).toBe("-$0.01");
+    expect(roundedMoney("-0.000000000001", "USD", "en-US")).toBe("$0.00");
+    expect(roundedMoney("-0.006", "USD", "en-US")).toBe("-$0.01");
   });
 
   it("keeps full precision for crypto symbols that have no ISO precision", () => {

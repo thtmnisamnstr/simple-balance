@@ -11,6 +11,7 @@ import {
 import { configuredCsvMaxBytes } from "./config-limits.js";
 import { log } from "./log.js";
 import { rateLimitStoreFailures } from "./metrics.js";
+import { INTERNAL_ERROR_MESSAGE } from "./services/errors.js";
 
 /**
  * What every response from this process carries, and the one place it is
@@ -950,6 +951,65 @@ export function withholdSessionTokens(): MiddlewareHandler {
     // body. Clearing it first leaves only the headers carried over above.
     context.res = undefined;
     context.res = new Response(JSON.stringify(body), { status, statusText, headers });
+  };
+}
+
+/** What a refusal says when the library gave it no code or no words of its own. */
+const AUTH_REFUSALS: Record<number, readonly [code: string, message: string]> = {
+  400: ["BAD_REQUEST", "This request could not be read."],
+  401: ["UNAUTHORIZED", "Sign in is required"],
+  403: ["FORBIDDEN", "This is not allowed."],
+  404: ["NOT_FOUND", "No such endpoint"],
+  405: ["METHOD_NOT_ALLOWED", "This address does not take that method."],
+  415: ["UNSUPPORTED_MEDIA_TYPE", "Send this request as JSON."],
+  // The `Retry-After` beside it is the library's, mirrored in `api.ts`.
+  429: ["TOO_MANY_REQUESTS", "Too many requests. Wait a moment and try again."],
+};
+
+/**
+ * Gives a refusal Better Auth wrote the envelope every other refusal has.
+ *
+ * Added beside what the library said and never in place of it: its own client
+ * reads the flat `code` and `message`, in every browser with this product open.
+ * An `error` that is already there is left alone, because an object is an
+ * envelope and a string is OAuth's own shape, whose reader is an OAuth client.
+ * The three `/mcp` endpoints are left alone whole for the same reason, their
+ * rate limiter's answer included.
+ */
+export function envelopeAuthRefusals(): MiddlewareHandler {
+  return async (context, next) => {
+    await next();
+    const { status, statusText } = context.res;
+    if (status < 400 || context.req.path.startsWith("/api/auth/mcp/")) return;
+    let said: unknown;
+    try {
+      said = JSON.parse(await context.res.clone().text());
+    } catch {
+      // Empty, or the few the library answers in words: the status is all of it.
+      said = null;
+    }
+    const flat =
+      said && typeof said === "object" && !Array.isArray(said)
+        ? (said as Record<string, unknown>)
+        : {};
+    if (flat.error !== undefined) return;
+    const [code, message] =
+      AUTH_REFUSALS[status] ??
+      (status >= 500 ? ["INTERNAL_ERROR", INTERNAL_ERROR_MESSAGE] : ["REFUSED", statusText]);
+    const refusal = {
+      code: typeof flat.code === "string" && flat.code ? flat.code : code,
+      message: typeof flat.message === "string" && flat.message ? flat.message : message,
+    };
+    const headers = new Headers(context.res.headers);
+    headers.delete("content-length");
+    headers.set("content-type", "application/json");
+    // Cleared first for the reason `withholdSessionTokens` gives.
+    context.res = undefined;
+    context.res = new Response(JSON.stringify({ ...flat, ...refusal, error: refusal }), {
+      status,
+      statusText,
+      headers,
+    });
   };
 }
 

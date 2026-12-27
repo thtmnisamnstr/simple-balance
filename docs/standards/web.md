@@ -2824,8 +2824,11 @@ decision would narrow it.
 not use decimals unless pence are included: £75.50 but not £75.00". That is right
 for prose and wrong for a ledger column: every row needs the same number of
 fraction digits or the decimal points do not line up and tabular figures buy
-nothing. `formatMoney` already renders ISO currencies at their own precision and
-keeps every stored digit for non-ISO ones. Leave it alone.
+nothing. `formatMoney` renders ISO currencies at their own precision, and past it
+where the entry carries more: three rows of $0.005 drawn as $0.01 each stood over
+a balance of $0.02, and nobody could make them agree. A figure this product got
+by dividing, such as an average or a share of income, goes through `roundedMoney`
+instead, because those digits are the division's and nobody typed them.
 
 **The same goes for an input that starts from a stored amount.** An account's
 opening balance arrives at the column's full scale and a transaction's or a

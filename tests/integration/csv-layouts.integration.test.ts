@@ -13,7 +13,11 @@ import {
   listAccounts,
   setAccountArchived,
 } from "../../src/server/services/accounts.js";
-import { previewCsvAccounts, stageCsv } from "../../src/server/services/import-export.js";
+import {
+  listActiveImportBatches,
+  previewCsvAccounts,
+  stageCsv,
+} from "../../src/server/services/import-export.js";
 import { commitStages } from "../../src/server/services/staging.js";
 import { listTransactions } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
@@ -128,6 +132,28 @@ const firefly = (...rows: string[]) =>
 integration("files laid out by somebody else", () => {
   beforeAll(() => database.create(), 60_000);
   afterAll(() => database.drop());
+
+  // It answered with zeros and left an empty import behind it in the queue.
+  it("refuses a file with headings and no rows, and keeps no import of it", async () => {
+    const actor = await person();
+    const checking = await account(actor, "Checking");
+    for (const dryRun of [true, false]) {
+      await expect(
+        stageCsv(actor, {
+          csv: "Date,Payee,Amount\n",
+          fileName: "empty.csv",
+          idempotencyKey: randomUUID(),
+          defaultAccountId: checking.id,
+          mapping: { date: "Date", payee: "Payee", amount: "Amount" },
+          dryRun,
+        }),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        message: expect.stringContaining("nothing under them"),
+      });
+    }
+    expect((await listActiveImportBatches(actor, {})).items).toEqual([]);
+  });
 
   it("counts the rows whose money has not moved and brings in the rest", async () => {
     const actor = await person();

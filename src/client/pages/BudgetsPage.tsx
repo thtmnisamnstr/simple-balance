@@ -76,7 +76,7 @@ import {
   amountForInput,
   compareMoney,
   formatDate,
-  formatMoney,
+  roundedMoney,
   formatOrdinal,
   formatPercent,
   isNegativeMoney,
@@ -921,14 +921,14 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       {plan.groupId === null ? null : <Badge tone="neutral">Group</Badge>}{" "}
                       {plan.amountRule === "sinking_fund" ? (
                         <Badge tone="neutral">
-                          Saving {formatMoney(plan.targetAmount ?? "0", plan.currency)} by{" "}
+                          Saving {roundedMoney(plan.targetAmount ?? "0", plan.currency)} by{" "}
                           {periodName(plan.periodUnit, plan.targetDate ?? plan.activeFrom)}
                         </Badge>
                       ) : plan.rollover ? (
                         <Badge tone="neutral">
                           Carries over
                           {plan.rolloverCap
-                            ? `, up to ${formatMoney(plan.rolloverCap, plan.currency)}`
+                            ? `, up to ${roundedMoney(plan.rolloverCap, plan.currency)}`
                             : ""}
                         </Badge>
                       ) : null}{" "}
@@ -954,7 +954,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                     <td className="align-right money">
                       {statedAmount(plan) === null
                         ? "Calculated"
-                        : formatMoney(plan.amount, plan.currency)}
+                        : roundedMoney(plan.amount, plan.currency)}
                     </td>
                     <td>{unitNoun[plan.periodUnit]}</td>
                     <td>
@@ -1090,7 +1090,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       {entry.groupId === null ? null : <Badge tone="neutral">Group</Badge>}
                     </th>
                     <td className="align-right money">
-                      {formatMoney(entry.amount, entry.currency)}
+                      {roundedMoney(entry.amount, entry.currency)}
                     </td>
                     <td className="nowrap">{periodName(entry.periodUnit, entry.periodStart)}</td>
                     {/* One action, so one icon (9.8): a text button naming the
@@ -1237,22 +1237,22 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       would count the same money twice, and a bare "budgeted"
                       beside a group table showing another figure reads as a
                       disagreement. */}
-                  {formatMoney(period.budgeted, period.currency)} budgeted across the categories.{" "}
+                  {roundedMoney(period.budgeted, period.currency)} budgeted across the categories.{" "}
                   {carries
-                    ? `${formatMoney(period.carriedIn, period.currency)} carried in, ${formatMoney(period.available, period.currency)} available. `
+                    ? `${roundedMoney(period.carriedIn, period.currency)} carried in, ${roundedMoney(period.available, period.currency)} available. `
                     : ""}
-                  {formatMoney(period.spent, period.currency)} spent in total, budgeted or not.
+                  {roundedMoney(period.spent, period.currency)} spent in total, budgeted or not.
                   {ranked
-                    ? ` ${formatMoney(period.income, period.currency)} came in, leaving ${formatMoney(period.unfunded ?? "0", period.currency)} of the budget unfunded.`
+                    ? ` ${roundedMoney(period.income, period.currency)} came in, leaving ${roundedMoney(period.unfunded ?? "0", period.currency)} of the budget unfunded.`
                     : ""}
                   {period.toAssign === null ? null : (
                     <>
                       {" "}
                       <strong>
-                        {formatMoney(period.toAssign, period.currency)} left to assign
+                        {roundedMoney(period.toAssign, period.currency)} left to assign
                       </strong>
-                      , out of {formatMoney(period.perimeter, period.currency)} in the accounts this
-                      budget is about. It sits below your bank balance because envelopes have
+                      , out of {roundedMoney(period.perimeter, period.currency)} in the accounts
+                      this budget is about. It sits below your bank balance because envelopes have
                       already claimed the rest
                       {/* By name, because an account left out months ago is
                           otherwise found by opening each one's Edit. */}
@@ -1335,24 +1335,26 @@ export default function BudgetsPage({ session }: { session: Session }) {
                             ) : null}
                           </th>
                           <td className="align-right money">
-                            {group.limit === null ? "—" : formatMoney(group.limit, period.currency)}
+                            {group.limit === null
+                              ? "—"
+                              : roundedMoney(group.limit, period.currency)}
                           </td>
                           {groupsCarry ? (
                             <>
                               <td className="align-right money">
                                 {group.carriedIn === null
                                   ? "—"
-                                  : formatMoney(group.carriedIn, period.currency)}
+                                  : roundedMoney(group.carriedIn, period.currency)}
                               </td>
                               <td className="align-right money">
                                 {group.available === null
                                   ? "—"
-                                  : formatMoney(group.available, period.currency)}
+                                  : roundedMoney(group.available, period.currency)}
                               </td>
                             </>
                           ) : null}
                           <td className="align-right money">
-                            {formatMoney(group.actual, period.currency)}
+                            {roundedMoney(group.actual, period.currency)}
                           </td>
                           {/* Marked when it is negative, like every other
                               computed total in the product. Budgets rendered
@@ -1370,7 +1372,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           >
                             {group.remaining === null
                               ? "—"
-                              : formatMoney(group.remaining, period.currency)}
+                              : roundedMoney(group.remaining, period.currency)}
                           </td>
                           <td>
                             {groupMembers(categories.data, group.groupId).length === 0 ? "—" : null}
@@ -1493,29 +1495,31 @@ export default function BudgetsPage({ session }: { session: Session }) {
                             ) : null}
                           </th>
                           <td className="align-right money">
-                            {row.limit === null ? "—" : formatMoney(row.limit, period.currency)}
+                            {row.limit === null ? "—" : roundedMoney(row.limit, period.currency)}
                           </td>
                           {carries ? (
                             <>
                               <td className="align-right money">
                                 {row.carriedIn === null
                                   ? "—"
-                                  : formatMoney(row.carriedIn, period.currency)}
+                                  : roundedMoney(row.carriedIn, period.currency)}
                               </td>
                               <td className="align-right money">
                                 {row.available === null
                                   ? "—"
-                                  : formatMoney(row.available, period.currency)}
+                                  : roundedMoney(row.available, period.currency)}
                               </td>
                             </>
                           ) : null}
                           {ranked ? (
                             <td className="align-right money">
-                              {row.funded === null ? "—" : formatMoney(row.funded, period.currency)}
+                              {row.funded === null
+                                ? "—"
+                                : roundedMoney(row.funded, period.currency)}
                             </td>
                           ) : null}
                           <td className="align-right money">
-                            {formatMoney(row.actual, period.currency)}
+                            {roundedMoney(row.actual, period.currency)}
                           </td>
                           <td
                             className={`align-right money ${
@@ -1526,7 +1530,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           >
                             {row.remaining === null
                               ? "—"
-                              : formatMoney(row.remaining, period.currency)}
+                              : roundedMoney(row.remaining, period.currency)}
                           </td>
                           <td>
                             <div className="budget-progress">
@@ -1536,10 +1540,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
                                   className="budget-bar"
                                   data-state={state}
                                   role="img"
-                                  aria-label={`${formatMoney(
+                                  aria-label={`${roundedMoney(
                                     row.actual,
                                     period.currency,
-                                  )} of ${formatMoney(row.limit, period.currency)} spent`}
+                                  )} of ${roundedMoney(row.limit, period.currency)} spent`}
                                 >
                                   <span
                                     style={{
@@ -1708,7 +1712,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                   one was counting. */}
               <h3 className="table-caption">
                 Projected balances in {currency.currency}, starting from{" "}
-                {formatMoney(currency.openingBalance, currency.currency)}
+                {roundedMoney(currency.openingBalance, currency.currency)}
                 {forecast.data ? ` on ${formatDate(forecast.data.from)}` : ""}
               </h3>
               <div
@@ -1773,33 +1777,33 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           </span>
                         </th>
                         <td className="align-right money">
-                          {formatMoney(period.expectedIncome, currency.currency)}
+                          {roundedMoney(period.expectedIncome, currency.currency)}
                         </td>
                         <td className="align-right money">
-                          {formatMoney(period.expectedSpending, currency.currency)}
+                          {roundedMoney(period.expectedSpending, currency.currency)}
                         </td>
                         <td className="align-right money">
-                          {formatMoney(period.budgetedSpending, currency.currency)}
+                          {roundedMoney(period.budgetedSpending, currency.currency)}
                         </td>
                         {forecastBasis === "recurring_and_budgets" ? (
                           <td className="align-right money">
-                            {formatMoney(period.uncoveredBudget, currency.currency)}
+                            {roundedMoney(period.uncoveredBudget, currency.currency)}
                           </td>
                         ) : null}
                         {forecastBasis === "recurring_and_history" ? (
                           <td className="align-right money money-pair">
                             <span className="nowrap">
-                              {formatMoney(period.typicalSpending, currency.currency)} out,
+                              {roundedMoney(period.typicalSpending, currency.currency)} out,
                             </span>{" "}
                             <span className="nowrap">
-                              {formatMoney(period.typicalIncome, currency.currency)} in
+                              {roundedMoney(period.typicalIncome, currency.currency)} in
                             </span>
                           </td>
                         ) : null}
                         <td className="align-right">{formatCount(period.occurrences)}</td>
                         <td className="align-right">{formatCount(period.datedEntries)}</td>
                         <td className="align-right money">
-                          {formatMoney(period.projectedBalance, currency.currency)}
+                          {roundedMoney(period.projectedBalance, currency.currency)}
                         </td>
                       </tr>
                     ))}

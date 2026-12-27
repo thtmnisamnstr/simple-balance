@@ -458,6 +458,18 @@ another. Both now leave the account alone. An edit keeps the template an entry
 was made from, which it used to take off. Correcting the notes of a transaction
 you kept beside one like it no longer asks whether it is a duplicate.
 
+**A row with a fraction of a cent shows all of it.** Three of $0.005 were drawn
+as $0.01 each over a balance of $0.02. Amounts like that are still taken. An
+average, or a share of your income, is rounded as before.
+
+**An empty CSV, a sign-up with no address and an agent's odd spelling each get
+the right answer.** A file with headings and no rows left an empty import; it is
+refused now. A sign-up sent without an email address was told registration is
+closed, and is told what is missing. An agent that wrote a tool call's method
+with an escaped slash was told the tool does not exist rather than that it was
+not allowed to use it. And a refusal from signing in or out over the API has the
+same `error` in it as every other.
+
 **A form can be saved after something else has changed what it is editing.**
 Every press of Save was refused, and the way out was to reload and lose what you
 had typed. The form now looks at the record again. If nothing you were changing

@@ -1286,6 +1286,14 @@ export async function stageCsv(
     );
   }
   const { headers, rows: fileRows } = parsedCsv;
+  // A dry run too. It answered with every count at zero, and the import after
+  // it left an empty batch behind.
+  if (!fileRows.length) {
+    throw validationError(
+      "The file has headings and nothing under them, so there is nothing to import. Export it again for dates that have transactions.",
+      { field: "csv" },
+    );
+  }
   const { accountDecisions = [], mapping } = parsed;
   const appExport = isAppExportCsv(headers);
   // Read by its own reader unless somebody has mapped it by hand, and then too

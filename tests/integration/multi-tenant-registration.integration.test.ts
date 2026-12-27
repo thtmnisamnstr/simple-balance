@@ -266,15 +266,53 @@ integration("a list of domains and addresses admits exactly those", () => {
     });
   });
 
-  // The status and the code are what a program reads, so only the sentence says
-  // which of the two it was.
+  // It was a 403 saying registration is closed, on a deployment open to anybody.
   it("says there was no address, rather than that it is not allowed", async () => {
-    const response = await signUp(app, { name: "Nobody", password: "a-perfectly-good-password" });
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({
-      code: "REGISTRATION_CLOSED",
-      message: "Registering needs an email address, and this request carried none.",
+    for (const email of [undefined, null, "", "  ", 7]) {
+      const response = await signUp(app, {
+        name: "Nobody",
+        email: email as string,
+        password: "a-perfectly-good-password",
+      });
+      expect(response.status, String(email)).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: "EMAIL_REQUIRED",
+        error: { code: "EMAIL_REQUIRED", message: expect.stringContaining("email address") },
+      });
+    }
+  });
+
+  it("says a body that is not JSON is not JSON", async () => {
+    const response = await app.request("http://localhost:3000/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+      body: "{",
     });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "MALFORMED_BODY" } });
+  });
+
+  // The library's own refusals, in the envelope every other route answers with
+  // and with what its client reads still beside it.
+  it("answers a refusal of the library's in this product's shape", async () => {
+    const short = await signUp(app, {
+      name: "Short",
+      email: "short@pinecone.io",
+      password: "short",
+    });
+    expect(short.status).toBe(400);
+    const body = (await short.json()) as { code: string; message: string; error: object };
+    expect(body.code).toBe("PASSWORD_TOO_SHORT");
+    expect(body.error).toEqual({ code: body.code, message: body.message });
+
+    const signedOut = await app.request("http://localhost:3000/api/auth/list-sessions");
+    expect(signedOut.status).toBe(401);
+    expect(signedOut.headers.get("content-type")).toMatch(/application\/json/);
+    expect(await signedOut.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+
+    const missing = await app.request("http://localhost:3000/api/auth/no-such-thing");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
   });
 
   // A subdomain is a different domain, and may be under someone else's control.

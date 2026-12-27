@@ -1055,7 +1055,7 @@ code.
 | --- | --- |
 | 200 | A read, a write that changed something that already existed, or a write answered with a report rather than a resource |
 | 201 | A create that minted a row |
-| 400 | The body is not JSON, or its framing headers contradict it (`INVALID_CONTENT_LENGTH`, `REQUEST_BODY_NOT_ALLOWED`) |
+| 400 | The body is not JSON (`MALFORMED_BODY`), its framing headers contradict it (`INVALID_CONTENT_LENGTH`, `REQUEST_BODY_NOT_ALLOWED`), or a sign-up names no email address (`EMAIL_REQUIRED`), which is asked before whether that address may register |
 | 401 | No session and no token, or a token that has expired or was revoked |
 | 403 | Cross-origin state change, a token without the scope the route needs or on a route that takes none, or an operation the deployment has disabled, or re-authentication required |
 | 404 | No such route, no such row, or a row belonging to somebody else |
@@ -1241,22 +1241,21 @@ derives by reading the `(code, status)` pair off every `AppError` and
 - **House, and settled by addition rather than by replacement.** One envelope on
   every route this process serves. `/api/v1` used the envelope and the auth,
   consent and setup routes answered with a flat `{code, message}` that the
-  browser's own reader cannot see, because it looks inside `error`. All fourteen
-  now send both, through `transportError` (`src/server/api.ts:798`, `:825`,
-  `:854`, `:863`, `:875`, `:891`, `:902`, `:939`, `:1181`, `:1189`, `:1208`,
-  `:1240`, `:1288` and `:1594`): the flat pair a 0.1.5 client reads, and the
+  browser's own reader cannot see, because it looks inside `error`. All seventeen
+  now send both, through `transportError` (`src/server/api.ts:800`, `:811`,
+  `:820`, `:836`, `:863`, `:872`, `:884`, `:900`, `:911`, `:948`, `:1190`,
+  `:1198`, `:1217`, `:1249`, `:1262`, `:1297` and `:1603`): the flat pair a 0.1.5 client reads, and the
   envelope everything else in the product uses. The last is the Stripe webhook's
   signature refusal, which is neither auth nor consent nor setup but reaches a
   caller the same way. Dropping the flat half is a later release's job, once the
   envelope has been in the field — the same rule the renamed routes follow, and
-  the reason this was not simply swapped. **Three named exceptions.** What
-  better-auth answers for itself under `/api/auth` keeps the library's own
-  bodies: a flat `{code, message}` on most refusals, its rate limiter's 429 with
-  a `message`, no code and `text/plain`, and a few with no body at all. The
-  library's own client reads them, in every browser that has this product open,
-  and the refusals this product makes under that prefix are the ones that send
-  both shapes. So read the status there first, then `error.message`, then
-  `message`, which is what the sign-in form does. The
+  the reason this was not simply swapped. **Better Auth's own refusals carry it as
+  well.** `envelopeAuthRefusals` (`src/server/http-security.ts:979`) adds the
+  envelope beside whatever the library said, gives a code and a sentence to the
+  ones it sends with neither, and leaves the library's flat pair, because its own
+  client reads that in every browser that has this product open. **Three named
+  exceptions.** The endpoints an agent signs in through, `/api/auth/mcp/*`, answer
+  in OAuth's shape, where `error` is a string. The
   `/.well-known` catch-all returns `{error, error_description}`
   (`src/server/api.ts:1434-1436`). That is the OAuth error shape, its reader is
   an OAuth client, and it is correct there. And `/metrics`, for the same reason:
@@ -1358,7 +1357,7 @@ split off from `VALIDATION_ERROR` for the same reason. Adding a code is
 additive, so nothing a client handled narrows; the status is unchanged, which is
 all Stripe reads. It is deliberately **not** in `apiErrorCodes`, because that
 enumeration scopes itself to what a caller reads off `/api/v1` and
-`/api/billing/webhook` is not one — the same argument that keeps the eight
+`/api/billing/webhook` is not one — the same argument that keeps the ten
 `/api/auth` codes outside it.
 
 The reasoning is here rather than in a comment at the call site, which is the

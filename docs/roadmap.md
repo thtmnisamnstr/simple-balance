@@ -127,6 +127,7 @@ advertising differ between them (`docs/monetization.md`).
 | 9 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
 | 10 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
 | 11 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 12 | SB-051 | Investments | L | The owner wants it in time. Nothing about it is decided yet |
 
 The order is a judgment, the owner agreed to it on 24 December 2026, and three
 things in it differ from what this page said before. Reconciliation was nearly
@@ -492,6 +493,17 @@ ability to upload one.
 - Uploads are bounded in size and type, and a rejected upload changes nothing
 - An agent may learn that an attachment exists and never read or write one
 
+## SB-051 — Investments
+
+**Priority 230. Depends on SB-024. Not yet scoped.**
+
+Shares and funds held as what they are, a quantity bought at a price, where today
+an account holds one currency and nothing else. On 26 December 2026 the owner
+asked for it to be on the way rather than ruled out, and it is why an amount goes
+on being taken with a fraction of a cent. It needs research before it needs
+criteria: what a holding is in these books, whether a gain is income, and where a
+price comes from, which the list below argues against fetching.
+
 ## Smaller things, for when there is room
 
 Each is worth doing and none is worth an arc. They go in beside a story that
@@ -523,7 +535,8 @@ touches the same page.
 Each of these has been asked for somewhere. The case against the decision is
 written beside it, because that is what would reopen it.
 
-**Market prices and investment valuation.** A price feed is a live external
+**A feed of market prices.** This is about where a price would come from, and not
+about holding investments, which is SB-051. A price feed is a live external
 dependency, a rate limit, and a source of numbers that can be wrong in a product
 whose whole argument is that its numbers are right. Holding crypto as a native
 quantity says exactly what is known and nothing more. Demand is real, at 86
@@ -996,13 +1009,10 @@ consent screen names the address.
 The low findings were gone through as well, one page at a time, and all but
 these are closed:
 
-- *Would refuse, or answer differently, something 0.2.2 took.* An amount in
-  dollars may still carry a fraction of a cent. A sign-up sent with no email
-  address is a 403 where it should be a 400, though it now says why. A program
-  whose JSON escapes slashes is told a tool does not exist where it should be
-  told its token lacks the scope. An import of a file with nothing under its
-  headings still makes an empty batch over the API. And what Better Auth refuses
-  is still in Better Auth's shape rather than this API's.
+- *Taken on purpose.* An amount in dollars may carry a fraction of a cent. It was
+  filed as a fault because three entries of half a cent were drawn as a cent each
+  over a balance of two. They are drawn whole now, and stay accepted, because
+  investments will need them.
 - *Not ours.* The MCP SDK answers a parse error to JSON that parses and lacks a
   `jsonrpc` field.
 - *Needs a live Stripe account.* What switching from monthly to annual will

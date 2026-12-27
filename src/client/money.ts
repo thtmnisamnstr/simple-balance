@@ -144,8 +144,34 @@ function dateFormat(options: Intl.DateTimeFormatOptions, locales?: string | stri
  */
 const STAND_IN_CURRENCY = "XTS";
 
+/**
+ * A figure from the books, whole.
+ *
+ * At the currency's own precision, and past it where the ledger holds more: an
+ * entry may carry a fraction of a cent, as a share price does, and three rows
+ * of $0.005 drawn as $0.01 stood over a balance of $0.02.
+ */
 export function formatMoney(amount: string, currency: string, locales?: string | string[]) {
   return isolated(moneyText(amount, currency, locales));
+}
+
+/**
+ * A figure this product worked out by dividing: a share of income, an average,
+ * what to set aside each month. Its extra digits are the division's and nobody
+ * entered them, so it is rounded to the currency's own.
+ */
+export function roundedMoney(amount: string, currency: string, locales?: string | string[]) {
+  const match = /^(-?)(\d+)\.(\d+)$/.exec(amount);
+  if (!match || !isoCurrency(currency)) return formatMoney(amount, currency, locales);
+  const digits =
+    numberFormat(locales, { style: "currency", currency }).resolvedOptions()
+      .minimumFractionDigits ?? 0;
+  const [, sign, integer, fraction] = match;
+  return formatMoney(
+    fraction!.length > digits ? roundDecimal(sign!, integer!, fraction!, digits) : amount,
+    currency,
+    locales,
+  );
 }
 
 /**
@@ -181,7 +207,7 @@ function moneyText(
     const match = /^(-?)(\d+)(?:\.(\d{1,18}))?$/.exec(amount);
     if (!match) return `${movement}${amount} ${currency}`;
 
-    const [, minus, integer, fraction = ""] = match;
+    const [, minus, integer, stored = ""] = match;
     // A figure from a file can carry a minus of its own as well, and the row is
     // waiting for somebody to see that: both are drawn, never one for the two.
     if (minus && movement) return `${movement}${moneyText(amount, currency, locales)}`;
@@ -190,21 +216,10 @@ function moneyText(
       currency: asked,
     });
     const currencyDigits = baseFormatter.resolvedOptions().minimumFractionDigits ?? 0;
-    // A real currency is shown at its own precision, so a stored value carrying
-    // more scale than the currency has does not leak extra digits into the UI.
-    // Crypto symbols are not ISO currencies and genuinely need their scale, so
-    // they keep every significant digit instead.
-    const fractionDigits = isoCurrency(currency)
-      ? currencyDigits
-      : Math.max(currencyDigits, fraction.length);
-    if (fraction.length > fractionDigits) {
-      return moneyText(
-        roundDecimal(minus ?? "", integer!, fraction, fractionDigits),
-        currency,
-        locales,
-        movement,
-      );
-    }
+    // A column read at its full scale carries eighteen digits, most of them
+    // zeros nobody entered. A crypto amount keeps what it was written with.
+    const fraction = isoCurrency(currency) ? stored.replace(/0+$/, "") : stored;
+    const fractionDigits = Math.max(currencyDigits, fraction.length);
     const template = numberFormat(locales, {
       style: "currency",
       currency: asked,

@@ -78,6 +78,7 @@ import {
   responseHeaders,
   securityHeaderOptions,
   withCountableClientAddress,
+  envelopeAuthRefusals,
   withholdSessionTokens,
 } from "./http-security.js";
 import { handleMcpRequest, satisfiesToolScope, stepUpScope } from "./mcp.js";
@@ -759,6 +760,7 @@ app.use("/api/auth/*", async (c, next) => {
 app.use("/api/auth/*", protectAuthMutation(getConfig().baseUrl));
 app.use("/api/auth/*", hardenAuthCookies(getConfig().baseUrl));
 app.use("/api/auth/*", withholdSessionTokens());
+app.use("/api/auth/*", envelopeAuthRefusals());
 
 // Everything below hands its request to Better Auth through this, so the
 // rate limiter always counts against an address the caller cannot choose.
@@ -803,20 +805,29 @@ app.post("/api/auth/sign-up/email", async (c) => {
     : await c.req.raw
         .clone()
         .json()
-        // A body that is not JSON is the client's input rather than a failure:
-        // every field below reads as absent, and that is what is answered.
-        .catch(() => ({}));
-  const field = (name: string) =>
-    payload && typeof payload === "object" ? (payload as Record<string, unknown>)[name] : undefined;
+        // A body that is not JSON is the client's input rather than a failure.
+        .catch(() => null);
+  if (!payload || typeof payload !== "object") {
+    return c.json(transportError("MALFORMED_BODY", "Request body must be JSON"), 400);
+  }
+  const field = (name: string) => (payload as Record<string, unknown>)[name];
 
+  // Before the registration rule, which is about an address. A request with
+  // none was told its address was turned away, on a deployment open to anybody.
   const email = field("email");
+  if (typeof email !== "string" || !email.trim()) {
+    return c.json(
+      transportError("EMAIL_REQUIRED", "Registering needs an email address, as `email`."),
+      400,
+    );
+  }
 
   // Anyone the registration rule admits signs up directly. The setup code is
   // for the other case: a deployment nobody has claimed yet, where the rule
   // admits nobody and the code printed in the log is the only way in. Holding
   // the code proves you can read the server's output, which is a good enough
   // stand-in for owning it.
-  if (typeof email === "string" && isEmailAllowed(email)) {
+  if (isEmailAllowed(email)) {
     return await getAuth().handler(authRequest(c));
   }
 
@@ -826,9 +837,7 @@ app.post("/api/auth/sign-up/email", async (c) => {
         "REGISTRATION_CLOSED",
         isRegistrationClosed()
           ? "This instance is not accepting new accounts."
-          : typeof email === "string"
-            ? "That email address is not allowed to register here."
-            : "Registering needs an email address, and this request carried none.",
+          : "That email address is not allowed to register here.",
       ),
       403,
     );

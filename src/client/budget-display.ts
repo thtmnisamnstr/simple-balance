@@ -4,7 +4,7 @@ import { formatCount } from "./components.js";
 import {
   compareMoney,
   formatDate,
-  formatMoney,
+  roundedMoney,
   formatMonth,
   formatPercent,
   formatQuarter,
@@ -179,9 +179,9 @@ const periodInSentence = (unit: BudgetPeriodUnitName, isoDate: string) =>
 export function budgetInWords(plan: BudgetPlan): string {
   const unit = unitNoun[plan.periodUnit];
   const from = periodInSentence(plan.periodUnit, plan.activeFrom);
-  const amount = formatMoney(plan.amount, plan.currency);
+  const amount = roundedMoney(plan.amount, plan.currency);
   if (plan.amountRule === "sinking_fund" && plan.targetAmount && plan.targetDate) {
-    return `Saving ${formatMoney(plan.targetAmount, plan.currency)} for ${plan.targetName} by ${periodInSentence(plan.periodUnit, plan.targetDate)}, some of it every ${unit} from ${from}.`;
+    return `Saving ${roundedMoney(plan.targetAmount, plan.currency)} for ${plan.targetName} by ${periodInSentence(plan.periodUnit, plan.targetDate)}, some of it every ${unit} from ${from}.`;
   }
   if (plan.amountRule === "percent_of_income") {
     return `Budgeting ${formatPercent(plan.percentOfIncome ?? "0")} of the income of the ${unit} before for ${plan.targetName}, every ${unit} from ${from}.`;

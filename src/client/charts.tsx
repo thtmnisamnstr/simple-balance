@@ -5,7 +5,7 @@ import { formatCount } from "./components.js";
 import {
   formatDate,
   formatDay,
-  formatMoney,
+  roundedMoney,
   formatMonth,
   formatQuarter,
   formatYear,
@@ -330,13 +330,13 @@ function ChartFrame({
             hidden, is what reserves exactly the width the widest one needs. */}
         <span className="chart-axis-sizer">
           {ticks.reduce((widest, tick) => {
-            const label = formatMoney(tick.value, currency);
+            const label = roundedMoney(tick.value, currency);
             return label.length > widest.length ? label : widest;
           }, "")}
         </span>
         {ticks.map((tick) => (
           <span key={tick.value} className="chart-axis-value" style={{ top: `${tick.at}%` }}>
-            {formatMoney(tick.value, currency)}
+            {roundedMoney(tick.value, currency)}
           </span>
         ))}
       </div>
@@ -457,7 +457,7 @@ export function LineChart({ buckets, series: every, currency, title, bucket }: C
         ))}
       </ChartFrame>
       <figcaption>
-        {formatMoney(low, currency)} to {formatMoney(high, currency)}, from{" "}
+        {roundedMoney(low, currency)} to {roundedMoney(high, currency)}, from{" "}
         {formatDate(buckets[0]?.start ?? "")} to{" "}
         {formatDate(buckets[buckets.length - 1]?.end ?? "")}
       </figcaption>
@@ -512,7 +512,7 @@ export function BarChart({ buckets, series: every, currency, title, bucket }: Ch
         )}
       </ChartFrame>
       <figcaption>
-        {formatMoney(low, currency)} to {formatMoney(high, currency)}, from{" "}
+        {roundedMoney(low, currency)} to {roundedMoney(high, currency)}, from{" "}
         {formatDate(buckets[0]?.start ?? "")} to{" "}
         {formatDate(buckets[buckets.length - 1]?.end ?? "")}
       </figcaption>

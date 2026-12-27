@@ -224,6 +224,19 @@ The summary and the lists of transactions and staged rows answered with zeros or
 an empty list, as if nothing had happened between the two days. A script that
 can send the dates the wrong way round needs to put them in order.
 
+**A CSV with headings and nothing under them is refused, `422`.** It was taken,
+and left an import with no rows in it. A script that uploads whatever a bank
+gave it needs to expect that answer for a quiet month.
+
+**A sign-up sent with no email address is answered `400`, `EMAIL_REQUIRED`.** It
+was a `403` saying registration is closed, on a deployment that is open to
+anybody. One whose body is not JSON is `400`, `MALFORMED_BODY`.
+
+**Every refusal under `/api/auth` now has the `error` object the rest of the API
+answers with**, and says it is JSON. What was there is still beside it, so a
+client that reads `code` and `message` from the top needs no change. The OAuth
+endpoints an agent uses keep OAuth's own shape.
+
 **One side of a transfer that is already in the books is now a duplicate of
 it**: the same account, day, amount and payee, or the same bank reference. The
 two were never compared, so a script that records card payments could put one in

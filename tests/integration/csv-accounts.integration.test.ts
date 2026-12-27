@@ -635,10 +635,9 @@ integration("a CSV whose rows name their own accounts", () => {
 
     it("opens nothing for a file with no row to put in it", async () => {
       const actor = await person();
-      expect(await stage(actor, "Date,Payee,Amount", { ...headless, newAccount })).toMatchObject({
-        rowCount: 0,
-        referenceResolution: { accounts: [] },
-      });
+      await expect(stage(actor, "Date,Payee,Amount", { ...headless, newAccount })).rejects.toThrow(
+        "The file has headings and nothing under them",
+      );
       expect(await ownAccounts(actor)).toEqual([]);
     });
 

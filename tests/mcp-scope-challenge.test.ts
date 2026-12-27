@@ -58,6 +58,26 @@ describe("an under-scoped call", () => {
     expect(scope.split(" ")).toContain("openid");
   });
 
+  // JSON lets a string escape what it does not have to. A client that did was
+  // told the tool does not exist, because the call was looked for in the text.
+  it("reads the method however the JSON spells it", async () => {
+    for (const method of ["tools\\/call", "\\u0074ools/call"]) {
+      const response = await handleMcpRequest(
+        new Request("https://books.example/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: `{"jsonrpc":"2.0","id":7,"method":"${method}","params":{"name":"create_category","arguments":{}}}`,
+        }),
+        actor,
+        new Set(["ledger:read"]),
+      );
+      expect(response.status, method).toBe(403);
+    }
+  });
+
   it("says something a client with no step-up support can still read", async () => {
     const response = await dispatch("create_transaction", ["ledger:read"]);
     const body = (await response.json()) as { id?: unknown; error?: { message?: string } };

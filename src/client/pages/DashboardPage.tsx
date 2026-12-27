@@ -30,7 +30,7 @@ import {
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { addEntryProps, useFreeze } from "../writable-accounts.js";
 import { type Notice, NoticeAlert, savedElsewhereNotice } from "../notice.js";
-import { formatDate, formatMoney } from "../money.js";
+import { formatDate, roundedMoney } from "../money.js";
 import { listed } from "../../shared/names.js";
 import { CurrencyOverview } from "../CurrencyOverview.js";
 import { periodSearch, useDateRange } from "../date-range.js";
@@ -377,8 +377,8 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                               badge — the disagreement the category rows below
                               were written to end, left in the line above them. */}
                             <strong>
-                              {formatMoney(whole.spent, currency.currency)} of{" "}
-                              {formatMoney(whole.available, currency.currency)}
+                              {roundedMoney(whole.spent, currency.currency)} of{" "}
+                              {roundedMoney(whole.available, currency.currency)}
                             </strong>
                           </div>
                           <div className="budget-progress">
@@ -386,10 +386,10 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                               className="budget-bar"
                               data-state={state}
                               role="img"
-                              aria-label={`${stateLabel[state]}, ${formatMoney(
+                              aria-label={`${stateLabel[state]}, ${roundedMoney(
                                 whole.spent,
                                 currency.currency,
-                              )} of ${formatMoney(whole.available, currency.currency)}`}
+                              )} of ${roundedMoney(whole.available, currency.currency)}`}
                             >
                               {/* Against `available`, not `budgeted`. `rowState`
                                 decides the badge beside this from the same
@@ -428,8 +428,8 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                           );
                           const room = group.available ?? group.limit!;
                           const members = groupMembers(categories.data, group.groupId);
-                          const spent = formatMoney(group.actual, currency.currency);
-                          const limit = formatMoney(room, currency.currency);
+                          const spent = roundedMoney(group.actual, currency.currency);
+                          const limit = roundedMoney(room, currency.currency);
                           return (
                             <div className="spending-row budget-category-row" key={group.groupId}>
                               <div>
@@ -477,8 +477,8 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                           // category that carried money forward read "$245.00 of
                           // $200.00" next to a bar under half full.
                           const room = row.available ?? row.limit!;
-                          const spent = formatMoney(row.actual, currency.currency);
-                          const limit = formatMoney(room, currency.currency);
+                          const spent = roundedMoney(row.actual, currency.currency);
+                          const limit = roundedMoney(room, currency.currency);
                           return (
                             <div className="spending-row budget-category-row" key={row.categoryId}>
                               <div>

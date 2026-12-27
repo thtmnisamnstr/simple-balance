@@ -2867,14 +2867,12 @@ async function scopeChallenge(
   const forward = new Request(request, { body: raw, duplex: "half" } as RequestInit & {
     duplex: "half";
   });
-  // A `stage_csv` body is a whole CSV as a JSON string and reaches tens of
-  // megabytes, so parsing every body twice is not free. The substring test
-  // costs one scan and skips the parse for every notification and response.
-  // Asked per request rather than read once at import, because the limit comes
-  // from configuration: a value frozen at module load would leave a deployment
-  // that raised CSV_MAX_BYTES with calls too large to scan and so never
-  // challenged.
-  if (raw.length === 0 || raw.length > apiRequestBodyLimit("/mcp") || !raw.includes("tools/call")) {
+  // Every body, and not only one whose text holds `tools/call`: JSON may spell
+  // that `tools\/call` or `\u0074ools/call`, and a call that did was told its
+  // tool does not exist. A body without a call in it is small, so skipping its
+  // parse saved nothing. The limit is asked per request rather than read once
+  // at import, because it comes from configuration.
+  if (raw.length === 0 || raw.length > apiRequestBodyLimit("/mcp")) {
     return { response: null, forward };
   }
   let payload: unknown;
