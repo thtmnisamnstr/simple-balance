@@ -158,6 +158,16 @@ describe("tools that overwrite say so", () => {
     expect(tool!.description).toMatch(/confirm with the person first/i);
     expect(tool!.description).toContain("set_preferences");
   });
+
+  it("says what deleting a tag, or moving a ledger by dates, leaves behind", () => {
+    const says = (name: string) => tools.find((entry) => entry.name === name)!.description;
+    expect(says("delete_tag")).toContain(
+      "A saved filter with no other tag keeps it, or it would show everything, and lists it in `missing`.",
+    );
+    expect(says("export_ledger_file")).toContain(
+      "A file with dates leaves out what its accounts were reconciled to, so say so",
+    );
+  });
 });
 
 /**

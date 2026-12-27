@@ -535,13 +535,34 @@ describe("a date range", () => {
       "When a ledger moves a range at a time, only the latest range should carry recurring transactions: one an earlier range brings can propose a row into Staged before the next range is moved, which stops the move until that row is discarded.";
     // Said once a range is chosen, on the choice that makes one — not on End
     // date, which it says nothing about.
-    expect(question).not.toHaveAccessibleDescription(advice);
+    const said = expect.stringContaining(advice);
+    expect(question).not.toHaveAccessibleDescription(said);
     fireEvent.click(within(section).getByRole("radio", { name: "Date range" }));
-    expect(question).toHaveAccessibleDescription(advice);
-    expect(within(section).getByLabelText("End date")).not.toHaveAccessibleDescription(advice);
+    expect(question).toHaveAccessibleDescription(said);
+    expect(within(section).getByLabelText("End date")).not.toHaveAccessibleDescription(said);
     // Said only while recurring transactions are in the file.
     fireEvent.click(within(section).getByRole("checkbox", { name: "Recurring transactions" }));
-    expect(question).not.toHaveAccessibleDescription(advice);
+    expect(question).not.toHaveAccessibleDescription(said);
+  });
+
+  it("says on the range question that a range leaves out what an account was reconciled to", () => {
+    renderPage();
+    const section = exportSection();
+    const left = "A file with a date range leaves out what its accounts were reconciled to.";
+    const said = expect.stringContaining(left);
+    const question = within(section).getByRole("radiogroup", { name: "Transactions from" });
+    expect(question).not.toHaveAccessibleDescription(said);
+    fireEvent.click(within(section).getByRole("radio", { name: "Date range" }));
+    expect(question).toHaveAccessibleDescription(said);
+    // With no accounts in the file there was nothing of theirs to leave out.
+    fireEvent.click(within(section).getByRole("checkbox", { name: "Accounts" }));
+    expect(question).not.toHaveAccessibleDescription(said);
+
+    fireEvent.click(within(section).getByRole("radio", { name: /Some accounts/ }));
+    const theirs = within(section).getByRole("radiogroup", { name: "With their transactions" });
+    expect(theirs).not.toHaveAccessibleDescription(said);
+    fireEvent.click(within(section).getByRole("radio", { name: "In a date range" }));
+    expect(theirs).toHaveAccessibleDescription(left);
   });
 
   it("needs both of its days, and the browser says so rather than the page", async () => {

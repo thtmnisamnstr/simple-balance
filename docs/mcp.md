@@ -424,7 +424,9 @@ Read it before naming one, for the reason to read categories first.
 `update_tag` renames one, and nothing that carries it is touched. `merge_tags`
 folds several into one and `delete_tag` takes one off everything that has it: both
 leave the entries as they are otherwise, both are refused whole where one of the
-entries is on a frozen account, and neither can be undone. As with a category, a
+entries is on a frozen account, and neither can be undone. A saved filter whose
+only tag is deleted keeps it and lists it in `missing`, because without it the
+filter would show everything. As with a category, a
 tag whose last entry an edit takes it off is deleted by that edit, unless
 something else still names it.
 
@@ -770,8 +772,9 @@ same names, so running one is passing them on. Take the dates from `range`
 rather than from `preset`: a filter kept as `this-month` covers whichever month
 it is, and `range` is the days it covers today. Two views are pages rather than
 reports: `year-summary` is `get_report` with `categories` and one column, and
-`account-statement` is `get_account_statement`, with the one account in
-`accountIds` as its `id`.
+`account-statement` is `get_account_statement`, with the account in `accountIds`
+as its `id`. One can be saved naming none or several, as the page asks for one
+only when it is opened, so ask which.
 
 `missing` lists accounts and tags the filter names that have been deleted. It
 then narrows to less than its name says, so tell the person rather than running
@@ -1664,7 +1667,9 @@ both copies have to run 0.2.2 or later.
    consecutive date ranges with `start` and `end`, and only the latest range's
    `kinds` name `recurrences`: a range is a file of its own, its recurring
    transactions are created as it lands, and one could propose a row into
-   Staged before the next range arrives, which would end the move.
+   Staged before the next range arrives, which would end the move. A file with
+   dates leaves out what its accounts were reconciled to, so say so first: the
+   browser's download carries up to 100,000 rows with nothing left out.
 3. **Preview it** in the ledger it is going to with `preview_ledger_file`,
    passing `ledgerFile` on unchanged. `move.qualifies` should be true. Read
    `movePlan`: the questions in its `records`, what stops it in its

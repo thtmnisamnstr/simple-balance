@@ -1545,12 +1545,13 @@ export function LedgerFileExport() {
    * nor the activity history, are both refusals in the shared schema, and the
    * controls that set them are disabled for that reason.
    */
+  const dated = scope === "all" ? rangeable && ranged : detail === "range";
   const selection: LedgerFileSelection = {
     kinds: ledgerFileKinds.filter(
       (kind) => sent.has(kind) && (kind !== "deletedEntries" || sent.has("entries")),
     ),
     ...(scope === "chosen" ? { accountIds } : {}),
-    ...((scope === "all" ? rangeable && ranged : detail === "range") ? range : {}),
+    ...(dated ? range : {}),
   };
 
   const disabled = scope === "all" ? selection.kinds.length === 0 : accountIds.length === 0;
@@ -1620,9 +1621,16 @@ export function LedgerFileExport() {
   // 65px apart, and a screen reader heard it on a date field, seven rows
   // after the checkbox it is about.
   const rangeAdvice =
-    scope === "all" && kinds.has("recurrences") && ranged
-      ? "When a ledger moves a range at a time, only the latest range should carry recurring transactions: one an earlier range brings can propose a row into Staged before the next range is moved, which stops the move until that row is discarded."
-      : undefined;
+    [
+      scope === "all" && kinds.has("recurrences") && ranged
+        ? "When a ledger moves a range at a time, only the latest range should carry recurring transactions: one an earlier range brings can propose a row into Staged before the next range is moved, which stops the move until that row is discarded."
+        : null,
+      dated && sent.has("accounts") && sent.has("entries")
+        ? "A file with a date range leaves out what its accounts were reconciled to."
+        : null,
+    ]
+      .filter((sentence) => sentence !== null)
+      .join(" ") || undefined;
 
   // One start and one end for both halves, so a range typed under one is still
   // there after switching to the other. `required` is what refuses an empty
@@ -1801,10 +1809,16 @@ export function LedgerFileExport() {
               <span className="field-label" id={`${detailGroup}-question`}>
                 With their transactions
               </span>
+              {rangeAdvice ? (
+                <span className="field-hint" id={`${detailGroup}-advice`}>
+                  {rangeAdvice}
+                </span>
+              ) : null}
               <div
                 className="radio-row"
                 role="radiogroup"
                 aria-labelledby={`${detailGroup}-question`}
+                aria-describedby={rangeAdvice ? `${detailGroup}-advice` : undefined}
               >
                 <label className="check-label">
                   <input
