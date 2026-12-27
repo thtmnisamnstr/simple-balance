@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, History } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState } from "react";
 import { MAX_BUDGETS_AT_ONCE } from "../../shared/domain.js";
 import { listed } from "../../shared/names.js";
 import {
@@ -315,6 +315,17 @@ const monthsInWords = (monthStarts: MonthStarts, { months, start, end }: BudgetS
     : `your last ${formatCount(months)} finished months, ${periodEdge(monthStarts, "month", first, "start")} to ${periodEdge(monthStarts, "month", last, "end")}`;
 };
 
+/** A month's name, broken where it is two days only between the two. */
+const UnbrokenMonth = ({ starts, month }: { starts: MonthStarts; month: string }) =>
+  periodName(starts, "month", month)
+    .split(/(?<=–) /)
+    .map((day, index) => (
+      <Fragment key={day}>
+        {index ? " " : ""}
+        <span className="nowrap">{day}</span>
+      </Fragment>
+    ));
+
 function SuggestionRow({
   row,
   months,
@@ -367,10 +378,8 @@ function SuggestionRow({
         {money(row.average)}
       </td>
       <td className="align-right" data-label="Highest month">
-        <span className="nowrap">{money(row.highest.amount)}</span>{" "}
-        <span className="budget-set-up-month">
-          in {periodName(monthStarts, "month", row.highest.periodStart)}
-        </span>
+        <span className="nowrap">{money(row.highest.amount)}</span> in{" "}
+        <UnbrokenMonth starts={monthStarts} month={row.highest.periodStart} />
       </td>
       <td data-label="Months with spending">
         {formatCount(row.monthsWithSpending)} of {formatCount(months)}

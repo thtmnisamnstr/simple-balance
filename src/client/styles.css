@@ -5865,19 +5865,18 @@ polyline.chart-line {
 }
 
 .data-table.budget-set-up-table :is(td, th) {
-  padding-right: 8px;
-  padding-left: 8px;
+  padding-right: 6px;
+  padding-left: 6px;
 }
 
-.budget-set-up-month {
-  display: block;
-  min-width: 76px;
+.data-table.budget-set-up-table th[scope="row"] {
+  min-width: 0;
 }
 
 /* Over the words under it. Any other amount typed into a table is in a column
    of figures, at the right of its cell. */
 .data-table .budget-set-up-amount .money-input {
-  width: 104px;
+  width: 96px;
   margin-left: 0;
 }
 

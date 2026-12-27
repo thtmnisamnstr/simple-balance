@@ -330,7 +330,11 @@ describe("somebody whose months start on the 25th", () => {
     expect(
       screen.getByText(/your last 12 finished months, Dec 25, 2025 to Dec 24, 2026\./),
     ).toHaveTextContent(/Each budget starts in the month of Dec 25, 2026 – Jan 24, 2027\.$/);
-    expect(rowFor("Groceries").getByText("in Nov 25 – Dec 24, 2026")).toBeInTheDocument();
+    expect(
+      rowFor("Groceries").getByText((_, cell) =>
+        /^\$[\d.,]+ in Nov 25 – Dec 24, 2026$/.test(cell?.textContent ?? ""),
+      ),
+    ).toBeInTheDocument();
     expect(
       rowFor("Rent").getByText("Budgeted already: every month from Dec 25, 2025."),
     ).toBeInTheDocument();
