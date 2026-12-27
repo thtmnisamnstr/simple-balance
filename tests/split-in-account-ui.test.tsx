@@ -252,6 +252,51 @@ describe("putting part of an entry in another account", () => {
     ).toBeInTheDocument();
   });
 
+  it("says what a part does to a balance somebody agreed on the account it is in", () => {
+    serve();
+    const agreed = { ...mortgage, reconciledTo: { date: "2026-02-28", balance: "-299728.8" } };
+    showEntry({
+      accounts: [checking, pension, agreed],
+      transaction: committed([interestLeg, principalLeg]),
+    });
+    const said = () => screen.queryByText(/^You reconciled/)?.textContent ?? null;
+    expect(said()).toBeNull();
+    type("Amount for part 2 (USD)", "281.2");
+    type("Amount for category 1 (USD)", "1615");
+    expect(said()).toBe(
+      "You reconciled Mortgage to $299,728.80 owed on Feb 28, 2026. This takes $10.00 off what was owed then.",
+    );
+    // Halfway through typing it is an account with nothing from this entry.
+    type("Amount for part 2 (USD)", "");
+    expect(said()).toMatch(/This adds \$271\.20 to what was owed then\.$/);
+    choose(2, "To 401(k)");
+    type("Amount for part 2 (USD)", "281.2");
+    expect(said()).toMatch(/This adds \$271\.20 to what was owed then\.$/);
+  });
+
+  it("takes the marker of a balance adjustment off one that comes to only move money", async () => {
+    const { sent } = serve();
+    const adjusting = committed([interestLeg, principalLeg], { adjustment: true });
+    showEntry({ transaction: adjusting });
+    press("Save changes");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.body.draft).toMatchObject({ adjustment: true });
+    cleanup();
+
+    showEntry({
+      transaction: committed(
+        [
+          principalLeg,
+          { ...principalLeg, id: interestLeg.id, accountId: pension.id, amount: "1625" },
+        ],
+        { adjustment: true },
+      ),
+    });
+    press("Save changes");
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body.draft).not.toHaveProperty("adjustment");
+  });
+
   it("sends a stored split back as it was, with each account's own bank reference", async () => {
     const { sent } = serve();
     showEntry({ transaction: committed([interestLeg, principalLeg]) });

@@ -1,6 +1,12 @@
 import { and, asc, desc, eq, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Decimal } from "decimal.js";
-import { type Actor, isoDateSchema, MAX_BULK_SELECTION_ENTRIES } from "../../shared/domain.js";
+import {
+  type Actor,
+  isoDateSchema,
+  MAX_BULK_SELECTION_ENTRIES,
+  partWentTo,
+  withoutSign,
+} from "../../shared/domain.js";
 import type { LedgerFileAccount } from "../../shared/ledger-file.js";
 import {
   ADJUSTMENT_PAYEE,
@@ -47,6 +53,7 @@ import {
   writeAudit,
 } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
+import { draftHasPartIn } from "./staged-sql.js";
 import { legsByTransaction } from "./transaction-legs.js";
 import {
   createTransactionWithinTx,
@@ -294,8 +301,8 @@ export async function listReconciliations(
 
 /**
  * The entries a bank's file has mentioned on this account: the ones it brought,
- * the ones a line was thrown out for repeating, and the transfers a line became
- * one half of.
+ * the ones a line was thrown out for repeating, and the transfers and splits a
+ * line became one half or one part of.
  *
  * A line a later file repeats is left out of that import only because the row
  * an earlier one brought is still here, so the earlier one answers for both.
@@ -428,26 +435,47 @@ type FileDraft = {
   sourceAmount?: string;
   destinationAmount?: string;
   fromAccountId?: string;
+  toAccountId?: string;
+  legs?: ({ accountId?: unknown; amount?: unknown } | null)[];
 };
 
 const PLAIN_AMOUNT = /^\d{1,26}(?:\.\d{1,18})?$/;
+const readable = (amount: unknown) =>
+  typeof amount === "string" && PLAIN_AMOUNT.test(amount) ? decimal(amount) : null;
 
-function fileRow(accountId: string, id: string, draft: FileDraft) {
+/** What a row in the queue would do to one account, or null where it does not say yet. */
+function fileAmount(accountId: string, draft: FileDraft) {
+  if (![draft.fromAccountId, draft.toAccountId].includes(accountId)) {
+    // Here for the parts of its split that are in this account.
+    const legs = Array.isArray(draft.legs) ? draft.legs : [];
+    const parts = legs.flatMap((leg) => {
+      if (leg?.accountId !== accountId) return [];
+      const amount = typeof leg.amount === "string" ? leg.amount : "";
+      const said = readable(withoutSign(amount));
+      return [said && (partWentTo(draft.type, amount) ? said : said.negated())];
+    });
+    return parts.reduce((sum, part) => sum && part && sum.plus(part), decimal("0"));
+  }
   const leaves =
     draft.type === "withdrawal" || (draft.type === "transfer" && draft.fromAccountId === accountId);
-  const amount =
+  const said = readable(
     draft.type === "transfer"
       ? leaves
         ? draft.sourceAmount
         : (draft.destinationAmount ?? draft.sourceAmount)
-      : draft.amount;
-  const said = typeof amount === "string" && PLAIN_AMOUNT.test(amount) ? decimal(amount) : null;
+      : draft.amount,
+  );
+  return said && leaves ? said.negated() : said;
+}
+
+function fileRow(accountId: string, id: string, draft: FileDraft) {
+  const said = fileAmount(accountId, draft);
   const type = (["deposit", "withdrawal", "transfer"] as const).find((one) => one === draft.type);
   return {
     id,
     date: isoDateSchema.safeParse(draft.date).data ?? null,
     payee: draft.payee ?? null,
-    amount: said && type ? canonicalDecimal(leaves ? said.negated() : said) : null,
+    amount: said && type ? canonicalDecimal(said) : null,
     type: type ?? null,
   };
 }
@@ -458,7 +486,11 @@ async function queueRows(db: Executor, actor: Actor, accountId: string, where: S
     from staged_transaction s
     left join import_batch b on b.user_id = s.user_id and b.id = s.import_batch_id
     where s.user_id = ${actor.userId}
-      and (s.draft ->> 'fromAccountId' = ${accountId} or s.draft ->> 'toAccountId' = ${accountId})
+      and (
+        s.draft ->> 'fromAccountId' = ${accountId}
+        or s.draft ->> 'toAccountId' = ${accountId}
+        or ${draftHasPartIn(sql`s.draft`, [accountId])}
+      )
       and ${where}
     order by s.draft ->> 'date' nulls last, s.id
     limit ${NAMED_ROWS}

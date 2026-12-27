@@ -14,6 +14,7 @@ import {
   userAccountTypes,
   liabilityAccountTypes,
   MAX_TRANSACTION_LEGS,
+  onlyMovesMoney,
   payeeListQuerySchema,
   recurrenceFrequencies,
   recurrenceOrdinals,
@@ -2506,6 +2507,7 @@ export function TransactionForm({
   // counter-account side to file, so nothing shows it — and clearing what is
   // stored just because the form does not render it destroys a category on an
   // edit that never touched it.
+  const onlyMoves = splitting && onlyMovesMoney({ legs });
   const showsCategoryPicker = !splitting && type !== "transfer";
   const splitSettled = !splitting || isZeroMoney(splitRemainder(amount, legs));
   const ownAccount = type === "deposit" ? destination : source;
@@ -2820,7 +2822,13 @@ export function TransactionForm({
   /** What the money on each account comes to with this saved, once the form says enough. */
   const movements = (): Movement[] | null => {
     if (!date || !isMoney(amount)) return null;
-    const entry = { date, payee, description, amount };
+    // A part whose account or amount is still to come says nothing yet.
+    const parts = (splitting ? legs : []).flatMap((leg) =>
+      leg.accountId && isMoney(partAmount(leg))
+        ? [{ accountId: leg.accountId, amount: partAmount(leg) }]
+        : [],
+    );
+    const entry = { date, payee, description, amount, legs: parts };
     if (type === "deposit") {
       return toAccountId ? movementsOf({ type, toAccountId, ...entry }) : null;
     }
@@ -2931,7 +2939,10 @@ export function TransactionForm({
         ...linksSent(links, initial?.links),
         // Kept while the entry is filed, so that taking the category off again
         // finds it what it was. Left out where it was never one.
-        ...(type !== "transfer" && (adjustment || initial?.adjustment) ? { adjustment } : {}),
+        // Nor on a split that only moves money, which cannot be one.
+        ...(type !== "transfer" && !onlyMoves && (adjustment || initial?.adjustment)
+          ? { adjustment }
+          : {}),
         // Sent whether or not it changed, because an edit that leaves it out
         // clears it, and the next import of the statement would bring the row
         // back in as a new transaction. A transfer's second one below is the

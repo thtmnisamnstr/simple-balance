@@ -45,6 +45,7 @@ import {
   loanTermsShape,
   MAX_BULK_SELECTION_ENTRIES,
   MAX_TRANSACTION_LEGS,
+  MOVED_IS_NO_ADJUSTMENT,
   oneLine,
   PART_NAMES_OWN_ACCOUNT,
   preferencesSchema,
@@ -1263,6 +1264,9 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
           );
         }
       });
+      if (entry.adjustment && entry.legs.every((leg) => leg.account !== undefined)) {
+        refuse(`${path}.adjustment`, MOVED_IS_NO_ADJUSTMENT);
+      }
       if (entry.category !== undefined) {
         refuse(
           `${path}.legs`,
@@ -1273,7 +1277,8 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
     for (const [key, day] of Object.entries(entry.reconciled ?? {})) {
       const on =
         (entry.type !== "deposit" && entry.from === key) ||
-        (entry.type !== "withdrawal" && entry.to === key);
+        (entry.type !== "withdrawal" && entry.to === key) ||
+        (entry.type !== "transfer" && entry.legs?.some((leg) => leg.account === key));
       if (!on) {
         refuse(`${path}.reconciled`, `This entry is not on an account with the key "${key}".`);
       } else if (!statements.get(key)?.has(day)) {

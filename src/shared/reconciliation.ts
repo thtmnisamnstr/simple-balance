@@ -10,11 +10,13 @@ import {
   MAX_BULK_SELECTION_ENTRIES,
   liabilityAccountTypes,
   type PaginatedPage,
+  partWentTo,
   queryBooleanSchema,
   type TransactionDraft,
   transactionTypes,
   type UserAccountType,
   uuid,
+  withoutSign,
 } from "./domain.js";
 import type { LedgerFigures } from "./ledger-file-import.js";
 import { listed } from "./names.js";
@@ -315,19 +317,36 @@ export type ReconciliationEntry = z.infer<typeof reconciliationEntrySchema>;
 // What a change does to a balance somebody has agreed.
 // ---------------------------------------------------------------------------
 
-export type Movement = { accountId: string; date: string; amount: string };
+export type Movement = {
+  accountId: string;
+  date: string;
+  amount: string;
+  /** What a part of a split did, on an account that is not the entry's own. */
+  part?: true;
+};
 
-/** What a draft does to the accounts somebody owns, for a form that has not sent it yet. */
+/**
+ * What a draft does to the accounts somebody owns, for a form that has not sent
+ * it yet: the one it is on, a transfer's two, and each that a part of its split
+ * is in. An account two parts are in has a movement for each.
+ */
 export function movementsOf(draft: TransactionDraft): Movement[] {
   const { date } = draft;
+  const parts = (draft.legs ?? []).flatMap(({ accountId, amount }): Movement[] => {
+    if (!accountId) return [];
+    const plain = withoutSign(amount);
+    return [
+      { accountId, date, amount: partWentTo(draft.type, amount) ? plain : `-${plain}`, part: true },
+    ];
+  });
   const out = (accountId: string, amount: string) => ({
     accountId,
     date,
     amount: subtractDecimalText("0", amount),
   });
   if (draft.type === "deposit")
-    return [{ accountId: draft.toAccountId, date, amount: draft.amount }];
-  if (draft.type === "withdrawal") return [out(draft.fromAccountId, draft.amount)];
+    return [{ accountId: draft.toAccountId, date, amount: draft.amount }, ...parts];
+  if (draft.type === "withdrawal") return [out(draft.fromAccountId, draft.amount), ...parts];
   return [
     out(draft.fromAccountId, draft.sourceAmount),
     {
@@ -418,11 +437,17 @@ export type AccountDates = z.infer<typeof accountDatesSchema>;
 
 export function accountDatesIn(drafts: readonly TransactionDraft[]): AccountDates[] {
   const spans = new Map<string, AccountDates>();
-  for (const { accountId, date } of drafts.flatMap(movementsOf)) {
-    const span = spans.get(accountId) ?? { accountId, earliest: date, latest: date };
+  for (const { accountId, date, part } of drafts.flatMap(movementsOf)) {
+    const key = part ? `${accountId} part` : accountId;
+    const span = spans.get(key) ?? {
+      accountId,
+      earliest: date,
+      latest: date,
+      ...(part ? { part } : {}),
+    };
     if (date < span.earliest) span.earliest = date;
     if (date > span.latest) span.latest = date;
-    spans.set(accountId, span);
+    spans.set(key, span);
   }
   return [...spans.values()];
 }
@@ -446,10 +471,10 @@ export function agreedBalancesAmong<Account extends AgreedAccount>(
   patch: { date?: string; accountId?: string; type?: string } | null,
 ): AgreedAmong<Account>[] {
   const reaches = (accountId: string, day: string) =>
-    spans.some(({ accountId: from, earliest, latest }) => {
+    spans.some(({ accountId: from, earliest, latest, part }) => {
       const before = from === accountId && earliest <= day;
       if (!patch) return before;
-      const to = patch.accountId ?? from;
+      const to = part ? from : (patch.accountId ?? from);
       const after = to === accountId && (patch.date ?? earliest) <= day;
       const stays =
         to === from &&

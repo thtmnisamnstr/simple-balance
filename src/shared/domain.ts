@@ -838,6 +838,20 @@ export const partInWords = (wentTo: boolean, account: string) =>
 export const withoutSign = (amount: string) => amount.replace(/^-/, "");
 
 /**
+ * Whether an entry only moves money between the person's own accounts: a
+ * transfer, or a split with every part in one. It has no other half to post, so
+ * it is neither income nor spending, and there is nothing on it to file.
+ */
+export const onlyMovesMoney = (entry: { type?: unknown; legs?: unknown }) =>
+  entry.type === "transfer" ||
+  (Array.isArray(entry.legs) &&
+    entry.legs.length > 0 &&
+    entry.legs.every((leg: SplitPart | null) => typeof leg?.accountId === "string"));
+
+export const MOVED_IS_NO_ADJUSTMENT =
+  "Every part of this split is in an account, so none of it is unexplained and it cannot be a balance adjustment";
+
+/**
  * A part cannot name the account the entry is on: the money would leave it and
  * arrive in it again, and the entry would be for less than it says. Said in one
  * place for every shape that has both, because a form can see it as well.
@@ -890,11 +904,19 @@ function checkTransactionLegs(
     categoryName?: string | null;
     tagIds?: string[] | null;
     tagNames?: string[] | null;
+    adjustment?: boolean;
   },
   context: z.RefinementCtx,
 ) {
   checkLegs(draft, context);
   checkPartAccounts(draft, context);
+  if (draft.adjustment && onlyMovesMoney(draft)) {
+    context.addIssue({
+      code: "custom",
+      path: ["adjustment"],
+      message: MOVED_IS_NO_ADJUSTMENT,
+    });
+  }
   checkTagCount(draft, context);
   const named = draft.legs?.map((leg) => leg.id).filter((id) => id !== undefined);
   if (named && new Set(named).size !== named.length) {
@@ -1009,14 +1031,15 @@ const transactionCommon = {
  * Whether an entry is there to make a balance right.
  *
  * On a deposit and a withdrawal only: a transfer's other half is an account
- * somebody owns, so there is nothing left to say about it. `resolveOtherHalf`
- * in `adjustment.ts` is what it does.
+ * somebody owns, so there is nothing left to say about it, and the same is true
+ * of a split with every part in one. `resolveOtherHalf` in `adjustment.ts` is
+ * what it does.
  */
 const adjustmentField = z
   .boolean()
   .optional()
   .describe(
-    "true for an entry that only makes a balance right, such as the difference left when an account was reconciled. With no category and no legs it counts as neither income nor spending: its other half goes to Balance adjustments. Filed under a category, or split, it counts as that category says, and taking the category off puts it back. Leave the field out of an edit to keep what the entry says.",
+    "true for an entry that only makes a balance right, such as the difference left when an account was reconciled. With no category and no legs it counts as neither income nor spending: its other half goes to Balance adjustments. Filed under a category, or split, it counts as that category says, and taking the category off puts it back. Refused where every leg names an account, because none of that entry is unexplained. Leave the field out of an edit to keep what the entry says.",
   );
 
 const depositDraftSchema = z
@@ -3327,7 +3350,17 @@ export const bulkTransactionFilterSelectionRequestSchema = z
   });
 
 export const accountDatesSchema = z
-  .object({ accountId: uuid(), earliest: isoDateSchema, latest: isoDateSchema })
+  .object({
+    accountId: uuid(),
+    earliest: isoDateSchema,
+    latest: isoDateSchema,
+    part: z
+      .literal(true)
+      .optional()
+      .describe(
+        "These are parts of splits on another account. Giving the entries another account leaves the parts where they are.",
+      ),
+  })
   .strict();
 
 /** What a write did that somebody may not have meant. Never a refusal: it is written all the same. */

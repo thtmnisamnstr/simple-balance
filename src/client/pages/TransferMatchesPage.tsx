@@ -300,8 +300,9 @@ export default function TransferMatchesPage() {
                       ? " Joining changes this entry in your books from what it is to a transfer."
                       : ""}
                 </Note>
-                {/* The entry keeps its day, so what is new is this row's money on that day. */}
-                {match.kind === "committed" ? (
+                {/* The entry keeps its day, so what is new is this row's money on that day.
+                    A split has moved it already, so there nothing is. */}
+                {match.kind === "committed" && !inSplit(half, match) ? (
                   <AgreedBalanceWarning
                     sentences={agreedBalanceChanges(
                       accounts.data ?? [],

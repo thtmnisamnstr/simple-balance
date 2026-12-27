@@ -89,6 +89,44 @@ describe("what one change does to a balance somebody agreed", () => {
     ]);
   });
 
+  it("names an account a part of a split is in, for that part alone", () => {
+    const loan = { ...card, id: "loan", name: "Loan", type: "loan" as const };
+    const about = (before: TransactionDraft | null, after: TransactionDraft | null) =>
+      agreedBalanceChanges(
+        [checking, loan],
+        before ? movementsOf(before) : [],
+        after ? movementsOf(after) : [],
+      ).map((changed) => agreedBalanceSentence(changed, LEDGER_RAW_FIGURES));
+    const payment = (principal: string, interest: string, over = {}) =>
+      entry({
+        date: "2026-10-05",
+        legs: [
+          { accountId: "loan", amount: principal },
+          { categoryId: "c1", amount: interest },
+          // Whose account somebody has yet to choose.
+          { accountId: "", amount: "0" },
+        ],
+        ...over,
+      });
+    expect(about(payment("30", "10"), payment("31", "9"))).toEqual([
+      "You reconciled Loan to 500 USD owed on 2026-10-31. This takes 1 USD off what was owed then.",
+    ]);
+    expect(about(payment("30", "10"), null)).toHaveLength(2);
+    // Money that came in with some of it from the loan, and pay with some put on it.
+    const received = (amount: string) =>
+      payment(amount, "10", {
+        type: "deposit",
+        fromAccountId: undefined,
+        toAccountId: "savings",
+      });
+    expect(about(null, received("30"))).toEqual([
+      "You reconciled Loan to 500 USD owed on 2026-10-31. This adds 30 USD to what was owed then.",
+    ]);
+    expect(about(null, received("-30"))).toEqual([
+      "You reconciled Loan to 500 USD owed on 2026-10-31. This takes 30 USD off what was owed then.",
+    ]);
+  });
+
   it("says nothing where the balance on that day is what it was", () => {
     const others = { payee: "Greengrocer", categoryId: "c1", notes: "Apples", date: "2026-11-30" };
     expect(said(entry({}), entry(others))).toEqual([]);
@@ -130,6 +168,25 @@ describe("what a change to many entries does to them", () => {
     ["the other direction", { type: "deposit" }, ["checking"]],
   ])("reaches what %s would change", (_, patch, expected) => {
     expect(reached(patch)).toEqual(expected);
+  });
+
+  it("leaves the parts of a split where they are when the entries change account", () => {
+    const parts = accountDatesIn([
+      entry({ legs: [{ accountId: "card", amount: "30" }, { amount: "10" }], date: "2026-10-09" }),
+      entry({ fromAccountId: "card", date: "2026-10-02", amount: "4" }),
+    ]);
+    expect(parts).toEqual([
+      { accountId: "checking", earliest: "2026-10-09", latest: "2026-10-09" },
+      { accountId: "card", earliest: "2026-10-09", latest: "2026-10-09", part: true },
+      { accountId: "card", earliest: "2026-10-02", latest: "2026-10-02" },
+    ]);
+    const reachedBy = (patch: Parameters<typeof agreedBalancesAmong>[2], among = parts) =>
+      agreedBalancesAmong(accounts, among, patch).map(({ account }) => account.id);
+    expect(reachedBy({ accountId: "wallet" }, parts.slice(0, 2))).toEqual(["checking", "wallet"]);
+    expect(reachedBy({ date: "2026-12-20" }, parts.slice(0, 2))).toEqual(["checking", "card"]);
+    expect(reachedBy(null, parts.slice(0, 2))).toEqual(["checking", "card"]);
+    // One that is on the account itself does leave it.
+    expect(reachedBy({ accountId: "wallet" })).toEqual(["checking", "card", "wallet"]);
   });
 
   it("does not speak of a day every one was already up to", () => {

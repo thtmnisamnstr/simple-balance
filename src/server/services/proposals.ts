@@ -469,15 +469,14 @@ function sideOf(
   // alone, a refund under one that has been widened since was described as
   // income, and moving it to another such category said nothing would change.
   const countsAs = (entry: Extract<TransactionDraft, { type: EntryType }>) => {
-    // Money that went from one account to others is neither, as a transfer is.
-    if (entry.legs?.length && entry.legs.every((leg) => leg.accountId)) return [];
     const kinds = names.kindsNamed(draft);
     const side = categorySide(held);
     const half = resolveOtherHalf(
       entry,
       side && kinds.every((kind) => kind === "both") ? [side] : kinds,
     );
-    return half.ok ? text(otherHalfWords(entry.type, half.kind)) : [];
+    // Money that went from one account to others is neither, as a transfer is.
+    return half.ok && half.kind ? text(otherHalfWords(entry.type, half.kind)) : [];
   };
 
   return {

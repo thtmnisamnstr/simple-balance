@@ -210,9 +210,18 @@ function movedMoney(entry: {
     : { ...common, type: entry.type, amount: entry.amount, legs: entry.legs };
 }
 
-/** The amount one occurrence moves, or null when the schedule does not say. */
+const READABLE_AMOUNT = /^-?\d+(?:\.\d+)?$/;
+
+/**
+ * The amount one occurrence moves, or null when the schedule does not say. A
+ * row it put in the queue may since have been given an amount nobody can read,
+ * or a part with none, and that says no more than a blank does.
+ */
 function amountOf(shape: RecurrenceShape): string | null {
   const withAmount = shape as RecurrenceShape & { amount?: string; legs?: { amount: string }[] };
+  const said = legsOf(shape).map((leg) => leg?.amount);
+  if (withAmount.amount !== undefined) said.push(withAmount.amount);
+  if (said.some((amount) => !READABLE_AMOUNT.test(amount))) return null;
   if (withAmount.amount !== undefined) return withAmount.amount;
   // A split names its total in its legs, and the legs are the only place it
   // exists: the shape carries no total of its own, on purpose, because a total
@@ -262,7 +271,10 @@ async function accountCurrencies(actor: Actor) {
 type NamedCategory = { categoryId?: string; categoryName?: string; categoryKind?: CategoryKind };
 type NamedLeg = NamedCategory & { accountId?: string | null; amount: string };
 
-const legsOf = (shape: RecurrenceShape) => (shape as { legs?: NamedLeg[] }).legs ?? [];
+const legsOf = (shape: RecurrenceShape) => {
+  const { legs } = shape as { legs?: NamedLeg[] };
+  return Array.isArray(legs) ? legs : [];
+};
 
 /**
  * This person's categories, and which one a shape or a leg means.
@@ -350,9 +362,7 @@ function attribute(
     shape.type,
     attributions.flatMap(({ kind }) => (kind ? [kind] : [])),
   );
-  return side.ok
-    ? { attributions, counted, reversal: side.reversal }
-    : { refusal: side.message };
+  return side.ok ? { attributions, counted, reversal: side.reversal } : { refusal: side.message };
 }
 
 /**
@@ -1321,6 +1331,7 @@ export async function getScheduledSpending(
         payee: shape.payee,
         from: accounts.fromAccountId,
         to: accounts.toAccountId,
+        legs: legsOf(shape),
         amount,
         arrives: amount,
       })

@@ -1,6 +1,7 @@
 import {
   countsAsWords,
   counterKinds,
+  onlyMovesMoney,
   resolveEntrySide,
   type CategoryKind,
   type CounterKind,
@@ -38,12 +39,14 @@ type Marked = {
  * Whether an entry, or a draft of one, is an adjustment nobody has filed.
  *
  * A split says where the money went even where none of its parts names a
- * category, so it is filed. One that names a category it has yet to make is
- * filed too: the name is the answer, and the record follows.
+ * category, so it is filed: once 300 of an unexplained 500 is known to have gone
+ * to savings, the 200 beside it is spending somebody has yet to file. One that
+ * names a category it has yet to make is filed too: the name is the answer, and
+ * the record follows.
  */
 export const isUnfiledAdjustment = (entry: Marked) =>
   entry.adjustment === true &&
-  entry.type !== "transfer" &&
+  !onlyMovesMoney(entry) &&
   !entry.categoryId &&
   !entry.categoryName &&
   !(Array.isArray(entry.legs) && entry.legs.length > 0);
@@ -52,12 +55,13 @@ export const unfiledLabel = (entry: Marked) =>
   isUnfiledAdjustment(entry) ? ADJUSTMENT_LABEL : "Uncategorized";
 
 export type OtherHalf =
-  | { ok: true; kind: OtherHalfKind; reversal: boolean }
-  | { ok: false; message: string };
+  /** `kind` is null for an entry with no such half, whose every part is in an account. */
+  { ok: true; kind: OtherHalfKind | null; reversal: boolean } | { ok: false; message: string };
 
 /**
- * Where the other half of an entry posts: Balance adjustments for one nobody
- * has filed, and otherwise wherever `resolveEntrySide` puts it.
+ * Where the other half of an entry posts: nowhere for a split that only moves
+ * money, Balance adjustments for one nobody has filed, and otherwise wherever
+ * `resolveEntrySide` puts it.
  *
  * One function for both, because the form says what an entry will count as
  * before it is saved, and the service posts it there.
@@ -66,6 +70,7 @@ export function resolveOtherHalf(
   entry: Marked & { readonly type: EntryType },
   namedKinds: Iterable<CategoryKind>,
 ): OtherHalf {
+  if (onlyMovesMoney(entry)) return { ok: true, kind: null, reversal: false };
   if (isUnfiledAdjustment(entry)) return { ok: true, kind: "adjustment", reversal: false };
   const side = resolveEntrySide(entry.type, namedKinds);
   return side.ok ? { ok: true, kind: side.counterKind, reversal: side.reversal } : side;

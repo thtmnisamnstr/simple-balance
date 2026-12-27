@@ -166,7 +166,9 @@ export async function agreedBalanceWarnings(
 /**
  * The accounts a set of entries moves money on, and the first and last day on
  * each. From the postings, so an entry that is void or that has moved off an
- * account is not on it, and one that moves three accounts is on all three.
+ * account is not on it, and one that moves three accounts is on all three. The
+ * days of what only parts of splits did are kept apart, because they answer
+ * differently to an edit that moves the entries to another account.
  */
 export async function accountDatesOf(
   executor: Executor,
@@ -174,23 +176,23 @@ export async function accountDatesOf(
   transactionIds: readonly string[],
 ): Promise<AccountDates[]> {
   if (!transactionIds.length) return [];
-  const { rows } = await executor.execute<AccountDates>(sql`
+  const { rows } = await executor.execute<Required<AccountDates>>(sql`
     select moved.account_id as "accountId",
-      min(moved.date)::text as earliest, max(moved.date)::text as latest
+      min(moved.date)::text as earliest, max(moved.date)::text as latest, moved.part
     from (
-      select p.account_id, p.transaction_id, p.date
+      select p.account_id, p.transaction_id, p.date, p.leg_id is not null as part
       from posting p
       where p.user_id = ${actor.userId}
         and p.transaction_id = any(${sql.param([...transactionIds])}::uuid[])
-      group by p.account_id, p.transaction_id, p.date
+      group by p.account_id, p.transaction_id, p.date, p.leg_id is not null
       having sum(p.amount) <> 0
     ) moved
     join ledger_account a
       on a.user_id = ${actor.userId} and a.id = moved.account_id and a.system_kind is null
-    group by moved.account_id
-    order by moved.account_id
+    group by moved.account_id, moved.part
+    order by moved.account_id, moved.part
   `);
-  return rows;
+  return rows.map(({ part, ...dates }) => (part ? { ...dates, part } : dates));
 }
 
 /** The same warning for many entries at once: ones in the books by id, or the drafts of new ones. */

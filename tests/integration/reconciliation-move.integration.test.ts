@@ -12,6 +12,7 @@ import {
 import { getDb } from "../../src/server/db/client.js";
 import { user } from "../../src/server/db/schema.js";
 import { createAccount, listAccounts } from "../../src/server/services/accounts.js";
+import { createCategory } from "../../src/server/services/categories.js";
 import {
   addLedgerFile,
   exportLedgerFile,
@@ -27,7 +28,7 @@ import {
   startReconciliation,
   tickReconciliationEntries,
 } from "../../src/server/services/reconciliations.js";
-import { listStages } from "../../src/server/services/staging.js";
+import { commitStages, listStages } from "../../src/server/services/staging.js";
 import {
   createTransaction,
   getTransaction,
@@ -305,6 +306,189 @@ integration("moving a ledger that has been reconciled", () => {
     copy = await person();
     await move(await exportOf({ kinds: kinds.filter((kind) => kind !== "deletedEntries") }));
     expect(await seen(copy, "Checking")).toMatchObject([{ difference: "-10", adjustment: null }]);
+  });
+
+  describe("with a loan paid out of one entry", () => {
+    const names = ["Checking", "Savings", "Mortgage"];
+    /**
+     * A payment ticked on both accounts it reaches and another on the loan's
+     * alone, the entry that made the loan agree, and an adjustment on checking
+     * whose money turned out to have gone in part to savings.
+     */
+    const borrowed = async (owed = 5000) => {
+      const mortgage = (
+        await createAccount(source, {
+          name: "Mortgage",
+          type: "loan",
+          currency: "USD",
+          openingDate: "2026-01-01",
+          openingBalance: String(-owed),
+        })
+      ).id;
+      const interest = (await createCategory(source, { name: "Interest", kind: "expense" })).id;
+      const pay = (date: string, extra: Record<string, unknown> = {}) =>
+        enter({
+          type: "withdrawal",
+          date,
+          payee: "Lender",
+          amount: "300",
+          fromAccountId: checking,
+          legs: [
+            { accountId: mortgage, amount: "270", note: "Principal", externalId: `L-${date}` },
+            { categoryId: interest, amount: "30" },
+          ],
+          ...extra,
+        });
+      const october = await pay("2026-10-01");
+      const found = await enter({
+        type: "withdrawal",
+        date: "2026-10-31",
+        payee: "Balance adjustment",
+        amount: "12",
+        fromAccountId: checking,
+        adjustment: true,
+        legs: [{ accountId: savings, amount: "8" }, { amount: "4" }],
+      });
+      await reconcile(checking, "2026-10-31", "688", [october, found]);
+      await reconcile(savings, "2026-10-31", "8", [found]);
+      const november = await pay("2026-11-01");
+      // Out by five, which nobody could explain.
+      await reconcile(mortgage, "2026-11-30", String(545 - owed), [october, november]);
+      const gone = await pay("2026-11-20");
+      const { version } = await getTransaction(source, gone);
+      await setTransactionDeleted(source, gone, version, true);
+    };
+    const everywhere = async (actor: Actor) => ({
+      records: Object.fromEntries(
+        await Promise.all(names.map(async (name) => [name, await seen(actor, name)] as const)),
+      ),
+      accounts: (await listAccounts(actor))
+        .map(({ name, balance, reconciledTo, unreconciledCount }) => ({
+          name,
+          balance,
+          reconciledTo,
+          unreconciledCount,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    });
+
+    it("moves whole, each side of an entry ticked against its own statement", async () => {
+      await borrowed();
+      const before = await everywhere(source);
+      expect(before.records).toMatchObject({
+        Checking: [{ difference: "0", ticked: ["2026-10-01 -300", "2026-10-31 -12"] }],
+        Savings: [{ difference: "0", ticked: ["2026-10-31 8"] }],
+        Mortgage: [
+          { difference: "0", ticked: ["2026-10-01 270", "2026-11-01 270", "2026-11-30 5"] },
+        ],
+      });
+      const file = await exportOf();
+      expect(file.entries.find(({ date }) => date === "2026-10-01")!.reconciled).toEqual({
+        Checking: "2026-10-31",
+        Mortgage: "2026-11-30",
+      });
+      expect(file.entries.find(({ payee }) => payee === "Balance adjustment")).toMatchObject({
+        adjustment: true,
+        legs: [
+          { account: "Savings", amount: "8" },
+          { category: null, amount: "4" },
+        ],
+        reconciled: { Checking: "2026-10-31", Savings: "2026-10-31" },
+      });
+      expect(await move(file)).toMatchObject({
+        written: { entries: 4, deleted: 1 },
+        balances: { checked: 3, notCompared: 0 },
+      });
+      expect(await everywhere(copy)).toEqual(before);
+
+      // Out of the copy it is the same file, but for when it was written.
+      const written = source;
+      source = copy;
+      const again = await exportOf();
+      source = written;
+      expect(again.entries).toEqual(file.entries);
+    });
+
+    it("moves in parts", async () => {
+      await borrowed();
+      const before = await everywhere(source);
+      const split = splitLedgerFile(await exportOf(), { maxRows: 2, maxBytes: 1_000_000 });
+      if (!split.ok) throw new Error(split.message);
+      for (const [index, part] of split.parts.entries()) {
+        await move(part, { index: index + 1, count: split.parts.length });
+      }
+      expect(await everywhere(copy)).toEqual(before);
+    });
+
+    it("moves an account's file at a time, and is ticked on each as it comes", async () => {
+      // An account a file only names comes in at nothing.
+      await borrowed(0);
+      const before = await everywhere(source);
+      const accountOf = Object.fromEntries(
+        (await listAccounts(source)).map(({ id, name }) => [name, id]),
+      );
+      const here = new Set<string>();
+      for (const name of names) {
+        const file = await exportOf({
+          kinds: ["accounts", "categories", "entries", "deletedEntries"],
+          accountIds: [accountOf[name]],
+        });
+        await moveLedgerFile(copy, {
+          ledgerFile: serializeLedgerFile(file),
+          fileName: "ledger.json",
+          idempotencyKey: key(),
+          decisions: file.accounts.flatMap(({ key: account, detail }) =>
+            detail === "reference" && !here.has(account)
+              ? [{ kind: "account", key: account, action: "create", openingDate: "2026-01-01" }]
+              : [],
+          ),
+        });
+        for (const { key: account } of file.accounts) here.add(account);
+      }
+      const { records } = await everywhere(copy);
+      for (const name of names) {
+        const ticked = (all: typeof records) =>
+          all[name]!.map(({ statementDate, ticked: on }) => ({ statementDate, on }));
+        expect(ticked(records), name).toEqual(ticked(before.records));
+      }
+    });
+
+    it("adds up when it is added instead, and committed", async () => {
+      await borrowed();
+      await addLedgerFile(copy, {
+        ledgerFile: serializeLedgerFile(await exportOf()),
+        fileName: "ledger.json",
+        idempotencyKey: key(),
+      });
+      const { items } = await listStages(copy, { limit: 100 });
+      expect(items.every(({ validationIssues }) => !(validationIssues as unknown[]).length)).toBe(
+        true,
+      );
+      await commitStages(copy, {
+        stagedIds: items.map(({ id }) => id),
+        expectedVersions: Object.fromEntries(items.map(({ id, version }) => [id, version])),
+        idempotencyKey: key(),
+      });
+      const balances = async (actor: Actor) =>
+        Object.fromEntries((await listAccounts(actor)).map(({ name, balance }) => [name, balance]));
+      expect(await balances(copy)).toEqual(await balances(source));
+      const { items: added } = await listTransactions(copy, { limit: 100 });
+      expect(added.filter(({ adjustment }) => adjustment)).toHaveLength(2);
+    });
+
+    it("refuses a file that ticks an entry on an account no part of it is in", async () => {
+      await borrowed();
+      const file = await exportOf();
+      const entry = file.entries.find(({ date }) => date === "2026-10-01")!;
+      const broken = {
+        ...file,
+        entries: [{ ...entry, reconciled: { Savings: "2026-10-31" } }],
+      } as LedgerFile;
+      const parsed = parseLedgerFileText(serializeLedgerFile(broken));
+      expect(parsed.ok ? [] : parsed.issues.map(({ message }) => message)).toEqual([
+        expect.stringContaining("not on an account with the key"),
+      ]);
+    });
   });
 });
 

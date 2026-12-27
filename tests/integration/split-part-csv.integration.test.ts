@@ -118,6 +118,51 @@ integration("a split with a part in another account, in a CSV", () => {
     });
   });
 
+  it("comes back a balance adjustment where it was one, split or not", async () => {
+    await account(from, "Savings", "savings");
+    const here = Object.fromEntries((await listAccounts(from)).map(({ name, id }) => [name, id]));
+    const adjusting = { type: "withdrawal", payee: "Balance adjustment", fromAccountId: checking };
+    await enter({ ...adjusting, date: "2026-03-30", amount: "7", adjustment: true });
+    await enter({
+      ...adjusting,
+      date: "2026-03-31",
+      amount: "12",
+      adjustment: true,
+      legs: [{ accountId: here.Savings, amount: "8" }, { amount: "4" }],
+    });
+    await enter({
+      ...adjusting,
+      date: "2026-03-29",
+      amount: "12",
+      legs: [
+        { accountId: here.Savings, amount: "8" },
+        { accountId: here.Mortgage, amount: "4" },
+      ],
+    });
+    for (const [name, type] of [
+      ["Checking", "checking"],
+      ["Mortgage", "loan"],
+      ["Pension", "investment"],
+      ["Savings", "savings"],
+    ] as const) {
+      await account(to, name, type);
+    }
+    await stage(await file());
+    await commitAll();
+    expect(await balances(to)).toEqual(await balances(from));
+    const { items } = await listTransactions(to, { limit: 50 });
+    expect(
+      items
+        .filter(({ payee }) => payee === "Balance adjustment")
+        .map(({ date, adjustment, legs }) => [date, adjustment, legs.length])
+        .sort(),
+    ).toEqual([
+      ["2026-03-29", false, 2],
+      ["2026-03-30", true, 0],
+      ["2026-03-31", true, 2],
+    ]);
+  });
+
   it("comes back whole into another ledger with accounts of those names", async () => {
     await account(to, "Checking", "checking");
     await account(to, "Mortgage", "loan");

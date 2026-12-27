@@ -37,6 +37,16 @@ describe("where an adjusting entry's other half goes", () => {
     expect(resolveOtherHalf({ ...adjusting, ...extra }, kinds)).toMatchObject({ ok: true, kind });
   });
 
+  it("has no other half where every part of a split is in an account", () => {
+    const moves = { ...adjusting, legs: [{ accountId: "a1" }, { accountId: "a2" }] };
+    expect(resolveOtherHalf(moves, [])).toEqual({ ok: true, kind: null, reversal: false });
+    expect(isUnfiledAdjustment(moves)).toBe(false);
+    // One of them left to file, and what is left of it counts as any split's does.
+    const part = { ...adjusting, legs: [{ accountId: "a1" }, {}] };
+    expect(resolveOtherHalf(part, [])).toMatchObject({ kind: "expense" });
+    expect(isUnfiledAdjustment(part)).toBe(false);
+  });
+
   it("still refuses an entry that names both kinds", () => {
     expect(resolveOtherHalf({ ...adjusting, legs: [{}, {}] }, ["income", "expense"]).ok).toBe(
       false,

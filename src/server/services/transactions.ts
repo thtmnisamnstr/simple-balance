@@ -40,6 +40,7 @@ import {
   listQuerySchema,
   MAX_BULK_SELECTION_ENTRIES,
   MAX_ENTRY_TAGS,
+  onlyMovesMoney,
   PART_NAMES_OWN_ACCOUNT,
   partInAnotherCurrency,
   positiveDecimalStringSchema,
@@ -465,27 +466,17 @@ function counterAccount(
 }
 
 /**
- * Whether any of an entry's other side is income or spending. One whose every
- * part went to or came from another of the person's accounts has none: money
- * moved, and nothing was earned or spent.
- */
-const hasCounterSide = (entry: {
-  type: string;
-  legs?: readonly { accountId?: string | null }[] | null;
-}) =>
-  entry.type !== "transfer" && !(entry.legs?.length && entry.legs.every((leg) => leg.accountId));
-
-/**
  * Which counter-account the non-account half of an entry posts to.
  *
  * The rule itself is `resolveOtherHalf` in the shared contracts, because the
  * browser previews it and this enforces it. All this adds is the refusal: the
- * form shows the sentence beside the field, and here it is a 422.
+ * form shows the sentence beside the field, and here it is a 422. Null for an
+ * entry that has no such half, whose every part is in an account.
  */
 function counterKindFor(
   draft: Extract<TransactionDraft, { type: EntryType }>,
   namedKinds: ReadonlySet<CategoryKind>,
-): SystemAccountKind {
+): SystemAccountKind | null {
   const half = resolveOtherHalf(draft, namedKinds);
   if (!half.ok) throw validationError(half.message);
   return half.kind;
@@ -693,7 +684,7 @@ export function buildPreparedTransaction(
           () =>
             counterAccount(
               systemAccounts,
-              counterKindFor(draft, namedKinds),
+              counterKindFor(draft, namedKinds)!,
               destination.currency,
             ),
           draft.amount,
@@ -726,7 +717,7 @@ export function buildPreparedTransaction(
           draft,
           source,
           accountMap,
-          () => counterAccount(systemAccounts, counterKindFor(draft, namedKinds), source.currency),
+          () => counterAccount(systemAccounts, counterKindFor(draft, namedKinds)!, source.currency),
           draft.amount,
         ),
       ]),
@@ -1184,7 +1175,7 @@ const categoriesNamedBy = (entry: Labels) =>
  */
 export const sameLabels = (before: Labels, after: Labels) =>
   before.type === after.type &&
-  hasCounterSide(before) === hasCounterSide(after) &&
+  onlyMovesMoney(before) === onlyMovesMoney(after) &&
   categoriesNamedBy(before) === categoriesNamedBy(after);
 
 /**
@@ -1334,18 +1325,10 @@ export async function prepareTransaction(
   // postings can be assembled without further database access.
   const systemAccounts: SystemAccountMap = new Map();
   const needed: { kind: SystemAccountKind; currency: string }[] = [];
-  if (draft.type !== "transfer" && !hasCounterSide(draft)) {
-    // Nothing of it is income or spending, so it opens no account for either.
-  } else if (draft.type === "deposit") {
-    needed.push({
-      kind: counterKindFor(draft, namedKinds),
-      currency: accountMap.get(draft.toAccountId)!.currency,
-    });
-  } else if (draft.type === "withdrawal") {
-    needed.push({
-      kind: counterKindFor(draft, namedKinds),
-      currency: accountMap.get(draft.fromAccountId)!.currency,
-    });
+  if (draft.type !== "transfer") {
+    const kind = counterKindFor(draft, namedKinds);
+    const own = draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId;
+    if (kind) needed.push({ kind, currency: accountMap.get(own)!.currency });
   } else {
     const from = accountMap.get(draft.fromAccountId)!.currency;
     const to = accountMap.get(draft.toAccountId)!.currency;
@@ -3903,20 +3886,22 @@ export function withWhatItKeeps<T extends object>(before: unknown, draft: T): T 
         : undefined);
     return { ...leg, ...keptTags(held, leg), ...keptAccount(held, leg) };
   };
+  const legs = Array.isArray(now.legs)
+    ? now.legs.map((leg: unknown, index, all) =>
+        leg && typeof leg === "object" ? keptLeg(leg as Loose, index, all) : leg,
+      )
+    : undefined;
   return {
     ...draft,
     ...keptTags(was, now),
     ...(now.links === undefined ? { links: was.links } : {}),
-    ...(was.adjustment !== undefined && now.type !== "transfer" && now.adjustment === undefined
+    // Not by one that has come to only move money, which cannot be one.
+    ...(was.adjustment !== undefined &&
+    now.adjustment === undefined &&
+    !onlyMovesMoney({ type: now.type, legs })
       ? { adjustment: was.adjustment }
       : {}),
-    ...(Array.isArray(now.legs)
-      ? {
-          legs: now.legs.map((leg: unknown, index, all) =>
-            leg && typeof leg === "object" ? keptLeg(leg as Loose, index, all) : leg,
-          ),
-        }
-      : {}),
+    ...(legs ? { legs } : {}),
     ...(was.destinationExternalId &&
     now.type === "transfer" &&
     now.destinationExternalId === undefined
