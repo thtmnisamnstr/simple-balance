@@ -242,12 +242,23 @@ const PERIOD_STEPS: Record<Exclude<ReportBucket, "none">, SQL> = {
   year: sql`interval '1 year'`,
 };
 
-export const PERIOD_UNITS: Record<Exclude<ReportBucket, "none">, SQL> = {
+const PERIOD_UNITS: Record<Exclude<ReportBucket, "none">, SQL> = {
   week: sql`'week'`,
   month: sql`'month'`,
   quarter: sql`'quarter'`,
   year: sql`'year'`,
 };
+
+/**
+ * The first day of the period a date falls in, as SQL.
+ *
+ * The queries' own answer to what `periodStartOf` in `src/shared/periods.ts`
+ * answers everywhere else, and the one expression that spells it: a figure is
+ * bucketed by this and looked up by that, so the two are held to each other by
+ * `tests/integration/periods.integration.test.ts`.
+ */
+export const periodStartSql = (bucket: Exclude<ReportBucket, "none">, date: SQL): SQL =>
+  sql`date_trunc(${PERIOD_UNITS[bucket]}, ${date})::date`;
 
 export function gridQuery(bucket: ReportBucket, start: string, asOf: string): SQL {
   if (bucket === "none") {

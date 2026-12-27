@@ -16,6 +16,13 @@ import {
   type BudgetGroupLimitSource,
   type BudgetLimitSource,
 } from "../../shared/domain.js";
+import {
+  addPeriods,
+  periodsBetween,
+  periodsCovering,
+  periodStartOf,
+  type Period,
+} from "../../shared/periods.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
@@ -26,6 +33,7 @@ import {
   type BudgetEntryRow,
   type BudgetPlanRow,
 } from "../db/schema.js";
+import { foldBudget } from "./budget-fold.js";
 import {
   assertRangeInOrder,
   canonicalDecimal,
@@ -37,7 +45,7 @@ import {
 } from "./helpers.js";
 import { conflict, notFound, staleVersion, validationError } from "./errors.js";
 import { getPreferences } from "./preferences.js";
-import { archivedExclusion, gridQuery, PERIOD_UNITS, withClause } from "./report-sql.js";
+import { archivedExclusion, gridQuery, periodStartSql, withClause } from "./report-sql.js";
 
 /**
  * Budgeting sits over the ledger and never inside it.
@@ -583,12 +591,10 @@ export async function createBudgetPlan(
     // absorbed spending from the 28th, and a window living entirely inside one
     // period resolved nowhere while still blocking the plan that would have.
     // Snapping on the way in means the row says what it does.
-    const activeFrom = await truncatePeriod(tx, parsed.periodUnit, parsed.activeFrom);
-    const activeTo = parsed.activeTo
-      ? await truncatePeriod(tx, parsed.periodUnit, parsed.activeTo)
-      : null;
+    const activeFrom = periodStartOf(parsed.periodUnit, parsed.activeFrom);
+    const activeTo = parsed.activeTo ? periodStartOf(parsed.periodUnit, parsed.activeTo) : null;
     await assertNoOverlap(tx, actor, parsed, { activeFrom, activeTo });
-    const carry = await resolveCarry(tx, parsed.periodUnit, activeFrom, {
+    const carry = resolveCarry(parsed.periodUnit, activeFrom, {
       rollover: parsed.rollover ?? false,
       rolloverCap: parsed.rolloverCap ?? null,
       targetAmount: parsed.targetAmount ?? null,
@@ -670,7 +676,7 @@ export async function updateBudgetPlan(
     }
     const target = await requireBudgetableTarget(tx, actor, before);
     const activeFrom = parsed.activeFrom
-      ? await truncatePeriod(tx, before.periodUnit, parsed.activeFrom)
+      ? periodStartOf(before.periodUnit, parsed.activeFrom)
       : before.activeFrom;
     // Absent leaves the end alone, null takes it off, a date moves it. The same
     // three-way patch the templates already use, so it reads the same way.
@@ -679,7 +685,7 @@ export async function updateBudgetPlan(
         ? before.activeTo
         : parsed.activeTo === null
           ? null
-          : await truncatePeriod(tx, before.periodUnit, parsed.activeTo);
+          : periodStartOf(before.periodUnit, parsed.activeTo);
     if (activeTo !== null && activeTo < activeFrom) {
       throw validationError(
         `A budget cannot end before it starts. This one runs from ${periodInWords(before.periodUnit, activeFrom)}, and ending it in ${periodInWords(before.periodUnit, activeTo)} would be earlier than that. Choose a later end, or delete the budget.`,
@@ -701,7 +707,7 @@ export async function updateBudgetPlan(
     // The patch over the row, then the pair checked together. A patch that only
     // turns rollover off is wrong when the row it lands on is a sinking fund,
     // and the schema cannot see that: it reads the patch and the patch alone.
-    const carry = await resolveCarry(tx, before.periodUnit, activeFrom, {
+    const carry = resolveCarry(before.periodUnit, activeFrom, {
       rollover: parsed.rollover ?? before.rollover,
       rolloverCap:
         parsed.rolloverCap === undefined ? before.rolloverCap : (parsed.rolloverCap ?? null),
@@ -822,8 +828,7 @@ export async function deleteBudgetPlan(
  * target and a date is a sinking fund because of what it says, not because
  * somebody picked the words from a list.
  */
-async function resolveCarry(
-  executor: Pick<DbTransaction, "execute">,
+function resolveCarry(
   periodUnit: BudgetPeriodUnit,
   activeFrom: string,
   input: {
@@ -864,9 +869,7 @@ async function resolveCarry(
   // Snapped like both ends of the window, and for the same reason: a fund
   // divides what is left by the periods left, so the date it is needed by has
   // to be one of them. Any day inside a period names that period.
-  const targetDate = input.targetDate
-    ? await truncatePeriod(executor, periodUnit, input.targetDate)
-    : null;
+  const targetDate = input.targetDate ? periodStartOf(periodUnit, input.targetDate) : null;
   if (targetDate !== null && targetDate < activeFrom) {
     throw validationError(
       `A sinking fund cannot be needed before it starts saving. This one starts in ${periodInWords(periodUnit, activeFrom)} and is needed by ${periodInWords(periodUnit, targetDate)}.`,
@@ -912,26 +915,6 @@ async function resolveCarry(
   };
 }
 
-/**
- * The first day of the period a date falls in, worked out by PostgreSQL rather
- * than in JavaScript.
- *
- * Because the report grid is `date_trunc` and this has to agree with it exactly.
- * Working out the start of an ISO week in JavaScript is a different function
- * from the one PostgreSQL runs, and the two disagreeing would put a limit on a
- * different Monday from its spending.
- */
-async function truncatePeriod(
-  executor: Pick<DbTransaction, "execute">,
-  periodUnit: BudgetPeriodUnit,
-  date: string,
-): Promise<string> {
-  const result = await executor.execute(
-    sql`select date_trunc(${PERIOD_UNITS[periodUnit]}, ${date}::date)::date as start`,
-  );
-  return String(result.rows[0]!.start);
-}
-
 export async function setBudgetEntry(
   actor: Actor,
   input: unknown,
@@ -942,7 +925,7 @@ export async function setBudgetEntry(
   return withTransaction(transaction, async (tx) => {
     await lockCategoryNamespace(tx, actor);
     const target = await requireBudgetableTarget(tx, actor, parsed);
-    const periodStart = await truncatePeriod(tx, parsed.periodUnit, parsed.periodStart);
+    const periodStart = periodStartOf(parsed.periodUnit, parsed.periodStart);
     const [before] = await tx
       .select()
       .from(budgetEntries)
@@ -1128,7 +1111,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   // the wrong answer arrived at silently and on the path most people take. A
   // start that was asked for is honored as it stands, the way every other
   // report clips to the window rather than to the period.
-  const start = parsed.start ?? (await truncatePeriod(getDb(), parsed.periodUnit, asOf));
+  const start = parsed.start ?? periodStartOf(parsed.periodUnit, asOf);
   if (start > asOf) {
     return {
       periodUnit: parsed.periodUnit,
@@ -1149,47 +1132,41 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
       ? start
       : carrying.map((plan) => plan.activeFrom).reduce((a, b) => (a < b ? a : b), start);
 
-  const unit = PERIOD_UNITS[parsed.periodUnit];
   // The same ceiling the reports draw, and for the same reason: a decade of
   // weeks is thousands of periods nobody can read and a reply nobody wants to
   // hold in memory, and over MCP it is megabytes of context.
-  const gridRows = await getDb().execute(
-    sql`${gridQuery(parsed.periodUnit, start, asOf)} limit ${MAX_REPORT_BUCKETS + 1}`,
-  );
-  if (gridRows.rows.length > MAX_REPORT_BUCKETS) {
+  const unit = parsed.periodUnit;
+  if (
+    periodsBetween(unit, periodStartOf(unit, start), periodStartOf(unit, asOf)) >=
+    MAX_REPORT_BUCKETS
+  ) {
     throw validationError(
-      `That range needs more than ${MAX_REPORT_BUCKETS} ${parsed.periodUnit} periods, which is the most a budget report will draw. Ask for a coarser period or a shorter range.`,
+      `That range needs more than ${MAX_REPORT_BUCKETS} ${unit} periods, which is the most a budget report will draw. Ask for a coarser period or a shorter range.`,
       { limit: MAX_REPORT_BUCKETS },
     );
   }
+  const reported = periodsCovering(unit, start, asOf);
   // The day the figures actually stop at, which is the end of the last period
   // shown or today, whichever comes first. Not the end that was asked for:
   // whole periods mean a range ending on the tenth still counts the whole
   // month, and reporting the tenth as the day used was the report describing
   // itself wrongly.
-  const lastPeriodEnd = String(gridRows.rows[gridRows.rows.length - 1]?.period_end ?? asOf);
+  const lastPeriodEnd = reported.at(-1)?.end ?? asOf;
   const countedTo = lastPeriodEnd < today ? lastPeriodEnd : today;
   const archived = archivedExclusion(actor.userId, parsed.includeArchived);
   // Every period the carry has to be folded over: the ones being reported, and
   // the ones before them that the carry came through. Bounded, and the bound is
   // reported rather than assumed — see `MAX_ROLLOVER_PERIODS`.
-  const foldPeriods =
-    foldFrom < start
-      ? (await getDb().execute(sql`${gridQuery(parsed.periodUnit, foldFrom, countedTo)}`)).rows.map(
-          (row) => String(row.bucket_start),
-        )
-      : gridRows.rows.map((row) => String(row.bucket_start));
+  const foldPeriods = periodsCovering(unit, foldFrom, countedTo);
   // The first period actually being reported, which is a period start and not
   // the date that was asked for. `start` may be any day inside its period —
   // that is the whole point of a grid of whole periods — so comparing the two
   // as strings dropped the first period of every report whose start was not the
   // first of a month.
-  const firstReported = String(gridRows.rows[0]?.bucket_start ?? start);
-  const clipped = foldPeriods.length > MAX_ROLLOVER_PERIODS + gridRows.rows.length;
-  const folded = clipped
-    ? foldPeriods.slice(foldPeriods.length - (MAX_ROLLOVER_PERIODS + gridRows.rows.length))
-    : foldPeriods;
-  const queryStart = folded[0] ?? start;
+  const firstReported = reported[0]?.key ?? start;
+  const clipped = foldPeriods.length > MAX_ROLLOVER_PERIODS + reported.length;
+  const folded = foldPeriods.slice(-(MAX_ROLLOVER_PERIODS + reported.length));
+  const queryStart = folded[0]?.start ?? start;
 
   const result = await getDb().execute(sql`
     ${withClause(
@@ -1207,7 +1184,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
       // deleted entry and every collapsed split.
       sql`spend as (
         select
-          date_trunc(${unit}, p.date)::date as period_start,
+          ${periodStartSql(unit, sql`p.date`)} as period_start,
           case when p.leg_id is not null then l.category_id else t.category_id end
             as category_id,
           p.currency,
@@ -1232,7 +1209,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
           -- spending against the whole month's limit, under a heading naming
           -- the whole month. Bounded above by today as well, because money
           -- dated later has not moved.
-          and p.date >= date_trunc(${unit}, ${queryStart}::date)::date
+          and p.date >= ${queryStart}::date
           and p.date <= ${countedTo}::date
           ${archived.filter}
         group by 1, 2, 3
@@ -1423,7 +1400,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   const incomeRows = await getDb().execute(sql`
     ${withClause(archived.cte)}
     select
-      date_trunc(${unit}, p.date)::date::text as period_start,
+      ${periodStartSql(unit, sql`p.date`)}::text as period_start,
       p.currency as currency,
       (-sum(p.amount))::text as income
     from posting p
@@ -1432,11 +1409,8 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
     ${archived.join}
     where p.user_id = ${actor.userId}
       -- One period earlier than the fold's first, because a share-of-income
-      -- plan's first period asks about the calendar period before it. Bounded
-      -- by stepping one day back off this period's start and truncating,
-      -- which is previous-period-start in every unit, including quarters,
-      -- where interval arithmetic has no word for the step.
-      and p.date >= date_trunc(${unit}, date_trunc(${unit}, ${queryStart}::date) - interval '1 day')::date
+      -- plan's first period asks about the calendar period before it.
+      and p.date >= ${addPeriods(unit, queryStart, -1)}::date
       and p.date <= ${countedTo}::date
       ${archived.filter}
     group by 1, 2
@@ -1484,8 +1458,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
     with grid as (${gridQuery(parsed.periodUnit, queryStart, asOf)}),
     deltas as (
       select
-        greatest(date_trunc(${unit}, p.date)::date, date_trunc(${unit}, ${queryStart}::date)::date)
-          as bucket,
+        greatest(${periodStartSql(unit, sql`p.date`)}, ${queryStart}::date) as bucket,
         p.currency as currency,
         sum(p.amount) as delta
       from posting p
@@ -1836,74 +1809,17 @@ async function rolloverPlans(actor: Actor, periodUnit: BudgetPeriodUnit) {
 type CarryingPlan = Awaited<ReturnType<typeof rolloverPlans>>[number];
 
 /**
- * The start of the period before this one.
+ * The folded figures, written onto the rows the report's own query read.
  *
- * Same license as `periodsBetween`: the argument is a period start PostgreSQL
- * produced, so stepping back is arithmetic rather than a second opinion about
- * where periods begin. A week is seven days back; the others move whole
- * months on a first-of-month date, which no month length can bend.
- */
-function previousPeriodStart(unit: BudgetPeriodUnit, start: string): string {
-  if (unit === "week") {
-    const date = new Date(`${start}T00:00:00Z`);
-    date.setUTCDate(date.getUTCDate() - 7);
-    return date.toISOString().slice(0, 10);
-  }
-  const [year, month] = start.split("-").map(Number) as [number, number];
-  const months = unit === "year" ? 12 : unit === "quarter" ? 3 : 1;
-  const index = year * 12 + (month - 1) - months;
-  const backYear = Math.floor(index / 12);
-  const backMonth = (index % 12) + 1;
-  return `${String(backYear).padStart(4, "0")}-${String(backMonth).padStart(2, "0")}-01`;
-}
-
-/**
- * How many whole periods separate two period starts.
- *
- * Both arguments are period starts that PostgreSQL produced, so this is
- * subtraction rather than a second opinion about where a period begins — which
- * is the thing `truncatePeriod` exists to keep out of JavaScript. A week is
- * seven days whatever the calendar does; the other three are months apart.
- */
-export function periodsBetween(unit: BudgetPeriodUnit, from: string, to: string): number {
-  if (unit === "week") {
-    const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
-    return Math.round(days / 7);
-  }
-  const [fromYear, fromMonth] = from.split("-").map(Number) as [number, number, number];
-  const [toYear, toMonth] = to.split("-").map(Number) as [number, number, number];
-  const months = (toYear - fromYear) * 12 + (toMonth - fromMonth);
-  return unit === "year" ? months / 12 : unit === "quarter" ? months / 3 : months;
-}
-
-/**
- * The carry, folded forward one period at a time.
- *
- * The whole of rollover, sinking funds and envelopes is this loop. A period's
- * available money is its own limit plus what the period before handed it; what
- * it does not spend, it hands on; what it overspends, it hands on as a debt.
- * Nothing is stored, so turning rollover off tomorrow leaves no rows behind and
- * no figure that has to be recomputed.
- *
- * Three things it is careful about:
- *
- * A period with no active rollover plan breaks the chain rather than passing
- * the carry through it. A budget that ended in March and another that starts in
- * September are two budgets, and joining them across the gap would hand six
- * months of "unspent" to a plan that never saw them.
- *
- * A cap applies in both directions and is applied to what is handed on rather
- * than to what was available, so a period that overspends by more than the cap
- * hands forward the cap's worth of debt and no more.
- *
- * A sinking fund's own limit is worked out here rather than read from the row,
- * because it depends on the carry: what is still needed, over the periods left.
- * That is why it cannot be a column and why the fold is the only place it can
- * live.
+ * The arithmetic is `foldBudget`'s and none of it is here: this finds each
+ * budget's row in each period, hands over what was spent and what somebody set
+ * by hand, and copies back the answer. A period the query returned nothing for
+ * is still folded over, because a fund with nothing spent and nothing budgeted
+ * keeps what it had.
  */
 function foldRollover(
   periods: Map<string, BudgetPeriodView>,
-  ordered: readonly string[],
+  ordered: readonly Period[],
   carrying: readonly CarryingPlan[],
   unit: BudgetPeriodUnit,
   income: ReadonlyMap<string, string>,
@@ -1923,68 +1839,24 @@ function foldRollover(
 
   for (const [key, plans] of byTarget) {
     const [kind, targetId, currency] = key.split(":") as ["category" | "group", string, string];
-    let carry = decimal(ZERO);
-    // What earlier periods of this same budget did, which is what the derived
-    // rules are about: an average of what was spent, a step up from what was
-    // budgeted, a share of what came in.
-    const history: ReturnType<typeof decimal>[] = [];
-    let previousLimit: string | null = null;
-    for (const periodStart of ordered) {
-      const plan = plans.find(
-        (candidate) =>
-          candidate.activeFrom <= periodStart &&
-          (candidate.activeTo === null || candidate.activeTo >= periodStart),
-      );
-      if (!plan) {
-        carry = decimal(ZERO);
-        history.length = 0;
-        previousLimit = null;
-        continue;
-      }
-      const period = periods.get(`${periodStart}:${currency}`);
-      const row: BudgetPeriodRow | BudgetGroupRow | undefined =
-        kind === "group"
-          ? period?.groups.find((candidate) => candidate.groupId === targetId)
-          : period?.rows.find((candidate) => candidate.categoryId === targetId);
-      // A period the query returned nothing for still moves the carry: a fund
-      // with nothing spent and nothing budgeted keeps what it had.
-      const carriedIn = plan.rollover ? canonicalDecimal(carry) : null;
-      let limit = row?.limit === null || row?.limit === undefined ? ZERO : row.limit;
-      // An override is an amount somebody typed for this period, and no rule
-      // outranks that. Every derived rule steps aside for one.
-      if (row?.source !== "entry" && plan.amountRule !== "fixed") {
-        limit = derivedAmount(plan, unit, periodStart, carry, {
-          history,
-          income: income.get(`${periodStart}:${currency}`) ?? null,
-          previousLimit,
-          // Looked up per period rather than threaded through the loop: the
-          // income before a period is a fact about the calendar, not about
-          // this budget's history, so a plan's first period reads the real
-          // period before it — the income query reaches one period earlier
-          // than the fold for exactly this line. Threading it also went wrong
-          // in both directions: a first period read null and budgeted
-          // nothing, and a plan resuming after a gap read the last period the
-          // previous plan saw, however long ago that was.
-          previousIncome:
-            income.get(`${previousPeriodStart(unit, periodStart)}:${currency}`) ?? null,
-        });
-      }
-      previousLimit = limit;
-      const available = plan.rollover ? decimal(limit).plus(carry) : decimal(limit);
-      const actual = decimal(row?.actual ?? ZERO);
-      const capped = applyCap(available.minus(actual), plan.rolloverCap);
-      if (row) {
-        row.carriedIn = carriedIn;
-        row.limit = limit;
-        row.available = canonicalDecimal(available);
-        row.remaining = canonicalDecimal(available.minus(actual));
-        row.carriedOut = plan.rollover ? canonicalDecimal(capped) : null;
-        row.priority = plan.priority;
-      }
-      // What this period spent, kept for the trailing averages that will ask
-      // about it a few periods from now.
-      history.push(actual);
-      carry = plan.rollover ? capped : decimal(ZERO);
+    const rowIn = (period: Period): BudgetPeriodRow | BudgetGroupRow | undefined => {
+      const view = periods.get(`${period.key}:${currency}`);
+      return kind === "group"
+        ? view?.groups.find((candidate) => candidate.groupId === targetId)
+        : view?.rows.find((candidate) => candidate.categoryId === targetId);
+    };
+    const folded = foldBudget(unit, plans, ordered, (period) => {
+      const row = rowIn(period);
+      return {
+        spent: row?.actual ?? ZERO,
+        entry: row?.source === "entry" ? row.limit : null,
+        previousIncome: income.get(`${addPeriods(unit, period.key, -1)}:${currency}`) ?? null,
+      };
+    });
+    for (const { period, plan, limit, ...figures } of folded) {
+      const row = rowIn(period);
+      if (plan === null || !row) continue;
+      Object.assign(row, figures, { limit, priority: plan.priority });
     }
   }
 }
@@ -2032,112 +1904,6 @@ function allocateByPriority(periods: Map<string, BudgetPeriodView>) {
     }
     period.unfunded = canonicalDecimal(unfunded);
   }
-}
-
-/** A carry held inside its cap, in both directions, or left alone without one. */
-function applyCap(carry: ReturnType<typeof decimal>, cap: string | null) {
-  if (cap === null) return carry;
-  const limit = decimal(cap);
-  if (carry.cmp(limit) > 0) return limit;
-  if (carry.cmp(limit.times(-1)) < 0) return limit.times(-1);
-  return carry;
-}
-
-/**
- * The amount a rule works out for one period.
- *
- * Four rules and one shape: each answers "what should this period budget",
- * from figures the report has already read. None of them is a mode anybody
- * picked — the row carries a lookback, a percentage or a target, and that is
- * what makes it the rule it is.
- *
- * The order they are tried in does not matter, because the constraints make
- * them mutually exclusive; the `switch` is exhaustive so a rule added later
- * fails to compile rather than falling through to a fixed amount.
- */
-function derivedAmount(
-  plan: CarryingPlan,
-  unit: BudgetPeriodUnit,
-  periodStart: string,
-  carry: ReturnType<typeof decimal>,
-  context: {
-    history: readonly ReturnType<typeof decimal>[];
-    income: string | null;
-    previousLimit: string | null;
-    previousIncome: string | null;
-  },
-): string {
-  switch (plan.amountRule) {
-    case "sinking_fund":
-      return sinkingFundAmount(plan, unit, periodStart, carry);
-    case "trailing_average": {
-      // The finished periods before this one, and never this one: a period is
-      // not part of its own average, or the budget would chase the spending it
-      // is meant to be measuring. Fewer periods than asked for is the honest
-      // answer early in a budget's life — averaging over the periods that
-      // exist beats treating the ones before it started as zeroes.
-      const window = context.history.slice(-(plan.ruleLookback ?? 1));
-      if (window.length === 0) return canonicalDecimal(plan.amount);
-      const total = window.reduce((sum, value) => sum.plus(value), decimal(ZERO));
-      const average = total.div(window.length);
-      // Spending is signed and a refunded period can end up negative. A budget
-      // of less than nothing is not a budget, so the floor is zero.
-      return average.cmp(0) <= 0 ? ZERO : canonicalDecimal(average);
-    }
-    case "incremental": {
-      // The first period is the amount as typed. The step is what happens
-      // *between* periods, so applying it to the first would budget more than
-      // the number somebody put in the box that asked for the first period's
-      // amount — which is what the form and the guide both promise.
-      if (context.previousLimit === null) return canonicalDecimal(plan.amount);
-      const step = decimal(plan.rulePercent ?? ZERO)
-        .div(100)
-        .plus(1);
-      const next = decimal(context.previousLimit).times(step);
-      return next.cmp(0) <= 0 ? ZERO : canonicalDecimal(next);
-    }
-    case "percent_of_income": {
-      // The period before, not this one. A share of a period still running is
-      // a figure that changes every time somebody looks at it, and a budget
-      // that moves while you are spending against it is not a budget.
-      if (context.previousIncome === null) return ZERO;
-      const share = decimal(context.previousIncome).times(
-        decimal(plan.rulePercent ?? ZERO).div(100),
-      );
-      return share.cmp(0) <= 0 ? ZERO : canonicalDecimal(share);
-    }
-    case "fixed":
-      return canonicalDecimal(plan.amount);
-  }
-}
-
-/**
- * What a sinking fund puts aside this period: what is still needed, over the
- * periods left to need it in.
- *
- * Nothing once the fund is full, and everything still missing once the target
- * period has arrived — a fund that is short on the day it is needed asks for
- * the shortfall rather than a share of it.
- */
-function sinkingFundAmount(
-  plan: CarryingPlan,
-  unit: BudgetPeriodUnit,
-  periodStart: string,
-  carry: ReturnType<typeof decimal>,
-) {
-  if (plan.targetAmount === null || plan.targetDate === null) return ZERO;
-  const periodsLeft = periodsBetween(unit, periodStart, plan.targetDate) + 1;
-  // Past its date, a fund asks for nothing at all. The money is either still
-  // there or it was spent on the thing it was for; either way the date has gone
-  // and another one is another budget. Without this a fund that was spent asked
-  // for its whole target again, every period, forever.
-  if (periodsLeft <= 0) return ZERO;
-  const needed = decimal(plan.targetAmount).minus(carry);
-  if (needed.cmp(0) <= 0) return ZERO;
-  // The period it is needed in asks for whatever is still short rather than a
-  // share of it.
-  if (periodsLeft === 1) return canonicalDecimal(needed);
-  return canonicalDecimal(needed.div(periodsLeft));
 }
 
 /** Which other period units this person has budgets in. */

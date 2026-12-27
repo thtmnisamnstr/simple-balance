@@ -31,7 +31,7 @@ import {
   gridQuery,
   idList,
   isUnfiledRow,
-  PERIOD_UNITS,
+  periodStartSql,
   withClause,
 } from "./report-sql.js";
 
@@ -135,7 +135,7 @@ function bucketExpression(
   if (bucket === "none") {
     return sql`case when ${column} < ${start}::date then null else ${start}::date end`;
   }
-  return sql`case when ${column} < ${start}::date then null else date_trunc(${PERIOD_UNITS[bucket]}, ${column})::date end`;
+  return sql`case when ${column} < ${start}::date then null else ${periodStartSql(bucket, column)} end`;
 }
 
 /**

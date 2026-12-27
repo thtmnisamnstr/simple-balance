@@ -239,9 +239,8 @@ describe("the first of the last few periods", () => {
     expect(periodsBack("month", "2026-03-31", 1)).toBe("2026-03-01");
     expect(periodsBack("month", "2026-03-31", 2)).toBe("2026-02-01");
     expect(periodsBack("month", "2026-03-31", 15)).toBe("2025-01-01");
-    expect(periodsBack("week", "2026-03-31", 3)).toBe("2026-03-17");
-    // Some day in the quarter, which the report truncates to its first.
-    expect(periodsBack("quarter", "2026-03-31", 2)).toBe("2025-12-01");
+    expect(periodsBack("week", "2026-03-31", 3)).toBe("2026-03-16");
+    expect(periodsBack("quarter", "2026-03-31", 2)).toBe("2025-10-01");
     expect(periodsBack("year", "2026-03-31", 4)).toBe("2023-01-01");
   });
 });

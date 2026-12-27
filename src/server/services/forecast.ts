@@ -13,6 +13,12 @@ import {
   resolveEntrySide,
 } from "../../shared/domain.js";
 import { normalizeHumanName } from "../../shared/names.js";
+import {
+  addPeriods,
+  periodsBetween,
+  periodsCovering,
+  periodStartOf,
+} from "../../shared/periods.js";
 import type { Occurrence } from "../../shared/recurrence-dates.js";
 import {
   addDays,
@@ -31,12 +37,12 @@ import {
   stagedTransactions,
   transactions,
 } from "../db/schema.js";
-import { otherUnits, periodsBetween } from "./budgets.js";
+import { otherUnits } from "./budgets.js";
 import { preferredCategory } from "./categories.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { ruleOf } from "./recurrences.js";
-import { gridQuery, PERIOD_UNITS } from "./report-sql.js";
+import { periodStartSql } from "./report-sql.js";
 import {
   duplicateClaims,
   halvesOfTransfer,
@@ -217,36 +223,12 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   const parsed = forecastQuerySchema.parse(input);
   const { timezone, defaultCurrency } = await getPreferences(actor);
   const from = todayIn(timezone);
-  const unit = PERIOD_UNITS[parsed.periodUnit];
+  const unit = parsed.periodUnit;
 
-  // The periods being projected, on the same grid every other report uses, so a
-  // forecast month and a budget month are the same month.
-  const gridRows = await getDb().execute(sql`
-    ${gridQuery(parsed.periodUnit, from, from)}
-  `);
-  const firstBucket = String(gridRows.rows[0]?.bucket_start ?? from);
-  // The horizon, stepped by PostgreSQL rather than by JavaScript, for the same
-  // reason every other period boundary in this product is: the start of an ISO
-  // week is a different function in the two languages, and a forecast whose
-  // weeks began on a different Monday from the budget's would be unreadable.
-  //
-  // `quarter` is the one unit `interval` will not parse, so a quarter is three
-  // months here. `date_trunc` knows the word and interval arithmetic does not.
-  const interval = parsed.periodUnit === "quarter" ? "month" : parsed.periodUnit;
-  const multiple = parsed.periodUnit === "quarter" ? 3 : 1;
-  const step = sql`((${multiple} * n) || ' ${sql.raw(interval)}')`;
-  const nextStep = sql`((${multiple} * (n + 1)) || ' ${sql.raw(interval)}')`;
-  const horizon = await getDb().execute(sql`
-    select
-      (date_trunc(${unit}, ${firstBucket}::date) + (${step})::interval)::date as bucket_start,
-      (date_trunc(${unit}, ${firstBucket}::date) + (${nextStep})::interval
-        - interval '1 day')::date as period_end
-    from generate_series(0, ${parsed.periods - 1}) as n
-  `);
-  const periods = horizon.rows.map((row) => ({
-    start: String(row.bucket_start),
-    end: String(row.period_end),
-  }));
+  // The periods being projected, from the one place that says where a period
+  // starts, so a forecast month and a budget month are the same month.
+  const firstBucket = periodStartOf(unit, from);
+  const periods = periodsCovering(unit, from, addPeriods(unit, firstBucket, parsed.periods - 1));
   const through = periods.at(-1)?.end ?? from;
 
   // What this period has already spent, by category, so the first period's
@@ -317,11 +299,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     // is not part of its own average — the same rule `trailing_average` follows
     // in `budgets.ts`, and the two must agree or the product answers one
     // question about one category with two numbers.
-    const lookbackStart = await getDb().execute(sql`
-      select (date_trunc(${unit}, ${firstPeriod.start}::date)
-        - ((${parsed.lookback * multiple} || ' ${sql.raw(interval)}')::interval))::date as start
-    `);
-    const historyFrom = String(lookbackStart.rows[0]?.start ?? firstPeriod.start);
+    const historyFrom = addPeriods(unit, firstPeriod.start, -parsed.lookback);
     // What every average below is divided by: the finished periods in the window
     // that this ledger existed for. One number for the whole ledger, because a
     // period in which nothing was spent is a period of spending nothing. It was
@@ -339,12 +317,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     const countedFrom = first?.date && first.date > historyFrom ? first.date : historyFrom;
     const periodsCounted = Math.max(
       1,
-      (
-        await getDb().execute(sql`
-          select count(*)::int as periods
-          from (${gridQuery(parsed.periodUnit, countedFrom, addDays(firstPeriod.start, -1))}) as g
-        `)
-      ).rows.map((row) => Number(row.periods))[0] ?? 1,
+      periodsBetween(unit, periodStartOf(unit, countedFrom), firstPeriod.start),
     );
     const spendingRows = await getDb().execute(sql`
       select
@@ -543,7 +516,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   const dated = await getDb().execute(sql`
     with entry as (
       select
-        date_trunc(${unit}, p.date)::date as period_start,
+        ${periodStartSql(unit, sql`p.date`)} as period_start,
         p.currency as currency,
         case when archived.id is null then a.system_kind::text else 'equity' end as kind,
         case
@@ -987,7 +960,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
           ? decimal(plan.amount).times(
               decimal("1")
                 .plus(decimal(plan.rulePercent ?? ZERO).div(100))
-                .pow(periodsBetween(parsed.periodUnit, plan.activeFrom, period.start)),
+                .pow(periodsBetween(unit, plan.activeFrom, period.start)),
             )
           : decimal(plan.amount);
       };
