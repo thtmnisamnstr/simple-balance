@@ -207,7 +207,9 @@ What the names alone do not say:
   carries no `amount_rule`: that is derived from which parameter a row sets and
   is never asked for (`AGENTS.md`). `targetRepeatMonths` is new in 0.2.3 and is
   written only for a fund that repeats, so 0.2.2 refuses a file with one and
-  still reads one from somebody who has none.
+  still reads one from somebody who has none. With it, `targetDate` is a day the
+  bill is due and may be before `activeFrom`, which a reader has to accept: a
+  bill of the 31st changed part-way through is counted from the last 31st.
 - **An entry carries its own amounts.** A deposit or a withdrawal has `amount`;
   a transfer has both `sourceAmount` and `destinationAmount`, always, including
   where the currencies match, because a conversion's rate is implied by the two

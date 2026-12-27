@@ -26,7 +26,6 @@ const parsed = (value: string) => (URL.canParse(value) ? new URL(value) : null);
 /** No host is longer, and a query string may hold one that is. */
 const hostOf = (url: URL) => url.host.slice(0, 253) || "somewhere with no host";
 
-/** Where an agent asks to be sent back to, once its registration or request was taken. */
 export function warnOfRedirect(redirectUri: string) {
   const url = parsed(redirectUri);
   if (!url) {
@@ -42,7 +41,6 @@ export function warnOfRedirect(redirectUri: string) {
   }
 }
 
-/** Which server an agent said it wanted, once it was let in to this one. */
 export function warnOfResource(resources: readonly string[], baseUrl: string) {
   const here = new URL(baseUrl);
   for (const resource of resources) {

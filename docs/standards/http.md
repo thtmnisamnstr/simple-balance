@@ -482,7 +482,8 @@ period sends all three, and a caller that prints the name as a day prints the
 wrong one. A write takes the name or any day in the period, and one of the two
 is always meant: the first day of a calendar month is read as that month's name,
 and any other day as the period holding it. A budget's `targetDate` is the
-exception, being the day money is needed by, and so are `start` and `end` in a
+exception, being the day money is needed by, or for a bill that comes back any
+day it is due, one before the budget starts included, and so are `start` and `end` in a
 query: those are days and never names. `monthStartDay` on `PUT /api/v1/preferences` is what
 changes them, from the next month to begin, and saving the same day again
 changes nothing. *Checked by:* `tests/integration/month-start-budgets.integration.test.ts`
