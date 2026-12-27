@@ -315,6 +315,28 @@ test("a category is set in under its group beside a menu as it is on a wide scre
   expect(under! - group!).toBeGreaterThanOrEqual(12);
 });
 
+test("a cell given a line of its own is not held to a column's width", async () => {
+  for (const width of [390, 820]) {
+    await open(page, "/categories", width);
+    const cut = await page
+      .getByRole("combobox", { name: /^How .+ is budgeted$/ })
+      .evaluateAll((selects) =>
+        (selects as HTMLSelectElement[]).flatMap((select) => {
+          const style = getComputedStyle(select);
+          const pen = document.createElement("canvas").getContext("2d")!;
+          pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const words = select.selectedOptions[0]!.textContent;
+          const room =
+            select.clientWidth -
+            Number.parseFloat(style.paddingLeft) -
+            Number.parseFloat(style.paddingRight);
+          return pen.measureText(words).width > room ? [words] : [];
+        }),
+      );
+    expect(cut, `${width}px`).toEqual([]);
+  }
+});
+
 test("setting budgets shows the amount without a swipe wherever the rows are a table", async () => {
   for (const width of [1060, 1100, 1180]) {
     await open(page, "/budgets/set-up", width);

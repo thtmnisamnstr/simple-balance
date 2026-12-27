@@ -6335,10 +6335,17 @@ polyline.chart-line {
     position: static;
     order: 2;
     min-width: 0;
-    max-width: 100%;
     padding: 0;
     border: 0;
     overflow-wrap: anywhere;
+  }
+  /* The cap on a column is not one on a line. Written as heavily as the cap,
+     which otherwise wins. */
+  :is(.table-card, .stacked-rows)
+    .data-table:not(.ledger-import-records)
+    tbody
+    :is(td, th[scope="row"]) {
+    max-width: 100%;
   }
   /* In the margin the row leaves for it, so every line of the row starts under
      the first and none starts under the box. Its margins take back its width
