@@ -73,6 +73,7 @@ repeat the first mistake.
 | `adoptClient` | A registration again, copied from the table 0.2.2 reads; it runs before the client naming itself has been authenticated |
 | `exchangeTokens` | The token endpoint has a code or a token in hand and no session; whose it is comes off the row it finds |
 | `reconcileArchivedAccountClosings` | A repair of somebody's postings, run at startup rather than by a request |
+| `repairMispostedEntries` | The same for entries a 0.2.2 server posted in the wrong place, at startup and on the scheduler's tick |
 | `revokeAllConnectedApps` | The exception below: a `userId`, reached from a session or a password reset rather than from a request naming one |
 | `userForStripeCustomer` | A lookup from a Stripe customer id to the person it belongs to, which is how the webhook finds an actor at all |
 | `applyStripeDelivery` | The same delivery, claimed and written in one transaction |

@@ -35,7 +35,7 @@ contract breaks, which is not the same as when the app does.
 | `src/server/api.ts` | HTTP transport. Resolves the user from Better Auth and calls services. |
 | `src/server/mcp.ts` | MCP transport. Exposes tools and filters them by OAuth scope. |
 | `src/server/stream.ts` | The other way the HTTP transport may answer: progress frames on the response doing the work, for the two writes long enough to need one. It frames and paces; the service decides what is in a frame. |
-| `src/server/recurrence-scheduler.ts` | The loop, and the only thing that acts unasked. One tick sweeps twice: for recurrences that have come due, and for reminders and proposal notices that are owed. Replicas divide both sweeps by claiming rows, so there is no leader. |
+| `src/server/recurrence-scheduler.ts` | The loop, and the only thing that goes on acting unasked. One tick sweeps for recurrences that have come due, and for reminders and proposal notices that are owed. Replicas divide both sweeps by claiming rows, so there is no leader. The housekeeping rides the same tick: old idempotency records, entries a 0.2.2 server posted in the wrong place, and subscriptions Stripe stopped telling us about. |
 | `src/server/scheduler.ts` | That loop as an entrypoint of its own, for a deployment that has split the single container up. It serves nothing but its own health checks. |
 | `src/server/mail.ts` | The one place mail is sent from, and the one place that decides whether this deployment can send any. |
 | `src/server/metrics.ts` | Every number the process publishes about itself, in one `prom-client` registry, and the rules that keep a label from naming anybody. `/metrics` serves it, and nothing else in the process knows a backend exists. |
@@ -120,6 +120,15 @@ it did to an account is the sum of its postings there, and its income and
 spending belong to the account the entry is on, whose posting names no leg. The
 leg's amount is signed only then, because a pension taken out of pay runs
 against the deposit it is part of.
+
+A server of the last release may still be running while a deployment changes
+over, and 0.2.2 has never heard of a leg in an account or of a balance
+adjustment. An entry of either kind that it edits or restores says what it said
+and is posted to income or expense. So the API looks for those as it starts and
+the scheduler on every tick, across every ledger at once, and appends what each
+lacks, in a transaction of its own under the locks any write to that entry
+takes. An entry that is right is never written to, and one put right has a line
+in its history saying so.
 
 Balances come from postings and nothing else. No query reads a running total off
 an account row.

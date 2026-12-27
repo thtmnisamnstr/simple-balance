@@ -54,6 +54,7 @@ const operationWords: Record<string, string> = {
   update: "edited",
   delete: "deleted",
   restore: "restored",
+  repair: "put right: an older version of the server had recorded part of it in the wrong place",
   archive: "archived",
   unarchive: "restored from the archive",
   revoke: "disconnected",

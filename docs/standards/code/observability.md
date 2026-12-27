@@ -535,7 +535,7 @@ and `tests/integration/scheduler-metrics.integration.test.ts`.
 **House, and the shape for anything that runs on a timer.** A count of ticks
 cannot tell a scheduler that stopped an hour ago from one that is quiet without
 a window chosen to match the interval. A timestamp can: now minus it is how
-long since the last success, whatever the interval. So each of the four sweeps
+long since the last success, whatever the interval. So each of the five sweeps
 a tick runs stamps `scheduler_last_success_timestamp_seconds{sweep}` when it
 runs to the end (`ranToTheEnd`, `src/server/recurrence-scheduler.ts:121-123`),
 and the process publishes `scheduler_enabled` and
@@ -548,11 +548,11 @@ obvious one:
 - **Inside the sweep's own `try`, after it resolved, and never in a
   `finally`.** A sweep that threw on every tick would otherwise read fresh
   forever, which is the stopped scheduler the series exists to show.
-- **Per sweep, not per tick.** The three after the proposals each have their
+- **Per sweep, not per tick.** The four after the proposals each have their
   own `try`, so a reminder sweep failing for a week sits beside proposals that
   succeed every five minutes, and one stamp at the end of the tick would call
   that tick healthy. A proposal step that throws ends the tick before the
-  others run, and then none of the four is stamped.
+  others run, and then none of the five is stamped.
 - **A sweep that returned because it is switched off is stamped.** Billing
   where nothing is sold, retention left at forever: it ran to the end. Left
   unstamped it reads as a sweep that stopped on the day the process started,
@@ -560,7 +560,8 @@ obvious one:
   finds itself off is `outcome="off"` on `idempotency_sweeps_total` and
   `billing_sweeps_total`. A billing sweep with failed rows — Stripe down — also
   ran to the end, and its failures are `billing_sweeps_total{outcome="failed"}`
-  and `stripe_request_failures_total`.
+  and `stripe_request_failures_total`. So did a pass that met an entry it could
+  not put right, which is `posting_repairs_total{outcome="failed"}`.
 - **Unix seconds.** `time()` answers in seconds, and a stamp in milliseconds
   makes `time()` minus it a large negative number no threshold ever crosses.
 
@@ -576,7 +577,7 @@ there.
 *Checked by:* `tests/recurrence-scheduler.test.ts`, "what the scheduler
 publishes about itself", on a frozen clock: the enabled and disabled values,
 exact seconds, an off sweep stamped and read through the alert expression
-itself, each of the four throwing, and an earlier stamp surviving a later
+itself, each of the five throwing, and an earlier stamp surviving a later
 failure. `tests/integration/scheduler-metrics.integration.test.ts` reads
 `scheduler_enabled` and the interval off the real process.
 

@@ -3,6 +3,7 @@ import app from "./api.js";
 import { getConfig, isRegistrationClosed, isRegistrationOpenToAnyone } from "./config.js";
 import { closeDb } from "./db/client.js";
 import { reconcileArchivedAccountClosings } from "./services/accounts.js";
+import { repairMispostedEntries } from "./services/posting-repairs.js";
 import { runMigrations } from "./db/migrate.js";
 import { checkMailTransport, closeMail } from "./mail.js";
 import { isLocalBootstrapOpen } from "./auth-policy.js";
@@ -33,6 +34,19 @@ async function main() {
       `Re-closed ${reclosed} archived account(s) that were holding a balance ` +
         "on a date the dashboard had already stopped counting.",
     );
+  }
+  // Caught here because looking is a query over every ledger, and a start that
+  // failed on it would keep everybody out over somebody's two figures.
+  try {
+    const { repaired } = await repairMispostedEntries();
+    if (repaired) {
+      log.info(
+        `Put right ${repaired} entr${repaired === 1 ? "y" : "ies"} an older version of the ` +
+          "server had recorded in the wrong place.",
+      );
+    }
+  } catch (error) {
+    log.failure("Could not look for entries an older version recorded in the wrong place", error);
   }
   const relay = await checkMailTransport();
   // Stripe's two prices, checked at boot so an id from the wrong mode or the

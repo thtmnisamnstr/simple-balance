@@ -6390,6 +6390,28 @@
           "method": "btree",
           "with": {}
         },
+        "transaction_unfiled_adjustment_idx": {
+          "name": "transaction_unfiled_adjustment_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"ledger_transaction\".\"adjustment\" and \"ledger_transaction\".\"category_id\" is null and \"ledger_transaction\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "transaction_user_import_origin_unique": {
           "name": "transaction_user_import_origin_unique",
           "columns": [

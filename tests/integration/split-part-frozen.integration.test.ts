@@ -31,6 +31,7 @@ import {
 import { createCategory, mergeCategories } from "../../src/server/services/categories.js";
 import { mergePayees } from "../../src/server/services/payees.js";
 import { getLoan } from "../../src/server/services/loans.js";
+import { repairMispostedEntries } from "../../src/server/services/posting-repairs.js";
 import { commitStages, createStage, getStage } from "../../src/server/services/staging.js";
 import {
   bulkDeleteTransactions,
@@ -42,6 +43,7 @@ import {
   updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
+import { writtenBy022 } from "./support/written-by-0-2-2.js";
 
 const integration = describe.skipIf(!process.env.TEST_DATABASE_URL);
 const database = scratchDatabase("split_part_frozen");
@@ -211,6 +213,21 @@ integration("a part of a split on a frozen account", () => {
     await thaw();
     await expect(commit()).resolves.toMatchObject({
       committed: [{ stagedId: staged.id }],
+    });
+  });
+
+  /**
+   * A frozen account is read like any other, so a figure an older server left
+   * wrong on one is wrong on every page, and nobody has to unfreeze it to have
+   * the server put its own mistake right.
+   */
+  it("is put back where an older server took it from, frozen or not", async () => {
+    await writtenBy022(actor, payment.id);
+    expect(await getAccount(actor, mortgage)).toMatchObject({ balance: "-300000" });
+    expect(await repairMispostedEntries()).toMatchObject({ repaired: 1, failed: 0 });
+    expect(await getAccount(actor, mortgage)).toMatchObject({
+      balance: "-299728.8",
+      frozen: true,
     });
   });
 

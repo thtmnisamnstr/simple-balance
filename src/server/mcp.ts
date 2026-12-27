@@ -1596,7 +1596,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List activity history",
         description:
-          "List append-only ledger activity: every write, whether it came from the browser (web), an agent over MCP (mcp), a program over HTTP (http), or the recurrence scheduler (schedule). actorSource says which, and clientName names the agent. Narrow it to one agent with clientId, or to one transaction's history with transactionId.",
+          "List append-only ledger activity: every write, whether it came from the browser (web), an agent over MCP (mcp), a program over HTTP (http), or the server's own schedule (schedule), which proposes recurring transactions and puts right an entry an older version of the server recorded in the wrong place. actorSource says which, and clientName names the agent. Narrow it to one agent with clientId, or to one transaction's history with transactionId.",
         inputSchema: auditListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(auditEventResultSchema)),
         annotations: readAnnotations,

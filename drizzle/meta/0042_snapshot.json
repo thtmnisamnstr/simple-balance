@@ -1,5 +1,5 @@
 {
-  "id": "7706292a-6cc5-48fb-b7a4-75d50eebb1e1",
+  "id": "ff5f0ff8-210d-47ff-9d00-472e11e5cb62",
   "prevId": "7721118c-3b2b-46c4-94d9-7facf2e9522e",
   "version": "7",
   "dialect": "postgresql",
@@ -6455,6 +6455,28 @@
           ],
           "isUnique": false,
           "where": "\"ledger_transaction\".\"destination_external_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transaction_unfiled_adjustment_idx": {
+          "name": "transaction_unfiled_adjustment_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"ledger_transaction\".\"adjustment\" and \"ledger_transaction\".\"category_id\" is null and \"ledger_transaction\".\"deleted_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

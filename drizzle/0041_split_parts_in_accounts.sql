@@ -15,6 +15,12 @@
 -- one transaction commits. Only a split has rows here, so it is a fraction of
 -- the tables `0026` measured.
 --
+-- The third index is on the entries, over the adjustments nobody has filed. The
+-- column is `0039`'s, and the index is here because what reads it is: the server
+-- looks through those, and through the parts in accounts, for what a 0.2.2
+-- server posted in the wrong place. It reads `ledger_transaction` once, which is
+-- the scan `0026` measured, and on a ledger coming from 0.2.2 indexes nothing.
+--
 -- The checks on the legs are added NOT VALID, which holds every row written from
 -- here on and reads none: the narrower amount check held what is there already,
 -- and no row can name an account in a column that has just been added. They name
@@ -34,6 +40,7 @@ ALTER TABLE "transaction_leg" ADD COLUMN "external_id" text;--> statement-breakp
 ALTER TABLE "transaction_leg" ADD CONSTRAINT "transaction_leg_account_owner_fk" FOREIGN KEY ("user_id","account_id") REFERENCES "public"."ledger_account"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "transaction_leg_user_account_idx" ON "transaction_leg" USING btree ("user_id","account_id","transaction_id") WHERE "transaction_leg"."account_id" is not null;--> statement-breakpoint
 CREATE INDEX "transaction_leg_external_id_idx" ON "transaction_leg" USING btree ("user_id","external_id") WHERE "transaction_leg"."external_id" is not null;--> statement-breakpoint
+CREATE INDEX "transaction_unfiled_adjustment_idx" ON "ledger_transaction" USING btree ("user_id","id") WHERE "ledger_transaction"."adjustment" and "ledger_transaction"."category_id" is null and "ledger_transaction"."deleted_at" is null;--> statement-breakpoint
 ALTER TABLE "ledger_account" ADD CONSTRAINT "ledger_account_loan_check" CHECK (("interest_rate" is null or "interest_rate" >= 0)
         and ("loan_payment" is null or "loan_payment" > 0)
         and ("loan_payment_extras" is null or "loan_payment_extras" >= 0)

@@ -272,6 +272,20 @@
   "Uncategorized", and reports give adjustments a line of their own. A transfer
   has no counter-account side and so is never one, and neither is a split with
   every part in an account (`onlyMovesMoney` in `src/shared/domain.ts`).
+- A 0.2.2 server knows neither of those two things, and one that edits, restores
+  or mass edits such an entry posts the part in an account, or the adjustment's
+  other half, to income or expense. The entry goes on saying what it said, so
+  `repairMispostedEntries` (`src/server/services/posting-repairs.ts`) finds one by
+  what its postings lack of that, and appends the difference through the function
+  a restore posts through, which is the only place that says where a leg goes.
+  It runs as the API starts and on every tick of the scheduler, because a new
+  replica starts before the last old one stops. It is the server putting its own
+  mistake right and no edit of anybody's: the entry's `version` stays, a frozen
+  account is written to, an archived one is closed again, and the history says
+  what happened, as `repair` by `schedule`. One that is right is never written to,
+  a deleted one is left as it is, and one that no entry here may say, such as a
+  payment taken from the loan its own principal is on, is logged by its id and
+  left for a person. It goes once no supported upgrade starts from 0.2.2.
 - A reconciliation says what somebody agreed an account held on a day, and
   changes no entry. A tick is a (transaction, account) pair, so a transfer is
   ticked on each account by itself, a loan payment on checking and on the loan,
@@ -721,9 +735,10 @@
   `0040` adds one nullable column to the budgets and a check that reads them
   once, a row per budget. `0041` adds two nullable columns to the legs and four
   columns to the accounts, a foreign key and two partial indexes on columns that
-  are empty when it runs, and checks on both tables; its header says what each
-  costs. `0042` adds one empty table, of the days somebody's months start on,
-  distributed as `0030`'s is.
+  are empty when it runs, checks on both tables, and a partial index on the
+  entries, of the adjustments nobody has filed, which reads them once; its header
+  says what each costs. `0042` adds one empty table, of the days somebody's
+  months start on, distributed as `0030`'s is.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on

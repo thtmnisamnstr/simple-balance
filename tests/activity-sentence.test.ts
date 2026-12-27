@@ -21,6 +21,9 @@ describe("activitySentence", () => {
     expect(activitySentence({ operation: "payee_merge", entityType: "transaction" })).toBe(
       "transaction moved to another payee by a merge",
     );
+    expect(activitySentence({ operation: "repair", entityType: "transaction" })).toBe(
+      "transaction put right: an older version of the server had recorded part of it in the wrong place",
+    );
     expect(activitySentence({ operation: "budgetPlan.create", entityType: "budget_plan" })).toBe(
       "budget plan created",
     );

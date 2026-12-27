@@ -101,6 +101,7 @@ import { type SortPlan, keysetAfter, ordered } from "./sorting.js";
 import {
   type AccountFreeze,
   accountFreeze,
+  NOTHING_FROZEN,
   assertAccountsWritable,
   readAccountFreeze,
   ensureSystemAccount,
@@ -1371,6 +1372,48 @@ export async function prepareTransaction(
   return assertBalanced(
     buildPreparedTransaction(actor, canonicalDraft, accountMap, systemAccounts, namedKinds),
   );
+}
+
+/** An entry prepared from what it says already, on accounts and categories archived since or not. */
+const prepareAsStored = (
+  tx: DbTransaction,
+  actor: Actor,
+  row: TransactionRow,
+  legs: readonly TransactionLegRow[],
+  options: Pick<PrepareTransactionOptions, "heldSide" | "freeze">,
+) =>
+  prepareTransaction(tx, actor, transactionToDraft(row, legs), {
+    ...options,
+    storedTemplateId: row.templateId,
+    allowedArchivedAccountIds: new Set(heldAccountIds(row, legs)),
+    allowedArchivedCategoryIds: new Set(
+      [row.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
+        (categoryId): categoryId is string => categoryId !== null,
+      ),
+    ),
+  });
+
+/**
+ * Appends what a live entry's postings lack of what it says, and hands back
+ * what was added: nothing at all for one that is right. No label or leg is
+ * written.
+ *
+ * Nothing counts as frozen here. A plan closes an account to changes somebody
+ * makes to what it holds, and this makes none: it puts back what the entry has
+ * said all along.
+ */
+export async function repostAsStored(
+  tx: DbTransaction,
+  actor: Actor,
+  row: TransactionRow,
+  legs: readonly TransactionLegRow[],
+) {
+  const prepared = await prepareAsStored(tx, actor, row, legs, {
+    heldSide: (await heldSides(tx, actor, [row.id])).get(row.id),
+    freeze: NOTHING_FROZEN,
+  });
+  const legIds = prepared.legs.map((leg) => leg.id ?? null);
+  return repostTransaction(tx, actor, row.id, withLegIds(prepared.postings, legIds, row.id));
 }
 
 export async function createTransactionWithinTx(
@@ -3421,20 +3464,13 @@ export async function setTransactionDeleted(
     const legs = (await legsByTransaction(tx, actor, [id])).get(id) ?? [];
     let restored: (typeof postings.$inferInsert)[] = [];
     if (!deleted) {
-      const prepared = await prepareTransaction(tx, actor, transactionToDraft(updated, legs), {
-        storedTemplateId: updated.templateId,
+      const prepared = await prepareAsStored(tx, actor, updated, legs, {
         // One given another category while it was deleted posted nothing for it,
         // so its postings say where the category before that one had it, and the
         // one it has now decides instead.
         heldSide: (await relabeledSinceDeleted(tx, actor, id))
           ? undefined
           : (await heldSides(tx, actor, [id])).get(id),
-        allowedArchivedAccountIds: new Set(heldAccountIds(updated, legs)),
-        allowedArchivedCategoryIds: new Set(
-          [updated.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
-            (categoryId): categoryId is string => categoryId !== null,
-          ),
-        ),
       });
       const legIds = await resyncLegs(tx, actor, id, prepared.legs);
       restored = withLegIds(prepared.postings, legIds, id);

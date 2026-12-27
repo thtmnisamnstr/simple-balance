@@ -579,7 +579,7 @@ export const schedulerTicks = new Counter({
 
 export const schedulerTickDuration = new Histogram({
   name: `${prefix}scheduler_tick_duration_seconds`,
-  help: "How long one scheduler tick took, all four sweeps together.",
+  help: "How long one scheduler tick took, all five sweeps together.",
   // Out past the request set, to the default interval. A tick runs the billing
   // sweep too, up to fifty subscriptions each read from Stripe, and a Stripe
   // read can take half a minute to give up, so minutes are a reading rather
@@ -622,8 +622,14 @@ export const schedulerTickInterval = new Gauge({
   registers: [registry],
 });
 
-/** The four jobs a tick runs, in the order it runs them. */
-export const SCHEDULER_SWEEPS = ["recurrences", "reminders", "idempotency", "billing"] as const;
+/** The five jobs a tick runs, in the order it runs them. */
+export const SCHEDULER_SWEEPS = [
+  "recurrences",
+  "reminders",
+  "idempotency",
+  "repairs",
+  "billing",
+] as const;
 export type SchedulerSweep = (typeof SCHEDULER_SWEEPS)[number];
 
 /**
@@ -672,6 +678,20 @@ export const reminderSweeps = new Counter({
 export const idempotencySweeps = new Counter({
   name: `${prefix}idempotency_sweeps_total`,
   help: "Idempotency records the retention sweep removed, by outcome.",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+/**
+ * Entries a 0.2.2 server had posted in the wrong place, by what became of them.
+ *
+ * `repaired` going up long after an upgrade is a 0.2.2 replica that is still
+ * running, and `failed` is an entry somebody has to open. The pass the API makes
+ * as it starts is counted with the scheduler's.
+ */
+export const postingRepairs = new Counter({
+  name: `${prefix}posting_repairs_total`,
+  help: "Entries an older version of the server had posted in the wrong place, by outcome.",
   labelNames: ["outcome"] as const,
   registers: [registry],
 });

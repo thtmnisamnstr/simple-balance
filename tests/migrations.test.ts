@@ -601,8 +601,12 @@ describe("migration baseline", () => {
     expect(statements.match(/\bDROP\b[^;]*/gi)).toEqual([
       `DROP CONSTRAINT "transaction_leg_amount_check"`,
     ]);
+    // Every index is over rows that cannot be there yet: columns this adds, and
+    // a marker `0039` added in the same upgrade.
     for (const [index] of statements.matchAll(/CREATE (?:UNIQUE )?INDEX[^;]*/g)) {
-      expect(index).toMatch(/WHERE "\w+"\."(account_id|external_id)" is not null$/);
+      expect(index).toMatch(
+        /WHERE "\w+"\.("(account_id|external_id)" is not null$|"adjustment" and )/,
+      );
     }
     expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
   });

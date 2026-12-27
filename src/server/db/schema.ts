@@ -845,6 +845,13 @@ export const transactions = pgTable(
     index("transaction_destination_external_id_idx")
       .on(table.userId, table.destinationExternalId)
       .where(sql`${table.destinationExternalId} is not null`),
+    // The adjustments nobody has filed, which `repairMispostedEntries` looks
+    // through on every tick of the scheduler, in every ledger at once.
+    index("transaction_unfiled_adjustment_idx")
+      .on(table.userId, table.id)
+      .where(
+        sql`${table.adjustment} and ${table.categoryId} is null and ${table.deletedAt} is null`,
+      ),
     // One entry per origin per ledger, which is the rule an import's skip
     // rests on, held where two concurrent imports cannot both pass it.
     // Unique rather than only indexed because the skip is a read and a read

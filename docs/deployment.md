@@ -69,7 +69,7 @@ than warning about.
 | `DIRECT_DATABASE_URL` | `DATABASE_URL` | A second connection string that bypasses a transaction pooler. Only needed when PgBouncer or similar sits in front; see below. It carries a password, so it also takes a `DIRECT_DATABASE_URL_FILE`. |
 | `CSV_MAX_BYTES` | `10485760` | Largest CSV accepted for import, 10 MB by default. Ceiling 104857600. |
 | `CSV_MAX_ROWS` | `10000` | Most rows accepted from one CSV. Ceiling 10000, which is also the most rows one mass edit, commit, or delete covers, so an import always fits in a single review-queue action. |
-| `RECURRENCE_SCHEDULER` | `true` | Whether this process runs the schedule at all: proposing recurring transactions, sending the reminders and proposal notices that go by email, and — where Stripe is configured — the twelve-hourly sweep that re-reads subscriptions Stripe stopped telling us about. Turn it off on replicas that serve the API when a separate scheduler container owns the job; it has to be on **somewhere**, or a delivery Stripe gave up on leaves somebody on a plan they canceled. The process warns at startup while Stripe is configured and this is off. A value other than `true` or `false` refuses to start, because the wrong setting is otherwise silent. |
+| `RECURRENCE_SCHEDULER` | `true` | Whether this process runs the schedule at all: proposing recurring transactions, sending the reminders and proposal notices that go by email, putting right what a 0.2.2 server still running beside this one posts in the wrong place, and — where Stripe is configured — the twelve-hourly sweep that re-reads subscriptions Stripe stopped telling us about. Turn it off on replicas that serve the API when a separate scheduler container owns the job; it has to be on **somewhere**, or a delivery Stripe gave up on leaves somebody on a plan they canceled. The process warns at startup while Stripe is configured and this is off. A value other than `true` or `false` refuses to start, because the wrong setting is otherwise silent. |
 | `RECURRENCE_TICK_SECONDS` | `300` | How often it looks for work that has come due, meaning both a recurrence to propose and a reminder to send. Latency only for a recurrence: whatever a missed tick leaves behind, the next one catches up. A reminder whose moment passed is not sent late, so this is also how close to the requested time a reminder lands. Ceiling 3600. |
 | `RECURRENCE_CATCH_UP_LIMIT` | `50` | Most occurrences one recurrence catches up in one tick. Nothing is dropped; a tick that hits the cap comes straight back rather than waiting out the interval. Ceiling 500. |
 | `RECURRENCE_CLAIM_LIMIT` | `500` | Most recurrences examined in one tick. Ceiling 5000. |
@@ -1618,8 +1618,8 @@ memory alert below is the one that matters.
 
 #### The scheduler
 
-Whether anything runs it, and whether each of its four sweeps — recurrences,
-reminders, idempotency and billing — has finished lately. A sweep switched off
+Whether anything runs it, and whether each of its five sweeps — recurrences,
+reminders, idempotency, repairs and billing — has finished lately. A sweep switched off
 still counts as finished, so a deployment that sells nothing is not a stuck
 billing sweep; one that threw leaves its last timestamp where it was, and the
 gap grows. `simple_balance_scheduler_tick_interval_seconds` publishes the

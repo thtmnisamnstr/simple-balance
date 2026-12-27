@@ -32,6 +32,10 @@ const NO_ACTOR_TO_TAKE = new Map([
     "reconcileArchivedAccountClosings",
     "A repair of somebody's postings, run at startup rather than by a request",
   ],
+  [
+    "repairMispostedEntries",
+    "The same shape: entries a 0.2.2 server posted in the wrong place, looked for at startup and on the scheduler's tick",
+  ],
   ["pruneAbandonedClients", "A scheduled sweep of OAuth clients nobody completed"],
   [
     "registerOauthClient",

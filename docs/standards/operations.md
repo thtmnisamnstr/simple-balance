@@ -1396,7 +1396,8 @@ answer the MCP surface gives for a tool outside a token's scope.
 Both entrypoints mount it, and the reason is worth stating because a split
 deployment gets it wrong by omission: the API reports requests, tool calls,
 ledger writes and its pool, and the scheduler reports ticks, proposals,
-reminders, mail, the idempotency sweep and the billing reconciliation sweep.
+reminders, mail, the idempotency sweep, the repairs and the billing
+reconciliation sweep.
 Scraping only the API watches the process that does none of the scheduled work.
 Every series carries `component="api"` or `component="scheduler"` so the two
 never collide. Which one runs the schedule differs by profile — a single

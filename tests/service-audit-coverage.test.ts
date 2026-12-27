@@ -62,6 +62,8 @@ describe("every exported service write", () => {
       "A helper that posts an account's balance out to equity. The entity being changed is the account, and the archive and restore that call this write the audit row for it; a second row here would record the same event twice under a name nobody uses.",
     repostTransaction:
       "The same shape one table along: it works out the delta per account, currency and date and appends it. Its callers — the edit, the delete, the restore — each audit the transaction, which is the entity a person reads back.",
+    repostAsStored:
+      "The function above, given what a live entry says already. `repairMispostedEntries` is what calls it, and audits the entry it put right.",
     prepareTransaction:
       "Resolves a draft into the rows a transaction needs, including creating a category somebody named. It is reached only from a create or an edit, and both audit the transaction and the category creation inside it with the operation that says how it happened.",
     validateDraft:
