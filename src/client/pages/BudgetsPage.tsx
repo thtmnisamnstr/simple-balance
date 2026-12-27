@@ -227,9 +227,10 @@ function PeriodActions({
 
 /**
  * Why what is left to assign is not what somebody has. Each reason only where it
- * holds: a month nobody has budgeted yet has every figure the same.
+ * holds: a month nobody has budgeted yet has every figure the same. Not "less
+ * than", because a loan left out makes all their accounts together the smaller.
  */
-function whyLess(
+function whyNotAll(
   period: { toAssign: string | null; perimeter: string },
   leftOut: readonly { name: string }[] | undefined,
 ) {
@@ -246,7 +247,7 @@ function whyLess(
         : "",
   ].filter(Boolean);
   return reasons.length
-    ? ` It is less than you have in all your accounts ${reasons.join(", and ")}.`
+    ? ` It is not the total of all your accounts, ${reasons.join(", and ")}.`
     : null;
 }
 
@@ -563,6 +564,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
         }),
         method: "PUT",
       }),
+    onMutate: () => {
+      setRowOutcome("");
+      setRowRefusal("");
+    },
     onSuccess: () => {
       setError("");
       setOverride(null);
@@ -1506,7 +1511,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       </strong>
                       , out of {roundedMoney(period.perimeter, period.currency)} in the accounts
                       this budget is about.
-                      {whyLess(period, leftOut)}
+                      {whyNotAll(period, leftOut)}
                     </>
                   )}
                 </span>
@@ -1789,7 +1794,10 @@ export default function BudgetsPage({ session }: { session: Session }) {
                                     aria-label={`${roundedMoney(
                                       row.actual,
                                       period.currency,
-                                    )} of ${roundedMoney(row.limit, period.currency)} spent`}
+                                    )} of ${roundedMoney(
+                                      row.available ?? row.limit,
+                                      period.currency,
+                                    )} spent`}
                                   >
                                     <span
                                       style={{

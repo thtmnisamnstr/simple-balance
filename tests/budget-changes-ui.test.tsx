@@ -389,6 +389,24 @@ describe("changing a budget from one month on", () => {
     expect(said.closest(".alert")).toHaveFocus();
   });
 
+  /** "Groceries is $425.00 every month" stood over a November somebody had since made $300. */
+  it("takes down what the last change said once one month's own amount is saved", async () => {
+    const writes = serve({});
+    press("Set amount", await rowOf("Groceries"));
+    let dialog = within(screen.getByRole("dialog", { name: "Groceries, November 2026" }));
+    fireEvent.click(dialog.getByRole("radio", { name: "From November 2026 on" }));
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "425.00" } });
+    press("Save amount", dialog);
+    await screen.findByText(/^Groceries is \$425\.00 every month/);
+
+    press("Set amount", await rowOf("Groceries"));
+    dialog = within(screen.getByRole("dialog", { name: "Groceries, November 2026" }));
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "300.00" } });
+    press("Save override", dialog);
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(screen.queryByText(/^Groceries is \$425\.00 every month/)).toBeNull();
+  });
+
   it("is not offered for a budget that works its amount out", async () => {
     serve({ plans: [plan({ amountRule: "trailing_average", lookbackPeriods: 3 })] });
     press("Set amount", await rowOf("Groceries"));

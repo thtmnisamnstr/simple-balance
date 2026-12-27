@@ -206,6 +206,27 @@ describe("the budgets page", () => {
     expect(screen.getByText("No budget")).toBeInTheDocument();
   });
 
+  /** Drawn a third full and called within budget, it was read out as $300 of $200. */
+  it("describes a bar by what it is drawn against, which is what the row may spend", async () => {
+    const carried = {
+      ...report.periods[0]!.rows[0]!,
+      limit: "200",
+      carriedIn: "700",
+      available: "900",
+      actual: "300",
+      remaining: "600",
+    };
+    stub({
+      ...report,
+      periods: [{ ...report.periods[0]!, rows: [carried, report.periods[0]!.rows[2]!] }],
+    });
+    renderBudgets();
+    const bar = async (name: RegExp) =>
+      within((await screen.findByRole("rowheader", { name })).closest("tr")!).getByRole("img");
+    expect(await bar(/Groceries/)).toHaveAccessibleName("$300.00 of $900.00 spent");
+    expect(await bar(/Transport/)).toHaveAccessibleName("$10.00 of $100.00 spent");
+  });
+
   it("shows the limit, the spending and what is left for each category", async () => {
     stub();
     renderBudgets();
@@ -1287,6 +1308,21 @@ describe("what a budget's figures and rows say about themselves", () => {
     expect(await screen.findByText(/your budgets have claimed the rest\./)).toBeInTheDocument();
   });
 
+  /** With a $250,000 loan left out, $400 is far more than all their accounts come to. */
+  it("does not call it less than somebody has, which a loan left out makes untrue", async () => {
+    const checking = { id: "Checking", name: "Checking", currency: "USD", inBudget: true };
+    serveBudgets({
+      report: reportWithGroups({}, { toAssign: "400", perimeter: "1000" }),
+      accounts: [checking, { ...checking, id: "Mortgage", name: "Mortgage", inBudget: false }],
+    });
+    renderBudgets();
+    const said = await screen.findByText(/because Mortgage is not in the budget\./);
+    expect(said).toHaveTextContent(
+      "It is not the total of all your accounts, because your budgets have claimed the rest, and because Mortgage is not in the budget.",
+    );
+    expect(said).not.toHaveTextContent(/less than/);
+  });
+
   it("gives no reason for a figure that is all there is", async () => {
     const untouched = reportWithGroups({}, { toAssign: "1000", perimeter: "1000" });
     const checking = { id: "Checking", name: "Checking", currency: "USD", inBudget: true };
@@ -1294,7 +1330,7 @@ describe("what a budget's figures and rows say about themselves", () => {
     const first = renderBudgets();
     const said = await screen.findByText(/in the accounts this budget is about\./);
     // The accounts answer after the figures do.
-    await waitFor(() => expect(said).not.toHaveTextContent("It is less than"));
+    await waitFor(() => expect(said).not.toHaveTextContent("It is not the total"));
     first.unmount();
 
     serveBudgets({
@@ -1304,7 +1340,7 @@ describe("what a budget's figures and rows say about themselves", () => {
     renderBudgets();
     expect(
       await screen.findByText(
-        /It is less than you have in all your accounts because Roth IRA is not in the budget\./,
+        /It is not the total of all your accounts, because Roth IRA is not in the budget\./,
       ),
     ).toBeInTheDocument();
   });
