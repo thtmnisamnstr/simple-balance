@@ -10,6 +10,7 @@ import {
   MAX_ENTRY_TAGS,
   MAX_TRANSFER_MATCHES,
   transactionDraftSchema,
+  transactionTypes,
   transferMatchQuerySchema,
   type Actor,
   type DuplicateSideKind,
@@ -924,7 +925,7 @@ const whereReadable = <T extends z.ZodType>(field: T) => field.nullish().catch(n
  * line back out of it.
  */
 const besideTheLineSchema = z.object({
-  type: whereReadable(z.enum(["deposit", "withdrawal", "transfer"])),
+  type: whereReadable(z.enum(transactionTypes)),
   date: whereReadable(isoDateSchema),
   payee: whereReadable(z.string()),
   description: whereReadable(z.string()),

@@ -887,14 +887,14 @@ const settledElsewhere = sql`(
 const partHasItsLine = (userId: string, wentInto: SQL, part: SQL) => sql`(
   select case
       when ${part}.arrived = any(${part}.parts) then
-        count(*) >= cardinality(${part}.parts)
-        or count(*) filter (where went.arrived = ${part}.arrived)
+        count(*)::int >= cardinality(${part}.parts)
+        or count(*) filter (where went.arrived = ${part}.arrived)::int
           >= cardinality(array_positions(${part}.parts, ${part}.arrived))
         or coalesce(bool_or(
           went.arrived <> all(${part}.parts)
           and went.arrived = ${part}.total
         ), false)
-      else count(*) > 0
+      else count(*)::int > 0
     end
   from (
     select case went.draft ->> 'type'
