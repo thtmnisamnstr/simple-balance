@@ -195,8 +195,8 @@ that opened or restored accounts, they are the oldest of the earlier choice and
 those accounts. That costs no write at all, which is what makes a subscription
 lapsing at three in the morning correct rather than merely handled.
 
-Archiving is a different thing and stays one: an archived account already
-refuses every write, so it is never frozen and uses up none of the three.
+Archiving is a different thing and stays one: an archived account already takes
+no new entry, so it is never frozen and uses up none of the three.
 
 ## The prices, and what they actually net
 

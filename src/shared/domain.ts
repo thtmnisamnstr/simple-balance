@@ -5079,7 +5079,7 @@ export function resolveEntitlement(input: {
  * it must, and the sentence must be the same one.
  *
  * The message names three moves because all three work. Archiving frees a
- * place, since an archived account refuses every write already and so uses
+ * place, since an archived account takes no new entry already and so uses
  * none; deleting frees one for an account nothing has been posted to, which is
  * the only kind that may be deleted at all; and upgrading lifts the limit.
  * Under the old counting policy archiving freed nothing and only upgrading was
@@ -5157,7 +5157,7 @@ export type FreezableAccount = {
  * costing no write at all. Choosing overwrites it, and the rule then never
  * reaches for the ordering again because the count already fits.
  *
- * **Archived accounts are outside this.** They already refuse every write, so
+ * **Archived accounts are outside this.** They already take no new entry, so
  * freezing one would change nothing, and letting one hold a slot would mean
  * somebody with three archived accounts could not use the one they still have.
  */

@@ -960,10 +960,10 @@ file again.*, the page's own button, and an agent is told to call
   offered, since the decisions are gone with the browser that held them.
 
 **Binding, places.** `AGENTS.md`: "Archived accounts are outside all of it:
-they already refuse every write (a move's own writes excepted, which close them
-again), so they are never frozen and use up none of the places." So on a plan
-that keeps a limited number of accounts in use,
-the accounts a file would create live are counted against the free places, and
+they already take no new entry, and correcting or deleting one they hold closes
+them at zero again, as a move's own writes do, so they are never frozen and use
+up none of the places." So on a plan that keeps a limited number of accounts in
+use, the accounts a file would create live are counted against the free places, and
 the person names which of them arrive archived (`arriveArchived`). None is
 named for them. `places` carries the arithmetic — `needed` is the accounts
 arriving live less the places free, never below zero — and the add is refused

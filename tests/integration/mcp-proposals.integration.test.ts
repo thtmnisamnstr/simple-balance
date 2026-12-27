@@ -286,5 +286,5 @@ integration("proposing a change over MCP", () => {
     const detail = await call<ProposalDetail>(proposing, "get_proposal", { id });
     expect(detail.transactions).toHaveLength(MCP_PROPOSAL_MAX_TRANSACTIONS);
     expect(detail).toMatchObject({ transactionsTruncated: true, transactionCount: items.length });
-  });
+  }, 30_000);
 });

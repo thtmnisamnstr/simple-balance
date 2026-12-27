@@ -612,6 +612,11 @@ across a restart, so the allowance is one allowance however many processes serve
 the deployment. Which address they are counted against depends on `TRUST_PROXY`;
 see the reverse proxy section.
 
+Requests that carry a token, to `/api/v1` and to `/mcp`, are not limited. A token
+is signed and far too long to guess, so a bad one costs the server a little work
+and gains nobody anything. A deployment that wants a limit there sets it on its
+proxy.
+
 ## Sending mail
 
 Set `SMTP_HOST` and `MAIL_FROM` and two things switch on together: people can

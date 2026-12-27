@@ -609,8 +609,9 @@
   free place like any restore. Refusing that left somebody who had downgraded
   with accounts they could read and could not tidy away, which is a penalty
   rather than a limit. Archived accounts are outside all of it: they already
-  refuse every write (a move's own writes excepted, which close them again), so
-  they are never frozen and use up none of the places.
+  take no new entry, and correcting or deleting one they hold closes them at zero
+  again, as a move's own writes do, so they are never frozen and use up none of
+  the places.
   **The choice is made once.** An account
   in use stays in use until it is archived or deleted, and only then may a
   frozen one take its place — `activeAccountChange` is that rule, and

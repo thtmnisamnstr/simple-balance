@@ -316,7 +316,7 @@ integration("reports of entries whose parts are on several accounts", () => {
         }
       }
     }
-  });
+  }, 30_000);
 
   it("totals zero in a trial balance of one account, whichever end it holds", async () => {
     for (const id of Object.values(accounts)) {

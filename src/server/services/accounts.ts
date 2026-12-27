@@ -941,7 +941,7 @@ export async function accountFreeze(
  * How many of somebody's accounts are holding a place right now.
  *
  * Live accounts minus the frozen ones, which is the same arithmetic the page
- * shows. Archived accounts hold nothing: they refuse every write already, so a
+ * shows. Archived accounts hold nothing: they take no new entry already, so a
  * place spent on one would be a place spent on nothing.
  */
 async function countActiveAccounts(tx: DbTransaction, actor: Actor): Promise<number> {
@@ -1072,7 +1072,7 @@ async function markFittingAccountsActive(tx: DbTransaction, actor: Actor) {
  * nothing to do with what they were editing. The category-group rule in
  * `AGENTS.md` makes the same trade for the same reason.
  *
- * Archived accounts are left alone. They already refuse every write, so a
+ * Archived accounts are left alone. They already take no new entry, so a
  * place spent on one would be a place spent on nothing.
  */
 export async function setActiveAccounts(actor: Actor, input: unknown, transaction?: DbTransaction) {

@@ -371,6 +371,7 @@ touches the same page.
 | A feed of what is coming, for a calendar | [2 votes at Actual][actual-calendar], against 67 for a calendar inside the app |
 | Amounts typed the way a page here writes them in India, Switzerland and in Arabic digits | `12,34,567.89` and `1'234.56` are refused, never misread, beside the same figure shown that way |
 | The last cramped places on a phone | The import preview's status takes a swipe to see, and at 320px the picker that says a group adds up its categories' budgets is cut short |
+| Refuse an odd address or another server's name in an agent's sign-in, after a release that only warns | An agent may register `http` on another machine to come back to, and may name a server that is not this one. Neither gives it anything today |
 | A stated screen reader promise, tested | Blind users choose on it, and no rival read makes one |
 
 ## Deliberately not planned

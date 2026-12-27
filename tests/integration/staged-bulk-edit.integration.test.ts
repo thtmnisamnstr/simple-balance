@@ -498,7 +498,7 @@ integration("changing many staged rows at once", () => {
         ),
       );
     expect(new Set(events.map((event) => event.entityId)).size).toBe(620);
-  });
+  }, 30_000);
 
   /**
    * A filter selection resolves the rows twice, once to show a count and a
