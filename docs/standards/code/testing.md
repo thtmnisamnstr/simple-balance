@@ -268,9 +268,11 @@ PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:55480/ \
   BROWSER_DATABASE_URL=postgresql://... npm run test:browser
 ```
 
-The image's version is `@playwright/test`'s in `package.json`. Two specs fail
-this way and only this way, because each hands the browser a path on the machine
-the specs run on: the file dropped on Import, and the report's downloaded CSV.
+The image's version is `@playwright/test`'s in `package.json`. One spec fails
+this way and only this way, the file dropped on Import, because a drop hands the
+browser a path on the machine the specs run on. A download is read from where
+`saveAs` put it: its own path is on the browser's machine, and asking for that
+failed two more specs and kept the eight after them from running.
 
 **It has to survive being run twice.** It signs up a fresh person per run, and
 on an empty database that person is the first account and lands on the sign-up

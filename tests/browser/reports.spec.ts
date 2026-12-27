@@ -180,7 +180,9 @@ test.describe("reports and saved filters", () => {
     await page.getByRole("button", { name: "Download CSV" }).click();
     const file = await saving;
     expect(file.suggestedFilename()).toBe("categories-2026-04-05.csv");
-    const text = await readFile(await file.path(), "utf8");
+    const saved = test.info().outputPath("report.csv");
+    await file.saveAs(saved);
+    const text = await readFile(saved, "utf8");
     const { data } = Papa.parse<Record<string, string>>(text.replace(/^\ufeff/, ""), {
       header: true,
     });

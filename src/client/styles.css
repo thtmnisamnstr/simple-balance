@@ -6289,13 +6289,14 @@ polyline.chart-line {
     padding-right: 8px;
     padding-left: 8px;
   }
-  /* Held in the frame, which here is the window less the sidebar and what is
-     around it. The room a phone has let a fund's line run 121px past the edge
-     at 820px. */
+  /* Held in the frame, which here is the window less the sidebar, what is
+     around it and a scrollbar, which `vw` counts as room and Linux and Windows
+     do not. The room a phone has let a fund's line run 121px past the edge at
+     820px. */
   .row-words p,
   .budget-year-section span {
     left: 8px;
-    max-width: min(70ch, calc(100vw - 392px));
+    max-width: min(70ch, calc(100vw - 408px));
   }
   .budget-year-section span {
     display: inline-block;

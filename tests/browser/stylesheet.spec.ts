@@ -330,7 +330,8 @@ test("a cell given a line of its own is not held to a column's width", async () 
             select.clientWidth -
             Number.parseFloat(style.paddingLeft) -
             Number.parseFloat(style.paddingRight);
-          return pen.measureText(words).width > room ? [words] : [];
+          // `clientWidth` is a whole number of pixels and the words are not.
+          return pen.measureText(words).width > room + 1 ? [words] : [];
         }),
       );
     expect(cut, `${width}px`).toEqual([]);

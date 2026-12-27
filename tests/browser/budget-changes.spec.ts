@@ -310,7 +310,9 @@ test("the year is every month at once, and a file of it", async () => {
   await page.getByRole("button", { name: "Download CSV" }).click();
   const file = await saving;
   expect(file.suggestedFilename()).toBe(`budgets-${today.slice(0, 4)}.csv`);
-  expect(await readFile(await file.path(), "utf8")).toContain("Groceries");
+  const saved = test.info().outputPath("year.csv");
+  await file.saveAs(saved);
+  expect(await readFile(saved, "utf8")).toContain("Groceries");
 
   await page.getByRole("combobox", { name: "Year" }).selectOption(String(last));
   await expect(page).toHaveURL(new RegExp(`year=${last}`));
