@@ -104,10 +104,10 @@ payment. Staged now marks a row **Possible transfer** where another record, on
 another of your accounts and within ten days, moved the same amount the other
 way. The other record may be waiting too, or in your books already.
 
-**Review N possible transfers** at the top of Staged goes through them. Each row
-is shown beside every record that fits, with none picked, and nothing is joined
-until you say which. Joining leaves one transfer that remembers both banks'
-references, so importing either statement again adds nothing. Say two are
+**Review N rows for transfers** at the top of Staged goes through them.
+Each row is shown beside every record that fits, with none picked, and nothing
+is joined until you say which. Joining leaves one transfer that remembers both
+banks' references, so importing either statement again adds nothing. Say two are
 separate and they are not offered again. Any row's menu can look for its other
 half, and there you can ask for records in another currency, which keep both
 amounts. A joined transfer can be taken apart from its menu, in Staged or in

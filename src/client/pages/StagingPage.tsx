@@ -1357,8 +1357,8 @@ export default function StagingPage() {
             ) : null}
             {transferCount.data ? (
               <Link className="button button-secondary" to={reviewing("transfers")}>
-                <ArrowLeftRight size={16} /> Review {formatCount(transferCount.data)} possible
-                {transferCount.data === 1 ? " transfer" : " transfers"}
+                <ArrowLeftRight size={16} /> Review {formatCount(transferCount.data)}
+                {transferCount.data === 1 ? " row" : " rows"} for transfers
               </Link>
             ) : null}
             <Button onClick={() => setEditing("new")} {...addEntryProps(accounts, frozenRefusal)}>

@@ -188,7 +188,7 @@ export default function TransferMatchesPage() {
   const place = queue.advanceTo ? null : queue.place;
   const header = (
     <PageHeader
-      eyebrow={place ? `Possible transfer ${place}` : "Review queue"}
+      eyebrow={place ? `Possible transfers: row ${place}` : "Review queue"}
       title="Two halves of one transfer"
       description="Money moved between two of your accounts is on both statements. Until you join the two, it counts once as spending and once as income. Nothing is joined until you say so."
       actions={
@@ -363,7 +363,7 @@ export default function TransferMatchesPage() {
                   widen ??
                   (queue.next ? (
                     <Link className="button button-primary" to={queue.next}>
-                      Next possible transfer <ChevronRight size={15} />
+                      Next row <ChevronRight size={15} />
                     </Link>
                   ) : (
                     <Link className="button button-primary" to={queue.back}>

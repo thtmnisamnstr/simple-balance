@@ -180,9 +180,9 @@ the type **Loan** and what you owe today. Then, for each payment:
 The payment is one entry. Your bank's statement finds it as one line, and the
 loan's page lists its part, with what you still owe after it.
 
-If you import the lender's statement too, its line shows only the principal. At the
-top of **Staged**, press **Review 1 possible transfer**, then **Join to this part**,
-and it is not counted a second time.
+If you import the lender's statement too, its line shows only the principal. At
+the top of **Staged**, press **Review 1 row for transfers**, then
+**Join to this part**, and it is not counted a second time.
 
 You can check the loan against the lender's statement as you would
 [any other account](#check-an-account-against-its-statement). Each payment is
@@ -503,8 +503,8 @@ A few things are the same for all of them:
 - Each part of a split arrives as an entry of its own.
 - From every program but Firefly III, a transfer arrives as two rows, the money
   leaving and the money arriving. Staged marks them **Possible transfer**. Press
-  **Review N possible transfers** to join each pair, or they count as spending
-  and as income.
+  **Review N rows for transfers** to join each pair, or they count as
+  spending and as income.
 - Compare each account's balance with the old program's when you are done. If
   one is out by a fixed amount, its opening balance is what to change.
 

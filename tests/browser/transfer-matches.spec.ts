@@ -72,14 +72,14 @@ test("two halves are joined, committed and taken apart from the keyboard", async
   for (const width of [1440, 1050, 900, 820, 390]) {
     await page.setViewportSize({ width, height: 860 });
     await page.goto("/staged");
-    await expect(page.getByRole("link", { name: "Review 2 possible transfers" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Review 2 rows for transfers" })).toBeVisible();
     await expect(page.getByRole("link", { name: /possible duplicate/ })).toBeVisible();
     const overflow = await sidewaysBy(page);
     expect(overflow, `${width}px scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(0);
   }
   await page.setViewportSize({ width: 1280, height: 860 });
 
-  await page.getByRole("link", { name: "Review 2 possible transfers" }).focus();
+  await page.getByRole("link", { name: "Review 2 rows for transfers" }).focus();
   await page.keyboard.press("Enter");
   const join = page.getByRole("button", { name: "Join as one transfer" });
   await expect(join).toBeVisible();
