@@ -320,8 +320,10 @@ integration("changing budgets part-way", () => {
     it("counts a new interval from the bill that is next, and ends on it with none", async () => {
       const books = await openBooks();
       vi.setSystemTime(new Date("2026-10-10T12:00:00Z"));
-      const changedTo = async (targetRepeatMonths: number | null) => {
-        const { id } = await books.category(`Bill every ${targetRepeatMonths}`);
+      const changedTo = async (targetRepeatMonths: number | null, said: object = {}) => {
+        const { id } = await books.category(
+          `Bill every ${targetRepeatMonths} ${Object.keys(said)}`,
+        );
         const plan = await books.budget({ categoryId: id }, "0", {
           rollover: true,
           targetAmount: "600.00",
@@ -331,15 +333,41 @@ integration("changing budgets part-way", () => {
         });
         return updateBudgetPlan(books.actor, plan.id, {
           targetRepeatMonths,
+          ...said,
           appliesFrom: "2026-10-01",
           expectedVersion: plan.version,
         });
       };
-      // Every four months from February is October, which has a 31st.
-      expect(await changedTo(4)).toMatchObject({ targetDate: "2026-10-31" });
+      // Four months before February is October, which has a 31st and no bill.
+      expect(await changedTo(4)).toMatchObject({ targetDate: "2027-02-28" });
       // Every twelve is February again, and no February has one.
       expect(await changedTo(12)).toMatchObject({ targetDate: "2027-02-28" });
       expect(await changedTo(null)).toMatchObject({ targetDate: "2027-02-01" });
+      // Named, it is the date the new interval counts from, and the one it had
+      // is no exception: paid on 31 August, and from here on once a year.
+      const dated = { targetAmount: "600.00", targetDate: "2026-08-31" };
+      expect(await changedTo(12, dated)).toMatchObject({ targetDate: "2026-08-31" });
+    });
+
+    it("makes a fund that saved up once into one that comes back, after its date", async () => {
+      const books = await openBooks();
+      const insurance = await books.category("Insurance");
+      const plan = await books.budget({ categoryId: insurance.id }, "0", {
+        rollover: true,
+        targetAmount: "600.00",
+        targetDate: "2026-04-01",
+      });
+      expect(
+        await updateBudgetPlan(books.actor, plan.id, {
+          targetRepeatMonths: 12,
+          appliesFrom: "2026-06-01",
+          expectedVersion: plan.version,
+        }),
+      ).toMatchObject({ activeFrom: "2026-06-01", targetDate: "2026-04-01" });
+      const [june] = (
+        await getBudgetReport(books.actor, { start: "2026-06-01", end: "2026-06-30" })
+      ).periods;
+      expect(june!.rows[0]!.goal).toMatchObject({ dueDate: "2027-04-01", periodsLeft: 10 });
     });
 
     it("leaves an amount set for one later month where it is", async () => {

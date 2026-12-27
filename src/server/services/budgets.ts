@@ -879,23 +879,6 @@ export async function updateBudgetPlan(
     // and the schema cannot see that: it reads the patch and the patch alone.
     const targetAmount =
       parsed.targetAmount === undefined ? before.targetAmount : (parsed.targetAmount ?? null);
-    const targetDateKept =
-      parsed.targetDate === undefined || parsed.targetDate === before.targetDate;
-    // Refused here and not below, where the words are about a fund being set up
-    // and would say this one starts in the period the change does.
-    if (
-      splitAt !== null &&
-      targetAmount !== null &&
-      targetDateKept &&
-      before.targetDate !== null &&
-      before.targetRepeatMonths === null &&
-      before.targetDate < splitAt
-    ) {
-      throw validationError(
-        `This budget saved up for something needed by ${inWords(before.targetDate)}, and the change starts in ${inWords(splitAt)}. Give it a later date to go on saving, or, to change every period this budget covers, finished ones too, leave out when the change starts.`,
-        { appliesFrom: splitAt, targetDate: before.targetDate, fields: ["targetDate"] },
-      );
-    }
     // Goes with the target it is about. A client from before funds could
     // repeat takes a target off by naming its two halves and nothing else,
     // and refusing that over a field it has never heard of would leave it
@@ -906,6 +889,25 @@ export async function updateBudgetPlan(
         : targetAmount === null
           ? null
           : before.targetRepeatMonths;
+    const targetDateKept =
+      parsed.targetDate === undefined || parsed.targetDate === before.targetDate;
+    // Refused here and not below, where the words are about a fund being set up
+    // and would say this one starts in the period the change does.
+    if (
+      splitAt !== null &&
+      targetAmount !== null &&
+      targetDateKept &&
+      before.targetDate !== null &&
+      before.targetRepeatMonths === null &&
+      // One that comes back from here on is counted from a date that has been.
+      targetRepeatMonths === null &&
+      before.targetDate < splitAt
+    ) {
+      throw validationError(
+        `This budget saved up for something needed by ${inWords(before.targetDate)}, and the change starts in ${inWords(splitAt)}. Give it a later date to go on saving, or, to change every period this budget covers, finished ones too, leave out when the change starts.`,
+        { appliesFrom: splitAt, targetDate: before.targetDate, fields: ["targetDate"] },
+      );
+    }
     const carry = resolveCarry(monthStarts, before.periodUnit, activeFrom, {
       rollover: parsed.rollover ?? before.rollover,
       rolloverCap:
@@ -914,7 +916,12 @@ export async function updateBudgetPlan(
       // The date it has, sent back, is the date it has: a form changing the
       // amount sends both, and by then a bill's first date has often been.
       targetDate: targetDateKept
-        ? dateKept(monthStarts, before, { activeFrom, splitAt, targetRepeatMonths })
+        ? dateKept(monthStarts, before, {
+            activeFrom,
+            splitAt,
+            targetRepeatMonths,
+            dateSent: parsed.targetDate !== undefined,
+          })
         : (parsed.targetDate ?? null),
       // One that saves up once stores a period, and a client that read it sends
       // the same date back. Read as a day, the first of a month that starts on
@@ -1071,7 +1078,12 @@ async function asItStandsIn(
 function dateKept(
   monthStarts: MonthStarts,
   { periodUnit, targetDate, targetRepeatMonths: repeated }: BudgetPlanRow,
-  into: { activeFrom: string; splitAt: string | null; targetRepeatMonths: number | null },
+  into: {
+    activeFrom: string;
+    splitAt: string | null;
+    targetRepeatMonths: number | null;
+    dateSent?: boolean;
+  },
 ) {
   if (targetDate === null || repeated === null) return targetDate;
   const fund = { targetDate, targetRepeatMonths: repeated };
@@ -1079,9 +1091,12 @@ function dateKept(
   if (into.targetRepeatMonths === null) {
     return fundDueFrom(monthStarts, periodUnit, fund, into.activeFrom)!.date;
   }
-  return into.splitAt === null
-    ? targetDate
-    : fundDateCarriedTo(monthStarts, periodUnit, fund, into.splitAt, into.targetRepeatMonths);
+  // Named beside a new interval it is the date that one counts from, and not
+  // only the one a form sent back.
+  if (into.splitAt === null || (into.dateSent && into.targetRepeatMonths !== repeated)) {
+    return targetDate;
+  }
+  return fundDateCarriedTo(monthStarts, periodUnit, fund, into.splitAt, into.targetRepeatMonths);
 }
 
 /** What a stepping budget comes to in one period, through any amounts set by hand on the way. */

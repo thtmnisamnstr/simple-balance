@@ -388,8 +388,11 @@ export function BudgetEditDialog({
               }
             : {}),
           // Both or neither, whichever was touched: a target without its date
-          // is refused before the stored plan is looked at.
-          ...(changed("targetAmount", "targetDate")
+          // is refused before the stored plan is looked at. And with a new
+          // interval, because the date on the form is the one it says the
+          // others are counted from.
+          ...(changed("targetAmount", "targetDate") ||
+          (changed("targetRepeatMonths") && typed.targetRepeatMonths !== "")
             ? {
                 targetAmount: typed.targetAmount,
                 targetDate: fundDateSent(monthStarts, periodUnit, typed),

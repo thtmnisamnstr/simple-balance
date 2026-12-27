@@ -128,7 +128,13 @@ export function fundDateCarriedTo(
   for (let back = 0; back <= 8; back += 1) {
     const [year, month] = dueDateAfter(next, repeatMonths, -back).split("-") as [string, string];
     if (Number(year) < 1) break;
-    if (daysInMonth(Number(year), Number(month)) >= Number(day)) return `${year}-${month}-${day}`;
+    if (daysInMonth(Number(year), Number(month)) < Number(day)) continue;
+    const date = `${year}-${month}-${day}`;
+    // Coming round more often from here on, it can have one of these before the
+    // next and in the budget too. Nobody is billed then, and a budget that
+    // started from it asked for the whole bill months early.
+    const carried = { targetDate: date, targetRepeatMonths: repeatMonths };
+    return fundDueFrom(starts, unit, carried, key)!.date === next ? date : next;
   }
   return next;
 }

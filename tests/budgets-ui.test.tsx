@@ -1694,7 +1694,13 @@ describe("changing what a budget is worked out from", () => {
     // A monthly budget has nothing to save up for a bill that comes monthly.
     expect(every).toHaveAttribute("min", "2");
     fireEvent.change(every, { target: { value: "12" } });
-    expect(await saved(writes)).toEqual({ targetRepeatMonths: 12, expectedVersion: 4 });
+    // With the date beside it, which the form says the others are counted from.
+    expect(await saved(writes)).toEqual({
+      targetAmount: "600.00",
+      targetDate: "2026-12-20",
+      targetRepeatMonths: 12,
+      expectedVersion: 4,
+    });
     cleanup();
     const again = await editing(standingBudget({ ...fund, targetRepeatMonths: 6 }));
     fireEvent.change(again.dialog.getByLabelText(/Comes back every/), { target: { value: "" } });
