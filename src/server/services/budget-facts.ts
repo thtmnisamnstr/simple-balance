@@ -94,7 +94,10 @@ export async function incomeByPeriod(
   window: { from: string; to: string },
   archived: Archived,
 ) {
-  const from = periodAt(monthStarts, unit, window.from).start;
+  // A caller asks from the period before its first, and before the first there is
+  // comes the year 0, which PostgreSQL refuses a date in.
+  const { start } = periodAt(monthStarts, unit, window.from);
+  const from = start < "0001-01-01" ? "0001-01-01" : start;
   const { keyOf } = periodBuckets(monthStarts, unit, from, window.to);
   const rows = await db.execute(sql`
     ${withClause(archived.cte)}

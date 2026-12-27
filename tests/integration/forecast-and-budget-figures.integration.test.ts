@@ -722,6 +722,16 @@ integration("the figures a forecast and a budget report give", () => {
 
   // A date field makes 0026 of two digits typed for the year, and folding every
   // month since then holds up everybody the server answers.
+  it("answers for the first periods a date can be in, which have none before them", async () => {
+    const books = await ledger();
+    await books.budget({ categoryId: (await books.category("Food")).id }, "50.00");
+    for (const periodUnit of ["week", "month", "quarter", "year"]) {
+      expect(
+        await getBudgetReport(books.actor, { periodUnit, start: "0001-01-01", end: "0001-01-31" }),
+      ).toMatchObject({ start: "0001-01-01", periods: [] });
+    }
+  });
+
   it("projects a fund that began long ago without going back to where it began", async () => {
     const books = await ledger();
     const [tax, rent] = [await books.category("Tax"), await books.category("Rent")];
