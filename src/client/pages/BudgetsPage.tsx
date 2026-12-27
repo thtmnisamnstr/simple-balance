@@ -845,7 +845,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
     currency.periods.every(
       (period) =>
         period.occurrences === 0 &&
-        period.datedEntries === 0 &&
+        (period.datedEntries ?? 0) === 0 &&
         compareMoney(period.expectedIncome, "0") === 0 &&
         compareMoney(period.expectedSpending, "0") === 0,
     ),
@@ -2153,7 +2153,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           </td>
                         ) : null}
                         <td className="align-right">{formatCount(period.occurrences)}</td>
-                        <td className="align-right">{formatCount(period.datedEntries)}</td>
+                        <td className="align-right">{formatCount(period.datedEntries ?? 0)}</td>
                         <td className="align-right money">
                           {roundedMoney(period.projectedBalance, currency.currency)}
                         </td>

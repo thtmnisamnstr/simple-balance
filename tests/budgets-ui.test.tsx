@@ -1086,6 +1086,25 @@ describe("the budgets page's projection", () => {
     expect(cells[headings.indexOf("Scheduled") - 1]).toHaveTextContent("0");
   });
 
+  it("reads the projection of a server from before entries dated ahead were counted", async () => {
+    // A split deployment serves this page from its own container, which can be
+    // the new one while 0.2.2 is still answering. The whole page went, over a
+    // column that release has nothing in.
+    const { datedEntries: _, ...from022 } = period;
+    stubForecast({
+      ...projection,
+      currencies: [{ currency: "USD", openingBalance: "1000", periods: [from022] }],
+    });
+    renderBudgets();
+    const table = await screen.findByRole("region", { name: "Projected balances in USD" });
+    const headings = within(table)
+      .getAllByRole("columnheader")
+      .map((heading) => heading.textContent);
+    const cells = within(within(table).getByRole("rowheader").closest("tr")!).getAllByRole("cell");
+    expect(cells[headings.indexOf("Dated ahead") - 1]).toHaveTextContent("0");
+    expect(cells.at(-1)).toHaveTextContent("750");
+  });
+
   it("does not call a ledger with an entry dated ahead nothing to project", async () => {
     // A refund and the purchase it takes back come to nothing between them, and
     // are still two things that are going to happen.

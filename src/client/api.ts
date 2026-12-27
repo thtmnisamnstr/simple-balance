@@ -1586,8 +1586,12 @@ export type Forecast = {
       typicalIncome: string;
       projectedBalance: string;
       occurrences: number;
-      /** Entries already in the books and dated after today that the figures count. */
-      datedEntries: number;
+      /**
+       * Entries already in the books and dated after today that the figures
+       * count. Optional for the reason `kind` is on an import batch: a server
+       * from before 0.2.3 leaves it out, and counts none of them.
+       */
+      datedEntries?: number;
     }[];
   }[];
 };
