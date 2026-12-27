@@ -205,9 +205,9 @@ browser and nothing else. It now also takes the token an agent gets, so a script
 or another application signs in the same way, is approved on the same screen,
 and is held to the scopes you allow it. [The HTTP API](docs/http-api.md) has the
 steps. A request without the scope it needs says which one that is, and one with
-a misspelled field or parameter is refused rather than half understood. Deleting
-your account, setting a password and anything about a plan still take you,
-signed in.
+a misspelled field or parameter, in an entry as well, is refused rather than
+half understood. Deleting your account, setting a password and anything about a
+plan still take you, signed in.
 
 Activity marks what one did as **Program**, and Settings lists it with your
 agents. Disconnecting it there stops it on both.
@@ -598,6 +598,18 @@ comes from no longer leaves a transfer going to the same account.
 **A day in an account's register opens that account's transactions.** Its link
 opened everybody's from that day, whichever account they were on.
 
+**Commit anyway is about the entry you were asked about.** Change the entry
+after it, and one that now looks like something already here is asked about too,
+where it went in without a word.
+
+**An entry on an archived account can be corrected where it is.** The form
+opened with no account chosen, so the only way to save a payee you had put right
+was to move the entry to another account.
+
+**Select all matching in Staged stops when you change what is shown.** It went
+on ticking the last filter's rows under the new one, and the next Commit or
+Delete was about rows you were no longer looking at.
+
 **A refund stays a refund.** Letting a category hold income as well as spending,
 and then correcting the notes on a refund filed under it, turned the refund into
 income. So did deleting one and restoring it. An entry's side now changes only
@@ -750,7 +762,14 @@ longer run together on a phone. The column pickers on Import no longer lie over
 one another on a small laptop. A budget for a group is no longer refused for a
 funding order typed before the group was chosen. The forecast puts the currency
 you chose in Settings first. Adding or removing a part of a split leaves the
-keyboard where it was. A row's menu stands level with the buttons beside it.
+keyboard where it was. A row's menu stays open when the page moves under it and
+its button does not. What Budgets leaves out is still left out after a reload.
+Merging payees or categories, and committing from Staged, updates the counts on
+every other page at once. A transfer changed to two currencies no longer offers
+the amount sent as the amount that arrived. A long category or account name no
+longer widens a phone's page. An agent is told that an empty string clears the
+notes in a mass edit, where it was told one is refused. A row's menu stands
+level with the buttons beside it.
 
 **An address with a doubled slash in the API, such as `//api/v1/accounts`, is a
 404.** It was answered with the app's own page and a 200, which a program read
@@ -766,6 +785,15 @@ The half is written as � and the nulls are left out. A waiting row an agent
 sends with either is refused, with that as the reason. A long name from a bank
 file is never cut through an emoji, and one an agent cut that way is found again
 by its name.
+
+**A CSV with no headings brings in its first transaction.** Some banks write a
+file that starts with one, and it was taken for the headings, so every import
+was one short and nothing said so. The columns are now called Column 1, Column 2
+and so on.
+
+**A thousands separator with no quotes around the amount is asked about.**
+`Rent,-1,200.00` was read as a withdrawal of 1. The row now waits for its amount
+and says why.
 
 **A stray quote mark no longer costs you the whole file.** One in a bank's CSV
 runs every line up to the next quote together into a single enormous payee, and
@@ -801,10 +829,17 @@ refusal had this product's shape and not OAuth's, so a client took it for a
 server that had failed and sent the person back to the screen that lets an agent
 in.
 
+**An agent's request is still there after you sign in from another tab.**
+Confirming your address or resetting a password on the way opens a tab of its
+own, and the first one then went to the Overview and left the agent waiting.
+
 **The screens for signing in, resetting a password and letting an agent in say
 why they failed.** Asking for a reset link said one was on its way when the
 server had refused to send it. Signing out said nothing when it had not worked,
-which matters most on a computer you share.
+which matters most on a computer you share. After a Google account that is not
+connected to the one here, the page says that and no longer says to try again.
+The keyboard stays on the form when you ask for a reset link, go back to sign in
+or delete your account.
 
 **A large CSV no longer holds everybody up while it is read.** Ten megabytes of
 very short rows took over a second to parse, and the server answered nobody else
@@ -820,6 +855,11 @@ for the next check, and sometimes the merge, which answered with an error.
 server.** One dropped between two statements of a transaction, as a database
 restart does, raised an error nothing was listening for, and the process exited.
 The write that lost its connection now fails and the server carries on.
+
+**A database error no longer writes your data to the server's log.** PostgreSQL
+explains a write it refuses by repeating the row, which could be an email
+address, or a payee, an amount and a note. The log now names the table and the
+rule, and never the row.
 
 **One person's work no longer holds everybody else up.** Large requests sent
 together took every database connection a server has, and everybody else waited
