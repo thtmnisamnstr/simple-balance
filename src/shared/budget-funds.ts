@@ -1,9 +1,9 @@
 /**
  * When a fund's bill is due, and how often one may come round.
  *
- * A fund that repeats keeps one date, the first, and how many months lie
- * between one and the next. Every later date is worked out from those two and
- * none is stored, which is the promise a recurrence makes and for the reason it
+ * A fund that repeats keeps one date it is due and how many months lie between
+ * one and the next. Every other date is worked out from those two and none is
+ * stored, which is the promise a recurrence makes and for the reason it
  * makes it: a row that had to be moved on each time would be a write nobody
  * made, and a fund nobody opened for a year would be a year behind.
  *
@@ -30,7 +30,7 @@ export const LEAST_TARGET_REPEAT_MONTHS: Record<BudgetPeriodUnit, number> = {
   year: 24,
 };
 
-/** The date `count` turns after the first, on the last day of a month too short for it. */
+/** The date `count` turns after the one kept, on the last day of a month too short for it. */
 export function dueDateAfter(first: string, repeatMonths: number, count: number): string {
   const [year, month, day] = first.split("-").map(Number) as [number, number, number];
   // From the first date every time and never from the one before, so a bill due
@@ -62,7 +62,7 @@ export type FundDue = {
 
 /**
  * What a fund saves toward. One that saves up once keeps the key of the period
- * it is needed by, and one whose bill comes back keeps the day it is first due.
+ * it is needed by, and one whose bill comes back keeps a day it is due.
  */
 type Fund = { targetDate: string; targetRepeatMonths: number | null };
 
@@ -105,6 +105,32 @@ export function fundDueFrom(
   let due = fundDueAt(starts, unit, fund, Math.floor(monthsPast / fund.targetRepeatMonths), key);
   while (due.key < key) due = fundDueAt(starts, unit, fund, due.turn + 1, key);
   return due;
+}
+
+/**
+ * The date to keep for a repeating fund that is carried on from a period.
+ *
+ * The next it is due, because that is what a budget starting then is saving
+ * for. But a bill of the 31st that is next due in February says 28 there, and
+ * every date counted from that would be a 28th, so it is the last one before
+ * it in a month with room for the day. That may be before the budget starts.
+ */
+export function fundDateCarriedTo(
+  starts: MonthStarts,
+  unit: BudgetPeriodUnit,
+  fund: { targetDate: string; targetRepeatMonths: number },
+  key: string,
+  repeatMonths = fund.targetRepeatMonths,
+): string {
+  const next = fundDueFrom(starts, unit, fund, key)!.date;
+  const day = fund.targetDate.slice(8);
+  // Enough turns to come round to a leap year, for a yearly bill of 29 February.
+  for (let back = 0; back <= 8; back += 1) {
+    const [year, month] = dueDateAfter(next, repeatMonths, -back).split("-") as [string, string];
+    if (Number(year) < 1) break;
+    if (daysInMonth(Number(year), Number(month)) >= Number(day)) return `${year}-${month}-${day}`;
+  }
+  return next;
 }
 
 const UNIT_ADJECTIVE: Record<BudgetPeriodUnit, string> = {

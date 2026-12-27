@@ -244,6 +244,104 @@ integration("changing budgets part-way", () => {
       expect(kept).toMatchObject({ targetAmount: "720", targetDate: "2027-03-15" });
     });
 
+    /**
+     * Due on 31 August and every six months. The next one is on 28 February,
+     * and a budget that took that for its first date had every later bill on the
+     * 28th.
+     */
+    it("keeps the day of a bill due at the end of the month", async () => {
+      const books = await openBooks();
+      const insurance = await books.category("Insurance");
+      const plan = await books.budget({ categoryId: insurance.id }, "0", {
+        rollover: true,
+        targetAmount: "600.00",
+        targetDate: "2025-08-31",
+        targetRepeatMonths: 6,
+        activeFrom: "2025-06-01",
+      });
+      vi.setSystemTime(new Date("2026-10-10T12:00:00Z"));
+      const changed = await updateBudgetPlan(books.actor, plan.id, {
+        priority: 2,
+        appliesFrom: "2026-10-01",
+        expectedVersion: plan.version,
+      });
+      const due = async (periodStart: string) =>
+        (
+          await getBudgetReport(books.actor, {
+            periodUnit: "month",
+            start: periodStart,
+            end: periodStart,
+          })
+        ).periods[0]!.rows[0]!.goal!;
+      expect(await due("2026-10-01")).toMatchObject({
+        dueDate: "2027-02-28",
+        nextDueDate: "2027-08-31",
+      });
+      // Again, from the budget that change left.
+      vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+      const again = await updateBudgetPlan(books.actor, changed.id, {
+        targetAmount: "900.00",
+        targetDate: changed.targetDate,
+        appliesFrom: "2026-12-01",
+        expectedVersion: changed.version,
+      });
+      expect(again.targetDate).toBe("2026-08-31");
+      expect(await due("2026-12-01")).toMatchObject({
+        targetAmount: "900",
+        dueDate: "2027-02-28",
+        nextDueDate: "2027-08-31",
+      });
+    });
+
+    it("takes a new amount for a bill whose first date has been", async () => {
+      const books = await openBooks();
+      const insurance = await books.category("Insurance");
+      const plan = await books.budget({ categoryId: insurance.id }, "0", {
+        rollover: true,
+        targetAmount: "600.00",
+        targetDate: "2026-02-15",
+        targetRepeatMonths: 6,
+        activeFrom: "2026-01-01",
+      });
+      // Both, because half of a target is refused, and the date is the one it has.
+      const change = {
+        targetAmount: "900.00",
+        targetDate: plan.targetDate,
+        appliesFrom: "2026-06-01",
+        expectedVersion: plan.version,
+      };
+      expect(await updateBudgetPlan(books.actor, plan.id, change)).toMatchObject({
+        activeFrom: "2026-06-01",
+        targetAmount: "900",
+        targetDate: "2026-08-15",
+      });
+    });
+
+    it("counts a new interval from the bill that is next, and ends on it with none", async () => {
+      const books = await openBooks();
+      vi.setSystemTime(new Date("2026-10-10T12:00:00Z"));
+      const changedTo = async (targetRepeatMonths: number | null) => {
+        const { id } = await books.category(`Bill every ${targetRepeatMonths}`);
+        const plan = await books.budget({ categoryId: id }, "0", {
+          rollover: true,
+          targetAmount: "600.00",
+          targetDate: "2026-08-31",
+          targetRepeatMonths: 6,
+          activeFrom: "2026-06-01",
+        });
+        return updateBudgetPlan(books.actor, plan.id, {
+          targetRepeatMonths,
+          appliesFrom: "2026-10-01",
+          expectedVersion: plan.version,
+        });
+      };
+      // Every four months from February is October, which has a 31st.
+      expect(await changedTo(4)).toMatchObject({ targetDate: "2026-10-31" });
+      // Every twelve is February again, and no February has one.
+      expect(await changedTo(12)).toMatchObject({ targetDate: "2027-02-28" });
+      expect(await changedTo(null)).toMatchObject({ targetDate: "2027-02-01" });
+    });
+
     it("leaves an amount set for one later month where it is", async () => {
       const books = await openBooks();
       const gifts = await books.category("Gifts");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetPeriodUnit } from "../src/shared/domain.js";
-import { dueDateAfter, fundDueFrom } from "../src/shared/budget-funds.js";
+import { dueDateAfter, fundDateCarriedTo, fundDueFrom } from "../src/shared/budget-funds.js";
 import {
   addPeriods,
   CALENDAR_MONTHS,
@@ -460,5 +460,46 @@ describe("the dates a bill comes round on", () => {
     const once = { targetDate: "2026-06-01", targetRepeatMonths: null };
     expect(fundDueFrom(CALENDAR_MONTHS, "month", once, "2026-06-01")!.date).toBe("2026-06-01");
     expect(fundDueFrom(CALENDAR_MONTHS, "month", once, "2026-07-01")).toBeNull();
+  });
+
+  /** A budget changed part-way starts again from a date of its own, any number of times. */
+  it("moves none of them when a budget is carried on from a later month", () => {
+    const months = Array.from({ length: 150 }, (_, index) =>
+      addPeriods("month", "2024-01-01", index),
+    );
+    const dates = (fund: { targetDate: string; targetRepeatMonths: number }, from: number) =>
+      months.slice(from).map((key) => fundDueFrom(CALENDAR_MONTHS, "month", fund, key)!.date);
+    for (const targetDate of ["2024-01-15", "2024-02-29", "2024-03-30", "2024-01-31"]) {
+      for (const targetRepeatMonths of [2, 3, 5, 6, 12, 18]) {
+        const fund = { targetDate, targetRepeatMonths };
+        let carried = fund;
+        for (const [index, key] of months.slice(0, 80).entries()) {
+          // One after another, each from what the last one left.
+          carried = {
+            ...fund,
+            targetDate: fundDateCarriedTo(CALENDAR_MONTHS, "month", carried, key),
+          };
+          expect(dates(carried, index), `${targetDate}, ${targetRepeatMonths}, ${key}`).toEqual(
+            dates(fund, index),
+          );
+        }
+      }
+    }
+  });
+
+  it("starts from the next one wherever its month has room for the day", () => {
+    const carried = (targetDate: string, repeat: number, key: string, into?: number) =>
+      fundDateCarriedTo(
+        CALENDAR_MONTHS,
+        "month",
+        { targetDate, targetRepeatMonths: repeat },
+        key,
+        into,
+      );
+    expect(carried("2025-08-15", 6, "2026-10-01")).toBe("2027-02-15");
+    expect(carried("2025-08-31", 6, "2026-10-01")).toBe("2026-08-31");
+    expect(carried("2025-08-31", 6, "2027-03-01")).toBe("2027-08-31");
+    // Every twelve months from February, which never has a 31st.
+    expect(carried("2025-08-31", 6, "2026-10-01", 12)).toBe("2027-02-28");
   });
 });

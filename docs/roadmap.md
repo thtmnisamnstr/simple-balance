@@ -371,8 +371,7 @@ touches the same page.
 | A feed of what is coming, for a calendar | [2 votes at Actual][actual-calendar], against 67 for a calendar inside the app |
 | Amounts typed the way a page here writes them in India, Switzerland and in Arabic digits | `12,34,567.89` and `1'234.56` are refused, never misread, beside the same figure shown that way |
 | The last cramped places on a phone | The import preview's status takes a swipe to see, and at 320px the picker that says a group adds up its categories' budgets is cut short |
-| Refuse an odd address or another server's name in an agent's sign-in, after a release that only warns | An agent may register `http` on another machine to come back to, and may name a server that is not this one. Neither gives it anything today |
-| Keep the day of a repeating bill due on the 29th to the 31st | Changing its budget from this month on can leave later due dates on the 28th. The amounts are right but for a month that starts on one of those days |
+| Refuse what 0.2.3 only warns of in an agent's sign-in | Plain `http` to another machine, an address that is no URL, and another server's name. The log names each from 0.2.3 on. The first stops an agent on a home network with no certificate, so ask who has seen the line before taking it away |
 | A stated screen reader promise, tested | Blind users choose on it, and no rival read makes one |
 
 ## Deliberately not planned
@@ -1285,6 +1284,8 @@ the new server, with a bridge for one release.
 - `src/server/services/oauth-legacy.ts` keeps the two sets of tables agreeing, so
   a replica of either release honors, refreshes and revokes what the other
   issued.
+- What an agent may still send and a later release will refuse is said in the log
+  (`src/server/oauth-warnings.ts`).
 - Everything that writes them is one transaction behind one lock
   (`src/server/db/oauth-transaction.ts`). Without it, agents refreshing together
   on a Citus cluster deadlocked and were signed out.

@@ -859,7 +859,8 @@ For a known future expense, like insurance in June or a vacation in August:
    asking when it is full. Carrying is turned on for you, because saving *is*
    carrying.
 3. For a bill that comes back, fill in **Comes back every (months)**: 12 for
-   once a year, 6 for twice. When it has been paid, the fund starts on the next
+   once a year, 6 for twice. The date can then be any day it is due, the last one
+   it was paid included, and the others are counted from it. When it has been paid, the fund starts on the next
    one by itself. What is left over counts toward it, and what the bill went
    over by is added to what the next one needs. Leave it blank to save up once
    and stop.

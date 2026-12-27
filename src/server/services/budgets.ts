@@ -18,7 +18,7 @@ import {
   type BudgetGroupLimitSource,
   type BudgetLimitSource,
 } from "../../shared/domain.js";
-import { fundDueFrom } from "../../shared/budget-funds.js";
+import { fundDateCarriedTo, fundDueFrom } from "../../shared/budget-funds.js";
 import {
   addPeriods,
   isCalendarPeriod,
@@ -123,7 +123,7 @@ export type BudgetPlanView = {
   rollover: boolean;
   rolloverCap: string | null;
   targetAmount: string | null;
-  /** The period it is needed by, or for a fund that repeats the day it is first due. */
+  /** The period it is needed by, or for a fund that repeats a day it is due. */
   targetDate: string | null;
   /** That period and its days, for a program that has only the key of one. */
   targetPeriod: PeriodView | null;
@@ -896,27 +896,32 @@ export async function updateBudgetPlan(
         { appliesFrom: splitAt, targetDate: before.targetDate, fields: ["targetDate"] },
       );
     }
+    // Goes with the target it is about. A client from before funds could
+    // repeat takes a target off by naming its two halves and nothing else,
+    // and refusing that over a field it has never heard of would leave it
+    // unable to.
+    const targetRepeatMonths =
+      parsed.targetRepeatMonths !== undefined
+        ? (parsed.targetRepeatMonths ?? null)
+        : targetAmount === null
+          ? null
+          : before.targetRepeatMonths;
     const carry = resolveCarry(monthStarts, before.periodUnit, activeFrom, {
       rollover: parsed.rollover ?? before.rollover,
       rolloverCap:
         parsed.rolloverCap === undefined ? before.rolloverCap : (parsed.rolloverCap ?? null),
       targetAmount,
-      targetDate: parsed.targetDate === undefined ? stands.targetDate : (parsed.targetDate ?? null),
+      // The date it has, sent back, is the date it has: a form changing the
+      // amount sends both, and by then a bill's first date has often been.
+      targetDate: targetDateKept
+        ? dateKept(monthStarts, before, { activeFrom, splitAt, targetRepeatMonths })
+        : (parsed.targetDate ?? null),
       // One that saves up once stores a period, and a client that read it sends
       // the same date back. Read as a day, the first of a month that starts on
       // the 10th belongs to the month before, and every save would have moved
       // the fund a month earlier.
       targetIsPeriod: before.targetRepeatMonths === null && targetDateKept,
-      // Goes with the target it is about. A client from before funds could
-      // repeat takes a target off by naming its two halves and nothing else,
-      // and refusing that over a field it has never heard of would leave it
-      // unable to.
-      targetRepeatMonths:
-        parsed.targetRepeatMonths !== undefined
-          ? (parsed.targetRepeatMonths ?? null)
-          : targetAmount === null
-            ? null
-            : before.targetRepeatMonths,
+      targetRepeatMonths,
       // Naming one rule's parameter clears whichever other rule was there,
       // which is what `update_budget_plan` says it does. Keeping the old one
       // and letting the pair be refused would be a patch that cannot change a
@@ -1037,8 +1042,8 @@ const sentenceStart = (words: string) => words.charAt(0).toUpperCase() + words.s
  * Two things a row says are about where it starts. A budget that steps up says
  * what its first period was, and one carried on from June has to start from
  * what June had come to, or changing nothing but its end date would drop it
- * back. And a bill that comes round says when it was first due, which a budget
- * starting after that date may not.
+ * back. And a bill that comes round says when it is due, and one carried on is
+ * saving for the next.
  */
 async function asItStandsIn(
   tx: DbTransaction,
@@ -1047,7 +1052,6 @@ async function asItStandsIn(
   plan: BudgetPlanRow,
   key: string,
 ): Promise<BudgetPlanRow> {
-  const { targetDate, targetRepeatMonths } = plan;
   return {
     ...plan,
     activeFrom: key,
@@ -1055,11 +1059,29 @@ async function asItStandsIn(
       plan.amountRule === "incremental"
         ? await steppedAmountIn(tx, actor, monthStarts, plan, key)
         : plan.amount,
-    targetDate:
-      targetDate !== null && targetRepeatMonths !== null
-        ? fundDueFrom(monthStarts, plan.periodUnit, { targetDate, targetRepeatMonths }, key)!.date
-        : targetDate,
+    targetDate: dateKept(monthStarts, plan, {
+      activeFrom: key,
+      splitAt: key,
+      targetRepeatMonths: plan.targetRepeatMonths,
+    }),
   };
+}
+
+/** The date a fund goes on with where nobody gave it another. */
+function dateKept(
+  monthStarts: MonthStarts,
+  { periodUnit, targetDate, targetRepeatMonths: repeated }: BudgetPlanRow,
+  into: { activeFrom: string; splitAt: string | null; targetRepeatMonths: number | null },
+) {
+  if (targetDate === null || repeated === null) return targetDate;
+  const fund = { targetDate, targetRepeatMonths: repeated };
+  // Saved up for once more and then no more, which is for the next one.
+  if (into.targetRepeatMonths === null) {
+    return fundDueFrom(monthStarts, periodUnit, fund, into.activeFrom)!.date;
+  }
+  return into.splitAt === null
+    ? targetDate
+    : fundDateCarriedTo(monthStarts, periodUnit, fund, into.splitAt, into.targetRepeatMonths);
 }
 
 /** What a stepping budget comes to in one period, through any amounts set by hand on the way. */
@@ -1188,7 +1210,7 @@ function resolveCarry(
   // first of a month is a day like any other: somebody whose month starts on the
   // 10th and who needs the money on 1 February needs it in the month before.
   //
-  // One that comes back keeps the day. The dates after the first are counted
+  // One that comes back keeps the day. Its other dates are counted
   // from it, so rounding it to a Monday would put a bill due on the 20th in the
   // week of the 14th for good.
   const targetPeriod =
@@ -1197,7 +1219,9 @@ function resolveCarry(
       : (input.targetIsPeriod ? periodAt : periodOf)(monthStarts, periodUnit, input.targetDate);
   const targetDay = input.targetIsPeriod ? (targetPeriod?.start ?? null) : input.targetDate;
   const targetDate = input.targetRepeatMonths === null ? (targetPeriod?.key ?? null) : targetDay;
-  if (targetPeriod !== null && targetPeriod.key < activeFrom) {
+  // A bill that comes back has been before and will be again, so the date it is
+  // counted from may be one that has gone.
+  if (targetPeriod !== null && input.targetRepeatMonths === null && targetPeriod.key < activeFrom) {
     const inWords = (key: string) => periodInWords(monthStarts, periodUnit, key);
     throw validationError(
       `A sinking fund cannot be needed before it starts saving. This one starts in ${inWords(activeFrom)} and is needed by ${inWords(targetPeriod.key)}.`,

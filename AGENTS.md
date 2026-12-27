@@ -485,12 +485,14 @@
 - What a budget allows in a period comes from one fold,
   `src/server/services/budget-fold.ts`, and where a period starts and ends from
   `src/shared/periods.ts`, so the report, the year, a move and the forecast
-  cannot disagree about a month. A fund whose bill comes back stores its first date and the months
+  cannot disagree about a month. A fund whose bill comes back stores a date it is due and the months
   between: which one it is saving for, what was paid and the next date are worked
   out on read, because a stored next date would have to be moved by something,
   and nothing here runs when a bill is paid. An amount changed from a period on
   ends the plan before that period and starts another from it, carrying what the
-  first one had, so no finished period changes. Moving an amount changes two
+  first one had, so no finished period changes. The second one's date is the next
+  the bill is due, or the last before it with the same day of the month where that
+  month is too short, so a bill of the 31st stays one. Moving an amount changes two
   budgets of one currency and period together or neither, and is recorded only in
   the audit history, which is what undoing reads: it leaves two ordinary amounts
   for one period, and a ledger file carries those and not the move.

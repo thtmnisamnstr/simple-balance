@@ -1529,6 +1529,16 @@ describe("setting a budget", () => {
     ).toBe(
       "Saving $600.00 for Groceries by Dec 20, 2026 and every 6 months after, some of it every month from June 2026.",
     );
+    // The bill it is for, and not the one before it that its dates are counted from.
+    expect(
+      said({
+        amount: "0",
+        amountRule: "sinking_fund",
+        targetAmount: "600",
+        targetDate: "2026-02-28",
+        targetRepeatMonths: 6,
+      }),
+    ).toContain("by Aug 28, 2026 and every 6 months after");
     expect(said({ periodUnit: "week", activeFrom: "2026-06-01" })).toBe(
       "Budgeting $200.00 for Groceries every week, from the week of Jun 1, 2026.",
     );

@@ -2341,7 +2341,7 @@ const budgetCarry = {
     .nullable()
     .optional()
     .describe(
-      "The day the target amount is needed by, and with targetRepeatMonths the first of the days it is needed by. Always a day, the first of a month as well. Requires targetAmount. Once the fund is full, or its only date has passed, the amount for each period is nothing.",
+      "The day the target amount is needed by, and with targetRepeatMonths one of the days it is needed by, which the others are counted from and which may be past. Always a day, the first of a month as well. Requires targetAmount. Once the fund is full, or its only date has passed, the amount for each period is nothing.",
     ),
   targetRepeatMonths: z
     .number()
@@ -2351,7 +2351,7 @@ const budgetCarry = {
     .nullable()
     .optional()
     .describe(
-      "How many months lie between one bill and the next, for a fund whose bill comes back: 12 for a yearly insurance bill, 6 for one twice a year. Requires targetAmount and targetDate, which is then the first date it is due. It has to be longer than the budget's own period: 2 or more for a monthly budget, 6 for a quarterly one, 24 for a yearly one, 1 for a weekly one. Later dates are worked out when they are read. What is left after a bill counts toward the next, a shortfall is added to it, and a bill that comes early or late is settled against the date it is nearest. Null, or left out on a create, saves up once and stops.",
+      "How many months lie between one bill and the next, for a fund whose bill comes back: 12 for a yearly insurance bill, 6 for one twice a year. Requires targetAmount and targetDate, which is then a date it is due. It has to be longer than the budget's own period: 2 or more for a monthly budget, 6 for a quarterly one, 24 for a yearly one, 1 for a weekly one. Later dates are worked out when they are read. What is left after a bill counts toward the next, a shortfall is added to it, and a bill that comes early or late is settled against the date it is nearest. Null, or left out on a create, saves up once and stops.",
     ),
 };
 

@@ -142,7 +142,7 @@ export const fundDateSent = (
 
 /** What the date a fund is saving toward is, which depends on whether it is the only one. */
 export const fundDateHint = (repeatMonths: string) =>
-  repeatMonths === "" ? undefined : "The first date. The ones after it are counted from this day.";
+  repeatMonths === "" ? undefined : "A day it is due. The others are counted from it.";
 
 /**
  * Whether an amount is for one period or for every one from it on.

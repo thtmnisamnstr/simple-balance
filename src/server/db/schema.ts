@@ -1906,10 +1906,10 @@ export const budgetPlans = pgTable(
      * How many months lie between one bill and the next, or null for a fund
      * that saves up once.
      *
-     * `target_date` is then the first date it is due, kept to the day rather
-     * than to its period: the ones after it are worked out from it and never
-     * stored, and a weekly budget's fourth bill falls in the wrong week when
-     * the day it started from has been rounded away.
+     * `target_date` is then a date it is due, kept to the day rather than to
+     * its period: the others are worked out from it and never stored, and a
+     * weekly budget's fourth bill falls in the wrong week when the day it is
+     * counted from has been rounded away.
      */
     targetRepeatMonths: smallint("target_repeat_months"),
     /**

@@ -81,6 +81,7 @@ import { useTimezone, useToday } from "../timezone.js";
 import {
   amountsKept,
   budgetInWords,
+  firstBillOf,
   budgetPeriodUnit,
   budgetsSearch,
   fillPercent,
@@ -1122,7 +1123,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                         <Badge tone="neutral">
                           Saving {roundedMoney(plan.targetAmount ?? "0", plan.currency)}{" "}
                           {plan.targetRepeatMonths
-                            ? `every ${repeatInWords(plan.targetRepeatMonths)}, first by ${formatDate(plan.targetDate ?? plan.activeFrom)}`
+                            ? `every ${repeatInWords(plan.targetRepeatMonths)}, first by ${firstBillOf(monthStarts, plan)}`
                             : `by ${periodName(monthStarts, plan.periodUnit, plan.targetDate ?? plan.activeFrom)}`}
                         </Badge>
                       ) : plan.rollover ? (

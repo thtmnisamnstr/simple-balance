@@ -7,6 +7,7 @@ import {
   periodAt,
   periodOf,
 } from "../shared/periods.js";
+import { fundDueFrom } from "../shared/budget-funds.js";
 import { listed } from "../shared/names.js";
 import type {
   BudgetEntry,
@@ -299,6 +300,16 @@ export const repeatInWords = (months: number) =>
       ? "month"
       : `${formatCount(months)} months`;
 
+/** The first bill a budget is there for, whatever date the bills are counted from. */
+export function firstBillOf(monthStarts: MonthStarts, plan: BudgetPlan): string | null {
+  const { targetDate, targetRepeatMonths } = plan;
+  // Falsy and not null: a server one release back answers without the field
+  // while a rollout moves, and it holds no fund that comes back.
+  if (!targetDate || !targetRepeatMonths) return null;
+  const bill = { targetDate, targetRepeatMonths };
+  return formatDate(fundDueFrom(monthStarts, plan.periodUnit, bill, plan.activeFrom)!.date);
+}
+
 /**
  * What a budget will do, said once it has been set.
  *
@@ -310,13 +321,11 @@ export function budgetInWords(monthStarts: MonthStarts, plan: BudgetPlan): strin
   const from = startInSentence(monthStarts, plan.periodUnit, plan.activeFrom);
   const amount = roundedMoney(plan.amount, plan.currency);
   if (plan.amountRule === "sinking_fund" && plan.targetAmount && plan.targetDate) {
-    // To the day for one that comes back, because the later dates are counted
+    // To the day for one that comes back, because the other dates are counted
     // from it, and to the period for one that does not, which is all it keeps.
-    //
-    // Falsy and not null: a server one release back answers without the field
-    // while a rollout moves, and it holds no fund that comes back.
-    const by = plan.targetRepeatMonths
-      ? `${formatDate(plan.targetDate)} and every ${repeatInWords(plan.targetRepeatMonths)} after`
+    const first = firstBillOf(monthStarts, plan);
+    const by = first
+      ? `${first} and every ${repeatInWords(plan.targetRepeatMonths!)} after`
       : periodInSentence(monthStarts, plan.periodUnit, plan.targetDate);
     return `Saving ${roundedMoney(plan.targetAmount, plan.currency)} for ${plan.targetName} by ${by}, some of it every ${unit} from ${from}.`;
   }

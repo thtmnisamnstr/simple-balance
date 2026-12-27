@@ -1889,7 +1889,7 @@ export const budgetPlanResultSchema = z
     targetDate: isoDateSchema
       .nullable()
       .describe(
-        "The period the target is needed by, kept under its date like the window, or null when there is no target. With targetRepeatMonths it is the first date the bill is due, kept to the day.",
+        "The period the target is needed by, kept under its date like the window, or null when there is no target. With targetRepeatMonths it is a date the bill is due, kept to the day, which the others are counted from and which may be before the budget starts.",
       ),
     targetPeriod: z
       .object(periodDaysSchema)

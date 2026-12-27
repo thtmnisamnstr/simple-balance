@@ -448,6 +448,13 @@ to be traded while the person who gave it is still signed in to that browser;
 once it has been, signing out disconnects nothing. And an address registered
 with a `#` in it, or a username, can no longer be signed in to.
 
+**The log says when an agent signs in with something a later release will
+refuse.** Two things are still taken, as they were in 0.2.2: an address to come
+back to that is plain `http` on another machine or is no URL at all, and a
+request for access to a server that is not this one. Neither lets an agent reach
+more than it was allowed. Whoever runs the server now gets a warning naming the
+host, once for each, with time to change it.
+
 **Bulk writes go in 500 rows at a time.** A commit, a CSV or bank file import, a
 mass edit or delete, and adding or moving a Simple Balance file were each one
 database transaction over up to 10,000 rows, which held a database everybody
