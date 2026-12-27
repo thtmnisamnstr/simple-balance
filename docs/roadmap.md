@@ -100,8 +100,8 @@ code rather than by watching anybody. These are the ones that ordered the plan.
 | Is starting with nothing | Nothing, since the story beside this was built | SB-040 |
 | Refuses to link a bank | Nothing, since the three stories beside this were built | SB-037, SB-038, SB-039 |
 | Is leaving another product | Nothing, since the two stories beside this were built | SB-037, SB-038 |
-| Pays a card, a loan or a mortgage | A payment the bank shows as one line and the books need as two entries | SB-037, SB-045 |
-| Keeps books they must be able to defend | No way to agree them with a statement | SB-024 |
+| Pays a card, a loan or a mortgage | Nothing, since the two stories beside this were built | SB-037, SB-045 |
+| Keeps books they must be able to defend | Nothing, since the story beside this was built | SB-024 |
 | Works for themselves, or answers for somebody else's money | One set of books to a login, since the first story beside this was built | SB-043, SB-047 |
 | Shares some money and not all of it | One set of books to a login | SB-047, SB-022 |
 | Works through an assistant | Nothing, since the story beside this was built, but it is in no assistant's directory | SB-042 |
@@ -116,72 +116,21 @@ advertising differ between them (`docs/monetization.md`).
 
 | Order | Story | | Size | Why it is here |
 | --- | --- | --- | --- | --- |
-| 1 | SB-024 | Reconciliation, and setting a balance | M | The queue cannot show what never arrived |
-| 2 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
-| 3 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
-| 4 | SB-032 | Budgets, the next round | L | Five things people do every month that take too many steps |
-| 5 | SB-050 | A month that starts on payday | M | The other thing people ask of a budget's calendar |
-| 6 | SB-045 | Loan payments, and a split part that lands in an account | M | A mortgage cannot be entered the way a bank shows it |
-| 7 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
-| 8 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
-| 9 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and everything above makes it better |
-| 10 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
-| 11 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
-| 12 | SB-051 | Investments | L | The owner wants it in time. Nothing about it is decided yet |
+| 1 | SB-041 | Single sign-on, a second factor and passkeys | M | The largest gap for a self-hoster, and owed to anybody |
+| 2 | SB-049 | A token for programs that cannot sign in | S | A spreadsheet or a dashboard can send one and cannot refresh one |
+| 3 | SB-047 | Several sets of books for one login | L | Three situations need it before anybody shares anything |
+| 4 | SB-022 | Account sharing with roles | L | Rests on SB-047 |
+| 5 | SB-021 | Bank sync, with the person's own connection | M | Wanted by many, and what is built already makes it better |
+| 6 | SB-048 | Installing at home | S | Rivals are in the home-server stores and this is in none we looked at |
+| 7 | SB-023 | Attachments | L | After SB-046 has shown whether a link is enough |
+| 8 | SB-051 | Investments | L | The owner wants it in time. Nothing about it is decided yet |
 
-The order is a judgment, the owner agreed to it on 24 December 2026, and three
-things in it differ from what this page said before. Reconciliation was nearly
-last and is now first. Bank sync was second and is ninth, because item 1
-is what a sync would need anyway, with the three stories before it, which are
-built. Two of those are transfers that arrive as two entries (SB-037) and files
-that need fixing by hand (SB-038), and each got a story of its own at the top
-because the same two complaints turned up in every field that was read.
-
-## SB-024 — Reconciliation, and setting a balance
-
-**Priority 209. Depends on SB-018.**
-
-Agree an account with a statement, and record what is left over as an adjusting
-entry.
-
-This was last on the list, on the argument that the review queue already catches
-most of what reconciling is for. The evidence went the other way. **A queue
-shows what arrived, and cannot show what never did.** That is the complaint in
-Lunch Money's request, which has [173 votes and people leaving over
-it][lunchmoney-reconcile], and every double-entry product read has it. Quicken
-is [adding it to its web product][quicken-reconcile] now.
-
-It fits the ledger exactly. The adjustment is a delta rather than a rewrite,
-which is what corrections and closing entries already are. And the same entry
-does a second job people ask for in different words: saying what a house, a
-pension or a neglected account holds today, without inventing a deposit that
-reads as income. Statements now arrive with their own closing balance in OFX and
-camt.053, so the figure to agree with is often already in hand.
-
-Others lock what has been reconciled. These books are append-only and audited,
-so nothing needs locking: a warning is enough.
-
-**Acceptance criteria**
-
-- A reconciliation names an account, a statement date and a statement balance,
-  and offers the balance a file carried, saying which date the file gives for it
-- Entries are ticked against the statement, and the difference still to find is
-  shown as each one is. What is in the file and not the books, and the other way
-  round, is listed, because finding the missing entry is the point
-- The difference is posted as an ordinary adjusting entry dated the statement
-  date, never as an edit to anything already there, and only when somebody asks
-  for it
-- "Update balance" on any account does the same without a statement, in one step
-- An adjustment is neither income nor spending unless somebody files it under a
-  category. It posts against equity, as an opening balance does, and reports
-  show it on its own line
-- A finished reconciliation is a record that can be reopened, and reopening is
-  recorded too
-- Each account shows when it was last reconciled and how many entries since are
-  not
-- Changing an entry dated on or before the last reconciled statement warns, and
-  says what it will do
-- An agent may prepare one; finishing it needs `ledger:write`
+The order is a judgment, and the owner agreed to it on 24 December 2026. Two
+days later the owner asked for four stories ahead of SB-041, which were SB-024,
+SB-032, SB-045 and SB-050, and they are built. Bank sync was second on this page
+until December and is fifth. What a sync gets wrong is duplicates, transfers
+that arrive as two entries, and entries that never arrive, and it needed the
+stories that deal with those to come first: SB-037, SB-038 and SB-024.
 
 ## SB-041 — Single sign-on, a second factor and passkeys
 
@@ -232,112 +181,6 @@ know it by.
   Changing a password ends all of them, as it does every agent's sign-in
 - Activity names the token that did a thing
 - A guide shows one in a spreadsheet, and was followed before it was published
-
-## SB-032 — Budgets, the next round
-
-**Priority 214. Depends on SB-019, SB-025 through SB-029, and SB-036.**
-
-The model already covers the budgeting methods, as the table under SB-019 shows.
-What is missing is what people do with a budget every month. Five things, in
-this order; if the round has to shrink, the last goes first.
-
-1. **Saving for bills that come back.** $600 every six months for car insurance.
-   A fund has one date today, and each cycle is a new budget. Asked for on
-   [Simplifi's board (162 votes)][simplifi-annual] and [Lunch Money's
-   (146)][lunchmoney-annual].
-2. **Setting up from what was really spent.** One screen with every category's
-   average and highest month, amounts to adjust, saved together. Few votes and
-   the best research: [people underestimate spending because they picture a
-   typical month][expense-bias].
-3. **A year on one page.** Categories down, months across, the year so far
-   against the plan. [178 votes at Lunch Money][lunchmoney-year].
-4. **Changing a budget part-way.** Move an amount from one to another, or change
-   one from this month on, in one step.
-5. **What is still to come this month,** beside what is left. In a [2017
-   panel][cfpb] over 90% wanted to see what was left to spend and about 2% had
-   anything that showed it.
-
-And one thing to show rather than to model: a saving goal as a line of progress,
-"$860 of $3,000, 14 months to go". Goals are Lunch Money's most wanted request,
-at [517 votes][lunchmoney-goals], and the arithmetic has been here since SB-025.
-
-**Acceptance criteria**
-
-- A budget saving toward a date may say how often it comes round; without that
-  it behaves as it does today. The next date is worked out when the report is
-  read, and nothing stores it
-- What is left after the bill counts toward the next one, and a shortfall is
-  added to it
-- Setting up from history counts a month with no spending as zero, offers a
-  repeating fund for a category that spends in a few months of the year, saves
-  all or none, and leaves existing budgets alone
-- The year has a table for each currency, stops spending at today, and names a
-  weekly budget as left out
-- Moving an amount changes two budgets of one currency and period together or
-  neither, and a retry moves it once
-- An amount changed from a chosen period on leaves the earlier ones, and any
-  carry, as they were
-- What is scheduled comes from the forecast, is marked as not having happened,
-  and enters no balance and no report total
-- A repeating bill that cost more or less than planned rolls the difference on
-  without being asked
-- Once somebody has a budget, the month under way comes first on the page, and
-  the form for a new one below it
-- Nothing here writes a posting, and every field is reachable in the browser and
-  over MCP
-
-## SB-050 — A month that starts on payday
-
-**Priority 215. Depends on SB-032.**
-
-Somebody paid on the 25th budgets from the 25th. A budget's month starts on the
-1st, so their rent and the pay that covers it fall in different months. It is a
-story of its own because every period in a budget, a report and the forecast is
-worked out from a calendar month, and two ideas of a month on one page is worse
-than either.
-
-**Acceptance criteria**
-
-- A person chooses the day their month starts, once, and it holds for budgets,
-  the forecast and the ranges the pages offer
-- A day some months do not have lands on the last one they do, as a recurring
-  transaction's does
-- Changing it changes no budget, no posting and no carry that has already
-  happened, and the page says from when it counts
-- A report for a tax year or a statement still takes any two dates
-- Nothing changes for somebody who never chooses
-
-## SB-045 — Loan payments, and a split part that lands in an account
-
-**Priority 218. Depends on SB-017 and SB-036. Reverses two rules in `AGENTS.md`,
-on the record.**
-
-A bank shows a mortgage payment as one line. In the books it is principal, which
-moves to the loan, and interest and escrow, which are spent. An entry cannot be
-part transfer and part spending, so today it is two entries, neither matching
-the bank's line. A paycheck with a retirement contribution, a dinner a friend
-owes half of, and cash back at a till are the same shape.
-
-The first step needs no code: a guide on paying off a loan or a card, with the
-two entries written out. The second lets a leg of a split name an account
-instead of a category. The ledger can already settle it, since a split is one
-side of an entry cut into legs. What it touches is everything that assumes a leg
-has a category, and the two sentences that say a transfer is never split.
-
-**Acceptance criteria**
-
-- The guide is published where the others are, in the browser and over MCP
-- A leg names a category or one of the person's own accounts in the same
-  currency, and never both
-- Spending counts the legs with a category, and an account's register shows its
-  leg as money that moved
-- A duplicate is still judged on the entry as a whole, so the bank's one line
-  matches it
-- A template and a recurring transaction may hold one; a mass edit refuses it,
-  as it refuses any split
-- A CSV and a Simple Balance file carry it there and back
-- A loan may hold a rate and a payment. From them the page shows when it ends,
-  as a projection that enters no balance
 
 ## SB-047 — Several sets of books for one login
 
@@ -642,9 +485,182 @@ December 2026, and each answer is now an acceptance criterion where it applies.
 ## What is built
 
 The stories behind the product as it stands, newest first. A heading marked
-**done** is in a release. The first fifteen are written, tested and waiting for
+**done** is in a release. The first nineteen are written, tested and waiting for
 the next one. Each says how it was met, and what was relaxed on the way, because
 that is where the decisions are.
+
+## SB-050 — A month that starts on payday
+
+**Priority 215. Done, unreleased, carrying migration 0042. Depends on SB-032.**
+
+Somebody paid on the 25th budgets from the 25th. A budget's month started on the
+1st, so their rent and the pay that covers it fell in different months. Two
+ideas of a month on one page would have been worse than either, so every period
+in a budget, a report and the forecast had to move together.
+
+**What was built**
+
+- The day is chosen once in Settings, and it holds for budgets, the forecast,
+  reports by month, quarter and year, and the ranges the pages offer. An agent
+  and a program can read it and set it.
+- A day some months do not have is their last one, worked out from the chosen
+  day each time, so the 31st gives 28 February and then 31 March.
+- A change counts from the first month to begin after today, and the page gives
+  both dates before it is saved. Months that are over keep the days they had,
+  and no budget, posting or carry is touched.
+- A budget is still kept under the first of a calendar month, which is its name
+  and not its first day. That is what lets a 0.2.2 server go on reading it.
+- Somebody who never chooses has the queries they had.
+
+**What was relaxed**
+
+- **The year summary stays on the calendar year,** because that is what it is
+  printed for, and it says so to somebody who chose a day. Any two dates can
+  still be typed.
+- **A budget that saves up once keeps its date as a period.** Changing the day
+  afterward can move which days that period covers. One that repeats keeps its
+  date.
+
+## SB-045 — Loan payments, and a split part that lands in an account
+
+**Priority 218. Done but for one part, unreleased, carrying migration 0041.
+Depends on SB-017 and SB-036. Reversed two rules in `AGENTS.md`, on the
+record.**
+
+A bank shows a mortgage payment as one line. In the books it is principal, which
+moves to the loan, and interest and escrow, which are spent. An entry could not
+be part transfer and part spending, so it was two entries, neither matching the
+bank's line. A paycheck with a retirement contribution, a dinner a friend owes
+half of, and cash back at a till are the same shape.
+
+The ledger could already settle it, since a split is one side of an entry cut
+into legs. What it touched was everything that assumed a leg has a category, and
+everything that assumed an entry reaches two accounts at most.
+
+**What was built**
+
+- A part of a split is filed under a category or goes to another of the person's
+  accounts in the same currency, and never both. A retirement contribution runs
+  the other way from the pay it came out of, so a part in an account may.
+- Spending counts the parts with a category. The loan's own page shows the
+  principal as money that arrived, and opens the whole payment.
+- The bank's one line is compared with the payment as a whole, and the lender's
+  with the part that reached the loan. That second line is offered as the other
+  end of the part, and joining it leaves one entry that remembers both banks'
+  references. Undoing gives it back.
+- Templates, recurring transactions, the queue, a CSV and a Simple Balance file
+  all hold one. A mass edit refuses it, as it refuses any split.
+- A loan holds a rate and a payment. Its page says about when it ends, how much
+  interest is still to come, and what paying more would do. It reads the balance
+  and enters none.
+- The form offers a payment's interest from the rate and the balance, and works
+  out the principal. Nothing is filled in until somebody presses it.
+- Budgets says what moved to accounts outside the budget, which lowered what was
+  left to assign with nothing to show for it.
+
+**What was relaxed**
+
+- **The guide is written and not published.** The guides live on smpl.money, in
+  another repository, and one that describes this has to wait for the release
+  that carries it. The steps are in `docs/how-to.md` until then.
+- **A line that is already in the books is not joined to a part.** Joining would
+  have to delete an entry, so it says what to do instead.
+- **Cards and credit lines have no projection.** What is owed and what is paid
+  both move, and a date worked out from either would be wrong.
+- **The projection takes a twelfth of the yearly rate each month,** or half of
+  it twice a year for a Canadian mortgage. A lender that counts days is out by a
+  month at most over a loan's life, one that adds interest once a year by about
+  six, and either by up to 8% in a single month. So the page says "about", and
+  the form says the statement has the exact figure.
+
+## SB-032 — Budgets, the next round
+
+**Priority 214. Done, unreleased, carrying migration 0040. Depends on SB-019,
+SB-025 through SB-029, and SB-036.**
+
+The model already covered the budgeting methods, as the table under SB-019
+shows. What was missing is what people do with a budget every month: saving for
+bills that come back, asked for on [Simplifi's board (162
+votes)][simplifi-annual] and
+[Lunch Money's (146)][lunchmoney-annual]; starting from what was really spent,
+because [people underestimate spending by picturing a typical
+month][expense-bias]; a year on one page, with [178 votes at Lunch
+Money][lunchmoney-year]; changing a budget part-way; and what is left to spend,
+which over 90% of a [2017 panel][cfpb] wanted to see and about 2% had anything
+that showed.
+
+**What was built**
+
+- A budget saving toward a date says how often it comes round. Each payment is
+  settled against the due date it is nearest, so one that is early or late does
+  not empty the fund for the next. What is left over counts toward the next bill
+  and a shortfall is added to it. The next date is worked out when the budget is
+  read, and nothing stores it.
+- A saving goal is a line of progress, "$860.00 of $3,000.00. 14 months to go.",
+  which is Lunch Money's most wanted request, at [517 votes][lunchmoney-goals].
+- **Set up from what you spent** shows each category's average and highest
+  month, counts a month with nothing as nothing, and offers a repeating fund
+  where the spending comes a few times a year. It saves all of the budgets or
+  none, and leaves the ones there alone.
+- **Whole year** has a table for each currency, stops spending at today, and
+  names a weekly budget as left out.
+- An amount moves from one budget to another, both or neither, and can be moved
+  back. One changed from a chosen month on leaves the months before it, and what
+  they carried, as they were.
+- What is still to come this month comes from the forecast, is marked as not
+  having happened, and enters no other figure.
+- The month under way comes first on the page once somebody has a budget.
+- Agents have all of it, in seven tools.
+
+**What was relaxed**
+
+- **A move between budgets does not travel in a Simple Balance file.** It is
+  kept in the history. The two amounts it left do travel.
+- **A group and a category inside it cannot trade amounts,** because the group's
+  amount already covers the category.
+- **A fund cannot tell a bill from other spending in its category.** It says
+  which month it took the bill to have been paid in, so that a wrong guess can
+  be seen.
+
+## SB-024 — Reconciliation, and setting a balance
+
+**Priority 209. Done, unreleased, carrying migration 0039. Depends on SB-018.**
+
+This was last on the list, on the argument that the review queue already catches
+most of what reconciling is for. The evidence went the other way. **A queue
+shows what arrived, and cannot show what never did.** That is the complaint in
+Lunch Money's request, which has [173 votes and people leaving over
+it][lunchmoney-reconcile], and every double-entry product read has it. Quicken
+is [adding it to its web product][quicken-reconcile] now.
+
+Others lock what has been reconciled. These books are append-only and audited,
+so nothing needs locking: a warning is enough.
+
+**What was built**
+
+- An account is reconciled to a statement's date and balance. The balance a
+  bank's file carried is offered, with the day the file gives for it.
+- Entries are ticked, and what is left to find is on screen all the while. What
+  the file has and the books do not is listed, and the other way round.
+- What cannot be found is recorded as one entry dated the statement date, only
+  when somebody asks. It is neither income nor spending until it is filed under
+  a category, and has a line of its own in the cash flow and the trial balance.
+- **Update balance** does the same on any account with no statement.
+- Each account says when it was last reconciled and how many entries since are
+  not. A finished reconciliation can be reopened, and that is recorded.
+- Changing an entry that alters a balance somebody agreed says so before it is
+  saved. The reconciliation then says how far out it is and what changed, and
+  offers to correct its adjustment.
+- An agent with `ledger:stage` prepares one. Finishing it needs `ledger:write`.
+
+**What was relaxed**
+
+- **Nothing puts a stated balance right by itself.** Adding an older entry could
+  have shrunk the adjustment to make room for it, as some products do. Here it
+  warns and offers, because nothing in these books changes a figure unasked.
+- **A QIF carries no closing balance,** so none is offered from one.
+- **The balance sheet has no line for adjustments,** because it lists accounts
+  and has no equity section to put one in.
 
 ## SB-046 — A link on an entry
 

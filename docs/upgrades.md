@@ -6,7 +6,7 @@ keep, so upgrading is swapping it for a newer one.
 ## Before you upgrade to 0.2.3
 
 **One thing to do by hand, and only on a `single` deployment whose database
-machine is `medium` or `large`.** The rest is eleven migrations, which run
+machine is `medium` or `large`.** The rest is fifteen migrations, which run
 themselves, and no new setting: a deployment that changes nothing starts and
 serves what it did. Every agent connected before the upgrade stays connected
 after it. This note is written as work lands rather than when the release is
@@ -69,8 +69,8 @@ columns and two indexes over them to the staged rows and the transactions, two
 values to the kinds of thing they may be, and one empty table, distributed with
 the rest on a cluster. Building the indexes reads both tables once, about what
 `0026` cost on the way to 0.2.2. Nobody can read or write either table from then
-until the last of the eleven is done, because all eleven are one transaction. That
-was a third of a second with 400,000 transactions and 690,000 entries of
+until the last of the fifteen is done, because all fifteen are one transaction.
+That was a third of a second with 400,000 transactions and 690,000 entries of
 history.
 
 This is also the one that can meet a 0.2.2 server's own writes the wrong way
@@ -120,7 +120,13 @@ column to the budgets and a check that reads them once, one row to a budget.
 **The fourteenth, `0041_split_parts_in_accounts.sql`, rewrites no row.** It adds
 two empty columns to the parts of a split, with an index over each, and four to
 the accounts, for a loan's rate and payment. It reads the parts of splits once
-for the indexes and once for a foreign key. Only a split has rows there.
+for the indexes and once for a foreign key, and only a split has rows there. It
+reads the transactions once, for an index over the balance adjustments nobody
+has filed.
+
+**The fifteenth, `0042_month_start.sql`, adds one empty table**, of the days
+people chose for their months to start on. On a cluster it is distributed with
+the rest.
 
 **Wait for the last 0.2.2 server to stop before importing a file or using what
 is new**, on a rolling update or after going back. Ten things go wrong where a
@@ -148,11 +154,16 @@ is new**, on a rolling update or after going back. Ten things go wrong where a
   It leaves the choice out and answers for everything, under a page that still
   shows what you chose. Transactions and Staged on one account are right from
   either server.
-- It puts a part of a split that is in an account down as income or spending when
-  it edits the entry. The next edit this release answers puts it right.
-- It does the same with a balance adjustment it edits, with the same cure.
+- It puts a part of a split that is in an account down as income or spending
+  when it edits, restores or mass edits the entry, and does the same with a
+  balance adjustment. This release finds those and puts them right by itself, as
+  it starts and every few minutes after, and the entry's history says so. One it
+  cannot put right is logged with its id: 0.2.2 lets somebody move a payment
+  onto the account one of its parts is in, and that has to be edited.
 - It asks a budget that saves for a repeating bill for what one that saves up
   once would ask for, until the last of them stops. Nothing stored changes.
+- It shows calendar months to somebody who chose the day their month starts on.
+  The budgets it writes are right from either server.
 - It keeps no closing balance from a bank file it stages, so none is offered when
   you reconcile that account.
 
@@ -329,10 +340,11 @@ one.
 
 **0.2.2 refuses some Simple Balance files this release writes**, because it does
 not know a field in them: one with a tag, a link, a part of a split in an
-account, a balance adjustment, a reconciliation, a loan's rate or payment, or a
-repeating fund anywhere in it, or with a joined transfer whose two records both
-had a bank reference. It says which field,
-and reads nothing. A copy you are moving to has to be on this release first.
+account, a balance adjustment, a reconciliation, a loan's rate or payment, a
+repeating budget or a chosen first day of the month anywhere in it, or with a
+joined transfer whose two records both had a bank reference. It says which
+field, and reads nothing. A copy you are moving to has to be on this release
+first.
 
 **Reading a large CSV takes memory for a moment.** It always did, and still does
 for one file at a time in each server: about 740 MB at the default 10 MB limit,

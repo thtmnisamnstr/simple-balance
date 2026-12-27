@@ -8,17 +8,17 @@ Notable changes, newest first.
 
 **An account can be checked against its statement.** Staged shows what arrived
 and cannot show what never did. On an account's page, **Reconcile** asks for the
-date and the balance on a statement and lists what is in your books. Tick what is
-on the statement, and what is left to find goes down to nothing. If you imported
-your bank's file, its entries start ticked, and the balance in the file is
-offered with the day the file gives for it. What the file has and your books do
-not is listed, and so is what your books have that no file mentions.
+date and the balance on a statement and lists what is in your books. Tick what
+is on the statement, and what is left to find goes down to nothing. If you
+imported your bank's file, its entries start ticked, and the balance in the file
+is offered with the day the file gives for it. What the file has and your books
+do not is listed, and so is what your books have that no file mentions.
 
 If the last of a difference cannot be found, one entry records it. It counts as
 neither income nor spending until you file it under a category, and reports show
 it on a line of its own, **Balance adjustments**. **Update balance** does the
-same on any account without a statement: say what your pension or your cash holds
-today, and the difference is recorded.
+same on any account without a statement: say what your pension or your cash
+holds today, and the difference is recorded.
 
 Each account then says the day it was last reconciled to and how many entries
 since are not. Changing an entry that alters a balance you agreed says so before
@@ -30,17 +30,17 @@ An agent with `ledger:stage` can prepare a reconciliation. Finishing one takes
 `ledger:write`.
 
 **A loan payment is one transaction.** Your bank shows a mortgage payment as one
-line, and here it was two entries that matched neither. A part of a split can now
-go to another of your accounts, so the principal comes off the loan and only the
-interest and the rest count as spending. Cash back at a till, and a retirement
-contribution taken out of your pay, work the same way. When the lender's own
-statement brings the principal as a line, you are offered to join it to that
-part, so it is counted once.
+line, and here it was two entries that matched neither. A part of a split can
+now go to another of your accounts, so the principal comes off the loan and only
+the interest and the rest count as spending. Cash back at a till, and a
+retirement contribution taken out of your pay, work the same way. When the
+lender's own statement brings the principal as a line, you are offered to join
+it to that part, so it is counted once.
 
 A loan can hold its rate and its monthly payment. Its page then says about when
-it will be paid off, how much interest is still to come, and what paying a little
-more would do. When you enter a payment, the form offers the month's interest and
-works out the principal, for you to correct from your statement.
+it will be paid off, how much interest is still to come, and what paying a
+little more would do. When you enter a payment, the form offers the month's
+interest and works out the principal, for you to correct from your statement.
 
 **A budget can save for a bill that comes back.** $600 every six months for car
 insurance used to be a new budget each time. Say how often it comes round, and
@@ -48,18 +48,25 @@ when it has been paid the budget starts on the next one, counting what was left
 over or adding what it went over by. Every budget that is saving up says how far
 it has got: "$860.00 of $3,000.00. 14 months to go."
 
-**Budgets do four more things you used to work out yourself:**
+**Budgets do more of the working out.** **Set up from what you spent** offers a
+first set from your finished months, with each category's average and highest
+month beside the amount, and you change any of them before anything is saved.
+**Whole year** shows every month of a year side by side, planned and spent, with
+a table for each currency and a file to download. An amount can be moved from
+one budget to another for one month, and moved back.
 
-- **Set up from what you spent** works out a first set from your finished months,
-  with each category's average and highest month beside the amount. You change
-  any of them before anything is saved.
-- **Whole year** shows every month of a year side by side, planned and spent,
-  with a table for each currency and a file to download.
-- An amount can be moved from one budget to another for one month, and moved
-  back.
-- Each budget says what is still to come this month, from your recurring
-  transactions and what you have dated ahead. It has not happened yet, so it is
-  in no other figure.
+Each budget also says what is still to come this month, from your recurring
+transactions and what you have dated ahead. It has not happened yet, so it is in
+no other figure. And where money went to an account outside your budget, such as
+a loan or a pension, a line says how much, because that lowers what is left to
+assign without being spending.
+
+**Your month can start on the day you are paid.** Choose the day once in
+Settings, and budgets, the forecast, reports by month and ranges such as **This
+month** all go by it. A day some months do not have is their last one. Before
+you save, the page says how long this month will run and which day the new ones
+start. Months that are over stay as they were, and the year summary stays on the
+calendar.
 
 **An agent can propose a change to what is already in your books.** One allowed
 only to propose could add entries for you to check and nothing else, so asking
@@ -279,10 +286,10 @@ server never opens one. They travel in a CSV and in a Simple Balance file.
 
 **See what nobody has categorized, and file it.** Transactions and Staged have
 an **Uncategorized only** checkbox. A split with one part left blank is found by
-it, and a transfer never is, because a transfer has no category. Tick everything
-it finds and one edit files the lot. "Uncategorized" on the Overview, in Reports
-and on Budgets was a figure with nothing behind it. It is now a link to the
-entries it counts.
+it. A transfer never is, because a transfer has no category, and neither is a
+balance adjustment, which is waiting for none. Tick everything it finds and one
+edit files the lot. "Uncategorized" on the Overview, in Reports and on Budgets
+was a figure with nothing behind it. It is now a link to the entries it counts.
 
 It goes with everything else a list can be narrowed by: a saved filter, the CSV
 you export, a mass edit, and the address, so a link to your uncategorized
