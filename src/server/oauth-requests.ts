@@ -129,8 +129,9 @@ async function tokenBody(request: Request) {
 
 /** The server a token request names, which is not a field the exchange is given. */
 export async function tokenResource(request: Request) {
-  const resource = textField((await tokenBody(request)).resource);
-  return resource ? [resource] : [];
+  const { resource } = await tokenBody(request);
+  const named = textField(resource);
+  return named ? [named] : [];
 }
 
 /** What a token request says, from a form, a JSON body, or a Basic header. */
