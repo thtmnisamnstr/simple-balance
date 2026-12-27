@@ -101,6 +101,10 @@ describe("a value the database will not hold", () => {
       code: "VALIDATION_ERROR",
       message: expect.stringContaining("half of an emoji"),
     });
+    expect(asRefusal(failed({ code: "22008" }))).toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining("outside the years 0001 to 9999"),
+    });
     const other = failed({ code: "22P02", detail: 'Token "x" is invalid.' });
     expect(asRefusal(other)).toBe(other);
   });

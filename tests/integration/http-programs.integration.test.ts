@@ -320,16 +320,7 @@ integration("a program calling the HTTP API with a token", () => {
     }
   });
 
-  it("is told what is wrong with a value the database has no room for", async () => {
-    const early = await server.program(
-      tokens.read,
-      "GET",
-      "/api/v1/budget-report?periodUnit=month&start=0001-01-01&end=0001-01-01",
-    );
-    expect([early.status, (await refusal(early)).message]).toEqual([
-      422,
-      expect.stringContaining("outside the years 0001 to 9999"),
-    ]);
+  it("is told what is wrong with JSON nested deeper than the database reads", async () => {
     const depth = 30_000;
     const nested = await server.request("/api/v1/staged-transactions", {
       method: "POST",
