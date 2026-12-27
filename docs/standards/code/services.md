@@ -292,36 +292,46 @@ nothing is left alone rather than exempted by name. `transaction ?? getDb()` is
 the whole shape for a read: take the caller's connection when there is one, and
 never open a boundary the caller did not ask for.
 
-Thirteen places in this directory open a transaction directly — whether spelled
+Nineteen places in this directory open a transaction directly — whether spelled
 `getDb().transaction` or through a `db` alias, which is the same decision made
-harder to grep — and none of the thirteen advertises the parameter, so nothing is
-being ignored. Seven are the original argument: five reads that want every query
-on one snapshot (`getTransaction`, `listAllTransactions`, `listTransactions`'
-hydration pass, and the Simple Balance file's `exportLedgerFile` and
-`previewLedgerFile`, which open theirs `REPEATABLE READ, READ ONLY` because
-joining a caller's would give up the snapshot), and two entry points the scheduler
-calls, which own their boundary on purpose — `proposeDueOccurrences` keeps one transaction to
-one recurrence so a tick does not hold a one-connection deployment for its whole
-length, and `claimDueNotification` moves the watermark in the transaction that
-claims the row. `deleteOwnAccount` is the eighth: it removes the ledger in a
-transaction of its own and hands that to `oauthTransaction` for the end, so the
-lock everybody's agents share is held for the end alone (`database.md` 4.5). It
-takes no caller's transaction, because it ends the tenant whose work anything
+harder to grep — and none of the nineteen advertises the parameter, so nothing
+is being ignored. Seven are the original argument: five reads that want every
+query on one snapshot (`getTransaction`, `listAllTransactions`,
+`listTransactions`' hydration pass, and the Simple Balance file's
+`exportLedgerFile` and `previewLedgerFile`, which open theirs `REPEATABLE READ,
+READ ONLY` because joining a caller's would give up the snapshot), and two entry
+points the scheduler calls, which own their boundary on purpose —
+`proposeDueOccurrences` keeps one transaction to one recurrence so a tick does
+not hold a one-connection deployment for its whole length, and
+`claimDueNotification` moves the watermark in the transaction that claims the
+row. `deleteOwnAccount` is one more: it removes the ledger in a transaction of
+its own and hands that to `oauthTransaction` for the end, so the lock
+everybody's agents share is held for the end alone (`database.md` 4.5). It takes
+no caller's transaction, because it ends the tenant whose work anything
 composing with it would be doing. `batches.ts` has one, under every batch: it is
 the boundary the whole module is about. `getProposal` is a read that opens one
 because the only way to say what a proposed change would do is to do it and take
 it back (`undone`), and a caller's transaction is no place for that.
 
-Billing added the other three, and each argues it where it is written rather
+Reconciling an account has six, for one reason: an account can have more entries
+to tick than one transaction may touch. `untilDone` ticks or unticks five
+hundred at a time, each batch in a transaction of its own, and starting,
+changing, finishing, discarding and bringing an adjustment into line each settle
+the record in one of their own before or after it. A caller's transaction around
+that would hold every batch at once, which is the wait the batches are there to
+avoid. What is written between two of them is true by itself, so one that stops
+part-way leaves fewer ticks and nothing wrong.
+
+Billing has the other three, and each argues it where it is written rather
 than here — `beginBillingOperation` cites this rule by name
-(`src/server/services/billing.ts:593-604`). The eighth carries a reason none of
-the first seven has, and it is the one to copy: **the row has to be durable before
-the network call.** `beginBillingOperation` records the intent to call Stripe
+(`src/server/services/billing.ts:593-604`) and carries a reason none of the
+others has, which is the one to copy: **the row has to be durable before the
+network call.** It records the intent to call Stripe
 and commits it, because a process that dies mid-call otherwise leaves no record
-of the key it already spent, and the retry spends a second one. The ninth is
+of the key it already spent, and the retry spends a second one. The second is
 `setSubscription`'s inner transaction, which holds `lockBillingState` from the
 read to the store so a second press cannot create a second subscription, and
-lets the lock go before re-reading what Stripe then said. The tenth is
+lets the lock go before re-reading what Stripe then said. The third is
 `confirmPaymentSetup`'s, which holds the same lock from reading the grant to
 paying what is owed, so a subscribe and a card replacement for one person cannot
 both be collecting at once; it warms the price check before taking the lock, so

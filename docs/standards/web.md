@@ -75,15 +75,15 @@ The rule, from here: **a value becomes a token when it is a decision that has to
 be the same in two places.** A color qualifies because a theme must answer for
 it twice. A spacing step qualifies because a gap that is 11px on one card and
 12px on the next is not a decision, it is two accidents. A one-off geometry
-value does not qualify: nine of the ten inline `style` props in the client
-(`charts.tsx:338`, `charts.tsx:389`, `components.tsx:1082`,
-`components.tsx:1757`, `BudgetsPage.tsx:1545`, `CurrencyOverview.tsx:198`,
-`DashboardPage.tsx:402`, `DashboardPage.tsx:461`, `DashboardPage.tsx:508`) are
-runtime geometry — a bar's width, a chart's offset — and are correct as they
-are.
+value does not qualify: ten of the eleven inline `style` props in the client
+(`charts.tsx:354`, `charts.tsx:405`, `components.tsx:1095`,
+`components.tsx:1795`, `BudgetsPage.tsx:1794`, `CurrencyOverview.tsx:198`,
+`FundProgress.tsx:111`, `DashboardPage.tsx:405`, `DashboardPage.tsx:464`,
+`DashboardPage.tsx:511`) are runtime geometry — a bar's width, a chart's offset
+— and are correct as they are.
 
-**The tenth is not geometry at all**, and it is named rather than left to look
-like one of the nine. `ads.tsx:143` writes `display: block` on the AdSense
+**The eleventh is not geometry at all**, and it is named rather than left to
+look like one of the ten. `ads.tsx:143` writes `display: block` on the AdSense
 `<ins>`, which is how Google documents its own tag, and the stylesheet then
 outranks it deliberately: an unfilled unit is collapsed by
 `styles.css:4736-4738` with `!important`, because an important declaration is
@@ -748,7 +748,7 @@ does not exist.
 
 ### 6.1 The inventory
 
-**House.** `src/client/components.tsx` is the component library: thirty-five
+**House.** `src/client/components.tsx` is the component library: thirty-six
 components, eight helpers (`compareForSort`, `useConfirm`, `formatCount`,
 `countInWords`, `progressLabel`, `useFieldDescribedBy`, `iconName`,
 `useFocusHomeOnUnmount`) and three exported types.
@@ -793,6 +793,7 @@ more rows than the file has components, and the count above is the file's.
 | `ErrorSummary` | The submit-time error list focus lands on (8.3) |
 | `Form`, `FormErrors` | A form whose refusal reaches both its summary and the fields it names (8.3) |
 | `TransferCategory` | A transfer's category cell: a dash, and the words a screen reader needs (6.2) |
+| `NoCategory` | The same cell of an entry with no category: Uncategorized, or that it is an adjustment waiting to be filed |
 | `SettingsTabs` | The Settings section strip, and the one navigation in the app that reloads the document on purpose (6.1) |
 | `AdSlot` | One ad unit, in `src/client/ads.tsx` rather than here, and it renders nothing unless the server said to (6.1) |
 | `HouseAd` | This product's own ad for its paid plan, beside `AdSlot` and on the same terms; its drawing is `src/client/house-ad-art.tsx`, two SVGs inside one `aria-hidden` wrapper (4.1, 7.7) |
@@ -2616,15 +2617,14 @@ together, over the demo ledger at a phone's width and a tablet's and, with a
 question open under an amount, at a desktop's, for the shadow a pinned cell
 casts, for the table a screen reader still has, for a chart's labels at every
 phone width, and for the import's columns and status on a laptop.
-`tests/browser/csv-import-accounts.spec.ts` holds the preview's four columns, and
-`tests/browser/budget-changes.spec.ts` the year on a phone and the line under a
-row at 1280px and 320px.
-`tests/table-overflow.test.ts` covers the wrapper. `tests/page-stack.test.ts`
-covers the `tabindex`: all twenty scrolling containers in `src/client` carry
-one, with a role and a name. It asserts the count as well as the absence of
-offenders, so widening the pattern is a decision somebody makes rather than
-something that slips in — and so a pattern that matches nothing fails instead of
-passing quietly.
+`tests/browser/csv-import-accounts.spec.ts` holds the preview's four columns,
+and `tests/browser/budget-changes.spec.ts` the year on a phone and the line
+under a row at 1280px and 320px. `tests/table-overflow.test.ts` covers the
+wrapper. `tests/page-stack.test.ts` covers the `tabindex`: all twenty-five
+scrolling containers in `src/client` carry one, with a role and a name. It
+asserts the count as well as the absence of offenders, so widening the pattern
+is a decision somebody makes rather than something that slips in — and so a
+pattern that matches nothing fails instead of passing quietly.
 
 ### 9.8 Row actions
 
@@ -3779,7 +3779,7 @@ their own press and are held for the rest
 flight"). Mutation-proved against the CSV import's old pair and the old
 Categories buttons.
 
-**A disabled submit always says why, next to itself.** Fifty-eight controls
+**A disabled submit always says why, next to itself.** Sixty controls
 are disabled on a computed predicate and one had a sentence beside it — the
 split remainder line, which is the model the rest now follow. It is the one control
 that can go completely silent: nothing has been typed wrongly, so there is no
@@ -3829,7 +3829,7 @@ without having it. It read a hand-written list of five files and matched
 the five. Eight buttons carried the prop and the check saw exactly those eight,
 which is what a passing check looks like when it is measuring itself. Walking
 the client properly found fourteen more, every one a control that went gray and
-said nothing — twenty-two then, **58 today**, which is the number this section
+said nothing — twenty-two then, **60 today**, which is the number this section
 keeps and the one the census reports. The exempt ones live in the six files
 `WORKING_NOT_BLOCKED` names: the unpressed half of a pair, grayed while its
 sibling works, where the answer is the sibling's spinner. The newest is a
@@ -4291,6 +4291,12 @@ and starting again.
   is the target on a route change. Neither moves focus on a page load. Coming
   back from a bank's confirmation page is a fresh document, and its sentence is
   announced by its role and left where a reader finds it.
+
+  0.2.3 nearly shipped the shape twice more. **Tick everything up to this date**
+  has nothing left to do once it has worked, so it goes gray, and says every
+  entry is ticked where focus lands. A split's buttons that add or remove a part
+  go with the press, and focus goes into the part they made or the one beside
+  the part they took away.
 - **A form opened in a dialog puts the cursor in its first field**, and says
   which with `autoFocus` on that field. React's prop alone does nothing there:
   it calls `focus()` as the field mounts, while the `<dialog>` is still closed,
@@ -4937,7 +4943,7 @@ is which.
 | `tests/client-money.test.ts` | The money arithmetic every figure on screen is computed from |
 | `tests/row-menu.test.tsx` | The row menu's dismissal and focus return (13.3), and which way it opens (9.8) |
 | `tests/bulk-row-cap.test.ts` | The ten thousand row cap behind the selection contract (9.5) |
-| `tests/page-stack.test.ts` | The page's rhythm comes from `.content` and no page-level block carries a vertical margin or a negative one; no filter bar wraps a control in `Field`; every one of the twenty scrolling table containers is a named, focusable region; the focus-indicator selectors cover every focusable element type and `.file-drop` carries `:focus-within`; every sticky or fixed region is paired with what keeps focus clear of it — a scroller's `scroll-padding`, the padding the house ad measures, or a reason nothing has to (7.4, 7.5, 7.6, 9.5, 9.6, 9.7, 13.2) |
+| `tests/page-stack.test.ts` | The page's rhythm comes from `.content` and no page-level block carries a vertical margin or a negative one; no filter bar wraps a control in `Field`; every one of the twenty-five scrolling table containers is a named, focusable region; the focus-indicator selectors cover every focusable element type and `.file-drop` carries `:focus-within`; every sticky or fixed region is paired with what keeps focus clear of it — a scroller's `scroll-padding`, the padding the house ad measures, or a reason nothing has to (7.4, 7.5, 7.6, 9.5, 9.6, 9.7, 13.2) |
 | `tests/theme-tokens.test.ts` (chart palette) | `.chart-bar` declares a stroke, and not `none`, so two adjacent bars at 1.05:1 have an edge; nine of the ten line series carry a distinct dash rhythm and every dashed series' legend swatch carries the same one (11.2, 11.3) |
 | `tests/progress-bar-ui.test.tsx`, `tests/progress-frames.test.ts` | When a progress bar is drawn, what it says, and that it is removed rather than frozen (12.6) |
 | `tests/browser/progress-paint.spec.ts` | That the bar's fill is actually painted, in both themes, measured from the screenshot rather than from a computed style that does not resolve the pseudo-element (12.6, 17.2 item 7) |
@@ -4958,7 +4964,8 @@ is which.
 | `tests/raw-dates-on-screen.test.ts` | No date-shaped field reaches JSX text, an `aria-label` or a `title` without a formatter; which names are date-shaped is derived from the fields the client already formats, so no list goes stale (10.4) |
 | `tests/client-inline-edit-names.test.ts` | Every click-to-edit trigger's accessible name leads with its visible value, read through a brace-aware tag walk that follows one hop into a named `const`, and that leading value reads everything the cell draws — the sign beside an amount included — with only the wording of a fallback allowed to differ (8.10 rule 6) |
 | `tests/browser/reflow.spec.ts` | No route's document scrolls sideways, at each breakpoint and the pixel either side of it, the middle of each gap and 320px, with the house ad on every page but the plan tab — the band above 780px included, where the sidebar takes 248px and a check at phone and desktop widths sees nothing. "Every route" is the router's own table, read by `tests/browser/support/routes.ts` with ids its seed created and the report kinds `reportNames` lists — twenty-six URLs where a hand-kept list held thirteen and missed the plan tab, the duplicate review, a payee's entries and five of six reports (15) |
-| `tests/browser/narrow-screens.spec.ts` | Over the demo ledger, at a phone's width and a tablet's: a row's name, amount and actions are on screen together, and a stacked list is still a table (9.6); a question under one amount in the queue covers no other, at a desktop's width (9.6); the menu scrolls to its last link; a row's menu opens inside the window and over the pinned cells below it, and a dialog it opened gives focus back (9.6); the merge panel clears the header and never hides what has focus (9.7); a disabled button keeps its size (12.3); a report prints whole (15) |
+| `tests/browser/narrow-screens.spec.ts` | Over the demo ledger, at a phone's width and a tablet's: a row's name, amount and actions are on screen together, a stacked row starts under its panel's heading, and a stacked list is still a table (9.6); a question under one amount in the queue covers no other, at a desktop's width (9.6); the menu scrolls to its last link; a row's menu opens inside the window and over the pinned cells below it, and a dialog it opened gives focus back (9.6); the merge panel clears the header and never hides what has focus (9.7); a disabled button keeps its size (12.3); a report prints whole (15) |
+| `tests/browser/reconciliation.spec.ts` | The difference stays on screen from the first entry to the last and focus stays on the box that was ticked; what is left, once recorded, is said where it was asked about; an older entry says what deleting it does before it is deleted; and a balance is set in one step at a phone's width (9.7, 13.3) |
 | `tests/browser/target-size.spec.ts` | Every interactive target on every route the client's router declares — twenty-six URLs, read from `src/client/App.tsx` by `tests/browser/support/routes.ts` rather than listed — measured at desktop width and at 390px, against both branches of SC 2.5.8 — 24 by 24 outright, else centers 24 pixels apart — with the house ad on every page but the plan tab and its button held to the first branch, since it has nothing near it to be spaced from (13.4, 13.5) |
 | `tests/recurrence-dates.test.ts`, `tests/locale-detection.test.ts` | The date and locale arithmetic every rendered date rests on (10.4) |
 | `tests/page-stack.test.ts` (continued) | A page-prefixed class is used on its own page, or is one of the registered components — in both spellings, and with the English singular, because stripping a trailing `s` made `categories` into `categorie` and examined no `.category-` class at all; every full-height rule measures `dvh`; every table cell gets tabular figures, and `.align-right` means alignment alone (6.3, 9.3, 15) |
@@ -4976,7 +4983,7 @@ is which.
 | `tests/statement-file-ui.test.tsx` | A bank's own file goes to its own preview and shows no mapping; a date order the file leaves open starts unanswered and holds Stage until it is; accounts are asked about as a CSV's are (12.1); and the export for another finance program sends the fields its controls show for the format chosen and no others |
 | `tests/ledger-file-import-page.test.tsx`, `tests/browser/ledger-file-import.spec.ts` | Import a Simple Balance file sits between the CSV import and the export; a file the browser refuses is refused in the reader's own sentences, each beside the place in the file it points at, before anything is sent; every part is previewed in order and the whole file planned once, its counts in a real table; every record that needs a choice is one named radio group offering exactly its choices with nothing chosen, a copy's name is offered only once a copy is picked, and an answer's sentence is bound to its field (8.1, 8.8); the arrive-archived checklist checks nothing and states the numbers; the settings question appears only where both sides chose and differ; adding goes part by part with one key each, draws a bar only from a real count, ends on a summary that takes focus, and a stopped part is tried again with its own key from the same button (12.3, 12.6, 13.3); and, in a browser, a keyboard alone chooses, decides and adds, a real file of 10,005 transactions goes in two parts, and the file input keeps focus while it is checked (13.3, 13.5) |
 | `tests/ledger-file-import-page.test.tsx` ("moving a file"), `tests/browser/ledger-file-move.spec.ts` | The way in is one named radio group with neither chosen where the ledger may take a move, and the action button says why it waits; where it may not, moving is refused with the server's own sentence as its description and adding is chosen (8.8, 12.3); a switch lets go of answers the new way does not take; a move says what it writes, what it writes and deletes again, what counts on the other side here and which balances it is held to before anything is pressed; it goes part by part to its own route, one key each, with a bar from real counts in its own word for posting, and a resumed move sends only the parts not in yet and always the last (12.6); a refusal already saying nothing was written is not told so twice, each account whose balance did not come out is listed in this page's figures, and a stop no retry can cure disables its retry with the reason and takes focus (13.3); and, in a browser, a keyboard alone chooses the way in, the arrows pass over a refused radio, a frame read as it arrives draws the bar, two real parts end on a summary that takes focus, and Enter in a name field that sends a part ends on the button it submitted through (13.3, 13.5) |
-| `tests/web-guide.test.ts` | The numbers and lists this guide argues from, derived rather than recounted: the component inventory, its three counts and every unit `ads.tsx` exports (6.1), the ten inline `style` props (1.3), every `z-index` having a rung (3.5), the stylesheet's tail order and its one print block (7.3, 15), the `Field`, optional, `formatMoney`, `EmptyState`, `Skeleton`, computed-disabled and scrolling-container censuses (8.1, 8.4, 9.3, 9.6, 12.1, 12.2, 12.3), no field under `RequiredNote` that is neither required nor marked (8.4), where an ad slot sits in the shell (7.7), and the shape of every link that leaves the app (13.6) |
+| `tests/web-guide.test.ts` | The numbers and lists this guide argues from, derived rather than recounted: the component inventory, its three counts and every unit `ads.tsx` exports (6.1), the eleven inline `style` props (1.3), every `z-index` having a rung (3.5), the stylesheet's tail order and its one print block (7.3, 15), the `Field`, optional, `formatMoney`, `EmptyState`, `Skeleton`, computed-disabled and scrolling-container censuses (8.1, 8.4, 9.3, 9.6, 12.1, 12.2, 12.3), no field under `RequiredNote` that is neither required nor marked (8.4), where an ad slot sits in the shell (7.7), and the shape of every link that leaves the app (13.6) |
 | `tests/ui-copy.test.ts` (vocabulary) | An account that has been put away is **archived**, never *closed*, in every literal and every run of JSX text in `src/client` and `src/shared`, with a named register for the control and accounting senses and one pattern for the frozen one (7.6) |
 | `tests/ui-copy.test.ts` | No banned word in any string a person reads, in all three of client, shared and server; every literal button label is a verb phrase or one of the four bare actions; the three bulk bars use the four sanctioned strings; no eyebrow repeats its title; a blank cell's dash is a fallback and never cell text, and a cell never falls back to an empty string; `Uncategorized` is styled once; every worked sentence in `common.md`'s table appears verbatim in `src`; every page rendering a list's empty state decides the screen through `emptyScreen` or carries a one-sentence argument for having no question to ask, and no `emptyScreen` call names a row count, the shared date range or the page's own subject; an empty state sits behind its query's error rather than beside it, with three named exceptions; every read in the client has its failure read where its answer is used, or is registered with why nothing it shows is untrue without it; every box over archived records reads `?archived` from the address; a link sending somebody to a page names it by its sidebar label; and an archived record is brought back with Restore, never "unarchive", in copy and in the three guides written for people (6.2, 11.8, 12.1, 16) |
 

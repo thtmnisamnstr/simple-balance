@@ -105,7 +105,7 @@ judge the decision, only keep the evidence for it true.
 
 ### 1.4 `noUncheckedIndexedAccess` is declined, for now
 
-**Contested.** 786 errors, **64 of them in `src`** and the rest in `tests`. It
+**Contested.** 1,112 errors, **68 of them in `src`** and the rest in `tests`. It
 is the setting on this list most worth having, because indexing into an array or
 a record is exactly where an `undefined` arrives unannounced.
 
@@ -116,11 +116,11 @@ expression group, all of which hand back `undefined` with the flag off. So it is
 the flag that would add to that count rather than the flag that explains it,
 which is what 2.2 says from the other end.
 
-It is declined because 786 sites cannot be reviewed carefully in one change, and
-mechanically silencing them with `!` would convert a real check into a
+It is declined because 1,112 sites cannot be reviewed carefully in one change,
+and mechanically silencing them with `!` would convert a real check into a
 formality — the same defect the flag exists to catch, now written down. If it is
 ever adopted it should be one directory at a time, and the split above says
-which one first: `src` is 64 of the 786 and all of the benefit, since a test
+which one first: `src` is 68 of the 1,112 and all of the benefit, since a test
 that indexes a fixture it wrote three lines earlier learns nothing from being
 told the row might be missing.
 
@@ -135,14 +135,16 @@ a ledger arrived, for the same reason once more: a move reads the transaction
 into. It reached 65 with proposed changes, which insert a row, summarize it and
 hand the summary back, and 66 with saved filters, which read how many somebody
 has from the one row a count returns. It fell to 64 when two counts of a
-category's budgets became one query with the rest. The total went from 441 to
-786 because the branches between added tests, and a number that every new test
-file moves is one a check would teach people to bump without reading. So **64 is
-held by a test and 786 is a reading**, which is the same division `testing.md`
-makes about its own two tables and for the same reason.
+category's budgets became one query with the rest, and rose to 68 with
+reconciling, which reads back the entry it posts for a difference nobody found.
+The total went from 441 to 1,112 because the branches between added tests, and a
+number that every new test file moves is one a check would teach people to bump
+without reading. So **68 is held by a test and 1,112 is a reading**, which is
+the same division `testing.md` makes about its own two tables and for the same
+reason.
 
-`exactOptionalPropertyTypes` (340) and `noPropertyAccessFromIndexSignature`
-(1,718) are declined outright. Both are readings, taken with the total above.
+`exactOptionalPropertyTypes` (381) and `noPropertyAccessFromIndexSignature`
+(1,924) are declined outright. Both are readings, taken with the total above.
 
 Each is the error count from `npx tsc -p tsconfig.json --noEmit --<flag>`, taken
 against the whole of `tsconfig.json`. What that is had been stated wrongly here:

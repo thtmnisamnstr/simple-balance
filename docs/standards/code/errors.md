@@ -266,7 +266,7 @@ agent *can* make, so its sentence names the call, says what a valid one looks
 like, and — where nothing is frozen — says that no list at all is valid, so the
 agent stops trying different ones instead of guessing.
 
-Eighteen throw sites carry one today and the shape recurs: the archive restore
+Twenty-two throw sites carry one today and the shape recurs: the archive restore
 meets the same ceiling from the other side
 (`src/server/services/accounts.ts:1359`), the frozen-account refusal is the same
 argument under a 422 (`src/server/services/accounts.ts:910`), and the two in
@@ -303,11 +303,16 @@ the days before this one to move first, an account here to rename, or adding the
 file instead — and never blames an earlier part, because the page sends them in
 order; an agent with a file in several parts is told first to preview each
 earlier one, because it cannot see which are in. A name an archived category
-holds is the latest (`assertNormalizedNameAvailable`,
+holds is another (`assertNormalizedNameAvailable`,
 `src/server/services/categories.ts`): Categories leaves archived ones out, so a
 person is told to turn on Show archived, and an agent which call brings one
-back. Every refusal whose remedy is browser-only has this shape, so there will
-be more.
+back. Reconciling an account brought the last three: ticks the statement cannot
+take, a difference that moved after it was read, and a finish with something
+still to find, where the page reads its list again or asks in a dialog and an
+agent is told which call to make and to put it to the person first. An edit that
+would drop the part of a split a lender's line was joined to is refused as the
+edit of a joined transfer is, and sends both to undo the join. Every refusal
+whose remedy is browser-only has this shape, so there will be more.
 
 **What the obvious alternatives were.** One sentence for both audiences is what
 2.2 already rejects, and it fails in whichever direction it is written: the
@@ -330,7 +335,7 @@ to refresh, one field deeper.
 the shape 1 uses and for the same reason — whether two callers need different
 advice cannot be read off a call's syntax, but who claimed they did can be. It
 finds every `conflict`, `validationError`, `notFound` and `duplicate` given a
-third argument, holds the set to the eighteen argued for — and holds this
+third argument, holds the set to the twenty-two argued for — and holds this
 section to that number, after it said nine through a branch that brought six
 more — fails on an entry whose throw has gone, counts them,
 and refuses a sentence naming a `details.` field its own declaration neither

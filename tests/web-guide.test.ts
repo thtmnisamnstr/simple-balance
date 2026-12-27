@@ -92,6 +92,7 @@ const WORDS: Record<number, string> = {
   49: "forty-nine",
   57: "fifty-seven",
   58: "fifty-eight",
+  60: "sixty",
 };
 
 const word = (count: number): string => {
@@ -266,7 +267,7 @@ describe("web.md's stylesheet censuses", () => {
       `${word(total - 1)} of the ${word(total)} inline \`style\` props`,
     );
     const ads = readFileSync(path.join(repoRoot, "src/client/ads.tsx"), "utf8").split("\n");
-    expect(guide(), "the tenth is named rather than left to look like the nine").toContain(
+    expect(guide(), "the eleventh is named rather than left to look like the ten").toContain(
       "`ads.tsx:143`",
     );
     expect(ads[142], "ads.tsx:143 is the vendor display declaration").toContain("style={{");

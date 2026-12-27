@@ -99,10 +99,10 @@ two assumptions with nothing watching.
 
 ### 1.2 The browser tier is small on purpose
 
-**House.** Twenty-three files, one worker, against a real API and a real
+**House.** Twenty-five files, one worker, against a real API and a real
 PostgreSQL. `budgets.spec.ts` is the one that drives flows — twenty-three tests
-of a person getting through the budgets page — and the other twenty-two are each
-here rather than in jsdom for the reason 1.1 gives: what they assert is
+of a person getting through the budgets page — and the other twenty-four are
+each here rather than in jsdom for the reason 1.1 gives: what they assert is
 something only a layout, paint or focus engine computes. `plan-buttons.spec.ts`
 measures an offset between two buttons, `progress-paint.spec.ts` reads a
 progress bar's pixels, `reflow.spec.ts` and `target-size.spec.ts` measure the
@@ -172,20 +172,24 @@ hides what has focus, and whether a printed report holds its last month.
 whether it opens at its top, and whether the page behind it moves.
 `budget-changes.spec.ts` lives a year with budgets: a first set of them checked
 and saved from the keyboard, an amount moved from one to another with focus on
-the sentence saying so and moved back after a reload, whether the line a row says
-in words is inside the table's own frame at 1280px and at 320px, a real download
-of the year, and its months hidden on a phone until a button is pressed.
+the sentence saying so and moved back after a reload, whether the line a row
+says in words is inside the table's own frame at 1280px and at 320px, a real
+download of the year, and its months hidden on a phone until a button is
+pressed. `reconciliation.spec.ts` agrees an account with its bank's own file:
+whether the difference is still on screen at the last entry of a long list with
+the cursor on its box, where focus lands when the last of it is recorded and the
+button that did it has gone, and whether a balance can be set on a phone.
 `month-start.spec.ts` reads the demo ledger by months that start on a payday,
 picks another day in Settings from the keyboard and goes from page to page with
 no reload, because a page that kept its old month until one is what other
 products shipped, and looks for sideways scroll where a run of days stands in
-for a month's name. `stylesheet.spec.ts` asks what only a drawn page answers: where a long name, a
-balance or a date breaks, what paper and forced colors keep, what moves when an
-advertisement arrives, and which way a Hebrew or an Arabic figure reads. The
-tier is slow and it is the only one that proves the whole stack works, so it
-covers a path per capability rather than a case per branch.
-`tests/testing-guide-counts.test.ts` holds the first of those numbers to the
-file it counts, because it sat at eleven while the file grew to eighteen and
+for a month's name. `stylesheet.spec.ts` asks what only a drawn page answers:
+where a long name, a balance or a date breaks, what paper and forced colors
+keep, what moves when an advertisement arrives, and which way a Hebrew or an
+Arabic figure reads. The tier is slow and it is the only one that proves the
+whole stack works, so it covers a path per capability rather than a case per
+branch. `tests/testing-guide-counts.test.ts` holds the first of those numbers to
+the file it counts, because it sat at eleven while the file grew to eighteen and
 nothing noticed; the others are held by nothing finer than the tier table above.
 
 Everything it asserts that a cheaper tier could assert is a test in the wrong

@@ -1712,8 +1712,8 @@ a misspelled `sort` key still answers 200 with page one in the default order.
   grounds that the other exists.
 - **House, and the objection is open on HTTP today.** Over MCP every mutation is
   wrapped in an idempotency record by the transport itself
-  (`runIdempotentMcpMutation`, `src/server/mcp.ts:416-449`, used on twenty-nine
-  tools at last count — nothing pins the number, so recount before leaning on
+  (`runIdempotentMcpMutation`, `src/server/mcp.ts:416-449`, used in thirty-eight
+  places at last count — nothing pins the number, so recount before leaning on
   it), so the Azure objection does not bite there. Over HTTP only the writes
   whose schema declares an `idempotencyKey` are protected, and **no ledger
   update or delete does**: `transactionUpdateSchema` and
@@ -1757,12 +1757,15 @@ and is serialized by `lockAccountNamespace` rather than by a version, which that
 invariant spells out; `PUT /api/v1/preferences` has a prior row and takes no
 version anyway, because it writes only the fields it names and each is a whole
 value the person just chose, so the last write is the one somebody meant;
-`DELETE /api/v1/me` and revoking an agent are argued in §Idempotency;
-committing and discarding a proposal have no revision to be stale about, and
-what a proposal names carries the versions it was made against; and the
-rest are creates with no prior row to replace. It also resolves the three
-`const x: Handler<AppEnv> =` handlers a declaration walk cannot split on, which
-is where three of the version-carrying routes live.
+`DELETE /api/v1/me` and revoking an agent are argued in §Idempotency; committing
+and discarding a proposal have no revision to be stale about, and what a
+proposal names carries the versions it was made against; moving an amount from
+one budget to another, and moving it back, names no figure that could be stale;
+ticking entries against a statement says what they are to be, so twice is once,
+and what protects the finish is the difference it names; and the rest are
+creates with no prior row to replace. It also resolves the three `const x:
+Handler<AppEnv> =` handlers a declaration walk cannot split on, which is where
+three of the version-carrying routes live.
 
 ## Idempotency
 
@@ -1865,7 +1868,7 @@ so a second submit fails rather than duplicating."
   its own retry with `STALE_VERSION`, which reads as "it did not happen".
 - **House.** No `GET` or `DELETE` accepts a key. A safe method needs none, and a
   delete on this API is a versioned mutation, which is idempotent by
-  construction, with three exceptions among the twelve deletes.
+  construction, with four exceptions among the sixteen deletes.
   `DELETE /api/v1/connected-apps/{clientId}` reads no body and takes no
   `expectedVersion`: revoking a grant is idempotent anyway, since the second
   call finds nothing to revoke. `DELETE /api/v1/me` takes none either, because
@@ -1873,10 +1876,13 @@ so a second submit fails rather than duplicating."
   refusing it because something changed would refuse the one request that makes
   everything else moot. `DELETE /api/v1/proposals/{id}` takes none because nobody
   can edit a proposal, so there is no later version of one to protect, and one
-  already committed or discarded is not found. The other nine — accounts,
-  categories, category groups, budget plans, budget entries, templates,
-  recurrences, transfer joins and saved filters — parse
-  `versionedMutationSchema`. All three carve-outs are named here and in the register
+  already committed or discarded is not found.
+  `DELETE /api/v1/budget-moves/{id}` takes none for the same reason: a move is
+  never edited, and undoing one that was undone is refused in words. The other
+  twelve — accounts, a reconciliation and its finish, categories, category
+  groups, tags, budget plans, budget entries, templates, recurrences, transfer
+  joins and saved filters — parse `versionedMutationSchema`. All four carve-outs
+  are named here and in the register
   `tests/http-version-and-idempotency.test.ts` keeps, rather than left to be
   discovered; an earlier version of this said there was one.
 

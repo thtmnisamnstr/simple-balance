@@ -987,7 +987,7 @@ describe only the smaller one. `docs/images/dashboard.png` is the README's, and
 it is replaced when the thing it shows changes **shape** rather than when it
 changes colour. It was last retaken against a real production build during the
 0.1.5 cut, which is the standard: a seeded ledger and the real
-Content-Security-Policy in force, not a development server. The other 36 are
+Content-Security-Policy in force, not a development server. The other 42 are
 `docs/product/screenshots/` — every screen in both themes,
 rebuilt against a committed seed and pinned to the release — and those are
 retaken when a screen changes **colour**, which is the opposite rule, because a
