@@ -268,8 +268,10 @@ days after it. `get_reconciliation` names what might explain what is left:
 `waiting` is rows still in the queue, from a file or not, `thrownOut` is lines
 of a file somebody has since deleted or moved to another account,
 `counts.notInFile` is how many entries no file mentions on a day one covers, and
-`list_reconciliation_entries` with `inFile: false` lists those. A file put on the
-wrong account says nothing of it once its rows are deleted or moved.
+`list_reconciliation_entries` with `inFile: false` lists those. A day is covered
+where an OFX, QFX or camt.053 says it is for that day, and otherwise by where a
+file's lines begin and end. A file put on the wrong account says nothing of it
+once its rows are deleted or moved.
 
 `finish_reconciliation` takes the `difference` you last read and is refused if
 it has changed. At zero it is done. With anything left it is refused unless

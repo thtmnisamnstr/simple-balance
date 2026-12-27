@@ -1446,8 +1446,9 @@ export const reconciliationEntries = pgTable(
 );
 
 /**
- * What an import was about, an account at a time: the days its lines cover, and
- * the balance the file gave on the day the file gives for it.
+ * What an import was about, an account at a time: the days its lines run over,
+ * the days the file says it is for, and the balance it gave on the day it gives
+ * for it.
  *
  * A file with no balance in it still has a row, because which accounts a file
  * was about is said nowhere else, and an entry a file for one account mentions
@@ -1465,6 +1466,10 @@ export const statementBalances = pgTable(
     balanceDate: date("balance_date"),
     entriesFrom: date("entries_from"),
     entriesThrough: date("entries_through"),
+    // The file's own range, which a quiet month's lines stop short of. Null for a
+    // format that has none, and never past the day the file came.
+    coversFrom: date("covers_from"),
+    coversThrough: date("covers_through"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
@@ -1483,6 +1488,10 @@ export const statementBalances = pgTable(
     check(
       "statement_balance_dated_check",
       sql`(${table.balance} is null) = (${table.balanceDate} is null)`,
+    ),
+    check(
+      "statement_balance_covers_check",
+      sql`(${table.coversFrom} is null) = (${table.coversThrough} is null)`,
     ),
   ],
 );

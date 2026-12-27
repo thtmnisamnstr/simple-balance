@@ -6,6 +6,7 @@ import { getDb } from "../../src/server/db/client.js";
 import { stagedTransactions, statementBalances, user } from "../../src/server/db/schema.js";
 import { createAccount } from "../../src/server/services/accounts.js";
 import { stageCsv } from "../../src/server/services/import-export.js";
+import { getPreferences } from "../../src/server/services/preferences.js";
 import {
   finishReconciliation,
   getReconciliation,
@@ -22,6 +23,7 @@ import {
   setTransactionDeleted,
 } from "../../src/server/services/transactions.js";
 import { joinTransfer } from "../../src/server/services/transfer-matches.js";
+import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { type BankStatement, ofxFile, qifFile } from "../support/statement-files.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -292,6 +294,75 @@ integration("reconciling with a bank's own file", () => {
     expect(await getReconciliation(actor, id)).toMatchObject({
       imported: { from: "2026-01-20", through: "2026-06-15" },
       counts: { notInFile: 1 },
+    });
+  });
+
+  const covering = async (statement: Omit<BankStatement, "account">) => {
+    await commit(...(await bring([{ account: "111", ...statement }])));
+    for (const date of ["2026-03-01", "2026-03-30", "2026-04-20"]) await typed("7", date, date);
+    const id = await upTo("2026-06-30");
+    const { imported } = await getReconciliation(actor, id);
+    const inFile = Object.fromEntries(
+      (await entriesOf(id)).map((entry) => [entry.payee, entry.inFile]),
+    );
+    return { imported, inFile };
+  };
+
+  it("covers the days a file says it is for, whatever its lines and its balance are on", async () => {
+    expect(
+      await covering({
+        lines: [shop, check],
+        days: { from: "2026-03-01", through: "2026-03-31" },
+        balance: { amount: "947.50", date: "2026-04-25" },
+      }),
+    ).toEqual({
+      imported: { from: "2026-03-01", through: "2026-03-31" },
+      inFile: {
+        "2026-03-01": false,
+        "Corner Shop": true,
+        Plumber: true,
+        "2026-03-30": false,
+        "2026-04-20": null,
+      },
+    });
+  });
+
+  it("does not stretch a file with no days of its own to a balance from long after its lines", async () => {
+    expect(
+      await covering({
+        lines: [shop, check],
+        balance: { amount: "947.50", date: "2026-06-30" },
+      }),
+    ).toEqual({
+      imported: { from: "2026-03-02", through: "2026-03-09" },
+      inFile: {
+        "2026-03-01": null,
+        "Corner Shop": true,
+        Plumber: true,
+        "2026-03-30": null,
+        "2026-04-20": null,
+      },
+    });
+  });
+
+  it("covers an account's quiet month from a file with days and no line for it, and no day still to come", async () => {
+    await commit(...(await bring([{ account: "111", lines: [shop] }])));
+    await bring([
+      { account: "111", lines: [], days: { from: "2026-05-01", through: "2999-12-31" } },
+      { account: "222", lines: [{ ...payroll, date: "2026-05-05", id: "B-1" }] },
+    ]);
+    await typed("7", "2026-04-20", "In April");
+    await typed("8", "2026-05-20", "In May");
+    const id = await upTo("2026-06-30");
+    expect(await entriesOf(id)).toMatchObject([
+      { payee: "Corner Shop", inFile: true },
+      { payee: "In April", inFile: null },
+      { payee: "In May", inFile: false },
+    ]);
+    const { timezone } = await getPreferences(actor);
+    expect((await getReconciliation(actor, id)).imported).toEqual({
+      from: "2026-03-02",
+      through: todayIn(timezone),
     });
   });
 

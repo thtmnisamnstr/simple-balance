@@ -39,10 +39,11 @@ export type InterpretedRow = {
 /** One part of `StatementRow.split`, its amount signed as the row's is. */
 export type SplitPart = { category: string; amount: string; note: string };
 
-/** The days an account's lines run over, and the balance its bank gave. */
+/** The days an account's lines run over, the days its file says it is for, and the balance it gave. */
 export type CoveredAccount = {
   from: string | null;
   through: string | null;
+  covers?: { from: string; through: string };
   balance?: { date: string; amount: string };
 };
 
@@ -353,6 +354,12 @@ export function interpretStatement(
     if (!amount || !date || own) continue;
     coverDay(covered, name, null);
     covered.get(normalizeHumanName(name))!.balance = { date, amount };
+  }
+  for (const { name, covers } of accounts) {
+    const [from, through] = covers ? [dayOf(covers.from), dayOf(covers.through)] : [];
+    if (!from || !through || own) continue;
+    coverDay(covered, name, null);
+    covered.get(normalizeHumanName(name))!.covers = { from, through };
   }
   return {
     rows: rows.flatMap((row) => (dropped.has(row) ? [] : [sourceFirst(row, own)])),

@@ -260,7 +260,7 @@ export const reconciliationDetailSchema = reconciliationSchema.extend({
     .object({ from: day.nullable(), through: day.nullable() })
     .nullable()
     .describe(
-      "The days the files imported for this account cover, or null where none ever was, so what a bank's file holds and the books do not cannot be known.",
+      "The days the files imported for this account cover, or null where none ever was, so what a bank's file holds and the books do not cannot be known. An OFX, QFX or camt.053 says which days it is for. Any other covers its lines, and on to the balance it gives where that is within a month of the last.",
     ),
   waiting: fileRowsSchema.describe(
     "Rows of the queue on this account, from a file or not, dated on or before the statement date: what is on the statement may be among them and not in the books yet.",

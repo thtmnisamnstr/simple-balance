@@ -653,8 +653,12 @@ const QUIET_DAYS = 27;
 
 /**
  * The days a bank's files have covered here, first to last and stretch by
- * stretch, or none where no file ever has. One that gives a balance for the end
- * of the month covers it, though its last line is from the ninth.
+ * stretch, or none where no file ever has.
+ *
+ * A file that says which days it is for is taken at its word. One that does not
+ * covers its lines, and on to its balance where that is near them: a month that
+ * went quiet on the ninth ends on the thirty-first, and a balance from long
+ * after the last line is only the day the file was made.
  */
 async function importedDays(
   db: Executor,
@@ -662,7 +666,12 @@ async function importedDays(
   accountId: string,
 ): Promise<{ imported: ReconciliationDetail["imported"]; covered: SQL }> {
   const files = sql`
-    select s.entries_from as first, greatest(s.entries_through, s.balance_date) as last
+    select least(s.entries_from, s.covers_from) as first,
+      greatest(s.entries_through, coalesce(s.covers_through, case
+        when s.entries_through is null
+          or s.balance_date - s.entries_through <= ${QUIET_DAYS}::int
+        then s.balance_date
+      end)) as last
     from statement_balance s
     where s.user_id = ${actor.userId} and s.account_id = ${accountId}::uuid
       and ${standsFor(actor, accountId, sql`s.import_batch_id`)}

@@ -51,9 +51,12 @@ CREATE TABLE "statement_balance" (
 	"balance_date" date,
 	"entries_from" date,
 	"entries_through" date,
+	"covers_from" date,
+	"covers_through" date,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "statement_balance_user_id_import_batch_id_account_id_pk" PRIMARY KEY("user_id","import_batch_id","account_id"),
-	CONSTRAINT "statement_balance_dated_check" CHECK (("statement_balance"."balance" is null) = ("statement_balance"."balance_date" is null))
+	CONSTRAINT "statement_balance_dated_check" CHECK (("statement_balance"."balance" is null) = ("statement_balance"."balance_date" is null)),
+	CONSTRAINT "statement_balance_covers_check" CHECK (("statement_balance"."covers_from" is null) = ("statement_balance"."covers_through" is null))
 );
 --> statement-breakpoint
 -- Distributed by their owner on a cluster, before the keys, for the reason `0030`

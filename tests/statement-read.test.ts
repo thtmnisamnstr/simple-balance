@@ -414,6 +414,37 @@ describe("what a bank says an account held", () => {
     expect(coveredBy(file)).toEqual({ "1": march });
   });
 
+  const statement = (days: string, line = "") =>
+    `<STMTRS><CURDEF>USD<BANKACCTFROM><ACCTID>1</BANKACCTFROM><BANKTRANLIST>${days}${line}</BANKTRANLIST></STMTRS>`;
+
+  it("takes the days an OFX says it is for, over several of its statements", () => {
+    const line = "<STMTTRN><DTPOSTED>20260302<TRNAMT>-5</STMTTRN>";
+    const said = "<DTSTART>20260301000000[-5:EST]<DTEND>20260331";
+    expect(coveredBy(`<OFX>${statement(said, line)}</OFX>`)).toEqual({
+      "1": { ...march, covers: { from: "2026-03-01", through: "2026-03-31" } },
+    });
+    const april = statement("<DTSTART>20260401<DTEND>20260430");
+    expect(coveredBy(`<OFX>${april}${statement(said, line)}</OFX>`)).toEqual({
+      "1": { ...march, covers: { from: "2026-03-01", through: "2026-04-30" } },
+    });
+  });
+
+  it("goes by the lines where an OFX's days say nothing, or are our own", () => {
+    const line = "<STMTTRN><DTPOSTED>20260302<TRNAMT>-5</STMTTRN>";
+    for (const days of [
+      "",
+      "<DTEND>20260331",
+      "<DTSTART>20260301",
+      "<DTSTART>19700101<DTEND>20260331",
+      "<DTSTART>20260331<DTEND>20260301",
+      "<DTSTART>20260231<DTEND>20260331",
+    ]) {
+      expect(coveredBy(`<OFX>${statement(days, line)}</OFX>`), days).toEqual({ "1": march });
+    }
+    const ours = statement("<DTSTART>20260301<DTEND>20260331", line);
+    expect(coveredBy(`<OFX><FI><ORG>Simple Balance</FI>${ours}</OFX>`)).toEqual({ "1": march });
+  });
+
   const balance = (code: string, amount: string, day: string, { way = "CRDT", part = "" } = {}) =>
     `<Bal><Tp><CdOrPrtry><Cd>${code}</Cd></CdOrPrtry>${part ? `<SubTp><Cd>${part}</Cd></SubTp>` : ""}</Tp><Amt Ccy="EUR">${amount}</Amt><CdtDbtInd>${way}</CdtDbtInd><Dt><Dt>${day}</Dt></Dt></Bal>`;
   const camt = (inside: string, header = "") =>
@@ -449,6 +480,31 @@ describe("what a bank says an account held", () => {
     for (const file of [camt(page("true") + closing), camt(closing, message("true"))]) {
       expect(coveredBy(file)["de1"]?.balance).toEqual({ date: "2026-03-31", amount: "12.50" });
     }
+  });
+
+  it("takes the days a camt.053 says it is for, and not off one page of several", () => {
+    const days =
+      "<FrToDt><FrDtTm>2026-03-01T00:00:00+01:00</FrDtTm><ToDtTm>2026-03-31T23:59:59+02:00</ToDtTm></FrToDt>";
+    const closing = balance("CLBD", "12.50", "2026-03-31");
+    const entry =
+      '<Ntry><Amt Ccy="EUR">5</Amt><CdtDbtInd>DBIT</CdtDbtInd><BookgDt><Dt>2026-03-02</Dt></BookgDt></Ntry>';
+    const covers = { from: "2026-03-01", through: "2026-03-31" };
+    expect(coveredBy(camt(days + closing))["de1"]).toMatchObject({ covers });
+    expect(coveredBy(camt(days + entry))).toEqual({ de1: { ...march, covers } });
+    const page = (number: number, last: boolean) =>
+      `<PgNb>${number}</PgNb><LastPgInd>${last}</LastPgInd>`;
+    for (const [number, last] of [
+      [1, false],
+      [2, true],
+    ] as const) {
+      const ofStatement = `<StmtPgntn>${page(number, last)}</StmtPgntn>`;
+      const ofMessage = `<GrpHdr><MsgPgntn>${page(number, last)}</MsgPgntn></GrpHdr>`;
+      expect(coveredBy(camt(ofStatement + days + entry))).toEqual({ de1: march });
+      expect(coveredBy(camt(days + entry, ofMessage))).toEqual({ de1: march });
+    }
+    expect(coveredBy(camt(`<StmtPgntn>${page(1, true)}</StmtPgntn>${days}${entry}`))).toEqual({
+      de1: { ...march, covers },
+    });
   });
 
   it("covers the account a QIF is of, and not the one a transfer names", () => {

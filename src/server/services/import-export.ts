@@ -1567,6 +1567,17 @@ function draftsOf<Row extends object>(
 const openedForRest = (accounts: readonly CsvFileAccount[]) =>
   accounts.find((file) => !file.inputName)?.accountId;
 
+/** One range over several, stopping at today: no file has what has not happened, whatever day it says. */
+function rangeOver(ranges: readonly CoveredAccount["covers"][], today: string) {
+  const said = ranges.flatMap((range) => (range && range.from <= today ? [range] : []));
+  const [from] = said.map((range) => range.from).sort();
+  const last = said
+    .map((range) => range.through)
+    .sort()
+    .at(-1);
+  return from && last ? { from, through: last < today ? last : today } : undefined;
+}
+
 /**
  * Keeps which accounts an import was about, the days it covers on each and the
  * balance its bank gave. Reconciling reads it, long after the file has gone.
@@ -1600,13 +1611,14 @@ async function noteCoveredAccounts<Row extends object>(
   const known = [...covered.keys()].some((name) => !places.has(name))
     ? await source.known?.(tx)
     : undefined;
+  const today = todayIn((await getPreferences(actor, tx)).timezone);
   // Two names may be one account here, and an account is noted once: the later
   // balance, over all of the days.
   const byAccount = new Map<string, CoveredAccount>();
   for (const [name, said] of covered) {
     const id = places.has(name) ? places.get(name) : known?.get(name);
     if (!id) continue;
-    const { from, through, balance } = byAccount.get(id) ?? { from: null, through: null };
+    const { from, through, balance, covers } = byAccount.get(id) ?? { from: null, through: null };
     const days = [from, through, said.from, said.through].flatMap((day) => day ?? []).sort();
     byAccount.set(id, {
       from: days[0] ?? null,
@@ -1617,6 +1629,7 @@ async function noteCoveredAccounts<Row extends object>(
           (latest, each) => (latest && latest.date > each.date ? latest : each),
           undefined,
         ),
+      covers: rangeOver([covers, said.covers], today),
     });
   }
   if (!byAccount.size) return;
@@ -1633,13 +1646,15 @@ async function noteCoveredAccounts<Row extends object>(
   if (!here.length) return;
   await tx.insert(statementBalances).values(
     here.map(({ id }) => {
-      const { from, through, balance } = byAccount.get(id)!;
+      const { from, through, balance, covers } = byAccount.get(id)!;
       return {
         userId: actor.userId,
         importBatchId,
         accountId: id,
         entriesFrom: from,
         entriesThrough: through,
+        coversFrom: covers?.from ?? null,
+        coversThrough: covers?.through ?? null,
         balance: balance?.amount ?? null,
         balanceDate: balance?.date ?? null,
       };

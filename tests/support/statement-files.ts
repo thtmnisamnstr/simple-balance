@@ -30,6 +30,8 @@ export type BankStatement = {
   lines: Line[];
   /** What the bank says it held, and the day it says so for. */
   balance?: { amount: string; date: string };
+  /** The days it says it is for, which some banks leave out. */
+  days?: { from: string; through: string };
 };
 
 const OFX_HEADER = [
@@ -50,11 +52,11 @@ export const ofxFile = (statements: readonly BankStatement[], inside = "") =>
     OFX_HEADER,
     `<OFX><SIGNONMSGSRSV1><SONRS><DTSERVER>20260401<FI><ORG>First Bank</FI>${inside}</SONRS></SIGNONMSGSRSV1>`,
     "<BANKMSGSRSV1>",
-    ...statements.map(({ account, currency = "USD", lines, balance }) =>
+    ...statements.map(({ account, currency = "USD", lines, balance, days }) =>
       [
         `<STMTTRNRS><STMTRS><CURDEF>${currency}`,
         `<BANKACCTFROM><BANKID>123<ACCTID>${account}<ACCTTYPE>CHECKING</BANKACCTFROM>`,
-        "<BANKTRANLIST><DTSTART>20260301<DTEND>20260331",
+        `<BANKTRANLIST>${days ? `<DTSTART>${days.from.replaceAll("-", "")}<DTEND>${days.through.replaceAll("-", "")}` : ""}`,
         ...lines.map(ofxLine),
         `</BANKTRANLIST><LEDGERBAL><BALAMT>${balance?.amount ?? "1.00"}<DTASOF>${balance?.date.replaceAll("-", "") ?? "20260331"}</LEDGERBAL>`,
         "<AVAILBAL><BALAMT>99999.00<DTASOF>20991231</AVAILBAL></STMTRS></STMTTRNRS>",

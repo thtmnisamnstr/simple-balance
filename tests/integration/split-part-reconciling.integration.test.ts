@@ -114,7 +114,9 @@ const brought = async (
 ) =>
   (
     (await stageStatementFile(actor, {
-      file: ofxFile([{ account: number, lines: [line] }]),
+      file: ofxFile([
+        { account: number, lines: [line], days: { from: "2026-03-01", through: "2026-03-31" } },
+      ]),
       fileName: `${line.id}.ofx`,
       idempotencyKey: key(),
       accountDecisions: [{ key: number, action: "match", id: accountId }],

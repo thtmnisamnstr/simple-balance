@@ -54,6 +54,8 @@ type ReadAccount = {
   opening: { date: string; amount: string } | null;
   /** What it held at the end, on the day the file gives for it. */
   closing: { date: string; amount: string } | null;
+  /** The days the file says it is for, as eight digits each. */
+  covers: { from: string; through: string } | null;
 };
 
 export type ReadSplit = { category: string; memo: string; amount: string; otherAccount?: string };
@@ -92,6 +94,11 @@ export type ReadStatement = {
   classes: string[];
 };
 
+const digitsOf = (date: string) => /^(\d{4})-?(\d{2})-?(\d{2})/.exec(date)?.slice(1).join("");
+
+/** What some banks write for "from the beginning", which says nothing of when that was. */
+const NO_START = "19700101";
+
 /** What a file's splits may average before it is too large to read. */
 const PARTS_PER_LINE = 5;
 
@@ -119,7 +126,7 @@ class Findings {
     const key = JSON.stringify([name, currency, type, bank]);
     const known = this.byName.get(key);
     if (known !== undefined) return known;
-    this.accounts.push({ name, currency, type, bank, opening: null, closing: null });
+    this.accounts.push({ name, currency, type, bank, opening: null, closing: null, covers: null });
     this.byName.set(key, this.accounts.length - 1);
     return this.accounts.length - 1;
   }
@@ -130,11 +137,22 @@ class Findings {
    * day to go by.
    */
   closing(place: number, said: { date: string; amount: string }) {
-    const dayOf = (date: string) => /^(\d{4})-?(\d{2})-?(\d{2})/.exec(date)?.slice(1).join("");
-    const day = dayOf(said.date);
+    const day = digitsOf(said.date);
     if (!day || !said.amount) return;
     const account = this.accounts[place]!;
-    if (!account.closing || day >= dayOf(account.closing.date)!) account.closing = said;
+    if (!account.closing || day >= digitsOf(account.closing.date)!) account.closing = said;
+  }
+
+  /** A file with a statement for each day of a month covers the month. */
+  covers(place: number, said: { from: string; through: string }) {
+    const [from, through] = [digitsOf(said.from), digitsOf(said.through)];
+    if (!from || !through || from > through || from <= NO_START) return;
+    const account = this.accounts[place]!;
+    const { covers } = account;
+    account.covers = {
+      from: covers && covers.from < from ? covers.from : from,
+      through: covers && covers.through > through ? covers.through : through,
+    };
   }
 
   line(line: ReadLine) {
@@ -378,6 +396,7 @@ function readOfx(text: string, found: Findings) {
   // What is booked, and never what is available: a bank takes holds off that
   // one and may add an overdraft to it.
   let closing = { date: "", amount: "" };
+  let covers = { from: "", through: "" };
   let ledger = false;
   let line: ReadLine | null = null;
   let inside = "";
@@ -397,6 +416,8 @@ function readOfx(text: string, found: Findings) {
     else if (name === OWN_TAGS.opening) opening.amount = content;
     else if (ledger && name === "BALAMT") closing.amount = content;
     else if (ledger && name === "DTASOF") closing.date = content;
+    else if (name === "DTSTART") covers.from = content;
+    else if (name === "DTEND") covers.through = content;
     if (!line) return;
     if (isAccount(name) && (inside === "BANKACCTTO" || inside === "CCACCTTO")) {
       line.otherAccount = content;
@@ -448,6 +469,7 @@ function readOfx(text: string, found: Findings) {
         currency = "";
         opening = { date: "", amount: "" };
         closing = { date: "", amount: "" };
+        covers = { from: "", through: "" };
       } else if (/^(?:BANK|CC|INV)ACCTFROM$/.test(name)) accountFrom = true;
       else if (name === "LEDGERBAL" || name === "AVAILBAL") ledger = name === "LEDGERBAL";
       else if (/^(?:BANKACCTTO|CCACCTTO|CURRENCY|ORIGCURRENCY|PAYEE)$/.test(name)) inside = name;
@@ -472,6 +494,7 @@ function readOfx(text: string, found: Findings) {
           found.accounts[place()]!.opening ??= opening;
         }
         if (closing.amount && !investment) found.closing(place(), closing);
+        if (!investment) found.covers(place(), covers);
         statement = investment = false;
       }
     },
@@ -514,10 +537,15 @@ function readCamt(text: string, found: Findings) {
   const noAccount = { iban: "", other: "", currency: "", owner: "" };
   let account = { ...noAccount };
   let closing: { place: number; date: string; amount: string } | null = null;
+  let about: number | null = null;
+  let covers = { from: "", through: "" };
   // A statement cut into pages ends each with a balance, and only the last
-  // one's is the statement's.
+  // one's is the statement's. Each gives the days of the whole of it, and has
+  // the lines of a part.
   let morePages = false;
   let lastPage = true;
+  let laterMessage = false;
+  let laterPage = false;
   let balance: {
     code: string;
     part: string;
@@ -555,7 +583,9 @@ function readCamt(text: string, found: Findings) {
     const at = stack.findIndex((name) => name === "Stmt" || name === "Rpt");
     const unfinished = /^(?:false|0)$/.test(content);
     if (at < 0) {
-      if (under(stack.length - 2) === "MsgPgntn/LastPgInd") morePages = unfinished;
+      const said = under(stack.length - 2);
+      if (said === "MsgPgntn/LastPgInd") morePages = unfinished;
+      else if (said === "MsgPgntn/PgNb") laterMessage = Number(content) > 1;
       return;
     }
     const path = under(at + 1);
@@ -566,6 +596,9 @@ function readCamt(text: string, found: Findings) {
     else if (path === "Acct/Ccy") account.currency = content.toUpperCase();
     else if (path === "Acct/Ownr/Nm") account.owner = content;
     else if (path === "StmtPgntn/LastPgInd") lastPage = !unfinished;
+    else if (path === "StmtPgntn/PgNb") laterPage = Number(content) > 1;
+    else if (path === "FrToDt/FrDtTm") covers.from = content;
+    else if (path === "FrToDt/ToDtTm") covers.through = content;
     else if (balance) {
       if (path === "Bal/Tp/CdOrPrtry/Cd") balance.code = content;
       else if (path === "Bal/Tp/SubTp/Cd") balance.part = content;
@@ -652,8 +685,9 @@ function readCamt(text: string, found: Findings) {
     const way = pick(entry, "CdtDbtInd");
     const currency = pick(entry, "Amt@Ccy");
     const party = partyOf(detail, way === "DBIT");
+    about = found.account(accountName(), account.currency || currency || "");
     const line: ReadLine = {
-      account: found.account(accountName(), account.currency || currency || ""),
+      account: about,
       date: pick(entry, "BookgDt/Dt", "BookgDt/DtTm", "ValDt/Dt", "ValDt/DtTm"),
       amount: pick(entry, "Amt"),
       direction: way === "DBIT" ? "out" : way === "CRDT" ? "in" : "unsaid",
@@ -698,7 +732,10 @@ function readCamt(text: string, found: Findings) {
       if ((name === "Stmt" || name === "Rpt") && !entryDepth) {
         account = { ...noAccount };
         closing = null;
+        about = null;
+        covers = { from: "", through: "" };
         lastPage = true;
+        laterPage = false;
       } else if (name === "Ntry" && !entryDepth) {
         entryDepth = stack.length;
         entry = new Map();
@@ -728,6 +765,7 @@ function readCamt(text: string, found: Findings) {
         const { code, part, way, date } = balance;
         if (/^(?:OPBD|PRCD|CLBD)$/.test(code) && balance.amount && accountName()) {
           const place = found.account(accountName(), account.currency || balance.currency);
+          about = place;
           const amount = way === "DBIT" ? `-${balance.amount}` : balance.amount;
           const { opening } = found.accounts[place]!;
           if (code === "CLBD") {
@@ -739,8 +777,9 @@ function readCamt(text: string, found: Findings) {
           }
         }
         balance = null;
-      } else if ((name === "Stmt" || name === "Rpt") && closing && lastPage && !morePages) {
-        found.closing(closing.place, closing);
+      } else if ((name === "Stmt" || name === "Rpt") && lastPage && !morePages) {
+        if (closing) found.closing(closing.place, closing);
+        if (about !== null && !laterPage && !laterMessage) found.covers(about, covers);
       }
       if (stack.at(-1) === name) stack.pop();
     },

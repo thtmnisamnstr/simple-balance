@@ -80,6 +80,16 @@ as `raw_data` the way the file had it.
   too.
 - **A day is the day the bank wrote.** `20260301000000[-5:EST]` is March 1, and
   is not moved into anybody's timezone.
+- **Which days a file covers is kept beside its lines.** `BANKTRANLIST`'s
+  `DTSTART` and `DTEND`, or camt.053's `FrToDt`, for each account, on
+  `statement_balance` with the balance the bank gave. Reconciling reads it to say
+  that an entry is on no file though one covers its day, and a quiet month has
+  no line that would. A range that starts in 1970 is a bank with nothing to say
+  of the start, one page of several has a part of the lines the range is for, and
+  none runs past the day the file came. A QIF, a CSV and a file of ours have no
+  range to take: those cover their lines, and on to the balance a bank gave where
+  it is within a month of the last. A balance from later is only the day the file
+  was made.
 - **What stays out is said.** Investment accounts hold trades and holdings, which
   this ledger does not keep. A pending line has not moved, and the bank sends it
   again under another reference once it has. Each is counted in `leftOut`, which
@@ -93,7 +103,8 @@ as `raw_data` the way the file had it.
 
 *Checked by:* `tests/statement-read.test.ts` and
 `tests/integration/statement-file.integration.test.ts` ("refuses an investment
-statement in words, and a file of another kind").
+statement in words, and a file of another kind"), and
+`tests/integration/reconciliation-files.integration.test.ts` for the days.
 
 ## 3. A question only the person can answer is asked
 

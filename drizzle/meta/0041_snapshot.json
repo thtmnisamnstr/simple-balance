@@ -5245,6 +5245,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "covers_from": {
+          "name": "covers_from",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "covers_through": {
+          "name": "covers_through",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5337,6 +5349,10 @@
         "statement_balance_dated_check": {
           "name": "statement_balance_dated_check",
           "value": "(\"statement_balance\".\"balance\" is null) = (\"statement_balance\".\"balance_date\" is null)"
+        },
+        "statement_balance_covers_check": {
+          "name": "statement_balance_covers_check",
+          "value": "(\"statement_balance\".\"covers_from\" is null) = (\"statement_balance\".\"covers_through\" is null)"
         }
       },
       "isRLSEnabled": false
