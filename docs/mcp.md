@@ -853,7 +853,8 @@ not create.
 each budget, and what the finished ones came to. The year is the twelve months
 named January to December, wherever this person's months start. Spending stops at today, so a
 month still to come has its plan alone. A weekly budget belongs to no month and
-is named in `leftOut` instead.
+is named in `leftOut` instead. A carry is worked out over at most 120 periods,
+and `carryCutAt` is the day it starts from where a budget is older than that.
 
 `get_scheduled_spending` says what is still to come in the period under way,
 from recurring transactions and entries dated ahead. None of it has happened

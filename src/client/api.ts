@@ -1680,6 +1680,7 @@ export type BudgetYearSection = {
   periods: BudgetYearPeriod[];
   rows: BudgetYearRow[];
   total: { cells: BudgetYearCell[]; soFar: BudgetYearSoFar };
+  carryCutAt: string | null;
 };
 
 export type BudgetYear = {

@@ -2437,6 +2437,11 @@ export const budgetYearResultSchema = z.object({
               .describe(
                 "What the budgets come to between them, a group's and its categories' counted once. Spending no budget covers is in the rows and not here.",
               ),
+            carryCutAt: isoDateSchema
+              .nullable()
+              .describe(
+                "The day the carry was worked out from, where a budget that carries is older than that. Its carriedIn starts from nothing there, so say it is not the whole of it. Null when every carriedIn is complete.",
+              ),
           }),
         )
         .describe("One for the budgets by the month, and one each for the quarter and the year."),

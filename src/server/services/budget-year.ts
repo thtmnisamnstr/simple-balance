@@ -110,6 +110,8 @@ type BudgetYearSection = {
    * set of spending. Spending no budget covers is in the rows and not in here.
    */
   total: { cells: BudgetYearCell[]; soFar: BudgetYearSoFar };
+  /** The day a carry was cut short at, or null where every one is whole. */
+  carryCutAt: string | null;
 };
 
 export type BudgetYearView = {
@@ -184,6 +186,7 @@ function sectionOf(
   // along in January as it was, and no further back than the report folds.
   const furthest = addPeriods(unit, periods[0]!.key, -MAX_ROLLOVER_PERIODS);
   const last = periods.at(-1)!.key;
+  let carryIsCut = false;
   const laidOut = (budget: Budget, ids: readonly string[]) => {
     const began = budget.plans[0]?.activeFrom ?? periods[0]!.key;
     const start = began > furthest ? began : furthest;
@@ -201,8 +204,12 @@ function sectionOf(
         today,
       ).map((one) => [one.period.key, one]),
     );
+    const carriedIn = folded.get(periods[0]!.key)?.carriedIn ?? null;
+    carryIsCut ||=
+      carriedIn !== null &&
+      budget.plans.some(({ rollover, activeFrom }) => rollover && activeFrom < furthest);
     return {
-      carriedIn: folded.get(periods[0]!.key)?.carriedIn ?? null,
+      carriedIn,
       cells: unplanned(ids).map((cell, at): BudgetYearCell => {
         const one = folded.get(periods[at]!.key);
         return { ...cell, planned: one?.limit ?? null, ...waiting(one?.undecided) };
@@ -357,6 +364,7 @@ function sectionOf(
       ...unfiledRows,
     ],
     total: { cells: totals, soFar: soFarOf(totals, states) },
+    carryCutAt: carryIsCut ? periodAt(facts.monthStarts, unit, furthest).start : null,
   };
 }
 

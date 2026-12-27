@@ -181,8 +181,10 @@ a 0.2.2 server answers instead, and most of it says nothing:
   `get_transaction_template` where a template has either.
 - It asks a budget that saves for a repeating bill for what one that saves up
   once would ask for. If it edits one, the bill's date becomes the first day of
-  its period and has to be set again. Taking the target off one, or turning it
-  into another kind of budget, fails and changes nothing.
+  its period and has to be set again. Where the bill is due on the 29th, 30th or
+  31st and its budget was changed part-way, it may ask for nothing and refuses
+  to edit it. Taking the target off one, or turning it into another kind of
+  budget, fails and changes nothing.
 - It shows calendar months to somebody who chose the day their month starts on.
   The budgets it writes are right from either server.
 - It keeps no closing balance from a bank file it stages, so none is offered when

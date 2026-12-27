@@ -38,7 +38,7 @@ import {
 } from "../components.js";
 import { periodSearch } from "../date-range.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
-import { formatOrdinal, isNegativeMoney, roundedMoney } from "../money.js";
+import { formatDate, formatOrdinal, isNegativeMoney, roundedMoney } from "../money.js";
 import { useMonthStarts } from "../month-starts.js";
 import { saveCsv } from "../report-csv.js";
 import { betweenPages, Link, useLocation, useSearchParams } from "../router.js";
@@ -96,6 +96,13 @@ export default function BudgetYearPage() {
   const undecided = data?.currencies.some(({ sections }) =>
     sections.some(({ rows }) => rows.some(({ cells }) => cells.some((cell) => cell.undecided))),
   );
+  const carryCutAt = [
+    ...new Set(
+      data?.currencies.flatMap(({ sections }) =>
+        sections.flatMap(({ carryCutAt: cut }) => cut ?? []),
+      ),
+    ),
+  ];
 
   return (
     <>
@@ -194,6 +201,12 @@ export default function BudgetYearPage() {
             Budgets, weekly
           </Link>
           .
+        </Note>
+      ) : null}
+      {carryCutAt.length > 0 ? (
+        <Note>
+          Carried-in figures start from {listed(carryCutAt.map((day) => formatDate(day)))}, which is
+          as far back as this looks.
         </Note>
       ) : null}
       {undecided ? (

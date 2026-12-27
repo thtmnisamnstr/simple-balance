@@ -55,6 +55,7 @@ const section = (
       cells: periods.map((_, at) => rows[0]?.cells[at] ?? nothing),
       soFar: rows[0]?.soFar ?? row({}).soFar,
     },
+    carryCutAt: null,
   };
 };
 

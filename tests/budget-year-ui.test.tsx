@@ -51,6 +51,7 @@ const section = (
   ),
   rows,
   total: { cells: rows[0]!.cells, soFar: rows[0]!.soFar },
+  carryCutAt: null,
 });
 
 const yearOf = (over: Partial<BudgetYear> = {}): BudgetYear => ({
@@ -121,6 +122,7 @@ describe("a year of budgets on the page", () => {
       }),
     );
     expect(await screen.findAllByRole("table")).toHaveLength(2);
+    expect(screen.queryByText(/Carried-in figures/)).toBeNull();
     expect(asked).toEqual(["/api/v1/budget-year?year=2026&includeUnbudgeted=true"]);
     expect(screen.getByRole("heading", { level: 1, name: "Budgets for 2026" })).toBeVisible();
     expect(screen.getAllByRole("heading", { level: 2 }).map((one) => one.textContent)).toEqual([
@@ -188,6 +190,21 @@ describe("a year of budgets on the page", () => {
       starts,
     );
   };
+
+  it("says once where a carry was cut short, whichever currency it is in", async () => {
+    const cut = { ...section([row({ carriedIn: "12000" })]), carryCutAt: "2016-01-01" };
+    serve(
+      yearOf({
+        currencies: [
+          { currency: "USD", sections: [cut] },
+          { currency: "EUR", sections: [cut] },
+        ],
+      }),
+    );
+    expect(await screen.findByText(/Carried-in figures start from/)).toHaveTextContent(
+      "Carried-in figures start from Jan 1, 2016, which is as far back as this looks.",
+    );
+  });
 
   it("is the twelve months somebody chose, by their days, and the year this one is in", async () => {
     // Two days into the month kept under January.

@@ -100,6 +100,7 @@ describe("a period by its days", () => {
       periods,
       rows: [],
       total: { cells: [], soFar: null as never },
+      carryCutAt: null,
     };
     // Two dates and not four: the first day of the first and the last of the last.
     expect(soFarSpan(payday, section)).toBe("Dec 25, 2026 – Mar 24, 2027");

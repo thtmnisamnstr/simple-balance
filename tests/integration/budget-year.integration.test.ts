@@ -214,6 +214,25 @@ integration("a year of budgets", () => {
     });
   });
 
+  it("says where a carry was cut short, as the report does", async () => {
+    const books = await openBooks();
+    const [old, recent] = [await books.category("Old"), await books.category("Recent")];
+    await books.budget({ categoryId: recent.id }, "50.00", {
+      activeFrom: "2016-01-01",
+      rollover: true,
+    });
+    // Ten years of months, which is all of it and as many as are looked at.
+    expect(sectionOf(await yearOf(books))).toMatchObject({ carryCutAt: null });
+    await books.budget({ categoryId: old.id }, "100.00", {
+      activeFrom: "2010-01-01",
+      rollover: true,
+    });
+    const year = await yearOf(books);
+    expect(rowOf(year, "Old")!.carriedIn).toBe("12000");
+    expect(rowOf(year, "Recent")!.carriedIn).toBe("6000");
+    expect(sectionOf(year)!.carryCutAt).toBe("2016-01-01");
+  });
+
   it("counts a group and what is in it once", async () => {
     const books = await openBooks();
     const [dining, bars, food] = [
