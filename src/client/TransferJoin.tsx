@@ -10,7 +10,7 @@ export function HalfFacts({ half }: { half: JoinedHalf }) {
   const facts = [
     ["Account", half.accountName ?? "Not here anymore"],
     ["Payee", half.payee],
-    ["Date", formatDate(half.date)],
+    ["Date", half.date && formatDate(half.date)],
     ["Category", half.categoryName],
     // Its amount above is the part's, and the bank shows the whole.
     ["Split", half.splitTotal ? `One part of ${shownMoney(half.splitTotal, half.currency)}` : null],

@@ -1,7 +1,10 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { OtherHalfKind } from "../../shared/adjustment.js";
 import {
   declineTransferSchema,
+  decimalStringSchema,
+  isoDateSchema,
   joinTransferSchema,
   MAX_ENTRY_LINKS,
   MAX_ENTRY_TAGS,
@@ -189,6 +192,18 @@ type Names = {
   categories: ReadonlyMap<string, string>;
 };
 
+async function accountsNamed(db: Executor, actor: Actor, ids: readonly string[]) {
+  const accounts = await db
+    .select({
+      id: ledgerAccounts.id,
+      name: ledgerAccounts.name,
+      currency: ledgerAccounts.currency,
+    })
+    .from(ledgerAccounts)
+    .where(and(eq(ledgerAccounts.userId, actor.userId), inArray(ledgerAccounts.id, [...ids])));
+  return new Map(accounts.map((row) => [row.id, row]));
+}
+
 async function namesIn(
   db: Executor,
   actor: Actor,
@@ -198,14 +213,7 @@ async function namesIn(
     draft.type === "transfer" ? [draft.fromAccountId, draft.toAccountId] : [accountOf(draft)],
   );
   const categoryIds = drafts.flatMap((draft) => (draft.categoryId ? [draft.categoryId] : []));
-  const accounts = await db
-    .select({
-      id: ledgerAccounts.id,
-      name: ledgerAccounts.name,
-      currency: ledgerAccounts.currency,
-    })
-    .from(ledgerAccounts)
-    .where(and(eq(ledgerAccounts.userId, actor.userId), inArray(ledgerAccounts.id, accountIds)));
+  const accounts = await accountsNamed(db, actor, accountIds);
   const named = categoryIds.length
     ? await db
         .select({ id: categories.id, name: categories.name })
@@ -213,7 +221,7 @@ async function namesIn(
         .where(and(eq(categories.userId, actor.userId), inArray(categories.id, categoryIds)))
     : [];
   return {
-    accounts: new Map(accounts.map((row) => [row.id, row])),
+    accounts,
     categories: new Map(named.map((row) => [row.id, row.name])),
   };
 }
@@ -223,7 +231,7 @@ async function namesIn(
  * into one part of it, `part` is that part, and the split is described by what
  * it did there: money that left where the other says it arrived.
  */
-const describeHalf = (half: EntryHalf, names: Names, part?: PartLine): JoinedHalf => {
+const describeHalf = (half: EntryHalf, names: Names, part?: PartLine) => {
   const account = names.accounts.get(accountOf(half));
   return {
     type: part ? opposite(part.type) : half.type,
@@ -237,7 +245,7 @@ const describeHalf = (half: EntryHalf, names: Names, part?: PartLine): JoinedHal
     categoryName:
       (half.categoryId ? names.categories.get(half.categoryId) : half.categoryName) ?? null,
     splitTotal: half.legs ? canonicalDecimal(half.amount) : null,
-  };
+  } satisfies JoinedHalf;
 };
 
 const waitingRow = async (db: Executor, actor: Actor, id: string) => {
@@ -908,36 +916,61 @@ const becameDraft = async (db: Executor, actor: Actor, became: Became) =>
         (await legsByTransaction(db, actor, [became.row.id])).get(became.row.id),
       );
 
+const whereReadable = <T extends z.ZodType>(field: T) => field.nullish().catch(null);
+
 /**
- * The record a line went into, as the other side of that line. A split still,
- * or a transfer where somebody has made it one since.
+ * The record a line went into, as far as it reads. An edit may leave a waiting
+ * one with no payee or no date, and what is read here is how somebody takes the
+ * line back out of it.
  */
-function besideTheLine(draft: unknown, line: EntryHalf, id: string): EntryHalf {
-  const said = transactionDraftSchema.safeParse(draft).data;
-  if (said?.type !== "transfer") return entryOf(draft, id);
-  const { type: _type, fromAccountId, toAccountId, sourceAmount, destinationAmount } = said;
-  const { date, payee, description, notes } = said;
-  const words = { date, payee, description, notes };
-  return line.type === "deposit"
-    ? { ...words, type: "withdrawal", fromAccountId, amount: sourceAmount }
-    : { ...words, type: "deposit", toAccountId, amount: destinationAmount ?? sourceAmount };
+const besideTheLineSchema = z.object({
+  type: whereReadable(z.enum(["deposit", "withdrawal", "transfer"])),
+  date: whereReadable(isoDateSchema),
+  payee: whereReadable(z.string()),
+  description: whereReadable(z.string()),
+  notes: whereReadable(z.string()),
+  fromAccountId: whereReadable(z.uuid()),
+  toAccountId: whereReadable(z.uuid()),
+  amount: whereReadable(decimalStringSchema),
+  sourceAmount: whereReadable(decimalStringSchema),
+  destinationAmount: whereReadable(decimalStringSchema),
+});
+
+/** That record as the other side of the line: a split, or a transfer made of it since. */
+async function describeBeside(db: Executor, actor: Actor, draft: unknown, line: EntryHalf) {
+  const said = besideTheLineSchema.parse(draft);
+  const moved =
+    line.type === "deposit" ? said.sourceAmount : (said.destinationAmount ?? said.sourceAmount);
+  const into = said.type === "transfer" ? opposite(line.type) : said.type;
+  const accountId = into === "deposit" ? said.toAccountId : said.fromAccountId;
+  const account = accountId
+    ? (await accountsNamed(db, actor, [accountId])).get(accountId)
+    : undefined;
+  return {
+    type: opposite(line.type),
+    date: said.date ?? null,
+    payee: said.payee ?? "",
+    description: said.description ?? null,
+    notes: said.notes ?? null,
+    accountName: account?.name ?? null,
+    amount: canonicalDecimal((said.type === "transfer" && moved) || line.amount),
+    currency: account?.currency ?? null,
+    categoryName: null,
+    splitTotal: said.type !== "transfer" && said.amount ? canonicalDecimal(said.amount) : null,
+  } satisfies JoinedHalf;
 }
 
 async function describeJoin(db: Executor, actor: Actor, id: string): Promise<TransferJoin> {
   const { gone, transfer } = await readJoin(db, actor, id);
   const line = halfOf(gone.draft, gone.id);
   const intoPart = joinedPartOf(gone.joinedDraft);
-  const kept = intoPart
-    ? besideTheLine(await becameDraft(db, actor, transfer), line, transfer.row.id)
-    : halfOf(gone.joinedDraft, transfer.row.id);
-  const names = await namesIn(db, actor, [line, kept]);
-  const halves = [
+  const kept = intoPart ? undefined : halfOf(gone.joinedDraft, transfer.row.id);
+  const names = await namesIn(db, actor, kept ? [line, kept] : [line]);
+  const halves: JoinedHalf[] = [
     describeHalf(line, names),
-    describeHalf(
-      kept,
-      names,
-      kept.legs ? { accountId: accountOf(line), type: line.type, amount: line.amount } : undefined,
-    ),
+    kept
+      ? describeHalf(kept, names)
+      : await describeBeside(db, actor, await becameDraft(db, actor, transfer), line),
   ];
   const [from, to] = ["withdrawal", "deposit"].map((type) =>
     halves.find((half) => half.type === type),
@@ -956,13 +989,15 @@ export async function getTransferJoin(actor: Actor, id: string): Promise<Transfe
 
 /** A split as it was before that line went into it: without the reference it brought. */
 function withoutTheLine(split: unknown, line: EntryHalf, { accountId, externalId }: JoinedPart) {
-  const draft = transactionDraftSchema.safeParse(split).data;
+  const draft = split as EntryHalf | Extract<TransactionDraft, { type: "transfer" }>;
   const brought = line.externalId?.trim();
-  if (!brought || !draft || draft.type === "transfer") return undefined;
-  const place =
-    draft.legs?.findIndex(
-      (leg) => leg.accountId === accountId && leg.externalId?.trim() === brought,
-    ) ?? -1;
+  if (!brought || draft.type === "transfer" || !Array.isArray(draft.legs)) return undefined;
+  const place = draft.legs.findIndex(
+    (leg) =>
+      leg?.accountId === accountId &&
+      typeof leg.externalId === "string" &&
+      leg.externalId.trim() === brought,
+  );
   return place < 0 ? undefined : withReference(draft, place, externalId);
 }
 

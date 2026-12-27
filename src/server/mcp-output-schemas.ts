@@ -548,7 +548,9 @@ export const stagedDuplicateReviewResultSchema = z.object({
 
 const joinedHalfSchema = z.object({
   type: z.enum(entryTypes),
-  date: isoDateSchema,
+  date: isoDateSchema
+    .nullable()
+    .describe("Null where a waiting split has lost its date since a line was joined to it."),
   payee: z.string(),
   description: nullableStringSchema,
   notes: nullableStringSchema,
@@ -567,6 +569,7 @@ const transferHalfSchema = joinedHalfSchema.extend({
   kind: z.enum(duplicateSideKinds),
   id: uuidSchema,
   version: versionSchema,
+  date: isoDateSchema,
   accountId: uuidSchema,
   accountName: z.string(),
   currency: z.string(),

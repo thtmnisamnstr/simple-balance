@@ -657,6 +657,43 @@ integration("the other account's own line for a part of a split", () => {
     ).rejects.toMatchObject({ code: "DUPLICATE" });
   });
 
+  it.each([
+    ["no payee", { payee: "" }, { payee: "" }],
+    ["no date", { date: "" }, { date: null }],
+    ["no total", { amount: "" }, { splitTotal: null }],
+  ])("takes a line back out of a waiting split left with %s", async (_what, change, said) => {
+    const split = await stage(payment());
+    const line = await stage(received({ externalId: "LN-1" }));
+    await join(line, split, "staged");
+    const { version, draft } = await getStage(actor, split.id);
+    expect(draft).toMatchObject({ legs: [{ externalId: "LN-1" }, {}] });
+    const edited = await updateStage(actor, split.id, {
+      expectedVersion: version,
+      draft: { ...(draft as Draft), ...change },
+    } as Parameters<typeof updateStage>[2]);
+    expect(edited.validationIssues).not.toEqual([]);
+
+    const { from, transfer } = await getTransferJoin(actor, line.id);
+    expect(from).toEqual({
+      type: "withdrawal",
+      amount: "271.2",
+      accountName: "Checking",
+      currency: "USD",
+      payee: "Home Loan Servicing",
+      date: "2026-03-01",
+      description: null,
+      notes: null,
+      categoryName: null,
+      splitTotal: "1896.2",
+      ...said,
+    });
+    await undoTransferJoin(actor, line.id, transfer.version);
+    const apart = (await getStage(actor, split.id)).draft as Draft & { legs: unknown[] };
+    expect(apart).toMatchObject(change);
+    expect(JSON.stringify(apart.legs)).not.toContain("LN-1");
+    expect((await getStage(actor, line.id)).status).toBe("staged");
+  });
+
   it("holds a waiting split to the same rule about the line that went into it", async () => {
     const split = await stage(payment());
     const line = await stage(received());

@@ -3814,8 +3814,10 @@ export type TransferMatches = {
 /** One of the two records a transfer was made of, as it was before. */
 export type JoinedHalf = Omit<
   TransferHalf,
-  "kind" | "id" | "version" | "accountId" | "accountName" | "currency"
+  "kind" | "id" | "version" | "date" | "accountId" | "accountName" | "currency"
 > & {
+  /** Null where a waiting split has lost its own since a line was joined to it. */
+  date: string | null;
   /** Null where the account is no longer here. */
   accountName: string | null;
   currency: string | null;
