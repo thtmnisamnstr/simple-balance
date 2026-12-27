@@ -395,7 +395,7 @@ function YearRow({
         {row.kind === "group" ? (
           <>
             {" "}
-            <Badge>{row.policy === "sum_of_children" ? "Adds up" : "Group"}</Badge>
+            <Badge>{row.policy === "sum_of_children" ? "Adds up" : "Own budget"}</Badge>
           </>
         ) : null}
         {notes.map((note) => (

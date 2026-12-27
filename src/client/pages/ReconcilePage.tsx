@@ -187,7 +187,7 @@ function StartForm({
       <RequiredNote />
       {last ? (
         <Note>
-          {`Last reconciled to ${balanceInWords(account.type, last.balance, account.currency)} on ${formatDate(last.date)}. This statement ends after that.`}
+          {`Last reconciled to ${balanceInWords(account.type, last.balance, account.currency)} on ${formatDate(last.date)}. Choose a statement that ends after that day.`}
         </Note>
       ) : null}
       {offer ? (
@@ -268,7 +268,9 @@ function StatementForm({
         onDate={setStatementDate}
         onBalance={setStatementBalance}
       />
-      <Note>An earlier date takes the ticks off entries dated after it.</Note>
+      <Note>
+        An earlier date takes the ticks off entries dated after it. Your other ticks stay.
+      </Note>
       <div className="form-actions">
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
@@ -291,8 +293,8 @@ function MissingFromBooks({
   if (imported === null) {
     return (
       <Note>
-        No file has been imported for this account, so what the statement has and your books do not
-        cannot be listed here. Look down the statement for anything missing below.
+        No bank file has been imported for this account, so this page cannot list what is on the
+        statement and not in your books. Look down the statement for anything that is not below.
       </Note>
     );
   }
@@ -326,7 +328,7 @@ function MissingFromBooks({
       <header className="section-title">
         <div>
           <h2 id="missing-heading">In a file and not in your books</h2>
-          <p>What your bank sent or is waiting for review, with no entry here to tick.</p>
+          <p>Rows from an import or waiting in Staged, with no entry here to tick.</p>
         </div>
       </header>
       {waiting.count ? (
@@ -894,6 +896,7 @@ export default function ReconcilePage() {
 
   const open = record?.finishedAt === null;
   const editable = Boolean(known) && !known?.archivedAt && !known?.frozen;
+  const starting = editable && !id && Boolean(records.data);
   const header = (
     <>
       <Link
@@ -912,9 +915,13 @@ export default function ReconcilePage() {
               : `Statement of ${formatDate(record.statementDate)}`
         }
         description={
-          record && !open
-            ? "What was agreed that day, and whether your books still come to it."
-            : "Tick the entries your statement has, until nothing is left to find. Your ticks are saved as you make them."
+          starting
+            ? "Check this account against a statement from your bank. Enter its date and its balance, then tick the entries that are on it."
+            : record && !open
+              ? record.kind === "stated"
+                ? "The balance you set that day, and whether your books still match it."
+                : "What you checked against this statement, and whether your books still match it."
+              : "Tick the entries your statement has, until nothing is left to find. Your ticks are saved as you make them."
         }
         actions={
           record && known ? (
@@ -1070,7 +1077,7 @@ export default function ReconcilePage() {
             open={changing && open && editable}
             onClose={() => setChanging(false)}
             title="Change statement"
-            description="Correct the date or the balance. Your other ticks stay."
+            description="Correct the date or the balance you entered."
           >
             {changing ? (
               <StatementForm account={known} record={record} onDone={() => setChanging(false)} />
@@ -1086,7 +1093,7 @@ export default function ReconcilePage() {
           />
         </>
       ) : null}
-      {known && !id && records.data && editable ? (
+      {starting && known && records.data ? (
         <StartForm
           account={known}
           offer={records.data.offer}

@@ -228,7 +228,7 @@ describe("the budgets page", () => {
     const first = renderBudgets();
     expect(
       await screen.findByText(
-        "$271.20 moved from the accounts this budget is about to your accounts left out of it. It is not spending, and it comes off what is left to assign.",
+        "$271.20 went to accounts that are not in the budget. It is not spending, and it comes off what is left to assign.",
       ),
     ).toBeInTheDocument();
     first.unmount();
@@ -236,14 +236,14 @@ describe("the budgets page", () => {
     const second = renderBudgets();
     expect(
       await screen.findByText(
-        "$40.00 came into the accounts this budget is about from your accounts left out of it. It is not income.",
+        "$40.00 came in from accounts that are not in the budget. It is not income.",
       ),
     ).toBeInTheDocument();
     second.unmount();
     moved("0", "900");
     renderBudgets();
     expect(await screen.findByText(/left to assign/)).toBeInTheDocument();
-    expect(screen.queryByText(/accounts left out of it/)).toBeNull();
+    expect(screen.queryByText(/accounts that are not in the budget/)).toBeNull();
   });
 
   /**
@@ -1278,16 +1278,14 @@ describe("what a budget's figures and rows say about themselves", () => {
     const first = renderBudgets();
     expect(
       await screen.findByText(
-        /already claimed the rest, and because Roth IRA and Old Cash are not in the budget\./,
+        /your budgets have claimed the rest, and because Roth IRA and Old Cash are not in the budget\./,
       ),
     ).toBeInTheDocument();
     first.unmount();
 
     serveBudgets({ report: assignable, accounts: [account("Checking", true)] });
     renderBudgets();
-    expect(
-      await screen.findByText(/envelopes have already claimed the rest\./),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/your budgets have claimed the rest\./)).toBeInTheDocument();
   });
 
   it("says dates that have not come are still to come, not that nothing is budgeted", async () => {

@@ -217,6 +217,19 @@ const refusedAs = (message: string, status = 409) =>
   Response.json({ error: { code: "CONFLICT", message } }, { status });
 
 describe("starting a reconciliation", () => {
+  it("says what it is for and what it asks first, and speaks of ticks once there are some", async () => {
+    open();
+    await button("Start reconciliation");
+    expect(screen.getByText(/^Check this account against a statement/)).toHaveTextContent(
+      "Enter its date and its balance, then tick the entries that are on it.",
+    );
+    fireEvent.change(screen.getByLabelText(/^Statement date/), { target: { value: "2026-11-30" } });
+    fireEvent.change(screen.getByLabelText(/^Balance/), { target: { value: "940" } });
+    fireEvent.click(await button("Start reconciliation"));
+    await button("Finish reconciliation");
+    expect(screen.getByText(/^Tick the entries your statement has/)).toBeInTheDocument();
+  });
+
   it("offers the balance a file gave and says which day the file gives for it", async () => {
     const { sent } = open({
       offer: {
@@ -335,7 +348,9 @@ describe("ticking a statement off", () => {
 
   it("says it cannot know what is missing where no file was ever imported", async () => {
     open({ detail: record() });
-    expect(await screen.findByText(/No file has been imported for this account/)).toBeVisible();
+    expect(
+      await screen.findByText(/No bank file has been imported for this account/),
+    ).toBeVisible();
     const views = within(await screen.findByLabelText("Entries to show")).getAllByRole("option");
     expect(views.map((view) => view.textContent)).toEqual(["All entries", "Not ticked", "Ticked"]);
   });
@@ -480,7 +495,7 @@ describe("a finished reconciliation", () => {
     open({ detail: out, address });
     const panel = await screen.findByRole("region", { name: "What has changed since" });
     expect(panel).toHaveTextContent(
-      "You reconciled Checking to $940.00 on Nov 30, 2026. What was ticked for it now comes to $920.00.",
+      "You reconciled Checking to $940.00 on Nov 30, 2026. The entries you ticked for it now come to $920.00.",
     );
     expect(
       within(panel)
@@ -504,7 +519,7 @@ describe("a finished reconciliation", () => {
 
   it("says it cannot name what changed where neither an entry nor a tick did", async () => {
     open({ detail: { ...out, changes: { count: 0, rows: [], fromTicks: "0" } }, address });
-    expect(await screen.findByText(/^Nothing here says which entry changed it/)).toBeVisible();
+    expect(await screen.findByText(/^No one entry explains the difference/)).toBeVisible();
     expect(await button("Bring adjustment into line")).toBeEnabled();
   });
 

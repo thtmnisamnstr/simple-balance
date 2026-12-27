@@ -175,7 +175,7 @@ export default function BudgetSetUpPage() {
       <PageHeader
         eyebrow="Planning"
         title="Set up from what you spent"
-        description="An amount for each category, worked out from your finished months. Check the ones you want, change what you like, and nothing is saved until you press Save."
+        description="An amount for each category, worked out from your finished months. Check the ones you want, change what you like, and nothing is saved until you press Save budgets."
       />
       {notice ? <NoticeAlert notice={notice} /> : null}
       {query.error ? <Alert>{query.error.message}</Alert> : null}
@@ -221,7 +221,9 @@ export default function BudgetSetUpPage() {
                   })
                 }
               />
-              Choose all {formatCount(inOneGo.length)}
+              {inOneGo.length === offered.length
+                ? `Choose all ${formatCount(offered.length)}`
+                : `Choose the ${formatCount(inOneGo.length)} that no budget counts yet`}
             </label>
           ) : null}
           {currencies.map((currency) => (

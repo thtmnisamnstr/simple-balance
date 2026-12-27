@@ -131,13 +131,15 @@ afterEach(() => {
 const fact = async (label: string) => (await screen.findByText(label)).nextElementSibling;
 
 describe("when an account was last agreed", () => {
-  it("is a date and how many entries since are not", async () => {
+  it("is a date and how many entries are left to check", async () => {
     open({
       reconciledTo: { date: "2026-07-31", balance: "940" },
       balanceSetTo: { date: "2026-08-10", balance: "920" },
       unreconciledCount: 1,
     });
-    expect(await fact("Reconciled to")).toHaveTextContent("Jul 31, 2026. 1 entry is not.");
+    expect(await fact("Reconciled to")).toHaveTextContent(
+      "Jul 31, 2026. 1 entry is left to check.",
+    );
     expect(await fact("Balance set")).toHaveTextContent("To $920.00 on Aug 10, 2026");
   });
 
@@ -177,6 +179,17 @@ describe("the reconciliations of an account", () => {
       "href",
       `/accounts/${accountId}/reconcile`,
     );
+  });
+
+  it("puts focus on the list when the button that showed the rest of it goes", async () => {
+    open(
+      { reconciledTo: { date: "2026-07-31", balance: "940" }, unreconciledCount: 0 },
+      Array.from({ length: 8 }, (_, one) => recordOf(8 - one)),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Show all 8" }));
+    const list = screen.getByRole("region", { name: "Reconciliations of Checking" });
+    expect(within(list).getAllByRole("link", { name: /^View/ })).toHaveLength(8);
+    expect(list).toHaveFocus();
   });
 
   it("offers no change on an account put away", async () => {

@@ -439,7 +439,7 @@ a line of its own, **Balance adjustments**. File it under a category later if yo
 find out what it was.
 
 The account's page then says what day it is **Reconciled to** and how many
-entries since are not.
+entries are left to check.
 
 **If something older changes.** Editing, deleting or adding an entry on or
 before that day still works, and so does changing one from a few days after it

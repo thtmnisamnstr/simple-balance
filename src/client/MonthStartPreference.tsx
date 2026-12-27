@@ -108,7 +108,7 @@ export function MonthStartPreference({ preferences }: { preferences: Preferences
       >
         <Field
           label="What day are you usually paid?"
-          hint="If it moves, choose the earliest day it can arrive. The 1st is the calendar month."
+          hint="If it moves, choose the earliest day it can arrive. Choose 1 for the calendar month."
         >
           <Select required value={day} onChange={(event) => pick(Number(event.target.value))}>
             {DAYS.map((one) => (

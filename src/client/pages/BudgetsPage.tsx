@@ -1485,8 +1485,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
                         {roundedMoney(period.toAssign, period.currency)} left to assign
                       </strong>
                       , out of {roundedMoney(period.perimeter, period.currency)} in the accounts
-                      this budget is about. It sits below your bank balance because envelopes have
-                      already claimed the rest
+                      this budget is about. It is less than you have in all your accounts because
+                      your budgets have claimed the rest
                       {/* By name, because an account left out months ago is
                           otherwise found by opening each one's Edit. */}
                       {leftOut === undefined

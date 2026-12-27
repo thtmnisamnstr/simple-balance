@@ -391,8 +391,8 @@ export function movedOutInWords(
   const back = isNegativeMoney(movedOut);
   const amount = roundedMoney(movedOut.replace(/^-/, ""), currency);
   const moved = back
-    ? `${amount} came into the accounts this budget is about from your accounts left out of it. It is not income`
-    : `${amount} moved from the accounts this budget is about to your accounts left out of it. It is not spending`;
+    ? `${amount} came in from accounts that are not in the budget. It is not income`
+    : `${amount} went to accounts that are not in the budget. It is not spending`;
   return toAssign === null
     ? `${moved}.`
     : `${moved}, and it ${back ? "adds to" : "comes off"} what is left to assign.`;

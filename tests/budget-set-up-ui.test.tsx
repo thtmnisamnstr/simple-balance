@@ -281,7 +281,9 @@ describe("setting budgets from what was spent", () => {
         ],
       }),
     );
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose all 2" }));
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Choose the 2 that no budget counts yet" }),
+    );
     expect(rowFor("Hobbies").getByRole("checkbox")).not.toBeChecked();
     expect(
       rowFor("Hobbies").getByText("The budget of the group Lifestyle counts it already."),

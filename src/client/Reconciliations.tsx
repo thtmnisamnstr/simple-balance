@@ -293,7 +293,7 @@ export function agreedFacts({
             `${formatDate(reconciledTo.date)}. ${
               left === 0
                 ? "No entry since is left to check."
-                : `${formatCount(left)} ${left === 1 ? "entry is" : "entries are"} not.`
+                : `${formatCount(left)} ${left === 1 ? "entry is" : "entries are"} left to check.`
             }`,
           ] as const,
         ]
@@ -382,8 +382,8 @@ export function OutOfLine({
     <div className="proposed-review">
       <Alert kind="info">
         {`You ${record.kind === "statement" ? "reconciled" : "set the balance of"} ${account.name} to ${said} on ${day}. ${
-          record.kind === "statement" ? "What was ticked for it" : "Your books"
-        } now ${record.kind === "statement" ? "comes" : "come"} to ${balanceInWords(account.type, record.bookBalance, account.currency)}.`}
+          record.kind === "statement" ? "The entries you ticked for it" : "Your books"
+        } now come to ${balanceInWords(account.type, record.bookBalance, account.currency)}.`}
       </Alert>
       <ReadFailures reads={[["changes", detail.error]]} />
       {changes?.count ? (
@@ -422,8 +422,8 @@ export function OutOfLine({
       ) : changes ? (
         ticksChanged ? null : (
           <Note>
-            Nothing here says which entry changed it. It came with another ledger already out, or an
-            entry was being written as it was finished.
+            No one entry explains the difference. This came with another ledger and was out already,
+            or an entry was being saved as it was finished.
           </Note>
         )
       ) : detail.error ? null : (
@@ -543,12 +543,16 @@ export function PastReconciliations({
   const out = items.filter(isOut);
   const first = [...out].sort((a, b) => a.statementDate.localeCompare(b.statementDate))[0];
   const shown = all ? items : items.slice(0, RECORDS_SHOWN);
+  const table = useRef<HTMLDivElement>(null);
   return (
     <section className="panel panel-stack" aria-labelledby="reconciliations-heading">
       <header className="section-title">
         <div>
           <h2 id="reconciliations-heading">Reconciliations</h2>
-          <p>What this account was agreed at, and whether its entries still come to it.</p>
+          <p>
+            Each statement you checked this account against and each balance you set, and whether
+            your books still match it.
+          </p>
         </div>
       </header>
       {first ? (
@@ -569,10 +573,11 @@ export function PastReconciliations({
         </>
       ) : null}
       <div
+        ref={table}
         className="table-wrap stacked-rows"
         tabIndex={0}
         role="region"
-        aria-label="Reconciliations"
+        aria-label={`Reconciliations of ${account.name}`}
       >
         <table className="data-table">
           <caption className="sr-only">Reconciliations of {account.name}, newest first</caption>
@@ -618,7 +623,15 @@ export function PastReconciliations({
       </div>
       {items.length > shown.length ? (
         <div>
-          <Button type="button" variant="secondary" onClick={() => setAll(true)}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              // The press takes the button away with it (`web.md` 13.3).
+              setAll(true);
+              table.current?.focus();
+            }}
+          >
             {`Show all ${formatCount(totalCount)}`}
           </Button>
         </div>
