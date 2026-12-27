@@ -1291,10 +1291,10 @@ into a hang instead of an error.
 
 Recurs twice over: for every deployment target whose database has a topology
 rather than only an address, and for every process that runs migrations — which
-here is both of them, since `src/server/scheduler.ts:72` awaits `runMigrations()`
-exactly as `src/server/index.ts:30` does. A gate on the API alone would leave
-the scheduler able to be the process that meets a coordinator with no workers,
-and on a split deployment either may start first.
+here is both of them, since `src/server/scheduler.ts:72` awaits
+`runMigrations()` exactly as `src/server/index.ts:30` does. A gate on the API
+alone would leave the scheduler able to be the process that meets a coordinator
+with no workers, and on a split deployment either may start first.
 
 *Checked by:* `tests/operations-startup-gate.test.ts`, which holds that both
 workloads include the gate, that it is conditional on the chart owning the
@@ -1823,10 +1823,10 @@ killed mid-drain" (`deploy/compose/compose.distributed.yml:284-286`), and the
 chart sets `terminationGracePeriodSeconds: 30`
 (`deploy/helm/simple-balance/values.yaml:268`).
 
-**Settled.** Both documented `docker run` commands now pass
-`--stop-timeout 30` (`README.md:146-151`, `docs/deployment.md:741-748`). Docker's
-default is 10 seconds, exactly the drain deadline, so the forced exit and
-SIGKILL used to land in the same instant and the drain never got to finish.
+**Settled.** Both documented `docker run` commands now pass `--stop-timeout 30`
+(`README.md:146-151`, `docs/deployment.md:741-748`). Docker's default is 10
+seconds, exactly the drain deadline, so the forced exit and SIGKILL used to land
+in the same instant and the drain never got to finish.
 
 *Checked by:* `tests/server-lifecycle.test.ts`, four cases covering the drain,
 the deadline, the second signal, and never exiting twice. The relationship

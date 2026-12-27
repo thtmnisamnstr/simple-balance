@@ -2184,9 +2184,9 @@ inconsistency during review:
 4. **Emptying a date or an amount reads as abandoning the edit, not as a
    request to erase the field** (`StagingPage.tsx:988-994`). The modal is where
    a deliberate clear belongs, beside everything else the emptiness affects.
-5. **A same-value blur writes nothing** (`StagingPage.tsx:1017-1032`): no version
-   bump, no invalidated bulk-selection fingerprint, no audit entry saying an
-   edit happened.
+5. **A same-value blur writes nothing** (`StagingPage.tsx:1017-1032`): no
+   version bump, no invalidated bulk-selection fingerprint, no audit entry
+   saying an edit happened.
 6. **The trigger's accessible name leads with its visible text** — `30 Jul
    2026, edit the date of Corner shop` — because SC 2.5.3 Label in Name wants
    what a voice user reads aloud to be how the control is addressed, and the
@@ -2252,8 +2252,8 @@ was never travels: identity, provenance, evidence of it. Other values do.
 
 The same reasoning holds one level down in the queue's inline category editor,
 which drops a stored `categoryKind` when the category is re-chosen
-(`StagingPage.tsx:1005-1015`): the stored kind was somebody's answer about the old
-name, and riding along it would file a brand-new category on a side nobody
+(`StagingPage.tsx:1005-1015`): the stored kind was somebody's answer about the
+old name, and riding along it would file a brand-new category on a side nobody
 chose. A name nothing here has yet asks its own question under the cell, in the
 form's words (`CategoryKindQuestion`), and the answer travels with it. In a
 split the form asks once for each new name, however many parts have it, because
@@ -2658,15 +2658,15 @@ that carry a sentence rather than a verb. The other obvious alternative, "every
 action is in the menu", costs two clicks on the two actions every list uses most.
 
 **A per-row destructive action is a trash icon, never a text button naming the
-row.** `BudgetsPage.tsx:1180-1183` records the argument from the time it was one:
-a column of buttons reading "Delete Groceries" in a row whose first cell already
-said Groceries was the widest column on the table and said the name three times.
-The name a screen reader needs is in the `aria-label`, and it carries the row:
-"Edit Groceries", never "Edit". The register and the staged queue said "Edit",
-"Delete", "Restore" and "Commit staged transaction" on every row, so a screen
-reader's list of buttons was fifty identical entries while Categories and
-Budgets beside them named theirs. Two cells were still text buttons — the
-category group and the budget override — and are icons now.
+row.** `BudgetsPage.tsx:1180-1183` records the argument from the time it was
+one: a column of buttons reading "Delete Groceries" in a row whose first cell
+already said Groceries was the widest column on the table and said the name
+three times. The name a screen reader needs is in the `aria-label`, and it
+carries the row: "Edit Groceries", never "Edit". The register and the staged
+queue said "Edit", "Delete", "Restore" and "Commit staged transaction" on every
+row, so a screen reader's list of buttons was fifty identical entries while
+Categories and Budgets beside them named theirs. Two cells were still text
+buttons — the category group and the budget override — and are icons now.
 
 **An action that runs with no dialog in between has to say so somewhere focus
 can reach.** Archiving a zero-balance account is the only one on Accounts that

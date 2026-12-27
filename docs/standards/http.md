@@ -1314,21 +1314,22 @@ derives by reading the `(code, status)` pair off every `AppError` and
 - **House, and settled by addition rather than by replacement.** One envelope on
   every route this process serves. `/api/v1` used the envelope and the auth,
   consent and setup routes answered with a flat `{code, message}` that the
-  browser's own reader cannot see, because it looks inside `error`. All seventeen
-  now send both, through `transportError` (`src/server/api.ts:832`, `:843`,
-  `:852`, `:868`, `:895`, `:904`, `:916`, `:932`, `:943`, `:980`, `:1222`,
-  `:1230`, `:1249`, `:1281`, `:1294`, `:1329` and `:1635`): the flat pair a 0.1.5 client reads, and the
-  envelope everything else in the product uses. The last is the Stripe webhook's
-  signature refusal, which is neither auth nor consent nor setup but reaches a
-  caller the same way. Dropping the flat half is a later release's job, once the
-  envelope has been in the field — the same rule the renamed routes follow, and
-  the reason this was not simply swapped. **Better Auth's own refusals carry it as
-  well.** `envelopeAuthRefusals` (`src/server/http-security.ts:1005`) adds the
-  envelope beside whatever the library said, gives a code and a sentence to the
-  ones it sends with neither, and leaves the library's flat pair, because its own
-  client reads that in every browser that has this product open. **Three named
-  exceptions.** The endpoints an agent signs in through, `/api/auth/mcp/*`, answer
-  in OAuth's shape, where `error` is a string. `oauthRefusals`
+  browser's own reader cannot see, because it looks inside `error`. All
+  seventeen now send both, through `transportError` (`src/server/api.ts:832`,
+  `:843`, `:852`, `:868`, `:895`, `:904`, `:916`, `:932`, `:943`, `:980`,
+  `:1222`, `:1230`, `:1249`, `:1281`, `:1294`, `:1329` and `:1635`): the flat
+  pair a 0.1.5 client reads, and the envelope everything else in the product
+  uses. The last is the Stripe webhook's signature refusal, which is neither
+  auth nor consent nor setup but reaches a caller the same way. Dropping the
+  flat half is a later release's job, once the envelope has been in the field —
+  the same rule the renamed routes follow, and the reason this was not simply
+  swapped. **Better Auth's own refusals carry it as well.**
+  `envelopeAuthRefusals` (`src/server/http-security.ts:1005`) adds the envelope
+  beside whatever the library said, gives a code and a sentence to the ones it
+  sends with neither, and leaves the library's flat pair, because its own client
+  reads that in every browser that has this product open. **Three named
+  exceptions.** The endpoints an agent signs in through, `/api/auth/mcp/*`,
+  answer in OAuth's shape, where `error` is a string. `oauthRefusals`
   (`src/server/http-security.ts`) puts the refusals that are not the library's
   own into it, a guard's and a limit's among them, because an agent's client
   takes one it cannot read for a server that failed and signs in again. The
@@ -1338,10 +1339,10 @@ derives by reading the `(code, status)` pair off every `AppError` and
   it refuses a missing or wrong `METRICS_TOKEN` with `401 text/plain` and
   `WWW-Authenticate: Bearer realm="metrics"`
   (`src/server/metrics-route.ts:37-38`), and a target that only resolved to it
-  with a 404 (`:30`), the same answer a path matching no route gets.
-  Its reader is a scraper, which acts on the status and the challenge and never
-  parses a body — the who-is-calling test of §A route a deployment did not ask
-  for is absent — and the 401 has read this way since 0.1.6, so moving it to the
+  with a 404 (`:30`), the same answer a path matching no route gets. Its reader
+  is a scraper, which acts on the status and the challenge and never parses a
+  body — the who-is-calling test of §A route a deployment did not ask for is
+  absent — and the 401 has read this way since 0.1.6, so moving it to the
   envelope would change the wire for no reader.
 - **House, and settled the same way.** Field errors are `{field, message}` with
   `field` a dotted path. `zodIssues()` produces exactly that

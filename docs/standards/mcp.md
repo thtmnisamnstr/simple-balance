@@ -166,14 +166,15 @@ said once; the descriptions section asks each tool to name its own refusals. A
 refusal class that cuts across the tier falls between them, and the
 frozen-account refusal is the worked case.
 
-One guard, `assertAccountsWritable` (`src/server/services/accounts.ts:980-1007`),
-gates about a dozen write paths from four services — `accounts.ts`,
-`transactions.ts`, `categories.ts` and `payees.ts` — so roughly thirty-five
-write tools can return it. Exactly one description mentioned it, and that was
-`set_active_accounts`, the tool the freeze is *about*: the one caller that did
-not need telling. An agent writing an entry met a sentence it had never been
-warned about, under `VALIDATION_ERROR`, which on this surface means fix the
-arguments — and no argument it could change would ever get past it.
+One guard, `assertAccountsWritable`
+(`src/server/services/accounts.ts:980-1007`), gates about a dozen write paths
+from four services — `accounts.ts`, `transactions.ts`, `categories.ts` and
+`payees.ts` — so roughly thirty-five write tools can return it. Exactly one
+description mentioned it, and that was `set_active_accounts`, the tool the
+freeze is *about*: the one caller that did not need telling. An agent writing an
+entry met a sentence it had never been warned about, under `VALIDATION_ERROR`,
+which on this surface means fix the arguments — and no argument it could change
+would ever get past it.
 
 **The obvious alternative was to name it in each of the thirty-five write
 descriptions, and that is the 4,000-character case the section above already
@@ -624,7 +625,7 @@ the schema their service actually parses, `list_transactions`,
 `list_staged_transactions` and `list_import_batches`, because "a tool declaring
 a wider schema than its service parses is worse than a missing filter".
 `list_audit_events` is the fourth cursor-taking listing and is not pinned.
-*Also checked by:* `tests/mcp-measurements.test.ts:501-508` for the closed
+*Also checked by:* `tests/mcp-measurements.test.ts:503-510` for the closed
 objects and `:525-556` for the described fields, both against the counts above,
 so an open schema or an undescribed field fails the suite rather than the
 sentence. *Also checked by:* `tests/mcp-money-arguments.test.ts` for the one
@@ -931,33 +932,32 @@ The rules:
   `export_transactions_csv` returns `{csv, rowCount, fileName}`,
   `export_statement_file` returns `{statementFile, rowCount, fileName}` and
   `export_ledger_file` returns `{ledgerFile, rowCount, fileName}`
-  (`src/server/mcp-output-schemas.ts:987-993`, `:1018-1034`), and in each the name
-  is the one the browser's download is saved under, worked out by the service
-  rather than by each surface — the CSV's was the route's alone until 0.2.2, so
-  an agent had to invent one. The bytes an import later
-  checks are then the bytes that were exported, with nothing re-encoded on the
-  way through an agent. Publishing the Simple Balance file's own schema as the
-  result was the obvious alternative and is wrong here: it would put tens of
-  kilobytes into every tier's `tools/list` for one tool, and tie the figures
-  this section pins to the format, so a field added to a file would move them.
-  What it costs is that an agent cannot read the file's shape off the schema;
-  the description names the format token, and
-  [`ledger-file.md`](ledger-file.md) is where the shape is written down. The
-  same string goes back in: `preview_ledger_file`, `add_ledger_file` and
-  `move_ledger_file` take `ledgerFile` as the text `export_ledger_file`
-  returned, so a file passes
-  from one copy to another through an agent with nothing re-encoded, and an
-  agent never holds more than one part, because one export call is one.
-  *Checked by:* `tests/integration/ledger-file-export.integration.test.ts`
-  ("answers the MCP tool with the same file, held to its published schema"),
-  over a real connection with output validation,
+  (`src/server/mcp-output-schemas.ts:987-993`, `:1018-1034`), and in each the
+  name is the one the browser's download is saved under, worked out by the
+  service rather than by each surface — the CSV's was the route's alone until
+  0.2.2, so an agent had to invent one. The bytes an import later checks are
+  then the bytes that were exported, with nothing re-encoded on the way through
+  an agent. Publishing the Simple Balance file's own schema as the result was
+  the obvious alternative and is wrong here: it would put tens of kilobytes into
+  every tier's `tools/list` for one tool, and tie the figures this section pins
+  to the format, so a field added to a file would move them. What it costs is
+  that an agent cannot read the file's shape off the schema; the description
+  names the format token, and [`ledger-file.md`](ledger-file.md) is where the
+  shape is written down. The same string goes back in: `preview_ledger_file`,
+  `add_ledger_file` and `move_ledger_file` take `ledgerFile` as the text
+  `export_ledger_file` returned, so a file passes from one copy to another
+  through an agent with nothing re-encoded, and an agent never holds more than
+  one part, because one export call is one. *Checked by:*
+  `tests/integration/ledger-file-export.integration.test.ts` ("answers the MCP
+  tool with the same file, held to its published schema"), over a real
+  connection with output validation,
   `tests/integration/ledger-file-export-route.integration.test.ts` ("hands an
   agent the same file the browser downloads"), and
   `tests/integration/ledger-file-add.integration.test.ts` ("is two tools over a
   real connection, the add only behind ledger:write"), which hands both tools
-  the text the exporter wrote, with output validation on. The CSV's name is
-  held the same way, in the route file's "names the download and the agent's
-  copy one way, dated where the person lives".
+  the text the exporter wrote, with output validation on. The CSV's name is held
+  the same way, in the route file's "names the download and the agent's copy one
+  way, dated where the person lives".
 - **House. A money guide is one Markdown string, and the JSON-only rule above
   does not reach it.** `get_learn_article` returns the copy smpl.money publishes
   of a guide as `markdown`, byte for byte, inside the envelope, beside
@@ -1857,7 +1857,7 @@ polices the listings' register.
   and a staged create is not.
 
 *Checked by:* the idempotency and version behavior at the service layer, and
-`tests/mcp-measurements.test.ts:649-687` on this surface, which is what keeps
+`tests/mcp-measurements.test.ts:651-689` on this surface, which is what keeps
 `idempotentHint` from becoming a lie: it counts the mutating tools from the
 annotations and the keys from the schemas, so a tool added without one moves one
 number and not the other rather than moving both and agreeing with itself, and
@@ -2054,7 +2054,7 @@ which is an evaluation rather than a test.
 | A tool whose first call is a one-way door is annotated destructive, and says so | `tests/active-accounts-mcp.test.ts` |
 | A tool that cannot be undone says so, and a recoverable one says how to get back | `tests/mcp-measurements.test.ts` |
 | One spelling per concept across every description | `tests/mcp-measurements.test.ts` |
-| A mutating tool takes an idempotency key | `tests/mcp-measurements.test.ts:649-687` |
+| A mutating tool takes an idempotency key | `tests/mcp-measurements.test.ts:651-689` |
 | `readOnlyHint` is true only where nothing the handler calls writes, and a read-only token sees nothing else | `tests/mcp-parity.test.ts:512-520` and `:537-565`, both substantive directions |
 | A tool annotated `readOnlyHint: true` is registered behind a write scope | `tests/mcp-protocol-surface.test.ts`, off `TOOL_SCOPES`. Empty today: all 59 read-only tools are in the read block. It would waste a tier's tool list rather than lie about one, which is why it is the residue rather than the rule — and why the failure that matters is the agent's: a `ledger:read` token asking for a report it is entitled to is told the tool is absent, and `instructions` gives it nothing else to go on |
 | Tool order is deterministic | `tests/mcp-protocol-surface.test.ts`, which pins the whole 130-name order and that each tier's list is that order filtered. Registration order is the de facto order and is met by construction; what the check buys is that a silent reorder costs a prompt-cache miss on the write tier's half-million characters and is indistinguishable in a diff from a tool being added |
@@ -2063,7 +2063,7 @@ which is an evaluation rather than a test.
 | The server instructions name the grant, the two error envelopes and untrusted text | `tests/mcp-instructions.test.ts`, fourteen rules by substance, the grant per tier, and a 2,400-character ceiling |
 | The named revision is the one the SDK negotiates | `tests/mcp-protocol-surface.test.ts` |
 | Every parameter carries a description | `tests/mcp-measurements.test.ts`, held at zero |
-| Every input schema is closed | `tests/mcp-measurements.test.ts:501-508` |
+| Every input schema is closed | `tests/mcp-measurements.test.ts:503-510` |
 | A tool whose input schema asks for an `expectedVersion` anywhere is annotated destructive, because a version is asked for only where there is a row to replace | `tests/mcp-destructive-annotations.test.ts`, over a real connection so it reads what an agent is told in `tools/list` rather than what the registration source says. It carries an anti-vacuity guard naming four tools and requiring more than twenty hits, and it caught `set_budget_entry` calling itself additive while overwriting a budget figure |
 | No money argument is declared as a `number` or an `integer`, anywhere in any input schema | `tests/mcp-money-arguments.test.ts`, carrying the introducing property name down through `items`, `anyOf`, `oneOf` and `allOf`, with one register entry — `stage_csv.mapping`, which names column headings rather than values |
 | Every key a staged draft really carries is declared with a description, rather than riding the catchall | `tests/staged-draft-contract.test.ts`, deriving the population from `transactionDraftSchema` and from the keys `StagingPage` writes. It found `categoryName`, `categoryKind` and then `templateId` undeclared, which is `AGENTS.md`'s parity rule one level down and invisible to any route-by-route comparison |

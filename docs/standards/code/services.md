@@ -881,12 +881,12 @@ Ten update statements in this directory take it, in eight declarations, and
 every one argues it in a comment beside the write. They cross-cite each other,
 which is how you can tell it is one decision made once:
 
-- `setActiveAccounts` (`src/server/services/accounts.ts:1068`) — "`active` is not
-  part of `accountUpdateSchema` and nothing edits it through that path, so a
+- `setActiveAccounts` (`src/server/services/accounts.ts:1068`) — "`active` is
+  not part of `accountUpdateSchema` and nothing edits it through that path, so a
   bump here would invalidate the expected version in every form somebody had
   open for a reason that has nothing to do with what they were editing."
-- `markFittingAccountsActive` (`src/server/services/accounts.ts:1023`) — the same
-  column from the other direction, and it says "like `setActiveAccounts`".
+- `markFittingAccountsActive` (`src/server/services/accounts.ts:1023`) — the
+  same column from the other direction, and it says "like `setActiveAccounts`".
 - `proposeDueOccurrences` (`src/server/services/recurrences.ts:334`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
