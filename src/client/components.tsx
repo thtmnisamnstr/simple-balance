@@ -1154,7 +1154,13 @@ export function Modal({
       }}
       // A second Escape closes a dialog whatever `cancel` said about the first,
       // so one closed by the browser over a save is opened again.
-      onClose={() => (open && held ? dialog.current?.showModal() : onClose())}
+      onClose={() => {
+        // A browser says so a moment after it has closed, and by then the
+        // dialog may have been opened again for something else.
+        if (dialog.current?.open) return;
+        if (open && held) dialog.current?.showModal();
+        else onClose();
+      }}
     >
       <div className="modal-card" ref={card}>
         <header className="modal-header">
