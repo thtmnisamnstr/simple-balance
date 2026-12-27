@@ -395,7 +395,7 @@ read a figure that is true of what it created and is also a property of
 something larger:
 
 - `rollover.from` is the earliest `activeFrom` across *every* plan the actor
-  holds (`src/server/services/budgets.ts:1150`). The forecast tests anchor one
+  holds (`src/server/services/budgets.ts:1498`). The forecast tests anchor one
   in 2020 to give a stepped chain a base, so shuffled ahead of it the carry
   origin answered 2020.
 - `period.unfunded` is null when nobody anywhere set a funding order, which the
@@ -521,7 +521,7 @@ stating rather than leaving as an absence. Every sweep that discovers one does
 assert it today, in one of two shapes: a floor with a named member where the
 tree is expected to grow, and an exact list where it is not —
 `tests/transport-database-access.test.ts:115` names the two transports outright,
-and `tests/forecast-boundary.test.ts:48` names everything allowed to import the
+and `tests/forecast-boundary.test.ts:54` names everything allowed to import the
 forecast. A grep that knew only the first shape would call both of those silent,
 and a rule that fires on a correct test is a rule people turn off. Which shape a
 sweep should use is the same judgement as population-versus-exception, one step
@@ -762,9 +762,9 @@ The guides cite the code three ways:
 
 | Shape | Example |
 | --- | --- |
-| Full path | `` `src/client/forms.tsx:366` `` |
-| Bare filename | `` `forms.tsx:404` `` — resolved by basename |
-| Continuation | `` `:809` `` — inherits the last file the prose named |
+| Full path | `` `src/client/forms.tsx:415` `` |
+| Bare filename | `` `forms.tsx:453` `` — resolved by basename |
+| Continuation | `` `:861` `` — inherits the last file the prose named |
 
 The full-path example used to name line 342, where that file opens a return
 with a bare `<>`. 6.2 calls a citation that has landed on a fragment a cheap

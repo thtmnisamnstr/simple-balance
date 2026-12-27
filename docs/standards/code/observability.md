@@ -64,13 +64,13 @@ which is a field the metrics library does not return.
 ### 1.3 A route label is the pattern, never the path
 
 **Binding.** `/api/v1/accounts/:id` is one series; `/api/v1/accounts/<uuid>` is
-one per account. `routeLabel` (`src/server/api.ts:558-563`) is given the pattern
+one per account. `routeLabel` (`src/server/api.ts:588-593`) is given the pattern
 of the furthest handler the request reached, which `furthestRoute` watches for
 because Hono puts its own index back as each `next()` settles. It resolves the
 three different things that all arrive as `/*`: a
 request answered by middleware mounted above the routes — which is where a 413
 from the body limit lands — is labeled by its prefix from a fixed list
-(`:556`); the browser app's shell, and the files at the bundle's root beside
+(`:586`); the browser app's shell, and the files at the bundle's root beside
 it, are `spa_shell`; and a request nothing answered is one literal,
 `unmatched`, because a mistyped URL is exactly where unbounded labels come
 from.
@@ -80,7 +80,7 @@ deployment serving its own pages every page load came back from the catch-all as
 `/*`, so `unmatched` was mostly the browser app working and a rise in it meant
 nothing. The shell is recognized off the static handlers' own answer — a request
 that got past every route and came back without a refusal was answered by the
-browser app (`src/server/api.ts:2916`) — and after the prefixes, so a stale link
+browser app (`src/server/api.ts:3065`) — and after the prefixes, so a stale link
 to a hashed asset is still the `/assets/*` request it was. A page that does not
 exist is `spa_shell` too: the shell answers it, and only the browser app knows
 its pages. On such a deployment `unmatched` is now a method no route takes, or a
@@ -90,7 +90,7 @@ because nginx serves the pages there.
 Better Auth's routes are the same rule on a second counter. They are one
 catch-all to Hono, so `http_requests_total` calls every one of them
 `/api/auth/*`. `auth_requests_total` matches the path segment by segment
-against `AUTH_ROUTES` (`authRouteLabel`, `src/server/api.ts:580-590`), a
+against `AUTH_ROUTES` (`authRouteLabel`, `src/server/api.ts:610-620`), a
 parameter standing for exactly one segment, so a reset link's token is
 `:token` and a path nothing lists is the catch-all's own pattern — never the
 path as it was sent.
@@ -108,7 +108,7 @@ the catch-all, never as it was sent".
 
 **House.** Every counter increments whether or not `METRICS_ENABLED` is set.
 What the setting decides is whether `GET /metrics` is registered at all
-(`src/server/api.ts:625`) — registered rather than refusing, so a deployment
+(`src/server/api.ts:655`) — registered rather than refusing, so a deployment
 that never asked has no such route.
 
 The measurement behind that: a labeled increment costs about 130ns and does
@@ -128,7 +128,7 @@ and never on a path that did not do the work:
   the counter did not move.
 - An idempotent replay is not a second write. Five counters double-counted one
   until each mutation started signaling replay out of its transaction callback
-  (`src/server/services/transactions.ts:1355`, `:1366`, `:1391`), and the
+  (`src/server/services/transactions.ts:1520`, `:1531`, `:1559`), and the
   visible cost was a client retrying a four-thousand-row edit reporting eight
   thousand rows changed. The retry is a fact about the client, and it has its
   own counter.
@@ -138,7 +138,7 @@ and never on a path that did not do the work:
   rollback, because PostgreSQL ended the transaction either way. A transaction
   that never began — no connection, or `begin` refused — is neither.
 - A sign-in is counted from the status that went out, in the HTTP middleware
-  (`src/server/api.ts:612-621`), and never in a Better Auth database hook. A
+  (`src/server/api.ts:642-651`), and never in a Better Auth database hook. A
   hook sees a sign-up that may still roll back, which is counting the attempt,
   and it runs on the one connection the sign-up transaction holds.
 
@@ -183,8 +183,8 @@ produce refusals, is where the label itself is checked.
 ### 1.7 Instrument the seam, not the call sites
 
 **House.** Every tool is timed and counted by wrapping `registerTool`
-once (`src/server/mcp.ts:765`), and every HTTP request by one middleware
-mounted above everything, including the guards (`src/server/api.ts:417`). Both
+once (`src/server/mcp.ts:858`), and every HTTP request by one middleware
+mounted above everything, including the guards (`src/server/api.ts:447`). Both
 are chosen so a tool or a route added tomorrow is instrumented by existing
 rather than by somebody remembering.
 
@@ -193,10 +193,10 @@ a request refused by a guard took time and happened, and leaving it out would
 report a system that is fast and idle at exactly the moment it is being hammered
 by something it is refusing. The in-flight gauge and the aborted count ride it.
 The gauge goes up where the timer starts and down first thing in `record()`
-(`src/server/api.ts:420`, `:433`), the one function that runs exactly once per
+(`src/server/api.ts:450`, `:463`), the one function that runs exactly once per
 request and, for a stream, after the last frame, so nothing later in it
 throwing can leave a request in flight for good. An aborted request is read off
-the request's own signal in the same place (`:441`), before the adapter writes
+the request's own signal in the same place (`:471`), before the adapter writes
 a byte of an ordinary answer, so what it counts is a caller who left while the
 handler was still working.
 
@@ -225,41 +225,41 @@ connection, so a full pool read as slow transactions — the opposite diagnosis 
 and the wait is now `db_pool_acquire_duration_seconds` alone.
 
 **The same shape at the other edges.** `mcp_requests_total` is counted where an
-HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:3026`),
+HTTP request becomes JSON-RPC (`countRpcMessages`, `src/server/mcp.ts:3406`),
 the one place a call the protocol refused and a call a tool answered both pass;
 the tool wrapper sees only the second. A Stripe call is counted, timed and
 classified in `measured` (`src/server/stripe.ts:87`). A failure nobody meant is
 counted at the one place each surface turns it into an `INTERNAL_ERROR`, and
 never for a refusal the caller can act on: `errorEnvelope` for a 500 and for a
 streamed `error` frame, told apart by the surface its caller names
-(`src/server/api.ts:657`, counted at `:713`), `runTool` for a tool
-(`src/server/mcp.ts:385`), and the catch Better Auth's background tasks land in
-(`src/server/auth.ts:149`). How a stream ended is counted in the stream
+(`src/server/api.ts:690`, counted at `:746`), `runTool` for a tool
+(`src/server/mcp.ts:430`), and the catch Better Auth's background tasks land in
+(`src/server/auth.ts:154`). How a stream ended is counted in the stream
 helper's `finally`, before it settles the request timer
 (`src/server/stream.ts:170`).
 
 Three more sit where the thing they count is decided, so nothing has to be
 told about them. A 429 is counted by the limiter that sent it: the setup
-code's where it refuses (`src/server/api.ts:846`), and Better Auth's in the
+code's where it refuses (`src/server/api.ts:887`), and Better Auth's in the
 auth middleware, recognized by the `X-Retry-After` header that only it and the
-token endpoint's limiter standing in for it set (`:620`), so neither has to know
+token endpoint's limiter standing in for it set (`:650`), so neither has to know
 the setup code's exists. The shared
 limiter falling back to a tally in this process is counted in the catch of
 `take`, beside the line it already wrote, and never in `clear`'s
-(`src/server/http-security.ts:792`). A message is timed around the relay's
+(`src/server/http-security.ts:793`). A message is timed around the relay's
 answer, accepted or refused, and not at all when there is no relay, which
 `mail_messages_total{outcome="skipped"}` counts instead
 (`src/server/mail.ts:154`, `:192`): a refusal is the half worth timing, since
 a relay that never answers takes the transport's whole bound to fail. A
 violation report is counted per violation, because one delivery can carry
-several (`src/server/api.ts:1722`), and only moves on a deployment rehearsing
+several (`src/server/api.ts:1763`), and only moves on a deployment rehearsing
 its policy, since only there is the route registered.
 
 **One process is outside the HTTP half of this, and the gap is smaller than it
 was.** The scheduler entrypoint builds a Hono app of its own
 (`src/server/scheduler.ts:25`) and mounts three routes on it: `/health/live`
 and `/health/ready` (`:30`, `:35`), and `/metrics` where a deployment asked for
-it (`:65`). There is no timing middleware on that app and no per-request line,
+it (`:67`). There is no timing middleware on that app and no per-request line,
 so "a route added tomorrow is instrumented by existing" is true of `api.ts` and
 false there. The chart ships the split deployment as a documented shape and
 `tests/integration/scheduler-metrics.integration.test.ts` starts that process
@@ -334,12 +334,12 @@ declaration.
 ### 1.9 A route with more exits than status codes counts through one function
 
 **House, and mechanizable.** The Stripe webhook has one way out, and the
-docstring above it says why (`src/server/api.ts:1562-1577`). Counted
+docstring above it says why (`src/server/api.ts:1603-1618`). Counted
 2026-10-01: seven of its exits answer the same `200 {"received":true}` under
 six outcome names, so `http_requests_total` — method, route, status — cannot
 tell a delivery that granted an entitlement from one that was acknowledged and
 ignored, and five of the seven write nothing to the log either. `answered`
-(`:1578`) takes the branch's name, increments
+(`:1619`) takes the branch's name, increments
 `billing_webhook_deliveries_total` and writes the body, so counting each
 delivery exactly once is structural: there is no other way to return a 2xx.
 
@@ -359,7 +359,7 @@ unauthenticated caller supplies: a single exit is what makes the set
 enumerable, and the outcome is the branch's own name rather than the event
 type, which is Stripe's vocabulary and grows whenever Stripe ships an event.
 One exit sits outside the funnel and says so — the signature refusal
-(`src/server/api.ts:1593`), which is the only answer carrying a status of its
+(`src/server/api.ts:1634`), which is the only answer carrying a status of its
 own.
 
 The shape recurs for any route whose interesting outcomes are finer than its
@@ -402,7 +402,7 @@ list and a copy in each is three lists. The allow-list in §1.2 builds its
 reason from the export, so the reason and the list a caller maps onto cannot
 come apart; the mapping derives its own lookup from it, so a method added to
 the tuple is recognized by existing (`NAMED_RPC_METHODS`,
-`src/server/mcp.ts:2965`); and a test can hold its cases to the whole tuple.
+`src/server/mcp.ts:3345`); and a test can hold its cases to the whole tuple.
 The obvious alternative — copy the caller's value and strip the characters a
 label cannot carry — bounds the characters and not the count, which is the
 property 1.2 is about.
@@ -441,7 +441,7 @@ even that moves somebody's query, so it is named in the upgrade notes:
 collector adds `pod`. A metric label of the same name is renamed
 `exported_<name>` by the scrape, on exactly the deployments that took that
 advice. So the scheduler's jobs are `sweep` and not `job`
-(`src/server/metrics.ts:639-640`), and the auth endpoints are `route` and not
+(`src/server/metrics.ts:645-646`), and the auth endpoints are `route` and not
 `endpoint` (`:317-321`), where `route` is also what `http_requests_total`
 already calls the same paths.
 
@@ -470,12 +470,12 @@ otherwise as short as the question allows.
 - A Stripe request ends at sixty. One attempt is ten seconds and
   `maxNetworkRetries: 2` makes three, with the SDK's backoff between them, so a
   request that timed out every time reads about 31.5 seconds; the old top of
-  ten put exactly those in `+Inf` (`:751`).
+  ten put exactly those in `+Inf` (`:771`).
 - A tick ends at three hundred, `RECURRENCE_TICK_SECONDS`' default, so `+Inf`
   is a tick that overran the interval it is scheduled on and delayed the next
   (`:591`).
 - A mail send ends at sixty, past the forty the transport's three bounds add
-  up to (`:708`).
+  up to (`:728`).
 - The request set gained 0.01 and 0.05 at the bottom (`:57`), because "inside
   fifty milliseconds" fell between 0.025 and 0.1 and could not be read off it
   at all. Two boundaries and not a dozen: each is a series per route and
@@ -509,8 +509,8 @@ differently.
 Recorded from the check that ran, and never run for a scrape: the platform's
 probes keep it fresh, and a scrape that asked the database would be a scrape
 opening a connection, which §3 refuses. Each process runs one check as the
-last thing it does on starting (`src/server/index.ts:123`,
-`src/server/scheduler.ts:134`), because a gauge with no labels publishes 0
+last thing it does on starting (`src/server/index.ts:137`,
+`src/server/scheduler.ts:136`), because a gauge with no labels publishes 0
 from the moment it is registered, and a process that has only just started
 listening is not one that failed. Last, so a database slow to answer delays
 nothing above it — shutdown handling included. Read beside the counter, the
@@ -537,9 +537,9 @@ cannot tell a scheduler that stopped an hour ago from one that is quiet without
 a window chosen to match the interval. A timestamp can: now minus it is how
 long since the last success, whatever the interval. So each of the five sweeps
 a tick runs stamps `scheduler_last_success_timestamp_seconds{sweep}` when it
-runs to the end (`ranToTheEnd`, `src/server/recurrence-scheduler.ts:121-123`),
+runs to the end (`ranToTheEnd`, `src/server/recurrence-scheduler.ts:125-127`),
 and the process publishes `scheduler_enabled` and
-`scheduler_tick_interval_seconds` beside it (`:147-152`), so a staleness alert
+`scheduler_tick_interval_seconds` beside it (`:152-157`), so a staleness alert
 is a multiple of the interval rather than a number right only for the default.
 
 Four things the stamp gets right, each because the wrong version was the
@@ -750,7 +750,7 @@ error it prints" and "counts a line once, however it reached the gate".
 | `error` | Something failed. | A tick that threw, a relay that refused, a query that failed. |
 
 The split that matters is `debug` against `info`, and the scheduler is the case
-that defines it (`src/server/recurrence-scheduler.ts:267-283`): a tick that
+that defines it (`src/server/recurrence-scheduler.ts:290-311`): a tick that
 proposed a row, sent a reminder or failed at either is `info`, and a tick that
 found nothing due is `debug`. Most ticks find nothing, and an `info` line every
 five minutes saying so is how a log stops being read.
@@ -822,10 +822,10 @@ The five sites that show what the rule costs, each with the thing it
 deliberately leaves out:
 
 - **A request** logs the method, the path and the status
-  (`src/server/api.ts:469`) and never the query string, because a filter carries
+  (`src/server/api.ts:499`) and never the query string, because a filter carries
   payees and search terms.
 - **An MCP tool call** logs the tool name and the outcome
-  (`src/server/mcp.ts:791`) and never the arguments, which are somebody's ledger
+  (`src/server/mcp.ts:884`) and never the arguments, which are somebody's ledger
   by definition.
 - **A message** logs `message.about` — "the password reset", "the reminder" —
   and never the recipient or the subject (`src/server/mail.ts:177`, `:182`), and
@@ -877,7 +877,7 @@ catch through it costs nothing when the doubt was wrong.
 
 **Including the last line a process writes.** Both entrypoints register an
 `uncaughtExceptionMonitor` that writes through `log.failure`
-(`src/server/index.ts:132`, `src/server/scheduler.ts:141`), so the line a crash
+(`src/server/index.ts:146`, `src/server/scheduler.ts:143`), so the line a crash
 leaves is narrowed, gated and counted like every other failure. A monitor
 rather than an `uncaughtException` handler, because a handler decides whether
 the process survives, and one in a state nobody expected should exit; its
@@ -952,7 +952,7 @@ was designed to avoid in the first place.
 
 An empty `catch` is for a case where nothing went wrong, and it says which in a
 comment. There are two in `src/server`, both canceling a request body the peer
-may have closed already (`src/server/http-security.ts:553` and `:1108`), and
+may have closed already (`src/server/http-security.ts:554` and `:1209`), and
 both carry that sentence.
 
 *Checked by:* `tests/log-level.test.ts`, which finds every `catch` whose body is
@@ -976,14 +976,14 @@ an oversight, which is the difference that matters when a failure disappears.
   counted in the service, because both transports call the same service and a
   count in one of them is a count of half the product.
 - A process fact — pool depth, heap, event loop lag — is a gauge with a
-  `collect()` that reads what already exists (`src/server/metrics.ts:959-979`),
+  `collect()` that reads what already exists (`src/server/metrics.ts:979-999`),
   never a poller of its own.
 - A fact about a check — whether the process is ready, whether the relay
   answered — is recorded where the check runs, from the answer it gave, and
   never asked again for a scrape (§1.13, §1.15).
 
 The pool gauge shows what "reads what already exists" is protecting: it holds
-the pool through a setter (`src/server/metrics.ts:953-957`) rather than
+the pool through a setter (`src/server/metrics.ts:973-977`) rather than
 importing `getPool()`, because that function *creates* a pool if none exists,
 and a scrape must never be the thing that opens a database connection. A
 process that has not touched the database reports no pool series at all, which
@@ -1074,7 +1074,7 @@ the page rather than by anything failing.
   than as surprises.
 
 - **A stale count in the code §1.9 argues from, one of two.** The `answered`
-  function's docstring (`src/server/api.ts:1566`) says five exits answer
+  function's docstring (`src/server/api.ts:1607`) says five exits answer
   `200 {"received":true}` and four of them write nothing to the log. Counted
   2026-10-01 they are seven and five: the `setup_intent.succeeded` branch
   arrived after the sentence was written. The second copy, in the webhook

@@ -245,7 +245,7 @@ convention expects.
 answer: that the list items stay at the five that earned their shape, and that
 the lines running past 80 columns do not grow past where they already are.
 *Not checked:* that the top heading matches `package.json`. That is a hand step
-in the release recipe at `docs/upgrades.md:2669`, step 4, "Date the
+in the release recipe at `docs/upgrades.md:2758`, step 4, "Date the
 `## Unreleased` heading in `CHANGELOG.md`", and it has already been the subject
 of a commit ("Date 0.1.4 the day it is cut"). Nor is whether an entry describes
 a change somebody would notice, which is the judgement this section is mostly
@@ -405,12 +405,12 @@ publish runs `npm run verify` first, so an unwritten note now stops the release
 rather than reaching an operator mid-upgrade. *Also checked:* the frozen
 migration list, which `tests/migrations.test.ts` holds to what is on disk.
 *Not checked:* the changelog heading, a hand step in the release recipe at
-`docs/upgrades.md:2669`, and which release a migration is attributed to, which
+`docs/upgrades.md:2758`, and which release a migration is attributed to, which
 is prose inside a list a test can only check the membership of.
 
 ## Upgrade notes
 
-**Binding, quoting `AGENTS.md:560-648`, the frozen migration list:** "Every
+**Binding, quoting `AGENTS.md:678-778`, the frozen migration list:** "Every
 migration that has shipped is frozen" and "Never edit or regenerate one:
 someone's database has already run it, and changing it would leave their schema
 and its recorded history disagreeing." What follows is the documentation the
@@ -420,7 +420,7 @@ end of the bullet — it grew, and the number did not.
 
 **House, the shape.** A `## Before you upgrade to X.Y.Z` section, and its first
 sentence tells an operator whether they can stop reading. The 0.1.6 note at
-`docs/upgrades.md:2328-2329` is the model: "Nothing refuses to start that 0.1.5
+`docs/upgrades.md:2398-2399` is the model: "Nothing refuses to start that 0.1.5
 accepted, and nothing about an existing configuration has to change. Five
 things are worth knowing." The 0.1.4 section is the other model, because the
 answer there was different: "0.1.4 refuses to start on three configurations
@@ -442,7 +442,7 @@ Then four parts, in this order:
 in a specification or in `AGENTS.md` asks for one; a past failure does. The best
 example in the repository: the 0.1.5 note promises the theme column is a
 constant default and therefore rewrites no table, and the test at
-`tests/migrations.test.ts:558` is called "adds the theme without rewriting a
+`tests/migrations.test.ts:641` is called "adds the theme without rewriting a
 row". Ten assertions of that kind sit in that file now, plus three on the one
 migration that decides at runtime whether to run at all, and between them they
 cover 0005 through 0011 and 0022 through 0026, every migration an upgrade note
@@ -497,7 +497,7 @@ out.
   mistaken for one waiting on work.
 - **The heading carries the story id and its title, and adds `**done**` once the
   item is built**; the line under it carries the mechanics, including whether it
-  has shipped. `docs/roadmap.md:1871-1873` reads SB-017, "Split transactions",
+  has shipped. `docs/roadmap.md:1899-1901` reads SB-017, "Split transactions",
   **done**, then "Priority 160. Depends on SB-015. Shipped as migration 0005."
   Nine of the thirty-six headings carry the state today: SB-016, SB-017 and
   SB-018, whose lines name the migration or the release that carried them, and
@@ -511,7 +511,7 @@ out.
   unreleased" include items 0.1.6 carried.
 - **Acceptance criteria before it is built, "How it was met" after.** The second
   is where the decision record lives, along with the list introduced at
-  `docs/roadmap.md:1918`: "Two decisions worth writing down rather than leaving
+  `docs/roadmap.md:1946`: "Two decisions worth writing down rather than leaving
   implied". It appears under all nine done items, and the convention held
   only after SB-016 was given one: it had shipped with a paragraph headed
   "Shipped as" sitting above its acceptance criteria, which is a second name for
@@ -554,7 +554,7 @@ The reasoning, which is what the next person should argue with:
 So, taking Nygard's Status field and immutability rule without the ceremony:
 
 - **House. A recorded decision names the release it was made in.** The exemplar
-  is `AGENTS.md:560-648`, the frozen migration list, which names every migration
+  is `AGENTS.md:678-778`, the frozen migration list, which names every migration
   and the release it shipped in, and is the most reliable section in the file
   for exactly that reason.
 - **House. A reversal edits the old text to say it is superseded, and says by
@@ -588,7 +588,7 @@ with `docs/guide.md` keeping the explanations.
   it said where the section sits, which is the shape of error an ordered list
   invites: it reads as complete and nobody counts it against the file.
 - **The license is stated in the README, not only in `LICENSE`.** For an AGPL
-  project the license is a term of use. `README.md:335-345` names it, links it,
+  project the license is a term of use. `README.md:338-348` names it, links it,
   and explains what section 13 adds, including for versions published under the
   older license.
 - **No badge wall.** There are none today.
@@ -787,7 +787,7 @@ else:
 **There is no comment that explains a mechanism.** No `// increment the
 version`. If the code says what it does, the comment says why it is allowed to.
 
-The one-liner form, at `src/client/money.ts:40`:
+The one-liner form, at `src/client/money.ts:41`:
 
 ```ts
 // Rounding a tiny negative amount to zero must not render as "-$0.00".
@@ -798,18 +798,18 @@ three short paragraphs each making one point. Four worked examples that between
 them cover the whole range:
 
 - **The counterfactual as something that actually happened, with a
-  measurement.** `src/client/money.ts:45-57`: "`Intl.NumberFormat` is expensive
+  measurement.** `src/client/money.ts:46-58`: "`Intl.NumberFormat` is expensive
   to construct ... a two-hundred-row report with three money columns is
   twenty-four hundred constructions in one render, which measured at 17ms".
   Note the last line, which states the bound: "Unbounded on purpose: the keys
   are locale-and-currency pairs and a ledger holds a handful of currencies, so
   there is nothing here to grow."
-- **The trade named, not only the choice.** `src/client/components.tsx:957-981`:
+- **The trade named, not only the choice.** `src/client/components.tsx:970-994`:
   a fixed popover, why absolute fails in a scrolling table card, what fixed
   costs, and then the harder half: "Deliberately not `role="menu"` ... menu
   roles without the keyboard behavior they imply are worse than none."
 - **The invariant with the consequence of breaking it.**
-  `src/shared/domain.ts:3396-3398`: "`.strict()` is the load-bearing part: a
+  `src/shared/domain.ts:3921-3923`: "`.strict()` is the load-bearing part: a
   filter this cannot honor is an error rather than a key quietly dropped,
   because a selection resolves twice and an ignored filter makes the count and
   the fingerprint agree about the wrong set."
@@ -909,7 +909,7 @@ What is checked:
 
 | Correspondence | Checked by |
 | --- | --- |
-| Every MCP tool name appears in `docs/mcp.md` | `tests/mcp-parity.test.ts:462-472`, by name rather than by count, "so the failure says which" |
+| Every MCP tool name appears in `docs/mcp.md` | `tests/mcp-parity.test.ts:481-491`, by name rather than by count, "so the failure says which" |
 | Every pinned image tag in the tree matches the release, *and* is a file `set-version` rewrites | `tests/version.test.ts:232-262`, which finds them by sweeping the repository rather than by holding a list — the list had gone stale once, leaving a third file deploying the release it was written during |
 | The product backlog's version matches the manifest | `tests/version.test.ts:321-323` |
 | `docs/deployment.md`'s settings tables against `.env.example` and `deploy/compose/.env.example`, both directions | `tests/env-example.test.ts`, which documents every variable an example names and shows an example of every variable the tables document, and holds its own two exception lists to being genuinely exceptional. Two of the four example files are outside this row: `deploy/compose/single/.env.example` and `deploy/compose/single/.env.postgres.example` arrived with the `single` profile, and no table on the deployment page describes either |
@@ -1089,7 +1089,7 @@ that moved them "fixed" the history into something false: one landed on prose
 it claims is a closing fence. So a number quoted as it once was is written
 `` `AGENTS.md`:289-326 ``, the line outside the backticks, which no check and
 no repoint pass reads as a pointer — and a citation meant to be followed is
-written as one span, `` `AGENTS.md:545` ``, and is repointed when it drifts.
+written as one span, `` `AGENTS.md:663` ``, and is repointed when it drifts.
 
 *Checked by:* `tests/standards-citations.test.ts`, as far as a test can go: that
 the file exists, that the lines are inside it, that a range does not run
@@ -1123,13 +1123,13 @@ edit.
   than the four sites this bullet used to name, each cited by what it is as well
   as by where it is:
 
-  - `App.tsx:729`, the scope description on the authorization page.
-  - `components.tsx:1386`, every page title: `` `${title} — ${APP_NAME}` ``.
-  - `TemplatesPage.tsx:795`, "never — every date is skipped".
-  - `AccountsPage.tsx:811-812`, the sentence explaining what a frozen account
-    still does, and `BudgetsPage.tsx:1699`, the note under an average with
+  - `App.tsx:733`, the scope description on the authorization page.
+  - `components.tsx:1424`, every page title: `` `${title} — ${APP_NAME}` ``.
+  - `TemplatesPage.tsx:815`, "never — every date is skipped".
+  - `AccountsPage.tsx:821-822`, the sentence explaining what a frozen account
+    still does, and `BudgetsPage.tsx:2040`, the note under an average with
     nothing behind it. Both arrived in 0.2.0.
-  - `SettingsPage.tsx:639`, the warning about what cancelling takes with it.
+  - `SettingsPage.tsx:658`, the warning about what cancelling takes with it.
   - `PlanPage.tsx:2038` and `:2058`, the "Annual — $30.00 a year" price
     labels.
 
@@ -1139,8 +1139,8 @@ edit.
   the line the label check reads. They join their halves with a comma now.
 
   The lone "—" in an empty table cell is a placeholder glyph rather than
-  punctuation and is not counted. Two further sites, `SettingsPage.tsx:178` and
-  `ReportsPage.tsx:300-305`, are prose inside JSX and read as copy but are
+  punctuation and is not counted. Two further sites, `SettingsPage.tsx:195` and
+  `ReportsPage.tsx:304-309`, are prose inside JSX and read as copy but are
   comments, so they answer to the comment rule rather than to this one.
 
   The inline-edit citation is the one worth dwelling on. It read
@@ -1181,7 +1181,7 @@ edit.
   browser-only surface if anything here is.
 - **No `CONTRIBUTING.md`**, on a published AGPL project that accepts dependabot
   pull requests. The README carries a `## Contributing` section
-  (`README.md:241`) and `tests/docs-conventions.test.ts` holds it to not
+  (`README.md:245`) and `tests/docs-conventions.test.ts` holds it to not
   answering the question by pointing at the invariants file, so the half that
   was missing is the separate document a forge links to from a pull request
   form. Whether pull requests are taken at all is the owner's answer to give,

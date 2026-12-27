@@ -159,7 +159,7 @@ conformance.
 
 **Binding, and already met by accident of the schema.** A subject cannot contain
 CR or LF. Recurrence and template names go through `oneLine`
-(`src/shared/domain.ts:413-419`), which refuses every character
+(`src/shared/domain.ts:434-440`), which refuses every character
 from U+0000 to U+001F and U+007F, so header injection through a subject is
 closed at the schema rather than at the mailer. Worth writing down precisely because the
 defense is nowhere near the code it defends.
@@ -183,7 +183,7 @@ fixture was wrong and all twelve refusals were passing for the wrong reason.
 subject.
 
 One policy about personal data in log lines, in one process.
-`account-deletion.ts:274-281` logs counts and no address, with the comment
+`account-deletion.ts:277-284` logs counts and no address, with the comment
 "Deliberately without the address: they asked to be gone." `sendMail` follows it:
 every `Message` carries `about`, a fixed phrase naming the kind of message
 (`src/server/mail.ts:97-107`), and that phrase is what the log line carries
@@ -206,7 +206,7 @@ relay's own sentence and may quote the address inside it; that is the relay
 talking, and an operator who cannot read it has to reproduce the failure by
 hand. A Drizzle error is narrowed for a harder reason, and it is narrowed in one
 place rather than at each transport: see §Logging below, which owns
-`log.failure` (`src/server/log.ts:76-102`). `src/server/api.ts:705-709` is the
+`log.failure` (`src/server/log.ts:76-102`). `src/server/api.ts:738-742` is the
 HTTP transport handing it over, with the comment saying why it stopped doing the
 narrowing itself.
 
@@ -318,20 +318,20 @@ works whether or not mail does; what must not happen is failing in silence".
 This is the first of the named exceptions to fail-fast configuration, below.
 
 **Settled, and the process that sends was the one not doing it.** Both
-entrypoints check the transport at startup now. `src/server/index.ts:37` always
-did; `src/server/scheduler.ts:72-79` does as of this change, and it has the
+entrypoints check the transport at startup now. `src/server/index.ts:51` always
+did; `src/server/scheduler.ts:74-81` does as of this change, and it has the
 stronger claim on the check: it sends every scheduled message, and nobody is
 waiting for one. A person locked out of a password reset complains within the
 hour, and a reminder that never arrives is noticed by nobody at all. A scheduler
 with no mail configured says that too, in one line
-(`src/server/scheduler.ts:80-93`), because a container that was never handed the
+(`src/server/scheduler.ts:82-95`), because a container that was never handed the
 SMTP settings and one whose relay answers are indistinguishable in a log that
 says nothing — and a split deployment assembled by hand is exactly where that
 happens, since the chart and the compose file both give the scheduler the whole
 of the API's environment and a hand-built one gives it what somebody remembered.
 
 What it deliberately does not copy from the API is written above its own
-`main()` (`src/server/scheduler.ts:40-53`). The archived-account reconciliation
+`main()` (`src/server/scheduler.ts:40-55`). The archived-account reconciliation
 is a repair of somebody's postings rather than anything the schedule needs, and
 the API image runs in every deployment that runs this one; the `TRUST_PROXY`
 notice and the first-run setup code belong to a sign-in this process does not
@@ -382,7 +382,7 @@ image declares a default for: `SB_FRONTEND_PORT`, `SB_API_ORIGIN`,
 `SB_MAX_UPLOAD_SIZE`, `SB_BILLING_CONFIGURED`, `SB_CSP_REPORT_ONLY`,
 `SB_ADS_CONFIGURED`, `SB_TRUSTED_PROXY_CIDR` and `SB_REAL_IP_RECURSIVE`
 (`deploy/docker/frontend.Dockerfile:49-90`, documented at
-`docs/deployment.md:886-893`). It was three for two releases and the rule held
+`docs/deployment.md:891-898`). It was three for two releases and the rule held
 through five more arriving, which is the evidence the rule is worth something.
 `AUTH_MODE` and `TRUST_PROXY` are generic enough to collide with a sidecar or a
 base image.
@@ -805,8 +805,8 @@ writes nothing. Each asks something only the other end can answer, and can fail
 for reasons no configuration here controls — a relay down, Stripe slow to
 answer at the moment a container starts — so refusing would take the ledger
 down with a dependency the ledger does not need. Both entrypoints run the two
-Stripe checks together (`src/server/index.ts:45`,
-`src/server/scheduler.ts:98`), so an unreachable Stripe costs startup one wait
+Stripe checks together (`src/server/index.ts:59`,
+`src/server/scheduler.ts:100`), so an unreachable Stripe costs startup one wait
 rather than two. State the rule and the exceptions in the same breath, because
 an unstated exception reads as a bug. What each of the three found is
 published as `dependency_up`, so a process that started and cannot sell, or
@@ -836,7 +836,7 @@ value it was given, the range it had to be in, and the number in force instead �
 and it is printed once per name at startup, in front of whoever just deployed.
 What was kept from the first pass is the part that mattered most: all six are
 read at startup rather than at the call site. `configuredCsvMaxRows()` used to
-run inside an import (`src/server/services/import-export.ts:1259`) and the
+run inside an import (`src/server/services/import-export.ts:1299`) and the
 recurrence limits inside a tick, so a message about either arrived hours later
 in a log nobody was reading, or on a deployment that never imported a CSV, not
 at all. `assertConfiguredLimits()` (`src/server/config-limits.ts:296-308`) reads
@@ -850,8 +850,8 @@ deliberate sibling of the shared reader rather than a flag on it, because zero
 is a real answer here — the honest spelling of "do not prune" — where on a cap
 it would be a broken deployment. The sibling is right. What is missing is the
 line in `assertConfiguredLimits()`: the value is read inside a scheduler tick
-(`src/server/recurrence-scheduler.ts:215`) and inside the sweep itself
-(`src/server/services/helpers.ts:621`), so a typo in it warns on a timer rather
+(`src/server/recurrence-scheduler.ts:220`) and inside the sweep itself
+(`src/server/services/helpers.ts:634`), so a typo in it warns on a timer rather
 than in front of whoever just deployed — and on a deployment that leaves
 retention off, which is the default, the warning says the value is having no
 effect in a log line nobody correlates with the deploy. `assertConfiguredLimits()`
@@ -966,7 +966,7 @@ name in the message.
 
 The root file is the model for all five. `AUTH_SECRET=` is empty with
 `openssl rand -base64 32` above it (`.env.example:33-38`),
-`RECURRENCE_SCHEDULER` carries its own silence warning (`.env.example:268-278`),
+`RECURRENCE_SCHEDULER` carries its own silence warning (`.env.example:268-279`),
 and the mail block is commented out as a group (`.env.example:83-106`).
 
 It also does one thing beyond the rule, worth generalizing: it warns about
@@ -980,7 +980,7 @@ parsers read `.env` in this repository and they disagree about quoting.
 
 | Path | Parser | Rule |
 | --- | --- | --- |
-| `docker run --env-file .env` (`README.md:142`, `docs/deployment.md:736`) | Docker CLI | `NAME=value`, `#` only at line start, values passed as-is. **No interpolation and no quote processing. Do not quote.** Quoting an `SMTP_PASSWORD` here puts the quote marks in the password. |
+| `docker run --env-file .env` (`README.md:146`, `docs/deployment.md:741`) | Docker CLI | `NAME=value`, `#` only at line start, values passed as-is. **No interpolation and no quote processing. Do not quote.** Quoting an `SMTP_PASSWORD` here puts the quote marks in the password. |
 | Compose `.env` and `env_file` (`deploy/compose/compose.distributed.yml`) | Compose | Interpolation applies to unquoted and double-quoted values, `${VAR:-default}` and friends work. **Single-quote a value containing `$`.** |
 
 The intuitive advice, "quote your secrets in `.env`", is wrong on the path this
@@ -1009,7 +1009,7 @@ sentence is one an operator searching the tables concludes does not exist.
 **The other three were a named exception rather than an omission, and the
 exception is now five.** `SB_API_ORIGIN`, `SB_FRONTEND_PORT`,
 `SB_MAX_UPLOAD_SIZE`, `SB_BILLING_CONFIGURED` and `SB_ADS_CONFIGURED` — rows of
-the nginx table at `docs/deployment.md:884-893` — belong to the nginx container,
+the nginx table at `docs/deployment.md:889-898` — belong to the nginx container,
 and no example file configures it: the root file serves the single container,
 which has no nginx in it, and the compose recipe sets each of them on the
 frontend service itself (`deploy/compose/compose.distributed.yml:319-343`),
@@ -1135,7 +1135,7 @@ returns 200 or 503, and both entrypoints answer it with one function
 answer where a scrape reads it — `docs/standards/code/observability.md` §1.13.
 Both are registered above every auth middleware and neither is authenticated.
 
-The rule that generalizes best is already written in `docs/deployment.md:1065`:
+The rule that generalizes best is already written in `docs/deployment.md:1070`:
 "A process with the scheduler switched off is not an unhealthy one." A readiness
 check that fails because an optional subsystem is off takes a working server out
 of rotation. Readiness must not consult mail, and it must not consult the
@@ -1154,10 +1154,10 @@ migration in as a success, so the failing half was asserted by nothing.
 **House, and this is the interaction most container guides miss: startup, not
 shutdown, is the slow half.** Migrations run at startup under advisory lock
 724202607 and `runMigrations()` is awaited before `serve()`
-(`src/server/index.ts:29,80`; `src/server/scheduler.ts:70,100`), so readiness
+(`src/server/index.ts:30,80`; `src/server/scheduler.ts:72,100`), so readiness
 cannot open before they finish. The 0.1.5 notes record that the payee index
 "takes a moment to build while the container starts, before it opens readiness"
-(`docs/upgrades.md:2433-2434`). So the generous number is `--start-period`:
+(`docs/upgrades.md:2503-2504`). So the generous number is `--start-period`:
 300s in all three Node images, the same budget the compose recipe's
 `start_period` and the chart's startup probe give the same work, and the three
 are held to each other. It was 20s in the images, which reported a first start
@@ -1167,7 +1167,7 @@ still migrating as unhealthy. Not the shutdown deadline.
 `/health/ready` "says configuration, the database, and the migrations have all
 succeeded, and stays closed until they have", and readiness never knew anything
 about configuration or migrations. Both now say what it does:
-`docs/deployment.md:1051-1056` and `README.md:157-160` describe one statement
+`docs/deployment.md:1056-1061` and `README.md:161-164` describe one statement
 against the database and nothing else, and `src/server/readiness.ts:23-28` says
 the same beside the check. The difference matters to an operator designing
 alerting: a migration that succeeded on an older image leaves readiness green
@@ -1291,8 +1291,8 @@ into a hang instead of an error.
 
 Recurs twice over: for every deployment target whose database has a topology
 rather than only an address, and for every process that runs migrations — which
-here is both of them, since `src/server/scheduler.ts:70` awaits `runMigrations()`
-exactly as `src/server/index.ts:29` does. A gate on the API alone would leave
+here is both of them, since `src/server/scheduler.ts:72` awaits `runMigrations()`
+exactly as `src/server/index.ts:30` does. A gate on the API alone would leave
 the scheduler able to be the process that meets a coordinator with no workers,
 and on a split deployment either may start first.
 
@@ -1389,7 +1389,7 @@ carry the id and not the payee, the search term or the bound parameter.
 
 **House, and off unless asked for.** `GET /metrics` answers in the Prometheus
 text format, on the port everything else is served on, and only when
-`METRICS_ENABLED=true` (`src/server/api.ts:623-625`). Registered rather
+`METRICS_ENABLED=true` (`src/server/api.ts:653-655`). Registered rather
 than refused: a deployment that never asked has no such route, which is the same
 answer the MCP surface gives for a tool outside a token's scope.
 
@@ -1411,9 +1411,9 @@ neither half can report alone.** `billing_webhook_deliveries_total` is the API's
 and only the API's — every exit of the webhook route but the signature refusal
 replies `200 {"received":true}`, so `http_requests_total` cannot tell a
 delivery that granted or revoked an entitlement from one that was acknowledged
-and ignored (`src/server/api.ts:1578`, `:1593`). `billing_sweeps_total` is the
+and ignored (`src/server/api.ts:1619`, `:1634`). `billing_sweeps_total` is the
 scheduler's, and it is the twelve-hourly catch-up for the same subscriptions
-(`src/server/recurrence-scheduler.ts:236-251`). An operator scraping one half
+(`src/server/recurrence-scheduler.ts:259-274`). An operator scraping one half
 can be told that the webhook has been failing for hours, or that the sweep keeps
 repairing something, and never both — and reading the sweep alone reports a
 silently broken webhook as healthy right up to the tick that fixes it, which is
@@ -1824,7 +1824,7 @@ chart sets `terminationGracePeriodSeconds: 30`
 (`deploy/helm/simple-balance/values.yaml:268`).
 
 **Settled.** Both documented `docker run` commands now pass
-`--stop-timeout 30` (`README.md:142-147`, `docs/deployment.md:736-743`). Docker's
+`--stop-timeout 30` (`README.md:146-151`, `docs/deployment.md:741-748`). Docker's
 default is 10 seconds, exactly the drain deadline, so the forced exit and
 SIGKILL used to land in the same instant and the drain never got to finish.
 

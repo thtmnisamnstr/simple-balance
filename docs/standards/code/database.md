@@ -103,7 +103,7 @@ of that row and nothing enumerates tables."
 
 The reason runs the opposite way from how this section used to state it, and the
 inversion was expensive: account deletion does **not** enumerate the tables it
-clears. `src/server/services/account-deletion.ts:31` is one delete of the
+clears. `src/server/services/account-deletion.ts:32` is one delete of the
 person's row, and its own docstring says why — "A hand-written list of tables to
 empty is a list somebody will forget to add to, and the thing it would forget is
 somebody's data left behind after they asked for it to be gone." Under the old
@@ -114,7 +114,7 @@ A table added without its cascade makes deletion fail rather than silently
 orphan rows, which is the right failure and still a bug.
 
 One table must **not** cascade, and naming it is part of the rule rather than an
-aside. `billing_webhook_event` (`src/server/db/schema.ts:2043`) carries no
+aside. `billing_webhook_event` (`src/server/db/schema.ts:2335`) carries no
 `user_id` and hangs from nobody: it records which deliveries Stripe has already
 been answered for, which is the deployment's fact rather than any person's.
 Letting it cascade would drop that record with the account and let a retry
@@ -227,7 +227,7 @@ review is what makes it. §5 carries it.
 ### 2.1 Money is `numeric(44, 18)`
 
 **Binding.** `AGENTS.md`. Every amount column, without exception
-(`src/server/db/schema.ts:493`).
+(`src/server/db/schema.ts:525`).
 Drizzle returns `numeric` as a string, which is exactly what the rest of the
 codebase wants, so nothing casts.
 
@@ -243,7 +243,7 @@ else at some other scale would pass.
 ### 2.2 An enum column is generated from the shared tuple
 
 **Binding.** `pgEnum` takes the same `as const` array the domain and the UI use
-(`src/server/db/schema.ts:390`), so there is no second list of the members —
+(`src/server/db/schema.ts:392`), so there is no second list of the members —
 with one exception the next paragraph owns up to.
 
 *Checked by:* `npm run typecheck`, in both directions. A member the schema drops
@@ -291,7 +291,7 @@ customer; `src/server/services/billing.ts:494` reads `billing_customer` by
 `stripe_customer_id` alone to find out whose it is. There is nothing to scope it
 by, because this read is *how* the user is derived. It is safe for one reason,
 and the reason is what a second unscoped read would have to supply too:
-`src/server/db/schema.ts:1854` makes `stripe_customer_id` unique across the
+`src/server/db/schema.ts:2146` makes `stripe_customer_id` unique across the
 table, and the value is issued by Stripe rather than typed by anybody, so the
 row it returns is the only row it could return. A read keyed on something a
 person can choose has no such argument, and everything downstream of this one is
@@ -328,7 +328,7 @@ is compared with another key (`periodOf(…).key`) and a posting's date with a
 period's `start` and `end`, and never one with the other.
 
 The read side widens spending to whole periods at **both** ends
-(`src/server/services/budgets.ts:1235`): from the first day of the first of them
+(`src/server/services/budgets.ts:1540`): from the first day of the first of them
 to the last day of the last, or today where that is sooner.
 
 ```ts
@@ -405,7 +405,7 @@ somebody gives it a case where the two tables disagree.
 
 PostgreSQL lets a select list name a column that is functionally determined by
 the grouping, and only when the grouping covers the **whole** primary key.
-`src/server/services/accounts.ts:549` groups by `a.user_id, a.id` and selects
+`src/server/services/accounts.ts:637` groups by `a.user_id, a.id` and selects
 `a.*`. Under the key `0023` installs — `(user_id, id)` where the single-node
 schema has `(id)` — a grouping on the id alone determines nothing, and the
 statement fails with `column "a.name" must appear in the GROUP BY clause`.
@@ -413,10 +413,10 @@ Widening the key to carry the owner is what turns a legal query into an error,
 so this is a plain-PostgreSQL rule that happens to be triggered by a migration.
 
 Five sites were found this way and all five name both columns:
-`src/server/services/accounts.ts:549` and `:652`,
+`src/server/services/accounts.ts:637` and `:740`,
 `src/server/services/summary.ts:60`, and the two written in Drizzle's builder,
 `src/server/services/category-groups.ts:79` and
-`src/server/services/import-export.ts:362`.
+`src/server/services/import-export.ts:375`.
 
 The obvious alternative is to leave it until there is a cluster to fail on.
 Grouping by the id alone is legal today, passes the entire suite, and breaks the
@@ -501,9 +501,9 @@ answers is held by `tests/integration/duplicates.integration.test.ts`.
 **House, with a reason.** Names are compared after normalization — case folded,
 whitespace collapsed, NFKC — so a unique index on the raw column would not
 express the rule. The lock serializes the read-then-create
-(`src/server/services/helpers.ts:362`), and it is scoped per user so two people
+(`src/server/services/helpers.ts:375`), and it is scoped per user so two people
 naming a category at once do not queue behind each other.
-`src/server/services/helpers.ts:457` is the account namespace's, taken by every
+`src/server/services/helpers.ts:470` is the account namespace's, taken by every
 path that changes the live set.
 
 **Where a query compares payees it uses `isPayee`**
@@ -555,7 +555,7 @@ for the person the same commit wrote all 10,000.
 The duplicate check was exactly that until this release: one lock per
 fingerprint, up to two per row, taken by a commit, a mass edit and every entry
 a move writes. It is one lock per person now (`lockTransactionDuplicates`,
-`src/server/services/helpers.ts:545-547`). The finer locks looked like the
+`src/server/services/helpers.ts:558-560`). The finer locks looked like the
 concurrent choice and bought no concurrency at all, because every path that
 took them already held the person's payee namespace lock (2.4 in
 [`services.md`](services.md)), so no two of those writes ever ran at once. That

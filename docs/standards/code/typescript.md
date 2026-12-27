@@ -48,7 +48,7 @@ The last of those cost five lines. `AppError` and `ApiClientError` both declared
 their fields in the constructor signature, which is TypeScript-only syntax that
 emits assignments. They now declare fields and assign them
 (`src/server/services/errors.ts:31-61`,
-`src/client/api.ts:45-81`).
+`src/client/api.ts:49-85`).
 
 The gain is not stylistic. It means `node --experimental-strip-types` and every
 other type-stripping runtime can run this source directly, and it means reading
@@ -75,7 +75,7 @@ erases just as well.
 
 **Contested.** The flag is good advice in general and wrong here. All three
 sites it flags are Hono middleware
-(`src/server/api.ts:1973`, `src/server/http-security.ts:566` and `:1043`),
+(`src/server/api.ts:2014`, `src/server/http-security.ts:567` and `:1144`),
 where a `MiddlewareHandler` returns a `Response` to answer the request or
 nothing at all to let the next handler run. "Returns on some paths and not
 others" is the contract, not a mistake.
@@ -199,7 +199,7 @@ lookup that a database constraint guarantees is honest, and the alternative is a
 branch that cannot be reached and cannot be tested.
 
 The one this section was written about is
-`src/server/services/accounts.ts:583`, building the row an archived account
+`src/server/services/accounts.ts:676`, building the row an archived account
 would have had so the caller sees the shape it expects; the alternative was
 making every field optional for one call site. The other three are a different
 thing wearing the same syntax, and 2.6 is their rule: each is confined to one
@@ -241,11 +241,11 @@ export const categoryKinds = ["income", "expense", "both"] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
 ```
 
-(`src/shared/domain.ts:151-152`.)
+(`src/shared/domain.ts:172-173`.)
 
 The array is the single source: Zod validates from it, the database enum is
-generated from it (`src/server/db/schema.ts:390`),
-and the UI iterates it (`src/client/pages/CategoriesPage.tsx:235`).
+generated from it (`src/server/db/schema.ts:392`),
+and the UI iterates it (`src/client/pages/CategoriesPage.tsx:236`).
 Adding a member is one edit, and every one of those follows.
 
 *Checked by:* `npm run typecheck`, for the half of it that is a refusal:
@@ -266,7 +266,7 @@ against the tuples, so until 0.2.3 the one spelling between them passed both.
 The release audit of October 2026 found one, in `driftSchema`
 (`src/shared/ledger-file-import.ts`), which spelled `"deposit"` and
 `"withdrawal"` beside the tuple that held them, `entryTypes`
-(`src/shared/domain.ts:157`).
+(`src/shared/domain.ts:178`).
 
 `tests/client-closed-sets.test.ts` covers the one position that check cannot
 reach. Its `inlineUnions()` anchors on what may precede a *type* — a property, an
@@ -332,7 +332,7 @@ export const budgetPeriodUnits = [
 ] as const satisfies readonly ReportBucket[];
 ```
 
-(`src/shared/domain.ts:1825`.)
+(`src/shared/domain.ts:2106`.)
 
 `as const` keeps the four literals; `satisfies` checks that every one of them is
 a bucket the report engine can group by. Annotating the constant
@@ -340,7 +340,7 @@ a bucket the report engine can group by. Annotating the constant
 literals away, and the budget code needs them.
 
 And one that is load-bearing by `AGENTS.md`: `PLAN_LABELS`
-(`src/shared/domain.ts:4430-4433`) is, in its words, "the one place a plan's
+(`src/shared/domain.ts:4960-4963`) is, in its words, "the one place a plan's
 name is written". `satisfies Record<Plan, string>` is
 what makes a plan added without a label fail to compile; `as const` is what
 keeps `PLAN_LABELS.plus` the literal `"Premium"` rather than `string`, which
@@ -357,7 +357,7 @@ One use is worth recording as it went. `securityHeaderOptions` used
 a different key from an enforcing one — and a `satisfies` on a value that is one
 of two shapes narrows to whichever branch was written, so reading the other one
 stopped compiling for callers. It carries an explicit return type now
-(`src/server/http-security.ts:240`). That is the line where `satisfies` stops
+(`src/server/http-security.ts:241`). That is the line where `satisfies` stops
 being the better tool: it is for checking a literal without widening it, not for
 describing a value that has more than one shape.
 
@@ -368,7 +368,7 @@ a total: another arriving does not falsify a sentence here.
 ### 2.5 Discriminated unions carry the discriminant in the name
 
 **House.** A transaction draft is a union on `type`, and each member declares it
-as a literal (`src/shared/domain.ts:861`). Every
+as a literal (`src/shared/domain.ts:1062`). Every
 function that takes one either handles all three or narrows first. This is why
 `noFallthroughCasesInSwitch` was free: there was nothing to find.
 
@@ -390,7 +390,7 @@ fact the published types are missing:
 | --- | --- | --- |
 | `src/server/stripe.ts:403` | `current_period_end` | Stripe moved the period boundary onto the subscription's items; an account on an older API version still sends it on the subscription. |
 | `src/client/ads.tsx:116` | `requestNonPersonalizedAds` | Google's tag takes the flag on the queue array itself, which is typed as an array. |
-| `src/shared/domain.ts:27` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
+| `src/shared/domain.ts:28` | `pattern` | Zod's registry types the value as a string, and `undefined` is what *removes* the key from the emitted JSON Schema. |
 
 The single property is in the asserted type for the first two — `subscription`
 and `queue` are the library's own values, and the cast adds a field to each. It
@@ -401,7 +401,7 @@ names it. Both spellings confine the cast to one name, which is what the rule
 asks; neither widens anything else.
 
 That discipline is the rule, and it is what separates these from the fourth —
-`src/server/services/accounts.ts:583`, which assembles an internal row shape and
+`src/server/services/accounts.ts:676`, which assembles an internal row shape and
 which 2.2 already records. A cast confined to one property can be read, checked
 against the vendor's changelog, and deleted when the vendor catches up. A cast
 that asserts a whole shape cannot.
@@ -502,8 +502,8 @@ floating-point numbers."
 
 The server uses `decimal.js` through one wrapper
 (`src/server/services/helpers.ts:22`).
-The client uses scaled `bigint` (`src/client/money.ts:349`,
-`src/client/money.ts:364`),
+The client uses scaled `bigint` (`src/client/money.ts:365`,
+`src/client/money.ts:380`),
 because the browser bundle should not carry a decimal library to render a table.
 
 Two implementations of one rule is a risk worth naming: they must agree. What
@@ -631,7 +631,7 @@ updateTransaction(actor, id, input, options?, transaction?)
 setTransactionDeleted(actor, id, expectedVersion, deleted, allowDuplicate?, options?, transaction?)
 ```
 
-(`src/server/services/transactions.ts:1343`, `:2970` and `:3138`.)
+(`src/server/services/transactions.ts:1508`, `:3217` and `:3383`.)
 
 An options object is an optional with a default, so it comes before the
 transaction too. Eight services had it after — the creates the Simple Balance
@@ -669,7 +669,7 @@ counts the actor-first half.
   improve on it. Everything in `src/server/services` does this.
 - **Return a result** when the caller is going to render the failure rather than
   propagate it. `resolveEntrySide` returns `{ ok: false, message }`
-  (`src/shared/domain.ts:205`) precisely so the
+  (`src/shared/domain.ts:226`) precisely so the
   browser can preview the refusal without provoking it.
 
 That second shape exists because of a real defect: the form used to let somebody

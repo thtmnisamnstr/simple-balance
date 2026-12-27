@@ -343,7 +343,7 @@ it, or — like these three — that composing with it is exactly what must not
 happen.
 
 The parameter is not decoration. The MCP transport passes its transaction in
-(`src/server/mcp.ts:416-449`, and every `runIdempotentMcpMutation` call under
+(`src/server/mcp.ts:461-494`, and every `runIdempotentMcpMutation` call under
 it) so that its idempotency record, the mutation and the audit events land on
 one connection and commit together. Take it away and an agent's write could
 record its idempotency key and then fail, leaving a key that answers for a
@@ -372,7 +372,7 @@ numbers above are today's and the test is what keeps the rule.
 **Binding**, for a write that changes something somebody edited. The caller sends
 the version it read; the service compares, throws `staleVersion` if it moved,
 and bumps on success
-(`updateAccount`, `src/server/services/accounts.ts:1209`).
+(`updateAccount`, `src/server/services/accounts.ts:1298`).
 
 This said "everywhere, no exceptions" for a release, and that was false in both
 halves by the time it was written. `setActiveAccounts` takes no expected version
@@ -467,14 +467,14 @@ the caller supplied, it needs a key.
 
 The mechanism is worth understanding rather than copying. `getIdempotent` looks
 the key up **and hashes the request**
-(`src/server/services/helpers.ts:184-215`).
+(`src/server/services/helpers.ts:197-228`).
 Same key and same request returns the stored response. Same key and a
 *different* request is a `conflict`, because the caller has reused a key for
 something else and silently returning the old answer would be worse than
 refusing.
 
 The hash is over a canonicalized payload
-(`src/server/services/helpers.ts:267`):
+(`src/server/services/helpers.ts:280`):
 keys sorted, `undefined` dropped, dates as ISO strings. Without that, two
 identical requests whose JSON key order differed would hash differently and the
 retry would be refused.
@@ -512,7 +512,7 @@ it.
 **Binding.** Anything that decides "does this name already exist?" takes an
 advisory lock on that namespace first, and there are five namespaces:
 accounts, categories, payees, templates and recurrences
-(`src/server/services/helpers.ts:444-525`). Otherwise two concurrent requests
+(`src/server/services/helpers.ts:457-538`). Otherwise two concurrent requests
 both read "no", and both create.
 
 Accounts were the fifth and were added late, which is the point of listing them.
@@ -553,7 +553,7 @@ name would skip it correctly and still be wrong.
 Two more rules ride on the locks, and both live in comments a new path will not
 stumble on by itself. First, the order is fixed: all account locks in sorted id
 order, then the account namespace, then the category namespace, then the payee
-namespace (`src/server/services/helpers.ts:426-432`), then the template and
+namespace (`src/server/services/helpers.ts:439-445`), then the template and
 the recurrence locks, then the duplicate lock — the order adding or moving a
 Simple Balance file takes all three in, which is the one path that does, so a
 second path taking them the other way round would deadlock against it. Two writers that take the
@@ -562,7 +562,7 @@ order stops it. Second, the category lock is not only for paths deciding a name:
 a write that merely *references* a category takes it too, because a category
 delete counts references before it archives, and a create sitting between its
 ownership check and its insert is invisible to that count — the recurrence lands
-naming a dead category (`src/server/services/recurrences.ts:576-589`, and the
+naming a dead category (`src/server/services/recurrences.ts:584-597`, and the
 same guard in `transaction-templates.ts` and `budgets.ts`). A new write that
 names or references a category needs the lock even though no name is being
 invented.
@@ -588,7 +588,7 @@ merge held the payees and waited for that recurrence. It reads the row, takes
 the locks, and only then claims it.
 
 A sixth lock now sits in that range and is **not** part of the ordering.
-`lockBillingState` (`src/server/services/helpers.ts:500-516`) is the same
+`lockBillingState` (`src/server/services/helpers.ts:513-529`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
 `reconcileSubscription`, because Stripe guarantees no ordering between
 deliveries and two replicas holding snapshots of one subscription would
@@ -785,9 +785,9 @@ instances. The class is `human`: no program knows which paths are siblings.
 
 **Binding.** The largest guard added in 0.2.0 is the account freeze, and it is
 built the only way a guard over a plan can be: `accountFreeze(tx, actor)`
-(`src/server/services/accounts.ts:836`) reads the entitlement **on the caller's
+(`src/server/services/accounts.ts:924`) reads the entitlement **on the caller's
 transaction**, and `assertAccountsWritable(freeze, ids)`
-(`src/server/services/accounts.ts:892`) refuses against what that read said.
+(`src/server/services/accounts.ts:980`) refuses against what that read said.
 Fifteen declarations across five modules take the freeze, and ten of them call
 the assertion.
 
@@ -798,7 +798,7 @@ at a moment no code observes, and a deployment that stops selling answers
 written on the way down would go on saying what it said then, and that last case
 would lock paying customers out of their own books. `ledger_account.active` is
 the person's choice and nothing else; `frozenAccountIds`
-(`src/shared/domain.ts:4657`) combines it with the entitlement at read time.
+(`src/shared/domain.ts:5187`) combines it with the entitlement at read time.
 
 The obvious alternative is to resolve the entitlement once at the edge — in the
 route, or in a middleware — and pass the answer down. It is wrong for the reason
@@ -826,7 +826,7 @@ what the plan in force says now: `withFreeze` on a row in hand, `hasIssues` in
 the filter and the ordering.
 
 **The pool-side read is a second function, not an optional parameter.**
-`readAccountFreeze(actor)` (`src/server/services/accounts.ts:826`) exists for
+`readAccountFreeze(actor)` (`src/server/services/accounts.ts:914`) exists for
 `getAccount`, which holds no transaction. Giving `accountFreeze` an optional
 `tx` would have been one function instead of two, and it is exactly the shape
 2.1's second half forbids: a helper handed a transaction must never be able to
@@ -881,17 +881,17 @@ Ten update statements in this directory take it, in eight declarations, and
 every one argues it in a comment beside the write. They cross-cite each other,
 which is how you can tell it is one decision made once:
 
-- `setActiveAccounts` (`src/server/services/accounts.ts:980`) — "`active` is not
+- `setActiveAccounts` (`src/server/services/accounts.ts:1068`) — "`active` is not
   part of `accountUpdateSchema` and nothing edits it through that path, so a
   bump here would invalidate the expected version in every form somebody had
   open for a reason that has nothing to do with what they were editing."
-- `markFittingAccountsActive` (`src/server/services/accounts.ts:935`) — the same
+- `markFittingAccountsActive` (`src/server/services/accounts.ts:1023`) — the same
   column from the other direction, and it says "like `setActiveAccounts`".
-- `proposeDueOccurrences` (`src/server/services/recurrences.ts:329`) — "a tick
+- `proposeDueOccurrences` (`src/server/services/recurrences.ts:334`) — "a tick
   advancing a watermark is not a change to what they configured".
 - The four reference rewrites in the two merges
   (`src/server/services/categories.ts:1535`, `:1589`,
-  `src/server/services/payees.ts:471`) — "a merge relabels what a recurrence
+  `src/server/services/payees.ts:481`) — "a merge relabels what a recurrence
   points at without changing what somebody configured". 2.6 owns why the
   rewrites happen at all; this is why they are silent.
 - `rewriteSavedFilterTags` (`src/server/services/saved-filters.ts`) — the same
@@ -938,17 +938,17 @@ function that opened it is the one that releases it.**
 **Metrics.** `ledger_writes_total` names the books rather than the traffic, so a
 count standing for a write that rolled back is a lie about the books. Every
 service counts through `countAfterCommit`
-(`src/server/services/helpers.ts:243`), which counts immediately when the
+(`src/server/services/helpers.ts:256`), which counts immediately when the
 service opened its own transaction and otherwise queues; the MCP transport
 flushes with `flushDeferredCounts` after `getDb().transaction` resolves
-(`src/server/mcp.ts:447`). The call sites are in `transactions.ts`,
+(`src/server/mcp.ts:492`). The call sites are in `transactions.ts`,
 `staging.ts`, `import-export.ts`, which counts the rows a CSV import staged,
 and `ledger-file.ts`, which counts the rows a Simple Balance file staged and the
 transactions a move wrote — in `ledger_writes_total` as well as its own
 counter, since a move is a path that adds transactions to the books.
 
 The keying is the part a new author gets wrong, and the source says so where it
-is written (`src/server/services/helpers.ts:235`): the queue is a
+is written (`src/server/services/helpers.ts:248`): the queue is a
 `WeakMap<DbTransaction, …>`. **A module-level queue would be shared between
 concurrent requests and one request could flush another's counts** — the worse
 bug in place of the one being fixed. Two requests hold two transaction objects,
@@ -959,7 +959,7 @@ collected whether anybody flushed it or not.
 nothing in it, so it is sent after the transaction that earned it commits, never
 inside it (`AGENTS.md`). `proposeDueOccurrences` collects what to announce
 through a callback and `runDueRecurrences` sends it outside, awaited rather than
-left running (`src/server/services/recurrences.ts:426`); the reminder sweep
+left running (`src/server/services/recurrences.ts:431`); the reminder sweep
 sends after `claimDueNotification`'s transaction has moved the watermark and
 committed.
 
