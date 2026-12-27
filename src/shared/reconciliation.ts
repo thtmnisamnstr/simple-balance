@@ -3,7 +3,9 @@ import { ADJUSTMENT_LABEL } from "./adjustment.js";
 import { subtractDecimalText, sumDecimalText } from "./amounts.js";
 import {
   type accountDatesSchema,
+  type countedInSchema,
   decimalStringSchema,
+  type entryCountedInSchema,
   expectedVersionSchema,
   idempotencyKeySchema,
   isoDateSchema,
@@ -191,7 +193,7 @@ export const reconciliationSchema = z.object({
       "The adjusting entry recorded when it was finished, or null. It is an ordinary transaction.",
     ),
   bookBalance: money.describe(
-    "What the books hold for it now: on a statement, the opening balance and every ticked entry; on a stated balance, everything on the account up to that day.",
+    "What the books hold for it now: on a statement, the opening balance and every ticked entry; on a stated balance, everything on the account before that day, and of that day what was there when it was set.",
   ),
   difference: money.describe(
     "The statement balance less what the books hold, worked out now. On a finished one anything but 0 means entries have changed since.",
@@ -323,20 +325,36 @@ export type ReconciliationEntry = z.infer<typeof reconciliationEntrySchema>;
 // What a change does to a balance somebody has agreed.
 // ---------------------------------------------------------------------------
 
+export type CountedIn = z.infer<typeof countedInSchema>;
+export type EntryCountedIn = z.infer<typeof entryCountedInSchema>;
+
 export type Movement = {
   accountId: string;
   date: string;
   amount: string;
   /** What a part of a split did, on an account that is not the entry's own. */
   part?: true;
+  countedIn?: CountedIn;
 };
 
 /**
  * What a draft does to the accounts somebody owns, for a form that has not sent
  * it yet: the one it is on, a transfer's two, and each that a part of its split
  * is in. An account two parts are in has a movement for each.
+ *
+ * `there` is what the read of an entry says of the balances that count it.
  */
-export function movementsOf(draft: TransactionDraft): Movement[] {
+export function movementsOf(
+  draft: TransactionDraft,
+  there: readonly EntryCountedIn[] = [],
+): Movement[] {
+  if (there.length) {
+    const said = new Map(there.map(({ accountId, ...countedIn }) => [accountId, countedIn]));
+    return movementsOf(draft).map((one) => {
+      const countedIn = said.get(one.accountId);
+      return countedIn ? { ...one, countedIn } : one;
+    });
+  }
   const { date } = draft;
   const parts = (draft.legs ?? []).flatMap(({ accountId, amount }): Movement[] => {
     if (!accountId) return [];
@@ -380,31 +398,50 @@ const agreedOn = (account: AgreedAccount) =>
   ] as const;
 
 /**
+ * Whether a balance agreed for one day counts money dated another, or the same.
+ *
+ * A balance set without a statement is what somebody saw at that moment, and
+ * what is spent later the same day comes after it: of its own day it has only
+ * what was in the books when it was set. Money of an earlier day it had, whenever
+ * that is written down, because the adjustment stood in for it.
+ */
+const dayCounts = (kind: ReconciliationKind, agreed: string, date: string, wasThere: boolean) =>
+  date < agreed || (date === agreed && (kind === "statement" || wasThere));
+
+/**
  * What going from one set of movements to another changes about a balance
  * somebody agreed, an account at a time.
  *
- * Asked of what the account held at the end of that day and of nothing else, so
- * a new category, note, payee or tag never says anything, and neither does a
- * date moved from one day before it to another.
+ * Asked of what the account held on that day and of nothing else, so a new
+ * category, note, payee or tag never says anything, and neither does a date
+ * moved from one day before it to another. A statement also has what was ticked
+ * on it from a few days after, which its day says nothing of.
  */
 export function agreedBalanceChanges<Account extends AgreedAccount>(
   accounts: readonly Account[],
   before: readonly Movement[],
   after: readonly Movement[],
 ): { account: Account; kind: ReconciliationKind; agreed: AgreedBalance; change: string }[] {
-  const heldAt = (movements: readonly Movement[], accountId: string, date: string) =>
-    sumDecimalText(
-      movements.flatMap((one) =>
-        one.accountId === accountId && one.date <= date ? [one.amount] : [],
-      ),
-    );
   return accounts.flatMap((account) => {
+    const changeIn = (counts: (one: Movement) => boolean) => {
+      const held = (movements: readonly Movement[]) =>
+        sumDecimalText(
+          movements.flatMap((one) =>
+            one.accountId === account.id && counts(one) ? [one.amount] : [],
+          ),
+        );
+      return subtractDecimalText(held(after), held(before));
+    };
     for (const [kind, agreed] of agreedOn(account)) {
       if (!agreed) continue;
-      const change = subtractDecimalText(
-        heldAt(after, account.id, agreed.date),
-        heldAt(before, account.id, agreed.date),
+      const here = before.some((one) => one.accountId === account.id && one.date <= agreed.date);
+      const byDay = changeIn((one) =>
+        dayCounts(kind, agreed.date, one.date, one.countedIn?.stated ?? here),
       );
+      const change =
+        byDay === "0" && kind === "statement"
+          ? changeIn((one) => one.countedIn?.statement === true)
+          : byDay;
       if (change !== "0") return [{ account, kind, agreed, change }];
     }
     return [];
@@ -441,15 +478,22 @@ export function agreedBalanceSentence(
 
 export type AccountDates = z.infer<typeof accountDatesSchema>;
 
-export function accountDatesIn(drafts: readonly TransactionDraft[]): AccountDates[] {
+/** With `there`, what the read of the one entry says, it is in the books. Without, they are all new. */
+export function accountDatesIn(
+  drafts: readonly TransactionDraft[],
+  there?: readonly EntryCountedIn[],
+): AccountDates[] {
   const spans = new Map<string, AccountDates>();
-  for (const { accountId, date, part } of drafts.flatMap(movementsOf)) {
+  for (const one of drafts.flatMap((draft) => movementsOf(draft, there))) {
+    const { accountId, date, part } = one;
+    const countedIn = there ? one.countedIn : { stated: false };
     const key = part ? `${accountId} part` : accountId;
     const span = spans.get(key) ?? {
       accountId,
       earliest: date,
       latest: date,
       ...(part ? { part } : {}),
+      ...(countedIn ? { countedIn } : {}),
     };
     if (date < span.earliest) span.earliest = date;
     if (date > span.latest) span.latest = date;
@@ -469,28 +513,35 @@ type AgreedAmong<Account> = Pick<
  *
  * Asked of the days and not of the rows, because a selection may be ten
  * thousand the page has never loaded. So it can name a balance that comes out
- * the same in the end, where two entries cancel, and never misses one.
+ * the same in the end, where two entries cancel. The one it misses is a balance
+ * set for the very day an edit gives entries that have left its account since,
+ * and puts back there.
  */
 export function agreedBalancesAmong<Account extends AgreedAccount>(
   accounts: readonly Account[],
   spans: readonly AccountDates[],
   patch: { date?: string; accountId?: string; type?: string } | null,
 ): AgreedAmong<Account>[] {
-  const reaches = (accountId: string, day: string) =>
-    spans.some(({ accountId: from, earliest, latest, part }) => {
-      const before = from === accountId && earliest <= day;
+  const reaches = (accountId: string, kind: ReconciliationKind, day: string) =>
+    spans.some(({ accountId: from, earliest, latest, part, countedIn }) => {
+      const wasThere = countedIn?.stated ?? earliest <= day;
+      const counts = (date: string, there = wasThere) => dayCounts(kind, day, date, there);
+      const ticked = kind === "statement" && countedIn?.statement === true;
+      const before = from === accountId && (counts(earliest) || ticked);
       if (!patch) return before;
       const to = part ? from : (patch.accountId ?? from);
-      const after = to === accountId && (patch.date ?? earliest) <= day;
+      const after = to === accountId && counts(patch.date ?? earliest, to === from && wasThere);
       const stays =
         to === from &&
         patch.type === undefined &&
-        (patch.date === undefined || (patch.date <= day && latest <= day));
+        (patch.date === undefined ||
+          (counts(patch.date) && counts(latest)) ||
+          !(counts(patch.date) || counts(earliest)));
       return (before || after) && !stays;
     });
   return accounts.flatMap((account) => {
     for (const [kind, agreed] of agreedOn(account)) {
-      if (agreed && reaches(account.id, agreed.date)) return [{ account, kind, agreed }];
+      if (agreed && reaches(account.id, kind, agreed.date)) return [{ account, kind, agreed }];
     }
     return [];
   });

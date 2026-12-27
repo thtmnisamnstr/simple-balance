@@ -284,7 +284,8 @@ payment is the whole amount on your checking account's statement and only its
 principal on the lender's.
 
 **Update balance** does the same in one step without a statement, for cash or an
-account you only follow roughly.
+account you only follow roughly. It counts what is in your books at that moment,
+so money you spend later the same day comes after it.
 
 What was agreed stays true, or says that it is not. The statement balance, the
 date and the ticks are kept, and the difference is worked out again whenever the

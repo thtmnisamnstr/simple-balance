@@ -1381,6 +1381,10 @@ export const reconciliations = pgTable(
     // What the books came to for a statement when that was. Whatever is different
     // now and no changed entry explains, ticks on an earlier statement do.
     notedBalance: numeric("noted_balance", { precision: 44, scale: 18 }),
+    // Entries of a stated balance's own day that came after it was set, where the
+    // instant above cannot say so: aligning moves that on, and a move of a file
+    // writes every entry at once. Provenance, so no key.
+    laterEntries: uuid("later_entries").array(),
     version: integer("version").default(1).notNull(),
     ...timestamps,
   },

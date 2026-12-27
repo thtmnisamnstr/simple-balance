@@ -134,6 +134,60 @@ describe("what one change does to a balance somebody agreed", () => {
     expect(said(null, entry({ fromAccountId: "never-agreed" }))).toEqual([]);
   });
 
+  it("has of a set balance's own day what was in the books when it was set", () => {
+    const [day, before, after] = ["2026-12-10", "2026-12-09", "2026-12-11"];
+    const cash = (date: string, amount = "10") => entry({ fromAccountId: "wallet", date, amount });
+    const change = (
+      was: TransactionDraft | null,
+      is: TransactionDraft | null,
+      ...there: { stated: boolean }[]
+    ) => {
+      const on = there.map((said) => ({ accountId: "wallet", ...said }));
+      return agreedBalanceChanges(
+        [wallet],
+        was ? movementsOf(was, on) : [],
+        is ? movementsOf(is, on) : [],
+      )[0]?.change;
+    };
+    expect(change(null, cash(day)), "spent later that day").toBeUndefined();
+    expect(change(null, cash(before)), "the day before").toBe("-10");
+    expect(change(cash(day), cash(day, "15")), "one it had").toBe("-5");
+    expect(change(cash(day), null)).toBe("10");
+    expect(change(cash(before), cash(day)), "one it had, moved onto its day").toBeUndefined();
+    expect(change(cash(day), cash(after))).toBe("10");
+    expect(change(cash(after), cash(day)), "one it had not, moved onto its day").toBeUndefined();
+    // What the read of an entry says, where its day does not.
+    const [had, hadNot] = [{ stated: true }, { stated: false }];
+    expect(change(cash(day), cash(day, "15"), hadNot)).toBeUndefined();
+    expect(change(cash(day), null, hadNot)).toBeUndefined();
+    expect(change(cash(day), cash(before), hadNot)).toBe("-10");
+    expect(change(cash(before), cash(day), hadNot)).toBe("10");
+    expect(change(cash(after), cash(day), had)).toBe("-10");
+    expect(change(null, cash(day), had), "restored").toBe("-10");
+    // Moved here from another account, it is new to this one.
+    expect(change(entry({ date: day }), cash(day))).toBeUndefined();
+  });
+
+  it("counts an entry ticked on a statement whatever its day", () => {
+    const on = [{ accountId: "checking", statement: true }];
+    const late = (over = {}) => entry({ date: "2026-12-02", ...over });
+    const change = (was: TransactionDraft | null, is: TransactionDraft | null, there = on) =>
+      agreedBalanceChanges(
+        [checking, wallet],
+        was ? movementsOf(was, there) : [],
+        is ? movementsOf(is, there) : [],
+      ).map((changed) => `${changed.account.id} ${changed.change}`);
+    expect(change(late(), late({ amount: "45" }))).toEqual(["checking -5"]);
+    expect(change(late(), null)).toEqual(["checking 40"]);
+    expect(change(null, late())).toEqual(["checking -40"]);
+    expect(change(late(), late({ fromAccountId: "wallet" }))).toEqual([
+      "checking 40",
+      "wallet -40",
+    ]);
+    expect(change(late(), late({ date: "2026-12-04", payee: "Corner Shop" }))).toEqual([]);
+    expect(change(late(), late({ amount: "45" }), [])).toEqual([]);
+  });
+
   it("says an account once, for the statement rather than the balance set since", () => {
     const both = { ...checking, balanceSetTo: { date: "2026-12-10", balance: "900" } };
     const changed = (date: string) =>
@@ -144,11 +198,12 @@ describe("what one change does to a balance somebody agreed", () => {
 });
 
 describe("what a change to many entries does to them", () => {
-  const spans = accountDatesIn([
+  const inTheBooks = (...drafts: TransactionDraft[]) => accountDatesIn(drafts, []);
+  const spans = inTheBooks(
     entry({}),
     entry({ date: "2026-12-04" }),
     entry({ type: "transfer", toAccountId: "card", sourceAmount: "5", date: "2026-11-20" }),
-  ]);
+  );
   const reached = (patch: Parameters<typeof agreedBalancesAmong>[2]) =>
     agreedBalancesAmong(accounts, spans, patch).map(({ account }) => account.id);
 
@@ -171,10 +226,10 @@ describe("what a change to many entries does to them", () => {
   });
 
   it("leaves the parts of a split where they are when the entries change account", () => {
-    const parts = accountDatesIn([
+    const parts = inTheBooks(
       entry({ legs: [{ accountId: "card", amount: "30" }, { amount: "10" }], date: "2026-10-09" }),
       entry({ fromAccountId: "card", date: "2026-10-02", amount: "4" }),
-    ]);
+    );
     expect(parts).toEqual([
       { accountId: "checking", earliest: "2026-10-09", latest: "2026-10-09" },
       { accountId: "card", earliest: "2026-10-09", latest: "2026-10-09", part: true },
@@ -190,8 +245,52 @@ describe("what a change to many entries does to them", () => {
   });
 
   it("does not speak of a day every one was already up to", () => {
-    const early = accountDatesIn([entry({}), entry({ date: "2026-11-09" })]);
+    const early = inTheBooks(entry({}), entry({ date: "2026-11-09" }));
     expect(agreedBalancesAmong(accounts, early, { date: "2026-11-02" })).toEqual([]);
+  });
+
+  it("reaches a set balance's own day only for the entries it had", () => {
+    const [day, before, after] = ["2026-12-10", "2026-12-09", "2026-12-11"];
+    const reachedBy = (
+      stated: boolean,
+      date: string,
+      patch: Parameters<typeof agreedBalancesAmong>[2],
+    ) =>
+      agreedBalancesAmong(
+        [wallet],
+        [{ accountId: "wallet", earliest: date, latest: date, countedIn: { stated } }],
+        patch,
+      ).length === 1;
+    expect(reachedBy(true, day, null)).toBe(true);
+    expect(reachedBy(false, day, null)).toBe(false);
+    expect(reachedBy(false, before, null)).toBe(true);
+    // One it had stays in it on any day up to its own, and one it had not is in it from the day before.
+    expect(reachedBy(true, before, { date: day })).toBe(false);
+    expect(reachedBy(true, after, { date: day })).toBe(true);
+    expect(reachedBy(false, before, { date: day })).toBe(true);
+    expect(reachedBy(false, day, { date: before })).toBe(true);
+    expect(reachedBy(false, after, { date: day })).toBe(false);
+    expect(reachedBy(true, day, { type: "deposit" })).toBe(true);
+    expect(reachedBy(false, day, { type: "deposit" })).toBe(false);
+    // New ones, on their own account or moved to it, came after.
+    const cash = (date: string) => entry({ fromAccountId: "wallet", date });
+    expect(agreedBalancesAmong([wallet], accountDatesIn([cash(day)]), null)).toEqual([]);
+    expect(agreedBalancesAmong([wallet], accountDatesIn([cash(before)]), null)).toHaveLength(1);
+    const elsewhere = inTheBooks(entry({ date: day }));
+    expect(agreedBalancesAmong([wallet], elsewhere, { accountId: "wallet" })).toEqual([]);
+  });
+
+  it("reaches a statement through entries ticked on it from after its day", () => {
+    const late = { accountId: "checking", earliest: "2026-12-02", latest: "2026-12-03" };
+    const ticked = [{ ...late, countedIn: { statement: true } }];
+    const reachedBy = (patch: Parameters<typeof agreedBalancesAmong>[2], among = ticked) =>
+      agreedBalancesAmong([checking], among, patch).length === 1;
+    expect(reachedBy(null)).toBe(true);
+    expect(reachedBy({ type: "deposit" })).toBe(true);
+    expect(reachedBy({ accountId: "wallet" })).toBe(true);
+    expect(reachedBy({ date: "2026-12-04" })).toBe(false);
+    expect(reachedBy({})).toBe(false);
+    expect(agreedBalancesAmong([checking], [late], null)).toEqual([]);
   });
 
   it("is one sentence however many there are", () => {

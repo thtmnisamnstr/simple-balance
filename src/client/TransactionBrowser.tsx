@@ -203,7 +203,10 @@ const accountsOfRows = (rows: readonly Transaction[]): RowAccounts =>
   Object.fromEntries(
     rows.map((row) => [
       row.id,
-      accountDatesIn([draftFromTransaction(row)]).map((on) => ({ ...on, counts: !row.deletedAt })),
+      accountDatesIn([draftFromTransaction(row)], row.countedIn ?? []).map((on) => ({
+        ...on,
+        counts: !row.deletedAt,
+      })),
     ]),
   );
 
@@ -746,7 +749,7 @@ export function TransactionBrowser({
   /** The same for one entry leaving the books or coming back, which has a figure to say. */
   const agreedByRow = (transaction: Transaction | null, coming: boolean) => {
     if (!transaction) return [];
-    const moved = movementsOf(draftFromTransaction(transaction));
+    const moved = movementsOf(draftFromTransaction(transaction), transaction.countedIn);
     return agreedBalanceChanges(accounts.data ?? [], coming ? [] : moved, coming ? moved : []).map(
       (change) => agreedBalanceSentence(change, FIGURES),
     );

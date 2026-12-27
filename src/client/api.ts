@@ -44,7 +44,7 @@ import type {
   ForecastBasis,
   ImportBatchKind,
 } from "../shared/domain.js";
-import type { AgreedBalance } from "../shared/reconciliation.js";
+import type { AgreedBalance, EntryCountedIn } from "../shared/reconciliation.js";
 
 export class ApiClientError extends Error {
   code: string;
@@ -987,6 +987,8 @@ export type Transaction = {
   joinId?: string | null;
   /** Here to make a balance right. Counted as neither until it is filed. */
   adjustment?: boolean;
+  /** What the balances agreed on its accounts had of it, where its day does not say. */
+  countedIn?: EntryCountedIn[];
   deletedAt?: string | null;
   /**
    * `legCount` is for a caller that asked for rows without their legs. Every

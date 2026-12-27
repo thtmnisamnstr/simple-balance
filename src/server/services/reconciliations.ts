@@ -38,7 +38,7 @@ import {
 } from "../db/schema.js";
 import { ledgerWrites } from "../metrics.js";
 import { accountFreeze, assertAccountsWritable, readOwnAccount } from "./accounts.js";
-import { agreedBalanceWarnings } from "./agreed-balances.js";
+import { agreedBalanceWarnings, enteredAfterSet } from "./agreed-balances.js";
 import { conflict, notFound, staleVersion, validationError } from "./errors.js";
 import {
   canonicalDecimal,
@@ -105,9 +105,10 @@ async function openingBalanceOf(db: Executor, actor: Actor, accountId: string) {
  *
  * For a statement, what the account opened with and every entry ticked against
  * it or an earlier one, whatever day the entry is on now: the bank had it. For a
- * balance somebody stated, everything on the account up to the end of that day.
- * Archiving posts the balance out of an account, which is not something the
- * account did, so those pairs are left out.
+ * balance somebody stated, everything on the account before that day, and of the
+ * day itself what was there when they stated it. Archiving posts the balance out
+ * of an account, which is not something the account did, so those pairs are left
+ * out.
  */
 async function bookBalances(
   db: Executor,
@@ -152,6 +153,7 @@ async function bookBalances(
       group by p.date
       order by p.date
     `);
+    const after = await enteredAfterSet(db, actor, accountId);
     let sum = decimal("0");
     let next = 0;
     for (const record of [...stated].sort((a, b) =>
@@ -161,7 +163,12 @@ async function bookBalances(
         sum = sum.plus(days.rows[next]!.amount);
         next += 1;
       }
-      held.set(record.id, sum);
+      held.set(
+        record.id,
+        after
+          .filter((entry) => entry.record_id === record.id)
+          .reduce((left, { amount }) => left.minus(amount), sum),
+      );
     }
   }
   return held;
@@ -730,9 +737,9 @@ function effectOf(days: readonly { date: string; amount: string }[]): Effect | n
  * what it is now.
  *
  * The entries ticked in it are compared with what was written down of them. The
- * rest of what the figure is made of — an earlier statement's entries, or every
- * entry up to the day of a balance somebody stated — is told by postings made
- * since, which are only ever added.
+ * rest of what the figure is made of — an earlier statement's entries, or what a
+ * balance somebody stated counts — is told by postings made since, which are only
+ * ever added.
  */
 async function changesSince(
   db: Executor,
@@ -815,8 +822,13 @@ async function changesSince(
     const days = rows.filter((row) => row.id === id);
     const was = effectOf(days.map(({ date, was: amount }) => ({ date, amount })));
     const is = effectOf(days.map(({ date, is: amount }) => ({ date, amount })));
+    // Of its own day, a stated balance counts only what was there then.
+    const wasThere =
+      id === null || (was && was.date <= statementDate && !record.laterEntries?.includes(id));
     const counted = (effect: Effect | null) =>
-      effect && effect.date <= statementDate ? effect.amount : "0";
+      effect && (effect.date < statementDate || (effect.date === statementDate && wasThere))
+        ? effect.amount
+        : "0";
     if (
       isStatement
         ? was?.amount !== is?.amount || was?.date !== is?.date
@@ -1491,7 +1503,7 @@ export async function discardReconciliation(actor: Actor, id: string, expectedVe
   });
 }
 
-/** What the account held at the end of a day, as `bookBalances` has it for a stated record. */
+/** What the account holds at the end of a day with the books as they are, which is what a balance set now counts. */
 async function heldOn(tx: DbTransaction, actor: Actor, accountId: string, date: string) {
   const { rows } = await tx.execute<{ held: string }>(sql`
     select coalesce(sum(p.amount), 0)::text as held
@@ -1603,8 +1615,13 @@ export async function setStatedBalance(
  * The adjusting entry a record posted, where it is still one that can be
  * corrected by its amount: in the books, on this account alone, and in one piece.
  */
-async function adjustmentOf(tx: DbTransaction, actor: Actor, record: ReconciliationRow) {
-  if (!record.adjustmentId) return null;
+async function adjustmentOf(
+  tx: DbTransaction,
+  actor: Actor,
+  record: ReconciliationRow,
+  notCounted: readonly string[],
+) {
+  if (!record.adjustmentId || notCounted.includes(record.adjustmentId)) return null;
   const [entry] = await tx
     .select()
     .from(transactions)
@@ -1615,8 +1632,8 @@ async function adjustmentOf(tx: DbTransaction, actor: Actor, record: Reconciliat
   if (draft.type === "transfer" || draft.legs?.length) return null;
   const accountId = draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId;
   if (accountId !== record.accountId) return null;
-  // A stated balance counts what is dated up to its day, and a statement what
-  // is ticked against it.
+  // A stated balance counts what is dated up to its day, but for what is ruled
+  // out above, and a statement what is ticked against it.
   if (record.kind === "stated") return entry.date <= record.statementDate ? { entry, draft } : null;
   const [tick] = await tx
     .select({ id: reconciliationEntries.transactionId })
@@ -1660,7 +1677,11 @@ export async function alignAdjustment(actor: Actor, id: string, input: unknown) 
         fromTicks: canonicalDecimal(fromTicks),
       });
     }
-    const adjustment = await adjustmentOf(tx, actor, record);
+    // Read before anything is posted, while the record still says when it was set.
+    const laterEntries = (await enteredAfterSet(tx, actor, account.id)).flatMap((entry) =>
+      entry.record_id === id ? [entry.transaction_id] : [],
+    );
+    const adjustment = await adjustmentOf(tx, actor, record, laterEntries);
     if (!adjustment && record.kind === "statement") {
       throw conflict(
         "This has no adjusting entry left to correct. Reopen it to find the difference.",
@@ -1676,6 +1697,7 @@ export async function alignAdjustment(actor: Actor, id: string, input: unknown) 
           accountId: account.id,
           date: adjustment?.entry.date ?? record.statementDate,
           amount: canonicalDecimal(difference),
+          transactionId: adjustment?.entry.id,
         },
       ],
       record.id,
@@ -1726,7 +1748,7 @@ export async function alignAdjustment(actor: Actor, id: string, input: unknown) 
               openingBalance: canonicalDecimal(await openingBalanceOf(tx, actor, account.id)),
               notedBalance: record.statementBalance,
             }
-          : {}),
+          : { laterEntries }),
       },
       "align",
     );
@@ -1829,6 +1851,35 @@ export async function tickMovedEntries(
       and p.transaction_id = t.id
     group by r.user_id, r.account_id, t.id, t.date, r.id
     on conflict do nothing
+  `);
+}
+
+export type FileLateEntry = { origin: string; account: string };
+
+/** Keeps out of a balance that arrived the entries its file says came after it was set. */
+export async function setAsideMovedEntries(
+  tx: DbTransaction,
+  actor: Actor,
+  late: readonly FileLateEntry[],
+) {
+  await tx.execute(sql`
+    with late as materialized (
+      select r.id, array_agg(t.id order by t.id) as entries
+      from unnest(
+        ${sql.param(late.map(({ origin }) => origin))}::uuid[],
+        ${sql.param(late.map(({ account }) => account))}::uuid[]
+      ) as said(origin, account_id)
+      join ledger_transaction t
+        on t.user_id = ${actor.userId} and t.import_origin = said.origin
+      join reconciliation r
+        on r.user_id = ${actor.userId} and r.account_id = said.account_id
+        and r.kind = 'stated' and r.statement_date = t.date and r.noted_at is null
+      group by r.id
+    )
+    update reconciliation r
+    set later_entries = coalesce(r.later_entries, '{}'::uuid[]) || late.entries
+    from late
+    where r.user_id = ${actor.userId} and r.id = late.id
   `);
 }
 

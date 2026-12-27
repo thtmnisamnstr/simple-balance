@@ -2618,7 +2618,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Set what an account holds",
         description:
-          "Make an account agree with a balance the person gives you, with no statement to check. The difference is recorded as an adjusting entry dated that day, which counts as neither income nor spending until somebody files it under a category; it moves no real money. An account that already agrees gets no entry. Every entry already there stays as it is. Setting it again for the same day replaces the balance set before. Confirm the balance and the day with the person first. An archived or frozen account is refused.",
+          "Make an account agree with a balance the person gives you, with no statement to check. The difference is recorded as an adjusting entry dated that day, which counts as neither income nor spending until somebody files it under a category; it moves no real money. An account that already agrees gets no entry. Every entry already there stays as it is. It counts what is in the books when it is set, so an entry of the same day added later comes after it. Setting it again for the same day replaces the balance set before. Confirm the balance and the day with the person first. An archived or frozen account is refused.",
         inputSchema: statedBalanceSchema.extend({ id: recordIdSchema }).strict(),
         outputSchema: mcpOutputSchema(reconciliationResultSchema),
         annotations: destructiveAnnotations,

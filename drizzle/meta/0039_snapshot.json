@@ -4203,6 +4203,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "later_entries": {
+          "name": "later_entries",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": false
+        },
         "version": {
           "name": "version",
           "type": "integer",

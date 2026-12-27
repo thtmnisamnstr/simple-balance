@@ -296,11 +296,15 @@ wrong, and is sent again.
 A write that changes what an account held on a day it was reconciled to, or had
 its balance set for, is made and answered with `warnings`, a list of sentences.
 It is never a refusal, and the field is absent when there is nothing to say.
-`GET /proposals/{id}` answers with the same list before the change is made.
+`GET /proposals/{id}` answers with the same list before the change is made. A
+client that wants to say it first needs `countedIn` on the transaction, which is
+there only where the entry's day does not say whether an agreed balance has it.
 
-An account holds one balance at the end of a day, so a second `stated-balances`
-for the same day replaces the first. It takes no version, because the figure it
-sends is the whole of what is said, and the history keeps what it replaced.
+A `stated-balances` counts what is in the books when it is sent, so an entry of
+the same day added after it is no part of it. An account holds one balance for a
+day, so a second one for the same day replaces the first. It takes no version,
+because the figure it sends is the whole of what is said, and the history keeps
+what it replaced.
 
 ### Categories
 

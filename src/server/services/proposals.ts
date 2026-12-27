@@ -45,7 +45,7 @@ import {
   type ChangeProposalRow,
   type TransactionRow,
 } from "../db/schema.js";
-import { agreedAccountWarnings, movementWarnings } from "./agreed-balances.js";
+import { agreedAccountWarnings, countedInOf, movementWarnings } from "./agreed-balances.js";
 import { undone } from "./batches.js";
 import {
   categoryKindsNamed,
@@ -654,7 +654,8 @@ async function proposedWarnings(
     if (!row || row.deletedAt) return {};
     const before = transactionToDraft(row, legs.get(row.id));
     const after = withWhatItKeeps(before, change.draft);
-    return movementWarnings(tx, actor, movementsOf(before), movementsOf(after));
+    const there = (await countedInOf(tx, actor, [row.id])).get(row.id);
+    return movementWarnings(tx, actor, movementsOf(before, there), movementsOf(after, there));
   }
   return agreedAccountWarnings(
     tx,

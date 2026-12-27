@@ -305,7 +305,12 @@
   out because ticks changed on an earlier statement is refused the second
   (`TICKS_CHANGED`): those entries are in the books, and an adjustment would
   count them twice. A balance set without a statement is a record of its own kind
-  and never counts as reconciled.
+  and never counts as reconciled. It has everything dated before its day, and of
+  its own day only what was in the books when it was set, because money spent
+  later that day comes after it. `wasThere` in `agreed-balances.ts` is that rule
+  for every figure and every warning, `dayCounts` is its half of the shared one,
+  and `later_entries` carries it over an adjustment brought into line and a move
+  of a file, which is all that would otherwise lose it.
 - A report narrowed to some accounts is a part of the whole. The figures for any
   way of dividing the accounts add up to it, and the trial balance carries what
   moved to the other accounts as a row of its own rather than failing to come to

@@ -108,7 +108,13 @@ import {
   findSystemAccount,
   postClosingBalance,
 } from "./accounts.js";
-import { accountDatesOf, agreedAccountWarnings, agreedBalanceWarnings } from "./agreed-balances.js";
+import type { EntryCountedIn } from "../../shared/reconciliation.js";
+import {
+  accountDatesOf,
+  agreedAccountWarnings,
+  agreedBalanceWarnings,
+  countedInOf,
+} from "./agreed-balances.js";
 import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
 import { pruneOrphanedCategories, resolveDraftCategory } from "./categories.js";
 import { normalizeHumanName } from "../../shared/names.js";
@@ -224,6 +230,7 @@ function transactionView(
   legs: TransactionLegView[] = [],
   joinId: string | null = null,
   tags: TagLabel[] = [],
+  countedIn?: EntryCountedIn[],
 ) {
   // An origin is how a ledger recognizes an entry it was handed in a Simple
   // Balance file. No form or tool can act on it, so it is not part of what an
@@ -242,6 +249,7 @@ function transactionView(
     links: links ?? [],
     legs,
     joinId,
+    ...(countedIn ? { countedIn } : {}),
   };
 }
 
@@ -1634,11 +1642,9 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
   const accountMap = new Map(accountRows.map((account) => [account.id, account]));
   const categoryMap = new Map(categoryRows.map((category) => [category.id, category]));
   const tagMap = new Map(tagRows.map((tag) => [tag.id, tag]));
-  const joins = await joinIdsOf(
-    tx,
-    actor,
-    rows.map((row) => row.id),
-  );
+  const ids = rows.map((row) => row.id);
+  const joins = await joinIdsOf(tx, actor, ids);
+  const countedIn = await countedInOf(tx, actor, ids, { besidesDay: true });
   return rows.map((row) =>
     transactionView(
       row,
@@ -1648,6 +1654,7 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
       legViews(legs.get(row.id), categoryMap, accountMap, tagMap),
       joins.get(row.id),
       tagLabels(row.tagIds, tagMap),
+      countedIn.get(row.id),
     ),
   );
 }

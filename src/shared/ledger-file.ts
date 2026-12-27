@@ -650,6 +650,10 @@ const entryCommon = {
   // Since 0.2.3, as the tags are: the date of the statement the entry was
   // ticked against, by the key of the account whose statement it was.
   reconciled: z.record(keySchema, isoDateSchema).optional(),
+  // Since 0.2.3, as the tags are: the accounts whose balance was set for this
+  // very day before the entry was there, so is without it. Every entry a move
+  // writes is new at once, and nothing else in the file says which came first.
+  afterBalanceSet: z.array(keySchema).min(1).optional(),
   template: keySchema.optional(),
   deleted: z.literal(true).optional(),
 };
@@ -687,6 +691,7 @@ const entrySchema = z.discriminatedUnion("type", [
       links: entryCommon.links,
       adjustment,
       reconciled: entryCommon.reconciled,
+      afterBalanceSet: entryCommon.afterBalanceSet,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -709,6 +714,7 @@ const entrySchema = z.discriminatedUnion("type", [
       links: entryCommon.links,
       adjustment,
       reconciled: entryCommon.reconciled,
+      afterBalanceSet: entryCommon.afterBalanceSet,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -738,6 +744,7 @@ const entrySchema = z.discriminatedUnion("type", [
       // reference is known, which is all an earlier release could say.
       destinationExternalId: transferFields.destinationExternalId,
       reconciled: entryCommon.reconciled,
+      afterBalanceSet: entryCommon.afterBalanceSet,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
     })
@@ -1151,9 +1158,18 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
   });
 
   const statements = new Map<string, Set<string>>();
+  const setBalances = new Map<string, Set<string>>();
   file.accounts.forEach((record, at) => {
     if (record.detail !== "full" || !record.reconciliations) return;
     const days = new Set<string>();
+    setBalances.set(
+      record.key,
+      new Set(
+        record.reconciliations.flatMap(({ kind, statementDate }) =>
+          kind === "stated" ? [statementDate] : [],
+        ),
+      ),
+    );
     let open = false;
     record.reconciliations.forEach((each, eachAt) => {
       const path = `accounts.${at}.reconciliations.${eachAt}`;
@@ -1281,15 +1297,25 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
         );
       }
     }
+    const isOn = (key: string) =>
+      (entry.type !== "deposit" && entry.from === key) ||
+      (entry.type !== "withdrawal" && entry.to === key) ||
+      (entry.type !== "transfer" && entry.legs?.some((leg) => leg.account === key));
     for (const [key, day] of Object.entries(entry.reconciled ?? {})) {
-      const on =
-        (entry.type !== "deposit" && entry.from === key) ||
-        (entry.type !== "withdrawal" && entry.to === key) ||
-        (entry.type !== "transfer" && entry.legs?.some((leg) => leg.account === key));
-      if (!on) {
+      if (!isOn(key)) {
         refuse(`${path}.reconciled`, `This entry is not on an account with the key "${key}".`);
       } else if (!statements.get(key)?.has(day)) {
         refuse(`${path}.reconciled`, `"${key}" has no reconciliation to ${day} in this file.`);
+      }
+    }
+    for (const key of entry.afterBalanceSet ?? []) {
+      if (!isOn(key)) {
+        refuse(`${path}.afterBalanceSet`, `This entry is not on an account with the key "${key}".`);
+      } else if (!setBalances.get(key)?.has(entry.date)) {
+        refuse(
+          `${path}.afterBalanceSet`,
+          `"${key}" has no balance set for ${entry.date} in this file.`,
+        );
       }
     }
     if (entry.deleted && !kinds.has("deletedEntries")) {

@@ -3381,6 +3381,22 @@ export const bulkTransactionFilterSelectionRequestSchema = z
     }
   });
 
+const countedIn = {
+  statement: z
+    .boolean()
+    .optional()
+    .describe("Whether a finished reconciliation of this account has it ticked, whatever its day."),
+  stated: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether it was in the books when the balance last set without a statement was set. That balance counts everything dated before its day, and of its own day only what was there then.",
+    ),
+};
+
+export const countedInSchema = z.object(countedIn).strict();
+export const entryCountedInSchema = z.object({ accountId: uuid(), ...countedIn });
+
 export const accountDatesSchema = z
   .object({
     accountId: uuid(),
@@ -3391,6 +3407,11 @@ export const accountDatesSchema = z
       .optional()
       .describe(
         "These are parts of splits on another account. Giving the entries another account leaves the parts where they are.",
+      ),
+    countedIn: countedInSchema
+      .optional()
+      .describe(
+        "What the balances last agreed on this account had of these entries. Ones that differ in it are listed apart.",
       ),
   })
   .strict();

@@ -145,9 +145,9 @@ it rather than copied from it.
 | Schedule | `frequency`, `interval?`, `anchorDate`, `monthPolicy?`, `weekendPolicy?`, `position?` |
 | Budget plan | `category?`, `group?`, `currency`, `periodUnit`, `amount`, `activeFrom`, `activeTo?`, `rollover?`, `rolloverCap?`, `targetAmount?`, `targetDate?`, `targetRepeatMonths?`, `lookbackPeriods?`, `percentOfPrevious?`, `percentOfIncome?`, `priority?` |
 | Budget amount | `category?`, `group?`, `currency`, `periodUnit`, `periodStart`, `amount` |
-| Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
-| Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
-| Transfer | `id`, `type`, `date`, `from`, `to`, `sourceAmount`, `destinationAmount`, `payee`, `description?`, `category?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `destinationExternalId?`, `reconciled?`, `template?`, `deleted?` |
+| Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `afterBalanceSet?`, `template?`, `deleted?`, `postedAs?` |
+| Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `afterBalanceSet?`, `template?`, `deleted?`, `postedAs?` |
+| Transfer | `id`, `type`, `date`, `from`, `to`, `sourceAmount`, `destinationAmount`, `payee`, `description?`, `category?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `destinationExternalId?`, `reconciled?`, `afterBalanceSet?`, `template?`, `deleted?` |
 | Entry leg | `category?`, `account?`, `amount`, `externalId?`, `note?`, `tagNames?` |
 | Staged row | `id`, `draft`, `rawData?` |
 | Staged draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `sourceAmount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `externalId?`, `destinationExternalId?`, `tagNames?`, `links?`, `adjustment?`, `template?` |
@@ -183,9 +183,13 @@ What the names alone do not say:
   and only one carries the entry. `adjustment` on a reconciliation is the `id` of
   the entry that made up its difference, and on an entry it is `true` or absent,
   and says the entry only makes a balance right. It is refused on an entry whose
-  every leg names an account, as the API refuses it. All three are new in 0.2.3
-  and are written only where there are some. They travel with every entry on an
-  account or not at all: a file with a date range, or without entries, has none.
+  every leg names an account, as the API refuses it. An entry's `afterBalanceSet`
+  lists its accounts whose balance was set for the entry's own day before the
+  entry was there, so that balance is without it: a move writes every entry at
+  once, and nothing else in a file says which came first. All four are new in
+  0.2.3 and are written only where there are some. They travel with every entry
+  on an account or not at all: a file with a date range, or without entries, has
+  none.
 - **The reminder is the API's `notification`, read-back fields and all**, under
   that name rather than a second word for one concept. The exporter writes the
   rule and `lastNotifiedDate` and never `repeats` or `nextNotificationDate`: one
@@ -1216,8 +1220,9 @@ date, is left as it is and takes the ticks, and an open one stays behind where
 the account here has one open already. The last part then finds each record's
 adjusting entry and writes down what the record is made of. Changes are counted
 from there, because every posting a move writes is newer than the day the record
-was finished, and would otherwise all read as changes to it. An account that is
-frozen here is left as it is.
+was finished, and would otherwise all read as changes to it. An entry the file
+says came after a balance was set is kept out of that balance here too. An
+account that is frozen here is left as it is.
 
 **An archived account or category takes the transactions it held.** One archived
 where the file came from arrives archived at the instant it was archived there,

@@ -151,6 +151,7 @@ import {
 } from "../db/schema.js";
 import { ledgerFileRowsMoved, ledgerFileRowsStaged, ledgerWrites } from "../metrics.js";
 import { accountFreeze, createAccount, listAccounts, postClosingBalance } from "./accounts.js";
+import { enteredAfterSet } from "./agreed-balances.js";
 import { type Batches, chunksOf, inBatches, type Reading, undone, writeRows } from "./batches.js";
 import { getEntitlement } from "./billing.js";
 import { createBudgetPlan, planView, setBudgetEntry } from "./budgets.js";
@@ -175,7 +176,9 @@ import {
 import { getPreferences, setPreferences } from "./preferences.js";
 import {
   bringReconciliation,
+  type FileLateEntry,
   type FileTick,
+  setAsideMovedEntries,
   settleReconciliation,
   tickMovedEntries,
 } from "./reconciliations.js";
@@ -262,6 +265,8 @@ export type LedgerSnapshot = {
   readonly reconciliations: ReadonlyMap<string, readonly ReconciliationRow[]>;
   /** For each ticked entry, the statement's date by the account it is on. */
   readonly ticks: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** For each entry of a day a balance was set for, the accounts where it came after. */
+  readonly enteredAfter: ReadonlyMap<string, readonly string[]>;
   readonly staged: readonly StagedTransactionRow[];
   readonly history: readonly AuditRow[];
 };
@@ -495,7 +500,7 @@ async function readLedgerSnapshot(
   const agreed =
     kinds.has("accounts") && kinds.has("entries") && !start && !selection.end
       ? await readReconciliations(tx, actor)
-      : { reconciliations: new Map(), ticks: new Map() };
+      : { reconciliations: new Map(), ticks: new Map(), enteredAfter: new Map() };
 
   const staged = kinds.has("staged")
     ? await tx
@@ -573,7 +578,7 @@ async function readLedgerSnapshot(
 async function readReconciliations(
   tx: DbTransaction,
   actor: Actor,
-): Promise<Pick<LedgerSnapshot, "reconciliations" | "ticks">> {
+): Promise<Pick<LedgerSnapshot, "reconciliations" | "ticks" | "enteredAfter">> {
   const records = await tx
     .select()
     .from(reconciliations)
@@ -602,7 +607,11 @@ async function readReconciliations(
     const days = ticks.get(entryId) ?? new Map<string, string>();
     ticks.set(entryId, days.set(accountId, dayOf.get(reconciliationId)!));
   }
-  return { reconciliations: byAccount, ticks };
+  const enteredAfter = new Map<string, string[]>();
+  for (const { transaction_id: id, account_id: accountId } of await enteredAfterSet(tx, actor)) {
+    enteredAfter.set(id, [...(enteredAfter.get(id) ?? []), accountId]);
+  }
+  return { reconciliations: byAccount, ticks, enteredAfter };
 }
 
 /**
@@ -1163,6 +1172,9 @@ export function assembleLedgerFile(
         travelsWhole(id) && on.has(id) ? [[accountKeys.get(id)!, day] as const] : [],
       )
       .sort(([a], [b]) => (a < b ? -1 : 1));
+    const afterBalanceSet = (snapshot.enteredAfter.get(row.id) ?? [])
+      .flatMap((id) => (travelsWhole(id) ? [accountKeys.get(id)!] : []))
+      .sort();
     const common = {
       id: originOf(row),
       date: draft.date,
@@ -1173,6 +1185,7 @@ export function assembleLedgerFile(
       ...tagged(draft),
       ...(draft.links?.length ? { links: draft.links } : {}),
       ...(reconciled.length ? { reconciled: Object.fromEntries(reconciled) } : {}),
+      ...(afterBalanceSet.length ? { afterBalanceSet } : {}),
       ...present("template", template(draft.templateId)),
       ...(row.deletedAt === null ? {} : { deleted: true }),
       ...present("category", category(draft.categoryId)),
@@ -3197,6 +3210,18 @@ export async function moveLedgerFile(
         await batches.write(`ticks-${index}`, async (tx) => {
           await lock(tx);
           return tickMovedEntries(tx, actor, chunk);
+        });
+      }
+      const late = file.entries.flatMap(({ id, afterBalanceSet }) =>
+        (afterBalanceSet ?? []).flatMap((key): FileLateEntry[] => {
+          const target = ref("account", key);
+          return target && "id" in target ? [{ origin: id, account: target.id }] : [];
+        }),
+      );
+      for (const [index, chunk] of chunksOf(late).entries()) {
+        await batches.write(`set-aside-${index}`, async (tx) => {
+          await lock(tx);
+          return setAsideMovedEntries(tx, actor, chunk);
         });
       }
 

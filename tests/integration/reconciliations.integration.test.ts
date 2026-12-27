@@ -1016,6 +1016,205 @@ integration("agreeing an account with its bank", () => {
       expect(await netOf()).toBe(0);
     });
 
+    describe("on the day of a balance somebody set", () => {
+      const day = "2026-11-30";
+      const setTo = (balance: string) =>
+        setStatedBalance(actor, checking, { balance, date: day, idempotencyKey: key() });
+      const record = async (id: string) => {
+        const { difference, changes } = await getReconciliation(actor, id);
+        return { difference, changed: changes.rows.map(({ transactionId }) => transactionId) };
+      };
+      const agreedOn = async (id: string) => (await getTransaction(actor, id)).countedIn;
+
+      it("leaves out what is entered after it was set, however that entry changes", async () => {
+        const { id } = await setTo("990");
+        const still = { difference: "0", changed: [] };
+        const dinner = await spend("25", day);
+        expect(dinner).not.toHaveProperty("warnings");
+        expect(dinner.countedIn).toEqual([{ accountId: checking, stated: false }]);
+        expect(await record(id)).toEqual(still);
+        expect(await edit(dinner.id, { amount: "30" })).not.toHaveProperty("warnings");
+        expect(await remove(dinner.id)).not.toHaveProperty("warnings");
+        expect(await remove(dinner.id, false)).not.toHaveProperty("warnings");
+        expect(await edit(dinner.id, { date: "2026-12-02" })).not.toHaveProperty("warnings");
+        expect(await agreedOn(dinner.id)).toBeUndefined();
+        expect(await edit(dinner.id, { date: day })).not.toHaveProperty("warnings");
+        expect(await record(id)).toEqual(still);
+
+        // Dated a day earlier it is what the adjustment stood in for.
+        const sooner = await edit(dinner.id, { date: "2026-11-29" });
+        expect(sooner.warnings).toEqual([
+          "You set the balance of Checking to 990 USD on 2026-11-30. This takes 30 USD off what it held then.",
+        ]);
+        expect(await agreedOn(dinner.id)).toEqual([{ accountId: checking, stated: false }]);
+        expect(await record(id)).toEqual({ difference: "30", changed: [dinner.id] });
+        expect((await edit(dinner.id, { date: day })).warnings).toEqual([
+          "You set the balance of Checking to 990 USD on 2026-11-30. This adds 30 USD to what it held then.",
+        ]);
+        expect(await record(id)).toEqual(still);
+      });
+
+      it("counts what was there when it was set, wherever up to that day it is moved", async () => {
+        const [lunch, earlier] = [await spend("10", day), await spend("4", "2026-11-20")];
+        const { id } = await setTo("986");
+        expect(await agreedOn(lunch.id)).toBeUndefined();
+        expect(await edit(earlier.id, { date: day })).not.toHaveProperty("warnings");
+        expect(await edit(lunch.id, { date: "2026-11-25" })).not.toHaveProperty("warnings");
+        expect(await edit(lunch.id, { date: day })).not.toHaveProperty("warnings");
+        expect((await edit(lunch.id, { amount: "12" })).warnings).toHaveLength(1);
+        expect(await record(id)).toEqual({ difference: "2", changed: [lunch.id] });
+        expect((await edit(lunch.id, { date: "2026-12-03" })).warnings).toHaveLength(1);
+        expect(await agreedOn(lunch.id)).toEqual([{ accountId: checking, stated: true }]);
+        expect(await record(id)).toEqual({ difference: "-10", changed: [lunch.id] });
+        // Back on that day it is what that balance had, and new to an account it was never on.
+        expect((await edit(lunch.id, { date: day, amount: "10" })).warnings).toHaveLength(1);
+        expect(await record(id)).toEqual({ difference: "0", changed: [] });
+        const savings = await open(actor, "Savings");
+        await setStatedBalance(actor, savings, {
+          balance: "1000",
+          date: day,
+          idempotencyKey: key(),
+        });
+        expect((await edit(lunch.id, { fromAccountId: savings })).warnings).toEqual([
+          expect.stringContaining("Checking"),
+        ]);
+      });
+
+      it("is brought into line without what came after, which still came after", async () => {
+        const lunch = await spend("10", day);
+        const { id, adjustmentId } = await setTo("950");
+        const dinner = await spend("25", day);
+        const missed = await spend("6", "2026-11-12");
+        expect(missed.warnings).toHaveLength(1);
+        expect(await record(id)).toEqual({ difference: "6", changed: [missed.id] });
+        expect(await align(id)).toMatchObject({ difference: "0", adjustmentId });
+        expect((await getTransaction(actor, adjustmentId!)).sourceAmount).toBe("34");
+        expect(await record(id)).toEqual({ difference: "0", changed: [] });
+        expect(await edit(dinner.id, { amount: "20" })).not.toHaveProperty("warnings");
+        expect((await edit(lunch.id, { amount: "11" })).warnings).toHaveLength(1);
+        expect(await record(id)).toEqual({ difference: "1", changed: [lunch.id] });
+        expect((await getAccount(actor, checking)).balance).toBe("929");
+      });
+
+      it("records another adjustment where the first is there and that balance is without it", async () => {
+        const { id, adjustmentId } = await setTo("990");
+        const other = await spend("10", "2026-11-12");
+        expect(await align(id)).toMatchObject({ difference: "0", adjustmentId });
+        expect((await getTransaction(actor, adjustmentId!)).deletedAt).not.toBeNull();
+        expect(await remove(adjustmentId!, false)).not.toHaveProperty("warnings");
+        expect(await record(id)).toEqual({ difference: "0", changed: [] });
+        await edit(other.id, { amount: "14" });
+        const second = await align(id);
+        expect(second.difference).toBe("0");
+        expect(second.adjustmentId).not.toBe(adjustmentId);
+        expect(await getTransaction(actor, second.adjustmentId!)).toMatchObject({
+          destinationAmount: "4",
+          date: day,
+        });
+      });
+
+      it("says it alike of a mass edit, a mass delete and rows from the queue", async () => {
+        const lunch = await spend("10", day);
+        await setTo("990");
+        const dinner = await spend("25", day);
+        const selected = (...entries: { id: string; version: number }[]) => ({
+          mode: "ids" as const,
+          items: entries.map(({ id, version }) => ({ id, expectedVersion: version })),
+        });
+        const sentence =
+          "You set the balance of Checking to 990 USD on 2026-11-30. This changes what it held then.";
+        const dry = async (entry: typeof lunch, patch: Extra) =>
+          (
+            await bulkEditTransactions(actor, {
+              selection: selected(entry),
+              patch,
+              dryRun: true,
+              idempotencyKey: key(),
+            })
+          ).warnings;
+        expect(await dry(lunch, { date: "2026-12-02" })).toEqual([sentence]);
+        expect(await dry(dinner, { date: "2026-12-02" })).toBeUndefined();
+        expect(await dry(dinner, { date: "2026-11-02" })).toEqual([sentence]);
+        expect(await dry(lunch, { date: "2026-11-02" })).toBeUndefined();
+        const removed = async (entry: typeof lunch) =>
+          bulkDeleteTransactions(actor, { selection: selected(entry), idempotencyKey: key() });
+        expect(await removed(dinner)).not.toHaveProperty("warnings");
+        expect(await removed(lunch)).toMatchObject({ warnings: [sentence] });
+
+        const row = (await createStage(actor, {
+          idempotencyKey: key(),
+          draft: {
+            type: "withdrawal",
+            date: day,
+            payee: "Taxi",
+            description: null,
+            amount: "7",
+            fromAccountId: checking,
+          },
+        })) as unknown as { id: string; version: number };
+        const commit = (dryRun: boolean) =>
+          commitStages(actor, {
+            stagedIds: [row.id],
+            expectedVersions: { [row.id]: row.version },
+            idempotencyKey: key(),
+            dryRun,
+          });
+        expect(await commit(true)).not.toHaveProperty("warnings");
+        expect(await commit(false)).not.toHaveProperty("warnings");
+      });
+
+      it("still counts the opening balance, and a statement still goes by its day", async () => {
+        const { id } = await setTo("990");
+        const account = await getAccount(actor, checking);
+        const reopened = await updateAccount(actor, checking, {
+          expectedVersion: account.version,
+          openingBalance: "1005",
+        });
+        expect(reopened.warnings).toHaveLength(1);
+        expect(await record(id)).toEqual({ difference: "-5", changed: [null] });
+        const savings = await open(actor, "Savings");
+        const statement = await start("1000", day, savings);
+        await finish(statement.id);
+        const late = await spend("5", day, { fromAccountId: savings });
+        expect(late.warnings).toEqual([expect.stringContaining("You reconciled Savings")]);
+      });
+    });
+
+    it("warns about an entry ticked on a statement though it is dated after it", async () => {
+      const [first, late] = [await spend("40", "2026-11-05"), await spend("20", "2026-12-02")];
+      const { id } = await start("940");
+      await tick(id, first.id, late.id);
+      await finish(id);
+      expect((await getTransaction(actor, late.id)).countedIn).toEqual([
+        { accountId: checking, statement: true },
+      ]);
+      expect((await getTransaction(actor, first.id)).countedIn).toBeUndefined();
+      const listed = (await listTransactions(actor, {})).items;
+      expect(listed.filter(({ countedIn }) => countedIn).map((entry) => entry.id)).toEqual([
+        late.id,
+      ]);
+      const said = (what: string) => [
+        `You reconciled Checking to 940 USD on 2026-11-30. This ${what} what it held then.`,
+      ];
+      const current = await getTransaction(actor, late.id);
+      const selection = {
+        mode: "ids" as const,
+        items: [{ id: late.id, expectedVersion: current.version }],
+      };
+      const dry = async (patch: Extra) =>
+        bulkEditTransactions(actor, { selection, patch, dryRun: true, idempotencyKey: key() });
+      const savings = await open(actor, "Savings");
+      expect((await dry({ accountId: savings })).warnings).toEqual(said("changes"));
+      expect(await dry({ date: "2026-12-04" })).not.toHaveProperty("warnings");
+
+      expect((await edit(late.id, { amount: "22" })).warnings).toEqual(said("takes 2 USD off"));
+      expect((await getReconciliation(actor, id)).difference).toBe("2");
+      expect(await edit(late.id, { payee: "Corner Shop" })).not.toHaveProperty("warnings");
+      expect((await remove(late.id)).warnings).toEqual(said("adds 22 USD to"));
+      expect((await remove(late.id, false)).warnings).toEqual(said("takes 22 USD off"));
+      expect(await spend("9", "2026-12-02")).not.toHaveProperty("warnings");
+    });
+
     it("says which other balance correcting one puts out", async () => {
       const first = await spend("40", "2026-11-05");
       const one = await start("950");

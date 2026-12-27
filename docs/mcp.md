@@ -295,19 +295,28 @@ names that account where a change to the leg changes what was agreed.
 
 `update_account_balance` is the same without a statement: say what the account
 holds on a day and the difference is recorded, or nothing is where the books
-already agree. Said again for the same day, it replaces what was said before.
+already agree. Said again for the same day, it replaces what was said before. It
+counts what is in the books at that moment, so an entry of the same day that is
+added afterwards comes after it.
 
 **A finished reconciliation goes on being true or stops, and says which.** Its
 `difference` is worked out each time it is read, so an entry it ticked that is
 changed or deleted since puts it out by exactly that. One added since does not:
 it is unreconciled, and is there to tick the next time. A balance set without a
-statement counts every entry up to its day, so one added puts that out too.
+statement counts every entry dated before its day, so one added there puts that
+out too: the adjustment stood in for that money. Of its own day it counts what
+was in the books when it was set. An entry of that day added since, or moved onto
+it from a later day or another account, is no part of it, and one that was there
+stays part of it on any day up to its own.
 
 The write itself is never refused for it. Its answer carries `warnings`, a
 sentence for each account whose balance on an agreed day it changed: pass them
-on. That is asked of the day and not of the ticks, so an entry dated after the
-statement and ticked on it anyway is changed without one. `get_proposal` carries
-the same sentences before a proposal is committed, and `commit_proposal` after.
+on. A statement is asked by its day, and by its ticks for an entry dated after it
+that was ticked anyway. `get_proposal` carries the same sentences before a
+proposal is committed, and `commit_proposal` after. A transaction has `countedIn`
+where its day does not say whether an agreed balance has it: `statement` true for
+one ticked from after the statement, and `stated` for one a set balance has or
+has not against what its day suggests.
 
 `changes` on `get_reconciliation` names what each entry was and is. From there
 `reopen_reconciliation` goes back to the ticks, and `align_reconciliation`

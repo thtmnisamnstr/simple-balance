@@ -25,6 +25,7 @@ import {
   transactionTypes,
   uuid,
   duplicateSideKinds,
+  entryCountedInSchema,
   entryTypes,
   budgetGroupLimitSources,
   budgetLimitSources,
@@ -360,6 +361,12 @@ export const transactionResultSchema = z
       .optional()
       .describe(
         "Set where this was made of two records of one transfer: `get_transfer_join` reads both as they were, and `undo_transfer_join` gives them back.",
+      ),
+    countedIn: z
+      .array(entryCountedInSchema)
+      .optional()
+      .describe(
+        "By account, whether a balance agreed on it has this entry in it, and only where the entry's day does not say so: `statement` true is ticked on a finished reconciliation though dated after the last one, so changing it changes that balance. `stated` false came after the last balance set without a statement, so on that balance's own day it is no part of it, and true was there then though it is dated later now.",
       ),
     tags: tagReferencesSchema.describe(
       "The tags on the whole entry. A part of a split has its own, in legs.",

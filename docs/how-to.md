@@ -442,10 +442,11 @@ The account's page then says what day it is **Reconciled to** and how many
 entries since are not.
 
 **If something older changes.** Editing, deleting or adding an entry on or
-before that day still works. You are told first which balance it changes and by
-how much. If the entry was ticked, the reconciliation then says **Out by** that
-amount and names what changed. A new entry was never on the statement, so it is
-left for you to tick the next time. **Reopen reconciliation** takes you back to
+before that day still works, and so does changing one from a few days after it
+that you ticked. You are told first which balance it changes and by how much. If
+the entry was ticked, the reconciliation then says **Out by** that amount and
+names what changed. A new entry was never on the statement, so it is left for
+you to tick the next time. **Reopen reconciliation** takes you back to
 the ticks, and **Bring adjustment into line** changes the adjustment it recorded
 so the two agree again. That button is not there when what changed is the ticks
 on an earlier statement, because you reopened that one: the entries are still in
@@ -462,8 +463,24 @@ For cash in a drawer, or an account you do not keep every entry for:
 3. The form says what your books have for that day and the entry it will record.
    Press **Update balance**.
 
-If you got it wrong, or it changed later that day, set it again. The last one you
-set for a day is the one that counts.
+The balance counts what is in your books when you set it. Set it at lunch, buy
+dinner that evening, and the dinner comes after it: nothing warns you and the
+balance still holds. An entry from an earlier day that you had missed is
+different. The adjustment stood in for that money, so you are told, and the
+balance shows as out until you bring its adjustment into line.
+
+The same goes for a change to an entry dated the day of the balance:
+
+- One that was there when you set it is part of the balance. Changing its amount,
+  deleting it, or moving it to a later day changes what you agreed. Moving it
+  between that day and an earlier one does not.
+- One you added since is not, however you change it, unless you give it an earlier
+  day. Then it is money the balance missed.
+- One you move onto that day from a later day, or from another account, is not
+  part of it either.
+
+If you got it wrong, set it again. The last one you set for a day is the one that
+counts, and it counts everything there by then.
 
 ### Adjustments in a CSV
 

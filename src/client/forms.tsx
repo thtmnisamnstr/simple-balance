@@ -2820,6 +2820,7 @@ export function TransactionForm({
   };
 
   /** What the money on each account comes to with this saved, once the form says enough. */
+  const there = transaction?.countedIn;
   const movements = (): Movement[] | null => {
     if (!date || !isMoney(amount)) return null;
     // A part whose account or amount is still to come says nothing yet.
@@ -2830,24 +2831,27 @@ export function TransactionForm({
     );
     const entry = { date, payee, description, amount, legs: parts };
     if (type === "deposit") {
-      return toAccountId ? movementsOf({ type, toAccountId, ...entry }) : null;
+      return toAccountId ? movementsOf({ type, toAccountId, ...entry }, there) : null;
     }
     if (type === "withdrawal") {
-      return fromAccountId ? movementsOf({ type, fromAccountId, ...entry }) : null;
+      return fromAccountId ? movementsOf({ type, fromAccountId, ...entry }, there) : null;
     }
     if (!fromAccountId || !toAccountId || (crossCurrency && !isMoney(destinationAmount))) {
       return null;
     }
-    return movementsOf({
-      type,
-      date,
-      payee,
-      description,
-      fromAccountId,
-      toAccountId,
-      sourceAmount: amount,
-      ...(crossCurrency ? { destinationAmount } : {}),
-    });
+    return movementsOf(
+      {
+        type,
+        date,
+        payee,
+        description,
+        fromAccountId,
+        toAccountId,
+        sourceAmount: amount,
+        ...(crossCurrency ? { destinationAmount } : {}),
+      },
+      there,
+    );
   };
   const moved = movements();
   // A row in the queue moves nothing, and neither does a deleted entry.
@@ -2855,7 +2859,7 @@ export function TransactionForm({
   const agreed = reaches
     ? agreedBalanceChanges(
         accounts,
-        transaction ? movementsOf(draftFromTransaction(transaction)) : [],
+        transaction ? movementsOf(draftFromTransaction(transaction), there) : [],
         moved,
       )
     : [];

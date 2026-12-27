@@ -272,6 +272,85 @@ integration("moving a ledger that has been reconciled", () => {
     expect(await on("Savings")).toEqual(await there("Savings"));
   });
 
+  it("keeps out of a balance what was entered after it was set, on the day it was set for", async () => {
+    const day = "2026-11-15";
+    await spend("10", day);
+    const balance = { balance: "990", date: day, idempotencyKey: key() };
+    await setStatedBalance(source, checking, balance);
+    const dinner = await spend("25", day);
+    await enter({
+      type: "transfer",
+      date: day,
+      sourceAmount: "5",
+      fromAccountId: checking,
+      toAccountId: savings,
+    });
+    const before = await seen(source, "Checking");
+    expect(before).toMatchObject([{ difference: "0", changes: { count: 0 } }]);
+
+    const file = await exportOf();
+    const { key: account } = file.accounts.find(({ name }) => name === "Checking")!;
+    const said = Object.fromEntries(
+      file.entries.map((entry) => [
+        entry.type === "transfer" ? entry.sourceAmount : entry.amount,
+        entry.afterBalanceSet,
+      ]),
+    );
+    expect(said).toEqual({ "5": [account], "10": undefined, "25": [account] });
+    const split = splitLedgerFile(file, { maxRows: 1, maxBytes: 1_000_000 });
+    if (!split.ok) throw new Error(split.message);
+    expect(split.parts.length).toBeGreaterThan(2);
+    for (const [index, part] of split.parts.entries()) {
+      await move(part, { index: index + 1, count: split.parts.length });
+    }
+    expect(await seen(copy, "Checking")).toEqual(before);
+
+    const { items } = await listTransactions(copy, { limit: 100 });
+    const change = async (amount: string) => {
+      const { id, version } = items.find((entry) => entry.sourceAmount === amount)!;
+      return setTransactionDeleted(copy, id, version, true);
+    };
+    expect(await change("25")).not.toHaveProperty("warnings");
+    expect(await change("5")).not.toHaveProperty("warnings");
+    expect(await seen(copy, "Checking")).toEqual(before);
+    expect(await change("10")).toMatchObject({ warnings: [expect.stringContaining("990")] });
+    expect(await seen(copy, "Checking")).toMatchObject([
+      { difference: "-10", changes: { count: 1 } },
+    ]);
+
+    // One that is deleted is in no balance, so there is nothing to keep it out of.
+    const { version } = await getTransaction(source, dinner);
+    await setTransactionDeleted(source, dinner, version, true);
+    const deleted = (await exportOf()).entries.find((entry) => entry.deleted);
+    expect(deleted).toMatchObject({ amount: "25" });
+    expect(deleted).not.toHaveProperty("afterBalanceSet");
+  });
+
+  it("refuses a file that keeps an entry out of a balance it does not have", async () => {
+    const entry = await spend("25", "2026-11-15");
+    await setStatedBalance(source, checking, {
+      balance: "990",
+      date: "2026-11-15",
+      idempotencyKey: key(),
+    });
+    const file = await exportOf();
+    const refusals = (change: Record<string, unknown>) => {
+      const entries = file.entries.map((one) => (one.id === entry ? { ...one, ...change } : one));
+      const parsed = parseLedgerFileText(serializeLedgerFile({ ...file, entries } as LedgerFile));
+      return parsed.ok ? [] : parsed.issues.map(({ message }) => message);
+    };
+    const [one, other] = ["Checking", "Savings"].map(
+      (name) => file.accounts.find((account) => account.name === name)!.key,
+    );
+    expect(refusals({ afterBalanceSet: [one] })).toEqual([]);
+    expect(refusals({ afterBalanceSet: [other] })).toEqual([
+      expect.stringContaining("not on an account with the key"),
+    ]);
+    expect(refusals({ afterBalanceSet: [one], date: "2026-11-16" })).toEqual([
+      expect.stringContaining("has no balance set for 2026-11-16 in this file"),
+    ]);
+  });
+
   it("leaves them out of a file with a date range, and of an add", async () => {
     await kept();
     const ranged = await exportOf({ end: "2026-11-30" });

@@ -180,6 +180,7 @@ function snapshot(fields: Partial<Snapshot> = {}): LedgerSnapshot {
     postedSides: new Map(),
     reconciliations: new Map(),
     ticks: new Map(),
+    enteredAfter: new Map(),
     staged: [],
     history: [],
     ...fields,

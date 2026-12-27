@@ -143,6 +143,60 @@ describe("the transaction form", () => {
     ).toBeInTheDocument();
   });
 
+  it("says what an edit does to a statement the entry is ticked on, though it is dated after", () => {
+    const ticked = { ...later, countedIn: [{ accountId: checking.id, statement: true }] };
+    show(form(ticked));
+    type(/^Date/, "2026-08-04");
+    expect(screen.queryByText(/You reconciled/)).toBeNull();
+    type(/^Amount/, "45");
+    expect(
+      screen.getByText(`${ON_CHECKING} This takes $5.00 off what it held then.`),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing of a set balance's own day, but for an entry that balance had", () => {
+    const wallet = {
+      ...savings,
+      balanceSetTo: { date: "2026-07-31", balance: "80" },
+    };
+    const ON_SAVINGS = "You set the balance of Savings to $80.00 on Jul 31, 2026.";
+    const on = (transaction?: Transaction) => {
+      cleanup();
+      show(
+        <TransactionForm
+          accounts={[wallet]}
+          categories={[]}
+          onDone={() => {}}
+          {...(transaction ? { transaction } : {})}
+        />,
+      );
+    };
+    on();
+    fireEvent.change(screen.getByLabelText("Account"), { target: { value: wallet.id } });
+    type(/^Amount/, "12.50");
+    type(/^Date/, "2026-07-31");
+    expect(screen.queryByText(/You set/)).toBeNull();
+    type(/^Date/, "2026-07-30");
+    expect(
+      screen.getByText(`${ON_SAVINGS} This takes $12.50 off what it held then.`),
+    ).toBeInTheDocument();
+
+    const lunch = {
+      ...spent,
+      date: "2026-07-31",
+      sourceAccountId: wallet.id,
+      sourceAccount: { id: wallet.id, name: wallet.name, currency: "USD" },
+    };
+    on(lunch);
+    type(/^Amount/, "42");
+    expect(
+      screen.getByText(`${ON_SAVINGS} This takes $2.00 off what it held then.`),
+    ).toBeInTheDocument();
+    on({ ...lunch, countedIn: [{ accountId: wallet.id, stated: false }] });
+    type(/^Amount/, "42");
+    expect(screen.queryByText(/You set/)).toBeNull();
+  });
+
   it("says nothing of a deleted entry, which holds nothing to change", () => {
     show(form({ ...spent, deletedAt: "2026-08-02T00:00:00.000Z" }));
     type(/^Amount/, "60");
@@ -234,6 +288,21 @@ describe("the transactions list", () => {
     fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
     await press(/^Delete.*Kiosk/);
     expect(await screen.findByRole("dialog")).not.toHaveTextContent("You reconciled");
+  });
+
+  it("says it before one ticked on a statement from after its day is deleted, alone or in a set", async () => {
+    list([{ ...later, countedIn: [{ accountId: checking.id, statement: true }] }]);
+    await press(/^Delete.*Kiosk/);
+    const asked = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(`${ON_CHECKING} This adds $40.00 to what it held then.`),
+    );
+    fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Select transaction Kiosk/ }));
+    await press("Delete selected");
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      `${ON_CHECKING} This changes what it held then.`,
+    );
   });
 
   it("asks before one is restored only where that changes it", async () => {

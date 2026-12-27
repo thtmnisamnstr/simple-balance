@@ -390,6 +390,30 @@ integration("a change proposed for somebody to decide", () => {
     expect(await commit(proposal.id)).toMatchObject({ warnings: sentence });
   });
 
+  it("says of a day a balance was set for only what that balance had", async () => {
+    const day = "2026-03-31";
+    const lunch = await spend("Lunch", "10", { date: day });
+    await setStatedBalance(owner, checking, {
+      balance: "990",
+      date: day,
+      idempotencyKey: randomUUID(),
+    });
+    const dinner = await spend("Dinner", "25", { date: day });
+    const said = async (row: typeof lunch, amount: string, date = day) => {
+      const { id } = await propose({
+        kind: "update_transaction",
+        transactionId: row.id,
+        expectedVersion: row.version,
+        draft: { type: "withdrawal", date, payee: "Food", fromAccountId: checking, amount },
+      });
+      return (await getProposal(agent, id)).warnings;
+    };
+    expect(await said(dinner, "30")).toBeUndefined();
+    expect(await said(dinner, "25", "2026-03-30")).toHaveLength(1);
+    expect(await said(lunch, "12")).toHaveLength(1);
+    expect(await said(lunch, "10", "2026-03-30")).toBeUndefined();
+  });
+
   it("is refused whole when one row of it has changed since, and still waits", async () => {
     const rows = [await spend("One"), await spend("Two", "11"), await spend("Three", "12")];
     const proposal = await propose({
