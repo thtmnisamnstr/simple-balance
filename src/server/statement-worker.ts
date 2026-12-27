@@ -89,6 +89,7 @@ export type ReadStatement = {
   /** Empty when the file holds more than was asked for. */
   lines: ReadLine[];
   leftOut: StatementLeftOut[];
+  endsEarly: boolean;
   /** A QIF's own lists: which way each category runs, and the names of classes. */
   categories: { name: string; kind: CounterKind }[];
   classes: string[];
@@ -111,6 +112,7 @@ class Findings {
   readonly classes: string[] = [];
   lineCount = 0;
   own = false;
+  endsEarly = false;
   /** Parts of splits, which one line may have any number of. */
   partCount = 0;
   private readonly byName = new Map<string, number>();
@@ -174,12 +176,13 @@ class Findings {
   }
 
   done(): ReadStatement {
-    const { accounts, own, lineCount, leftOut, categories, classes } = this;
+    const { accounts, own, lineCount, leftOut, endsEarly, categories, classes } = this;
     return {
       accounts,
       own,
       lineCount,
       leftOut,
+      endsEarly,
       categories,
       classes,
       lines: this.tooMany() ? [] : this.lines,
@@ -353,10 +356,26 @@ type Markup = {
   close: (name: string) => void;
 };
 
-function walkMarkup(text: string, on: Markup) {
+/**
+ * Answers whether the text stops before its document does. By its outermost tag
+ * alone, because banks leave lists open in files that are whole, and only where
+ * some tag closes: a file that closes none of them says nothing by it.
+ */
+function walkMarkup(text: string, on: Markup): boolean {
+  let outermost = "";
+  let open = false;
+  let closes = false;
+  const close = (name: string) => {
+    closes = true;
+    if (name.toUpperCase() === outermost) open = false;
+    on.close(name);
+  };
   for (let at = 0; at < text.length;) {
     const tag = text.indexOf("<", at);
-    if (tag < 0) return on.text(text.slice(at));
+    if (tag < 0) {
+      on.text(text.slice(at));
+      break;
+    }
     if (tag > at) on.text(decodeEntities(text.slice(at, tag)));
     const [ends, skip] = text.startsWith("<!--", tag)
       ? ["-->", true]
@@ -366,19 +385,21 @@ function walkMarkup(text: string, on: Markup) {
           ? ["?>", true]
           : [">", text.startsWith("<!", tag)];
     const end = text.indexOf(ends as string, tag);
-    if (end < 0) return;
+    if (end < 0) break;
     at = end + (ends as string).length;
     if (skip) continue;
     if (ends === "]]>") on.text(text.slice(tag + 9, end));
-    else if (text[tag + 1] === "/") on.close(text.slice(tag + 2, end).trim());
+    else if (text[tag + 1] === "/") close(text.slice(tag + 2, end).trim());
     else {
       const inside = text.slice(tag + 1, end);
-      const closed = inside.endsWith("/");
       const [name] = /^[^\s/]*/.exec(inside)!;
+      outermost ||= name.toUpperCase();
+      open ||= name.toUpperCase() === outermost;
       on.open(name, inside.slice(name.length));
-      if (closed) on.close(name);
+      if (inside.endsWith("/")) close(name);
     }
   }
+  return open && closes;
 }
 
 /**
@@ -449,7 +470,7 @@ function readOfx(text: string, found: Findings) {
     inside = "";
   };
 
-  walkMarkup(text, {
+  found.endsEarly = walkMarkup(text, {
     text: (part) => {
       if (leaf) value += part;
     },
@@ -721,7 +742,7 @@ function readCamt(text: string, found: Findings) {
     );
   };
 
-  walkMarkup(text, {
+  found.endsEarly = walkMarkup(text, {
     text: (part) => {
       value += part;
     },

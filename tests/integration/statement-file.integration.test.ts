@@ -501,6 +501,46 @@ integration("a bank's own statement file", () => {
     });
   });
 
+  it("says a file was cut short, stages what it holds, and adds the rest from a whole one", async () => {
+    const actor = await person();
+    const checking = await account(actor, "Checking");
+    const accountDecisions = [{ key: "0012345", action: "match", id: checking.id }];
+    const file = ofxFile([{ account: "0012345", lines: march }]);
+    const cut = file.slice(0, file.indexOf("<TRNAMT>-40.00") + 11);
+    expect(await previewStatementFile(actor, { file: cut })).toMatchObject({
+      endsEarly: true,
+      rowCount: 3,
+    });
+    const idempotencyKey = randomUUID();
+    const dry = await stage(actor, cut, { accountDecisions, dryRun: true });
+    const staged = await stage(actor, cut, { accountDecisions, idempotencyKey });
+    const again = await stage(actor, cut, { accountDecisions, idempotencyKey });
+    for (const answer of [dry, staged, again]) {
+      expect(answer).toMatchObject({ endsEarly: true, rowCount: 3, validCount: 2 });
+    }
+    expect(staged.sample[2]!.issues).toContainEqual({
+      field: "amount",
+      message: "Enter an amount",
+    });
+
+    expect(await previewStatementFile(actor, { file })).not.toHaveProperty("endsEarly");
+    const rest = await stage(actor, file, { accountDecisions });
+    expect(rest).toMatchObject({ rowCount: 1, validCount: 1, skippedCount: 2 });
+    expect(rest).not.toHaveProperty("endsEarly");
+  });
+
+  it("says a file was cut short before its first transaction", async () => {
+    const actor = await person();
+    const file = camtFile("DE89370400440532013000", march);
+    const cut = file.slice(0, file.indexOf("<Ntry>") + 40);
+    const refusal = {
+      message:
+        "This camt.053 (ISO 20022) file ends early, before any transaction. Download it again.",
+    };
+    await expect(previewStatementFile(actor, { file: cut })).rejects.toMatchObject(refusal);
+    await expect(stage(actor, cut)).rejects.toMatchObject(refusal);
+  });
+
   it("reads a file too large for the main thread the same way, up to the row cap", async () => {
     const actor = await person();
     await account(actor, "0012345");
@@ -727,6 +767,11 @@ integration("a bank's own statement file", () => {
     const preview = await client.callTool({ name: "preview_statement_file", arguments: { file } });
     expect(preview.isError).toBeFalsy();
     expect(preview.structuredContent).toMatchObject({ result: { format: "ofx", rowCount: 3 } });
+    const cut = await client.callTool({
+      name: "preview_statement_file",
+      arguments: { file: file.slice(0, -10) },
+    });
+    expect(cut.structuredContent).toMatchObject({ result: { endsEarly: true, rowCount: 3 } });
     const decide = (decision: object) =>
       client.callTool({
         name: "stage_statement_file",
@@ -743,6 +788,17 @@ integration("a bank's own statement file", () => {
     const staged = await decide({ action: "match", id: checking.id });
     expect(staged.isError).toBeFalsy();
     expect(staged.structuredContent).toMatchObject({ result: { rowCount: 3, validCount: 3 } });
+    const short = await client.callTool({
+      name: "stage_statement_file",
+      arguments: {
+        file: file.slice(0, -10),
+        fileName: "march.ofx",
+        idempotencyKey: randomUUID(),
+        dryRun: true,
+      },
+    });
+    expect(short.isError).toBeFalsy();
+    expect(short.structuredContent).toMatchObject({ result: { endsEarly: true } });
     const written = await client.callTool({
       name: "export_statement_file",
       arguments: { format: "qif", accountIds: [checking.id] },

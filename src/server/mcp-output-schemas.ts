@@ -1181,8 +1181,17 @@ const stageResult = <Shape extends z.ZodRawShape>(preview: z.ZodObject<Shape>) =
 
 export const csvStageResultSchema = stageResult(csvPreviewSchema);
 
+const endsEarlySchema = z
+  .literal(true)
+  .optional()
+  .describe(
+    "Present when an OFX, QFX or camt.053 file stops before its document does, as a download that was cut off does. What it holds is still read and staged. Tell the person, and to download it again if anything is missing: the next import leaves out the lines already here. Never said of a QIF, which has no mark at its end.",
+  );
+
 /** A statement's rows are all entries, so nothing is said of any left out. */
-export const statementStageResultSchema = stageResult(csvPreviewSchema.omit({ leftOut: true }));
+export const statementStageResultSchema = stageResult(
+  csvPreviewSchema.omit({ leftOut: true }).extend({ endsEarly: endsEarlySchema }),
+);
 
 /**
  * A reminder to make this template's transaction. Null when there is none.
@@ -1423,6 +1432,7 @@ export const statementPreviewResultSchema = z.object({
       }),
     )
     .describe("What the file holds that an import leaves out. Tell the person."),
+  endsEarly: endsEarlySchema,
   dateFormats: z
     .array(z.enum(csvDateFormats))
     .describe(

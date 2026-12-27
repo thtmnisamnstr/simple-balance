@@ -177,6 +177,7 @@ export type StatementPreview = {
   accounts: StatementFileAccount[];
   rowsWithoutAccount: number;
   leftOut: StatementLeftOut[];
+  endsEarly?: true;
   /**
    * How a QIF's dates may be read: one when the file settles it, more when only
    * the person can say. Empty for a format that writes dates one way.

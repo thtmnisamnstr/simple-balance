@@ -1390,6 +1390,11 @@ rows, and:
   answer.
 - `leftOut`: investment lines, which this ledger does not keep, and pending
   ones, which the bank sends again once they are booked.
+- `endsEarly`: only there, and `true`, when an OFX, QFX or camt.053 file stops
+  before its document does, as a download that was cut off does. Tell the person,
+  and to download it again if anything is missing. What it holds can still be
+  staged, and `stage_statement_file` answers with it too. It is never said of a
+  QIF, which has no mark at its end.
 
 `stage_statement_file` puts the rows in Staged. `accountDecisions`,
 `defaultAccountId`, `newAccount`, `dryRun` and `idempotencyKey` mean what they mean on

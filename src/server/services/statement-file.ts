@@ -93,9 +93,11 @@ async function readFile(file: string): Promise<{ format: StatementFormat; read: 
     throw validationError(
       kinds.has("investment")
         ? `This ${label} file is an investment statement: trades and holdings, which this ledger does not keep. Import the statement of a bank or card account.`
-        : kinds.has("pending")
-          ? `Every transaction in this ${label} file is still pending at the bank. Import it once they have been booked.`
-          : `This ${label} file holds no transactions.`,
+        : read.endsEarly
+          ? `This ${label} file ends early, before any transaction. Download it again.`
+          : kinds.has("pending")
+            ? `Every transaction in this ${label} file is still pending at the bank. Import it once they have been booked.`
+            : `This ${label} file holds no transactions.`,
       { field: "file" },
     );
   }
@@ -109,6 +111,8 @@ function assertAccountCount(plan: CsvAccountPlan) {
     { field: "file", limit: MAX_CSV_ACCOUNT_NAMES, count: plan.accounts.length },
   );
 }
+
+const cutShort = ({ endsEarly }: ReadStatement) => (endsEarly ? { endsEarly } : {});
 
 /** How many statement imports back an account's own answer is looked for. */
 const REMEMBERED_IMPORTS = 50;
@@ -188,6 +192,7 @@ export async function previewStatementFile(
     })),
     rowsWithoutAccount: named.filter((names) => names.some(({ name }) => !name)).length,
     leftOut: read.leftOut,
+    ...cutShort(read),
     ...questions,
   };
 }
@@ -477,7 +482,7 @@ export async function stageStatementFile(
   const identifying = referencesOnce(statement.rows);
   const problemsOf = new Map(statement.rows.map((row) => [row.row, row.problems]));
 
-  return stageImport<StatementRow>(
+  const staged = await stageImport<StatementRow>(
     actor,
     {
       ...asked,
@@ -543,6 +548,7 @@ export async function stageStatementFile(
     },
     { mayMutateCategories: options.mayMutateCategories ?? true, onProgress: options.onProgress },
   );
+  return { ...staged, ...cutShort(read) };
 }
 
 /**

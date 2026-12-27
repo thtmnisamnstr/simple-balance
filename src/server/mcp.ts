@@ -1171,7 +1171,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Preview a bank statement file",
         description:
-          "Read a QIF, OFX, QFX or camt.053 file without staging anything: its first rows, every account it names with the account here each lands in, and what it holds that an import leaves out. These formats state their own fields, so nothing is mapped. Use it before `stage_statement_file`, and ask the person about each undecided account, and about the dates when dateFormats lists more than one. For a CSV use `preview_csv`.",
+          "Read a QIF, OFX, QFX or camt.053 file without staging anything: its first rows, every account it names with the account here each lands in, what it holds that an import leaves out, and whether it was cut short. These formats state their own fields, so nothing is mapped. Use it before `stage_statement_file`, and ask the person about each undecided account, and about the dates when dateFormats lists more than one. For a CSV use `preview_csv`.",
         inputSchema: statementPreviewInputSchema.strict(),
         outputSchema: mcpOutputSchema(statementPreviewResultSchema),
         annotations: readAnnotations,

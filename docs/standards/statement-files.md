@@ -96,6 +96,20 @@ as `raw_data` the way the file had it.
   the page puts in a sentence and an agent reads. A file of nothing else is
   refused with that as the reason, and a camt.054 is refused because it repeats
   lines the statement has.
+- **A file that was cut short says so, and everything it holds still stages.** A
+  download that stops part-way reads as a shorter statement, and nothing in the
+  rows shows it. An OFX, a QFX or a camt.053 ends early where its outermost tag
+  was opened and never closed: XML always closes it, and so does the older OFX,
+  which leaves closing tags off its values and not off `</OFX>`. No other tag is
+  gone by, because banks leave lists and statements open in files that are
+  whole, and a file that closes no tag at all is not asked. Two documents in one
+  file are each their own, and a cut between them cannot be seen. The preview
+  and the stage both say `endsEarly`, and the page puts it in a sentence. Of the
+  line it was cut inside, an OFX stages what there is, with the value the cut
+  fell in asked for and never read as a shorter one, and a camt.053 nothing. The
+  whole file then brings that line, and leaves out the ones already here. **A
+  QIF is never said to end early.** It has no mark at its end, and programs
+  leave off the last caret, so one cut short is the same as one that is whole.
 - **Nothing in a file is expanded or fetched.** One walker reads SGML and XML
   tags and knows the five entities XML defines, `&nbsp;` and numbered
   characters. It reads no document type and follows no reference, so there is
@@ -103,8 +117,11 @@ as `raw_data` the way the file had it.
 
 *Checked by:* `tests/statement-read.test.ts` and
 `tests/integration/statement-file.integration.test.ts` ("refuses an investment
-statement in words, and a file of another kind"), and
-`tests/integration/reconciliation-files.integration.test.ts` for the days.
+statement in words, and a file of another kind", "says a file was cut short,
+stages what it holds, and adds the rest from a whole one"), and
+`tests/integration/reconciliation-files.integration.test.ts` for the days. Each
+format is cut at every character by `tests/statement-read.test.ts` ("is known
+wherever %s was cut").
 
 ## 3. A question only the person can answer is asked
 

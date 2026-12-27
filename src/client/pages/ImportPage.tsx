@@ -127,6 +127,7 @@ type StageResult = {
   skippedCount?: number;
   /** Absent for a statement, and from a server that leaves no row of a CSV out. */
   leftOut?: CsvLeftOut;
+  endsEarly?: StatementPreview["endsEarly"];
   importBatchId?: string;
   /** The first rows as the server read them. Its shape is the server's own. */
   sample: CsvSampleRow[];
@@ -201,6 +202,8 @@ function renamedSentence(payees: StageResult["referenceResolution"]["payees"]) {
   const others = renamed.length - named.length;
   return `Renamed: ${listed([...named, ...(others ? [`${formatCount(others)} more`] : [])])}.`;
 }
+
+const ENDS_EARLY = "This file ends early, so download it again if anything is missing.";
 
 /** What the file holds that stays out, and why, a sentence for each kind. */
 function leftOutSentences(leftOut: StatementPreview["leftOut"]) {
@@ -920,6 +923,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                       </p>
                     </div>
                   </div>
+                  {statement.endsEarly ? <Alert kind="info">{ENDS_EARLY}</Alert> : null}
                   {leftOut.length ? <Alert kind="info">{leftOut.join(" ")}</Alert> : null}
                   <div className="form-grid">
                     {accountForAll ? <div className="two-columns">{accountForAll}</div> : null}
@@ -1144,6 +1148,7 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                           ? ` ${statement ? countOf(result.skippedCount, "row", "rows") : countOf(result.skippedCount, "transfer", "transfers")} left out, because another file already brought ${result.skippedCount === 1 ? "it" : "them"}.`
                           : null}
                         {csvLeftOutSentences(result.leftOut).map((sentence) => ` ${sentence}`)}
+                        {result.endsEarly ? ` ${ENDS_EARLY}` : null}
                         {!result.importBatchId ? (
                           " Nothing was changed during this dry run."
                         ) : result.rowCount ? (

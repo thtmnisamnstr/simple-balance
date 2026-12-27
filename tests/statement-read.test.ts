@@ -516,6 +516,68 @@ describe("what a bank says an account held", () => {
   });
 });
 
+describe("a file that was cut short", () => {
+  const lines = [
+    { date: "2026-03-02", amount: "-12.50", id: "A1", name: "Shop" },
+    { date: "2026-03-03", amount: "9", id: "A2", name: "Work" },
+  ];
+  const ofx = ofxFile([
+    { account: "1", lines },
+    { account: "2", lines },
+  ]);
+  const camt = camtFile("DE89370400440532013000", lines);
+  const prefixed = camt.replaceAll(/<(\/?)(?=[A-Z])/g, "<$1ns2:");
+  const enveloped = camt
+    .replace("<Document", "<BizMsgEnvlp><AppHdr><Fr>A</Fr></AppHdr><Document")
+    .concat("</BizMsgEnvlp>");
+  const whole = {
+    "an OFX": ofx,
+    "a QFX": ofxFile([{ account: "1", lines }], "<INTU.BID>3000"),
+    "an OFX in small letters": ofx.toLowerCase().replace(/^ofxheader/, "OFXHEADER"),
+    "an OFX whose lists and statements never close": ofx.replaceAll(
+      /<\/(?:BANKTRANLIST|STMTRS|STMTTRNRS|BANKMSGSRSV1)>/g,
+      "",
+    ),
+    "an OFX that closes nothing": ofx.replaceAll(/<\/\w+>/g, ""),
+    "two OFX documents": `${ofx}\r\n\r\n${ofx}`,
+    "an OFX with what an old program ends a file with": `${ofx}\r\n\u001a`,
+    "a camt.053": camt,
+    "a camt.053 with a prefix on every tag": prefixed,
+    "a camt.053 in an envelope": enveloped,
+    "two camt.053 documents": `${camt}\n${camt}`,
+  };
+
+  it.each(Object.entries(whole))("is not what %s is", (_, text) => {
+    expect(read(text)).toMatchObject({ lineCount: expect.any(Number), endsEarly: false });
+    expect(read(text).rows.length).toBeGreaterThan(0);
+  });
+
+  it.each(["an OFX", "two OFX documents", "a camt.053", "a camt.053 in an envelope"] as const)(
+    "is known wherever %s was cut",
+    (name) => {
+      const text = whole[name];
+      const last = text.trimEnd().length;
+      const from = Math.max(text.indexOf("</"), text.lastIndexOf("OFXHEADER:"));
+      const first = text.indexOf(">", text.indexOf("</", from));
+      const missed: number[] = [];
+      for (let at = first + 1; at < last; at++) {
+        const cut = text.slice(0, at);
+        // Between two documents there is nothing to say a second was coming.
+        const between = name === "two OFX documents" && !/<OFX>/.test(cut.slice(from));
+        if (!between && !read(cut, detectStatementFormat(text)!).endsEarly) missed.push(at);
+      }
+      expect(missed).toEqual([]);
+    },
+  );
+
+  it("is not guessed at for a QIF, which has no end to miss", () => {
+    const qif = qifFile("!Type:Bank | D1/2/2026 | T-1234.50 | PShop | ^");
+    for (let at = 12; at <= qif.length; at++) {
+      expect(read(qif.slice(0, at), "qif").endsEarly).toBe(false);
+    }
+  });
+});
+
 describe("the same line in two files", () => {
   const row = { account: "One", date: "2026-03-02", amount: "-5.00", payee: "Cafe" };
   const bank = { format: "ofx", own: false } as const;

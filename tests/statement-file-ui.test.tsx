@@ -122,6 +122,7 @@ function renderPage(
           skippedCount: 0,
           sample: [],
           referenceResolution: { accounts: [], categories: [], payees: [] },
+          endsEarly: read.endsEarly,
         });
       }
       if (url.pathname === "/api/v1/statement-file") return answer();
@@ -187,6 +188,20 @@ describe("choosing a bank's file", () => {
     for (const field of ["csv", "mapping", "dateFormat", "decimalSeparator"]) {
       expect(sent[1]!.body).not.toHaveProperty(field);
     }
+  });
+
+  it("says a file ends early where it is chosen, and again once it is staged", async () => {
+    const said = "This file ends early, so download it again if anything is missing.";
+    renderPage(preview({ endsEarly: true }));
+    await chooseFile(OFX, "bank.ofx");
+    await screen.findByRole("heading", { name: "Check the accounts" });
+    expect(within(importSection()).getAllByText(said)).toHaveLength(1);
+    fireEvent.change(within(importSection()).getByLabelText(/1234/), {
+      target: { value: checking.id },
+    });
+    fireEvent.click(dryRun());
+    const answer = await screen.findByText(/needing attention/);
+    expect(answer).toHaveTextContent(`out of 2 rows. ${said} Nothing was changed`);
   });
 
   it("asks which way an ambiguous date runs before anything is staged", async () => {
