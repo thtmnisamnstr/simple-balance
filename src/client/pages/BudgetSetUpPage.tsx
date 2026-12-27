@@ -367,7 +367,7 @@ function SuggestionRow({
       </td>
       <td className="align-right" data-label="Highest month">
         <span className="nowrap">{money(row.highest.amount)}</span>{" "}
-        <span className="nowrap">
+        <span className="budget-set-up-month">
           in {periodName(monthStarts, "month", row.highest.periodStart)}
         </span>
       </td>

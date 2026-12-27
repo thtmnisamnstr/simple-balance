@@ -2658,6 +2658,12 @@ input[type="radio"] {
   white-space: normal;
 }
 
+/* And the two words most of them are do not: a table with more columns than
+   width takes a name down to its longest word, and "Adds up" went to two lines. */
+.data-table th[scope="row"]:has(.badge) {
+  min-width: 120px;
+}
+
 /* And the least a record's name may be given. Every other column of a list of
    records is held open by a heading, a date or a badge that cannot break, so
    the name was the one that gave way: Staged's payee had 100px at 1100 and
@@ -5845,9 +5851,27 @@ polyline.chart-line {
   white-space: normal;
 }
 
+/* Seven columns, two of them fields, beside a menu. At the size of a report's
+   the last one, which is the amount, was off the side of the panel from 1051px
+   to 1157, and nothing said so. */
+.data-table.budget-set-up-table {
+  min-width: 0;
+}
+
+.data-table.budget-set-up-table :is(td, th) {
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+.budget-set-up-month {
+  display: block;
+  min-width: 76px;
+}
+
 /* Over the words under it. Any other amount typed into a table is in a column
    of figures, at the right of its cell. */
 .data-table .budget-set-up-amount .money-input {
+  width: 104px;
   margin-left: 0;
 }
 

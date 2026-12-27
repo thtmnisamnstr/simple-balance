@@ -231,6 +231,31 @@ test("a period's name is not squeezed by the sentence beside it", async () => {
   }
 });
 
+test("setting budgets shows the amount without a swipe wherever the rows are a table", async () => {
+  for (const width of [1060, 1100, 1180]) {
+    await open(page, "/budgets/set-up", width);
+    const frames = page.locator(".table-wrap:has(.budget-set-up-table)");
+    await expect(frames.first().getByRole("textbox").first()).toBeVisible();
+    expect(
+      await frames.evaluateAll((all) => all.map((each) => each.scrollWidth - each.clientWidth)),
+      `${width}px`,
+    ).toEqual([0, 0]);
+  }
+});
+
+test("the two words of a badge in a row's name stay on one line beside a menu", async () => {
+  for (const width of [820, 1100]) {
+    await open(page, "/budgets", width);
+    const badges = await linesOf(page, 'th[scope="row"] .badge');
+    const short = badges.filter(({ text }) => /^(?:Adds up|Own budget|Funded \d)$/.test(text));
+    expect(short.length, `${width}px`).toBeGreaterThan(2);
+    expect(
+      short.filter(({ lines }) => lines > 1),
+      `${width}px`,
+    ).toEqual([]);
+  }
+});
+
 test("a note in a panel of tables stands clear of what is above and below it", async () => {
   // Money out of the budget, which is said in a note over the tables.
   const accounts = (await (await page.request.get("/api/v1/accounts")).json()) as {
