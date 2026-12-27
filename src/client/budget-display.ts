@@ -300,6 +300,11 @@ export const repeatInWords = (months: number) =>
       ? "month"
       : `${formatCount(months)} months`;
 
+/** What has no budget, in the address of the two pages that can leave it out. */
+export const UNBUDGETED_PARAMETER = "unbudgeted";
+/** The address's word for leaving it out, the one choice either page writes. */
+export const UNBUDGETED_LEFT_OUT = "0";
+
 /** The first bill a budget is there for, whatever date the bills are counted from. */
 export function firstBillOf(monthStarts: MonthStarts, plan: BudgetPlan): string | null {
   const { targetDate, targetRepeatMonths } = plan;

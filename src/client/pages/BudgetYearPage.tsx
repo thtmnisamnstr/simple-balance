@@ -12,7 +12,7 @@ import {
   type BudgetYearRow,
   type BudgetYearSection,
 } from "../api.js";
-import { budgetsSearch } from "../budget-display.js";
+import { budgetsSearch, UNBUDGETED_LEFT_OUT, UNBUDGETED_PARAMETER } from "../budget-display.js";
 import {
   budgetYearCsv,
   cellInWords,
@@ -45,9 +45,6 @@ import { betweenPages, Link, useLocation, useSearchParams } from "../router.js";
 import { useTimezone, useToday } from "../timezone.js";
 
 const YEAR_PARAMETER = "year";
-const UNBUDGETED_PARAMETER = "unbudgeted";
-/** The address's word for leaving out what has no budget, the one choice it writes. */
-const UNBUDGETED_LEFT_OUT = "0";
 
 /** The year an address asks for, or none where what it holds is not one. */
 const yearAsked = (params: URLSearchParams) => {

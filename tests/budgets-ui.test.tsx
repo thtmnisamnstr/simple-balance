@@ -715,14 +715,17 @@ describe("the budgets page", () => {
    * under the key the other four pages use. This page's default runs the other
    * way, so absent counts archived spending and only leaving it out is written.
    */
-  it("keeps its archived box in the address, with the default left unwritten", async () => {
+  it.each([
+    ["archived", "includeArchived", "Count spending through archived accounts"],
+    ["unbudgeted", "includeUnbudgeted", "Show categories with no budget"],
+  ])("keeps %s in the address, with the default left unwritten", async (key, field, label) => {
     const asked: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(String(input), window.location.origin);
         if (url.pathname === "/api/v1/budget-report") {
-          asked.push(url.searchParams.get("includeArchived") ?? "");
+          asked.push(url.searchParams.get(field) ?? "");
           return Response.json(report);
         }
         if (url.pathname === "/api/v1/categories") return Response.json(categories);
@@ -730,19 +733,19 @@ describe("the budgets page", () => {
       }),
     );
     renderBudgets();
-    const box = await screen.findByLabelText("Count spending through archived accounts");
+    const box = await screen.findByLabelText(label);
     expect(box).toBeChecked();
-    expect(window.location.search).not.toContain("archived");
+    expect(window.location.search).not.toContain(key);
     await waitFor(() => expect(asked.at(-1)).toBe("true"));
 
     fireEvent.click(box);
-    expect(new URLSearchParams(window.location.search).get("archived")).toBe("0");
+    expect(new URLSearchParams(window.location.search).get(key)).toBe("0");
     await waitFor(() => expect(asked.at(-1)).toBe("false"));
   });
 
-  it("opens with archived spending left out when the address says so", async () => {
+  it("opens with what the address leaves out left out", async () => {
     stub();
-    window.history.replaceState(null, "", "/budgets?archived=0");
+    window.history.replaceState(null, "", "/budgets?archived=0&unbudgeted=0");
     render(
       <QueryClientProvider
         client={
@@ -763,6 +766,7 @@ describe("the budgets page", () => {
     expect(
       await screen.findByLabelText("Count spending through archived accounts"),
     ).not.toBeChecked();
+    expect(screen.getByLabelText("Show categories with no budget")).not.toBeChecked();
   });
 
   it("sends no funding order for a group, whatever was typed before one was chosen", async () => {

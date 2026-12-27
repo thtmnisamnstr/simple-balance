@@ -82,6 +82,8 @@ import {
   amountsKept,
   budgetInWords,
   firstBillOf,
+  UNBUDGETED_LEFT_OUT,
+  UNBUDGETED_PARAMETER,
   budgetPeriodUnit,
   budgetsSearch,
   fillPercent,
@@ -275,16 +277,16 @@ export default function BudgetsPage({ session }: { session: Session }) {
   const setPeriodUnit = (unit: BudgetPeriodUnitName) =>
     setParams(new URLSearchParams(budgetsSearch(location.search, unit)), { replace: true });
   const includeArchived = params.get("archived") !== ARCHIVED_LEFT_OUT;
-  const setIncludeArchived = (next: boolean) => {
-    const updated = new URLSearchParams(params);
-    if (next) updated.delete("archived");
-    else updated.set("archived", ARCHIVED_LEFT_OUT);
-    setParams(updated, { replace: true });
-  };
   // On, like the server's default: the question a budget raises is where the
   // rest went, and a page that answered it only when asked would be hiding the
-  // gap.
-  const [includeUnbudgeted, setIncludeUnbudgeted] = useState(true);
+  // gap. Under the key the whole year reads, whose link takes the address along.
+  const includeUnbudgeted = params.get(UNBUDGETED_PARAMETER) !== UNBUDGETED_LEFT_OUT;
+  const putInAddress = (key: string, value: string | null) => {
+    const updated = new URLSearchParams(params);
+    if (value === null) updated.delete(key);
+    else updated.set(key, value);
+    setParams(updated, { replace: true });
+  };
   // One box for both kinds of target, because a budget is about one thing and
   // asking which kind first would be a mode. The value carries its own kind.
   const [target, setTarget] = useState("");
@@ -1935,7 +1937,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
           <input
             type="checkbox"
             checked={includeArchived}
-            onChange={(event) => setIncludeArchived(event.target.checked)}
+            onChange={(event) =>
+              putInAddress("archived", event.target.checked ? null : ARCHIVED_LEFT_OUT)
+            }
           />
           Count spending through archived accounts
         </label>
@@ -1946,7 +1950,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
           <input
             type="checkbox"
             checked={includeUnbudgeted}
-            onChange={(event) => setIncludeUnbudgeted(event.target.checked)}
+            onChange={(event) =>
+              putInAddress(UNBUDGETED_PARAMETER, event.target.checked ? null : UNBUDGETED_LEFT_OUT)
+            }
           />
           Show categories with no budget
         </label>
