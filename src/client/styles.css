@@ -6639,8 +6639,11 @@ polyline.chart-line {
     .budget-year-section span {
       position: static;
     }
+    /* As tall as a target has to be, since the name over it is often a link and
+       the two are one line apart. */
     .budget-year-toggle {
       display: block;
+      min-height: 24px;
       margin-top: 4px;
     }
   }
