@@ -8,8 +8,10 @@ import { createAccount } from "../../src/server/services/accounts.js";
 import { createCategory } from "../../src/server/services/categories.js";
 import { getForecast } from "../../src/server/services/forecast.js";
 import { setPreferences } from "../../src/server/services/preferences.js";
-import { createRecurrence } from "../../src/server/services/recurrences.js";
-import { createTransaction } from "../../src/server/services/transactions.js";
+import { createRecurrence, proposeDueOccurrences } from "../../src/server/services/recurrences.js";
+import { commitStages, createStage, listStages } from "../../src/server/services/staging.js";
+import { createTransaction, getTransaction } from "../../src/server/services/transactions.js";
+import { joinTransfer } from "../../src/server/services/transfer-matches.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
 const integration = describe.skipIf(!process.env.TEST_DATABASE_URL);
@@ -153,6 +155,120 @@ integration("a schedule with a part in another account, in the forecast", () => 
       expectedSpending: "1625",
       expectedIncome: "0",
       occurrences: 0,
+    });
+  });
+
+  it("counts neither of two schedules for lines the loan has of one payment", async () => {
+    const legs = [
+      { accountId: mortgage, amount: "271.20" },
+      { accountId: mortgage, amount: "28.80" },
+    ];
+    for (const { amount } of legs) {
+      await recur(`Principal ${amount}`, {
+        type: "deposit",
+        toAccountId: mortgage,
+        payee: "Home Loan Servicing",
+        amount,
+        categoryId: salary,
+      });
+    }
+    expect(await month()).toMatchObject({ expectedIncome: "300" });
+    await createTransaction(
+      actor,
+      {
+        ...payment(),
+        amount: "1925.00",
+        legs: [...legs, { categoryId: interest, amount: "1625.00" }],
+        date: nextMonth,
+      } as unknown as Parameters<typeof createTransaction>[1],
+      randomUUID(),
+    );
+    expect(await month()).toMatchObject({ expectedIncome: "0", occurrences: 0 });
+  });
+
+  describe("once the other accounts' own lines have gone into its parts", () => {
+    let escrow: string;
+    /** What each account's bank calls its own line, on a day and in words the payment has not. */
+    const lines = () => [
+      { toAccountId: mortgage, payee: "Principal received", amount: "271.20" },
+      { toAccountId: pension, payee: "Pension top-up", amount: "300" },
+      { toAccountId: escrow, payee: "Escrow deposit", amount: "80" },
+    ];
+    const whole = () => ({
+      type: "withdrawal",
+      fromAccountId: checking,
+      payee: "Home Loan Servicing",
+      amount: "2276.20",
+      legs: [
+        ...lines().map(({ toAccountId, amount }) => ({ accountId: toAccountId, amount })),
+        { categoryId: interest, amount: "1625.00" },
+      ],
+    });
+    const nextDay = `${nextMonth.slice(0, 8)}02`;
+    const join = async (entry: string, line: Record<string, unknown>) => {
+      const row = await createStage(actor, {
+        idempotencyKey: randomUUID(),
+        draft: { type: "deposit", date: nextDay, ...line },
+      });
+      await joinTransfer(actor, {
+        stagedId: row.id,
+        expectedVersion: row.version,
+        other: {
+          kind: "committed",
+          id: entry,
+          expectedVersion: (await getTransaction(actor, entry)).version,
+        },
+        idempotencyKey: randomUUID(),
+      });
+    };
+
+    beforeEach(async () => {
+      escrow = (
+        await createAccount(actor, {
+          name: "Escrow",
+          type: "savings",
+          currency: "USD",
+          openingDate: "2026-01-01",
+          openingBalance: "0",
+        } as Parameters<typeof createAccount>[1])
+      ).id;
+    });
+
+    it("counts none of the schedules those lines are what came of", async () => {
+      for (const line of lines()) {
+        await createRecurrence(actor, {
+          name: line.payee,
+          shape: { type: "deposit", ...line, categoryId: salary },
+          schedule: { frequency: "monthly", anchorDate: nextDay },
+        } as unknown as Parameters<typeof createRecurrence>[1]);
+      }
+      const entry = await createTransaction(
+        actor,
+        { ...whole(), date: nextMonth } as unknown as Parameters<typeof createTransaction>[1],
+        randomUUID(),
+      );
+      expect(await month()).toMatchObject({ expectedIncome: "651.2", occurrences: 3 });
+      for (const line of lines()) await join(entry.id, line);
+      expect(await month()).toMatchObject({ expectedIncome: "0", occurrences: 0 });
+    });
+
+    it("still counts a second payment just like it", async () => {
+      // Two loans of one size with one lender, each on a schedule of its own.
+      const first = await recur("First loan", whole());
+      await recur("Second loan", whole());
+      await proposeDueOccurrences(actor, first.id, nextMonth, 1);
+      const [row] = (await listStages(actor, {})).items;
+      const { committed } = (await commitStages(actor, {
+        stagedIds: [row!.id],
+        expectedVersions: { [row!.id]: row!.version },
+        idempotencyKey: randomUUID(),
+      })) as { committed: { transactionId: string }[] };
+      const second = { occurrences: 1, datedEntries: 1 };
+      expect(await month()).toMatchObject(second);
+      for (const line of lines().slice(0, 2)) {
+        await join(committed[0]!.transactionId, line);
+        expect(await month()).toMatchObject(second);
+      }
     });
   });
 });

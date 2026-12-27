@@ -47,7 +47,7 @@ import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { ruleOf } from "./recurrences.js";
 import { periodBuckets } from "./report-sql.js";
-import { legsByTransaction, liveLegs, partAccountIds } from "./transaction-legs.js";
+import { legsByTransaction, liveLegs, partAccountIds, partLines } from "./transaction-legs.js";
 import {
   duplicateClaims,
   halvesOfTransfer,
@@ -367,6 +367,9 @@ function attribute(
   return side.ok ? { attributions, counted, reversal: side.reversal } : { refusal: side.message };
 }
 
+const accountOn = (line: MovedMoney) =>
+  line.type === "deposit" ? line.toAccountId : line.fromAccountId;
+
 /**
  * What a schedule still has to bring, with nothing in it that is here already.
  *
@@ -404,12 +407,13 @@ async function readSchedule(
   // A transfer is two payments, one out of an account and one into another, and
   // each may be expected by a schedule of its own. So it is spoken for half by
   // half, and a split that reaches other accounts is spoken for the same way:
-  // one for the account it is on and one for each of those.
+  // one for the account it is on and one for each part on another.
   type Half = { spoken: boolean };
   const typedAhead = new Map<string, Half[][]>();
   if (active.length > 0) {
     const rows = await getDb()
       .select({
+        id: stagedTransactions.id,
         recurrenceId: stagedTransactions.recurrenceId,
         occurrenceDate: stagedTransactions.occurrenceDate,
         status: stagedTransactions.status,
@@ -478,39 +482,58 @@ async function readSchedule(
       const out: Half = { spoken: false };
       const into: Half = entry.type === "transfer" ? { spoken: false } : out;
       const legs = legsOf.get(entry.id);
-      const parts = new Map(partAccountIds(legs).map((id) => [id, { spoken: false }]));
-      const halfOf = (line: MovedMoney) =>
-        parts.get((line.type === "deposit" ? line.toAccountId : line.fromAccountId) ?? "") ??
-        (line.type === "deposit" ? into : out);
-      const [went, stayed] = (joined.get(entry.id) ?? []).map(({ draft }) => draft);
+      const parts = (legs ?? []).flatMap((leg) =>
+        partLines({ type: entry.type, legs: [leg] }).map((line) => ({
+          line,
+          half: { spoken: false } as Half,
+        })),
+      );
+      /**
+       * What a line on one of the accounts would stand for: the part it is, or
+       * any one of several alike, or all of that account's where it is their sum.
+       */
+      const halvesOf = (line: MovedMoney): Half[][] => {
+        const there = parts.filter((part) => part.line.accountId === accountOn(line));
+        if (!there.length || line.type === "transfer") {
+          return [[line.type === "deposit" ? into : out]];
+        }
+        const its = there.filter(
+          (part) => part.line.type === line.type && decimal(part.line.amount).eq(line.amount),
+        );
+        return its.length ? its.map(({ half }) => [half]) : [there.map(({ half }) => half)];
+      };
+      // Two for a transfer. A split has one for each line that went into a part,
+      // and none for itself: it says its own day and payee still.
+      const records = joined.get(entry.id) ?? [];
       // One that came out of a schedule's own row has stood for that occurrence
       // already, and may not stand for another schedule's as well. Where that
       // row was joined to another record, it stood for the half it was.
       for (const row of proposed.get(entry.id) ?? []) {
-        const was = row.status === "joined" ? went : stayed;
-        for (const half of was ? [halfOf(was)] : [out, into, ...parts.values()]) {
-          half.spoken = true;
-        }
+        const its = row.status === "joined" ? row.id : null;
+        const was = records.find((record) => record.row === its)?.draft;
+        const alike = was && halvesOf(was);
+        const stoodFor = alike
+          ? (alike.find((halves) => halves.every(({ spoken }) => !spoken)) ?? alike[0]!)
+          : [out, into, ...parts.map(({ half }) => half)];
+        for (const half of stoodFor) half.spoken = true;
       }
       const standFor = (key: string, halves: Half[]) => {
         const alike = typedAhead.get(key);
         if (alike) alike.push(halves);
         else typedAhead.set(key, [halves]);
       };
-      for (const was of [null, went, stayed]) {
-        if (was === undefined) continue;
+      for (const was of [null, ...records.map(({ draft }) => draft)]) {
         const { date, payee } = was ?? entry;
         const money = movedMoney({ ...entry, date, payee, amount: left, arrives: arrived, legs });
         // A line joined into a part had the words of that part, and none for the rest.
         if (!was || money.type === "transfer") {
           standFor(transactionHeuristicDuplicateKey(money), [out, into]);
         }
-        const halves: readonly MovedMoney[] =
+        const lines: readonly MovedMoney[] =
           money.type === "transfer" ? halvesOfTransfer(money) : partsElsewhere(money);
-        for (const half of halves) {
-          if (!was || halfOf(was) === halfOf(half)) {
-            standFor(transferHalfKey(half), [halfOf(half)]);
-          }
+        for (const line of lines) {
+          if (was && accountOn(was) !== accountOn(line)) continue;
+          for (const halves of halvesOf(line)) standFor(transferHalfKey(line), halves);
         }
       }
     }

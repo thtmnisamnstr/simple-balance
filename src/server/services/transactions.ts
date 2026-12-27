@@ -3829,17 +3829,20 @@ export async function joinedHalvesOf(
   transfer: { column: JoinedTransfer["column"]; origins: ReadonlyMap<string, string | null> },
 ) {
   const { column, origins } = transfer;
-  const halves = new Map<string, { draft: TransactionDraft; importOrigin: string | null }[]>();
+  /** `row` is the joined row a half went as, and null for the record that was kept. */
+  type JoinedHalf = { row: string | null; draft: TransactionDraft; importOrigin: string | null };
+  const halves = new Map<string, JoinedHalf[]>();
   for (const row of await joinedRowsOf(tx, actor, { column, ids: [...origins.keys()] })) {
     const id = row[column]!;
     halves.set(id, [
       ...(halves.get(id) ?? []),
-      { draft: row.draft as TransactionDraft, importOrigin: row.importOrigin },
+      { row: row.id, draft: row.draft as TransactionDraft, importOrigin: row.importOrigin },
       // The kept record's origin is the transfer's.
       ...(joinedPartOf(row.joinedDraft)
         ? []
         : [
             {
+              row: null,
               draft: row.joinedDraft as TransactionDraft,
               importOrigin: origins.get(id) ?? null,
             },
