@@ -342,6 +342,18 @@ integration("a program calling the HTTP API with a token", () => {
     ]);
   });
 
+  it("is told a name cut short in the middle of an emoji is taken, as any other is", async () => {
+    const cut = "Dinners \ud83c";
+    const make = () =>
+      server.program(tokens.write, "POST", "/api/v1/categories", { name: cut, kind: "expense" });
+    expect((await make()).status).toBe(201);
+    const again = await make();
+    expect([again.status, (await refusal(again)).message]).toEqual([
+      409,
+      expect.stringContaining("already"),
+    ]);
+  });
+
   it("sends JSON like everybody else", async () => {
     const response = await server.request("/api/v1/categories", {
       method: "PUT",

@@ -19,9 +19,17 @@ export const cutText = (value: string, limit: number) =>
 export const listed = (items: readonly string[], word: "and" | "or" = "and") =>
   items.length > 1 ? `${items.slice(0, -1).join(", ")} ${word} ${items.at(-1)}` : items.join("");
 
-/** Locale-independent comparison key for human-facing names. */
+/**
+ * Locale-independent comparison key for human-facing names.
+ *
+ * PostgreSQL's text stores half of an emoji as U+FFFD, so a name compared as it was
+ * sent never finds itself. Only the key says so: a waiting row's JSON refuses half
+ * of one, and a name tidied before it got there would be stored wrong instead.
+ */
 export function normalizeHumanName(value: string) {
-  return cleanHumanName(value).toLowerCase();
+  return cleanHumanName(value)
+    .replace(/\p{Surrogate}/gu, "\uFFFD")
+    .toLowerCase();
 }
 
 /**
