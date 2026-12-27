@@ -10,6 +10,7 @@ import {
   transactionDraftSchema,
 } from "../../shared/domain.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import {
   recurrences,
   stagedTransactions,
@@ -17,6 +18,7 @@ import {
   transactions,
 } from "../db/schema.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
+import { chunksOf } from "./batches.js";
 import { notFound, validationError } from "./errors.js";
 import { isPayee } from "./payee-sql.js";
 import { heldAccountIds, legsByTransaction } from "./transaction-legs.js";
@@ -29,6 +31,7 @@ import {
   serializeRow,
   setIdempotent,
   writeAudit,
+  writeAuditMany,
   type Executor,
 } from "./helpers.js";
 import { cleanHumanName, cutText, nameSearch, normalizeHumanName } from "../../shared/names.js";
@@ -292,6 +295,16 @@ export async function canonicalizeStagedDraftPayee(
   };
 }
 
+const enteredFor = (actor: Actor, payees: string[]) =>
+  and(eq(transactions.userId, actor.userId), inArray(transactions.payee, payees));
+
+const waitingFor = (actor: Actor, payees: string[]) =>
+  and(
+    eq(stagedTransactions.userId, actor.userId),
+    sql`jsonb_typeof(${stagedTransactions.draft} -> 'payee') = 'string'`,
+    inArray(sql<string>`${stagedTransactions.draft} ->> 'payee'`, payees),
+  );
+
 export async function mergePayees(actor: Actor, input: unknown, transaction?: DbTransaction) {
   const parsed = payeeMergeSchema.parse(input);
   const sourcePayees = [...new Set(parsed.sourcePayees)];
@@ -306,6 +319,13 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     targetPayee: parsed.targetPayee,
   };
 
+  // A payee can be on every entry there is, and one transaction renames them all.
+  if (!transaction) {
+    expectRows(
+      (await getDb().$count(transactions, enteredFor(actor, sourcePayees))) +
+        (await getDb().$count(stagedTransactions, waitingFor(actor, sourcePayees))),
+    );
+  }
   return withTransaction(transaction, async (tx) => {
     await lockIdempotencyKey(tx, actor, "payee.merge", parsed.idempotencyKey);
     const existing = await getIdempotent<PayeeMergeResult>(
@@ -323,21 +343,13 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     const transactionRows = await tx
       .select()
       .from(transactions)
-      .where(
-        and(eq(transactions.userId, actor.userId), inArray(transactions.payee, requestedPayees)),
-      )
+      .where(enteredFor(actor, requestedPayees))
       .orderBy(transactions.id)
       .for("update");
     const stagedRows = await tx
       .select()
       .from(stagedTransactions)
-      .where(
-        and(
-          eq(stagedTransactions.userId, actor.userId),
-          sql`jsonb_typeof(${stagedTransactions.draft} -> 'payee') = 'string'`,
-          inArray(sql<string>`${stagedTransactions.draft} ->> 'payee'`, requestedPayees),
-        ),
-      )
+      .where(waitingFor(actor, requestedPayees))
       .orderBy(stagedTransactions.id)
       .for("update");
 
@@ -377,9 +389,7 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
             version: sql`${transactions.version} + 1`,
             updatedAt: now,
           })
-          .where(
-            and(eq(transactions.userId, actor.userId), inArray(transactions.payee, sourcePayees)),
-          )
+          .where(enteredFor(actor, sourcePayees))
           .returning()
       : [];
     const updatedStages = stagedRowsBefore.length
@@ -395,13 +405,7 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
             version: sql`${stagedTransactions.version} + 1`,
             updatedAt: now,
           })
-          .where(
-            and(
-              eq(stagedTransactions.userId, actor.userId),
-              sql`jsonb_typeof(${stagedTransactions.draft} -> 'payee') = 'string'`,
-              inArray(sql<string>`${stagedTransactions.draft} ->> 'payee'`, sourcePayees),
-            ),
-          )
+          .where(waitingFor(actor, sourcePayees))
           .returning()
       : [];
 
@@ -425,15 +429,17 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
       );
 
     const transactionBeforeById = new Map(transactionRowsBefore.map((row) => [row.id, row]));
-    for (const updated of updatedTransactions) {
-      await writeAudit(tx, actor, {
+    await writeAuditMany(
+      tx,
+      actor,
+      updatedTransactions.map((updated) => ({
         entityType: "transaction",
         entityId: updated.id,
         operation: "payee_merge",
         before: auditedRow(transactionBeforeById.get(updated.id)),
         after: auditedRow(updated),
-      });
-    }
+      })),
+    );
     // The fingerprint the queue flags repeats by includes the payee, so renaming
     // one leaves it describing a payee the draft no longer has: two rows that
     // have just become identical stop being reported as repeating each other.
@@ -447,14 +453,14 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
         return key === row.duplicateKey ? null : { id: row.id, key };
       })
       .filter((entry): entry is { id: string; key: string } => entry !== null);
-    if (rekeyed.length) {
-      // One statement over a values list rather than one per row: a merge can
-      // cover the whole queue.
+    // One statement for each batch: a merge can cover every row ever imported,
+    // and a statement takes 65,535 values.
+    for (const chunk of chunksOf(rekeyed)) {
       await tx.execute(sql`
         update staged_transaction as s
         set duplicate_key = v.key
         from (values ${sql.join(
-          rekeyed.map((entry) => sql`(${entry.id}::uuid, ${entry.key}::text)`),
+          chunk.map((entry) => sql`(${entry.id}::uuid, ${entry.key}::text)`),
           sql`, `,
         )}) as v(id, key)
         where s.id = v.id and s.user_id = ${actor.userId}
@@ -462,15 +468,17 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     }
 
     const stagedBeforeById = new Map(stagedRowsBefore.map((row) => [row.id, row]));
-    for (const updated of updatedStages) {
-      await writeAudit(tx, actor, {
+    await writeAuditMany(
+      tx,
+      actor,
+      updatedStages.map((updated) => ({
         entityType: "staged_transaction",
         entityId: updated.id,
         operation: "payee_merge",
         before: auditedRow(stagedBeforeById.get(updated.id)),
         after: auditedRow(updated),
-      });
-    }
+      })),
+    );
 
     // The standing references. A recurrence's shape and a template's draft
     // both carry a payee spelling, and a payee is nothing but its spelling —

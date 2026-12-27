@@ -299,6 +299,54 @@ integration("one person's work and everybody else", { timeout: 30_000 }, () => {
     }
   });
 
+  it.each(["payees", "categories"])(
+    "is not kept waiting by as many people merging %s with a long history",
+    async (kind) => {
+      const merging = await Promise.all(
+        ["one", "two", "three"].map(async (name) => {
+          const { cookie, userId } = await person(`${kind}-${name}`);
+          const { id } = await account(cookie);
+          const [from, onto] = await Promise.all(
+            ["Old name", "New name"].map((called) =>
+              created("/api/v1/categories", { name: called, kind: "expense" }, cookie),
+            ),
+          );
+          await outside.query(
+            `insert into ledger_transaction
+               (user_id, type, date, payee, category_id, source_account_id, source_amount, source_currency)
+             select $1, 'withdrawal', '2026-02-01', case when n = 0 then 'New' else 'Old' end, $2, $3, 1, 'USD'
+             from generate_series(0, 501) n`,
+            [userId, from!.id, id],
+          );
+          const body =
+            kind === "payees"
+              ? { sourcePayees: ["Old"], targetPayee: "New", idempotencyKey: randomUUID() }
+              : {
+                  sourceCategoryIds: [from!.id],
+                  targetCategoryId: onto!.id,
+                  expectedVersions: { [from!.id]: 1 },
+                  targetExpectedVersion: 1,
+                };
+          return { cookie, body };
+        }),
+      );
+      await outside.query("begin");
+      await outside.query("lock table recurrence in exclusive mode");
+      const merges = merging.map(({ cookie, body }) =>
+        deployment.json(`/api/v1/${kind}/merge`, body, cookie),
+      );
+      try {
+        await stuck(1);
+        await everybodyElseIsAnswered();
+      } finally {
+        await outside.query("rollback");
+      }
+      for (const merged of await Promise.all(merges)) {
+        expect(merged.status, await merged.clone().text()).toBe(200);
+      }
+    },
+  );
+
   it("does not lose a deletion to an entry being written at the same moment", async () => {
     const leaver = await person("leaver-writing");
     const { id } = await account(leaver.cookie);

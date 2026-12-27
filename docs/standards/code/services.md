@@ -587,6 +587,14 @@ a recurrence and then the namespaces its rows are staged under, while a payee
 merge held the payees and waited for that recurrence. It reads the row, takes
 the locks, and only then claims it.
 
+Rows have an order of their own, for the writes that share no namespace. A
+merge of categories, one of tags and one of payees each rewrite entries, waiting
+rows, recurring transactions and templates, and a mass delete locks entries
+under account locks alone. So each takes them in that order, and every row of
+one table in one statement by id. Until 0.2.3 a category merge took the splits
+after the other entries, and PostgreSQL could end it as a deadlock beside a mass
+delete or a merge of payees.
+
 A sixth lock now sits in that range and is **not** part of the ordering.
 `lockBillingState` (`src/server/services/helpers.ts:515-531`) is the same
 mechanism for a different purpose: it serializes the read-decide-write in
@@ -606,6 +614,9 @@ edit setting both, which must take them before the template lock;
 `tests/integration/recurrence-scheduler.integration.test.ts` for the scheduler's,
 with a second connection holding the payees ("holds no row while it waits for
 what a merge is holding");
+the first of those files again for the order of rows, with a second connection
+holding the one that comes first ("takes the entries of a category merge in one
+order, split or not" and "takes recurrences before templates in a tag merge");
 `tests/service-transactions.test.ts` for the two orders no recorder can see,
 read from the source — the duplicate fingerprint in `setTransactionDeleted` and
 the order both batches of a commit lock their rows in. `tests/integration/duplicate-lock.integration.test.ts`

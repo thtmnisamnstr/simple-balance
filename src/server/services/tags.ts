@@ -732,6 +732,28 @@ async function retagDrafts(
       );
   }
 
+  // Recurring transactions before templates, the order a merge of categories or
+  // of payees takes the same rows in.
+  const recurrenceRows = await tx
+    .select()
+    .from(recurrences)
+    .where(
+      and(eq(recurrences.userId, actor.userId), carries(recurrences.shape, recurrences.userId)),
+    )
+    .orderBy(recurrences.id)
+    .for("update");
+  // A renamed tag keeps its id, so one that names it by id does not change, and
+  // a change that changes nothing writes nothing.
+  const shapes = recurrenceRows
+    .map((before) => ({ before, after: { ...before, shape: retagged(before.shape) } }))
+    .filter(({ before, after }) => !sameStoredValue(before.shape, after.shape));
+  for (const { after } of shapes) {
+    await tx
+      .update(recurrences)
+      .set({ shape: after.shape, updatedAt: now })
+      .where(and(eq(recurrences.userId, actor.userId), eq(recurrences.id, after.id)));
+  }
+
   const templateRows = await tx
     .select()
     .from(transactionTemplates)
@@ -743,8 +765,6 @@ async function retagDrafts(
     )
     .orderBy(transactionTemplates.id)
     .for("update");
-  // A renamed tag keeps its id, so one that names it by id does not change, and
-  // a change that changes nothing writes nothing.
   const templates = templateRows
     .map((before) => ({ before, after: { ...before, draft: retagged(before.draft) } }))
     .filter(({ before, after }) => !sameStoredValue(before.draft, after.draft));
@@ -755,23 +775,6 @@ async function retagDrafts(
       .where(
         and(eq(transactionTemplates.userId, actor.userId), eq(transactionTemplates.id, after.id)),
       );
-  }
-  const recurrenceRows = await tx
-    .select()
-    .from(recurrences)
-    .where(
-      and(eq(recurrences.userId, actor.userId), carries(recurrences.shape, recurrences.userId)),
-    )
-    .orderBy(recurrences.id)
-    .for("update");
-  const shapes = recurrenceRows
-    .map((before) => ({ before, after: { ...before, shape: retagged(before.shape) } }))
-    .filter(({ before, after }) => !sameStoredValue(before.shape, after.shape));
-  for (const { after } of shapes) {
-    await tx
-      .update(recurrences)
-      .set({ shape: after.shape, updatedAt: now })
-      .where(and(eq(recurrences.userId, actor.userId), eq(recurrences.id, after.id)));
   }
 
   const waiting = changing.filter((row) => row.status === "staged");

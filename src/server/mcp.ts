@@ -99,6 +99,7 @@ import { log } from "./log.js";
 import {
   createCategory,
   deleteCategory,
+  expectFiled,
   getCategory,
   listCategorySummaries,
   listDuplicateCategories,
@@ -2919,11 +2920,12 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         annotations: unrecoverableAnnotations,
       },
       ({ idempotencyKey, ...input }) =>
-        runTool(() =>
-          runIdempotentMcpMutation(actor, "category.merge", idempotencyKey, input, (tx) =>
+        runTool(async () => {
+          await expectFiled(actor, input.sourceCategoryIds);
+          return runIdempotentMcpMutation(actor, "category.merge", idempotencyKey, input, (tx) =>
             mergeCategories(actor, input, tx),
-          ),
-        ),
+          );
+        }),
     );
     server.registerTool(
       "update_tag",

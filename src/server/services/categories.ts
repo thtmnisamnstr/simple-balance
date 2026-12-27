@@ -8,6 +8,7 @@ import {
   categoryUpdateSchema,
 } from "../../shared/domain.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import {
   auditEvents,
   categories,
@@ -24,6 +25,7 @@ import {
   type CategoryRow,
 } from "../db/schema.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
+import { chunksOf } from "./batches.js";
 import { conflict, duplicate, notFound, staleVersion, validationError } from "./errors.js";
 import {
   auditedRow,
@@ -1271,6 +1273,55 @@ export type CategoryMergeResult = {
   updatedStagedTransactionCount: number;
 };
 
+const listOf = (ids: readonly string[]) =>
+  sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+
+const filedUnder = (actor: Actor, ids: readonly string[]) => ({
+  entries: and(
+    eq(transactions.userId, actor.userId),
+    or(
+      inArray(transactions.categoryId, [...ids]),
+      // The person said again and not the entry's own column, which a cluster
+      // does not see as one shard's inside an `or`.
+      sql`exists (
+        select 1 from transaction_leg l
+        where l.user_id = ${actor.userId}
+          and l.transaction_id = ${transactions.id}
+          and l.category_id in (${listOf(ids)})
+      )`,
+    ),
+  ),
+  waiting: and(
+    eq(stagedTransactions.userId, actor.userId),
+    or(
+      inArray(sql<string>`${stagedTransactions.draft} ->> 'categoryId'`, [...ids]),
+      sql`exists (
+        select 1
+        from jsonb_array_elements(
+          case
+            when jsonb_typeof(${stagedTransactions.draft} -> 'legs') = 'array'
+              then ${stagedTransactions.draft} -> 'legs'
+            else '[]'::jsonb
+          end
+        ) as leg
+        where leg ->> 'categoryId' in (${listOf(ids)})
+      )`,
+    ),
+  ),
+});
+
+/** A category can be on every entry there is, and one transaction refiles them all. */
+export const expectFiled = async (actor: Actor, ids: readonly string[]) => {
+  const { entries, waiting } = filedUnder(actor, ids);
+  expectRows(
+    (await getDb().$count(transactions, entries)) +
+      (await getDb().$count(stagedTransactions, waiting)),
+  );
+};
+
 export async function mergeCategories(
   actor: Actor,
   input: unknown,
@@ -1302,6 +1353,8 @@ export async function mergeCategories(
     sourceCategoryIds,
     targetCategoryId: parsed.targetCategoryId,
   };
+
+  if (!transaction) await expectFiled(actor, sourceCategoryIds);
 
   return withTransaction(transaction, async (tx) => {
     if (parsed.idempotencyKey !== undefined) {
@@ -1349,41 +1402,26 @@ export async function mergeCategories(
       return source;
     });
 
-    const transactionRowsBefore = await tx
-      .select()
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, actor.userId),
-          inArray(transactions.categoryId, sourceCategoryIds),
-        ),
-      )
-      .orderBy(transactions.id)
-      .for("update");
+    const sourceIdList = listOf(sourceCategoryIds);
     // A split files its money by leg, so the rows answering to a merged
     // category are found through the legs as well as through the column. A leg
     // still pointing at a source when the delete below runs breaks its foreign
     // key, taking the whole merge with it.
-    const sourceIdList = sql.join(
-      sourceCategoryIds.map((id) => sql`${id}`),
-      sql`, `,
-    );
-    const legTransactionRowsBefore = await tx
+    //
+    // Both at once and in id order, as a mass delete and a payee merge take the
+    // same rows, or each could hold one the other is waiting for.
+    const { entries, waiting } = filedUnder(actor, sourceCategoryIds);
+    const rowsBefore = await tx
       .select()
       .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, actor.userId),
-          sql`exists (
-            select 1 from transaction_leg l
-            where l.user_id = ${transactions.userId}
-              and l.transaction_id = ${transactions.id}
-              and l.category_id in (${sourceIdList})
-          )`,
-        ),
-      )
+      .where(entries)
       .orderBy(transactions.id)
       .for("update");
+    // A split never has a category of its own, so a row is in one of these.
+    const [transactionRowsBefore, legTransactionRowsBefore] = [
+      rowsBefore.filter((row) => row.categoryId !== null),
+      rowsBefore.filter((row) => row.categoryId === null),
+    ];
     // Read before the rewrite, for the audit entries below: the label on a leg
     // is all a merge changes about most splits, and no column of the row says so.
     const legsBefore = await legsByTransaction(
@@ -1398,33 +1436,13 @@ export async function mergeCategories(
     // where it reports one.
     assertAccountsWritable(
       await accountFreeze(tx, actor),
-      [...transactionRowsBefore, ...legTransactionRowsBefore].flatMap((row) =>
-        heldAccountIds(row, legsBefore.get(row.id)),
-      ),
+      rowsBefore.flatMap((row) => heldAccountIds(row, legsBefore.get(row.id))),
       sourceCategoryIds.length > 1 ? "categories" : undefined,
     );
     const stagedRowsBefore = await tx
       .select()
       .from(stagedTransactions)
-      .where(
-        and(
-          eq(stagedTransactions.userId, actor.userId),
-          or(
-            inArray(sql<string>`${stagedTransactions.draft} ->> 'categoryId'`, sourceCategoryIds),
-            sql`exists (
-              select 1
-              from jsonb_array_elements(
-                case
-                  when jsonb_typeof(${stagedTransactions.draft} -> 'legs') = 'array'
-                    then ${stagedTransactions.draft} -> 'legs'
-                  else '[]'::jsonb
-                end
-              ) as leg
-              where leg ->> 'categoryId' in (${sourceIdList})
-            )`,
-          )!,
-        ),
-      )
+      .where(waiting)
       .orderBy(stagedTransactions.id)
       .for("update");
 
@@ -1461,7 +1479,7 @@ export async function mergeCategories(
           )
           .returning()
       : [];
-    let updatedLegTransactions: typeof legTransactionRowsBefore = [];
+    const updatedLegTransactions: typeof legTransactionRowsBefore = [];
     if (legTransactionRowsBefore.length) {
       await tx
         .update(transactionLegs)
@@ -1475,25 +1493,33 @@ export async function mergeCategories(
       // The version has to move with the label. A mass edit describes the set
       // it is about to change by id and version, so a leg relabeled underneath
       // one would leave that description agreeing about a row that changed.
-      updatedLegTransactions = await tx
-        .update(transactions)
-        .set({
-          version: sql`${transactions.version} + 1`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(transactions.userId, actor.userId),
-            inArray(
-              transactions.id,
-              legTransactionRowsBefore.map((row) => row.id),
-            ),
-          ),
-        )
-        .returning();
+      // A batch of rows to a statement, here and for the queue below, because a
+      // category can be on every row ever imported and one takes 65,535 values.
+      for (const chunk of chunksOf(legTransactionRowsBefore)) {
+        updatedLegTransactions.push(
+          ...(await tx
+            .update(transactions)
+            .set({
+              version: sql`${transactions.version} + 1`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(transactions.userId, actor.userId),
+                inArray(
+                  transactions.id,
+                  chunk.map((row) => row.id),
+                ),
+              ),
+            )
+            .returning()),
+        );
+      }
     }
-    const updatedStages = stagedRowsBefore.length
-      ? await tx
+    const updatedStages: typeof stagedRowsBefore = [];
+    for (const chunk of chunksOf(stagedRowsBefore)) {
+      updatedStages.push(
+        ...(await tx
           .update(stagedTransactions)
           .set({
             draft: recategorized(stagedTransactions.draft, sourceCategoryIds, target.id),
@@ -1505,12 +1531,13 @@ export async function mergeCategories(
               eq(stagedTransactions.userId, actor.userId),
               inArray(
                 stagedTransactions.id,
-                stagedRowsBefore.map((row) => row.id),
+                chunk.map((row) => row.id),
               ),
             ),
           )
-          .returning()
-      : [];
+          .returning()),
+      );
+    }
 
     // And what an entry said before it was joined into a transfer, which is
     // where undoing the join looks. It is never a split.
@@ -1798,7 +1825,7 @@ export async function mergeCategories(
       [...transactionRowsBefore, ...legTransactionRowsBefore].map((row) => [row.id, row]),
     );
     const stagedBeforeById = new Map(stagedRowsBefore.map((row) => [row.id, row]));
-    // The merge itself is set-based: every update above is one statement. The
+    // The merge itself is set-based: a statement a batch at the most. The
     // audit trail it leaves has one row per affected transaction, and writing
     // those one insert at a time made a merge of a well-used category cost
     // tens of thousands of sequential round trips more than the merge did.

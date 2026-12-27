@@ -1,3 +1,4 @@
+import { Client as PgClient } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
@@ -51,7 +52,8 @@ vi.mock("../../src/server/services/helpers.js", async (importOriginal) => {
 });
 
 const { createAccount } = await import("../../src/server/services/accounts.js");
-const { createCategory } = await import("../../src/server/services/categories.js");
+const { createCategory, mergeCategories } = await import("../../src/server/services/categories.js");
+const { listTags, mergeTags } = await import("../../src/server/services/tags.js");
 const { bulkEditStages, createStage, updateStage } =
   await import("../../src/server/services/staging.js");
 const { createTransaction, setTransactionDeleted, updateTransaction } =
@@ -206,5 +208,119 @@ integration("moving off a category", () => {
       idempotencyKey: key(),
     });
     expect(order.slice(0, 3), order.join(" → ")).toEqual(["account", "category", "template"]);
+  });
+
+  /**
+   * Rows as well as namespaces. A merge of categories, one of tags and one of
+   * payees share no namespace, and each rewrites entries, recurrences and
+   * templates, so what keeps two of them apart is taking those rows in one
+   * order: entries by id, then recurrences, then templates. Another connection
+   * holds the row that comes first, as the other merge would. Whatever comes
+   * after it has to be free still, or each is waiting for the other.
+   */
+  const freeWhileItWaits = async (
+    first: { table: string; id: string },
+    after: { table: string; id: string },
+    merge: () => Promise<unknown>,
+  ) => {
+    const other = new PgClient({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      const hold = ({ table, id }: { table: string; id: string }) =>
+        other.query(`select id from ${table} where user_id = $1 and id = $2 for update nowait`, [
+          actor.userId,
+          id,
+        ]);
+      await other.query("begin");
+      await hold(first);
+      const merging = merge();
+      await expect
+        .poll(async () => {
+          const { rows } = await other.query(
+            "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+          );
+          return rows.length;
+        })
+        .toBeGreaterThan(0);
+      const taken = await hold(after).then(
+        () => "free",
+        (error: Error) => error.message,
+      );
+      await other.query("rollback");
+      await merging;
+      expect(taken).toBe("free");
+    } finally {
+      await other.end();
+    }
+  };
+
+  it("takes the entries of a category merge in one order, split or not", async () => {
+    const source = await createCategory(actor, { name: `Source ${key()}`, kind: "expense" });
+    const target = await createCategory(actor, { name: `Target ${key()}`, kind: "expense" });
+    const enter = async (split: boolean) => {
+      const payee = `Merged ${key()}`;
+      const { id } = await createTransaction(
+        actor,
+        split
+          ? {
+              ...withdrawal(null),
+              payee,
+              legs: [{ categoryId: source.id, amount: "1.00" }, { amount: "3.00" }],
+            }
+          : { ...withdrawal(source.id), payee },
+        key(),
+      );
+      return { table: "ledger_transaction", id };
+    };
+    // Ids are random, so entries are made until a split comes before one that is not.
+    const whole = await enter(false);
+    let split = await enter(true);
+    while (split.id > whole.id) split = await enter(true);
+    await freeWhileItWaits(split, whole, () =>
+      mergeCategories(actor, {
+        sourceCategoryIds: [source.id],
+        targetCategoryId: target.id,
+        expectedVersions: { [source.id]: source.version },
+        targetExpectedVersion: target.version,
+      }),
+    );
+  });
+
+  it("takes recurrences before templates in a tag merge, as the other merges do", async () => {
+    await createTransaction(
+      actor,
+      { ...withdrawal(null), payee: "Tagged", tagNames: ["Old", "New"] },
+      key(),
+    );
+    const { items } = await listTags(actor);
+    const [from, to] = ["Old", "New"].map((name) => items.find((tag) => tag.name === name)!);
+    const shape = {
+      type: "withdrawal" as const,
+      payee: "Landlord",
+      fromAccountId: accountId,
+      amount: "9.00",
+      tagIds: [from!.id],
+    };
+    const recurrence = await createRecurrence(actor, {
+      name: `Tagged ${key()}`,
+      shape,
+      schedule: { frequency: "monthly", anchorDate: "2026-02-01" },
+    });
+    const template = await createTransactionTemplate(actor, {
+      name: `Tagged ${key()}`,
+      draft: shape,
+    });
+    await freeWhileItWaits(
+      { table: "recurrence", id: recurrence.id },
+      { table: "transaction_template", id: template.id },
+      () =>
+        mergeTags(actor, {
+          sourceTagIds: [from!.id],
+          targetTagId: to!.id,
+          expectedVersions: { [from!.id]: from!.version },
+          targetExpectedVersion: to!.version,
+          idempotencyKey: key(),
+        }),
+    );
   });
 });
