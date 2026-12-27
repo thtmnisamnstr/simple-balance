@@ -460,6 +460,47 @@ integration("changing budgets part-way", () => {
       expect(await june()).toEqual(["2026-06 200", "2026-06 400"]);
     });
 
+    it("leaves none behind whichever of two goes back first", async () => {
+      const { books, dining, move, june } = await two();
+      const first = await moveBudgetAmount(books.actor, move());
+      const second = await moveBudgetAmount(books.actor, move({ amount: "25.00" }));
+      await undoBudgetMove(books.actor, first.id);
+      expect(await june()).toEqual(["2026-06 175", "2026-06 425"]);
+      await undoBudgetMove(books.actor, second.id);
+      expect(await june()).toEqual(["2026-06 200", "2026-06 400"]);
+      expect(await listBudgetEntries(books.actor)).toEqual([]);
+      const [plan] = (await listBudgetPlans(books.actor)).filter(
+        ({ categoryId }) => categoryId === dining.id,
+      );
+      await updateBudgetPlan(books.actor, plan!.id, {
+        amount: "250.00",
+        expectedVersion: plan!.version,
+      });
+      expect(await june()).toEqual(["2026-06 250", "2026-06 400"]);
+    });
+
+    it("writes down what the month plans once it is back, where its budget has changed", async () => {
+      const { books, dining, move, june } = await two();
+      const moved = await moveBudgetAmount(books.actor, move());
+      const [plan] = (await listBudgetPlans(books.actor)).filter(
+        ({ categoryId }) => categoryId === dining.id,
+      );
+      await updateBudgetPlan(books.actor, plan!.id, {
+        amount: "250.00",
+        expectedVersion: plan!.version,
+      });
+      await undoBudgetMove(books.actor, moved.id);
+      expect(await june()).toEqual(["2026-06 250", "2026-06 400"]);
+      const events = await getDb()
+        .select({ operation: auditEvents.operation, after: auditEvents.after })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.userId, books.actor.userId), eq(auditEvents.entityId, moved.id)));
+      expect(events.find(({ operation }) => operation === "budgetMove.undo")!.after).toMatchObject({
+        from: { before: "150", after: "250" },
+        to: { before: "450", after: "400" },
+      });
+    });
+
     it("goes back by the amount, keeping what was changed since", async () => {
       const { books, dining, groceries, move, june } = await two();
       await books.only({ categoryId: groceries.id }, "2026-06-01", "410.00");

@@ -88,8 +88,8 @@ type RecordedMove = {
   periodStart: string;
   currency: string;
   amount: string;
-  from: MoveSide & { hadItsOwn: boolean };
-  to: MoveSide & { hadItsOwn: boolean };
+  from: MoveSide;
+  to: MoveSide;
 };
 
 export type BudgetMoveView = PeriodView & {
@@ -298,14 +298,12 @@ export async function moveBudgetAmount(
         name: from.name,
         before: source.planned,
         after: canonicalDecimal(decimal(source.planned).minus(amount)),
-        hadItsOwn: source.entry !== null,
       },
       to: {
         ...subjectsOf(columnsOf(to)),
         name: to.name,
         before: destination.planned,
         after: canonicalDecimal(decimal(destination.planned).plus(amount)),
-        hadItsOwn: destination.entry !== null,
       },
     };
     await plan(tx, actor, from, place, source.entry, move.from.after);
@@ -327,14 +325,68 @@ const columnsOf = (side: Side) =>
   side.kind === "group" ? { groupId: side.id } : { categoryId: side.id };
 
 /**
+ * Whether an amount is only what moves have left, and this is the last of them.
+ *
+ * A move writes no entry of the amount's own into the history, so one that has
+ * any was set, changed or brought in by somebody. Which of the moves made the
+ * amount says nothing: they may go back in any order.
+ */
+async function leftByThisMoveAlone(
+  tx: DbTransaction,
+  actor: Actor,
+  {
+    id: entryId,
+    categoryId,
+    groupId,
+    currency,
+    periodUnit,
+    periodStart,
+    createdAt,
+  }: BudgetEntryRow,
+  moveId: string,
+) {
+  const about = { categoryId, groupId };
+  const { rows } = await tx.execute(sql`
+    select 1
+    from audit_event e
+    where e.user_id = ${actor.userId}
+      and e.entity_type = 'budget_entry'
+      and e.entity_id = ${entryId}
+    union all
+    select 1
+    from audit_event m
+    where m.user_id = ${actor.userId}
+      and m.entity_type = ${ENTITY}
+      and m.operation = ${MOVED}
+      and m.entity_id <> ${moveId}
+      and m.created_at >= ${createdAt}
+      and m.after @> ${JSON.stringify({ periodUnit, periodStart, currency })}::jsonb
+      and (
+        m.after->'from' @> ${JSON.stringify(about)}::jsonb
+        or m.after->'to' @> ${JSON.stringify(about)}::jsonb
+      )
+      and not exists (
+        select 1
+        from audit_event b
+        where b.user_id = m.user_id
+          and b.entity_type = m.entity_type
+          and b.entity_id = m.entity_id
+          and b.operation = ${MOVED_BACK}
+      )
+    limit 1
+  `);
+  return rows.length === 0;
+}
+
+/**
  * The same amount, moved the other way.
  *
  * Worked out from what each side plans now rather than put back to what it was,
  * because somebody may have changed one of them since, and a move is about the
- * amount and not about the two figures it happened to leave. Where nothing has
- * changed the two are the same, and then an amount this move was the first to
- * set comes off again: left there, it would say what the standing budget says
- * and go on saying it after that budget was changed.
+ * amount and not about the two figures it happened to leave. An amount that
+ * nobody set and no other move is still in comes off again: left there, it
+ * would say what the standing budget says and go on saying it after that budget
+ * was changed.
  */
 export async function undoBudgetMove(
   actor: Actor,
@@ -383,22 +435,27 @@ export async function undoBudgetMove(
       from: canonicalDecimal(decimal(source.planned).plus(amount)),
       to: canonicalDecimal(decimal(destination.planned).minus(amount)),
     };
-    const settle = async (
-      side: Side,
-      was: RecordedMove["from"],
-      entry: BudgetEntryRow | null,
-      next: string,
-    ) => {
-      if (entry !== null && !was.hadItsOwn && decimal(next).cmp(was.before) === 0) {
-        await tx
-          .delete(budgetEntries)
-          .where(and(eq(budgetEntries.userId, actor.userId), eq(budgetEntries.id, entry.id)));
-        return;
+    /** What the side plans afterward, or null where no budget stands for the period anymore. */
+    const settle = async (side: Side, entry: BudgetEntryRow | null, next: string) => {
+      if (entry === null || !(await leftByThisMoveAlone(tx, actor, entry, id))) {
+        await plan(tx, actor, side, place, entry, next);
+        return next;
       }
-      await plan(tx, actor, side, place, entry, next);
+      await tx
+        .delete(budgetEntries)
+        .where(and(eq(budgetEntries.userId, actor.userId), eq(budgetEntries.id, entry.id)));
+      return plannedIn(tx, actor, its, side, place).then(
+        ({ planned }) => planned,
+        (error: unknown) => {
+          if (error instanceof AppError) return null;
+          throw error;
+        },
+      );
     };
-    await settle(from, move.from, source.entry, after.from);
-    await settle(to, move.to, destination.entry, after.to);
+    const settled = {
+      from: await settle(from, source.entry, after.from),
+      to: await settle(to, destination.entry, after.to),
+    };
     await writeAudit(tx, actor, {
       operation: MOVED_BACK,
       entityType: ENTITY,
@@ -406,8 +463,8 @@ export async function undoBudgetMove(
       before: move,
       after: {
         ...move,
-        from: { ...move.from, before: source.planned, after: after.from },
-        to: { ...move.to, before: destination.planned, after: after.to },
+        from: { ...move.from, before: source.planned, after: settled.from },
+        to: { ...move.to, before: destination.planned, after: settled.to },
       },
     });
     return moveView(its.monthStarts, id, move, made.createdAt, true);
