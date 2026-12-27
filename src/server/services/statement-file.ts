@@ -6,7 +6,7 @@ import {
   type CsvRowAccount,
   type CsvSampleRow,
 } from "../../shared/csv.js";
-import type { Actor } from "../../shared/domain.js";
+import { positiveDecimalStringSchema, type Actor } from "../../shared/domain.js";
 import { cleanHumanName, cutText, normalizeHumanName } from "../../shared/names.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import {
@@ -403,7 +403,14 @@ function statementDraft(
     ...accounts.flatMap((account) => ("issue" in account ? [account.issue] : [])),
   ];
   const [own, other] = accounts.map((account) => ("id" in account ? account : undefined));
-  const unsigned = row.amount?.replace(/^-/, "");
+  // What the file contradicts is left blank rather than carried, as a CSV's is: a
+  // row is checked again whenever it is edited, and a full one would pass then
+  // without anybody having answered. An amount nothing could read stays, for the
+  // form to ask about.
+  const about = (field: string) => problems.some((problem) => problem.field === field);
+  const written = row.amount?.replace(/^-/, "");
+  const unsigned =
+    about("amount") && positiveDecimalStringSchema.safeParse(written).success ? undefined : written;
   const [reference, otherReference] = [row.bank_reference, row.other_reference].map((each) =>
     each && identifying.has(each) ? each : null,
   );
@@ -438,9 +445,8 @@ function statementDraft(
   } else {
     const out = row.amount?.startsWith("-");
     candidate = {
-      ...(out
-        ? { type: "withdrawal", fromAccountId: own?.id }
-        : { type: "deposit", toAccountId: own?.id }),
+      ...(about("type") ? {} : { type: out ? "withdrawal" : "deposit" }),
+      ...(out ? { fromAccountId: own?.id } : { toAccountId: own?.id }),
       amount: unsigned,
       ...common,
     };

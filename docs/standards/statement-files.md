@@ -78,6 +78,11 @@ as `raw_data` the way the file had it.
   `CdtDbtInd` alone gives camt.053 its sign, `TRNTYPE` never gives OFX one, and a
   sign beside a direction is two answers to one question, so it stages asking
   too.
+- **What a line contradicts is left blank in its row.** A line in another
+  currency than its account has no amount in it, and one that does not say which
+  way it went has no type, and the row says why. A row is checked again when it
+  is edited or committed, and a full one would pass then with nobody having
+  answered.
 - **A day is the day the bank wrote.** `20260301000000[-5:EST]` is March 1, and
   is not moved into anybody's timezone.
 - **Which days a file covers is kept beside its lines.** `BANKTRANLIST`'s

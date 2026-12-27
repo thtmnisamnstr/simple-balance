@@ -336,7 +336,7 @@ export function interpretStatement(
     if (line.currency && place?.currency && line.currency !== place.currency) {
       problems.push({
         field: "amount",
-        message: `This line is in ${line.currency} and its account is in ${place.currency}. Enter what the account was charged.`,
+        message: `This line is ${figure ? unsigned(figure) : "in"} ${line.currency} and its account is in ${place.currency}. Enter what the account was charged.`,
       });
     }
     const amount = figure && line.direction === "out" ? negated(figure) : figure;

@@ -526,6 +526,49 @@ integration("a bank's own statement file", () => {
     await expect(commitAll(actor, staged.stagedIds)).rejects.toThrow(/not both/);
   });
 
+  it("never commits a line that contradicts its account until somebody answers it", async () => {
+    // OFX says so where a line's amount is not in the account's own currency.
+    const abroad = ofxFile([
+      {
+        account: "AAA",
+        lines: [{ date: "2026-03-01", amount: "-50.00", id: "X1", name: "Hotel" }],
+      },
+    ]).replace("<NAME>Hotel", "<CURRENCY><CURRATE>1.1<CURSYM>EUR</CURRENCY><NAME>Hotel");
+    const oneWay = camtFile("DE1", [
+      { date: "2026-03-01", amount: "-50.00", id: "C1", name: "Hotel" },
+    ]).replace("<CdtDbtInd>DBIT</CdtDbtInd>", "");
+    for (const [file, asks, blank, answer, came] of [
+      [abroad, /50\.00 EUR.*its account is in USD/, "amount", { amount: "54.31" }, -54.31],
+      [oneWay, /came in or went out/, "type", { type: "deposit" }, 50],
+    ] as const) {
+      const actor = await person();
+      const name = blank === "amount" ? "AAA" : "DE1";
+      await account(actor, name, { currency: blank === "amount" ? "USD" : "EUR" });
+      const { sample, stagedIds } = await stage(actor, file);
+      expect(sample[0]!.issues.map(({ message }) => message)).toEqual([
+        expect.stringMatching(asks),
+      ]);
+      expect(sample[0]!.partial).toMatchObject({ payee: "Hotel", date: "2026-03-01" });
+      await expect(commitAll(actor, stagedIds)).rejects.toMatchObject({
+        details: { id: stagedIds[0], issues: [expect.objectContaining({ field: blank })] },
+      });
+      const row = await getStage(actor, stagedIds[0]!);
+      const edited = await updateStage(actor, row.id, {
+        expectedVersion: row.version,
+        draft: { ...row.draft, notes: "Trip" },
+      });
+      expect(edited.validationIssues).toEqual([expect.objectContaining({ field: blank })]);
+      await expect(commitAll(actor, stagedIds)).rejects.toThrow(/complete/);
+      expect(await balances(actor)).toEqual({ [name]: 0 });
+      await updateStage(actor, row.id, {
+        expectedVersion: edited.version,
+        draft: { ...edited.draft, ...answer },
+      });
+      await commitAll(actor, stagedIds);
+      expect(await balances(actor)).toEqual({ [name]: came });
+    }
+  });
+
   it("refuses an investment statement in words, and a file of another kind", async () => {
     const actor = await person();
     const investments =
