@@ -293,7 +293,7 @@ names that account where a change to the leg changes what was agreed.
 
 `update_account_balance` is the same without a statement: say what the account
 holds on a day and the difference is recorded, or nothing is where the books
-already agree.
+already agree. Said again for the same day, it replaces what was said before.
 
 **A finished reconciliation goes on being true or stops, and says which.** Its
 `difference` is worked out each time it is read, so an entry it ticked that is

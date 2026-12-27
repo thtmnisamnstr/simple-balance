@@ -670,7 +670,21 @@ integration("agreeing an account with its bank", () => {
         balanceSetTo: { date: "2026-11-30", balance: "950" },
         unreconciledCount: null,
       });
-      expect(await history(set.id)).toEqual(["set_balance"]);
+      expect(await history(set.id)).toEqual(["set_balance", "delete"]);
+      expect(await history(same.id)).toEqual(["set_balance"]);
+    });
+
+    it("is what was last said of a day, and a day before it is still agreed", async () => {
+      const before = await state("990", "2026-11-29");
+      const morning = await state("950", "2026-11-30");
+      const evening = await state("935", "2026-11-30");
+      expect((await listReconciliations(actor, checking, {})).items).toMatchObject([
+        { id: evening.id, statementBalance: "935", difference: "0" },
+        { id: before.id, statementBalance: "990", difference: "0" },
+      ]);
+      await expect(getReconciliation(actor, morning.id)).rejects.toThrow("not found");
+      expect((await getAccount(actor, checking)).balance).toBe("935");
+      expect((await listTransactions(actor, {})).items).toHaveLength(3);
     });
 
     it("is written once under one key, and never for a day to come or before the account", async () => {

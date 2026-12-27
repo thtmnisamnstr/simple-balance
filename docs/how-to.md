@@ -459,6 +459,9 @@ For cash in a drawer, or an account you do not keep every entry for:
 3. The form says what your books have for that day and the entry it will record.
    Press **Update balance**.
 
+If you got it wrong, or it changed later that day, set it again. The last one you
+set for a day is the one that counts.
+
 ### Adjustments in a CSV
 
 A CSV exported from Simple Balance says `yes` for these entries in its

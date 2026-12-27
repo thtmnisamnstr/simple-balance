@@ -1505,6 +1505,28 @@ export async function setStatedBalance(
     const adjustment = adjusted
       ? await postAdjustment(tx, actor, accountId, date, difference)
       : undefined;
+    // An account holds one balance at the end of a day. Kept, what was said of
+    // it before would read as out by the correction, and putting that right
+    // would undo this.
+    const replaced = await tx
+      .delete(reconciliations)
+      .where(
+        and(
+          eq(reconciliations.userId, actor.userId),
+          eq(reconciliations.accountId, accountId),
+          eq(reconciliations.kind, "stated"),
+          eq(reconciliations.statementDate, date),
+        ),
+      )
+      .returning();
+    for (const before of replaced) {
+      await writeAudit(tx, actor, {
+        entityType: "reconciliation",
+        entityId: before.id,
+        operation: "delete",
+        before: serializeRow(before),
+      });
+    }
     const [record] = await tx
       .insert(reconciliations)
       .values({
@@ -1676,9 +1698,6 @@ const sameAsFile = (actor: Actor, accountId: string, record: FileReconciliation)
     eq(reconciliations.accountId, accountId),
     eq(reconciliations.kind, record.kind),
     eq(reconciliations.statementDate, record.statementDate),
-    ...(record.kind === "stated"
-      ? [eq(reconciliations.statementBalance, record.statementBalance)]
-      : []),
   );
 
 /**
