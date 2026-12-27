@@ -733,10 +733,10 @@ as one, or not at all.
 **A character the database cannot hold no longer stops an import.** Half an
 emoji in a bank's file, or the null characters of one saved as UTF-16 without
 its mark, was answered with an internal error and took the whole file with it.
-The half is written as � and the nulls are left out. In a name, a note or
-anything else a person or a program sends, it is refused with that as the
-reason. A long name from a bank file is never cut through an emoji, and one an
-agent cut that way is still found by its name.
+The half is written as � and the nulls are left out. A waiting row an agent
+sends with either is refused, with that as the reason. A long name from a bank
+file is never cut through an emoji, and one an agent cut that way is found again
+by its name.
 
 **A stray quote mark no longer costs you the whole file.** One in a bank's CSV
 runs every line up to the next quote together into a single enormous payee, and
