@@ -292,7 +292,10 @@ once. It is one function for a CSV, an OFX and a QIF.
 
 Two digits first may be the year. `26/01/02` is one, and `dateReadings` offers it
 only where reading the column that way puts its days closer together than the
-others do, because a file covers a few months and not a few decades.
+others do, because a file covers a few months and not a few decades. A file of
+one day, or of the same day in several months, is as short either way, and there
+it is offered where its last day has come and the other reading's is longer ago
+or has not: statements are of late, and `26/08/28` is not a day in 2028.
 
 The two are not treated alike when the file leaves them open, because the wrong
 answers are not alike. An order nobody chose is **refused** at the stage, naming

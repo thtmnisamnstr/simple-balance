@@ -163,4 +163,14 @@ it("takes two digits first for a year only where that makes the file fewer days 
   // One day either way: a question where year first is the later of the two.
   expect(ways("26/03/04", "26/03/04")).toEqual(["YMD", "DMY"]);
   expect(ways("31/12/25")).toEqual(["DMY"]);
+  // And where the other day has not come, which is no day for a statement.
+  expect(ways("26/08/28")).toEqual(["YMD", "DMY"]);
+  // One day of each month, as interest is paid, is as short either way too, and
+  // a leap day apart in 2024.
+  expect(ways("26/01/09", "26/02/09", "26/03/09")).toEqual(["YMD", "DMY"]);
+  expect(ways("24/01/25", "24/03/25")).toEqual(["DMY"]);
+  expect(ways("24/01/09", "24/03/09")).toEqual(["YMD", "DMY"]);
+  expect(ways("15/01/26", "15/02/26", "15/03/26")).toEqual(["DMY"]);
+  // A blank or a word first says nothing about the days under it.
+  expect(ways("Pending", "26/03/04")).toEqual(["YMD", "DMY"]);
 });

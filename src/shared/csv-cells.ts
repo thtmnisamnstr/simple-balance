@@ -274,17 +274,16 @@ export function readings<Way extends string>(
   return { ways: best && differ.length ? possible : possible.slice(0, 1), example };
 }
 
-/** How many days lie between the first and the last of these, read one way. */
-function spanOf(values: readonly string[], read: (value: string) => string | null) {
+function daysOf(values: readonly string[], read: (value: string) => string | null) {
   const days = values.flatMap((value) => {
     const day = read(value);
     return day ? [Date.parse(day)] : [];
   });
-  return (
-    days.reduce((most, day) => Math.max(most, day), -Infinity) -
-    days.reduce((least, day) => Math.min(least, day), Infinity)
-  );
+  const last = days.reduce((most, day) => Math.max(most, day), -Infinity);
+  return { last, span: last - days.reduce((least, day) => Math.min(least, day), Infinity) };
 }
+
+const A_DAY = 86_400_000;
 
 /**
  * How a column of dates may be read.
@@ -301,14 +300,20 @@ export function dateReadings(
   const all = readings(values, csvDateFormats, read);
   const [first, ...others] = all.ways;
   if (first !== "YMD" || !others.length) return all;
-  const span = (format: CsvDateFormat) => spanOf(values, (value) => read(value, format));
-  const yearFirst = span("YMD");
-  if (!others.some((format) => span(format) <= yearFirst)) return all;
-  // A file of one day is as short whichever way it is read. Statements are of
-  // late, so year first is still a question where it is the later of the two
-  // days and has come: `26/03/04` was taken for 2004 without a word.
-  const [day, other] = [first, others[0]!].map((way) => Date.parse(read(values[0]!, way) ?? ""));
-  return !yearFirst && others.length === 1 && day! > other! && day! <= Date.now()
+  const daysIn = (format: CsvDateFormat) => daysOf(values, (value) => read(value, format));
+  const yearFirst = daysIn("YMD");
+  const rest = others.map(daysIn);
+  if (rest.every(({ span }) => span > yearFirst.span)) return all;
+  // A file of one day is as short whichever way it is read, and so is one with
+  // the same day of several months in it, but for a leap day. Statements are of
+  // late, so year first is still a question where its last day has come and the
+  // other's has not, or is longer ago: `26/03/04` was taken for 2004 without a
+  // word, and `26/08/28` for 2028.
+  const [other] = rest;
+  const asShort = rest.length === 1 && yearFirst.span - other!.span <= A_DAY;
+  // Today has come somewhere before it has in UTC.
+  const come = (day: number) => day <= Date.now() + A_DAY;
+  return asShort && come(yearFirst.last) && (!come(other!.last) || yearFirst.last > other!.last)
     ? all
     : readings(values, others, read);
 }
