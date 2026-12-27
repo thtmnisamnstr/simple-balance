@@ -150,6 +150,7 @@ describe("the order tools come back in", () => {
     "get_account_register",
     "get_report_entries",
     "get_account_statement",
+    "get_loan",
     "list_reconciliations",
     "get_reconciliation",
     "list_reconciliation_entries",

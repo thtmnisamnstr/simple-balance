@@ -19,6 +19,7 @@ import {
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
 import { notFound, validationError } from "./errors.js";
 import { isPayee } from "./payee-sql.js";
+import { heldAccountIds, legsByTransaction } from "./transaction-legs.js";
 import { stagedDuplicateKey } from "./transactions.js";
 import {
   auditedRow,
@@ -347,12 +348,15 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     // version, and a row on a frozen account is a row that may not change.
     // Refused whole rather than applied to the rest: a merge that left some
     // rows behind would leave two spellings of one payee and report that it
-    // had joined them.
+    // had joined them. A part of a split in a frozen account is on it as well.
+    const splitLegs = await legsByTransaction(
+      tx,
+      actor,
+      transactionRowsBefore.filter((row) => row.legCount > 0).map((row) => row.id),
+    );
     assertAccountsWritable(
       await accountFreeze(tx, actor),
-      transactionRowsBefore.flatMap((row) =>
-        [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-      ),
+      transactionRowsBefore.flatMap((row) => heldAccountIds(row, splitLegs.get(row.id))),
       sourcePayees.length > 1 ? "payees" : undefined,
     );
     const stagedRowsBefore = stagedRows.filter((row) =>

@@ -35,8 +35,16 @@ type WrittenLine = {
   reference: string;
   /** The account at the other end of a transfer. */
   other: WrittenAccount | null;
+  /**
+   * The account whose split put this here, a part of a payment recorded there.
+   *
+   * Only a QIF names it. The other formats have no way to write a split, so
+   * there that account's line is the whole payment, and naming it here would
+   * have a program take the part out of it a second time.
+   */
+  partOf: WrittenAccount | null;
   category: string;
-  splits: { category: string; note: string; amount: string }[];
+  splits: { category: string; other: WrittenAccount | null; note: string; amount: string }[];
 };
 
 export type WrittenCategory = { name: string; kind: CategoryKind };
@@ -49,16 +57,20 @@ const negated = (amount: string) => (amount.startsWith("-") ? amount.slice(1) : 
  * bank's own where the entry has one no other entry has, so that a program
  * holding the bank's download already knows the line, and otherwise its origin.
  * A transfer is a line of two banks', and each has its own where it is known.
+ * So is a split with a part in another account, and each part after the first
+ * is numbered where it has none, because two may be on one statement and a
+ * program keeps one line of each reference.
  */
 function referencesOf(entries: readonly LedgerFileEntry[]) {
   const uses = new Map<string, number>();
   const given = (entry: LedgerFileEntry) => ({
     own: entry.externalId,
     arrived: entry.type === "transfer" ? entry.destinationExternalId : undefined,
+    parts: entry.type === "transfer" ? [] : (entry.legs ?? []).map((leg) => leg.externalId),
   });
   for (const entry of entries) {
-    const { own, arrived } = given(entry);
-    for (const reference of new Set([own, arrived])) {
+    const { own, arrived, parts } = given(entry);
+    for (const reference of new Set([own, arrived, ...parts])) {
       if (reference) uses.set(reference, (uses.get(reference) ?? 0) + 1);
     }
   }
@@ -67,9 +79,18 @@ function referencesOf(entries: readonly LedgerFileEntry[]) {
       ? reference
       : undefined;
   return (entry: LedgerFileEntry) => {
-    const { own, arrived } = given(entry);
-    const reference = usable(own) ?? entry.id.replaceAll("-", "");
-    return { reference, arrived: usable(arrived) ?? reference };
+    const { own, arrived, parts } = given(entry);
+    const origin = entry.id.replaceAll("-", "");
+    const reference = usable(own) ?? origin;
+    return {
+      reference,
+      arrived: usable(arrived) ?? reference,
+      // Cut to the 32 characters a camt.053 reference has. What is left of the
+      // origin still tells it from every other.
+      parts: parts.map(
+        (part, index) => usable(part) ?? (index ? `${origin.slice(0, 28)}-${index}` : origin),
+      ),
+    };
   };
 }
 
@@ -94,7 +115,7 @@ export function statementsOf(file: LedgerFile): {
   const add = (account: string, line: WrittenLine) => lines.get(account)?.push(line);
 
   for (const entry of entries) {
-    const { reference, arrived } = referenceOf(entry);
+    const { reference, arrived, parts } = referenceOf(entry);
     const common = {
       date: entry.date,
       payee: flat(entry.payee),
@@ -102,6 +123,7 @@ export function statementsOf(file: LedgerFile): {
       check: /^Check (\d{1,12})$/m.exec(entry.notes ?? "")?.[1] ?? null,
       reference,
       other: null,
+      partOf: null,
       category: categoryOf(entry.category),
       splits: [],
     };
@@ -117,15 +139,31 @@ export function statementsOf(file: LedgerFile): {
       continue;
     }
     const signed = entry.type === "withdrawal" ? negated : (amount: string) => amount;
-    add(entry.type === "withdrawal" ? entry.from : entry.to, {
+    const own = entry.type === "withdrawal" ? entry.from : entry.to;
+    const accountOf = (key: string | null | undefined) => (key ? accounts.get(key)! : null);
+    add(own, {
       ...common,
       amount: signed(entry.amount),
       splits: (entry.legs ?? []).map((leg) => ({
         category: categoryOf(leg.category),
+        other: accountOf(leg.account),
         note: flat(leg.note),
         amount: signed(leg.amount),
       })),
     });
+    for (const [index, leg] of (entry.legs ?? []).entries()) {
+      if (!leg.account) continue;
+      add(leg.account, {
+        ...common,
+        // What left the one arrived in the other, whichever way each part ran.
+        amount: negated(signed(leg.amount)),
+        description: flat(leg.note) || common.description,
+        // The check was drawn on the entry's own account and is on no other's.
+        check: null,
+        reference: parts[index]!,
+        partOf: accountOf(own),
+      });
+    }
   }
 
   const statements = file.accounts.flatMap((account): WrittenStatement[] => {
@@ -265,10 +303,16 @@ export function writeQif(
   const accountName = qifNames(
     statements.flatMap(({ name, lines }) => [
       name,
-      ...lines.flatMap(({ other }) => (other ? [other.name] : [])),
+      ...lines.flatMap(({ other, partOf, splits }) =>
+        [other, partOf, ...splits.map((split) => split.other)].flatMap((each) =>
+          each ? [each.name] : [],
+        ),
+      ),
     ]),
   );
   const categoryName = qifNames(categories.map(({ name }) => name));
+  const filed = (other: WrittenAccount | null, category: string) =>
+    other ? `[${accountName(other.name)}]` : category && categoryName(category);
   const listed = (written: string, name: string) =>
     [["N", written], written === name ? null : (["D", name] as const)] as const;
   const several = statements.length > 1;
@@ -301,17 +345,17 @@ export function writeQif(
       ["L", `[${accountName(name)}]`],
     );
     for (const line of lines) {
-      const { other, splits } = line;
-      const category = splits.length ? splits[0]!.category : line.category;
+      const { other, partOf, splits } = line;
+      const first = splits[0] ?? { other: other ?? partOf, category: line.category };
       record(
         ["D", day(line.date)],
         ["T", money(line.amount)],
         optional("N", line.check),
         optional("P", line.payee),
         optional("M", line.description),
-        optional("L", other ? `[${accountName(other.name)}]` : category && categoryName(category)),
+        optional("L", filed(first.other, first.category)),
         ...splits.flatMap((split) => [
-          ["S", split.category && categoryName(split.category)] as const,
+          ["S", filed(split.other, split.category)] as const,
           optional("E", split.note),
           ["$", money(split.amount)] as const,
         ]),

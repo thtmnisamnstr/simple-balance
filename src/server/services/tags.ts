@@ -33,7 +33,7 @@ import {
 import { foldedPayee } from "./payee-sql.js";
 import { rewriteSavedFilterTags, tagsInSavedFilters } from "./saved-filters.js";
 import { DRAFT_TAG_IDS, DRAFT_TAG_NAMES, draftCarriesTag } from "./staged-sql.js";
-import { auditedTransaction, legsByTransaction } from "./transaction-legs.js";
+import { auditedTransaction, heldAccountIds, legsByTransaction } from "./transaction-legs.js";
 
 /**
  * Tags are named under the category namespace lock rather than one of their own.
@@ -586,16 +586,14 @@ async function replaceTags(
     .for("update");
   // Whole or not at all, as a category merge is: half of one leaves two tags
   // where it reports one.
+  const splitIds = before.filter((row) => row.legCount > 0).map((row) => row.id);
+  const legsBefore = await legsByTransaction(tx, actor, splitIds);
   assertAccountsWritable(
     await accountFreeze(tx, actor),
-    before
-      .flatMap((row) => [row.sourceAccountId, row.destinationAccountId])
-      .filter((id): id is string => id !== null),
+    before.flatMap((row) => heldAccountIds(row, legsBefore.get(row.id))),
     targetId !== null && sources.length > 1 ? "tags" : undefined,
   );
   if (before.length) {
-    const splitIds = before.filter((row) => row.legCount > 0).map((row) => row.id);
-    const legsBefore = await legsOf(tx, actor, splitIds);
     // The entries before their parts, because which entries these are is read
     // off the parts, and once each, because a version moves once for one change.
     const after = await tx
@@ -616,7 +614,7 @@ async function replaceTags(
           sql`${transactionLegs.tagIds} && ${uuidArray(ids)}`,
         ),
       );
-    const legsAfter = await legsOf(tx, actor, splitIds);
+    const legsAfter = await legsByTransaction(tx, actor, splitIds);
     const rowBefore = new Map(before.map((row) => [row.id, row]));
     await writeAuditMany(
       tx,
@@ -633,14 +631,6 @@ async function replaceTags(
   const stagedTransactionCount = await retagDrafts(tx, actor, sources, targetId, operation);
   await rewriteSavedFilterTags(tx, actor, ids, targetId);
   return { transactionCount: before.length, stagedTransactionCount };
-}
-
-async function legsOf(tx: DbTransaction, actor: Actor, transactionIds: readonly string[]) {
-  const legs: Awaited<ReturnType<typeof legsByTransaction>> = new Map();
-  for (const chunk of chunksOf(transactionIds)) {
-    for (const entry of await legsByTransaction(tx, actor, chunk)) legs.set(...entry);
-  }
-  return legs;
 }
 
 /** A column of tags with these taken out, and the target put in once for them. */

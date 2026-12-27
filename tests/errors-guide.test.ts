@@ -166,9 +166,10 @@ const SECOND_AUDIENCE = [
     where: "src/server/services/transactions.ts",
     declaration: "assertKeepsJoinedHalf",
     raises: "conflict",
-    times: 1,
+    times: 2,
     because:
-      "An edit that would drop half of a joined transfer. Both are sent to undo the join, " +
+      "An edit that would drop half of a joined transfer, or the line joined to one part of a " +
+      "split. Both are sent to undo the join, " +
       "which is a menu item in the browser and, for an agent, a tool and the id it takes.",
   },
   {

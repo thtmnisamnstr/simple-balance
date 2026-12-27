@@ -10,6 +10,7 @@ import {
   transferMatchQuerySchema,
   type Actor,
   type DuplicateSideKind,
+  type EntryType,
   type JoinedHalf,
   type JoinTransferInput,
   type TransactionDraft,
@@ -53,10 +54,12 @@ import {
   validateDraft,
   withFreeze,
 } from "./staging.js";
-import { legsByTransaction } from "./transaction-legs.js";
+import { legsByTransaction, partLines, type PartLine } from "./transaction-legs.js";
 import {
   findDuplicate,
   heldSides,
+  joinedPartOf,
+  type JoinedPart,
   lockTransactionDuplicateKeys,
   transactionToDraft,
   updateTransaction,
@@ -71,6 +74,11 @@ import {
  * keeps is what each record said: the one that goes stays on file as a `joined`
  * row, which is how importing its statement again finds it and how undoing the
  * join gives it back.
+ *
+ * A loan payment is the same in one part of it. The payment is a split on the
+ * checking account's statement, and the lender's own statement has a line for
+ * the principal, which is the part that is in the loan. The split is kept as it
+ * is, because it says more than the line does, and the line goes into the part.
  */
 type Pair = Pick<JoinTransferInput, "stagedId"> & {
   other: { kind: DuplicateSideKind; id: string };
@@ -83,11 +91,14 @@ const STAGED_ROW_GONE =
   "That staged row was not found. It may have been committed or deleted already.";
 const JOIN_NOT_FOUND = "That join was not found. It may have been undone already.";
 
+const SPLIT_IS_NO_HALF =
+  "A split is filed under several categories and a transfer under none, so joining it would lose the split. Put it under one category first.";
+
 const accountOf = (half: EntryHalf) =>
   half.type === "deposit" ? half.toAccountId : half.fromAccountId;
 
-/** A record as one half of a transfer, or why it cannot be one. */
-function halfOf(draft: unknown, id: string): EntryHalf {
+/** A deposit or a withdrawal, split or not, or why this cannot be one of two halves. */
+function entryOf(draft: unknown, id: string): EntryHalf {
   const parsed = transactionDraftSchema.safeParse(draft);
   if (!parsed.success) {
     throw validationError("Fix what is wrong with this row before joining it to another.", {
@@ -101,13 +112,34 @@ function halfOf(draft: unknown, id: string): EntryHalf {
       { id },
     );
   }
-  if (parsed.data.legs) {
-    throw validationError(
-      "A split is filed under several categories and a transfer under none, so joining it would lose the split. Put it under one category first.",
-      { id },
-    );
-  }
   return parsed.data;
+}
+
+/** A record as one half of a transfer, or why it cannot be one. */
+function halfOf(draft: unknown, id: string): EntryHalf {
+  const half = entryOf(draft, id);
+  if (half.legs) throw validationError(SPLIT_IS_NO_HALF, { id });
+  return half;
+}
+
+const opposite = (type: EntryType): EntryType => (type === "deposit" ? "withdrawal" : "deposit");
+
+/**
+ * What a record can be matched by. A deposit or a withdrawal is one half of a
+ * transfer. A split is none, and each part it has in another account is waiting
+ * for that account's own line, which goes the other way to the part.
+ */
+function halvesOf(entry: EntryHalf, id: string) {
+  if (!entry.legs) {
+    return [{ type: entry.type, amount: canonicalDecimal(entry.amount), partAccountId: null }];
+  }
+  const parts = partLines(entry);
+  if (!parts.length) throw validationError(SPLIT_IS_NO_HALF, { id });
+  return parts.map(({ type, accountId, amount }) => ({
+    type: opposite(type),
+    amount,
+    partAccountId: accountId,
+  }));
 }
 
 type HalfRow = {
@@ -124,6 +156,7 @@ type HalfRow = {
   amount: string;
   currency: string;
   category_name: string | null;
+  split_total: string | null;
 };
 
 const halfView = (row: HalfRow): TransferHalf => ({
@@ -140,6 +173,7 @@ const halfView = (row: HalfRow): TransferHalf => ({
   amount: canonicalDecimal(row.amount),
   currency: row.currency,
   categoryName: row.category_name,
+  splitTotal: row.split_total === null ? null : canonicalDecimal(row.split_total),
 });
 
 type Names = {
@@ -176,19 +210,25 @@ async function namesIn(
   };
 }
 
-const describeHalf = (half: EntryHalf, names: Names): JoinedHalf => {
+/**
+ * One of the two as a person reads it. Where it is a split and the other goes
+ * into one part of it, `part` is that part, and the split is described by what
+ * it did there: money that left where the other says it arrived.
+ */
+const describeHalf = (half: EntryHalf, names: Names, part?: PartLine): JoinedHalf => {
   const account = names.accounts.get(accountOf(half));
   return {
-    type: half.type,
+    type: part ? opposite(part.type) : half.type,
     date: half.date,
     payee: half.payee,
     description: half.description ?? null,
     notes: half.notes ?? null,
     accountName: account?.name ?? null,
-    amount: canonicalDecimal(half.amount),
+    amount: canonicalDecimal(part?.amount ?? half.amount),
     currency: account?.currency ?? null,
     categoryName:
       (half.categoryId ? names.categories.get(half.categoryId) : half.categoryName) ?? null,
+    splitTotal: half.legs ? canonicalDecimal(half.amount) : null,
   };
 };
 
@@ -216,7 +256,8 @@ export async function getTransferMatches(
   const { wider } = transferMatchQuerySchema.parse(input);
   const db = getDb();
   const row = await waitingRow(db, actor, stagedId);
-  const half = halfOf(row.draft, row.id);
+  const half = entryOf(row.draft, row.id);
+  const halves = halvesOf(half, row.id);
   const names = await namesIn(db, actor, [half]);
   const described = describeHalf(half, names);
   if (described.accountName === null || described.currency === null) {
@@ -237,12 +278,11 @@ export async function getTransferMatches(
       actor.userId,
       {
         id: row.id,
-        type: half.type,
         day: half.date,
-        amount: canonicalDecimal(half.amount),
         currency: described.currency,
         accountId: accountOf(half),
       },
+      halves,
       { wider, limit: MAX_TRANSFER_MATCHES + 1, frozen: [...freeze.frozen.keys()] },
     ),
   );
@@ -268,14 +308,45 @@ export async function getTransferMatches(
 }
 
 type EntryRow = typeof transactions.$inferSelect;
-type Halves = {
-  staged: StagedTransactionRow;
-  other:
-    | { kind: "staged"; row: StagedTransactionRow }
-    | { kind: "committed"; row: EntryRow; draft: TransactionDraft };
-  withdrawal: Withdrawal;
-  deposit: Deposit;
+type Partner =
+  | { kind: "staged"; row: StagedTransactionRow }
+  | { kind: "committed"; row: EntryRow; draft: TransactionDraft };
+type Halves = { staged: StagedTransactionRow; other: Partner } & (
+  | { withdrawal: Withdrawal; deposit: Deposit; part?: undefined }
+  | LineOfPart
+);
+/** The split that is kept, and the line that goes into one part of it. */
+type LineOfPart = {
+  split: EntryHalf;
+  line: EntryHalf;
+  part: PartLine;
+  kept: Partner;
+  goes: StagedTransactionRow;
 };
+/** What the two halves say, in no order. */
+const bothOf = (halves: Halves): [EntryHalf, EntryHalf] =>
+  halves.part ? [halves.split, halves.line] : [halves.withdrawal, halves.deposit];
+
+/**
+ * Two records as a split and the line that goes into one part of it, or why the
+ * line is of no part of that split.
+ */
+function partOf(split: EntryHalf, line: EntryHalf, ids: { stagedId: string; otherId: string }) {
+  const theirs = partLines(split).filter((part) => part.accountId === accountOf(line));
+  const part = theirs.find(
+    (one) => one.type === line.type && decimal(one.amount).eq(decimal(line.amount)),
+  );
+  if (part) return part;
+  if (partLines(split).length) {
+    throw validationError(
+      theirs.length
+        ? "This split has a part in that account for another amount. Correct the part first, or leave the two apart."
+        : "This split has no part in that account, so there is nothing here for its line to go into.",
+      ids,
+    );
+  }
+  throw validationError(SPLIT_IS_NO_HALF, ids);
+}
 
 /** Both records as they are now, or why they cannot be one transfer. */
 async function readHalves(db: Executor, actor: Actor, { stagedId, other }: Pair): Promise<Halves> {
@@ -283,13 +354,13 @@ async function readHalves(db: Executor, actor: Actor, { stagedId, other }: Pair)
     throw validationError("A row cannot be both halves of one transfer.", { id: stagedId });
   }
   const staged = await waitingRow(db, actor, stagedId);
-  const mine = halfOf(staged.draft, staged.id);
+  const mine = entryOf(staged.draft, staged.id);
   let partner: Halves["other"];
   let theirs: EntryHalf;
   if (other.kind === "staged") {
     const row = await waitingRow(db, actor, other.id);
     partner = { kind: "staged", row };
-    theirs = halfOf(row.draft, row.id);
+    theirs = entryOf(row.draft, row.id);
   } else {
     const [row] = await db
       .select()
@@ -306,7 +377,22 @@ async function readHalves(db: Executor, actor: Actor, { stagedId, other }: Pair)
       (await legsByTransaction(db, actor, [row.id])).get(row.id),
     );
     partner = { kind: "committed", row, draft };
-    theirs = halfOf(draft, row.id);
+    theirs = entryOf(draft, row.id);
+  }
+  const ids = { stagedId, otherId: other.id };
+  if (mine.legs && theirs.legs) throw validationError(SPLIT_IS_NO_HALF, ids);
+  if (mine.legs || theirs.legs) {
+    const [split, line] = mine.legs ? [mine, theirs] : [theirs, mine];
+    const part = partOf(split, line, ids);
+    if (mine.legs && partner.kind === "committed") {
+      throw validationError(
+        "That line is in the books already, and this split has the same money as one of its parts. Delete the transaction, or take the part out of the split.",
+        ids,
+      );
+    }
+    const kept: Partner = mine.legs ? { kind: "staged", row: staged } : partner;
+    const goes = mine.legs && partner.kind === "staged" ? partner.row : staged;
+    return { staged, other: partner, split, line, part, kept, goes };
   }
   const [withdrawal, deposit] = mine.type === "withdrawal" ? [mine, theirs] : [theirs, mine];
   if (withdrawal.type !== "withdrawal" || deposit.type !== "deposit") {
@@ -464,12 +550,12 @@ async function asWaiting(
  * payee and would hide the other's.
  */
 async function assertNeitherIsHere(tx: DbTransaction, actor: Actor, halves: Halves) {
-  const { staged, other, withdrawal, deposit } = halves;
-  await lockTransactionDuplicateKeys(tx, actor, [withdrawal, deposit]);
+  const { staged, other } = halves;
+  await lockTransactionDuplicateKeys(tx, actor, bothOf(halves));
   const waiting = other.kind === "staged" ? [staged, other.row] : [staged];
   const joining = other.kind === "committed" ? other.row.id : undefined;
   for (const row of waiting) {
-    const half = halfOf(row.draft, row.id);
+    const half = entryOf(row.draft, row.id);
     const duplicateOfId = await findDuplicate(tx, actor, half, joining, row.importOrigin);
     if (duplicateOfId) {
       throw duplicate(
@@ -478,6 +564,113 @@ async function assertNeitherIsHere(tx: DbTransaction, actor: Actor, halves: Halv
       );
     }
   }
+}
+
+/**
+ * Puts an account's own line into the part of a split it is the other end of.
+ *
+ * The split says what it said. What it gains is that bank's reference on the
+ * part, so the same statement imported again finds it here, and nothing about
+ * the money changes. The line's own words stay on the row that goes.
+ */
+async function joinToPart(
+  tx: DbTransaction,
+  actor: Actor,
+  { split, line, part, kept, goes }: LineOfPart,
+  allowDuplicate: boolean,
+) {
+  const already = await tx
+    .select({ id: stagedTransactions.id, draft: stagedTransactions.draft })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        eq(
+          kept.kind === "staged"
+            ? stagedTransactions.joinedIntoId
+            : stagedTransactions.committedTransactionId,
+          kept.row.id,
+        ),
+      ),
+    );
+  const taken = already.find((row) => {
+    const half = entryOf(row.draft, row.id);
+    return (
+      accountOf(half) === part.accountId &&
+      half.type === part.type &&
+      decimal(half.amount).eq(decimal(part.amount))
+    );
+  });
+  if (taken) {
+    throw conflict(
+      "That part of the split has this account's line already. If this is the same line again, delete it.",
+      { id: goes.id, joinId: taken.id },
+    );
+  }
+  const place = legWithTheLine(split, part);
+  const before = split.legs![place]!.externalId ?? null;
+  const reference = line.externalId?.trim() || before;
+  const joined = {
+    joinedDraft: { part: { accountId: part.accountId, externalId: before } satisfies JoinedPart },
+  };
+  const draft = withReference(split, place, reference);
+  if (kept.kind === "committed") {
+    const { warnings } = await updateTransaction(
+      actor,
+      kept.row.id,
+      { draft, expectedVersion: kept.row.version, allowDuplicate },
+      {},
+      tx,
+    );
+    return {
+      joined: { ...joined, committedTransactionId: kept.row.id, joinedIntoId: null },
+      warnings,
+    };
+  }
+  await writeKept(tx, actor, kept.row, draft);
+  return { joined: { ...joined, joinedIntoId: kept.row.id }, warnings: undefined };
+}
+
+/** A waiting row as what it becomes when another goes into it, or why it cannot. */
+async function writeKept(
+  tx: DbTransaction,
+  actor: Actor,
+  kept: StagedTransactionRow,
+  draft: TransactionDraft,
+) {
+  const row = await asWaiting(tx, actor, draft, kept.importOrigin);
+  const { validationIssues: issues } = withFreeze(await accountFreeze(tx, actor), {
+    ...row,
+    status: "staged",
+  });
+  if (issues.length) {
+    throw validationError("These two cannot be made one transfer as they are.", {
+      id: kept.id,
+      issues,
+    });
+  }
+  await writeStage(tx, actor, kept, row, "update");
+}
+
+const withReference = (split: EntryHalf, place: number, externalId: string | null): EntryHalf => ({
+  ...split,
+  legs: split.legs!.map((leg, index) => (index === place ? { ...leg, externalId } : leg)),
+});
+
+/**
+ * The leg that holds a line's reference: the one it is the other end of, and
+ * the first there is in that account where the line is for all of them.
+ */
+function legWithTheLine(split: EntryHalf, part: PartLine) {
+  const arrived = part.type === "deposit" ? decimal(part.amount) : decimal(part.amount).negated();
+  const legs = split.legs!;
+  const exact = legs.findIndex(
+    (leg) =>
+      leg.accountId === part.accountId &&
+      decimal(leg.amount).eq(split.type === "withdrawal" ? arrived : arrived.negated()),
+  );
+  return exact < 0 ? legs.findIndex((leg) => leg.accountId === part.accountId) : exact;
 }
 
 /**
@@ -509,7 +702,7 @@ export async function joinTransfer(
     if (existing) return existing;
     // Read once to know what to lock, and again under the locks to act on.
     const first = await readHalves(tx, actor, request);
-    await lockStagedDraftReferences(tx, actor, [first.withdrawal, first.deposit]);
+    await lockStagedDraftReferences(tx, actor, bothOf(first));
     // Both rows in the order a delete of the two takes them.
     const waiting = other.kind === "staged" ? [stagedId, other.id].sort() : [stagedId];
     await tx
@@ -523,13 +716,16 @@ export async function joinTransfer(
     const halves = await readHalves(tx, actor, request);
     versionOf(halves.staged, expectedVersion, stagedId);
     versionOf(halves.other.row, other.expectedVersion, other.id);
-    const { withdrawal, deposit } = halves;
     if (!allowDuplicate) await assertNeitherIsHere(tx, actor, halves);
 
     let goes = halves.staged;
     let joined: Partial<typeof stagedTransactions.$inferInsert>;
     let warnings: string[] | undefined;
-    if (halves.other.kind === "committed") {
+    if (halves.part) {
+      goes = halves.goes;
+      ({ joined, warnings } = await joinToPart(tx, actor, halves, allowDuplicate));
+    } else if (halves.other.kind === "committed") {
+      const { withdrawal, deposit } = halves;
       const kept = halfOf(halves.other.draft, other.id);
       // Both before the edit, which takes away a category nothing else is filed
       // under and moves the entry off the side of the books it was on.
@@ -554,22 +750,11 @@ export async function joinTransfer(
         joinedDraft,
       };
     } else {
+      const { withdrawal, deposit } = halves;
       const own = halfOf(halves.staged.draft, stagedId);
       const kept = own.type === "withdrawal" ? halves.staged : halves.other.row;
       goes = own.type === "withdrawal" ? halves.other.row : halves.staged;
-      const draft = transferOf(withdrawal, deposit, withdrawal);
-      const transfer = await asWaiting(tx, actor, draft, kept.importOrigin);
-      const { validationIssues: issues } = withFreeze(await accountFreeze(tx, actor), {
-        ...transfer,
-        status: "staged",
-      });
-      if (issues.length) {
-        throw validationError("These two cannot be made one transfer as they are.", {
-          id: stagedId,
-          issues,
-        });
-      }
-      await writeStage(tx, actor, kept, transfer, "update");
+      await writeKept(tx, actor, kept, transferOf(withdrawal, deposit, withdrawal));
       const joinedDraft = await withCategoryNamed(tx, actor, halfOf(kept.draft, kept.id));
       joined = { joinedIntoId: kept.id, joinedDraft };
     }
@@ -631,10 +816,11 @@ async function forgetDecline(tx: DbTransaction, actor: Actor, pair: Pair) {
 export async function declineTransfer(actor: Actor, input: unknown, transaction?: DbTransaction) {
   const pair = declineTransferSchema.parse(input);
   return withTransaction(transaction, async (tx) => {
-    const { staged } = await readHalves(tx, actor, pair);
+    const { staged, part } = await readHalves(tx, actor, pair);
     const { mine, theirs } = await knownAs(tx, actor, pair);
-    const own = halfOf(staged.draft, staged.id);
-    const isOut = own.type === "withdrawal";
+    const own = entryOf(staged.draft, staged.id);
+    // A split is on the other side from the line of the part it is asked about.
+    const isOut = (own.legs && part ? opposite(part.type) : own.type) === "withdrawal";
     const answer = {
       withdrawalId: isOut ? mine : theirs,
       depositId: isOut ? theirs : mine,
@@ -694,15 +880,50 @@ async function readJoin(db: Executor, actor: Actor, id: string) {
   return { gone, transfer: { kind: "committed" as const, row: entry } };
 }
 
+type Became = Awaited<ReturnType<typeof readJoin>>["transfer"];
+
+/** What a join became, as it is now. */
+const becameDraft = async (db: Executor, actor: Actor, became: Became) =>
+  became.kind === "staged"
+    ? became.row.draft
+    : transactionToDraft(
+        became.row,
+        (await legsByTransaction(db, actor, [became.row.id])).get(became.row.id),
+      );
+
+/**
+ * The record a line went into, as the other side of that line. A split still,
+ * or a transfer where somebody has made it one since.
+ */
+function besideTheLine(draft: unknown, line: EntryHalf, id: string): EntryHalf {
+  const said = transactionDraftSchema.safeParse(draft).data;
+  if (said?.type !== "transfer") return entryOf(draft, id);
+  const { type: _type, fromAccountId, toAccountId, sourceAmount, destinationAmount } = said;
+  const { date, payee, description, notes } = said;
+  const words = { date, payee, description, notes };
+  return line.type === "deposit"
+    ? { ...words, type: "withdrawal", fromAccountId, amount: sourceAmount }
+    : { ...words, type: "deposit", toAccountId, amount: destinationAmount ?? sourceAmount };
+}
+
 async function describeJoin(db: Executor, actor: Actor, id: string): Promise<TransferJoin> {
   const { gone, transfer } = await readJoin(db, actor, id);
-  const halves = [halfOf(gone.draft, gone.id), halfOf(gone.joinedDraft, transfer.row.id)];
-  const names = await namesIn(db, actor, halves);
-  const [from, to] = ["withdrawal", "deposit"].map((type) =>
+  const line = halfOf(gone.draft, gone.id);
+  const intoPart = joinedPartOf(gone.joinedDraft);
+  const kept = intoPart
+    ? besideTheLine(await becameDraft(db, actor, transfer), line, transfer.row.id)
+    : halfOf(gone.joinedDraft, transfer.row.id);
+  const names = await namesIn(db, actor, [line, kept]);
+  const halves = [
+    describeHalf(line, names),
     describeHalf(
-      halves.find((half) => half.type === type)!,
+      kept,
       names,
+      kept.legs ? { accountId: accountOf(line), type: line.type, amount: line.amount } : undefined,
     ),
+  ];
+  const [from, to] = ["withdrawal", "deposit"].map((type) =>
+    halves.find((half) => half.type === type),
   );
   return {
     id: gone.id,
@@ -716,13 +937,26 @@ export async function getTransferJoin(actor: Actor, id: string): Promise<Transfe
   return describeJoin(getDb(), actor, id);
 }
 
+/** A split as it was before that line went into it: without the reference it brought. */
+function withoutTheLine(split: unknown, line: EntryHalf, { accountId, externalId }: JoinedPart) {
+  const draft = transactionDraftSchema.safeParse(split).data;
+  const brought = line.externalId?.trim();
+  if (!brought || !draft || draft.type === "transfer") return undefined;
+  const place =
+    draft.legs?.findIndex(
+      (leg) => leg.accountId === accountId && leg.externalId?.trim() === brought,
+    ) ?? -1;
+  return place < 0 ? undefined : withReference(draft, place, externalId);
+}
+
 /**
  * Gives back the two records a join was made of.
  *
  * The one that went is waiting again. The one that became the transfer says
  * what it said before: a waiting row waits as it did, and an entry is edited
  * back, so what is in the books stays in the books and somebody who wants that
- * half out of them deletes it.
+ * half out of them deletes it. A split the line went into was never anything
+ * else, so it only gives up the reference.
  */
 export async function undoTransferJoin(
   actor: Actor,
@@ -737,20 +971,37 @@ export async function undoTransferJoin(
     await lockStagedDraftReferences(tx, actor, [
       first.gone.draft,
       first.gone.joinedDraft,
-      first.transfer.kind === "staged"
-        ? first.transfer.row.draft
-        : transactionToDraft(first.transfer.row),
+      await becameDraft(tx, actor, first.transfer),
     ]);
     const { gone, transfer } = await readJoin(tx, actor, id);
     versionOf(transfer.row, expectedVersion, transfer.row.id);
-    const before = halfOf(gone.joinedDraft, transfer.row.id);
+    if (transfer.kind === "committed" && transfer.row.deletedAt) {
+      throw conflict("That transfer has been deleted. Restore it before undoing the join.", {
+        id: transfer.row.id,
+      });
+    }
     let warnings: string[] | undefined;
-    if (transfer.kind === "committed") {
-      if (transfer.row.deletedAt) {
-        throw conflict("That transfer has been deleted. Restore it before undoing the join.", {
-          id: transfer.row.id,
-        });
+    const intoPart = joinedPartOf(gone.joinedDraft);
+    if (intoPart) {
+      const split = withoutTheLine(
+        await becameDraft(tx, actor, transfer),
+        halfOf(gone.draft, gone.id),
+        intoPart,
+      );
+      if (split && transfer.kind === "committed") {
+        ({ warnings } = await updateTransaction(
+          actor,
+          transfer.row.id,
+          { draft: split, expectedVersion, allowDuplicate: true },
+          {},
+          tx,
+        ));
+      } else if (split && transfer.kind === "staged") {
+        const values = await asWaiting(tx, actor, split, transfer.row.importOrigin);
+        await writeStage(tx, actor, transfer.row, values, "update");
       }
+    } else if (transfer.kind === "committed") {
+      const before = halfOf(gone.joinedDraft, transfer.row.id);
       ({ warnings } = await updateTransaction(
         actor,
         transfer.row.id,
@@ -776,6 +1027,7 @@ export async function undoTransferJoin(
       ));
     } else {
       const kept = transfer.row;
+      const before = halfOf(gone.joinedDraft, kept.id);
       const draft = await withCategoryFound(tx, actor, before);
       await writeStage(
         tx,
@@ -819,12 +1071,34 @@ export async function describeProposedJoin(
     other,
   }: Omit<JoinTransferInput, "allowDuplicate" | "idempotencyKey">,
 ) {
-  const rows = await Promise.all([
+  const read = await Promise.all([
     halfAsItIs(db, actor, "staged", stagedId),
     halfAsItIs(db, actor, other.kind, other.id),
   ]);
+  const line = read.find((row) => row && !row.draft.legs)?.draft;
+  const drafts = read.flatMap((row) => (row ? [row.draft] : []));
+  const names = await namesIn(db, actor, drafts);
+  const rows = read.map((row): TransferHalf | null => {
+    if (!row) return null;
+    // A split is here for the one part the other record is the line of.
+    const part =
+      row.draft.legs && line
+        ? { accountId: accountOf(line), type: line.type, amount: line.amount }
+        : undefined;
+    const half = describeHalf(row.draft, names, part);
+    if (half.accountName === null || half.currency === null) return null;
+    return {
+      ...half,
+      accountName: half.accountName,
+      currency: half.currency,
+      kind: row.kind,
+      id: row.id,
+      version: row.version,
+      accountId: accountOf(row.draft),
+    };
+  });
   return {
-    stale: rows[0]?.version !== expectedVersion || rows[1]?.version !== other.expectedVersion,
+    stale: read[0]?.version !== expectedVersion || read[1]?.version !== other.expectedVersion,
     join: {
       from: rows.find((row) => row?.type === "withdrawal") ?? null,
       to: rows.find((row) => row?.type === "deposit") ?? null,
@@ -837,7 +1111,7 @@ async function halfAsItIs(
   actor: Actor,
   kind: DuplicateSideKind,
   id: string,
-): Promise<TransferHalf | null> {
+): Promise<{ kind: DuplicateSideKind; id: string; version: number; draft: EntryHalf } | null> {
   const [row] =
     kind === "staged"
       ? await db
@@ -850,29 +1124,24 @@ async function halfAsItIs(
               eq(stagedTransactions.status, "staged"),
             ),
           )
-      : (
-          await db
-            .select()
-            .from(transactions)
-            .where(
-              and(
-                eq(transactions.userId, actor.userId),
-                eq(transactions.id, id),
-                sql`${transactions.deletedAt} is null`,
-              ),
-            )
-        ).map((entry) => ({ version: entry.version, draft: transactionToDraft(entry) }));
+      : await Promise.all(
+          (
+            await db
+              .select()
+              .from(transactions)
+              .where(
+                and(
+                  eq(transactions.userId, actor.userId),
+                  eq(transactions.id, id),
+                  sql`${transactions.deletedAt} is null`,
+                ),
+              )
+          ).map(async (entry) => ({
+            version: entry.version,
+            draft: await becameDraft(db, actor, { kind: "committed", row: entry }),
+          })),
+        );
   const parsed = transactionDraftSchema.safeParse(row?.draft);
   if (!row || !parsed.success || parsed.data.type === "transfer") return null;
-  const half = describeHalf(parsed.data, await namesIn(db, actor, [parsed.data]));
-  if (half.accountName === null || half.currency === null) return null;
-  return {
-    ...half,
-    accountName: half.accountName,
-    currency: half.currency,
-    kind,
-    id,
-    version: row.version,
-    accountId: accountOf(parsed.data),
-  };
+  return { kind, id, version: row.version, draft: parsed.data };
 }

@@ -84,6 +84,7 @@ import {
   fillPercent,
   groupMembers,
   keptInWords,
+  movedOutInWords,
   periodInSentence,
   periodName,
   repeatInWords,
@@ -104,6 +105,7 @@ import {
   formatPercent,
   isNegativeMoney,
   moneyLabel,
+  isZeroMoney,
 } from "../money.js";
 
 /** The address's word for leaving archived spending out, the one choice it writes. */
@@ -1471,6 +1473,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
                   )}
                 </span>
               </header>
+              {period.movedOut && !isZeroMoney(period.movedOut) ? (
+                <Note>{movedOutInWords(period.movedOut, period)}</Note>
+              ) : null}
               {period.groups.length > 0 ? (
                 <div
                   className="table-wrap"

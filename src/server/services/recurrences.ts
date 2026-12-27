@@ -7,7 +7,6 @@ import {
   recurrenceScheduleSchema,
   recurrenceShapeSchema,
   recurrenceUpdateSchema,
-  type DraftAccountField,
 } from "../../shared/domain.js";
 import {
   addDays,
@@ -48,6 +47,7 @@ import { insertRecurringStages, lockStagedDraftReferences } from "./staging.js";
 import { keptTags, withStoredTagsFound } from "./tags.js";
 import { withWhatItKeeps } from "./transactions.js";
 import { log } from "../log.js";
+import { partAccountIds } from "./transaction-legs.js";
 
 /** The schedule as the date arithmetic wants it. */
 export function ruleOf(row: RecurrenceRow): RecurrenceRule {
@@ -99,11 +99,16 @@ async function recurrenceReferenceIssues(
   shape: RecurrenceShape,
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
-  const sides = (["fromAccountId", "toAccountId"] as const)
-    .map((field) => ({ field, id: (shape as Record<string, unknown>)[field] }))
-    .filter(
-      (side): side is { field: DraftAccountField; id: string } => typeof side.id === "string",
-    );
+  const sides = [
+    ...draftAccountFields.map((field) => ({
+      field: field as string,
+      id: (shape as Record<string, unknown>)[field],
+    })),
+    ...(shape.legs ?? []).map((leg, index) => ({
+      field: `legs.${index}.accountId`,
+      id: leg.accountId,
+    })),
+  ].filter((side): side is { field: string; id: string } => typeof side.id === "string");
   if (sides.length) {
     const rows = await tx
       .select({ id: ledgerAccounts.id, archivedAt: ledgerAccounts.archivedAt })
@@ -473,9 +478,12 @@ async function assertNameAvailable(
 
 /** The accounts a shape names, for the reference lock that comes before the rest. */
 function shapeAccountIds(shape: RecurrenceShape) {
-  return draftAccountFields
-    .map((field) => (shape as Record<string, unknown>)[field])
-    .filter((id): id is string => typeof id === "string");
+  return [
+    ...draftAccountFields
+      .map((field) => (shape as Record<string, unknown>)[field])
+      .filter((id): id is string => typeof id === "string"),
+    ...partAccountIds(shape.legs),
+  ];
 }
 
 /**

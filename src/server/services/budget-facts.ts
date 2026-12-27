@@ -114,6 +114,54 @@ export async function incomeByPeriod(
   );
 }
 
+/**
+ * What crossed the edge of the budget without being spent or earned, per period
+ * and currency.
+ *
+ * A transfer is read from its half inside the budget, so one between currencies
+ * is counted in the currency the budget lost. A part of a split is read from
+ * the part, because the rest of that entry is spending the report has already.
+ * Where an entry has been moved since, what it left behind comes to nothing.
+ */
+export async function movedOutByPeriod(
+  db: Executor,
+  actor: Actor,
+  unit: BudgetPeriodUnit,
+  window: { from: string; to: string },
+) {
+  const { rows } = await db.execute(sql`
+    select
+      ${periodStartSql(unit, sql`p.date`)}::text as period_start,
+      p.currency as currency,
+      sum(case when a.in_budget then -p.amount else p.amount end)::text as moved_out
+    from posting p
+    join ledger_account a
+      on a.user_id = p.user_id and a.id = p.account_id and a.system_kind is null
+    join ledger_transaction t
+      on t.user_id = p.user_id and t.id = p.transaction_id
+    join ledger_account far
+      on far.user_id = p.user_id
+      and far.system_kind is null
+      and far.in_budget <> a.in_budget
+      and far.id = case
+        when p.leg_id is not null then coalesce(t.source_account_id, t.destination_account_id)
+        when t.source_account_id = a.id then t.destination_account_id
+        else t.source_account_id
+      end
+    where p.user_id = ${actor.userId}
+      and (a.in_budget or p.leg_id is not null)
+      and p.date >= ${window.from}::date
+      and p.date <= ${window.to}::date
+    group by 1, 2
+  `);
+  return new Map(
+    rows.map((row) => [
+      incomeKey(String(row.period_start), String(row.currency)),
+      String(row.moved_out),
+    ]),
+  );
+}
+
 /** What a budget is about. */
 export type BudgetSubject = { kind: BudgetSubjectKind; id: string };
 

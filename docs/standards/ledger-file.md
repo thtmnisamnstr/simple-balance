@@ -129,29 +129,29 @@ it rather than copied from it.
 | Category group | `key`, `name`, `detail`, `policy` |
 | Category, whole | `key`, `name`, `detail`, `kind`, `group`, `archivedAt` |
 | Category, reference | `key`, `name`, `detail`, `kind`, `group` |
-| Account, whole | `key`, `name`, `detail`, `type`, `currency`, `openingDate`, `openingBalance`, `institution?`, `notes?`, `inBudget`, `archivedAt`, `inUse`, `carriedForward?`, `balance?`, `reconciliations?` |
+| Account, whole | `key`, `name`, `detail`, `type`, `currency`, `openingDate`, `openingBalance`, `institution?`, `notes?`, `inBudget`, `archivedAt`, `inUse`, `carriedForward?`, `balance?`, `interestRate?`, `loanPayment?`, `loanPaymentExtras?`, `interestCompounding?`, `reconciliations?` |
 | Reconciliation | `kind`, `statementDate`, `statementBalance`, `finishedAt`, `adjustment?` |
 | Account, reference | `key`, `name`, `detail`, `type`, `currency` |
 | Template, whole | `key`, `name`, `detail`, `draft`, `notification?` |
 | Template, reference | `key`, `name`, `detail` |
 | Template draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `legs?`, `notes?`, `tagNames?` |
-| Template draft leg | `category?`, `categoryName?`, `amount?`, `note?`, `tagNames?` |
+| Template draft leg | `category?`, `categoryName?`, `account?`, `amount?`, `note?`, `tagNames?` |
 | Reminder | `frequency?`, `interval?`, `anchorDate`, `monthPolicy?`, `weekendPolicy?`, `position?`, `time`, `repeats?`, `lastNotifiedDate?`, `nextNotificationDate?` |
 | Recurring transaction | `key`, `name`, `shape`, `schedule`, `notifyOnCreate`, `lastOccurrenceDate` |
 | Shape of a recurring deposit | `type`, `to`, `amount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `tagNames?` |
 | Shape of a recurring withdrawal | `type`, `from`, `amount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `tagNames?` |
 | Shape of a recurring transfer | `type`, `from`, `to`, `amount?`, `destinationAmount?`, `payee`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `tagNames?` |
-| Recurring leg | `category?`, `categoryName?`, `amount`, `note?`, `tagNames?` |
+| Recurring leg | `category?`, `categoryName?`, `account?`, `amount`, `note?`, `tagNames?` |
 | Schedule | `frequency`, `interval?`, `anchorDate`, `monthPolicy?`, `weekendPolicy?`, `position?` |
 | Budget plan | `category?`, `group?`, `currency`, `periodUnit`, `amount`, `activeFrom`, `activeTo?`, `rollover?`, `rolloverCap?`, `targetAmount?`, `targetDate?`, `targetRepeatMonths?`, `lookbackPeriods?`, `percentOfPrevious?`, `percentOfIncome?`, `priority?` |
 | Budget amount | `category?`, `group?`, `currency`, `periodUnit`, `periodStart`, `amount` |
 | Deposit | `id`, `type`, `date`, `to`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
 | Withdrawal | `id`, `type`, `date`, `from`, `amount`, `payee`, `description?`, `category?`, `legs?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `adjustment?`, `reconciled?`, `template?`, `deleted?`, `postedAs?` |
 | Transfer | `id`, `type`, `date`, `from`, `to`, `sourceAmount`, `destinationAmount`, `payee`, `description?`, `category?`, `notes?`, `externalId?`, `tagNames?`, `links?`, `destinationExternalId?`, `reconciled?`, `template?`, `deleted?` |
-| Entry leg | `category`, `amount`, `note?`, `tagNames?` |
+| Entry leg | `category?`, `account?`, `amount`, `externalId?`, `note?`, `tagNames?` |
 | Staged row | `id`, `draft`, `rawData?` |
 | Staged draft | `type?`, `date?`, `from?`, `to?`, `amount?`, `sourceAmount?`, `destinationAmount?`, `payee?`, `description?`, `category?`, `categoryName?`, `categoryKind?`, `legs?`, `notes?`, `externalId?`, `destinationExternalId?`, `tagNames?`, `links?`, `adjustment?`, `template?` |
-| Staged leg | `category?`, `categoryName?`, `categoryKind?`, `amount?`, `note?`, `tagNames?` |
+| Staged leg | `category?`, `categoryName?`, `categoryKind?`, `account?`, `externalId?`, `amount?`, `note?`, `tagNames?` |
 | History event | `createdAt`, `actorSource`, `entityType`, `entityId`, `operation`, `before?`, `after?`, and anything else |
 
 What the names alone do not say:
@@ -208,6 +208,20 @@ What the names alone do not say:
   and an entry has them or a `category`, never both. A transfer may have a
   category and never has legs. `deleted` appears only as `true`. `postedAs` is in
   section 8.
+- **A leg names a `category` or an `account`, never both.** One in an account is
+  money that went there or came from it, with a sign the way the API has it,
+  and `externalId` is the reference that account's own bank gave it. A leg filed
+  nowhere says `"category": null`: with neither, it could as well be one whose
+  account was lost, so an entry's leg without either is refused. An entry whose
+  leg names the entry's own account, or one in another currency, is refused as the
+  file is read. The account is new in 0.2.3, and 0.2.2 refuses a file with one,
+  which is right: read without it, what went to a loan would be spending. On a
+  staged row it may be `null`, for a part known to be in an account and not in
+  which.
+- **What a loan costs is on the account**, and only on one of type `loan`: the
+  yearly rate, the payment, what else is collected with it, and how it compounds.
+  Each is new in 0.2.3 and written only where somebody said it, so a file from
+  somebody with no loan is still one 0.2.2 can read.
 - **A staged row is unfinished work and its mistakes travel with it.** Every
   value in its draft keeps the queue's anything-goes schema except two: a
   reference is a key or `null`, never a uuid, and an amount is anything but a
@@ -325,9 +339,9 @@ row's identity once it is committed, so a later file adds nothing").
 
 | Preserved | How |
 | --- | --- |
-| Accounts | Name, type, currency, institution, notes, whether the budget sees it, opening date and balance, and the instant it was archived |
+| Accounts | Name, type, currency, institution, notes, whether the budget sees it, opening date and balance, the instant it was archived, and a loan's rate and payment |
 | Categories and groups | Name, the exact kind, the group, the instant it was archived, the group's budget policy |
-| Entries | Type, date, payee, description, notes, external id, both sides by key, both native amounts, the category or the split's legs, the template it came from, and whether it is deleted |
+| Entries | Type, date, payee, description, notes, external id, both sides by key, both native amounts, the category or the split's legs with the account and the reference of one in an account, the template it came from, and whether it is deleted |
 | Reconciliations | Each statement's date and balance, whether and when it was finished, which entries were ticked against it, and the entry that made up its difference; and each balance somebody set. In a file with every entry only |
 | Templates | The draft with keys for its references, and the reminder with the date the last one went out |
 | Recurring transactions | The shape with keys, the whole schedule, whether it emails, and the last occurrence it decided |
@@ -817,7 +831,9 @@ accounts' files stages whole the first time and is skipped by its origin the
 second, and a conversion arrives with the two figures that moved. A category is
 its id, or — for one left for review — its name and the kind the commit should
 create it as, which is the `categoryKind` rule; a skipped one leaves the row
-uncategorized. A split's legs are filed the same way. The template it was made
+uncategorized. A split's legs are filed the same way, and one whose account does
+not resolve keeps an empty one, which the queue asks about: left out, money that
+went to a loan would be spending filed under nothing. The template it was made
 from is kept where the template resolves, and dropped where it does not, because
 it is provenance and nothing else. An account that does not resolve is left out
 and the row stages partial, keeping the side that is known, so the queue raises

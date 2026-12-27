@@ -211,6 +211,7 @@ describe("the changes an agent proposed", () => {
       amount: "250",
       currency: "USD",
       categoryName: null,
+      splitTotal: null,
     } as const;
     show(
       [

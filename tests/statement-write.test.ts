@@ -150,6 +150,146 @@ const id = (digit: number) => `0000000${digit}-0000-4000-8000-000000000000`;
 const small = (accounts: object[], entries: object[]): LedgerFile =>
   ({ ...demo, throughDate: "2026-03-31", accounts, categories: [], entries }) as LedgerFile;
 
+describe("a split with a part in another account", () => {
+  const loan = { type: "loan", openingBalance: "-300000" };
+  /** One bank's reference for the first, and none for the parts that share a statement. */
+  const paid = small(
+    [
+      account("Checking"),
+      account("Mortgage", loan),
+      account("Pension", { type: "investment", openingBalance: "0" }),
+    ],
+    [
+      {
+        id: id(1),
+        type: "withdrawal",
+        date: "2026-03-01",
+        from: "Checking",
+        amount: "1996.20",
+        payee: "Home Loan Servicing",
+        description: "March",
+        notes: "Check 1012",
+        legs: [
+          { account: "Mortgage", amount: "271.20", externalId: "LOAN-0042" },
+          { category: "Interest", amount: "1625.00" },
+          { account: "Mortgage", amount: "100.00", note: "Extra" },
+        ],
+      },
+      {
+        id: id(2),
+        type: "deposit",
+        date: "2026-03-05",
+        to: "Checking",
+        amount: "2000",
+        payee: "Employer",
+        legs: [
+          { category: "Salary", amount: "2300" },
+          { account: "Pension", amount: "-300" },
+        ],
+      },
+    ],
+  );
+  const file = {
+    ...paid,
+    categories: [
+      { key: "Interest", name: "Interest", detail: "full", kind: "expense" },
+      { key: "Salary", name: "Salary", detail: "full", kind: "income" },
+    ],
+  } as LedgerFile;
+  const closing = [
+    ["Checking", "103.8"],
+    ["Mortgage", "-299628.8"],
+    ["Pension", "300"],
+  ];
+
+  it("is on each account's statement as what it did there", () => {
+    const { statements } = statementsOf(file);
+    expect(statements.map(({ name, closing }) => [name, closing.amount])).toEqual(closing);
+    expect(statements[1]!.lines).toEqual([
+      expect.objectContaining({
+        amount: "271.20",
+        payee: "Home Loan Servicing",
+        description: "March",
+        check: null,
+        reference: "LOAN-0042",
+      }),
+      expect.objectContaining({
+        amount: "100.00",
+        description: "Extra",
+        reference: "0000000100004000800000000000-2",
+      }),
+    ]);
+  });
+
+  it("is a transfer inside a split in a QIF", () => {
+    const text = write("qif", file);
+    expect(text).toContain(
+      ["L[Mortgage]", "S[Mortgage]", "$-271.20", "SInterest", "$-1625.00", "S[Mortgage]"].join(
+        "\r\n",
+      ),
+    );
+    expect(text).toContain(["PHome Loan Servicing", "MExtra", "L[Checking]", "^"].join("\r\n"));
+    // Alone, the loan's file still names the account it was paid from.
+    const alone = {
+      ...file,
+      accounts: file.accounts.map((each) =>
+        each.name === "Mortgage" ? each : { ...each, detail: "reference" },
+      ),
+    } as LedgerFile;
+    expect(write("qif", alone)).toContain("L[Checking]");
+    expect(write("qif", alone)).not.toContain("SInterest");
+    // Two names QIF writes alike are told apart on a part as they are on a line.
+    const alike = small(
+      [account("House [1]"), ...["Loan/1", "Loan-1"].map((name) => account(name, loan))],
+      [
+        {
+          id: id(3),
+          type: "withdrawal",
+          date: "2026-03-01",
+          from: "House [1]",
+          amount: "3",
+          payee: "Bank",
+          legs: [
+            { account: "Loan/1", amount: "1" },
+            { account: "Loan-1", amount: "2" },
+          ],
+        },
+      ],
+    );
+    alike.accounts = alike.accounts.map((each, index) =>
+      index ? ({ ...each, detail: "reference" } as typeof each) : each,
+    );
+    expect(write("qif", alike).match(/^S.*$/gm)).toEqual(["S[Loan-1]", "S[Loan-1 2]"]);
+  });
+
+  /**
+   * The formats with no splits write the whole payment on the account it left,
+   * so a loan's line that named that account read back as a transfer, and took
+   * the same 271.20 out of it twice.
+   */
+  it.each(statementFormats)("moves each account by the same once read back, as %s", (format) => {
+    const { rows } = read(format, write(format, file));
+    expect(rows.flatMap(({ problems }) => problems)).toEqual([]);
+    const moved = new Map<string, Decimal>();
+    for (const { row } of rows) {
+      for (const [name, amount] of [
+        [row.account, row.amount],
+        [row.other_account, row.other_amount ?? new Decimal(row.amount!).negated().toFixed()],
+      ]) {
+        if (name) moved.set(name, new Decimal(amount!).plus(moved.get(name) ?? 0));
+      }
+    }
+    const opened = new Map(statementsOf(file).statements.map((each) => [each.name, each.opening]));
+    expect(
+      closing.map(([name]) => [name, moved.get(name!)!.plus(opened.get(name!)!.amount).toFixed()]),
+    ).toEqual(closing);
+    if (format === "qif") return;
+    const references = rows.map(({ row }) => row.bank_reference);
+    expect(new Set(references).size).toBe(5);
+    expect(references.every((each) => each!.length <= 32)).toBe(true);
+  });
+});
+
 describe("what a format has no room for", () => {
   const awkward = small(
     [account(LONG), account(`${LONG} two`)],

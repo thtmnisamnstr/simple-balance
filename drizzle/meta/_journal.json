@@ -288,6 +288,13 @@
       "when": 1798343969200,
       "tag": "0040_repeating_funds",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798345297099,
+      "tag": "0041_split_parts_in_accounts",
+      "breakpoints": true
     }
   ]
 }

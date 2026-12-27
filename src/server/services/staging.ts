@@ -69,6 +69,7 @@ import { type SortPlan, keysetAfter, ordered } from "./sorting.js";
 import {
   draftAmount,
   draftCarriesTag,
+  draftHasPartIn,
   draftUncategorized,
   hasIssues,
   joinedRowOf,
@@ -201,9 +202,8 @@ export function withFreeze<
   Row extends { status: string; draft: unknown; validationIssues: unknown },
 >({ frozen, limit, wayBack }: AccountFreeze, row: Row): Row {
   if (limit === null || row.status !== "staged") return row;
-  const { fromAccountId, toAccountId } = row.draft as Record<string, unknown>;
-  const name = [fromAccountId, toAccountId]
-    .map((id) => frozen.get(id as string))
+  const name = accountsNamedBy(row.draft)
+    .map((id) => frozen.get(id))
     .find((held) => held !== undefined);
   if (name === undefined) return row;
   const message = frozenAccountRefusal(limit, name, wayBack);
@@ -215,24 +215,33 @@ export function withFreeze<
   return { ...row, validationIssues: [...stored, { field: "draft", message }] };
 }
 
-function referenceValue(draft: unknown, field: "fromAccountId" | "toAccountId" | "categoryId") {
+type Reference = "fromAccountId" | "toAccountId" | "accountId" | "categoryId";
+function referenceValue(draft: unknown, field: Reference) {
   if (!draft || typeof draft !== "object" || Array.isArray(draft)) return null;
   const value = (draft as Record<string, unknown>)[field];
   const parsed = referenceUuidSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
 
+const legsIn = (draft: unknown): unknown[] => {
+  const legs = (draft as { legs?: unknown } | null)?.legs;
+  return Array.isArray(legs) ? legs : [];
+};
+
+/** Every account a waiting draft names, for itself or for a part of its split. */
+const accountsNamedBy = (draft: unknown) =>
+  [
+    referenceValue(draft, "fromAccountId"),
+    referenceValue(draft, "toAccountId"),
+    ...legsIn(draft).map((leg) => referenceValue(leg, "accountId")),
+  ].filter((id) => id !== null);
+
 export async function lockStagedDraftReferences(
   tx: DbTransaction,
   actor: Actor,
   drafts: readonly unknown[],
 ) {
-  const accountIds = drafts.flatMap((draft) =>
-    [referenceValue(draft, "fromAccountId"), referenceValue(draft, "toAccountId")].filter(
-      (value): value is string => Boolean(value),
-    ),
-  );
-  await lockAccountReferences(tx, actor, accountIds);
+  await lockAccountReferences(tx, actor, drafts.flatMap(accountsNamedBy));
   // A split names its categories on the legs rather than in the column, so both
   // are looked at. Without the lock, two rows staged at once naming the same new
   // category or tag by name would each create it.
@@ -241,16 +250,20 @@ export async function lockStagedDraftReferences(
     // A name and no id is a category this commit may create, which takes the
     // same namespace lock. `referenceValue` parses uuids, so it cannot see one.
     typeof (draft as { categoryName?: unknown })?.categoryName === "string" ||
-    (Array.isArray((draft as { legs?: unknown })?.legs) &&
-      (draft as { legs: unknown[] }).legs.some(
-        (leg) =>
-          referenceValue(leg, "categoryId") ?? (leg as { categoryName?: unknown })?.categoryName,
-      ));
+    legsIn(draft).some(
+      (leg) =>
+        referenceValue(leg, "categoryId") ?? (leg as { categoryName?: unknown })?.categoryName,
+    );
   if (drafts.some((draft) => namesACategory(draft) || namesATag(draft))) {
     await lockCategoryNamespace(tx, actor);
   }
   await lockPayeeNamespace(tx, actor);
 }
+
+const partNamed = (details: unknown) => {
+  const field = (details as { field?: unknown } | undefined)?.field;
+  return typeof field === "string" && field.startsWith("legs.") ? field : undefined;
+};
 
 export async function validateDraft(
   tx: DbTransaction,
@@ -353,7 +366,8 @@ export async function validateDraft(
     if (error instanceof AppError && error.code === "VALIDATION_ERROR") {
       return {
         draft: parsed.data,
-        issues: [{ field: "draft", message: error.message }],
+        // A refusal about one part of a split says which, as a parse of one does.
+        issues: [{ field: partNamed(error.details) ?? "draft", message: error.message }],
         duplicateOfId: null,
         duplicateKey,
         refusal: error.agentMessage === undefined ? undefined : error,
@@ -857,6 +871,7 @@ function stageSortPlan(
             end
           ) with ordinality as leg(part, place)
           where jsonb_typeof(leg.part) = 'object'
+            and coalesce(leg.part ->> 'accountId', '') = ''
           order by ${draftAmount("amount", sql`leg.part`)} desc nulls first, leg.place
           limit 1
         ),
@@ -992,13 +1007,14 @@ export function stageFilterConditions(
     );
   }
   if (query.accountId) {
-    // The two keys an account can appear under, compared exactly. A LIKE over
+    // The keys an account can appear under, compared exactly. A LIKE over
     // the raw JSON matched the UUID wherever it appeared — a category id, a
     // duplicate reference — and a filter that can match the wrong field is a
     // list quietly holding somebody else's answer.
     conditions.push(
       sql`(${stagedTransactions.draft} ->> 'fromAccountId' = ${query.accountId}
-        or ${stagedTransactions.draft} ->> 'toAccountId' = ${query.accountId})`,
+        or ${stagedTransactions.draft} ->> 'toAccountId' = ${query.accountId}
+        or ${draftHasPartIn(stagedTransactions.draft, [query.accountId])})`,
     );
   }
   if (query.accountIds) {
@@ -1008,7 +1024,8 @@ export function stageFilterConditions(
     );
     conditions.push(
       sql`(${stagedTransactions.draft} ->> 'fromAccountId' in (${among})
-        or ${stagedTransactions.draft} ->> 'toAccountId' in (${among}))`,
+        or ${stagedTransactions.draft} ->> 'toAccountId' in (${among})
+        or ${draftHasPartIn(stagedTransactions.draft, query.accountIds)})`,
     );
   }
   if (query.tagIds) {

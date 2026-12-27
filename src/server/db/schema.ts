@@ -518,6 +518,23 @@ export const ledgerAccounts = pgTable(
      * an account somebody has been using the next time the count goes over.
      */
     active: boolean("active").default(true).notNull(),
+    /**
+     * What a lender would tell somebody about a loan, and nothing the books
+     * use: no posting, balance or report reads any of these. They are what the
+     * payoff projection starts from (`src/shared/loans.ts`), and every one is
+     * optional because a loan is a balance whether or not its terms are known.
+     *
+     * Read only where the type is `loan`, and no check says so. A server on an
+     * earlier release can change an account's type while a rollout moves and has
+     * never heard of these, so a check would refuse that edit for a reason
+     * nobody could see. The service clears them instead.
+     */
+    interestRate: numeric("interest_rate", { precision: 9, scale: 6 }),
+    // Principal and interest alone, which is what a rate and a balance explain.
+    loanPayment: numeric("loan_payment", { precision: 44, scale: 18 }),
+    // What the same payment also carries: taxes, insurance, a fee.
+    loanPaymentExtras: numeric("loan_payment_extras", { precision: 44, scale: 18 }),
+    interestCompounding: text("interest_compounding").default("monthly").notNull(),
     version: integer("version").default(1).notNull(),
     ...timestamps,
   },
@@ -540,6 +557,13 @@ export const ledgerAccounts = pgTable(
       .where(sql`${table.systemKind} is not null`),
     check("ledger_account_currency_check", sql`${table.currency} ~ '^[A-Z]{2,12}$'`),
     check("ledger_account_version_check", sql`${table.version} >= 1`),
+    check(
+      "ledger_account_loan_check",
+      sql`(${table.interestRate} is null or ${table.interestRate} >= 0)
+        and (${table.loanPayment} is null or ${table.loanPayment} > 0)
+        and (${table.loanPaymentExtras} is null or ${table.loanPaymentExtras} >= 0)
+        and ${table.interestCompounding} in ('monthly', 'twice_yearly')`,
+    ),
   ],
 );
 
@@ -891,10 +915,11 @@ export const transactions = pgTable(
 );
 
 /**
- * One category's share of a split transaction.
+ * One part of a split transaction: a category's share, or money that went to or
+ * came from another of the person's accounts.
  *
- * A leg is not a second record of the money. It **is** the counter-account side
- * of the transaction, cut into pieces: each leg has its own postings, and those
+ * A leg is not a second record of the money. It **is** the other side of the
+ * transaction, cut into pieces: each leg has its own postings, and those
  * postings are what make the entry balance. So "the legs add up to the total"
  * needs no rule of its own — it is the double-entry check that was already
  * there, and there is no way to write a split that satisfies one and not the
@@ -917,12 +942,28 @@ export const transactionLegs = pgTable(
     // Null is a real answer here, not a missing one: it is the share of the
     // receipt the person chose to leave unfiled.
     categoryId: uuid("category_id"),
+    /**
+     * The account this part reached, where it moved money rather than spent or
+     * earned it: the principal of a loan payment, the 401(k) out of a paycheck.
+     * Its postings then name this account in place of a counter-account.
+     *
+     * Never beside a category, never the account the entry itself is on, and
+     * always one in the entry's currency. The check below holds the first. The
+     * other two compare rows of three tables, so `prepareTransaction` does.
+     */
+    accountId: uuid("account_id"),
+    // That account's bank's own reference for this part, for the reason a
+    // transfer keeps two: its statement, imported again, has to be recognized.
+    externalId: text("external_id"),
     // The tags on this share alone. One on the whole entry is on the entry.
     tagIds: uuid("tag_ids").array(),
     // The order the legs were entered in, which is the order they are shown in.
     // Nothing sorts them by amount or by name, because reordering them is an
     // edit the person made on purpose.
     ordinal: smallint("ordinal").default(0).notNull(),
+    // On the other side of the entry, so the legs add up to its total. Negative
+    // only for a part that names an account and runs the entry's own way: the
+    // contribution taken out of a deposit.
     amount: numeric("amount", { precision: 44, scale: 18 }).notNull(),
     note: text("note"),
     ...timestamps,
@@ -947,6 +988,11 @@ export const transactionLegs = pgTable(
       foreignColumns: [categories.userId, categories.id],
       name: "transaction_leg_category_owner_fk",
     }),
+    foreignKey({
+      columns: [table.userId, table.accountId],
+      foreignColumns: [ledgerAccounts.userId, ledgerAccounts.id],
+      name: "transaction_leg_account_owner_fk",
+    }),
     index("transaction_leg_transaction_idx").on(table.userId, table.transactionId, table.ordinal),
     // Serves the category screens, which ask which transactions touched one
     // category without knowing which of them are splits.
@@ -955,11 +1001,31 @@ export const transactionLegs = pgTable(
       table.categoryId,
       table.transactionId,
     ),
+    // Which entries reached one account through a part of a split. Partial,
+    // because nearly every leg is a category's share and none of those is asked
+    // for this way.
+    index("transaction_leg_user_account_idx")
+      .on(table.userId, table.accountId, table.transactionId)
+      .where(sql`${table.accountId} is not null`),
+    index("transaction_leg_external_id_idx")
+      .on(table.userId, table.externalId)
+      .where(sql`${table.externalId} is not null`),
     index("transaction_leg_tags_idx")
       .using("gin", table.tagIds)
       .where(sql`${table.tagIds} is not null`),
     check("transaction_leg_ordinal_check", sql`${table.ordinal} >= 0`),
-    check("transaction_leg_amount_check", sql`${table.amount} >= 0`),
+    check(
+      "transaction_leg_amount_check",
+      sql`${table.amount} >= 0 or ${table.accountId} is not null`,
+    ),
+    check(
+      "transaction_leg_one_name_check",
+      sql`${table.accountId} is null or ${table.categoryId} is null`,
+    ),
+    check(
+      "transaction_leg_reference_check",
+      sql`${table.externalId} is null or ${table.accountId} is not null`,
+    ),
     check(
       "transaction_leg_note_check",
       sql`${table.note} is null or char_length(${table.note}) <= 240`,
@@ -984,9 +1050,11 @@ export const postings = pgTable(
     // way an opening pair does, so unarchiving can find and undo them.
     closingAccountId: uuid("closing_account_id"),
     accountId: uuid("account_id").notNull(),
-    // Which leg of a split this line belongs to, on the counter-account side of
-    // a split transaction and nowhere else. Null on the account side, on
-    // openings and closings, and on every transaction that is not split.
+    // Which leg of a split this line belongs to: on the side of a split that is
+    // cut into parts, and nowhere else. The line lands on a counter-account
+    // where the leg is a category's share, and on the person's own account where
+    // it names one. Null on the entry's own account, on openings and closings,
+    // and on every transaction that is not split.
     legId: uuid("leg_id"),
     // A journal line carries its own date. Money moved on the day it moved, so
     // balances as of a date read this table alone rather than reaching through

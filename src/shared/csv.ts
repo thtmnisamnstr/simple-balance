@@ -128,15 +128,28 @@ export function isAppExportCsv(headers: readonly string[]) {
  */
 export function parseExportedLegs(value: string | undefined) {
   if (!value?.trim()) return undefined;
+  const share = { amount: z.string(), note: z.string().nullable().optional() };
   const parsed = z
     .array(
-      z
-        .object({
-          categoryName: z.string().trim().min(1).max(120).nullable().optional(),
-          amount: z.string(),
-          note: z.string().nullable().optional(),
-        })
-        .strict(),
+      z.union([
+        z
+          .object({
+            categoryName: z.string().trim().min(1).max(120).nullable().optional(),
+            ...share,
+          })
+          .strict(),
+        // A part in another account, by name as the row's own account is. In
+        // here rather than beside the split, so that a release that reads no
+        // accounts refuses the split: read without one, money that went to a
+        // loan would be spending filed under nothing.
+        z
+          .object({
+            accountName: z.string().trim().min(1).max(120),
+            externalId: z.string().max(200).nullable().optional(),
+            ...share,
+          })
+          .strict(),
+      ]),
     )
     .min(2)
     .safeParse(

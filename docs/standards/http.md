@@ -253,6 +253,7 @@ stolen from (`src/server/api.ts:2252-2260`).
 | `GET /api/v1/accounts/{id}/balances` | `ledger:read` |
 | `GET /api/v1/accounts/{id}/register` | `ledger:read` |
 | `GET /api/v1/accounts/{id}/statement` | `ledger:read` |
+| `GET /api/v1/accounts/{id}/loan` | `ledger:read` |
 | `POST /api/v1/accounts` | `ledger:write` |
 | `PUT /api/v1/accounts/{id}` | `ledger:write` |
 | `POST /api/v1/accounts/{id}/archived` | `ledger:write` |

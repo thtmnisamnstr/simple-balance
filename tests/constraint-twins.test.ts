@@ -63,6 +63,10 @@ const TWINS: Readonly<Record<string, Twin>> = {
   },
 
   // Versions.
+  ledger_account_loan_check: {
+    zod: "accountCreateSchema",
+    why: "A rate and what is collected beside the installment are zero or more, the installment is positive, and interest compounds one of the two ways `interestCompoundings` lists. That only a loan has any of them is the service's rule, which clears them when the type changes.",
+  },
   ledger_account_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   category_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   category_group_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
@@ -98,7 +102,15 @@ const TWINS: Readonly<Record<string, Twin>> = {
   },
   transaction_leg_amount_check: {
     zod: "transactionDraftSchema",
-    why: "A leg's amount is non-negative rather than positive, because a leg is zeroed rather than deleted.",
+    why: "`checkSplitPart` lets only a leg that names an account be negative, as this does. Zero passes here and not there, because a leg is zeroed rather than deleted.",
+  },
+  transaction_leg_one_name_check: {
+    zod: "transactionDraftSchema",
+    why: "A leg names a category or an account and never both. `checkSplitPart` says so of a category by name as well, which the row never holds.",
+  },
+  transaction_leg_reference_check: {
+    zod: "transactionDraftSchema",
+    why: "A bank reference is the other account's own, so a leg that names no account has none. `checkSplitPart` again.",
   },
   transaction_leg_note_check: {
     zod: "transactionDraftSchema",

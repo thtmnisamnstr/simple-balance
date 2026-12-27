@@ -57,6 +57,7 @@ import {
   reportEntriesQuerySchema,
   reportQuerySchema,
   savedFilterCreateSchema,
+  loanQuerySchema,
   savedFilterListQuerySchema,
   savedFilterUpdateSchema,
   stageCreateSchema,
@@ -210,6 +211,7 @@ import {
   listProposals,
 } from "./services/proposals.js";
 import { getAccountStatement } from "./services/account-statement.js";
+import { getLoan } from "./services/loans.js";
 import {
   alignAdjustment,
   discardReconciliation,
@@ -334,6 +336,7 @@ import {
   preferencesResultSchema,
   accountRegisterResultSchema,
   accountStatementResultSchema,
+  loanResultSchema,
   deletedSavedFilterResultSchema,
   reportEntriesResultSchema,
   reportResultSchema,
@@ -627,6 +630,7 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["get_account_register", "ledger:read"],
   ["get_report_entries", "ledger:read"],
   ["get_account_statement", "ledger:read"],
+  ["get_loan", "ledger:read"],
   ["list_reconciliations", "ledger:read"],
   ["get_reconciliation", "ledger:read"],
   ["list_reconciliation_entries", "ledger:read"],
@@ -1436,6 +1440,18 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       },
       ({ id, start, end }) =>
         runTool(() => getAccountStatement(actor, id, { start, end }, MCP_NAMED_ENTRIES_MAX)),
+    );
+    server.registerTool(
+      "get_loan",
+      {
+        title: "Work out when a loan ends",
+        description:
+          'For an account of type loan: about when it is paid off if the installment and the rate stay as they are, the interest still to come, what a round sum more each month would change, and about how much of one installment is interest. Worked out from what the books say is owed and the terms kept on the account, so it is a projection: say "about", and never report it as a balance. `next` is what to suggest for the interest part of a split being recorded; the lender\'s own statement has the exact figure, so ask for that before recording it.',
+        inputSchema: loanQuerySchema.extend({ id: recordIdSchema }).strict(),
+        outputSchema: mcpOutputSchema(loanResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id, ...input }) => runTool(() => getLoan(actor, id, input)),
     );
     server.registerTool(
       "list_reconciliations",
@@ -3105,7 +3121,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Join two halves of a transfer",
         description:
-          "Make a waiting row and its other half one transfer, once the person has said they are. Two waiting rows become one waiting transfer. Where the other half is in the books, that transaction becomes the transfer, under everything `update_transaction` checks. Each keeps its own amount, and the transfer keeps both banks' references, so neither statement brings its half again. It can be undone with `undo_transfer_join`.",
+          "Make a waiting row and its other half one transfer, once the person has said they are. Two waiting rows become one waiting transfer. Where the other half is in the books, that transaction becomes the transfer, under everything `update_transaction` checks. Each keeps its own amount, and the transfer keeps both banks' references, so neither statement brings its half again. Where one of the two is a split, it stays a split and the waiting line goes into the part on that line's account. It can be undone with `undo_transfer_join`.",
         inputSchema: joinTransferSchema.strict(),
         outputSchema: mcpOutputSchema(transferJoinResultSchema),
         annotations: destructiveAnnotations,

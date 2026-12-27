@@ -43,7 +43,14 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type z, ZodError } from "zod";
-import type { Actor, CategoryKind, CounterKind, EntryType, Theme } from "../../shared/domain.js";
+import type {
+  Actor,
+  CategoryKind,
+  CounterKind,
+  EntryType,
+  Theme,
+  TransactionDraft,
+} from "../../shared/domain.js";
 import {
   counterKinds,
   MAX_BULK_SELECTION_ENTRIES,
@@ -77,6 +84,7 @@ import {
   ledgerBudgetPlanKey,
   ledgerCategoryInput,
   ledgerCreatedKey,
+  ledgerEntryAccounts,
   ledgerEntryDraft,
   ledgerFileAddInputSchema,
   ledgerFileMoveStagedBlocked,
@@ -172,6 +180,7 @@ import {
 } from "./reconciliations.js";
 import { createRecurrence, ruleOf } from "./recurrences.js";
 import { DRAFT_TAG_IDS } from "./staged-sql.js";
+import { entriesWithPartsIn, heldAccountIds } from "./transaction-legs.js";
 import { insertImportedStages, withFreeze } from "./staging.js";
 import { createTransactionTemplate } from "./transaction-templates.js";
 import {
@@ -585,8 +594,8 @@ async function readReconciliations(
 /**
  * Which entries the file carries: this person's, live unless deleted entries
  * were asked for, inside the range, and — for chosen accounts — every entry
- * either of whose sides is one of them, so a transfer between two chosen
- * accounts is one entry rather than one per account.
+ * either of whose sides is one of them, or with a part of its split in one, so a
+ * transfer between two chosen accounts is one entry rather than one per account.
  */
 function entryConditions(actor: Actor, selection: LedgerFileSelection): SQL[] {
   const conditions: SQL[] = [eq(transactions.userId, actor.userId)];
@@ -598,6 +607,10 @@ function entryConditions(actor: Actor, selection: LedgerFileSelection): SQL[] {
       or(
         inArray(transactions.sourceAccountId, selection.accountIds),
         inArray(transactions.destinationAccountId, selection.accountIds),
+        sql`${transactions.id} = any(${entriesWithPartsIn(
+          actor,
+          sql`select unnest(${sql.param(selection.accountIds)}::uuid[])`,
+        )})`,
       )!,
     );
   }
@@ -1018,6 +1031,20 @@ const TEMPLATE_PASSTHROUGH = [
   "notes",
 ] as const;
 
+/** What somebody said about a loan, and nothing for a loan they said nothing about. */
+function loanTerms(account: LedgerSnapshot["accounts"][number]): JsonRecord {
+  const { interestRate, loanPayment, loanPaymentExtras, interestCompounding } = account;
+  const figures = { interestRate, loanPayment, loanPaymentExtras };
+  return {
+    ...Object.fromEntries(
+      Object.entries(figures).flatMap(([field, value]) =>
+        value === null ? [] : [[field, canonicalDecimal(value)]],
+      ),
+    ),
+    ...(interestCompounding === "monthly" ? {} : { interestCompounding }),
+  };
+}
+
 /** Copy the listed keys that hold something, and nothing else. */
 function pick(source: JsonRecord, keys: readonly string[]): JsonRecord {
   const out: JsonRecord = {};
@@ -1044,7 +1071,8 @@ function pick(source: JsonRecord, keys: readonly string[]): JsonRecord {
  * A uuid that no longer resolves is dropped rather than carried: a deleted
  * account or category in a template's draft or a staged row's, or a deleted
  * template on an entry. A recurrence whose own account is gone cannot be
- * proposed by anything, so it is left out whole.
+ * proposed by anything, so it is left out whole, and so is one with a part in an
+ * account that is gone.
  */
 export function assembleLedgerFile(
   selection: LedgerFileSelection,
@@ -1135,7 +1163,9 @@ export function assembleLedgerFile(
       };
     }
     const legs = draft.legs?.map((leg) => ({
-      category: category(leg.categoryId) ?? null,
+      ...(leg.accountId
+        ? { account: account(leg.accountId), ...present("externalId", leg.externalId) }
+        : { category: category(leg.categoryId) ?? null }),
       amount: leg.amount,
       ...present("note", leg.note),
       ...tagged(leg),
@@ -1196,8 +1226,11 @@ export function assembleLedgerFile(
     // field is not a split, and the file has no place for whatever it is.
     if (Array.isArray(stored.legs) && stored.legs.every(isRecord)) {
       draft.legs = stored.legs.map((leg) => ({
-        ...pick(leg, ["categoryName", "categoryKind", "note"]),
+        ...pick(leg, ["categoryName", "categoryKind", "externalId", "note"]),
         ...present("category", category(leg.categoryId)),
+        // Null where nothing here answers to it, and never left out, which
+        // would file it as spending under nothing.
+        ...(typeof leg.accountId === "string" ? { account: account(leg.accountId) ?? null } : {}),
         ...tagged(leg),
         ...(leg.amount === undefined ? {} : { amount: stagedAmount(leg.amount) }),
       }));
@@ -1227,6 +1260,7 @@ export function assembleLedgerFile(
                   legs: stored.legs.filter(isRecord).map((leg) => ({
                     ...pick(leg, ["categoryName", "amount", "note"]),
                     ...present("category", category(leg.categoryId)),
+                    ...present("account", account(leg.accountId)),
                     ...tagged(leg),
                   })),
                 }
@@ -1270,9 +1304,11 @@ export function assembleLedgerFile(
           const from =
             type === "deposit" ? undefined : accountKeys.get(String(shape.fromAccountId));
           const to = type === "withdrawal" ? undefined : accountKeys.get(String(shape.toAccountId));
+          const parts = Array.isArray(shape.legs) ? shape.legs.filter(isRecord) : [];
           if (
             (type !== "deposit" && from === undefined) ||
-            (type !== "withdrawal" && to === undefined)
+            (type !== "withdrawal" && to === undefined) ||
+            parts.some((leg) => leg.accountId && !accountKeys.has(String(leg.accountId)))
           ) {
             return [];
           }
@@ -1297,9 +1333,10 @@ export function assembleLedgerFile(
                 ...tagged(shape),
                 ...(Array.isArray(shape.legs)
                   ? {
-                      legs: shape.legs.filter(isRecord).map((leg) => ({
+                      legs: parts.map((leg) => ({
                         ...pick(leg, ["categoryName", "amount", "note"]),
                         ...present("category", category(leg.categoryId)),
+                        ...present("account", account(leg.accountId)),
                         ...tagged(leg),
                       })),
                     }
@@ -1426,6 +1463,7 @@ export function assembleLedgerFile(
             ? { date: start, amount: snapshot.carried?.get(row.id) }
             : null,
         ...(snapshot.balances ? { balance: snapshot.balances.get(row.id) } : {}),
+        ...loanTerms(row),
         ...(agreed.length
           ? {
               reconciliations: agreed.map((each) => ({
@@ -1728,10 +1766,18 @@ async function readHeldHere(
            count(*) filter (
              where coalesce(t.import_origin, t.id) = any(${sql.param([...origins])}::uuid[])
            )::int as from_file
-      from ledger_account a
-      join ledger_transaction t
-        on t.user_id = a.user_id
-       and (t.source_account_id = a.id or t.destination_account_id = a.id)
+      from (
+        select source_account_id as account_id, id as transaction_id
+          from ledger_transaction where user_id = ${actor.userId}
+        union
+        select destination_account_id, id
+          from ledger_transaction where user_id = ${actor.userId}
+        union
+        select account_id, transaction_id
+          from transaction_leg where user_id = ${actor.userId}
+      ) touched
+      join ledger_account a on a.user_id = ${actor.userId} and a.id = touched.account_id
+      join ledger_transaction t on t.user_id = a.user_id and t.id = touched.transaction_id
      where a.user_id = ${actor.userId}
        and a.system_kind is null
        and t.deleted_at is null
@@ -1799,13 +1845,8 @@ async function readLedgerFileFacts(
   const alreadyHereOn: Record<string, number> = {};
   for (const entry of file.entries) {
     if (entry.deleted || !found.has(entry.id) || waiting.has(entry.id)) continue;
-    const sides =
-      entry.type === "deposit"
-        ? [entry.to]
-        : entry.type === "withdrawal"
-          ? [entry.from]
-          : [entry.from, entry.to];
-    for (const key of new Set(sides)) alreadyHereOn[key] = (alreadyHereOn[key] ?? 0) + 1;
+    for (const key of ledgerEntryAccounts(entry))
+      alreadyHereOn[key] = (alreadyHereOn[key] ?? 0) + 1;
   }
   // Only where a move is possible at all: a ledger that cannot take one is
   // never asked what its accounts hold, and that is every busy ledger, whose
@@ -2803,7 +2844,12 @@ async function rehearseMove(
         file,
         openings.get(record.key),
       );
-      newAccounts.push({ id, currency: account.currency, archivedAt: null });
+      newAccounts.push({
+        id,
+        name: account.name,
+        currency: account.currency,
+        archivedAt: null,
+      });
       if (account.openingDate <= file.throughDate) hold(id, account.openingBalance);
     } else if (record.kind === "category") {
       const { kind } = ledgerCategoryInput(
@@ -3029,11 +3075,13 @@ export async function moveLedgerFile(
               continue;
             }
             let row: TransactionRow;
+            let draft: TransactionDraft;
             try {
+              draft = movedDraft(entry, ref);
               row = await createTransactionWithinTx(
                 tx,
                 actor,
-                movedDraft(entry, ref),
+                draft,
                 ADD_OPERATION,
                 // Allowed, because origins have already taken out every true repeat
                 // and two coffees bought the same morning must not refuse each other.
@@ -3061,9 +3109,7 @@ export async function moveLedgerFile(
             moved.push({
               id: entry.id,
               wrote: entry.deleted ? "deleted" : "entry",
-              into: [row.sourceAccountId, row.destinationAccountId].filter(
-                (id): id is string => id !== null && allowArchived.accounts.has(id),
-              ),
+              into: heldAccountIds(row, draft.legs).filter((id) => allowArchived.accounts.has(id)),
             });
             options.onProgress?.({
               phase: "posting",

@@ -16,9 +16,12 @@ import {
   type Page,
   MAX_PROPOSAL_ROWS,
   MAX_PROPOSALS,
+  partInWords,
+  partWentTo,
   proposalChangeFields,
   proposalCommitSchema,
   proposalCreateSchema,
+  withoutSign,
 } from "../../shared/domain.js";
 import {
   categorySide,
@@ -466,6 +469,8 @@ function sideOf(
   // alone, a refund under one that has been widened since was described as
   // income, and moving it to another such category said nothing would change.
   const countsAs = (entry: Extract<TransactionDraft, { type: EntryType }>) => {
+    // Money that went from one account to others is neither, as a transfer is.
+    if (entry.legs?.length && entry.legs.every((leg) => leg.accountId)) return [];
     const kinds = names.kindsNamed(draft);
     const side = categorySide(held);
     const half = resolveOtherHalf(
@@ -488,7 +493,16 @@ function sideOf(
     category: category(draft),
     tags: tagsOn(draft),
     split: (draft.legs ?? []).map((leg) => {
-      const [filed = {}] = category(leg);
+      const [filed = {}] = leg.accountId
+        ? [
+            {
+              text: partInWords(
+                partWentTo(draft.type, leg.amount),
+                names.accounts.get(leg.accountId)?.name ?? GONE,
+              ),
+            },
+          ]
+        : category(leg);
       const tagged = tagsOn(leg).map((tag) => tag.text);
       const label = [
         [filed.text, leg.note].filter(Boolean).join(": "),
@@ -496,7 +510,11 @@ function sideOf(
       ]
         .filter(Boolean)
         .join(" ");
-      return { ...filed, ...(label ? { text: label } : {}), ...money(leg.amount, from ?? to)[0] };
+      return {
+        ...filed,
+        ...(label ? { text: label } : {}),
+        ...money(withoutSign(leg.amount), from ?? to)[0],
+      };
     }),
     countsAs: draft.type === "transfer" ? [] : countsAs(draft),
     description: text(draft.description),

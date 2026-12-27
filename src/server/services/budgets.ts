@@ -36,7 +36,14 @@ import {
   type BudgetEntryRow,
   type BudgetPlanRow,
 } from "../db/schema.js";
-import { incomeByPeriod, incomeKey, readBudgets, spendingCte, subjectOf } from "./budget-facts.js";
+import {
+  incomeByPeriod,
+  incomeKey,
+  movedOutByPeriod,
+  readBudgets,
+  spendingCte,
+  subjectOf,
+} from "./budget-facts.js";
 import { foldBudget } from "./budget-fold.js";
 import type { FundGoal } from "./budget-fund.js";
 import {
@@ -283,6 +290,14 @@ type BudgetPeriodView = {
   toAssign: string | null;
   /** What the accounts inside the perimeter held at the end of this period. */
   perimeter: string;
+  /**
+   * What moved from the accounts inside the perimeter to the person's accounts
+   * outside it, less what came back.
+   *
+   * Neither spending nor income, so nothing else here says it happened: the
+   * principal of a loan payment lowers what is left to assign and is on no row.
+   */
+  movedOut: string;
 };
 
 export type BudgetReportView = {
@@ -1541,6 +1556,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
         unfunded: null,
         toAssign: null,
         perimeter: ZERO,
+        movedOut: ZERO,
       };
       periods.set(key, period);
     }
@@ -1666,6 +1682,16 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   const perimeter = new Map<string, string>();
   for (const row of perimeterRows.rows) {
     perimeter.set(`${String(row.period_start)}:${String(row.currency)}`, String(row.balance));
+  }
+
+  const movedOut = await movedOutByPeriod(getDb(), actor, unit, {
+    from: queryStart,
+    to: countedTo,
+  });
+  for (const period of periods.values()) {
+    period.movedOut = canonicalDecimal(
+      movedOut.get(incomeKey(period.periodStart, period.currency)) ?? ZERO,
+    );
   }
 
   fillGroupRows(periods, groups, membership);

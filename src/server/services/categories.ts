@@ -39,7 +39,7 @@ import {
 } from "./helpers.js";
 import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import { resolveCategoryGroup } from "./category-groups.js";
-import { auditedTransaction, legsByTransaction } from "./transaction-legs.js";
+import { auditedTransaction, heldAccountIds, legsByTransaction } from "./transaction-legs.js";
 
 async function findNormalizedNameConflict(
   tx: DbTransaction,
@@ -1384,15 +1384,22 @@ export async function mergeCategories(
       )
       .orderBy(transactions.id)
       .for("update");
+    // Read before the rewrite, for the audit entries below: the label on a leg
+    // is all a merge changes about most splits, and no column of the row says so.
+    const legsBefore = await legsByTransaction(
+      tx,
+      actor,
+      legTransactionRowsBefore.map((row) => row.id),
+    );
     // Both sets, because a merge rewrites the column on one and the legs on the
     // other, and both bump the parent transaction's version. A row on a frozen
-    // account may not change, and the merge is refused whole rather than
-    // applied to the rest: half a merge leaves two categories where it reports
-    // one.
+    // account, or with a part in one, may not change, and the merge is refused
+    // whole rather than applied to the rest: half a merge leaves two categories
+    // where it reports one.
     assertAccountsWritable(
       await accountFreeze(tx, actor),
       [...transactionRowsBefore, ...legTransactionRowsBefore].flatMap((row) =>
-        [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
+        heldAccountIds(row, legsBefore.get(row.id)),
       ),
       sourceCategoryIds.length > 1 ? "categories" : undefined,
     );
@@ -1454,13 +1461,6 @@ export async function mergeCategories(
           )
           .returning()
       : [];
-    // Read before the rewrite, for the audit entries below: the label on a leg
-    // is all a merge changes about most splits, and no column of the row says so.
-    const legsBefore = await legsByTransaction(
-      tx,
-      actor,
-      legTransactionRowsBefore.map((row) => row.id),
-    );
     let updatedLegTransactions: typeof legTransactionRowsBefore = [];
     if (legTransactionRowsBefore.length) {
       await tx

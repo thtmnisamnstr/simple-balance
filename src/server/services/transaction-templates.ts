@@ -56,6 +56,7 @@ import {
   withStoredTagsFound,
 } from "./tags.js";
 import { withWhatItKeeps } from "./transactions.js";
+import { partAccountIds } from "./transaction-legs.js";
 
 /**
  * A template is a saved starting point for the transaction form. Nothing here
@@ -87,10 +88,11 @@ async function assertNameAvailable(
 }
 
 /** The accounts a draft names, for the reference lock that comes before the rest. */
-function draftAccountIds(draft: Pick<TransactionTemplateDraft, DraftAccountField>) {
-  return draftAccountFields
-    .map((field) => draft[field])
-    .filter((value): value is string => Boolean(value));
+function draftAccountIds(draft: Pick<TransactionTemplateDraft, DraftAccountField | "legs">) {
+  return [
+    ...draftAccountFields.map((field) => draft[field]).filter((id): id is string => Boolean(id)),
+    ...partAccountIds(draft.legs),
+  ];
 }
 
 /**
@@ -103,9 +105,7 @@ async function assertReferencesAreOwned(
   actor: Actor,
   draft: Pick<TransactionTemplateDraft, "fromAccountId" | "toAccountId" | "categoryId" | "legs">,
 ) {
-  const accountIds = [draft.fromAccountId, draft.toAccountId].filter((value): value is string =>
-    Boolean(value),
-  );
+  const accountIds = draftAccountIds(draft);
   if (accountIds.length) {
     const owned = await tx
       .select({ id: ledgerAccounts.id })
@@ -419,6 +419,28 @@ function assertPatchKeepsSplits(
 }
 
 /**
+ * No part may be on the account its template would then be on, said with the
+ * templates named for the reason above.
+ */
+function assertPartsKeepOffOwnAccount(
+  rows: { id: string; draft: TransactionTemplateDraft }[],
+  patch: TransactionTemplateBulkPatch,
+) {
+  const after = (row: { draft: TransactionTemplateDraft }, field: "type" | DraftAccountField) =>
+    patch[field] === undefined ? row.draft[field] : patch[field];
+  const crossed = rows.filter((row) => {
+    const own = after(row, after(row, "type") === "deposit" ? "toAccountId" : "fromAccountId");
+    const legs = patch.legs === undefined ? row.draft.legs : patch.legs;
+    return Boolean(own) && partAccountIds(legs).includes(own!);
+  });
+  if (!crossed.length) return;
+  throw validationError(
+    "A split template has a part on that account, and a part cannot be on the account the template is already on",
+    { templateIds: crossed.map((row) => row.id) },
+  );
+}
+
+/**
  * Setting an account side that the row's type will never read is refused rather
  * than dropped. Dropping it would report a template changed in a way it was
  * not, and the person asked for something this row cannot hold.
@@ -525,13 +547,13 @@ export async function bulkEditTransactionTemplates(
     // could be left naming a category that had just gone (`services.md` 2.4).
     // Only what the patch introduces, which is all `assertReferencesAreOwned`
     // checks below.
-    await lockAccountReferences(
-      tx,
-      actor,
-      [parsed.patch.fromAccountId, parsed.patch.toAccountId].filter((id): id is string =>
-        Boolean(id),
-      ),
-    );
+    const introduced = {
+      fromAccountId: parsed.patch.fromAccountId ?? undefined,
+      toAccountId: parsed.patch.toAccountId ?? undefined,
+      categoryId: parsed.patch.categoryId ?? undefined,
+      legs: parsed.patch.legs ?? undefined,
+    };
+    await lockAccountReferences(tx, actor, draftAccountIds(introduced));
     if (
       parsed.patch.categoryId ||
       parsed.patch.legs?.some((leg) => leg.categoryId) ||
@@ -548,6 +570,7 @@ export async function bulkEditTransactionTemplates(
     }));
     assertPatchFitsType(selected, parsed.patch);
     assertPatchKeepsSplits(selected, parsed.patch);
+    assertPartsKeepOffOwnAccount(selected, parsed.patch);
 
     const patch = knownTagPatch(await keptTags(tx, actor, parsed.patch), await loadTags(tx, actor));
     const planned = rows.map((row) => {
@@ -557,12 +580,7 @@ export async function bulkEditTransactionTemplates(
     // Only what the patch introduces. A template outlives the account it names,
     // so checking the whole draft would make every old template refuse an edit
     // to its payee over an account nobody was touching.
-    await assertReferencesAreOwned(tx, actor, {
-      fromAccountId: parsed.patch.fromAccountId ?? undefined,
-      toAccountId: parsed.patch.toAccountId ?? undefined,
-      categoryId: parsed.patch.categoryId ?? undefined,
-      legs: parsed.patch.legs ?? undefined,
-    });
+    await assertReferencesAreOwned(tx, actor, introduced);
 
     const changed = planned.filter(
       ({ before, draft }) => !sameStoredValue(comparableDraft(before), comparableDraft(draft)),

@@ -45,10 +45,12 @@ import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { ruleOf } from "./recurrences.js";
 import { periodStartSql } from "./report-sql.js";
+import { legsByTransaction, partAccountIds } from "./transaction-legs.js";
 import {
   duplicateClaims,
   halvesOfTransfer,
   joinedHalvesOf,
+  partsElsewhere,
   transactionHeuristicDuplicateKey,
   transferHalfKey,
   type MovedMoney,
@@ -179,7 +181,8 @@ const POLICY_REACH_DAYS = 7;
  * For the function the commit uses rather than a second description of "the
  * same money", because that is the question: when this occurrence comes due and
  * is proposed, would the queue say it is already in the books. So a transfer
- * stands for the payment that is half of it, as it does there.
+ * stands for the payment that is half of it, as it does there, and a split for
+ * the line that is one part of it.
  */
 function movedMoney(entry: {
   type: RecurrenceShape["type"];
@@ -189,6 +192,7 @@ function movedMoney(entry: {
   to: string | null | undefined;
   amount: string;
   arrives: string;
+  legs?: MovedMoney["legs"];
 }): MovedMoney {
   const common = {
     date: entry.date,
@@ -203,7 +207,7 @@ function movedMoney(entry: {
         sourceAmount: entry.amount,
         destinationAmount: entry.arrives,
       }
-    : { ...common, type: entry.type, amount: entry.amount };
+    : { ...common, type: entry.type, amount: entry.amount, legs: entry.legs };
 }
 
 /** The amount one occurrence moves, or null when the schedule does not say. */
@@ -256,6 +260,9 @@ async function accountCurrencies(actor: Actor) {
 }
 
 type NamedCategory = { categoryId?: string; categoryName?: string; categoryKind?: CategoryKind };
+type NamedLeg = NamedCategory & { accountId?: string | null; amount: string };
+
+const legsOf = (shape: RecurrenceShape) => (shape as { legs?: NamedLeg[] }).legs ?? [];
 
 /**
  * This person's categories, and which one a shape or a leg means.
@@ -310,27 +317,42 @@ async function categoriesNamed(actor: Actor) {
 
 type ResolveCategory = Awaited<ReturnType<typeof categoriesNamed>>["resolveCategory"];
 
-/** What a shape is filed under, part by part, and whether that makes it a refund. */
+/**
+ * What a shape is filed under, part by part, and whether that makes it a refund.
+ *
+ * A split names its categories on its legs and carries none of its own. One that
+ * names an account moves money between two of them, which changes no total and is
+ * no spending, so it is left out as a transfer is. `counted` is what is left, and
+ * where every part is in an account there is nothing.
+ */
 function attribute(
   shape: RecurrenceShape,
   amount: string,
   resolveCategory: ResolveCategory,
 ):
   | { refusal: string }
-  | { attributions: { categoryId: string | undefined; amount: string }[]; reversal: boolean } {
+  | {
+      attributions: { categoryId: string | undefined; amount: string }[];
+      counted: Decimal;
+      reversal: boolean;
+    } {
   const entry = shape as NamedCategory;
-  const legs = (shape as { legs?: (NamedCategory & { amount: string })[] }).legs ?? [];
-  // A split names its categories on its legs and carries none of its own.
+  const legs = legsOf(shape);
   const attributions =
     legs.length > 0
-      ? legs.map((leg) => ({ ...resolveCategory(leg, entry), amount: leg.amount }))
+      ? legs
+          .filter((leg) => leg.accountId == null)
+          .map((leg) => ({ ...resolveCategory(leg, entry), amount: leg.amount }))
       : [{ ...resolveCategory(entry, entry), amount }];
-  if (shape.type === "transfer") return { attributions, reversal: false };
+  const counted = attributions.reduce((total, part) => total.plus(part.amount), decimal(ZERO));
+  if (shape.type === "transfer") return { attributions, counted, reversal: false };
   const side = resolveEntrySide(
     shape.type,
     attributions.flatMap(({ kind }) => (kind ? [kind] : [])),
   );
-  return side.ok ? { attributions, reversal: side.reversal } : { refusal: side.message };
+  return side.ok
+    ? { attributions, counted, reversal: side.reversal }
+    : { refusal: side.message };
 }
 
 /**
@@ -369,7 +391,8 @@ async function readSchedule(
   //
   // A transfer is two payments, one out of an account and one into another, and
   // each may be expected by a schedule of its own. So it is spoken for half by
-  // half.
+  // half, and a split that reaches other accounts is spoken for the same way:
+  // one for the account it is on and one for each of those.
   type Half = { spoken: boolean };
   const typedAhead = new Map<string, Half[][]>();
   if (active.length > 0) {
@@ -409,6 +432,7 @@ async function readSchedule(
         to: transactions.destinationAccountId,
         sourceAmount: transactions.sourceAmount,
         destinationAmount: transactions.destinationAmount,
+        legCount: transactions.legCount,
       })
       .from(transactions)
       .where(
@@ -421,10 +445,17 @@ async function readSchedule(
       );
     // One joined out of two records says one half's day and payee, and the
     // schedule that expects the other half knows it by the ones it had.
+    const legsOf = await legsByTransaction(
+      getDb(),
+      actor,
+      entries.filter(({ legCount }) => legCount > 0).map(({ id }) => id),
+    );
     const joined = await joinedHalvesOf(getDb(), actor, {
       column: "committedTransactionId",
       origins: new Map(
-        entries.filter(({ type }) => type === "transfer").map(({ id }) => [id, null]),
+        entries
+          .filter(({ id, type }) => type === "transfer" || partAccountIds(legsOf.get(id)).length)
+          .map(({ id }) => [id, null]),
       ),
     });
     for (const entry of entries) {
@@ -433,29 +464,39 @@ async function readSchedule(
       if (left === null || arrived === null) continue;
       const out: Half = { spoken: false };
       const into: Half = entry.type === "transfer" ? { spoken: false } : out;
-      const halfOf = (type: string) => (type === "deposit" ? into : out);
+      const legs = legsOf.get(entry.id);
+      const parts = new Map(partAccountIds(legs).map((id) => [id, { spoken: false }]));
+      const halfOf = (line: MovedMoney) =>
+        parts.get((line.type === "deposit" ? line.toAccountId : line.fromAccountId) ?? "") ??
+        (line.type === "deposit" ? into : out);
       const [went, stayed] = (joined.get(entry.id) ?? []).map(({ draft }) => draft);
       // One that came out of a schedule's own row has stood for that occurrence
       // already, and may not stand for another schedule's as well. Where that
       // row was joined to another record, it stood for the half it was.
       for (const row of proposed.get(entry.id) ?? []) {
         const was = row.status === "joined" ? went : stayed;
-        for (const half of was ? [halfOf(was.type)] : [out, into]) half.spoken = true;
+        for (const half of was ? [halfOf(was)] : [out, into, ...parts.values()]) {
+          half.spoken = true;
+        }
       }
       const standFor = (key: string, halves: Half[]) => {
         const alike = typedAhead.get(key);
         if (alike) alike.push(halves);
         else typedAhead.set(key, [halves]);
       };
-      for (const words of [entry, went, stayed]) {
-        if (!words) continue;
-        const { date, payee } = words;
-        const money = movedMoney({ ...entry, date, payee, amount: left, arrives: arrived });
-        standFor(transactionHeuristicDuplicateKey(money), [out, into]);
-        if (money.type !== "transfer") continue;
-        for (const half of halvesOfTransfer(money)) {
-          if (words === entry || words.type === half.type) {
-            standFor(transferHalfKey(half), [halfOf(half.type)]);
+      for (const was of [null, went, stayed]) {
+        if (was === undefined) continue;
+        const { date, payee } = was ?? entry;
+        const money = movedMoney({ ...entry, date, payee, amount: left, arrives: arrived, legs });
+        // A line joined into a part had the words of that part, and none for the rest.
+        if (!was || money.type === "transfer") {
+          standFor(transactionHeuristicDuplicateKey(money), [out, into]);
+        }
+        const halves: readonly MovedMoney[] =
+          money.type === "transfer" ? halvesOfTransfer(money) : partsElsewhere(money);
+        for (const half of halves) {
+          if (!was || halfOf(was) === halfOf(half)) {
+            standFor(transferHalfKey(half), [halfOf(half)]);
           }
         }
       }
@@ -860,7 +901,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       unprojectable.push({ id: row.id, name: row.name, reason: attributed.refusal });
       continue;
     }
-    const { attributions, reversal } = attributed;
+    const { attributions, counted, reversal } = attributed;
     const source = (shape as { fromAccountId?: string }).fromAccountId;
     const destination = (shape as { toAccountId?: string }).toAccountId;
     for (const occurrence of occurrences) {
@@ -883,11 +924,13 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
           to: destination,
           amount,
           arrives: (shape as { destinationAmount?: string }).destinationAmount ?? amount,
+          legs: legsOf(shape),
         })
       ) {
         continue;
       }
       if (shape.type === "deposit" || shape.type === "withdrawal") {
+        if (attributions.length === 0) continue;
         const accountId = shape.type === "deposit" ? destination : source;
         const currency = accountId ? accountCurrency.get(accountId) : undefined;
         if (!currency) continue;
@@ -896,7 +939,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         // Income in, or income going back out; spending out, or spending
         // coming back as a refund. Each lands on the side it reverses.
         const spends = (shape.type === "withdrawal") !== reversal;
-        const signed = shape.type === "withdrawal" ? decimal(amount) : decimal(amount).negated();
+        const signed = shape.type === "withdrawal" ? counted : counted.negated();
         if (!spends) {
           bucket.income = canonicalDecimal(decimal(bucket.income).minus(signed));
           bucket.earned = canonicalDecimal(decimal(bucket.earned).minus(signed));

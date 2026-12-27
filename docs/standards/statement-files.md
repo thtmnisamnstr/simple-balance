@@ -228,6 +228,12 @@ picks OFX and finds their categories gone was let down by the form.
 - **A reference is the bank's own where one entry alone has it, and otherwise the
   entry's origin.** So a program holding the bank's own download already knows
   the line, and an edited entry is still that entry.
+- **A part of a split that is in another account is on that account's statement**,
+  as what arrived or left there, under its own reference where that bank gave
+  one. A QIF writes it as a transfer inside the split, `S[Mortgage]`, and as
+  `L[Checking]` on the other side. The other three have no splits, so the paying
+  account's line is the whole payment and the loan's names nobody: named, it
+  read back as a transfer, and the part left the paying account twice.
 - **What a format cuts is kept beside it**, in tags with a dot in their name,
   which OFX leaves to whoever writes them and every reader skips: the whole
   account name past 22 characters, the whole payee past 32, and the opening

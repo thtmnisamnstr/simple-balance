@@ -26,6 +26,8 @@ import {
   isoDateSchema,
   presentBalance,
   type AccountType,
+  type InterestCompounding,
+  LOAN_TERMS_REFUSAL,
   type SystemAccountKind,
 } from "../../shared/domain.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
@@ -60,12 +62,15 @@ import { normalizeHumanName } from "../../shared/names.js";
 import { getPreferences } from "./preferences.js";
 import { getEntitlement } from "./billing.js";
 import { calendarDayIn, todayIn } from "../../shared/recurrence-dates.js";
+import { draftHasPartIn } from "./staged-sql.js";
+import { entriesWithPartsIn } from "./transaction-legs.js";
 import { log } from "../log.js";
 
 function stagedAccountReference(accountId: string) {
   return sql`(
     ${stagedTransactions.draft} ->> 'fromAccountId' = ${accountId}
     or ${stagedTransactions.draft} ->> 'toAccountId' = ${accountId}
+    or ${draftHasPartIn(stagedTransactions.draft, [accountId])}
   )`;
 }
 
@@ -86,6 +91,42 @@ async function activeStagedAccountReferenceCount(
     );
   return count;
 }
+
+/**
+ * What somebody said about a loan, held to the account it is on.
+ *
+ * Said of another kind of account it is refused rather than kept where nothing
+ * would show it, and an account that stops being a loan drops what it had: kept,
+ * a rate nobody can see would come back with the type.
+ */
+function loanTermsFor(
+  type: string,
+  said: {
+    interestRate?: string | null | undefined;
+    loanPayment?: string | null | undefined;
+    loanPaymentExtras?: string | null | undefined;
+    interestCompounding?: string | undefined;
+  },
+) {
+  if (type === "loan") return {};
+  const field =
+    LOAN_FIGURES.find((name) => said[name] !== null && said[name] !== undefined) ??
+    (said.interestCompounding === "twice_yearly" ? "interestCompounding" : undefined);
+  if (field) {
+    throw validationError(LOAN_TERMS_REFUSAL, [{ path: [field], message: LOAN_TERMS_REFUSAL }]);
+  }
+  return NO_LOAN_TERMS;
+}
+
+const LOAN_FIGURES = ["interestRate", "loanPayment", "loanPaymentExtras"] as const;
+const MONEY_COLUMNS = ["openingBalance", ...LOAN_FIGURES];
+
+const NO_LOAN_TERMS = {
+  interestRate: null,
+  loanPayment: null,
+  loanPaymentExtras: null,
+  interestCompounding: "monthly" as const,
+};
 
 const CURRENCY_IN_USE_REFUSAL = "Currency cannot change after the account is in use.";
 
@@ -526,8 +567,20 @@ function accountView(
   balance: string,
   agreed: AgreedState = NEVER_AGREED,
 ) {
+  const { interestRate, loanPayment, loanPaymentExtras, interestCompounding, ...rest } = account;
+  const figure = (value: string | null) => (value === null ? null : canonicalDecimal(value));
   return {
-    ...serializeRow(account),
+    ...serializeRow(rest),
+    // Left out rather than null everywhere else: nearly every account is no
+    // loan, and a list of them goes into a model's context whole.
+    ...(account.type === "loan"
+      ? {
+          interestRate: figure(interestRate),
+          loanPayment: figure(loanPayment),
+          loanPaymentExtras: figure(loanPaymentExtras),
+          interestCompounding: interestCompounding as InterestCompounding,
+        }
+      : {}),
     ...presentAccountBalance(account.type as AccountType, balance),
     ...agreed,
   };
@@ -612,6 +665,10 @@ export async function listAccounts(
       openingBalance: String(row.opening_balance),
       inBudget: row.in_budget,
       active: row.active,
+      interestRate: row.interest_rate,
+      loanPayment: row.loan_payment,
+      loanPaymentExtras: row.loan_payment_extras,
+      interestCompounding: row.interest_compounding,
       archivedAt: timestamp(row.archived_at),
       version: row.version,
       createdAt: timestamp(row.created_at),
@@ -1209,6 +1266,7 @@ export async function createAccount(
       .values({
         userId: actor.userId,
         ...parsed,
+        ...loanTermsFor(parsed.type, parsed),
         ...(archived ? { archivedAt: options?.archivedAt ?? new Date() } : {}),
       })
       .returning();
@@ -1244,7 +1302,7 @@ export async function updateAccount(
   transaction?: DbTransaction,
 ) {
   const parsed = accountUpdateSchema.parse(input);
-  const { expectedVersion, ...changes } = parsed;
+  const { expectedVersion, ...said } = parsed;
   return withTransaction(transaction, async (tx) => {
     await lockAccountReferences(tx, actor, [id]);
     const [before] = await tx
@@ -1267,7 +1325,8 @@ export async function updateAccount(
     // every change, not only the ones that move money: a rename is a change,
     // and an opening-balance edit posts twice.
     assertAccountsWritable(await accountFreeze(tx, actor), [id]);
-    if (patchChangesNothing(before, changes, ["openingBalance"])) {
+    const changes = { ...said, ...loanTermsFor(said.type ?? before.type, said) };
+    if (patchChangesNothing(before, changes, MONEY_COLUMNS)) {
       return { ...(await currentAccountView(tx, actor, before)), frozen: false };
     }
 
@@ -1470,7 +1529,11 @@ export async function deleteAccount(
       .where(
         and(
           eq(transactions.userId, actor.userId),
-          sql`(${transactions.sourceAccountId} = ${id}::uuid or ${transactions.destinationAccountId} = ${id}::uuid)`,
+          sql`(
+            ${transactions.sourceAccountId} = ${id}::uuid
+            or ${transactions.destinationAccountId} = ${id}::uuid
+            or ${transactions.id} = any(${entriesWithPartsIn(actor, sql`${id}::uuid`)})
+          )`,
         ),
       );
     const stageCount = await activeStagedAccountReferenceCount(tx, actor, id);
@@ -1494,7 +1557,11 @@ export async function deleteAccount(
     // outlives its account proposes a flagged row on every occurrence from here
     // on, for as long as nobody notices; a template becomes unusable.
     const jsonNamesAccount = (column: PgColumn) =>
-      or(sql`${column} ->> 'fromAccountId' = ${id}`, sql`${column} ->> 'toAccountId' = ${id}`)!;
+      or(
+        sql`${column} ->> 'fromAccountId' = ${id}`,
+        sql`${column} ->> 'toAccountId' = ${id}`,
+        draftHasPartIn(column, [id]),
+      )!;
     const [{ count: recurrenceCount }] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(recurrences)

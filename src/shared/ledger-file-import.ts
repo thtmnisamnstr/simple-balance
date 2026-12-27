@@ -66,6 +66,7 @@ import {
 import {
   LEDGER_FILE_FORMAT,
   LEDGER_FILE_PART_MAX_BYTES,
+  LOAN_TERMS,
   ledgerFileSchema,
   ledgerFileReconciliations,
   ledgerRecordDetails,
@@ -1047,12 +1048,16 @@ export function ledgerAccountOpening(account: Extract<LedgerFileAccount, { detai
   };
 }
 
-const entryAccounts = (entry: LedgerFileEntry): string[] =>
-  entry.type === "deposit"
-    ? [entry.to]
-    : entry.type === "withdrawal"
-      ? [entry.from]
-      : [entry.from, entry.to];
+type FileParts = readonly { account?: string | null | undefined }[];
+/** The keys the parts of a split name an account by. */
+const partAccounts = (legs: FileParts | null | undefined) =>
+  (legs ?? []).flatMap((leg) => leg.account ?? []);
+
+/** Every account key an entry names, as a side or on a part of its split, each once. */
+export const ledgerEntryAccounts = (entry: LedgerFileEntry): string[] =>
+  entry.type === "transfer"
+    ? [...new Set([entry.from, entry.to])]
+    : [...new Set([entry.type === "deposit" ? entry.to : entry.from, ...partAccounts(entry.legs)])];
 
 /** Every category key an entry names, on itself or on a leg, each once. */
 const entryCategories = (entry: LedgerFileEntry): string[] => [
@@ -1112,10 +1117,11 @@ export function ledgerReferenceOpeningDate(file: LedgerFile, key: string): strin
     if (earliest === null || date < earliest) earliest = date;
   };
   for (const entry of file.entries) {
-    if (!entry.deleted && entryAccounts(entry).includes(key)) consider(entry.date);
+    if (!entry.deleted && ledgerEntryAccounts(entry).includes(key)) consider(entry.date);
   }
   for (const row of file.staged) {
-    if (row.draft.from === key || row.draft.to === key) consider(row.draft.date);
+    const { from, to, legs } = row.draft;
+    if ([from, to, ...partAccounts(legs)].includes(key)) consider(row.draft.date);
   }
   return earliest ?? file.throughDate;
 }
@@ -1164,18 +1170,31 @@ export function ledgerAccountInput(
     ...present("institution", account.institution),
     ...present("notes", account.notes),
     inBudget: account.inBudget,
+    ...Object.fromEntries(
+      LOAN_TERMS.flatMap((term) => (account[term] === undefined ? [] : [[term, account[term]]])),
+    ),
   };
 }
 
-/** A draft's or a shape's legs with their category keys turned into what files them here. */
-function legsFor<T extends { category?: string | null; categoryName?: unknown }>(
-  legs: readonly T[],
-  ref: LedgerRefResolver,
-  withKind: boolean,
-) {
-  return legs.map(({ category, ...leg }) => ({
+/**
+ * A draft's or a shape's legs with their keys turned into what they name here.
+ *
+ * A part whose account is not coming keeps an empty one, which the queue reads
+ * as a part whose account is still to be chosen. Left out, it would be a part
+ * with no category, and money that went to a loan would be spending.
+ */
+function legsFor<
+  T extends {
+    category?: string | null | undefined;
+    account?: string | null | undefined;
+    categoryName?: unknown;
+  },
+>(legs: readonly T[], ref: LedgerRefResolver, withKind: boolean) {
+  return legs.map(({ category, account, ...leg }) => ({
     ...leg,
-    ...categoryFields(category, ref, withKind, named(leg.categoryName)),
+    ...(account === undefined
+      ? categoryFields(category, ref, withKind, named(leg.categoryName))
+      : { accountId: accountId(ref, account) ?? "" }),
   }));
 }
 
@@ -1317,9 +1336,14 @@ export function ledgerEntryDraft(
       ? {}
       : {
           legs: entry.legs.map((leg) => ({
-            ...(leg.category === null
-              ? { categoryId: null }
-              : categoryFields(leg.category, ref, true, false)),
+            ...(leg.account !== undefined
+              ? {
+                  accountId: accountId(ref, leg.account) ?? "",
+                  ...present("externalId", leg.externalId),
+                }
+              : leg.category === null
+                ? { categoryId: null }
+                : categoryFields(leg.category, ref, true, false)),
             amount: leg.amount,
             ...present("note", leg.note),
             ...present("tagNames", leg.tagNames),
@@ -1455,7 +1479,8 @@ function comparable(value: unknown): string {
   return JSON.stringify(walk(value));
 }
 
-const SIDES = new Set(["to", "from"]);
+/** Where a record names an account: its two sides, and a part of its split. */
+const SIDES = new Set(["to", "from", "account"]);
 const MONEY_FIELDS = new Set([
   "amount",
   "destinationAmount",
@@ -1507,6 +1532,18 @@ function reminderRule(notification: unknown) {
 }
 
 type FullAccount = Extract<LedgerFileAccount, { detail: "full" }>;
+/**
+ * Whether what the file says about a loan is what is said here. A term it says
+ * nothing of is not a difference: nobody may have said one, and a file from
+ * before there were any has none to say.
+ */
+const sameLoanTerms = (ours: FullAccount, theirs: FullAccount) =>
+  LOAN_TERMS.every((term) => {
+    const [said, here] = [ours[term], theirs[term]].map((value) =>
+      canonicalDecimalText(value ?? (term === "interestCompounding" ? "monthly" : "")),
+    );
+    return ours[term] === undefined || said === here;
+  });
 /** What differs between the file's account and one here in its currency, in the order a form shows them. */
 function accountDifferences(ours: FullAccount, theirs: FullAccount) {
   const opening = ledgerAccountOpening(ours);
@@ -1523,6 +1560,7 @@ function accountDifferences(ours: FullAccount, theirs: FullAccount) {
     blank(ours.institution) === blank(theirs.institution) ? null : "its institution",
     blank(ours.notes) === blank(theirs.notes) ? null : "its notes",
     ours.inBudget === theirs.inBudget ? null : "whether the budget is about the money in it",
+    sameLoanTerms(ours, theirs) ? null : "its rate and payment",
   ].filter((field) => field !== null);
   return { fields, opening, hereOpening, openingDiffers };
 }
@@ -1708,10 +1746,10 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
   // writes, and so what has to have an account and a category to be written to.
   const entriesNaming = new Map<string, number>();
   for (const entry of file.entries) {
-    count("account", entryAccounts(entry));
+    count("account", ledgerEntryAccounts(entry));
     count("category", entryCategories(entry));
     count("template", [entry.template]);
-    for (const key of new Set(entryAccounts(entry))) {
+    for (const key of ledgerEntryAccounts(entry)) {
       entriesNaming.set(
         recordId("account", key),
         (entriesNaming.get(recordId("account", key)) ?? 0) + 1,
@@ -1725,7 +1763,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     }
   }
   for (const row of file.staged) {
-    count("account", [row.draft.from, row.draft.to]);
+    count("account", [row.draft.from, row.draft.to, ...partAccounts(row.draft.legs)]);
     count("category", [row.draft.category, ...(row.draft.legs ?? []).map((leg) => leg.category)]);
     count("template", [row.draft.template]);
   }
@@ -2337,6 +2375,27 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     return leftForReview(kind, key);
   };
   const firstIssue = (error: z.ZodError) => error.issues[0]?.message ?? "it does not fit";
+  /** Whether a record cannot be judged or cannot come, over one of these accounts, saying which. */
+  const heldUp = (record: Planned, accounts: readonly (string | undefined)[]) => {
+    // An account still being asked about is not one that is not coming:
+    // saying so would state as settled what the open question decides, and
+    // that question already keeps the plan from being carried out.
+    const waiting = accounts.find(
+      (key) => key !== undefined && plannedOf("account", key)?.action === "undecided",
+    );
+    if (waiting !== undefined) {
+      open(record);
+      record.message = `It waits on what you choose for its account "${plannedOf("account", waiting)!.name}".`;
+      return true;
+    }
+    const gone = accounts.find((key) => key !== undefined && importNameOf("account", key) === null);
+    if (gone === undefined) return false;
+    refuse(
+      record,
+      `Its account "${plannedOf("account", gone)?.name ?? gone}" is not coming in, so it is left out.`,
+    );
+    return true;
+  };
   for (const record of planned.values()) {
     if (record.action !== "create" || record.detail !== "full") continue;
     if (record.kind === "account") {
@@ -2346,38 +2405,18 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
       if (!parsed.success)
         refuse(record, `It cannot come in as it is: ${firstIssue(parsed.error)}`);
     } else if (record.kind === "template") {
-      const built = ledgerTemplateInput(
-        record.record as Extract<LedgerFileTemplate, { detail: "full" }>,
-        record.importName!,
-        planning,
-      );
+      const source = record.record as Extract<LedgerFileTemplate, { detail: "full" }>;
+      // Only over a part of its split. A side that is not coming leaves a blank
+      // the form asks about; a part would read as spending nobody filed.
+      if (heldUp(record, partAccounts(source.draft.legs))) continue;
+      const built = ledgerTemplateInput(source, record.importName!, planning);
       const parsed = transactionTemplateCreateSchema.safeParse(built.input);
       if (!parsed.success)
         refuse(record, `It cannot come in as it is: ${firstIssue(parsed.error)}`);
     } else if (record.kind === "recurrence") {
       const source = record.record as LedgerFileRecurrence;
-      const shape = source.shape as { from?: string; to?: string };
-      // An account still being asked about is not one that is not coming:
-      // saying so would state as settled what the open question decides, and
-      // that question already keeps the plan from being carried out.
-      const waiting = [shape.from, shape.to].find(
-        (key) => key !== undefined && plannedOf("account", key)?.action === "undecided",
-      );
-      if (waiting !== undefined) {
-        open(record);
-        record.message = `It waits on what you choose for its account "${plannedOf("account", waiting)!.name}".`;
-        continue;
-      }
-      const gone = [shape.from, shape.to].find(
-        (key) => key !== undefined && importNameOf("account", key) === null,
-      );
-      if (gone !== undefined) {
-        refuse(
-          record,
-          `Its account "${plannedOf("account", gone)?.name ?? gone}" is not coming in, so it is left out.`,
-        );
-        continue;
-      }
+      const { from, to } = source.shape as { from?: string; to?: string };
+      if (heldUp(record, [from, to, ...partAccounts(source.shape.legs)])) continue;
       const built = ledgerRecurrenceInput(source, record.importName!, planning);
       const parsed = recurrenceCreateSchema.safeParse(built.input);
       if (!parsed.success)

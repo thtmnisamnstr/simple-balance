@@ -8,12 +8,16 @@ export const idList = (ids: readonly string[]) =>
   );
 
 /**
- * Entries that still run through an archived account.
+ * Entries that are still on an archived account.
  *
  * Membership is decided by what the postings on an archived account still sum
  * to, never by whether a row is present. A correction that moved an entry on to
  * a live account leaves its old postings behind netting to zero, and matching
  * those drops the entry from the figures for good.
+ *
+ * The account the entry is on, whose postings name no part of it, and not one a
+ * part of it reached. Interest paid out of a checking account still in use is
+ * still what was spent once the loan is paid off and archived.
  */
 export function archivedEntriesCte(userId: string): SQL {
   return sql`
@@ -27,6 +31,7 @@ export function archivedEntriesCte(userId: string): SQL {
           and side.id = sibling.account_id
         where sibling.user_id = ${userId}
           and sibling.transaction_id is not null
+          and sibling.leg_id is null
           and side.system_kind is null
           and side.archived_at is not null
         group by 1, 2
@@ -55,13 +60,16 @@ export function archivedExclusion(userId: string, includeArchived: boolean) {
 }
 
 /**
- * Entries with money on one of these accounts, told as an archived account's
- * are and for the same reason: by what the postings still sum to.
+ * Entries that are on one of these accounts, told as an archived account's are
+ * and for the same reason: by what the postings still sum to.
  *
  * Income and spending are posted to accounts of the server's own, so which of
  * somebody's accounts they belong to is a question about the entry. It has one
- * answer, because a deposit or a withdrawal moves one account, and that is why
- * the figures for several sets of accounts add up to the figure for them all.
+ * answer, because a deposit or a withdrawal is on one account, and that is why
+ * the figures for several sets of accounts add up to the figure for them all. An
+ * account that a part of a split reached is not a second answer. The interest in
+ * a loan payment was paid from the checking account, and counting it for the
+ * loan as well would count it twice.
  */
 function chosenEntries(userId: string, accountIds: readonly string[]) {
   return {
@@ -73,6 +81,7 @@ function chosenEntries(userId: string, accountIds: readonly string[]) {
           from posting side
           where side.user_id = ${userId}
             and side.transaction_id is not null
+            and side.leg_id is null
             and side.account_id in (${idList(accountIds)})
           group by 1, 2
           having sum(side.amount) <> 0

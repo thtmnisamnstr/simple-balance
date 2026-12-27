@@ -321,3 +321,22 @@ export function periodState(period: {
     period.partial,
   );
 }
+
+/**
+ * Money that crossed the edge of the budget without being spent or earned, such
+ * as a transfer to an account left out of it or the principal of a loan
+ * payment. No row has it, so the figure it changes needs somewhere to say why.
+ */
+export function movedOutInWords(
+  movedOut: string,
+  { currency, toAssign }: { currency: string; toAssign: string | null },
+) {
+  const back = isNegativeMoney(movedOut);
+  const amount = roundedMoney(movedOut.replace(/^-/, ""), currency);
+  const moved = back
+    ? `${amount} came into the accounts this budget is about from your accounts left out of it. It is not income`
+    : `${amount} moved from the accounts this budget is about to your accounts left out of it. It is not spending`;
+  return toAssign === null
+    ? `${moved}.`
+    : `${moved}, and it ${back ? "adds to" : "comes off"} what is left to assign.`;
+}

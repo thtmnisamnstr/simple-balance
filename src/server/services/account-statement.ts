@@ -5,6 +5,10 @@ import { getDb } from "../db/client.js";
 import { notFound, validationError } from "./errors.js";
 import { assertRangeInOrder, canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
+import { arrivedInPart } from "./transaction-legs.js";
+
+/** An account that parts of a split reached, and what they put there: less than nothing where it came from it. */
+type PartAccount = { accountName: string; amount: string };
 
 /**
  * One account between two days, as a bank would write it out.
@@ -18,6 +22,10 @@ import { getPreferences } from "./preferences.js";
  * money out: nobody was paid. They are figures of their own, so the statement
  * still adds up across a window that holds either. The opening comes before the
  * rest of its day, for the reason the register gives.
+ *
+ * A loan's statement holds the principal of a payment and says where it came
+ * from. What the rest of that payment was for is on the statement of the account
+ * that paid it, which names the loan beside the categories of the other parts.
  */
 export async function getAccountStatement(
   actor: Actor,
@@ -53,6 +61,10 @@ export async function getAccountStatement(
   `);
   const openingBalance = canonicalDecimal(String(before.rows[0]?.opening ?? "0"));
 
+  const isPart = sql`(
+    e.source_account_id is distinct from ${id}::uuid
+    and e.destination_account_id is distinct from ${id}::uuid
+  )`;
   const found = await getDb().execute(sql`
     with lines as (
       select
@@ -68,6 +80,29 @@ export async function getAccountStatement(
         and p.date between ${start}::date and ${asOf}::date
       group by 1, 2, 3, 4
       having sum(p.amount) <> 0
+    ),
+    reached as (
+      select
+        one.transaction_id,
+        jsonb_agg(
+          jsonb_build_object('accountName', one.name, 'amount', one.arrived::text)
+          order by one.position
+        ) as parts
+      from (
+        select
+          l.transaction_id,
+          a.name,
+          min(l.ordinal) as position,
+          sum(${arrivedInPart(sql`t`, sql`l`)}) as arrived
+        from transaction_leg l
+        join ledger_transaction t on t.user_id = l.user_id and t.id = l.transaction_id
+        join ledger_account a on a.user_id = l.user_id and a.id = l.account_id
+        where l.user_id = ${actor.userId}
+          and l.amount <> 0
+          and l.transaction_id in (select transaction_id from lines)
+        group by 1, 2
+      ) one
+      group by 1
     ),
     filed as (
       select one.transaction_id, array_agg(one.name order by one.position) as names
@@ -96,7 +131,10 @@ export async function getAccountStatement(
       e.description,
       other.name as other_account,
       e.adjustment and e.category_id is null and e.leg_count = 0 as adjusts,
-      coalesce(filed.names, case when c.name is not null then array[c.name] end) as categories,
+      case when ${isPart} then null
+        else coalesce(filed.names, case when c.name is not null then array[c.name] end)
+      end as categories,
+      case when not ${isPart} then reached.parts end as part_accounts,
       count(*) over ()::int as entry_count
     from lines s
     left join ledger_transaction e
@@ -104,12 +142,14 @@ export async function getAccountStatement(
     left join ledger_account other
       on other.user_id = ${actor.userId}
       and other.id = case
+        when ${isPart} then coalesce(e.source_account_id, e.destination_account_id)
         when e.source_account_id = ${id}::uuid then e.destination_account_id
         else e.source_account_id
       end
     left join category c
       on c.user_id = ${actor.userId} and c.id = e.category_id and e.leg_count = 0
     left join filed on filed.transaction_id = s.transaction_id
+    left join reached on reached.transaction_id = s.transaction_id
     order by s.date, not s.opens, s.written, s.transaction_id
     limit ${maxEntries}
   `);
@@ -130,6 +170,10 @@ export async function getAccountStatement(
     categories: ((row.categories as string[] | null) ?? []).map(String),
     otherAccount: row.other_account ? String(row.other_account) : null,
     ...(row.adjusts ? { adjustment: true } : {}),
+    partAccounts: ((row.part_accounts as PartAccount[] | null) ?? []).map((part) => ({
+      accountName: part.accountName,
+      amount: canonicalDecimal(part.amount),
+    })),
     amount: canonicalDecimal(String(row.amount)),
     balance: canonicalDecimal(decimal(openingBalance).plus(String(row.running))),
   }));

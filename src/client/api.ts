@@ -1254,6 +1254,7 @@ export type AccountStatement = {
     description: string | null;
     categories: string[];
     otherAccount: string | null;
+    partAccounts: { accountName: string; amount: string }[];
     adjustment?: true;
     amount: string;
     balance: string;
@@ -1535,6 +1536,8 @@ export type BudgetReport = {
     unfunded: string | null;
     toAssign: string | null;
     perimeter: string;
+    /** To accounts outside the budget, less what came back. Not sent by the release before this. */
+    movedOut?: string;
     rows: BudgetReportRow[];
     groups: BudgetGroupRow[];
   }[];

@@ -1,4 +1,5 @@
 import { ADJUSTMENT_LABEL } from "../shared/adjustment.js";
+import { partInWords } from "../shared/domain.js";
 import type { AccountStatement } from "./api.js";
 import { isNegativeMoney, isZeroMoney } from "./money.js";
 import { linesToCsv } from "./report-csv.js";
@@ -35,11 +36,21 @@ export const statementOrigin = (entry: Entry) =>
       ? "Moved out on archiving"
       : null;
 
-/** What an entry was for: its categories, or the account across a transfer. */
-export const statementFiled = (entry: Entry) =>
-  entry.otherAccount
-    ? `${isNegativeMoney(entry.amount) ? "To" : "From"} ${entry.otherAccount}`
-    : entry.categories.join(", ") || (entry.adjustment ? ADJUSTMENT_LABEL : null);
+/**
+ * What an entry was for: its categories, the account across a transfer, or for a
+ * split whatever its parts were for and the accounts they reached.
+ */
+export const statementFiled = (entry: Entry) => {
+  if (entry.otherAccount) return partInWords(isNegativeMoney(entry.amount), entry.otherAccount);
+  const parts = [
+    ...entry.categories,
+    // Left out by a replica still running the release before this one.
+    ...(entry.partAccounts ?? []).map((part) =>
+      partInWords(!isNegativeMoney(part.amount), part.accountName),
+    ),
+  ];
+  return parts.join(", ") || (entry.adjustment ? ADJUSTMENT_LABEL : null);
+};
 
 /** The statement as it is on screen: the sums, then a line for each entry. */
 export function statementCsv(statement: AccountStatement): string {

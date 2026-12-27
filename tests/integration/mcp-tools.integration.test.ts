@@ -630,6 +630,17 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       idempotencyKey: "sweep-reconcile",
     })) as { id: string };
 
+    const loan = (await call("create_account", {
+      name: "Sweep loan",
+      type: "loan",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "-300000",
+      interestRate: "6.5",
+      loanPayment: "1896.20",
+      idempotencyKey: "sweep-loan",
+    })) as { id: string };
+
     // The preview reads a file, so it is handed the one the export just wrote.
     const exported = (await call("export_ledger_file", { kinds: ["accounts", "entries"] })) as {
       ledgerFile: string;
@@ -646,6 +657,7 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       get_report: { report: "net-worth" },
       get_report_entries: { report: "categories" },
       get_account_statement: { id: accountId },
+      get_loan: { id: loan.id },
       list_reconciliations: { id: savingsId },
       get_reconciliation: { id: reconciliation.id },
       list_reconciliation_entries: { id: reconciliation.id },

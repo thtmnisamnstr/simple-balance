@@ -34,6 +34,7 @@ import {
   periodStartSql,
   withClause,
 } from "./report-sql.js";
+import { arrivedInPart } from "./transaction-legs.js";
 
 type ReportRow = {
   key: string;
@@ -435,6 +436,11 @@ const ELSEWHERE = { key: "transfers", label: "Transfers with other accounts" };
  * It is a row of its own, so what is chosen still totals zero, and one that
  * comes to nothing once every account is counted, because each side of the
  * transfer sees the other.
+ *
+ * A split's other sides are its parts, and all of them are counted with the
+ * account it is on. An account that only a part reached is on the other side of
+ * that part and of nothing else, so what is elsewhere is the same money again
+ * and the interest beside it is not this account's.
  */
 function chosenTrialBalanceStatement(
   userId: string,
@@ -452,12 +458,13 @@ function chosenTrialBalanceStatement(
         from posting p
         where p.user_id = ${userId}
           and p.transaction_id is not null
+          and p.leg_id is null
           and p.account_id in (${chosen})
         group by 1, 2, 3
         having sum(p.amount) <> 0
       ) held
     ),
-    changes as (
+    moved as (
       select
         ${bucketExpression(bucket, start, "p")} as bucket,
         case when a.system_kind is not null or a.id in (${chosen}) then a.id end as account_id,
@@ -474,6 +481,21 @@ function chosenTrialBalanceStatement(
           or p.opening_account_id in (${chosen})
           or p.closing_account_id in (${chosen})
         )
+      group by 1, 2, 3
+      union all
+      select ${bucketExpression(bucket, start, "p")}, null, p.currency, -sum(p.amount)
+      from posting p
+      left join sides s on s.transaction_id = p.transaction_id and s.currency = p.currency
+      where p.user_id = ${userId}
+        and p.date <= ${asOf}::date
+        and p.leg_id is not null
+        and p.account_id in (${chosen})
+        and s.transaction_id is null
+      group by 1, 3
+    ),
+    changes as (
+      select m.bucket, m.account_id, m.currency, sum(m.amount) as amount
+      from moved m
       group by 1, 2, 3
     ),
     listed as (
@@ -627,13 +649,14 @@ export function cashFlowStatement(
         p.date,
         p.currency,
         p.account_id,
+        p.leg_id is not null as is_part,
         sum(p.amount) as amount
       from posting p
       join cash on cash.id = p.account_id
       where p.user_id = ${userId}
         and p.closing_account_id is null
         and p.date between ${start}::date and ${asOf}::date
-      group by p.transaction_id, p.date, p.currency, p.account_id
+      group by p.transaction_id, p.date, p.currency, p.account_id, p.leg_id is not null
       having sum(p.amount) <> 0
     ),
     -- Declared after the movements so it can be bounded by them: a one-month
@@ -645,14 +668,21 @@ export function cashFlowStatement(
     -- see every posting of a transaction to tell a corrected one from a real
     -- movement, and a correction can be posted in a later month than the
     -- original, so narrowing this by date would start double-counting.
+    --
+    -- The parts of a split are the exception, because each is worth its own
+    -- amount and not the movement's. What an entry holds on one day settles to
+    -- zero on that day, so its parts there come to what its account moved then.
     sides as (
-      select p.transaction_id, p.currency, p.account_id, a.system_kind, a.type
+      select p.transaction_id, p.currency, p.account_id, a.system_kind, a.type,
+        p.leg_id is not null as is_part,
+        case when p.leg_id is not null then p.date end as date,
+        sum(p.amount) as amount
       from posting p
       join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
       where p.user_id = ${userId}
         and p.transaction_id is not null
         and p.transaction_id in (select m.transaction_id from moves m)
-      group by 1, 2, 3, a.system_kind, a.type
+      group by 1, 2, 3, a.system_kind, a.type, 6, 7
       having sum(p.amount) <> 0
     )
     select
@@ -671,12 +701,13 @@ export function cashFlowStatement(
         when s.type in (${cashTypeList()}) then 'internal'
         else 'other'
       end as segment,
-      sum(m.amount)::text as value
+      sum(case when s.is_part then -s.amount else m.amount end)::text as value
     from moves m
     left join sides s
       on s.transaction_id = m.transaction_id
       and s.currency = m.currency
       and s.account_id <> m.account_id
+      and (not s.is_part or (not m.is_part and s.date = m.date))
     group by 1, 2, 3
     order by m.currency, 1
   `;
@@ -686,9 +717,11 @@ export function cashFlowStatement(
  * Where the money in the spendable accounts came from and went to, by the class
  * of the account on the far side of each transaction.
  *
- * `sides` reduces a transaction to its distinct accounts per currency, so a
- * receipt split three ways presents one counter-account rather than three rows
- * that would triple the cash side. Matching on currency is what makes a
+ * `sides` reduces a transaction to its distinct accounts per currency. The far
+ * side of a split is each account its parts reached, for what they put there: a
+ * receipt split three ways presents one counter-account, and a loan payment
+ * presents the loan for the principal and expense for the interest. The far side
+ * of a part is the account the split is on. Matching on currency is what makes a
  * conversion resolve to the exchange account in the moving side's own currency
  * instead of to all three of its other legs.
  *
@@ -910,6 +943,7 @@ export async function getAccountRegister(
     case
       when e.source_account_id = p.account_id then p.amount > 0
       when e.destination_account_id = p.account_id then p.amount < 0
+      when part.id is not null then p.amount * ${arrivedInPart(sql`e`, sql`part`)} < 0
       else false
     end
   )`;
@@ -932,6 +966,8 @@ export async function getAccountRegister(
     from posting p
     left join ledger_transaction e
       on e.user_id = p.user_id and e.id = p.transaction_id
+    left join transaction_leg part
+      on part.user_id = p.user_id and part.id = p.leg_id
     where p.user_id = ${actor.userId}
       and p.account_id = ${id}::uuid
       and p.date <= ${asOf}::date

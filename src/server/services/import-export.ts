@@ -93,6 +93,7 @@ import { validationError } from "./errors.js";
 import {
   accountsForCsv,
   accountsNamedIn,
+  accountsRowIsOn,
   assertAccountColumn,
   assertCsvAccountCount,
   assertMayOpenAccounts,
@@ -132,6 +133,7 @@ import {
   insertImportedStages,
 } from "./staging.js";
 import { listAllTransactions } from "./transactions.js";
+import { partAccountIds } from "./transaction-legs.js";
 import { csvRowsStaged, statementRowsStaged } from "../metrics.js";
 
 /**
@@ -407,7 +409,10 @@ function appExportDraft(
   accounts: readonly CsvRowAccount[],
   named: boolean,
 ): CsvStageRow {
-  const accountIssues = accounts.flatMap((account) => ("issue" in account ? [account.issue] : []));
+  const onAccounts = row.transaction_type === "transfer" ? accounts : accounts.slice(0, 1);
+  const accountIssues = onAccounts.flatMap((account) =>
+    "issue" in account ? [account.issue] : [],
+  );
   const [accountId, otherAccountId] = accounts.map((account) =>
     "id" in account ? account.id : undefined,
   );
@@ -457,11 +462,27 @@ function appExportDraft(
     .catch({})
     .parse(roundtripJson);
   const split = parseExportedLegs(row[APP_CSV_LEGS_COLUMN]);
+  // The answers for the parts are after the ones for the row's own account.
+  const partAccounts = accounts.slice(1);
+  const partIssues: CsvStageRow["issues"] = [];
   const legs =
     split &&
-    split.map((leg, index) =>
-      legTagNames?.[index]?.length ? { ...leg, tagNames: legTagNames[index] } : leg,
-    );
+    split.map((leg, index) => {
+      const tagged = legTagNames?.[index]?.length ? { tagNames: legTagNames[index] } : {};
+      if (!("accountName" in leg)) return { ...leg, ...tagged };
+      const { accountName, ...share } = leg;
+      const account = named ? partAccounts.shift() : undefined;
+      if (account && "id" in account) return { ...share, ...tagged, accountId: account.id };
+      // Said and left empty, never left out: a part with no account and no
+      // category is spending filed under nothing.
+      partIssues.push({
+        field: `legs.${index}.accountId`,
+        message: account
+          ? account.issue.message
+          : `This part is in "${accountName}", and the import put every row in one account. Choose its account here.`,
+      });
+      return { ...share, ...tagged, accountId: "" };
+    });
   // An unreadable split costs the split, not the row. Returning here threw away
   // the date, payee, amount and account the file stated perfectly clearly, and
   // left somebody an empty row and one complaint; every other unreadable field
@@ -475,7 +496,7 @@ function appExportDraft(
               "The split on this row could not be read, so it is staged without one. Divide it again here, or commit it against a single category.",
           },
         ]
-      : [];
+      : partIssues;
   const common = {
     date: row.date,
     // The fallbacks go through restoreNeutralizedCell like category_name and
@@ -595,11 +616,14 @@ function appExportDraft(
   }
   const parsed = transactionDraftSchema.safeParse(candidate);
   if (!parsed.success || accountIssues.length) {
-    // A side left out has its reason in `accountIssues`, and the schema's own
+    // A side or a part left out has its reason already, and the schema's own
     // sentence about the same blank says less.
+    const said = new Set(legIssues.map((issue) => issue.field));
     const unread = (parsed.error?.issues ?? []).filter(
       (issue) =>
-        !accountIssues.length || !["fromAccountId", "toAccountId"].includes(String(issue.path[0])),
+        !said.has(issue.path.join(".")) &&
+        (!accountIssues.length ||
+          !["fromAccountId", "toAccountId"].includes(String(issue.path[0]))),
     );
     return {
       draft: null,
@@ -1076,12 +1100,14 @@ async function resolveImportedCategories(
   return resolutions;
 }
 
-const draftAccountIds = (draft: TransactionDraft) =>
-  draft.type === "deposit"
+const draftAccountIds = (draft: TransactionDraft) => [
+  ...(draft.type === "deposit"
     ? [draft.toAccountId]
     : draft.type === "withdrawal"
       ? [draft.fromAccountId]
-      : [draft.fromAccountId, draft.toAccountId];
+      : [draft.fromAccountId, draft.toAccountId]),
+  ...partAccountIds(draft.legs),
+];
 
 function earliestByAccount<Row>(
   rows: readonly Row[],
@@ -1106,17 +1132,17 @@ function earliestByAccount<Row>(
  * one nothing answers to.
  */
 function namingOpened(row: CsvStageRow, opened: ReadonlyMap<string, string>): CsvStageRow {
-  const named = <T extends object>(fields: T) =>
+  const named = (fields: object): Record<string, unknown> =>
     Object.fromEntries(
       Object.entries(fields).map(([field, value]) =>
-        field.endsWith("AccountId") && opened.has(value as string)
+        /accountId$/i.test(field) && opened.has(value as string)
           ? [field.replace(/Id$/, "Name"), opened.get(value as string)]
-          : [field, value],
+          : [field, field === "legs" && Array.isArray(value) ? value.map(named) : value],
       ),
     );
   return {
     ...row,
-    ...(row.draft ? { draft: named(row.draft) as TransactionDraft } : {}),
+    ...(row.draft ? { draft: named(row.draft) as unknown as TransactionDraft } : {}),
     ...(row.partial ? { partial: named(row.partial) } : {}),
   };
 }
@@ -1530,7 +1556,8 @@ function draftsOf<Row extends object>(
   const accountsOf = namedIn
     ? (row: Row) => {
         const named = namedIn(row);
-        return named.map((account) => accountOf(account, named.length > 1 && !source.unnamedSides));
+        const transfer = accountsRowIsOn(named).length > 1 && !source.unnamedSides;
+        return named.map((account) => accountOf(account, transfer));
       }
     : (): CsvRowAccount[] => [accountOf({ name: "", currency: null }, false)];
   return { rawRows, rows: source.drafts(rawRows, accountsOf) };
@@ -1675,7 +1702,7 @@ async function planImport<Row extends object>(
     const unnamed = (rows: readonly Row[]) =>
       rows.flatMap((row): NamedCsvAccount[] => {
         if (!namedIn) return [{ name: "", currency: source.currencyOf?.(row) ?? null }];
-        const named = namedIn(row);
+        const named = accountsRowIsOn(namedIn(row));
         const blank = named.find(({ name }) => !name);
         return blank && (named.length === 1 || source.unnamedSides) ? [blank] : [];
       });
@@ -1862,7 +1889,7 @@ export async function stageImport<Row extends object>(
         return { ...planned, categoryResolution: everyCategory(byId, byName) };
       });
       const openedHere = opened.map(
-        ([, { id, currency }]) => [id, { id, currency, archivedAt: null }] as const,
+        ([, { id, name, currency }]) => [id, { id, name, currency, archivedAt: null }] as const,
       );
       const broughtBack = new Set(
         categoryResolution.flatMap((each) => (each.unarchived ? (each.categoryId ?? []) : [])),
@@ -2146,9 +2173,10 @@ export async function exportTransactionsCsv(
     category_id: transaction.categoryId,
     category_name: transaction.category?.name,
     [APP_CSV_EXTERNAL_ID_COLUMN]: transaction.externalId,
-    // A split, by category name only. Leg ids and category ids mean nothing in
-    // the ledger this file is read into, exactly as account ids do not, so the
-    // names are what travel and the import matches or creates them.
+    // A split, by the name of each part's category or account. Leg ids and
+    // category ids mean nothing in the ledger this file is read into, exactly
+    // as account ids do not, so the names are what travel and the import
+    // matches or creates them.
     //
     // The key is always present, even for rows that are not splits, because the
     // header row is taken from the first row's keys and a file whose first
@@ -2156,11 +2184,11 @@ export async function exportTransactionsCsv(
     // every row after it.
     legs_json: transaction.legs.length
       ? JSON.stringify(
-          transaction.legs.map((leg) => ({
-            categoryName: leg.category?.name ?? null,
-            amount: leg.amount,
-            note: leg.note,
-          })),
+          transaction.legs.map(({ amount, note, category, account, externalId }) =>
+            account
+              ? { accountName: account.name, amount, note, ...(externalId ? { externalId } : {}) }
+              : { categoryName: category?.name ?? null, amount, note },
+          ),
         )
       : "",
     notes: transaction.notes,

@@ -60,6 +60,7 @@ const statement: AccountStatement = {
       description: null,
       categories: ["Travel"],
       otherAccount: null,
+      partAccounts: [],
       amount: "-713.60",
       balance: "-713.60",
     },

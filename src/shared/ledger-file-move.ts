@@ -27,6 +27,7 @@ import { z } from "zod";
 import {
   addDecimalText,
   canonicalDecimalText,
+  ledgerEntryAccounts,
   ledgerEntryDraft,
   ledgerEntryLabel,
   ledgerFileAddInputSchema,
@@ -148,13 +149,7 @@ export function ledgerMoveEntryDraft(
     const target = ref(kind, key);
     return target !== null && "id" in target;
   };
-  const sides =
-    entry.type === "deposit"
-      ? [entry.to]
-      : entry.type === "withdrawal"
-        ? [entry.from]
-        : [entry.from, entry.to];
-  for (const key of sides) {
+  for (const key of ledgerEntryAccounts(entry)) {
     if (!resolved("account", key)) return { ok: false, kind: "account", key };
   }
   const categories = [

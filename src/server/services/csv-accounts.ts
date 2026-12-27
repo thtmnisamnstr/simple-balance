@@ -1,8 +1,10 @@
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   APP_CSV_ACCOUNT_COLUMN,
+  APP_CSV_LEGS_COLUMN,
   csvCell,
   MAX_CSV_ACCOUNT_NAMES,
+  parseExportedLegs,
   restoreNeutralizedCell,
   type CsvAccountDecision,
   type CsvFileAccount,
@@ -23,12 +25,20 @@ import { lockAccountReferences } from "./helpers.js";
 
 type CsvRow = Record<string, string>;
 
-/** An account as a row names it, with the currency where the file states one. */
-export type NamedCsvAccount = { name: string; currency: string | null };
+/**
+ * An account as a row names it, with the currency where the file states one.
+ * `part` is set on one that a part of the row's split names, and not the row.
+ */
+export type NamedCsvAccount = { name: string; currency: string | null; part?: true };
+
+/** The accounts a row is on, less the ones its split's parts name: one, or a transfer's two. */
+export const accountsRowIsOn = (named: readonly NamedCsvAccount[]) =>
+  named.filter((account) => !account.part);
 
 /**
  * The accounts a row moves money between: one, or for a transfer in our own
- * export the one it left and then the one it reached.
+ * export the one it left and then the one it reached. A split's own is first,
+ * and then the account of each part that names one, in the order of the parts.
  */
 export function accountsNamedIn(
   row: CsvRow,
@@ -50,7 +60,15 @@ export function accountsNamedIn(
       { name: other, currency: destination },
     ];
   }
-  return [{ name: own, currency: row.transaction_type === "deposit" ? destination : source }];
+  const currency = row.transaction_type === "deposit" ? destination : source;
+  return [
+    { name: own, currency },
+    ...(parseExportedLegs(row[APP_CSV_LEGS_COLUMN]) ?? []).flatMap((leg) =>
+      "accountName" in leg
+        ? [{ name: cleanHumanName(leg.accountName), currency, part: true as const }]
+        : [],
+    ),
+  ];
 }
 
 /**
@@ -158,7 +176,9 @@ export function planCsvAccounts(
   const files = new Map<string, CsvFileAccount>();
   let rowsWithoutAccount = 0;
   for (const named of rows) {
-    if (named.length === 1 && !named[0]!.name) rowsWithoutAccount += 1;
+    const on = accountsRowIsOn(named);
+    if (on.length === 1 && !on[0]!.name) rowsWithoutAccount += 1;
+    const counted = new Set<string>();
     for (const { name, currency } of named) {
       if (!name) continue;
       const key = normalizeHumanName(name);
@@ -172,7 +192,9 @@ export function planCsvAccounts(
         message: null,
       };
       files.set(key, file);
-      file.rowCount += 1;
+      // Once for a row, however many of its parts are in that account.
+      if (!counted.has(key)) file.rowCount += 1;
+      counted.add(key);
       if (currency && !file.currencies.includes(currency)) file.currencies.push(currency);
     }
   }
@@ -374,10 +396,14 @@ export function csvAccountOf(
 const cellsOf = (row: unknown) =>
   JSON.stringify(Object.entries(row as CsvRow).sort(([left], [right]) => (left < right ? -1 : 1)));
 
+/** How a split with a part in another account is told from the text of its parts. */
+const NAMES_AN_ACCOUNT = '"accountName"';
+
 /**
- * The transfers in one of our exports that another file already brought.
+ * The transfers in one of our exports that another file already brought, and the
+ * splits with a part in another account.
  *
- * A transfer is one row in the export of either of its accounts, so somebody
+ * Either is one row in the export of each account it touches, so somebody
  * who exports two accounts and imports both files sends it twice. It is the same
  * one only where every cell agrees, its id in the ledger it came from included:
  * somebody who copies a row in a spreadsheet to add another has the id twice and
@@ -387,7 +413,8 @@ const cellsOf = (row: unknown) =>
 export async function repeatedTransfers(tx: DbTransaction, actor: Actor, rows: readonly CsvRow[]) {
   const repeated = new Set<number>();
   const transfers = rows.flatMap((row, index) =>
-    row.transaction_type === "transfer" && row.transaction_id
+    (row.transaction_type === "transfer" || row[APP_CSV_LEGS_COLUMN]?.includes(NAMES_AN_ACCOUNT)) &&
+    row.transaction_id
       ? [{ index, id: row.transaction_id, cells: cellsOf(row) }]
       : [],
   );
@@ -410,7 +437,10 @@ export async function repeatedTransfers(tx: DbTransaction, actor: Actor, rows: r
         isNull(stagedTransactions.deletedAt),
         isNotNull(stagedTransactions.importBatchId),
         or(isNull(stagedTransactions.committedTransactionId), isNull(transactions.deletedAt)),
-        sql`${raw} ->> 'transaction_type' = 'transfer'`,
+        sql`(
+          ${raw} ->> 'transaction_type' = 'transfer'
+          or strpos(${raw} ->> ${APP_CSV_LEGS_COLUMN}::text, ${NAMES_AN_ACCOUNT}) > 0
+        )`,
         inArray(
           sql`${raw} ->> 'transaction_id'`,
           transfers.map((transfer) => transfer.id),

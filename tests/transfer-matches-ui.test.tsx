@@ -25,6 +25,7 @@ const paid: TransferHalf = {
   accountName: "Checking",
   amount: "250",
   currency: "USD",
+  splitTotal: null,
   categoryName: "Bills",
 };
 const arrived = (over: Partial<TransferMatch> = {}): TransferMatch => ({

@@ -117,6 +117,11 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
   ARCHIVED_ACCOUNT_DELETE_REFUSAL: {
     because: "A constant sentence, shared with the menu item it grays out.",
   },
+  LOAN_TERMS_REFUSAL: {
+    because: "A constant sentence, said again in the details as the field's.",
+  },
+  PART_NAMES_OWN_ACCOUNT: { because: "A constant sentence, the one the form shows." },
+  SPLIT_IS_NO_HALF: { because: "A constant sentence, for either half of a transfer." },
   ACCOUNT_UNAVAILABLE: { because: "A constant sentence." },
   "first.message": {
     because:

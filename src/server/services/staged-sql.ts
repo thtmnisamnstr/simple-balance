@@ -3,6 +3,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { LIKELY_DUPLICATE_DAYS, TRANSFER_MATCH_DAYS } from "../../shared/domain.js";
 import { stagedTransactions } from "../db/schema.js";
 import { foldedPayee } from "./payee-sql.js";
+import { arrivedInPart, hasPartOn, partArrived } from "./transaction-legs.js";
 
 /**
  * `decimalStringSchema`'s rule, written for PostgreSQL: at most 26 digits before
@@ -26,6 +27,24 @@ export const draftAmount = (field: string, draft: SQL = sql`${stagedTransactions
       then (${draft} ->> ${field})::numeric
   end
 )`;
+
+/** The parts of a draft's split, or none where it holds something that is not a list of them. */
+export const draftLegs = (draft: SQL | AnyPgColumn) => sql`case
+  when jsonb_typeof(${draft} -> 'legs') = 'array' then ${draft} -> 'legs'
+  else '[]'::jsonb
+end`;
+
+/** Whether a part of a draft's split is in one of these accounts. */
+export const draftHasPartIn = (draft: SQL | AnyPgColumn, accountIds: readonly string[]) =>
+  accountIds.length
+    ? sql`coalesce(
+        jsonb_path_query_array(${draft}, '$.legs[*].accountId') ?| array[${sql.join(
+          accountIds.map((id) => sql`${id}::text`),
+          sql`, `,
+        )}],
+        false
+      )`
+    : sql`false`;
 
 /** Every tag a draft names, by id and by name, on the whole of it or on a part. */
 export const DRAFT_TAG_IDS = sql`'$.**.tagIds[*]'`;
@@ -73,13 +92,11 @@ export const draftCarriesTag = (
  * `unfiled` asks the same of a draft that can be offered a category, and reads
  * a name the same way: a category nothing here answers to yet is still somebody
  * saying. A suggestion is not, so a row showing one is here. A balance
- * adjustment is waiting for nobody, so it is not.
+ * adjustment is waiting for nobody, so it is not, and neither is a part in an
+ * account, which is money that moved.
  */
 export const draftUncategorized = (draft: AnyPgColumn) => {
-  const legs = sql`case
-    when jsonb_typeof(${draft} -> 'legs') = 'array' then ${draft} -> 'legs'
-    else '[]'::jsonb
-  end`;
+  const legs = draftLegs(draft);
   const unsaid = (of: SQL) => sql`(
     coalesce(${of} ->> 'categoryId', '') !~ '\\S'
     and coalesce(${of} ->> 'categoryName', '') !~ '\\S'
@@ -91,7 +108,8 @@ export const draftUncategorized = (draft: AnyPgColumn) => {
         then ${unsaid(sql`${draft}`)}
           and coalesce(${draft} ->> 'adjustment', '') <> 'true'
       else exists (
-        select 1 from jsonb_array_elements(${legs}) as leg where ${unsaid(sql`leg`)}
+        select 1 from jsonb_array_elements(${legs}) as leg
+        where ${unsaid(sql`leg`)} and coalesce(leg ->> 'accountId', '') = ''
       )
     end
   )`;
@@ -136,10 +154,21 @@ const dayOf = (row: SQL) => sql`(
  * badge on a row and the filter that finds it cannot come to compare different
  * things.
  */
-const movedBy = ({ draft, key, origin }: { draft: SQL; key: SQL; origin: SQL }) => {
+const movedBy = ({
+  draft,
+  key,
+  origin,
+  standsFor = "whole",
+}: {
+  draft: SQL;
+  key: SQL;
+  origin: SQL;
+  standsFor?: "whole" | "half";
+}) => {
   const field = (name: string) => sql`(${draft} ->> ${name})`;
   const amount = (name: string) => draftAmount(name, draft);
   return sql`
+    ${standsFor}::text as stands_for,
     ${key} as duplicate_key,
     case when ${field("type")} = 'transfer'
       then ${EXTERNAL_KEY} || nullif(btrim(${field("destinationExternalId")}), '')
@@ -174,25 +203,80 @@ const readOf = (row: SQL) => sql`
       origin: sql`${row}.import_origin`,
     })}`;
 
-/** Every row in the queue as these comparisons read one. */
-const waitingRows = sql`
-  ${readOf(sql`waiting`)}
-  from staged_transaction waiting`;
+/**
+ * What the split a draft holds puts on the statements of the accounts its parts
+ * name, a line for each part and one for all of an account's together:
+ * `partLines`, for a query.
+ */
+const draftPartLines = (draft: SQL) => sql`(
+  select said.account, sum(said.arrived) as arrived,
+    case when grouping(said.place) = 0 then max(said.reference) end as reference
+  from (
+    select one.leg ->> 'accountId' as account, one.place,
+      nullif(btrim(one.leg ->> 'externalId'), '') as reference,
+      case ${draft} ->> 'type'
+        when 'withdrawal' then ${draftAmount("amount", sql`one.leg`)}
+        when 'deposit' then -${draftAmount("amount", sql`one.leg`)}
+      end as arrived
+    from jsonb_array_elements(${draftLegs(draft)}) with ordinality as one (leg, place)
+    where one.leg ->> 'accountId' is not null
+  ) said
+  group by grouping sets ((said.account, said.place), (said.account))
+  having sum(said.arrived) <> 0
+)`;
 
 /**
- * This one of them. Read again by its id rather than taken from the row being
- * listed, because a cluster refuses a correlated subquery whose own `from` names
- * no table.
+ * A row for each of those lines, beside the rows for the records themselves and
+ * read the same way, so that whatever finds one record repeating another finds a
+ * lender's line repeating the part of a payment it is the other end of.
  */
-const thisRow = sql`
-  ${waitingRows}
-  where waiting.user_id = ${stagedTransactions.userId} and waiting.id = ${stagedTransactions.id}`;
+const partRowsOf = (row: SQL) => sql`
+  select
+    ${row}.id,
+    ${row}.duplicate_of_id,
+    ${dayOf(row)} as day,
+    'part'::text as stands_for,
+    ${EXTERNAL_KEY} || part.reference as duplicate_key,
+    null::text as arrival_key,
+    ${row}.import_origin as origin,
+    case when part.arrived > 0 then 'deposit' else 'withdrawal' end as type,
+    ${row}.draft ->> 'date' as said_day,
+    ${foldedPayee(sql`(${row}.draft ->> 'payee')`)} as payee,
+    case when part.arrived < 0 then part.account end as left_account,
+    case when part.arrived < 0 then -part.arrived end as left_amount,
+    case when part.arrived > 0 then part.account end as reached_account,
+    case when part.arrived > 0 then part.arrived end as reached_amount`;
+
+/** Those rows of whatever is `named` in `from`. Only a split has any, and few rows are one. */
+const withPartRows = ({ named, from, where }: { named: SQL; from: SQL; where: SQL }) => sql`
+  ${readOf(named)} from ${from} where ${where}
+  union all
+  ${partRowsOf(named)}
+  from ${from} cross join lateral ${draftPartLines(sql`${named}.draft`)} part
+  where ${where} and jsonb_typeof(${named}.draft -> 'legs') = 'array'`;
+
+/**
+ * This row of the queue as these comparisons read one, and beside it what its
+ * parts say on other accounts. Read again by its id rather than taken from the
+ * row being listed, because a cluster refuses a correlated subquery whose own
+ * `from` names no table.
+ */
+const isThisRow = sql`
+  waiting.user_id = ${stagedTransactions.userId} and waiting.id = ${stagedTransactions.id}`;
+const thisRow = withPartRows({
+  named: sql`waiting`,
+  from: sql`staged_transaction waiting`,
+  where: isThisRow,
+});
+/** The same without its parts, for what is asked of the record and not of its money. */
+const thisWhole = sql`
+  ${readOf(sql`waiting`)} from staged_transaction waiting where ${isThisRow}`;
 
 /**
  * The two records each joined transfer was made of, as their statements have
  * them: `joinedHalvesOf`, for a query. The transfer says one half's day and
  * payee, so the other's are only here, and each statement may bring its own
- * again.
+ * again. A split a line was joined to says its own, so there is only the line.
  */
 const joinedHalves = (userId: SQL) => sql`
   select half.joined_into_id as transfer_id, half.committed_transaction_id as entry_id,
@@ -201,6 +285,7 @@ const joinedHalves = (userId: SQL) => sql`
       draft: sql`half.draft`,
       key: sql`half.duplicate_key`,
       origin: sql`half.import_origin`,
+      standsFor: "half",
     })}
   from staged_transaction half
   where half.user_id = ${userId} and half.status = 'joined'
@@ -214,24 +299,22 @@ const joinedHalves = (userId: SQL) => sql`
         select transfer.import_origin from staged_transaction transfer
         where transfer.user_id = ${userId} and transfer.id = kept.joined_into_id
       )`,
+      standsFor: "half",
     })}
   from staged_transaction kept
   where kept.user_id = ${userId} and kept.status = 'joined'
+    and kept.joined_draft -> 'part' is null
 `;
 
 /** The other rows still waiting beside this one. */
-const waitingBeside = sql`
-  select other.id, other.created_at,
-    ${movedBy({
-      draft: sql`other.draft`,
-      key: sql`other.duplicate_key`,
-      origin: sql`other.import_origin`,
-    })}
-  from staged_transaction other
-  where other.user_id = ${stagedTransactions.userId}
-    and other.status = 'staged'
-    and other.id <> ${stagedTransactions.id}
-`;
+const waitingBeside = withPartRows({
+  named: sql`beside`,
+  from: sql`staged_transaction beside`,
+  where: sql`
+    beside.user_id = ${stagedTransactions.userId}
+    and beside.status = 'staged'
+    and beside.id <> ${stagedTransactions.id}`,
+});
 
 /**
  * Two rows that each carry an origin from a Simple Balance file, and different
@@ -244,6 +327,17 @@ const waitingBeside = sql`
 const differentOrigins = (one: SQL, other: SQL) => sql`(
   ${one}.origin is not null and ${other}.origin is not null and ${one}.origin <> ${other}.origin
 )`;
+
+/**
+ * What a part of a split is compared with: the one line it is the other end of.
+ * Two payments that put the same principal on a loan are two, and a part is not
+ * half of a transfer.
+ */
+const comparable = (one: SQL, other: SQL) => {
+  const isOneLine = (row: SQL) => sql`(${row}.stands_for = 'whole' and ${row}.type <> 'transfer')`;
+  return sql`(${one}.stands_for <> 'part' or ${isOneLine(other)})
+    and (${other}.stands_for <> 'part' or ${isOneLine(one)})`;
+};
 
 /**
  * The ways a record is said to hold the money another one does, as
@@ -260,6 +354,7 @@ const sameMoney = (one: SQL, other: SQL) => [
   sql`(
     ${other}.left_account = ${one}.left_account
     and ${other}.left_amount = ${one}.left_amount
+    and ${comparable(one, other)}
     and (
       'withdrawal' in (${one}.type, ${other}.type)
       or (
@@ -271,6 +366,7 @@ const sameMoney = (one: SQL, other: SQL) => [
   sql`(
     ${other}.reached_account = ${one}.reached_account
     and ${other}.reached_amount = ${one}.reached_amount
+    and ${comparable(one, other)}
     and 'deposit' in (${one}.type, ${other}.type)
   )`,
 ];
@@ -301,9 +397,11 @@ const OWN_REFERENCES = [sql`mine.duplicate_key`, sql`mine.arrival_key`];
  */
 export const stagedRowRepeated = sql`coalesce(
   (
-    select other.id from (${thisRow}) mine, (${waitingBeside}) other
+    select other.id from (${thisRow}) mine cross join (${waitingBeside}) other
+    join staged_transaction dated on dated.user_id = ${stagedTransactions.userId}
+      and dated.id = other.id
     where ${anyOf(saysTheSame(MINE, OTHER))} and not ${differentOrigins(MINE, OTHER)}
-    order by other.created_at, other.id
+    order by dated.created_at, other.id
     limit 1
   ),
   (
@@ -339,27 +437,49 @@ export const joinedRowOf = sql`(
  *
  * A one-sided row is compared with transfers too, on the side it names. The
  * bank goes on writing a payment to a card as money that left, whatever
- * somebody turned that line into the first time it was imported.
+ * somebody turned that line into the first time it was imported. And with the
+ * parts of a split, on the account each is in, for the same reason: the lender
+ * writes the principal as money that arrived.
  *
  * Advisory only. It badges the queue and opens the review; the strict guard is
  * what still decides whether a commit is refused, because loosening that would
  * start turning down two genuine coffees bought on one card in one week.
  */
-const likeAnEntry = (mine: SQL) => [
-  sql`(
+const likeAnEntry = (mine: SQL, entryIs: "whole" | "part" = "whole") => {
+  const oneLine =
+    entryIs === "part"
+      ? sql`(${mine}.stands_for = 'whole' and ${mine}.type <> 'transfer')`
+      : sql`(${mine}.stands_for <> 'part' or entry.type::text <> 'transfer')`;
+  return [
+    sql`(
     entry.source_account_id::text = ${mine}.left_account
     and entry.source_amount = ${mine}.left_amount
+    and ${oneLine}
     and (
       'withdrawal' in (${mine}.type, entry.type::text)
       or entry.destination_account_id::text = ${mine}.reached_account
     )
   )`,
-  sql`(
+    sql`(
     entry.destination_account_id::text = ${mine}.reached_account
     and entry.destination_amount = ${mine}.reached_amount
+    and ${oneLine}
     and 'deposit' in (${mine}.type, entry.type::text)
   )`,
-];
+  ];
+};
+
+/** The same of one entry at a time, where its parts have no rows of their own. */
+const likeAPartOf = (mine: SQL) => sql`(
+  entry.leg_count > 0
+  and ${mine}.stands_for = 'whole'
+  and ${mine}.type <> 'transfer'
+  and ${partArrived(
+    sql`entry`,
+    sql`coalesce(${mine}.reached_account, ${mine}.left_account)`,
+    sql`coalesce(${mine}.reached_amount, -${mine}.left_amount)`,
+  )}
+)`;
 
 const fromAnotherEntry = (mine: SQL) => sql`(
   entry.import_origin is not null
@@ -374,16 +494,17 @@ const inTheBooksNear = (mine: SQL) => sql`
   and not ${fromAnotherEntry(mine)}
 `;
 
-const likelyCommittedMatch = sql`(
+const committedMatch = (row: SQL, alike: SQL[]) => sql`(
   select entry.id
-  from (${thisRow}) mine, ledger_transaction entry
+  from (${row}) mine, ledger_transaction entry
   where entry.user_id = ${stagedTransactions.userId}
     and ${inTheBooksNear(MINE)}
-    and ${anyOf(likeAnEntry(MINE))}
+    and ${anyOf(alike)}
   order by abs(entry.date - mine.day), (entry.type::text = mine.type) desc, entry.date desc,
     entry.id
   limit 1
 )`;
+const likelyCommittedMatch = committedMatch(thisRow, [...likeAnEntry(MINE), likeAPartOf(MINE)]);
 
 /**
  * The same of a transfer somebody joined, by either of the records it was made
@@ -399,15 +520,18 @@ const nearAJoinedHalf = (mine: SQL, half: SQL) => sql`
 `;
 
 /**
- * Whether what that half went into is a transfer still, and the one this row
- * says where it is a transfer itself: two that share a half are two unless they
- * agree on the other one too.
+ * Whether what that half went into is a transfer still, or a split with a part
+ * on that account still, and the transfer this row says where it is one itself:
+ * two that share a half are two unless they agree on the other one too.
  */
 const holdsTheHalf = (mine: SQL, half: SQL, userId: SQL) => sql`exists (
   select 1 from ledger_transaction entry
   where entry.user_id = ${userId}
     and entry.id = ${half}.entry_id
-    and entry.type = 'transfer'
+    and (
+      entry.type = 'transfer'
+      or ${hasPartOn(sql`entry`, sql`coalesce(${half}.reached_account, ${half}.left_account)`)}
+    )
     and entry.deleted_at is null
     and (
       ${mine}.type = ${half}.type
@@ -456,11 +580,34 @@ const referencedMatch = sql`(
   limit 1
 )`;
 
-export const likelyDuplicateOfId = sql`coalesce(
-  ${referencedMatch}, ${likelyCommittedMatch}, ${likelyJoinedMatch}
+/**
+ * The same where a part of a split has the reference. Apart, and from the parts
+ * rather than from the entries, because an index answers each and neither would
+ * be used for the two asked as one.
+ */
+const referencedPart = sql`(
+  select entry.id
+  from (${thisRow}) mine, transaction_leg part, ledger_transaction entry
+  where part.user_id = ${stagedTransactions.userId}
+    and starts_with(mine.duplicate_key, ${EXTERNAL_KEY})
+    and part.external_id = substr(mine.duplicate_key, ${EXTERNAL_KEY.length + 1})
+    and entry.user_id = ${stagedTransactions.userId}
+    and entry.id = part.transaction_id
+    and entry.deleted_at is null
+    and not ${fromAnotherEntry(MINE)}
+  order by abs(entry.date - mine.day), entry.id
+  limit 1
 )`;
+
+export const likelyDuplicateOfId = sql`coalesce(
+  ${referencedMatch}, ${referencedPart}, ${likelyCommittedMatch}, ${likelyJoinedMatch}
+)`;
+/**
+ * Without the parts of a split. A line that is the other end of one is in no
+ * record of its own yet, and offering to join the two is how it gets there.
+ */
 const repeatsCommittedRow = sql`(
-  exists ${likelyCommittedMatch} or exists ${likelyJoinedMatch}
+  exists ${committedMatch(thisWhole, likeAnEntry(MINE))} or exists ${likelyJoinedMatch}
 )`;
 
 /**
@@ -470,7 +617,8 @@ const repeatsCommittedRow = sql`(
  * other.
  */
 const toCompare = (rows: SQL) => sql`
-  select id, duplicate_of_id, day, said_day, type, payee, origin, left_amount, reached_amount,
+  select id, duplicate_of_id, day, said_day, type, stands_for, payee, origin, left_amount,
+    reached_amount,
     coalesce(duplicate_key, id::text) as duplicate_key,
     coalesce(arrival_key, id::text) as arrival_key,
     coalesce(left_account, id::text) as left_account,
@@ -478,12 +626,18 @@ const toCompare = (rows: SQL) => sql`
   from (${rows}) one
 `;
 
-/** The queue, and the halves that went into transfers, each read once for all of it. */
+/**
+ * The queue with what its splits put on other accounts, and the halves that went
+ * into transfers, each read once for all of it.
+ */
 const wholeQueue = (userId: string) => sql`
-  waiting as materialized (${toCompare(sql`
-    ${waitingRows}
-    where waiting.user_id = ${userId} and waiting.status = 'staged'
-  `)}),
+  waiting as materialized (${toCompare(
+    withPartRows({
+      named: sql`waiting`,
+      from: sql`staged_transaction waiting`,
+      where: sql`waiting.user_id = ${userId} and waiting.status = 'staged'`,
+    }),
+  )}),
   half as materialized (${joinedHalves(sql`${userId}`)})
 `;
 
@@ -564,12 +718,40 @@ const possibleDuplicates = (userId: string, asked: SQL, others: SQL) => sql`
       and entry.date between (select min(day) from ${asked}) - ${LIKELY_DUPLICATE_DAYS}::int
         and (select max(day) from ${asked}) + ${LIKELY_DUPLICATE_DAYS}::int
   ),
+  entry_part as materialized (
+    select entry.id, line.type, entry.date, entry.deleted_at, entry.import_origin,
+      line.source_account_id, line.source_amount,
+      line.destination_account_id, line.destination_amount
+    from (
+      select entry.id, part.account_id, sum(${arrivedInPart(sql`entry`, sql`part`)}) as arrived
+      from entry
+      join transaction_leg part
+        on part.user_id = ${userId} and part.transaction_id = entry.id
+        and part.account_id is not null
+      group by grouping sets ((entry.id, part.account_id, part.id), (entry.id, part.account_id))
+    ) sums
+    join entry on entry.id = sums.id
+    cross join lateral (
+      select
+        case when sums.arrived > 0 then 'deposit' else 'withdrawal' end as type,
+        case when sums.arrived < 0 then sums.account_id end as source_account_id,
+        case when sums.arrived < 0 then -sums.arrived end as source_amount,
+        case when sums.arrived > 0 then sums.account_id end as destination_account_id,
+        case when sums.arrived > 0 then sums.arrived end as destination_amount
+    ) line
+    where sums.arrived <> 0
+  ),
   referenced as materialized (
     select entry.id, ${EXTERNAL_KEY} || named.reference as duplicate_key,
       entry.import_origin as origin
     from ledger_transaction entry
     cross join lateral (
-      values (entry.external_id), (entry.destination_external_id)
+      select entry.external_id
+      union all select entry.destination_external_id
+      union all
+      select part.external_id from transaction_leg part
+      where entry.leg_count > 0 and part.user_id = ${userId}
+        and part.transaction_id = entry.id
     ) as named (reference)
     where entry.user_id = ${userId}
       and entry.deleted_at is null
@@ -593,8 +775,15 @@ const possibleDuplicates = (userId: string, asked: SQL, others: SQL) => sql`
   )}
   union all ${unionOf(repeatsAmong(asked, others))}
   union all ${unionOf(
-    likeAnEntry(MINE).map((same) =>
-      matching(asked, sql`entry`, sql`entry.id`, sql`${same} and ${inTheBooksNear(MINE)}`),
+    (["whole", "part"] as const).flatMap((entryIs) =>
+      likeAnEntry(MINE, entryIs).map((same) =>
+        matching(
+          asked,
+          entryIs === "part" ? sql`entry_part entry` : sql`entry`,
+          sql`entry.id`,
+          sql`${same} and ${inTheBooksNear(MINE)}`,
+        ),
+      ),
     ),
   )}
   union all ${unionOf(
@@ -629,20 +818,20 @@ export const possibleDuplicatesProposed = (
   rows: readonly { id: string; draft: unknown; issues: unknown; duplicateKey: string | null }[],
 ) => sql`
   with ${wholeQueue(userId)},
-  proposed as materialized (${toCompare(sql`
-    ${readOf(sql`row`)}
-    from (
-      select sent.*, null::uuid as duplicate_of_id, null::uuid as import_origin
-      from jsonb_to_recordset(${JSON.stringify(
-        rows.map(({ id, draft, issues, duplicateKey }) => ({
-          id,
-          draft,
-          validation_issues: issues,
-          duplicate_key: duplicateKey,
-        })),
-      )}::jsonb) as sent (id uuid, draft jsonb, validation_issues jsonb, duplicate_key text)
-    ) row
-  `)}),
+  sent as materialized (
+    select one.*, null::uuid as duplicate_of_id, null::uuid as import_origin
+    from jsonb_to_recordset(${JSON.stringify(
+      rows.map(({ id, draft, issues, duplicateKey }) => ({
+        id,
+        draft,
+        validation_issues: issues,
+        duplicate_key: duplicateKey,
+      })),
+    )}::jsonb) as one (id uuid, draft jsonb, validation_issues jsonb, duplicate_key text)
+  ),
+  proposed as materialized (${toCompare(
+    withPartRows({ named: sql`sent`, from: sql`sent`, where: sql`true` }),
+  )}),
   beside as materialized (select * from waiting union all select * from proposed),
   ${possibleDuplicates(userId, sql.raw("proposed"), sql.raw("beside"))}
 `;
@@ -657,7 +846,8 @@ const draftField = (field: string) => sql`(${stagedTransactions.draft} ->> ${fie
  * The type is compared because one bank may give both halves of a payment
  * between its own accounts one reference. Each then matches the other as an
  * exact duplicate, and that is the pair rather than a reason not to offer it.
- * A deleted entry settles nothing: what it held is in no balance.
+ * A split with a part on this row's account is the pair too. A deleted entry
+ * settles nothing: what it held is in no balance.
  */
 const settledElsewhere = sql`(
   ${repeatsCommittedRow}
@@ -667,10 +857,14 @@ const settledElsewhere = sql`(
       and settled.id = ${stagedTransactions.duplicateOfId}
       and settled.type::text in (${draftField("type")}, 'transfer')
       and settled.deleted_at is null
+      and not ${hasPartOn(
+        sql`settled`,
+        sql`coalesce(${draftField("toAccountId")}, ${draftField("fromAccountId")})`,
+      )}
   )
   or exists (
     select 1
-    from (${thisRow}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
+    from (${thisWhole}) mine, (${joinedHalves(sql`${stagedTransactions.userId}`)}) other
     where ${anyOf(saysTheSame(MINE, OTHER))}
       and not exists (
         select 1 from ledger_transaction gone
@@ -681,10 +875,24 @@ const settledElsewhere = sql`(
   )
 )`;
 
+/** Whether an account's own line for this part of a split has been joined to it already. */
+const partHasItsLine = (userId: string, wentInto: SQL, part: SQL) => sql`exists (
+  select 1 from staged_transaction went
+  where went.user_id = ${userId}
+    and went.status = 'joined'
+    and ${wentInto}
+    and coalesce(went.draft ->> 'toAccountId', went.draft ->> 'fromAccountId') = ${part}.account
+    and went.draft ->> 'type' = case when ${part}.arrived > 0 then 'deposit' else 'withdrawal' end
+    and ${draftAmount("amount", sql`went.draft`)} = abs(${part}.arrived)
+)`;
+
 /**
  * Every waiting row that could be one half of a transfer, with what a half is
- * compared by. A split is not one: its parts are filed separately, and a
- * transfer is filed under nothing.
+ * compared by. A split as a whole is not one: its parts are filed separately,
+ * and a transfer is filed under nothing. Each part it has in another account is:
+ * the other half is that account's own line for it, and goes into the part.
+ * `part_account` names the account, and is null for a record that is a half as
+ * it stands.
  *
  * `known_as` is the id a turned-down pair is remembered by, which for a row in
  * the queue is its own.
@@ -706,32 +914,63 @@ const waitingHalves = (userId: string) => sql`
     end as account_id,
     ${draftAmount("amount")} as amount,
     ${draftField("categoryId")} as category_id,
-    ${draftField("categoryName")} as category_name
+    ${draftField("categoryName")} as category_name,
+    null::text as part_account,
+    null::numeric as split_total
   from staged_transaction
   where ${stagedTransactions.userId} = ${userId}
     and ${stagedTransactions.status} = 'staged'
     and ${draftField("type")} in ('deposit', 'withdrawal')
     and jsonb_array_length(${stagedTransactions.validationIssues}) = 0
     and coalesce(jsonb_typeof(${stagedTransactions.draft} -> 'legs'), '') <> 'array'
+  union
+  select
+    'staged',
+    split.id,
+    split.version,
+    split.id,
+    case when part.arrived > 0 then 'withdrawal' else 'deposit' end,
+    ${dayOf(sql`split`)},
+    split.draft ->> 'payee',
+    split.draft ->> 'description',
+    split.draft ->> 'notes',
+    case split.draft ->> 'type'
+      when 'deposit' then split.draft ->> 'toAccountId'
+      else split.draft ->> 'fromAccountId'
+    end,
+    abs(part.arrived),
+    null,
+    null,
+    part.account,
+    ${draftAmount("amount", sql`split.draft`)}
+  from staged_transaction split
+  cross join lateral ${draftPartLines(sql`split.draft`)} part
+  where split.user_id = ${userId}
+    and split.status = 'staged'
+    and split.draft ->> 'type' in ('deposit', 'withdrawal')
+    and jsonb_array_length(split.validation_issues) = 0
+    and jsonb_typeof(split.draft -> 'legs') = 'array'
+    and not ${partHasItsLine(userId, sql`went.joined_into_id = split.id`, sql`part`)}
 `;
 
 /** The same of an entry in the books, known as the row it was committed from. */
+const committedAs = (userId: string) => sql`coalesce(
+  (
+    select row.id from staged_transaction row
+    where row.user_id = ${userId}
+      and row.status = 'committed'
+      and row.committed_transaction_id = entry.id
+    order by row.id
+    limit 1
+  ),
+  entry.id
+)`;
 const committedHalves = (userId: string) => sql`
   select
     'committed' as kind,
     entry.id,
     entry.version,
-    coalesce(
-      (
-        select row.id from staged_transaction row
-        where row.user_id = ${userId}
-          and row.status = 'committed'
-          and row.committed_transaction_id = entry.id
-        order by row.id
-        limit 1
-      ),
-      entry.id
-    ) as known_as,
+    ${committedAs(userId)} as known_as,
     entry.type::text as type,
     entry.date as day,
     entry.payee,
@@ -740,12 +979,45 @@ const committedHalves = (userId: string) => sql`
     coalesce(entry.destination_account_id, entry.source_account_id)::text as account_id,
     coalesce(entry.destination_amount, entry.source_amount) as amount,
     entry.category_id::text as category_id,
-    null::text as category_name
+    null::text as category_name,
+    null::text as part_account,
+    null::numeric as split_total
   from ledger_transaction entry
   where entry.user_id = ${userId}
     and entry.deleted_at is null
     and entry.type in ('deposit', 'withdrawal')
     and entry.leg_count = 0
+  union
+  select
+    'committed',
+    entry.id,
+    entry.version,
+    ${committedAs(userId)},
+    case when part.arrived > 0 then 'withdrawal' else 'deposit' end,
+    entry.date,
+    entry.payee,
+    entry.description,
+    entry.notes,
+    coalesce(entry.destination_account_id, entry.source_account_id)::text,
+    abs(part.arrived),
+    null,
+    null,
+    part.account,
+    coalesce(entry.destination_amount, entry.source_amount)
+  from ledger_transaction entry
+  cross join lateral (
+    select leg.account_id::text as account, sum(${arrivedInPart(sql`entry`, sql`leg`)}) as arrived
+    from transaction_leg leg
+    where leg.user_id = ${userId} and leg.transaction_id = entry.id
+      and leg.account_id is not null
+    group by grouping sets ((leg.account_id, leg.id), (leg.account_id))
+  ) part
+  where entry.user_id = ${userId}
+    and entry.deleted_at is null
+    and entry.type in ('deposit', 'withdrawal')
+    and entry.leg_count > 0
+    and part.arrived <> 0
+    and not ${partHasItsLine(userId, sql`went.committed_transaction_id = entry.id`, sql`part`)}
 `;
 
 const amongIds = (value: SQL, ids: readonly string[]) =>
@@ -758,13 +1030,14 @@ const amongIds = (value: SQL, ids: readonly string[]) =>
 
 /**
  * Whether something keeps this row out of the books: what was wrong with it when
- * it was last checked, or an account of its that a limited plan has frozen
- * since. A freeze is worked out and never stored, so it is asked here.
+ * it was last checked, or an account of its, or of a part of it, that a limited
+ * plan has frozen since. A freeze is worked out and never stored, so it is asked here.
  */
 export const hasIssues = (frozen: readonly string[]) => sql`(
   jsonb_array_length(${stagedTransactions.validationIssues}) > 0
   or ${amongIds(sql`${stagedTransactions.draft} ->> 'fromAccountId'`, frozen)}
   or ${amongIds(sql`${stagedTransactions.draft} ->> 'toAccountId'`, frozen)}
+  or ${draftHasPartIn(stagedTransactions.draft, frozen)}
 )`;
 
 /**
@@ -791,9 +1064,27 @@ const oppositeWays = (one: SQL, other: SQL) => sql`(
 )`;
 
 /**
+ * Whether two halves are on the accounts they would have to be on: two of them
+ * for a transfer, and for a part of a split the line of the very account that
+ * part is in. That line has to be waiting still, because it is what goes. One in
+ * the books already is there twice over, and says so as a duplicate.
+ */
+const couldBePair = (one: SQL, other: SQL) => sql`(
+  case
+    when ${one}.part_account is not null and ${other}.part_account is not null then false
+    when ${one}.part_account is not null
+      then ${other}.kind = 'staged' and ${other}.account_id = ${one}.part_account
+    when ${other}.part_account is not null
+      then ${one}.kind = 'staged' and ${one}.account_id = ${other}.part_account
+    else ${other}.account_id <> ${one}.account_id
+  end
+)`;
+
+/**
  * The ids of the waiting rows that may be one half of a transfer whose other
  * half is here, waiting or in the books: the same money, the other way around,
- * on another account, within `TRANSFER_MATCH_DAYS`.
+ * on another account, within `TRANSFER_MATCH_DAYS`. Or that account's own line
+ * for a part of a split, or the split.
  *
  * Worked out for the whole queue at once and compared by equality, because the
  * same question asked a row at a time reads every other waiting draft for each
@@ -825,7 +1116,7 @@ export const possibleTransferIds = (userId: string, frozen: readonly string[]) =
     full join (select * from waiting union all select * from entry) other
       on other.amount = one.amount
       and other.currency = one.currency
-      and other.account_id <> one.account_id
+      and ${couldBePair(sql`one`, sql`other`)}
       and ${oppositeWays(sql`one`, sql`other`)}
       and abs(other.day - one.day) <= ${TRANSFER_MATCH_DAYS}
     where ${paired(sql`one.id`, sql`other.id`)}
@@ -853,21 +1144,23 @@ export const possibleTransferIds = (userId: string, frozen: readonly string[]) =
  */
 export const transferMatchesOf = (
   userId: string,
-  half: {
-    id: string;
-    type: string;
-    day: string;
-    amount: string;
-    currency: string;
-    accountId: string;
-  },
+  row: { id: string; day: string; currency: string; accountId: string },
+  // One for a deposit or a withdrawal, and one for each part a split has in
+  // another account, whose own line is what is looked for.
+  halves: readonly { type: string; amount: string; partAccountId: string | null }[],
   { wider, limit, frozen }: { wider: boolean; limit: number; frozen: readonly string[] },
 ) => sql`
   with subject as (
-    select ${half.id}::uuid as known_as, ${half.type}::text as type, ${half.day}::date as day,
-      ${half.amount}::numeric as amount, ${half.currency}::text as currency,
-      ${half.accountId}::text as account_id
-    where not ${amongIds(sql`${half.accountId}`, frozen)}
+    select 'staged' as kind, ${row.id}::uuid as known_as, half.type, ${row.day}::date as day,
+      half.amount, ${row.currency}::text as currency,
+      ${row.accountId}::text as account_id, half.part_account
+    from (values ${sql.join(
+      halves.map(
+        (half) => sql`(${half.type}::text, ${half.amount}::numeric, ${half.partAccountId}::text)`,
+      ),
+      sql`, `,
+    )}) as half (type, amount, part_account)
+    where not ${amongIds(sql`${row.accountId}`, frozen)}
   ),
   waiting as materialized (
     select half.*, account.name as account_name, account.currency
@@ -879,8 +1172,8 @@ export const transferMatchesOf = (
     select half.*, account.name as account_name, account.currency
     from (${committedHalves(userId)}) half
     ${halfAccount(userId, sql`half`, frozen)}
-    where half.day between ${half.day}::date - ${TRANSFER_MATCH_DAYS}::int
-      and ${half.day}::date + ${TRANSFER_MATCH_DAYS}::int
+    where half.day between ${row.day}::date - ${TRANSFER_MATCH_DAYS}::int
+      and ${row.day}::date + ${TRANSFER_MATCH_DAYS}::int
   ),
   candidate as (
     select other.*,
@@ -889,7 +1182,8 @@ export const transferMatchesOf = (
       ${declined(userId, sql`subject`, sql`other`)} as declined
     from subject
     join (select * from waiting union all select * from entry) other
-      on other.account_id <> subject.account_id
+      on ${couldBePair(sql`subject`, sql`other`)}
+      and other.id <> ${row.id}::uuid
       and ${oppositeWays(sql`subject`, sql`other`)}
       and abs(other.day - subject.day) <= ${TRANSFER_MATCH_DAYS}
       and (
@@ -900,12 +1194,12 @@ export const transferMatchesOf = (
   select candidate.*,
     coalesce(category.name, candidate.category_name) as category_name,
     (
-      select count(*)::int from waiting rival
-      where rival.id <> ${half.id}::uuid
-        and rival.type = ${half.type}::text
+      select count(distinct rival.id)::int from waiting rival
+      where rival.id <> ${row.id}::uuid
+        and ${oppositeWays(sql`rival`, sql`candidate`)}
         and rival.amount = candidate.amount
         and rival.currency = candidate.currency
-        and rival.account_id <> candidate.account_id
+        and ${couldBePair(sql`rival`, sql`candidate`)}
         and abs(rival.day - candidate.day) <= ${TRANSFER_MATCH_DAYS}
         and not ${declined(userId, sql`rival`, sql`candidate`)}
     ) as also_fits

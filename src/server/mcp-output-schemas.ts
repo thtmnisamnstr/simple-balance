@@ -29,6 +29,7 @@ import {
   budgetGroupLimitSources,
   budgetLimitSources,
   importBatchKinds,
+  interestCompoundings,
   savedFilterFieldsSchema,
   savedFilterPages,
   type PaginatedPage,
@@ -191,6 +192,19 @@ export const accountResultSchema = z
       .describe(
         "Whether the money here is money the budget is about. On by default, including for credit cards, because spending on a card empties an envelope. It changes no balance and no report — only the budget report's figure for what is left to assign.",
       ),
+    interestRate: decimalSchema
+      .nullable()
+      .optional()
+      .describe("On a loan alone, as the three below are: the yearly rate in percent."),
+    loanPayment: decimalSchema
+      .nullable()
+      .optional()
+      .describe("Principal and interest each month. `get_loan` says when that ends it."),
+    loanPaymentExtras: decimalSchema
+      .nullable()
+      .optional()
+      .describe("What is collected with it each month, such as tax and insurance."),
+    interestCompounding: z.enum(interestCompoundings).optional(),
     // Declared rather than left to `.passthrough()`: a field an agent receives
     // but cannot see in `tools/list` is the defect `AGENTS.md` names about
     // `categoryKind`, one level down. An agent that does not know this field
@@ -387,13 +401,26 @@ export const transactionResultSchema = z
           id: uuidSchema,
           categoryId: uuidSchema.nullable(),
           category: categoryReferenceSchema.nullable(),
-          amount: decimalSchema,
+          // These three may be missing for the reason the join above may be.
+          accountId: uuidSchema
+            .nullable()
+            .optional()
+            .describe(
+              "The person's own account this part went to or came from, or null for a part in a category or in none.",
+            ),
+          account: accountReferenceSchema.nullable().optional(),
+          externalId: nullableStringSchema
+            .optional()
+            .describe("The reference that account's own bank gave this part, if any."),
+          amount: decimalSchema.describe(
+            "Negative only on a part that names an account, where the money moved the other way from the entry's own.",
+          ),
           note: nullableStringSchema,
           tags: tagReferencesSchema,
         }),
       )
       .describe(
-        "The counter-account side cut into parts, empty for an entry filed under one category. Each leg carries the id an edit must send back to keep meaning that leg, and the legs add up to the entry's amount.",
+        "The entry cut into parts, each in a category or on one of the person's own accounts, and empty for an entry filed under one category. Each leg carries the id an edit must send back to keep meaning that leg, and the legs add up to the entry's amount.",
       ),
     // Missing for the reason the join above may be.
     adjustment: z
@@ -527,6 +554,11 @@ const joinedHalfSchema = z.object({
   amount: decimalSchema,
   currency: nullableStringSchema,
   categoryName: nullableStringSchema,
+  splitTotal: decimalSchema
+    .nullable()
+    .describe(
+      "What the whole of it comes to where this is a split, such as a mortgage installment. The other record is that account's own line for one part, and `amount` is that part: joining them keeps the split and puts the line into the part. Null for a record that is not a split.",
+    ),
 });
 
 const transferHalfSchema = joinedHalfSchema.extend({
@@ -780,7 +812,14 @@ export const accountStatementResultSchema = z.object({
       payee: nullableStringSchema,
       description: nullableStringSchema,
       categories: z.array(z.string()),
-      otherAccount: nullableStringSchema.describe("The other account of a transfer."),
+      otherAccount: nullableStringSchema.describe(
+        "The other account of a transfer, or the one a split is on where this account holds a part of it.",
+      ),
+      partAccounts: z
+        .array(z.object({ accountName: z.string(), amount: decimalSchema }))
+        .describe(
+          "The accounts that parts of this split reached, and what they put in each: negative where the money came from it.",
+        ),
       adjustment: z
         .literal(true)
         .optional()
@@ -789,6 +828,78 @@ export const accountStatementResultSchema = z.object({
       balance: decimalSchema.describe("What the account held after it."),
     }),
   ),
+});
+
+const loanEndSchema = z.object({
+  status: z
+    .enum(["paid_off", "payment_too_small", "too_long", "projected"])
+    .describe(
+      "projected: it ends, and the fields beside this say when. paid_off: nothing is owed. payment_too_small: the installment does not cover interestDue, so what is owed never falls. too_long: more than 300 years.",
+    ),
+  monthsLeft: z.number().int().positive().nullable(),
+  endsIn: nullableStringSchema.describe("The month of the last installment, as YYYY-MM."),
+  lastPayment: decimalSchema
+    .nullable()
+    .describe("The last installment, which is rarely the same as the others."),
+  interestLeft: decimalSchema.nullable().describe("All the interest from today to the end."),
+  interestDue: decimalSchema.nullable().describe("One month's interest, on payment_too_small."),
+});
+
+export const loanResultSchema = z.object({
+  accountId: uuidSchema,
+  accountName: z.string(),
+  currency: z.string(),
+  interestRate: decimalSchema.nullable().describe("The yearly rate in percent."),
+  loanPayment: decimalSchema.nullable().describe("Principal and interest each month."),
+  loanPaymentExtras: decimalSchema
+    .nullable()
+    .describe("What is collected with it each month and pays off none of the loan."),
+  interestCompounding: z.enum(interestCompoundings),
+  asOf: z.string().describe("Today where the person lives."),
+  owed: decimalSchema.describe(
+    "What the books say is owed today, as a positive amount. Negative where the lender owes the person.",
+  ),
+  projection: loanEndSchema
+    .nullable()
+    .describe(
+      "Null until the account has both interestRate and loanPayment, which update_account sets.",
+    ),
+  withExtra: loanEndSchema
+    .extend({ extra: decimalSchema.describe("The extra sum each month this supposes.") })
+    .nullable()
+    .describe("The same with that much more each month. Null where there is no end to compare."),
+  next: z
+    .object({
+      date: z.string(),
+      owed: decimalSchema.describe("What is owed on that day, exceptTransactionId left out."),
+      interest: decimalSchema.describe("About one month's interest on that."),
+      principal: decimalSchema
+        .nullable()
+        .describe("The rest of loanPayment, or null where there is none to take it from."),
+    })
+    .nullable()
+    .describe("One installment on the date asked about. Null without a rate or with nothing owed."),
+  lastRecordedOn: nullableStringSchema.describe(
+    "The last day something in the books lowered what is owed.",
+  ),
+  noneForAMonth: z
+    .boolean()
+    .describe(
+      "Whether nothing has lowered it for over a month, so what is owed here may be more than the lender says. Say so beside the projection.",
+    ),
+  recorded: z
+    .object({
+      months: z.number().int().positive(),
+      principal: decimalSchema.describe("What those months took off the loan here."),
+      expectedPrincipal: decimalSchema.describe("What the terms say they should have."),
+      difference: z
+        .enum(["as_expected", "less", "more"])
+        .describe(
+          "less: loanPayment may have tax or insurance in it, or the rate is wrong. more: extra was paid off, or interest was recorded as principal.",
+        ),
+    })
+    .nullable()
+    .describe("The last finished months against the terms. Null with fewer than two to compare."),
 });
 
 /** The fields alone: what each says of itself is about what to send, and create and update say it. */
@@ -1599,6 +1710,11 @@ const recurrenceOccurrenceSchema = z.object({
  * publish. It is read-only, so the fields an agent must send are the write
  * schema's business and the discriminated union does not have to be repeated.
  */
+const shapeTagSchema = {
+  tagIds: z.array(uuid()).nullable().optional(),
+  tagNames: z.array(z.string()).nullable().optional(),
+};
+
 const recurrenceShapeResultSchema = z.object({
   type: z.enum(transactionTypes),
   payee: z.string(),
@@ -1613,11 +1729,14 @@ const recurrenceShapeResultSchema = z.object({
       z.object({
         categoryId: uuid().optional(),
         categoryName: z.string().optional(),
+        accountId: uuid().optional(),
         amount: z.string(),
         note: z.string().optional(),
+        ...shapeTagSchema,
       }),
     )
     .optional(),
+  ...shapeTagSchema,
   description: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
 });
@@ -1886,6 +2005,11 @@ export const budgetReportResultSchema = z.object({
         .string()
         .describe(
           "What the accounts the budget is about held at the end of this period, in this currency. Accounts with inBudget false are not in it.",
+        ),
+      movedOut: z
+        .string()
+        .describe(
+          "What moved in this period from the accounts the budget is about to this person's accounts with inBudget false, less what came back: a transfer to one, or the principal of a mortgage installment. Negative where more came back. It is no spending and on no row, and it lowers toAssign.",
         ),
       groups: z
         .array(

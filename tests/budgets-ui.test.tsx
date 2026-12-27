@@ -219,6 +219,32 @@ describe("the budgets page", () => {
     expect(cells[2]).toContain("45");
   });
 
+  /** The principal of a loan payment is on no row, and it lowers what is left to assign. */
+  it("says what moved to accounts left out of the budget, and only where something did", async () => {
+    const moved = (movedOut: string, toAssign: string | null) =>
+      stub({ ...report, periods: [{ ...report.periods[0]!, movedOut, toAssign }] });
+    moved("271.2", "900");
+    const first = renderBudgets();
+    expect(
+      await screen.findByText(
+        "$271.20 moved from the accounts this budget is about to your accounts left out of it. It is not spending, and it comes off what is left to assign.",
+      ),
+    ).toBeInTheDocument();
+    first.unmount();
+    moved("-40", null);
+    const second = renderBudgets();
+    expect(
+      await screen.findByText(
+        "$40.00 came into the accounts this budget is about from your accounts left out of it. It is not income.",
+      ),
+    ).toBeInTheDocument();
+    second.unmount();
+    moved("0", "900");
+    renderBudgets();
+    expect(await screen.findByText(/left to assign/)).toBeInTheDocument();
+    expect(screen.queryByText(/accounts left out of it/)).toBeNull();
+  });
+
   /**
    * A category budgeted and not spent on is the row a budget page exists for,
    * and the row the obvious query drops. Nothing in the page may reintroduce

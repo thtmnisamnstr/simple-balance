@@ -62,6 +62,7 @@ const COVERED_BY: Record<string, string | readonly string[]> = {
   "GET /api/v1/accounts/:id/balances": "get_account_balances",
   "GET /api/v1/accounts/:id/register": "get_account_register",
   "GET /api/v1/accounts/:id/statement": "get_account_statement",
+  "GET /api/v1/accounts/:id/loan": "get_loan",
   "GET /api/v1/accounts/:id/reconciliations": "list_reconciliations",
   "POST /api/v1/accounts/:id/reconciliations": "start_reconciliation",
   "POST /api/v1/accounts/:id/stated-balances": "update_account_balance",

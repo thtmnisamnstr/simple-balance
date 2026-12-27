@@ -18,13 +18,13 @@ import { cleanHumanName, listed } from "./names.js";
  * the check itself alone: the value is still refused if it is not a UUID. Here
  * rather than at sixty declaration sites, so a sixty-first cannot forget.
  */
-export const uuid = (): z.ZodString =>
+export const uuid = (message?: string): z.ZodString =>
   // `pattern: undefined` is metadata the registry's own type does not declare,
   // and that is exactly what it is for: it lands in the JSON Schema output,
   // where an undefined value removes the key Zod would otherwise have written.
   z
     .string()
-    .uuid()
+    .uuid(message)
     .meta({ pattern: undefined } as unknown as Record<string, string>);
 
 /** Types a person can pick when creating an account. */
@@ -120,6 +120,13 @@ export function groupAccountsByType<T extends { type: string }>(
       accounts: items,
     }));
 }
+
+/**
+ * How often a loan's interest is worked out over the year. Monthly nearly
+ * everywhere; twice a year for most Canadian fixed-rate mortgages.
+ */
+export const interestCompoundings = ["monthly", "twice_yearly"] as const;
+export type InterestCompounding = (typeof interestCompoundings)[number];
 
 export const liabilityAccountTypes = new Set<UserAccountType>([
   "credit_card",
@@ -632,7 +639,69 @@ const clearWithNull = {
 export const MAX_TRANSACTION_LEGS = 50;
 
 /**
- * One category's share of a split entry.
+ * What a part of a split may name, whichever of the shapes below it is in: a
+ * category, one of the person's own accounts, or neither, and never both.
+ *
+ * `amount` has a sign only where the part names an account. Direction belongs
+ * to the entry, so a category's share is on its other side and a sign there
+ * could only contradict it. Money moved to an account can run either way in one
+ * entry: $2,300 of salary and $300 to a pension reach checking as $2,000, and
+ * the 300 has to be taken off for the parts to add up to what the bank shows.
+ */
+type SplitPart = {
+  accountId?: string | null | undefined;
+  categoryId?: string | null | undefined;
+  categoryName?: string | null | undefined;
+  externalId?: string | null | undefined;
+  amount?: string | undefined;
+};
+
+export function checkSplitPart(
+  part: SplitPart,
+  context: z.RefinementCtx,
+  /** What the shape being read calls its account, which a file calls `account`. */
+  accountField = "accountId",
+) {
+  // An empty one too: it is a part in an account nobody has chosen yet, so its
+  // sign and its reference are right and only the account is missing.
+  if (typeof part.accountId === "string") {
+    if (part.categoryId || part.categoryName) {
+      context.addIssue({
+        code: "custom",
+        path: [accountField],
+        message: "Name a category or an account for each part of a split, not both",
+      });
+    }
+    return;
+  }
+  if (part.amount?.startsWith("-")) {
+    context.addIssue({
+      code: "custom",
+      path: ["amount"],
+      message: "Amount must be greater than zero",
+    });
+  }
+  if (part.externalId) {
+    context.addIssue({
+      code: "custom",
+      path: ["externalId"],
+      message: "Only a part that names an account keeps a bank reference of its own",
+    });
+  }
+}
+
+/** A part's amount: signed text, never zero, whose sign `checkSplitPart` reads. */
+const splitAmountSchema = decimalStringSchema
+  .refine((value) => /[1-9]/.test(value), "Amount must be greater than zero")
+  .describe(
+    "This part's share of the entry's amount, as a decimal string, for example \"271.20\". The parts add up to the entry's amount. A part naming a category is always positive. One naming an account is positive for money that moved the entry's own way — to that account in a withdrawal, from it in a deposit — and negative for the other way, such as \"-300\" on a deposit of pay for the 300 that went to a pension account.",
+  );
+
+const SPLIT_ACCOUNT_DESCRIPTION =
+  "One of this person's own accounts, for a part that went to it or came from it rather than being spent or earned: the principal of a mortgage installment, cash back at a store, a pension contribution out of pay. Never beside a category, never the account the entry itself is on, and in the same currency as the entry. Such a part counts as neither spending nor income.";
+
+/**
+ * One part of a split entry.
  *
  * The list a request carries is the list the entry should end with, so identity
  * matters: a leg sent **without** an `id` is a new one, a leg sent **with** one
@@ -640,9 +709,6 @@ export const MAX_TRANSACTION_LEGS = 50;
  * position or by value instead would make an edit that reorders two rows look
  * like an edit that rewrote both, which is the silent destruction Firefly III's
  * API documentation warns about.
- *
- * `amount` is unsigned. Direction belongs to the entry — every leg of a
- * withdrawal is money out — so a signed leg could only ever contradict it.
  */
 export const transactionLegSchema = z
   .object({
@@ -672,7 +738,22 @@ export const transactionLegSchema = z
       .describe(
         "Which kind to create this leg's category as when its categoryName names one that does not exist yet, on the same terms as the entry-level categoryKind. Each leg carries its own answer because one split can name two new categories whose kinds differ — a CSV import decides each from every row in the file. Ignored when the category already exists or this leg's categoryId is set.",
       ),
-    amount: positiveDecimalStringSchema,
+    // An empty one is a part known to be in an account and not in which: what a
+    // file that names one nothing here answers to leaves in the queue. It has
+    // to refuse, because a part with neither is spending filed under nothing.
+    accountId: uuid("Choose the account this part went to or came from")
+      .optional()
+      .nullable()
+      .describe(
+        `${SPLIT_ACCOUNT_DESCRIPTION} Left out of an edit that names no category either, a leg sent with its id keeps the account it has; send null to take it off.`,
+      ),
+    externalId: oneLine(z.string().trim().max(200, atMost("A bank reference", 200)))
+      .optional()
+      .nullable()
+      .describe(
+        "The reference that account's own bank gave this part, where its statement brought one. It finds the part again when that statement is imported a second time. Only for a leg that names an account.",
+      ),
+    amount: splitAmountSchema,
     note: freeText(z.string().trim().max(240, atMost("A note", 240)))
       .optional()
       .nullable()
@@ -681,7 +762,8 @@ export const transactionLegSchema = z
       ),
     ...tagFields,
   })
-  .strict();
+  .strict()
+  .superRefine((part, context) => checkSplitPart(part, context));
 
 type TransactionLegInput = z.infer<typeof transactionLegSchema>;
 
@@ -691,7 +773,7 @@ const legsField = z
   .max(MAX_TRANSACTION_LEGS)
   .optional()
   .describe(
-    "Splits this entry across several categories. Each leg carries its own amount, and the legs must add up to the entry's amount. Omit it, or send a single categoryId, for an entry that belongs to one category.",
+    "Splits this entry into parts. Each leg names a category or one of the person's own accounts and carries its own amount, and the legs must add up to the entry's amount: a mortgage installment is its principal on the loan's account and its interest in a category. Omit it, or send a single categoryId, for an entry that belongs to one category.",
   );
 
 /**
@@ -736,6 +818,48 @@ function checkLegs(
 }
 
 /**
+ * A part in an account, in words and a positive amount: "To Mortgage" and 271.20.
+ *
+ * Nobody is asked to read a minus sign against an account, because which way it
+ * points depends on the entry around it: "-300" of a deposit is money that went
+ * to a pension account.
+ */
+export const partWentTo = (type: string | undefined, amount: string | undefined) =>
+  (type !== "deposit") !== Boolean(amount?.startsWith("-"));
+export const partInWords = (wentTo: boolean, account: string) =>
+  `${wentTo ? "To" : "From"} ${account}`;
+export const withoutSign = (amount: string) => amount.replace(/^-/, "");
+
+/**
+ * A part cannot name the account the entry is on: the money would leave it and
+ * arrive in it again, and the entry would be for less than it says. Said in one
+ * place for every shape that has both, because a form can see it as well.
+ */
+export const PART_NAMES_OWN_ACCOUNT =
+  "This part names the account the transaction is already on. Choose another account.";
+
+function checkPartAccounts(
+  draft: {
+    type?: string | undefined;
+    fromAccountId?: string | undefined;
+    toAccountId?: string | undefined;
+    legs?: readonly unknown[] | undefined;
+  },
+  context: z.RefinementCtx,
+) {
+  const own = draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId;
+  if (own === undefined) return;
+  draft.legs?.forEach((leg, index) => {
+    if ((leg as SplitPart | null)?.accountId !== own) return;
+    context.addIssue({
+      code: "custom",
+      path: ["legs", index, "accountId"],
+      message: PART_NAMES_OWN_ACCOUNT,
+    });
+  });
+}
+
+/**
  * Naming one existing leg twice is refused for the same reason the identity
  * rule exists at all: the two entries disagree about what that leg should
  * become, and either answer silently discards the other. Templates are exempt
@@ -744,6 +868,8 @@ function checkLegs(
 function checkTransactionLegs(
   draft: {
     type: string;
+    fromAccountId?: string;
+    toAccountId?: string;
     legs?: TransactionLegInput[];
     categoryId?: string | null;
     categoryName?: string | null;
@@ -753,6 +879,7 @@ function checkTransactionLegs(
   context: z.RefinementCtx,
 ) {
   checkLegs(draft, context);
+  checkPartAccounts(draft, context);
   checkTagCount(draft, context);
   const named = draft.legs?.map((leg) => leg.id).filter((id) => id !== undefined);
   if (named && new Set(named).size !== named.length) {
@@ -1069,7 +1196,7 @@ const stagedDraftSchema = z
       .unknown()
       .optional()
       .describe(
-        "The split, if the proposal came with one: an array shaped like `create_transaction`'s legs — amount, and categoryId or categoryName with its own categoryKind, plus an optional note and tags. The legs have to add up to the amount before the row can commit, and a transfer may not carry any. Leaving it out of an update clears the split, because an update replaces the draft whole.",
+        "The split, if the proposal came with one: an array shaped like `create_transaction`'s legs — amount, and categoryId or categoryName with its own categoryKind, or accountId for a part that went to or came from another of the person's accounts, plus an optional note and tags. The legs have to add up to the amount before the row can commit, and a transfer may not carry any. Leaving it out of an update clears the split, because an update replaces the draft whole.",
       ),
   })
   .catchall(z.unknown());
@@ -1127,15 +1254,19 @@ export const transactionTemplateLegSchema = z
     ).describe(
       "Names this leg's category rather than picking one, matched ignoring case when somebody uses the template and created then if nothing matches. Ignored when this leg's categoryId is set.",
     ),
-    amount: blankToAbsent(positiveDecimalStringSchema).describe(
-      "This leg's share of the total, always positive. It may be left out, which a transaction's leg may not: a template can remember how the money is usually divided and leave the figures to the person, and the shares need only add up on submit.",
+    accountId: blankToAbsent(uuid()).describe(
+      `${SPLIT_ACCOUNT_DESCRIPTION} One archived or deleted since is dropped with a notice when the template is used.`,
+    ),
+    amount: blankToAbsent(splitAmountSchema).describe(
+      "This leg's share of the total, positive for a category and signed for an account as a transaction's leg is. It may be left out, which a transaction's leg may not: a template can remember how the money is usually divided and leave the figures to the person, and the shares need only add up on submit.",
     ),
     note: blankToAbsent(freeText(z.string().trim().max(240, atMost("A note", 240)))).describe(
       "A word about this share alone, distinct from the entry's own description and notes, which cover the whole transaction. Left out, the leg is prefilled without one.",
     ),
     ...tagFields,
   })
-  .strict();
+  .strict()
+  .superRefine((part, context) => checkSplitPart(part, context));
 
 const templateLegsField = z
   .array(transactionTemplateLegSchema)
@@ -1188,7 +1319,7 @@ export const transactionTemplateDraftSchema = z
       "Names the category rather than picking one, so a template can point at a category this ledger does not have yet: it is matched, ignoring case, only when somebody uses the template, and created then if nothing matches. Ignored when categoryId is set, and refused alongside legs.",
     ),
     legs: emptyListToAbsent(templateLegsField).describe(
-      "Divides the counter-account side across several categories instead of a single categoryId or categoryName, which are refused alongside it, as is a split on a transfer. Unlike a transaction's legs these need not add up: amounts may be blank, and the division is checked only on submit.",
+      "Divides the entry into parts, each a category or one of the person's own accounts, instead of a single categoryId or categoryName, which are refused alongside it, as is a split on a transfer. Unlike a transaction's legs these need not add up: amounts may be blank, and the division is checked only on submit.",
     ),
     description: blankToAbsent(
       freeText(z.string().trim().max(240, atMost("A description", 240))),
@@ -1203,6 +1334,7 @@ export const transactionTemplateDraftSchema = z
   .strict()
   .superRefine((draft, context) => {
     checkLegs(draft, context);
+    checkPartAccounts(draft, context);
     checkTagCount(draft, context);
   });
 
@@ -1419,6 +1551,49 @@ export const activeAccountsSchema = z.object({
     ),
 });
 
+/** A yearly rate in percent, in the digits `ledger_account.interest_rate` has room for. */
+const interestRateSchema = unsignedDecimalString(
+  "An interest rate cannot be less than zero",
+).refine(
+  (value) => /^\d{1,3}(?:\.\d{1,6})?$/.test(value),
+  "Enter the yearly rate as a percentage under 1,000, with at most 6 decimal places",
+);
+
+/** Said of terms on any other account, by the service and by the reader of a file. */
+export const LOAN_TERMS_REFUSAL = "Only an account of type Loan has a rate and an installment.";
+
+/**
+ * What a lender says a loan costs. Kept for one projection, of when it ends,
+ * and read by no balance, report or budget. Only an account of type `loan` has
+ * any: the service refuses them on another and clears them when the type changes.
+ */
+export const loanTermsShape = {
+  interestRate: interestRateSchema
+    .optional()
+    .nullable()
+    .describe(
+      'Only on a loan. The yearly interest rate in percent, for example "6.5": the rate on the loan\'s own papers and not the APR, which has fees in it. It works out when the loan ends and changes no balance.',
+    ),
+  loanPayment: positiveDecimalStringSchema
+    .optional()
+    .nullable()
+    .describe(
+      "Only on a loan. What is due each month in principal and interest, as a decimal string, without the tax, insurance or fees collected with it, which pay off none of the loan.",
+    ),
+  loanPaymentExtras: unsignedDecimalString("Enter what else is in it as zero or more")
+    .optional()
+    .nullable()
+    .describe(
+      "Only on a loan. What else is collected each month with loanPayment, such as property tax and insurance, so that the two add up to what the bank shows. It works out nothing.",
+    ),
+  interestCompounding: z
+    .enum(interestCompoundings)
+    .optional()
+    .describe(
+      "Only on a loan. twice_yearly for most Canadian fixed-rate mortgages, and otherwise monthly, which is what it is until somebody says.",
+    ),
+};
+
 export const accountCreateSchema = z.object({
   name: oneLine(
     z.string().trim().min(1, enter("an account name")).max(120, atMost("An account name", 120)),
@@ -1453,6 +1628,7 @@ export const accountCreateSchema = z.object({
     .describe(
       "Whether the money in this account is money the budget is about. On by default, including for credit cards: spending on a card empties an envelope, so leaving cards out would say there is more money to assign than there is. Turn it off for an account the budget should not see, such as a mortgage or a retirement account. It changes no balance and no report — only the figure for what is left to assign.",
     ),
+  ...loanTermsShape,
 });
 
 export const accountUpdateSchema = accountCreateSchema
@@ -1789,6 +1965,22 @@ export const dateRangeSchema = z.object({
       "The last day the range includes. Left out, it runs to the latest entry; a balance, summary or report still stops at today.",
     ),
 });
+
+/** What the figures for a loan are asked about, beside the loan itself. */
+export const loanQuerySchema = z
+  .object({
+    date: isoDateSchema
+      .optional()
+      .describe(
+        "The day to work out one month's interest for, on what is owed that day. Today when left out. When the loan ends is always worked out from today.",
+      ),
+    exceptTransactionId: uuid()
+      .optional()
+      .describe(
+        "A transaction to leave out of what is owed on that day: the one being changed, whose own principal is already in the books.",
+      ),
+  })
+  .strict();
 
 /**
  * How far apart two dates can be and still describe the same money moving.
@@ -3378,12 +3570,16 @@ const transferHalfFields = {
 };
 
 const joinTransferFields = {
-  stagedId: uuid().describe("One half: a deposit or a withdrawal waiting in the queue."),
+  stagedId: uuid().describe(
+    "One half: a deposit or a withdrawal waiting in the queue. Or a waiting split with a part in another account, where the other record is that account's own line for the part.",
+  ),
   expectedVersion: expectedVersionSchema,
   other: z
     .object({ ...transferHalfFields, expectedVersion: expectedVersionSchema })
     .strict()
-    .describe("The other half, on another account and the other way around."),
+    .describe(
+      "The other half, on another account and the other way around. Or, for a line that is one part of a split, the split: it is kept as it is and the line goes into that part.",
+    ),
 };
 
 /** Two records of one transfer made into that transfer. */
@@ -3533,9 +3729,12 @@ export type TransferHalf = {
   notes: string | null;
   accountId: string;
   accountName: string;
+  /** Of one part, where this is a split and the other goes into that part of it. */
   amount: string;
   currency: string;
   categoryName: string | null;
+  /** What the whole of a split comes to, and null for a record that is not one. */
+  splitTotal: string | null;
 };
 
 /** A record that may be the other half, and what stands against it. */
@@ -3981,7 +4180,7 @@ export const MAX_RECURRENCES = 200;
 export const MAX_RECURRENCE_INTERVAL = 366;
 
 /**
- * One category's share of a recurring split. Unlike a template's leg the amount
+ * One part of a recurring split. Unlike a template's leg the amount
  * is required: legs are how the total is divided, and a division with a part
  * missing is not something a person can complete from the queue.
  */
@@ -3999,8 +4198,9 @@ export const recurrenceLegSchema = z
       .describe(
         'A category by name rather than by id for this leg, for example "Groceries", matched and created on the same terms as the entry-level categoryName. Ignored when this leg\'s categoryId is set.',
       ),
-    amount: positiveDecimalStringSchema.describe(
-      "This leg's share of the total. Every occurrence proposes the same division, so the legs have to add up to the amount rather than being adjusted per row.",
+    accountId: uuid().optional().describe(SPLIT_ACCOUNT_DESCRIPTION),
+    amount: splitAmountSchema.describe(
+      "This leg's share of the total, positive for a category and signed for an account as a transaction's leg is. Every occurrence proposes the same division, so the legs have to add up to the amount rather than being adjusted per row.",
     ),
     note: freeText(z.string().trim().max(240, atMost("A note", 240)))
       .optional()
@@ -4009,7 +4209,8 @@ export const recurrenceLegSchema = z
       ),
     ...tagFields,
   })
-  .strict();
+  .strict()
+  .superRefine((part, context) => checkSplitPart(part, context));
 
 /**
  * A recurring transfer has two different accounts, said when it is created.
@@ -4036,6 +4237,8 @@ function checkRecurrenceTransferSides(
 function checkRecurrenceShape(
   shape: {
     type?: string;
+    fromAccountId?: string;
+    toAccountId?: string;
     legs?: readonly unknown[];
     amount?: string;
     categoryId?: string | null;
@@ -4046,6 +4249,7 @@ function checkRecurrenceShape(
   context: z.RefinementCtx,
 ) {
   checkLegs(shape, context);
+  checkPartAccounts(shape, context);
   checkTagCount(shape, context);
   if (!shape.legs?.length) return;
   if (shape.amount === undefined) {

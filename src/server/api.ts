@@ -301,6 +301,7 @@ import {
   updateStage,
 } from "./services/staging.js";
 import { getAccountStatement } from "./services/account-statement.js";
+import { getLoan } from "./services/loans.js";
 import {
   alignAdjustment,
   discardReconciliation,
@@ -2938,6 +2939,9 @@ app.get("/api/v1/reports/:report/entries", async (c) =>
 );
 app.get("/api/v1/accounts/:id/statement", async (c) =>
   c.json(await getAccountStatement(c.get("actor"), pathId(c), query(c))),
+);
+app.get("/api/v1/accounts/:id/loan", async (c) =>
+  c.json(await getLoan(c.get("actor"), pathId(c), query(c))),
 );
 app.get("/api/v1/saved-filters", async (c) =>
   c.json(await listSavedFilters(c.get("actor"), query(c))),

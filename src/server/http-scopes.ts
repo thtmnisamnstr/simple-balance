@@ -69,6 +69,7 @@ const ROUTES_BY_TIER: Record<LedgerTier, readonly string[]> = {
     "GET /api/v1/reports/:report/entries",
     "GET /api/v1/accounts/:id/register",
     "GET /api/v1/accounts/:id/statement",
+    "GET /api/v1/accounts/:id/loan",
     "GET /api/v1/accounts/:id/reconciliations",
     "GET /api/v1/reconciliations/:id",
     "GET /api/v1/reconciliations/:id/entries",
@@ -167,6 +168,7 @@ export const ROUTE_QUERIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["GET /api/v1/accounts/:id/reconciliations", Object.keys(reconciliationListQuerySchema.shape)],
   ["GET /api/v1/accounts/:id/register", ["start", "end"]],
   ["GET /api/v1/accounts/:id/statement", ["start", "end"]],
+  ["GET /api/v1/accounts/:id/loan", ["date", "exceptTransactionId"]],
   ["GET /api/v1/audit-events", Object.keys(auditListQuerySchema.shape)],
   ["GET /api/v1/budget-moves", ["periodUnit", "start", "end", "cursor", "limit"]],
   [
