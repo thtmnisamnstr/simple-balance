@@ -1161,12 +1161,16 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         // The same subtraction on the income side: a salary that a recurrence
         // schedules, an entry dates ahead, or this period has already been paid
         // is counted, so only the part history saw and none of those has is
-        // added.
-        uncoveredIncome = atLeastZero(
-          decimal(typicalIncomeByCurrency.get(currency) ?? ZERO)
-            .minus(bucket.earned)
-            .minus(period.key === firstKey ? (receivedThisPeriod.get(currency) ?? ZERO) : ZERO),
-        );
+        // added. With no average there is no such part: income going back out is
+        // below zero, and taken off nothing it came in again as a month's pay.
+        const typical = typicalIncomeByCurrency.get(currency);
+        if (typical !== undefined) {
+          uncoveredIncome = atLeastZero(
+            decimal(typical)
+              .minus(bucket.earned)
+              .minus(period.key === firstKey ? (receivedThisPeriod.get(currency) ?? ZERO) : ZERO),
+          );
+        }
       }
       const spending = decimal(bucket.spending)
         .plus(parsed.basis === "recurring_and_budgets" ? uncovered : decimal(ZERO))

@@ -606,6 +606,30 @@ integration("the figures a forecast and a budget report give", () => {
       expect(july).toMatchObject({ expectedSpending: "40", typicalSpending: "40" });
     });
 
+    it("expects no pay in a ledger that has none, whatever income goes back out of it", async () => {
+      const books = await ledger();
+      const pay = await books.category("Salary", "income");
+      // An overpayment sent back: some this month already, the rest in July.
+      await books.spend("2026-06-05", "200.00", "Employer", pay.id);
+      await books.spend("2026-07-06", "500.00", "Employer", pay.id);
+      const [june, july, august] = await books.dollars({
+        basis: "recurring_and_history",
+        lookback: 3,
+      });
+      expect(june).toMatchObject({
+        openingBalance: "800",
+        expectedIncome: "0",
+        typicalIncome: "0",
+        projectedBalance: "800",
+      });
+      expect(july).toMatchObject({
+        expectedIncome: "-500",
+        typicalIncome: "0",
+        projectedBalance: "300",
+      });
+      expect(august).toMatchObject({ expectedIncome: "0", projectedBalance: "300" });
+    });
+
     it("does not take money arriving from another currency for a month's pay", async () => {
       const books = await household();
       const euros = await books.open("Euros", "EUR", "900.00");
