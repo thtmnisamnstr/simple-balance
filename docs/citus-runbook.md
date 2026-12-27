@@ -173,15 +173,16 @@ re-run it.
 
 So the distribution is applied by hand, once. The three tables of `0039`,
 reconciliations and what they are made of, refer to accounts, entries and imports
-by keys `0023` takes off and puts back, so theirs come off first. The last step
-below gives them back:
+by keys `0023` takes off and puts back, and since `0041` so does a part of a split
+that is in an account. Those references come off first, or `0023` stops at the
+first of the keys and changes nothing. The last step below gives them back:
 
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tA -c "
   select format('alter table %s drop constraint %I;', conrelid::regclass, conname)
   from pg_constraint
-  where contype = 'f' and conrelid in
-    ('reconciliation'::regclass, 'reconciliation_entry'::regclass, 'statement_balance'::regclass)" |
+  where contype = 'f' and (conname = 'transaction_leg_account_owner_fk' or conrelid in
+    ('reconciliation'::regclass, 'reconciliation_entry'::regclass, 'statement_balance'::regclass))" |
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1
 ```
 
@@ -211,7 +212,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
 And the five tables added since that are distributed with the rest of the
 ledger: proposed changes (`0030`), transfers somebody turned down (`0032`), tags
 (`0037`), saved filters (`0038`) and the days somebody's months start on
-(`0040`). The second and the last already have their owner in their primary key:
+(`0042`). The second and the last already have their owner in their primary key:
 
 ```sh
 for table in change_proposal declined_transfer tag saved_filter month_start; do
@@ -229,15 +230,16 @@ for table in change_proposal declined_transfer tag saved_filter month_start; do
 done
 ```
 
-And the three of `0039`, whose keys are read out of the migration, so that they are
-written down once. Each already has its owner in its primary key:
+And the three of `0039`, and then the references the first step took off, which are
+read out of the migrations so that they are written down once. Each of the three
+already has its owner in its primary key:
 
 ```sh
 for table in reconciliation reconciliation_entry statement_balance; do
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
     -c "select create_distributed_table('$table', 'user_id', colocate_with => 'user_preferences')"
 done
-grep 'FOREIGN KEY' drizzle/0039_reconciliation.sql |
+grep -h 'FOREIGN KEY' drizzle/0039_reconciliation.sql drizzle/0041_split_parts_in_accounts.sql |
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
     -c "set local citus.multi_shard_modify_mode = 'sequential'" -f -
 ```

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -818,5 +818,50 @@ describe("the Citus migration decides whether to run", () => {
     expect(firstChange).toBeGreaterThan(-1);
     expect(sql.indexOf("pg_extension")).toBeLessThan(firstChange);
     expect(sql.indexOf("pg_dist_partition")).toBeLessThan(firstChange);
+  });
+});
+
+/**
+ * The runbook's way onto a cluster feeds `0023` to a database that has every
+ * migration since. `0023` drops keys that later foreign keys lean on, and stops
+ * at the first one something still does, so the page has to take each of those
+ * off first and put it back last. CI has no cluster to try it on.
+ */
+describe("moving an existing database onto a cluster", () => {
+  const drizzle = new URL("../drizzle/", import.meta.url);
+  const distribution = readFileSync(new URL("0023_citus_distribution.sql", drizzle), "utf8");
+  const replaced = new Set(
+    [...distribution.matchAll(/alter table (\w+) drop constraint \w+_(?:pkey|unique)'/g)].map(
+      (match) => match[1]!,
+    ),
+  );
+  const leaning = readdirSync(drizzle)
+    .filter((file) => /^\d{4}_.*\.sql$/.test(file) && file > "0024")
+    .flatMap((file) =>
+      [
+        ...readFileSync(new URL(file, drizzle), "utf8").matchAll(
+          /ALTER TABLE "(\w+)" ADD CONSTRAINT "(\w+)" FOREIGN KEY .*?REFERENCES "public"\."(\w+)"/g,
+        ),
+      ].map((match) => ({ file, table: match[1]!, key: match[2]!, onto: match[3]! })),
+    )
+    .filter(({ onto }) => replaced.has(onto));
+  const page = readFileSync(new URL("../docs/citus-runbook.md", import.meta.url), "utf8");
+  const byHand = page.slice(page.indexOf("## Moving an existing database onto a cluster"));
+  const [before, after] = [
+    byHand.slice(0, byHand.indexOf("-f drizzle/0023_citus_distribution.sql")),
+    byHand.slice(byHand.indexOf("-f drizzle/0023_citus_distribution.sql")),
+  ];
+
+  it("takes off every key a later migration leaned on one of its tables with", () => {
+    expect(leaning.length).toBeGreaterThan(4);
+    const left = leaning.filter(
+      ({ table, key }) => !before.includes(`'${table}'::regclass`) && !before.includes(`'${key}'`),
+    );
+    expect(left).toEqual([]);
+  });
+
+  it("and puts each back from the migration that wrote it", () => {
+    const restored = after.slice(after.indexOf("grep -h 'FOREIGN KEY'")).split("|")[0]!;
+    expect(leaning.filter(({ file }) => !restored.includes(`drizzle/${file}`))).toEqual([]);
   });
 });
