@@ -1814,7 +1814,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: toolInput({
           id: recordIdSchema,
           input: stageUpdateSchema.describe(
-            "The staged row's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags and links.",
+            "The staged row's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags, links, adjustment and destinationExternalId. To take one of those off, send an empty list for the first two, false, or null.",
           ),
           idempotencyKey: idempotencyKeySchema,
         }),
@@ -3023,7 +3023,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         inputSchema: toolInput({
           id: recordIdSchema,
           input: transactionUpdateSchema.describe(
-            "The transaction's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags and links, so read the transaction first and send it back changed.",
+            "The transaction's replacement draft, whole. Fields you leave out are cleared, not kept, but for its tags, links, adjustment and destinationExternalId, so read the transaction first and send it back changed. To take one of those off, send an empty list for the first two, false, or null.",
           ),
           idempotencyKey: idempotencyKeySchema,
         }),

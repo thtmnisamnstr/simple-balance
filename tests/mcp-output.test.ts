@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { createMcpServer } from "../src/server/mcp.js";
 import { withoutUserId } from "../src/server/services/helpers.js";
+import { withWhatItKeeps } from "../src/server/services/transactions.js";
 import { actorSources, PLAN_LABELS, plans, serviceErrorCodes } from "../src/shared/domain.js";
 import {
   auditEventResultSchema,
@@ -508,6 +509,45 @@ describe("a write sent again after an upgrade", () => {
     );
     expect(required, "may be missing from a reply stored before it existed").toEqual([]);
   });
+});
+
+describe("what an edit keeps of an entry when a field is left out", () => {
+  const was = {
+    type: "transfer",
+    description: "was here",
+    notes: "was here",
+    externalId: "sending-1",
+    destinationExternalId: "receiving-1",
+    templateId: "11111111-1111-4111-8111-111111111111",
+    tagIds: ["22222222-2222-4222-8222-222222222222"],
+    links: ["https://example.com/receipt"],
+    adjustment: true,
+  };
+
+  it.each(["update_transaction", "update_staged_transaction", "propose_transaction_update"])(
+    "is named by %s, which says the rest is cleared",
+    async (name) => {
+      const kept = Object.entries({
+        ...withWhatItKeeps(was, { type: "transfer" }),
+        ...withWhatItKeeps({ ...was, type: "deposit" }, { type: "deposit" }),
+      })
+        .filter(([field, value]) => value !== undefined && field !== "type")
+        .map(([field]) => field);
+      expect(kept.sort()).toEqual(["adjustment", "destinationExternalId", "links", "tagIds"]);
+      const tool = (await publishedTools()).find((one) => one.name === name)!;
+      const whole: string[] = [];
+      walkSchema(tool.inputSchema, ({ description }) => {
+        if (
+          typeof description === "string" &&
+          /(leave|left) out (are|is) cleared/.test(description)
+        ) {
+          whole.push(description);
+        }
+      });
+      expect(whole).toHaveLength(1);
+      for (const field of kept) expect(whole[0]).toContain(field.replace("tagIds", "tags"));
+    },
+  );
 });
 
 describe("a record read in a list and by itself", () => {

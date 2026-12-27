@@ -3623,7 +3623,7 @@ export const proposeTransactionUpdateSchema = z
     transactionId: uuid().describe("The committed transaction to change, by its `id`."),
     expectedVersion: expectedVersionSchema,
     draft: editedDraftSchema.describe(
-      "The entry as it should end up, whole: a field left out is cleared rather than kept, so start from what you read. Amounts are always positive — which way the money went is the draft's `type`.",
+      "The entry as it should end up, whole: a field left out is cleared rather than kept, but for its tags, links, adjustment and destinationExternalId, so start from what you read. To take one of those off, send an empty list for the first two, false, or null. Amounts are always positive — which way the money went is the draft's `type`.",
     ),
     ...proposalCommon,
   })
