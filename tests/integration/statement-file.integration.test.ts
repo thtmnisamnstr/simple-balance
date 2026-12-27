@@ -20,7 +20,12 @@ import {
 } from "../../src/server/db/schema.js";
 import { createMcpServer } from "../../src/server/mcp.js";
 import { createAccount, listAccounts } from "../../src/server/services/accounts.js";
-import { commitStages, deleteStages } from "../../src/server/services/staging.js";
+import {
+  commitStages,
+  deleteStages,
+  getStage,
+  updateStage,
+} from "../../src/server/services/staging.js";
 import {
   exportStatementFile,
   previewStatementFile,
@@ -31,6 +36,7 @@ import {
   setTransactionDeleted,
   updateTransaction,
 } from "../../src/server/services/transactions.js";
+import { joinTransfer } from "../../src/server/services/transfer-matches.js";
 import { statementFormats } from "../../src/shared/statement-file.js";
 import { camtFile, ofxFile, qifFile } from "../support/statement-files.js";
 import { scratchDatabase } from "./support/scratch-database.js";
@@ -605,6 +611,51 @@ integration("a bank's own statement file", () => {
       ).toMatchObject({ rowCount: 1, skippedCount: 3 });
     },
   );
+
+  it("finds a line that went into a part of a split on the account it was on", async () => {
+    const actor = await person();
+    const checking = await account(actor, "Everyday");
+    const savings = await account(actor, "Savings", { type: "savings" });
+    const pension = await account(actor, "Pension", { type: "investment" });
+    const pay = await createTransaction(
+      actor,
+      transactionDraftSchema.parse({
+        type: "deposit",
+        date: "2026-03-01",
+        payee: "Employer",
+        toAccountId: checking.id,
+        amount: "2000",
+        legs: [
+          { categoryName: "Salary", amount: "2300" },
+          { accountId: pension.id, amount: "-300" },
+        ],
+      }),
+      randomUUID(),
+    );
+    const file = qifFile("!Type:Bank", "D2026-03-02|T300.00|PContribution|^");
+    const put = await stage(actor, file, { defaultAccountId: savings.id });
+    const line = await getStage(actor, put.stagedIds[0]!);
+    const moved = await updateStage(actor, line.id, {
+      expectedVersion: line.version,
+      draft: { ...(line.draft as object), toAccountId: pension.id },
+    } as Parameters<typeof updateStage>[2]);
+    await joinTransfer(actor, {
+      stagedId: line.id,
+      expectedVersion: moved.version,
+      other: { kind: "committed", id: pay.id, expectedVersion: pay.version },
+      allowDuplicate: true,
+      idempotencyKey: randomUUID(),
+    });
+    // A later file, so that it is not known by being the same one.
+    const later = qifFile(
+      "!Type:Bank",
+      "D2026-03-02|T300.00|PContribution|^",
+      "D2026-03-20|T1.00|PLater|^",
+    );
+    const again = (id: string) => stage(actor, later, { defaultAccountId: id, dryRun: true });
+    expect(await again(pension.id)).toMatchObject({ rowCount: 1, skippedCount: 1 });
+    expect(await again(checking.id)).toMatchObject({ rowCount: 2, skippedCount: 0 });
+  });
 
   it("exports chosen accounts, and refuses what no statement can say", async () => {
     const actor = await person();

@@ -236,6 +236,7 @@ async function linesHere(
       mapping: importBatches.mapping,
       fileHash: importBatches.fileHash,
       draft: stagedTransactions.draft,
+      status: stagedTransactions.status,
       source: transactions.sourceAccountId,
       destination: transactions.destinationAccountId,
     })
@@ -279,10 +280,12 @@ async function linesHere(
     );
   const here = new Map<string, number>();
   const usedOn = new Map<string, Set<string>>();
-  for (const { raw, mapping, draft, ...from } of stored) {
+  for (const { raw, mapping, draft, status, ...from } of stored) {
     const { format, unnamed = null } = mapping as StatementMapping;
     const { fromAccountId, toAccountId } = draft as Partial<Record<string, string>>;
-    const now = [from.source ?? fromAccountId, from.destination ?? toAccountId].filter(Boolean);
+    // What a joined line went into is on another account, and may be on no other.
+    const became = status === "joined" ? { source: null, destination: null } : from;
+    const now = [became.source ?? fromAccountId, became.destination ?? toAccountId].filter(Boolean);
     // Where it was put, or where somebody has moved it since. One still in no
     // account may be any account's, and the same file is the same lines
     // whatever is chosen for it the second time.
