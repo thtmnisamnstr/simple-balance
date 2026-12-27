@@ -18,7 +18,8 @@ If the last of a difference cannot be found, one entry records it. It counts as
 neither income nor spending until you file it under a category, and reports show
 it on a line of its own, **Balance adjustments**. **Update balance** does the
 same on any account without a statement: say what your pension or your cash
-holds today, and the difference is recorded.
+holds today, and the difference is recorded. Set it again the same day and the
+last one counts.
 
 Each account then says the day it was last reconciled to and how many entries
 since are not. Changing an entry that alters a balance you agreed says so before
@@ -35,7 +36,9 @@ now go to another of your accounts, so the principal comes off the loan and only
 the interest and the rest count as spending. Cash back at a till, and a
 retirement contribution taken out of your pay, work the same way. When the
 lender's own statement brings the principal as a line, you are offered to join
-it to that part, so it is counted once.
+it to that part, so it is counted once. Where a payment has two parts in one
+account, such as the principal and something extra, each can take its own line
+or one line can cover both.
 
 A loan can hold its rate and its monthly payment. Its page then says about when
 it will be paid off, how much interest is still to come, and what paying a
@@ -78,9 +81,10 @@ say so.
 What it asked for waits under **Proposed changes** on the Staged page, with the
 note it left. Opening one shows what would be different about each transaction,
 before and after, or what a merge would fold in. Commit makes exactly that
-change, all of it or none, through the same checks as making it yourself. If
-something it names has changed since, it says so and cannot be committed, only
-discarded. Both are in Activity.
+change, all of it or none, through the same checks as making it yourself. Where
+it alters a balance you agreed with your bank, it says so before you commit it.
+If something it names has changed since, it says so and cannot be committed,
+only discarded. Both are in Activity.
 
 An agent with `ledger:write` does everything it did, and can commit or discard a
 proposal too. There are nine tools: two at `ledger:read`, eight at
@@ -348,6 +352,10 @@ PostgreSQL so every replica shares the count, and the count was read before it
 was written, so attempts sent at the same moment could pass it by about the
 number of database connections. Twenty-five sent at once are now stopped at
 three, which is the limit.
+
+**A session cannot be used to guess its own password.** The address that checks
+one took a hundred guesses in ten seconds from somebody signed in, or holding
+their cookie. It takes three now, as changing a password does.
 
 **Attempts from one IPv6 network are counted together.** Each address was
 counted on its own, and a home connection has more of them than anybody could
@@ -722,10 +730,22 @@ as success.
 **A CSV whose rows end one way and headings another is read.** Its rows came in
 as one, or not at all.
 
-**A character a database cannot hold is said to be the problem.** A name or a
-note with half an emoji in it, or a null character, was answered with an
-internal error. It is refused now, with that as the reason. A long name from a
-bank file is never cut through an emoji.
+**A character the database cannot hold no longer stops an import.** Half an
+emoji in a file or a waiting row, or the null characters of a file saved as
+UTF-16 without its mark, was answered with an internal error, and one took the
+whole file with it. The half is written as � and the nulls are left out. A null
+in a name or a note is refused, with that as the reason. A long name from a bank
+file is never cut through an emoji, and one an agent cut that way is still found
+by its name.
+
+**A stray quote mark no longer costs you the whole file.** One in a bank's CSV
+runs every line up to the next quote together into a single enormous payee, and
+the import failed on it. The other rows come in now, and that one waits, asking
+for its payee.
+
+**A Simple Balance file that another program saved again keeps its accents.**
+"Café" came in with a mark where the é was, or the file was refused. A ledger
+with an account named `constructor` can be moved too.
 
 **A page left open across an upgrade no longer keeps a wrong copy of a file.**
 A script or style of the last version was answered with the app's own page, and
@@ -746,6 +766,16 @@ affected.
 While it could not be reached, `/mcp` answered that the token was no good, and
 an agent that believes that gives up its sign-in. It is a server error now, and
 the agent tries again.
+
+**An agent that is slowed down is told so in words its client reads.** The
+refusal had this product's shape and not OAuth's, so a client took it for a
+server that had failed and sent the person back to the screen that lets an agent
+in.
+
+**The screens for signing in, resetting a password and letting an agent in say
+why they failed.** Asking for a reset link said one was on its way when the
+server had refused to send it. Signing out said nothing when it had not worked,
+which matters most on a computer you share.
 
 **A large CSV no longer holds everybody up while it is read.** Ten megabytes of
 very short rows took over a second to parse, and the server answered nobody else
