@@ -343,6 +343,27 @@ integration("a program calling the HTTP API with a token", () => {
     }
   });
 
+  it("is told the same of an edit to a row that is waiting", async () => {
+    const waiting = (await (
+      await server.program(tokens.stage, "POST", "/api/v1/staged-transactions", {
+        idempotencyKey: "nested-edit",
+        draft: { payee: "Shallow" },
+      })
+    ).json()) as { id: string; version: number };
+    for (const depth of [9_000, 30_000]) {
+      const answer = await server.request(`/api/v1/staged-transactions/${waiting.id}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${tokens.stage}`, "content-type": "application/json" },
+        body: `{"expectedVersion":${waiting.version},"draft":{"more":${'{"a":'.repeat(depth)}1${"}".repeat(depth)}}}`,
+      });
+      expect([depth, answer.status, (await refusal(answer)).message]).toEqual([
+        depth,
+        422,
+        expect.stringContaining("nested too deeply"),
+      ]);
+    }
+  });
+
   it("is told a name cut short in the middle of an emoji is taken, as any other is", async () => {
     const cut = "Dinners \ud83c";
     const make = () =>

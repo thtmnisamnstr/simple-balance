@@ -90,8 +90,11 @@ const DRAFT_AMOUNT_FIELDS = new Set(["amount", "sourceAmount", "destinationAmoun
  * by saying nothing. Between two currencies that last one is a real difference,
  * and the row's own issues change with it.
  */
-export function comparableDraft(draft: unknown): unknown {
-  if (Array.isArray(draft)) return draft.map(comparableDraft);
+export const comparableDraft = (draft: unknown): unknown =>
+  walkingWhatWasSent(() => withoutBlanks(draft));
+
+function withoutBlanks(draft: unknown): unknown {
+  if (Array.isArray(draft)) return draft.map(withoutBlanks);
   if (!draft || typeof draft !== "object") return draft;
   const said: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(draft)) {
@@ -100,7 +103,7 @@ export function comparableDraft(draft: unknown): unknown {
     said[field] =
       DRAFT_AMOUNT_FIELDS.has(field) && typeof value === "string" && DRAFT_AMOUNT.test(value)
         ? canonicalDecimal(value)
-        : comparableDraft(value);
+        : withoutBlanks(value);
   }
   if (said.sourceAmount === said.destinationAmount) delete said.destinationAmount;
   return said;
