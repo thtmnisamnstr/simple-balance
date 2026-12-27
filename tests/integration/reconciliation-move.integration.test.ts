@@ -34,6 +34,7 @@ import {
   getTransaction,
   listTransactions,
   setTransactionDeleted,
+  updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -306,6 +307,35 @@ integration("moving a ledger that has been reconciled", () => {
     copy = await person();
     await move(await exportOf({ kinds: kinds.filter((kind) => kind !== "deletedEntries") }));
     expect(await seen(copy, "Checking")).toMatchObject([{ difference: "-10", adjustment: null }]);
+  });
+
+  it("writes a file of an entry ticked on one account and corrected to another since", async () => {
+    const moved = await spend("40", "2026-10-10");
+    const stayed = await spend("5", "2026-10-11");
+    await reconcile(checking, "2026-10-31", "955", [moved, stayed]);
+    const { version } = await getTransaction(source, moved);
+    await updateTransaction(source, moved, {
+      draft: {
+        type: "withdrawal",
+        date: "2026-10-10",
+        payee: "Someone",
+        description: null,
+        amount: "40",
+        fromAccountId: savings,
+      },
+      expectedVersion: version,
+    });
+    const file = await exportOf();
+    expect(file.entries.map(({ date, reconciled }) => [date, reconciled])).toEqual([
+      ["2026-10-10", undefined],
+      ["2026-10-11", { Checking: "2026-10-31" }],
+    ]);
+    await move(file);
+    expect((await seen(source, "Checking"))[0]).toMatchObject({ difference: "-40" });
+    expect((await seen(copy, "Checking"))[0]).toMatchObject({
+      difference: "-40",
+      ticked: ["2026-10-11 -5"],
+    });
   });
 
   describe("with a loan paid out of one entry", () => {

@@ -177,7 +177,8 @@ What the names alone do not say:
   balances somebody set, oldest first. An entry's `reconciled` says which
   statement it was ticked against, by date, for each account it was ticked on:
   `{ "Checking": "2026-11-30" }`. That is the entry's own account, both of a
-  transfer's, and any a leg of it names. A list of entries on the reconciliation
+  transfer's, and any a leg of it names, as the entry is now: a tick on an
+  account it was since moved off counts for nothing there and is not written. A list of entries on the reconciliation
   would not survive being cut into parts, since every part carries the accounts
   and only one carries the entry. `adjustment` on a reconciliation is the `id` of
   the entry that made up its difference, and on an entry it is `true` or absent,

@@ -1148,10 +1148,20 @@ export function assembleLedgerFile(
 
   const entries = snapshot.entries.map((row) => {
     const draft = transactionToDraft(row, snapshot.legs.get(row.id) ?? []);
+    // A tick outlives an edit that moves the entry off the account it was ticked
+    // on, where it then counts for nothing. Written out, it is one the file's own
+    // reader refuses, and the whole export fails.
+    const on = new Set([
+      row.sourceAccountId,
+      row.destinationAccountId,
+      ...(draft.legs ?? []).map((leg) => leg.accountId ?? null),
+    ]);
     // By key, because the ticks are read in the order of the accounts' ids, and a
     // ledger moved to another copy would come out of it as a different file.
     const reconciled = [...(snapshot.ticks.get(row.id) ?? [])]
-      .flatMap(([id, day]) => (travelsWhole(id) ? [[accountKeys.get(id)!, day] as const] : []))
+      .flatMap(([id, day]) =>
+        travelsWhole(id) && on.has(id) ? [[accountKeys.get(id)!, day] as const] : [],
+      )
       .sort(([a], [b]) => (a < b ? -1 : 1));
     const common = {
       id: originOf(row),
