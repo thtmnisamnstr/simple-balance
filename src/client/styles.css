@@ -2655,10 +2655,24 @@ input[type="radio"] {
   min-width: 156px;
 }
 
-.table-card .data-table tr > :is(td, th:not(:has(> .sort-header))),
+/* `:where()` around the exception, or this outranks the stacked row further down
+   that takes the padding off, and a phone's list spends 20px a cell on columns
+   it has not got. */
+.table-card .data-table :is(td, th:where(:not(:has(> .sort-header)))),
 .table-card .data-table .sort-header {
   padding-right: 10px;
   padding-left: 10px;
+}
+
+/* The two ends keep the 16px of the pager under them. Most lists open on a
+   checkbox and end on buttons, which bring room of their own; a table with
+   neither had its first and last words 6px outside the line under it. */
+.table-card .data-table :is(td, th):where(:first-child) {
+  padding-left: 16px;
+}
+
+.table-card .data-table :is(td, th):where(:last-child:not(.row-actions)) {
+  padding-right: 16px;
 }
 
 /* The whole heading is the control, so the target is the size of the label. */

@@ -339,6 +339,55 @@ test("an import's columns keep to themselves, and each row says whether it is re
   }
 });
 
+/** The sides of the words in each of these, rather than of the boxes around them. */
+const sidesOf = (selectors: readonly string[]) =>
+  page.evaluate(
+    (each) =>
+      each.map((selector) => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector(selector)!);
+        const { left, right } = range.getBoundingClientRect();
+        return { left: Math.round(left), right: Math.round(right) };
+      }),
+    selectors,
+  );
+
+test("a stacked row starts under its headings, and its cells have no columns' padding", async () => {
+  await open("/transactions", 390);
+  const row = ".table-card tbody tr";
+  const [heading, date, account] = await sidesOf([
+    ".table-card th:nth-child(2) .sort-header",
+    `${row} > td:nth-child(2)`,
+    `${row} > td:nth-child(4)`,
+  ]);
+  expect([date!.left, account!.left]).toEqual([heading!.left, heading!.left]);
+  const padded = await page
+    .locator(`${row}:first-child > :is(td, th):not(.checkbox-cell, .row-actions)`)
+    .evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).paddingInline));
+  expect([...new Set(padded)]).toEqual(["0px"]);
+});
+
+test("a table with no boxes and no buttons ends where the line under it does", async () => {
+  const { items } = (await (
+    await page.request.get(`/api/v1/accounts/${checking}/reconciliations?page=1&limit=10`)
+  ).json()) as { items: { id: string; kind: string }[] };
+  const statement = items.find(({ kind }) => kind === "statement")!;
+  await page.setViewportSize({ width: 1280, height: 812 });
+  await page.goto(`/accounts/${checking}/reconcile/${statement.id}`);
+  await expect(page.locator(".table-card .pagination-summary")).toBeVisible();
+  const [first, summary] = await sidesOf([
+    ".table-card tbody tr > :first-child",
+    ".table-card .pagination-summary",
+  ]);
+  expect(first!.left).toBe(summary!.left);
+  const { right, padding } = await page.locator(".table-card .pagination").evaluate((line) => ({
+    right: Math.round(line.getBoundingClientRect().right),
+    padding: Number.parseFloat(getComputedStyle(line).paddingRight),
+  }));
+  const [amount] = await sidesOf([".table-card tbody tr > :last-child"]);
+  expect(amount!.right).toBe(right - padding);
+});
+
 test("a stacked list is still a table to a screen reader", async () => {
   await open("/transactions", 375);
   const session = await page.context().newCDPSession(page);
