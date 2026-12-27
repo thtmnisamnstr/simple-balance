@@ -127,13 +127,14 @@ function ProposedMerge({ kind, merge }: Pick<ProposalDetail, "kind" | "merge">) 
 
 const outcomeOf = (result: ProposalCommitResult) => {
   const { updatedTransactionCount: committed, updatedStagedTransactionCount: staged } = result;
-  if (result.kind === "join_transfer") {
-    return `Joined as one transfer, ${committed ? "in your books" : "still waiting below"}.`;
-  }
   const verb = result.kind === "bulk_delete_transactions" ? "deleted" : "changed";
-  return `Proposed change committed. ${entries(committed)} ${verb}${
-    staged ? `, and ${formatCount(staged)} staged ${staged === 1 ? "row" : "rows"}` : ""
-  }.`;
+  const done =
+    result.kind === "join_transfer"
+      ? `Joined as one transfer, ${committed ? "in your books" : "still waiting below"}.`
+      : `Proposed change committed. ${entries(committed)} ${verb}${
+          staged ? `, and ${formatCount(staged)} staged ${staged === 1 ? "row" : "rows"}` : ""
+        }.`;
+  return [done, ...(result.warnings ?? [])].join(" ");
 };
 
 /**

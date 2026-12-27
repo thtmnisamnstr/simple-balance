@@ -35,6 +35,11 @@ import {
   updateReconciliation,
 } from "../../src/server/services/reconciliations.js";
 import { setPreferences } from "../../src/server/services/preferences.js";
+import {
+  commitProposal,
+  createProposal,
+  getProposal,
+} from "../../src/server/services/proposals.js";
 import { getReport } from "../../src/server/services/reports.js";
 import { commitStages, createStage } from "../../src/server/services/staging.js";
 import {
@@ -874,6 +879,70 @@ integration("agreeing an account with its bank", () => {
         ],
       });
       expect((await getReconciliation(actor, id)).difference).toBe("0");
+    });
+
+    it("says it of a change somebody proposed, before it is committed and after", async () => {
+      const { first, second } = await reconciled();
+      const card = await open(actor, "Card", { type: "credit_card", openingBalance: "-500" });
+      const on = await start("-460", "2026-11-30", card);
+      await finish(on.id, { adjust: true });
+      const agreedAt = "You reconciled Checking to 940 USD on 2026-11-30.";
+      const naming = async (id: string) => {
+        const { version } = await getTransaction(actor, id);
+        return { mode: "ids" as const, items: [{ id, expectedVersion: version }] };
+      };
+      const decided = async (change: Extra) => {
+        const { id } = await createProposal(actor, { ...change, idempotencyKey: key() });
+        const { warnings: before } = await getProposal(actor, id);
+        const committed = await commitProposal(actor, { id, idempotencyKey: key() });
+        expect(committed.warnings).toEqual(before);
+        return before;
+      };
+      const draft = {
+        type: "withdrawal",
+        date: "2026-11-05",
+        payee: "Grocer",
+        description: null,
+        fromAccountId: checking,
+      };
+      const update = async (amount: string, extra: Extra = {}) => ({
+        kind: "update_transaction",
+        transactionId: first.id,
+        expectedVersion: (await getTransaction(actor, first.id)).version,
+        draft: { ...draft, amount, ...extra },
+      });
+      expect(await decided(await update("60"))).toEqual([
+        `${agreedAt} This takes 20 USD off what it held then.`,
+      ]);
+      expect(await decided(await update("60", { notes: "Apples" }))).toBeUndefined();
+      const patch = { date: "2026-12-05" };
+      expect(
+        await decided({
+          kind: "bulk_edit_transactions",
+          selection: await naming(second.id),
+          patch,
+        }),
+      ).toEqual([`${agreedAt} This changes what it held then.`]);
+      const third = await spend("40", "2026-11-06");
+      const arrived = (await createStage(actor, {
+        idempotencyKey: key(),
+        draft: { ...draft, type: "deposit", amount: "40", toAccountId: card, payee: "Received" },
+      })) as unknown as { id: string; version: number };
+      expect(
+        await decided({
+          kind: "join_transfer",
+          stagedId: arrived.id,
+          expectedVersion: arrived.version,
+          other: { kind: "committed", id: third.id, expectedVersion: third.version },
+        }),
+      ).toEqual([
+        "You reconciled Card to 460 USD owed on 2026-11-30. This takes 40 USD off what was owed then.",
+      ]);
+      expect(
+        await decided({ kind: "bulk_delete_transactions", selection: await naming(first.id) }),
+      ).toEqual([`${agreedAt} This changes what it held then.`]);
+      // Void already, so there is nothing left for it to move.
+      expect(await decided(await update("70"))).toBeUndefined();
     });
 
     it("names the opening balance where that is what changed", async () => {

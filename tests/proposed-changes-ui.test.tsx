@@ -284,13 +284,22 @@ describe("the changes an agent proposed", () => {
     );
   });
 
-  it("says before it is committed that it changes a balance somebody agreed", async () => {
-    const sentence =
-      "You reconciled Checking to 900 USD on 2026-03-31. This takes 20 USD off what it held then.";
-    show([{ ...editDetail, warnings: [sentence] }]);
+  it("says what it does to a balance somebody agreed, before and after", async () => {
+    const said =
+      "You reconciled Checking to 940 USD on 2026-11-30. This takes 1 USD off what it held then.";
+    show([{ ...editDetail, warnings: [said] }], () => ({
+      body: {
+        id: edit.id,
+        kind: edit.kind,
+        updatedTransactionCount: 1,
+        updatedStagedTransactionCount: 0,
+        warnings: [said],
+      },
+    }));
     const dialog = await open("Edit transaction “Market”");
-    expect(await within(dialog).findByText(sentence)).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Commit change" })).toBeEnabled();
+    expect(await within(dialog).findByText(said)).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Commit change" }));
+    await screen.findByText(`Proposed change committed. 1 transaction changed. ${said}`);
   });
 
   it("leaves another one open that was opened while the first was being committed", async () => {
