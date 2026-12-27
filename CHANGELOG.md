@@ -538,7 +538,8 @@ open while it is saving, so a refusal is always seen.
 **Pressing Save again after the connection drops does not enter the money
 twice.** The second press was a new entry, or a question about a duplicate that
 was your own first try. Losing the connection, a slow server and a refusal now
-each have their own message, and a page that could not load can be tried again.
+each have their own message. A page that could not load something says what it
+was and offers to try again.
 When a session ends, signing in brings you back to the page you were on.
 
 **Saving an entry no longer changes what you did not touch.** Opening a staged
@@ -736,7 +737,8 @@ says it is offline and the server is in reach. A chart's dates and amounts no
 longer run together on a phone. The column pickers on Import no longer lie over
 one another on a small laptop. A budget for a group is no longer refused for a
 funding order typed before the group was chosen. The forecast puts the currency
-you chose in Settings first.
+you chose in Settings first. Adding or removing a part of a split leaves the
+keyboard where it was. A row's menu stands level with the buttons beside it.
 
 **An address with a doubled slash in the API, such as `//api/v1/accounts`, is a
 404.** It was answered with the app's own page and a 200, which a program read
