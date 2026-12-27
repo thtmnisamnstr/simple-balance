@@ -1964,6 +1964,14 @@ const inSomePart = (actor: Actor, accountIds: readonly string[]) =>
 
 function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter) {
   assertRangeInOrder(query);
+  // A report counts a part on the account its entry is on, with its own tags and
+  // the entry's. Read any wider, a figure's link opened entries it left out.
+  const filed = Boolean(query.categoryId || query.uncategorized);
+  const filedPart = query.categoryId
+    ? sql`and l.category_id = ${query.categoryId}`
+    : query.uncategorized
+      ? sql`and l.category_id is null and l.account_id is null`
+      : sql.empty();
   const conditions: SQL[] = [eq(transactions.userId, actor.userId)];
   if (!query.includeDeleted) conditions.push(isNull(transactions.deletedAt));
   if (query.start) conditions.push(sql`${transactions.date} >= ${query.start}::date`);
@@ -2013,7 +2021,7 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
       or(
         eq(transactions.sourceAccountId, query.accountId),
         eq(transactions.destinationAccountId, query.accountId),
-        inSomePart(actor, [query.accountId]),
+        filed ? undefined : inSomePart(actor, [query.accountId]),
       )!,
     );
   }
@@ -2022,7 +2030,7 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
       or(
         inArray(transactions.sourceAccountId, query.accountIds),
         inArray(transactions.destinationAccountId, query.accountIds),
-        inSomePart(actor, query.accountIds),
+        filed ? undefined : inSomePart(actor, query.accountIds),
       )!,
     );
   }
@@ -2042,6 +2050,7 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
             and l.transaction_id = ${transactions.id}
             and l.tag_ids && ${wanted}
             and l.amount <> 0
+            ${filedPart}
         )`,
       )!,
     );

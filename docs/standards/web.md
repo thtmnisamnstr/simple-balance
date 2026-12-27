@@ -3200,7 +3200,12 @@ link under **Uncategorized** ends its days at today and names the accounts,
 wherever they are not all of them (`uncategorizedSearch`,
 `src/client/narrowing.ts`, drawn by `src/client/CategoryFigureLink.tsx`).
 Without that the list under a figure held entries the figure had left out.
-`tests/uncategorized-filter-ui.test.tsx`.
+`tests/uncategorized-filter-ui.test.tsx`. Beside a category, or the lack of one,
+the list reads an account and a tag as the reports do
+(`transactionFilterConditions`): the account is the one the entry is on, so an
+unfiled part of a payment is the checking account's and not the loan's that
+another part reached, and the tag is on the part that is filed so.
+`tests/integration/uncategorized-filter.integration.test.ts`.
 
 ### 11.8 Where a view choice lives
 

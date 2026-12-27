@@ -70,6 +70,7 @@ import {
   draftAmount,
   draftCarriesTag,
   draftHasPartIn,
+  draftOfPartsFiled,
   draftUncategorized,
   hasIssues,
   joinedRowOf,
@@ -1006,6 +1007,7 @@ export function stageFilterConditions(
         or ${stagedTransactions.draft} ->> 'notes' ilike ${likePattern(query.search)})`,
     );
   }
+  const filed = Boolean(query.categoryId || query.uncategorized);
   if (query.accountId) {
     // The keys an account can appear under, compared exactly. A LIKE over
     // the raw JSON matched the UUID wherever it appeared — a category id, a
@@ -1014,7 +1016,7 @@ export function stageFilterConditions(
     conditions.push(
       sql`(${stagedTransactions.draft} ->> 'fromAccountId' = ${query.accountId}
         or ${stagedTransactions.draft} ->> 'toAccountId' = ${query.accountId}
-        or ${draftHasPartIn(stagedTransactions.draft, [query.accountId])})`,
+        or ${filed ? sql`false` : draftHasPartIn(stagedTransactions.draft, [query.accountId])})`,
     );
   }
   if (query.accountIds) {
@@ -1025,11 +1027,12 @@ export function stageFilterConditions(
     conditions.push(
       sql`(${stagedTransactions.draft} ->> 'fromAccountId' in (${among})
         or ${stagedTransactions.draft} ->> 'toAccountId' in (${among})
-        or ${draftHasPartIn(stagedTransactions.draft, query.accountIds)})`,
+        or ${filed ? sql`false` : draftHasPartIn(stagedTransactions.draft, query.accountIds)})`,
     );
   }
   if (query.tagIds) {
-    const { draft, userId: owner } = stagedTransactions;
+    const { draft: whole, userId: owner } = stagedTransactions;
+    const draft = filed ? draftOfPartsFiled(whole, query.categoryId) : whole;
     conditions.push(draftCarriesTag({ draft, owner }, actor.userId, query.tagIds));
   }
   if (query.type) {

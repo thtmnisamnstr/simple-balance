@@ -17,6 +17,7 @@ import {
   listStages,
   previewBulkStageSelection,
 } from "../../src/server/services/staging.js";
+import { listTags } from "../../src/server/services/tags.js";
 import {
   bulkEditTransactions,
   createTransaction,
@@ -172,6 +173,78 @@ integration("only the uncategorized ones", () => {
     }
   });
 
+  it("opens what a report narrowed to an account or a tag counts, and nothing beside it", async () => {
+    const owner = await person();
+    const [current, loan] = [await account(owner, "Current"), await account(owner, "Loan")];
+    const food = (await createCategory(owner, { name: "Food", kind: "expense" })).id;
+    const out = (payee: string, from: string, legs?: object[]) =>
+      enter(
+        draft("withdrawal", payee, {
+          fromAccountId: from,
+          ...(legs ? { amount: String(legs.length * 10), legs } : {}),
+        }),
+        owner,
+      );
+    const part = (extra: object = {}) => ({ amount: "10", ...extra });
+    await out("Loan fee", loan);
+    await out("Payment, interest unfiled", current, [part({ accountId: loan }), part()]);
+    await out("Payment, food on it", current, [
+      part({ accountId: loan }),
+      part({ categoryId: food }),
+    ]);
+    await out("Tag on the filed part", current, [
+      part({ categoryId: food, tagNames: ["Trip"] }),
+      part(),
+    ]);
+    await out("Tag on the unfiled part", current, [
+      part({ categoryId: food }),
+      part({ tagNames: ["Trip"] }),
+    ]);
+    const trip = (await listTags(owner)).items[0]!.id;
+
+    const opened: Record<string, (string | null)[]> = {};
+    for (const [filed, query, row] of [
+      ["unfiled", { uncategorized: true }, "expense:uncategorized"],
+      ["food", { categoryId: food }, `expense:${food}`],
+    ] as const) {
+      for (const [on, narrowed] of [
+        ["loan", { accountIds: [loan] }],
+        ["current", { accountIds: [current] }],
+        ["trip", { tagIds: [trip] }],
+      ] as const) {
+        const { entries } = await getReportEntries(owner, {
+          ...range,
+          ...narrowed,
+          report: "categories",
+          row,
+        });
+        const list = await listTransactions(owner, { ...range, ...narrowed, ...query });
+        opened[`${filed}, ${on}`] = payees(list);
+        expect(opened[`${filed}, ${on}`]).toEqual(entries.map(({ payee }) => payee).sort());
+      }
+    }
+    expect(opened).toEqual({
+      "unfiled, loan": ["Loan fee"],
+      "unfiled, current": [
+        "Payment, interest unfiled",
+        "Tag on the filed part",
+        "Tag on the unfiled part",
+      ],
+      "unfiled, trip": ["Tag on the unfiled part"],
+      "food, loan": [],
+      "food, current": ["Payment, food on it", "Tag on the filed part", "Tag on the unfiled part"],
+      "food, trip": ["Tag on the filed part"],
+    });
+    expect(payees(await listTransactions(owner, { ...range, accountId: loan }))).toEqual([
+      "Loan fee",
+      "Payment, food on it",
+      "Payment, interest unfiled",
+    ]);
+    expect(
+      payees(await listTransactions(owner, { ...range, accountId: loan, uncategorized: true })),
+    ).toEqual(["Loan fee"]);
+  });
+
   it("exports the same rows", async () => {
     const { csv } = await exportTransactionsCsv(actor, { ...range, uncategorized: "true" });
     for (const payee of everyUnfiled) expect(csv).toContain(payee);
@@ -274,6 +347,51 @@ integration("only the uncategorized ones", () => {
       "Waiting, part unfiled",
       "Waiting, unfiled",
     ];
+
+    it("is narrowed to an account and a tag as the list of entries is", async () => {
+      const owner = await person();
+      const [current, loan] = [await account(owner, "Current"), await account(owner, "Loan")];
+      await enter(draft("deposit", "Paid", { toAccountId: current, tagNames: ["Trip"] }), owner);
+      const tag = (await listTags(owner)).items[0]!.id;
+      const food = (await createCategory(owner, { name: "Food", kind: "expense" })).id;
+      const wait = (payee: string, legs: object[], extra: object = {}) =>
+        createStage(owner, {
+          idempotencyKey: key(),
+          draft: draft("withdrawal", payee, {
+            fromAccountId: current,
+            amount: String(legs.length * 10),
+            legs,
+            ...extra,
+          }),
+        });
+      await wait("Part in the loan", [{ amount: "10", accountId: loan }, { amount: "10" }]);
+      await wait("Tag on the filed part", [
+        { amount: "10", categoryId: food, tagIds: [tag] },
+        { amount: "10" },
+      ]);
+      await wait("Named tag on the unfiled part", [
+        { amount: "10", categoryId: food },
+        { amount: "10", tagNames: ["trip"] },
+      ]);
+      await wait("Tag on all of it", [{ amount: "10", categoryId: food }, { amount: "10" }], {
+        tagIds: [tag],
+      });
+      const found = async (query: object) =>
+        (await listStages(owner, { ...range, ...query })).items
+          .map(({ draft: said }) => (said as { payee: string }).payee)
+          .sort();
+      expect(await found({ accountIds: [loan] })).toEqual(["Part in the loan"]);
+      expect(await found({ accountIds: [loan], uncategorized: true })).toEqual([]);
+      expect(await found({ accountId: loan, uncategorized: true })).toEqual([]);
+      expect(await found({ tagIds: [tag], uncategorized: true })).toEqual([
+        "Named tag on the unfiled part",
+        "Tag on all of it",
+      ]);
+      expect(await found({ tagIds: [tag], categoryId: food })).toEqual([
+        "Tag on all of it",
+        "Tag on the filed part",
+      ]);
+    });
 
     it("lists what nobody has filed, a suggestion being nobody's answer", async () => {
       expect(await waitingPayees({ uncategorized: true })).toEqual(everyWaiting);

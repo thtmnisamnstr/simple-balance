@@ -3092,13 +3092,15 @@ export const listQuerySchema = dateRangeSchema.extend({
     .default(50)
     .describe("Rows per page, 1 to 200. Defaults to 50."),
   accountId: uuid().optional().describe("Only rows touching this account."),
-  accountIds: accountSetSchema.describe("Only rows touching any of these accounts."),
+  accountIds: accountSetSchema.describe(
+    "Only rows touching any of these accounts. Beside categoryId or uncategorized, only the account an entry is on and not one a part of its split is in, which is how the reports count it.",
+  ),
   categoryId: uuid().optional().describe("Only rows filed under this category."),
   uncategorized: laterQueryBoolean.describe(
     "Only rows nobody has filed: a deposit or withdrawal with no category, or a split with a part that has none. A transfer is never one, because it is filed under nothing, and neither is a balance adjustment, which is waiting for no category. False, or left out, narrows nothing.",
   ),
   tagIds: tagSetSchema.describe(
-    "Only rows carrying any of these tags, on the entry or on one part of a split.",
+    "Only rows carrying any of these tags, on the entry or on one part of a split. Beside categoryId or uncategorized, on the part that is filed so.",
   ),
   templateId: uuid()
     .optional()

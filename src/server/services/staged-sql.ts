@@ -60,7 +60,7 @@ export const DRAFT_TAG_NAMES = sql`'$.**.tagNames[*]'`;
  * the rows and so has to be one shard's from the start.
  */
 export const draftCarriesTag = (
-  { draft, owner }: { draft: AnyPgColumn; owner: AnyPgColumn },
+  { draft, owner }: { draft: SQL | AnyPgColumn; owner: AnyPgColumn },
   userId: string,
   tagIds: readonly string[],
 ) => {
@@ -97,10 +97,6 @@ export const draftCarriesTag = (
  */
 export const draftUncategorized = (draft: AnyPgColumn) => {
   const legs = draftLegs(draft);
-  const unsaid = (of: SQL) => sql`(
-    coalesce(${of} ->> 'categoryId', '') !~ '\\S'
-    and coalesce(${of} ->> 'categoryName', '') !~ '\\S'
-  )`;
   return sql`(
     coalesce(${draft} ->> 'type', '') <> 'transfer'
     and case
@@ -109,11 +105,28 @@ export const draftUncategorized = (draft: AnyPgColumn) => {
           and coalesce(${draft} ->> 'adjustment', '') <> 'true'
       else exists (
         select 1 from jsonb_array_elements(${legs}) as leg
-        where ${unsaid(sql`leg`)} and leg ->> 'accountId' is null
+        where ${unfiledPart}
       )
     end
   )`;
 };
+
+const unsaid = (of: SQL) => sql`(
+  coalesce(${of} ->> 'categoryId', '') !~ '\\S'
+  and coalesce(${of} ->> 'categoryName', '') !~ '\\S'
+)`;
+const unfiledPart = sql`${unsaid(sql`leg`)} and leg ->> 'accountId' is null`;
+
+/** Built up rather than cut down: PostgreSQL takes no key out of a draft that is not an object. */
+export const draftOfPartsFiled = (draft: AnyPgColumn, categoryId: string | undefined) =>
+  sql`jsonb_build_object(
+    'tagIds', ${draft} -> 'tagIds',
+    'tagNames', ${draft} -> 'tagNames',
+    'legs', (
+      select jsonb_agg(leg) from jsonb_array_elements(${draftLegs(draft)}) as leg
+      where ${categoryId ? sql`leg ->> 'categoryId' = ${categoryId}` : unfiledPart}
+    )
+  )`;
 
 /**
  * The date cast would raise on a row whose draft holds whatever a CSV put in
