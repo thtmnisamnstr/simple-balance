@@ -452,7 +452,8 @@ integration("entries a 0.2.2 server posted in the wrong place", () => {
       // Neither holds the entry while it waits for a name's lock. Every other
       // write takes the two the other way round and would deadlock with it.
       await tx.execute(
-        sql`select 1 from ledger_transaction where id = ${id}::uuid for update nowait`,
+        sql`select 1 from ledger_transaction
+          where user_id = ${mine.actor.userId} and id = ${id}::uuid for update nowait`,
       );
     });
 

@@ -26,7 +26,7 @@ export async function writtenBy022(
         source_account_id = coalesce(${changed.sourceAccountId ?? null}::uuid, source_account_id),
         deleted_at = null, version = version + 1, updated_at = now()
       where user_id = ${actor.userId} and id = ${id}::uuid
-      returning type::text, coalesce(source_currency, destination_currency) as currency
+      returning type, coalesce(source_currency, destination_currency) as currency
     `);
     const { type, currency } = rows[0]!;
     // The side it is on, which a refund keeps, and its direction's where it is
