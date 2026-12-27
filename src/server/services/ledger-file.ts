@@ -54,6 +54,7 @@ import type {
 import {
   counterKinds,
   MAX_BULK_SELECTION_ENTRIES,
+  onlyMovesMoney,
   resolveEntrySide,
   transactionDraftSchema,
 } from "../../shared/domain.js";
@@ -1253,7 +1254,7 @@ export function assembleLedgerFile(
       ...common,
       ...side,
       amount: draft.amount,
-      ...(draft.adjustment ? { adjustment: true } : {}),
+      ...(draft.adjustment && !onlyMovesMoney(draft) ? { adjustment: true } : {}),
       ...(legs ? { legs } : {}),
       ...present("postedAs", row.deletedAt === null ? postedAs(row.id, draft) : undefined),
     };

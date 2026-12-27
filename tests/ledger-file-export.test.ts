@@ -249,6 +249,43 @@ describe("what an entry was reconciled to", () => {
   });
 });
 
+describe("a split that 0.2.2 left with every part in an account", () => {
+  it("is written without the mark of a balance adjustment, which says nothing there", () => {
+    const adjusted = entry(3, {
+      type: "withdrawal",
+      sourceAccountId: checking.id,
+      sourceAmount: "90",
+      sourceCurrency: "EUR",
+      adjustment: true,
+      legCount: 2,
+    });
+    const part = (n: number, amount: string) => ({
+      id: origin(800 + n),
+      userId: USER,
+      transactionId: adjusted.id,
+      ordinal: n,
+      categoryId: null,
+      accountId: savings.id,
+      externalId: null,
+      amount,
+      note: null,
+      tagIds: null,
+      ...stamps(n),
+    });
+    const [written] = exported(
+      { kinds: ["entries"] },
+      {
+        entries: [adjusted],
+        legs: new Map([
+          [adjusted.id, [part(0, "60"), part(1, "30")]],
+        ]) as unknown as Snapshot["legs"],
+      },
+    ).entries;
+    expect(written).not.toHaveProperty("adjustment");
+    expect(written).toMatchObject({ legs: [{ account: "Savings" }, { account: "Savings" }] });
+  });
+});
+
 describe("what travels whole and what travels as a reference", () => {
   it("names a record of a kind left out by reference, so the file still resolves", () => {
     const file = exported(
