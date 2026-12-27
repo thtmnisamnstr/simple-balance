@@ -604,8 +604,8 @@ async function missingRows(
     ),
     counted as (
       select line.*,
-        count(*) filter (where here) over alike
-          > count(*) filter (where here) over (partition by day, amount, batch_id) as elsewhere,
+        sum(here::int) over alike
+          > sum(here::int) over (partition by day, amount, batch_id) as elsewhere,
         first_value(batch_id) over (alike order by brought_at desc, batch_id) as last_batch_id
       from line
       window alike as (partition by day, amount)
