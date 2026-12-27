@@ -13,7 +13,7 @@ import type {
 import BudgetYearPage from "../src/client/pages/BudgetYearPage.js";
 import { BrowserRouter } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
-import { periodsCovering } from "../src/shared/periods.js";
+import { CALENDAR_MONTHS, type MonthStarts, periodsCovering } from "../src/shared/periods.js";
 
 const today = "2026-03-20";
 const groceries = "11111111-1111-4111-8111-111111111111";
@@ -41,12 +41,14 @@ const section = (
   unit: BudgetYearSection["periodUnit"] = "month",
 ): BudgetYearSection => ({
   periodUnit: unit,
-  periods: periodsCovering(unit, "2026-01-01", "2026-12-31").map(({ key, start, end }) => ({
-    periodStart: key,
-    start,
-    end,
-    state: end <= today ? "finished" : start > today ? "later" : "running",
-  })),
+  periods: periodsCovering(CALENDAR_MONTHS, unit, "2026-01-01", "2026-12-31").map(
+    ({ key, start, end }) => ({
+      periodStart: key,
+      start,
+      end,
+      state: end <= today ? "finished" : start > today ? "later" : "running",
+    }),
+  ),
   rows,
   total: { cells: rows[0]!.cells, soFar: rows[0]!.soFar },
 });
@@ -62,7 +64,11 @@ const yearOf = (over: Partial<BudgetYear> = {}): BudgetYear => ({
   ...over,
 });
 
-function serve(answer: BudgetYear | Response, address = "/budgets/year") {
+function serve(
+  answer: BudgetYear | Response,
+  address = "/budgets/year",
+  monthStarts?: MonthStarts,
+) {
   const asked: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -77,7 +83,7 @@ function serve(answer: BudgetYear | Response, address = "/budgets/year") {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <TimezoneProvider timezone="UTC">
+      <TimezoneProvider timezone="UTC" monthStarts={monthStarts}>
         <BrowserRouter>
           <BudgetYearPage />
         </BrowserRouter>
@@ -151,6 +157,81 @@ describe("a year of budgets on the page", () => {
     expect(
       screen.getByText("By the month. Planned, spent and left are for January to February."),
     ).toBeInTheDocument();
+  });
+
+  const starts: MonthStarts = [{ firstMonth: "2020-01-01", day: 25 }];
+  /** The year kept under 2027 as it is on a day in one of its months. */
+  const year2027 = (asOf: string) => {
+    vi.setSystemTime(new Date(`${asOf}T12:00:00Z`));
+    const periods = periodsCovering(starts, "month", "2026-12-25", "2027-12-24").map(
+      ({ key, start, end }) => ({
+        periodStart: key,
+        start,
+        end,
+        state:
+          end <= asOf
+            ? ("finished" as const)
+            : start > asOf
+              ? ("later" as const)
+              : ("running" as const),
+      }),
+    );
+    return serve(
+      yearOf({
+        year: 2027,
+        start: "2026-12-25",
+        end: "2027-12-24",
+        asOf,
+        currencies: [{ currency: "USD", sections: [{ ...section([row({})]), periods }] }],
+      }),
+      undefined,
+      starts,
+    );
+  };
+
+  it("is the twelve months somebody chose, by their days, and the year this one is in", async () => {
+    // Two days into the month kept under January.
+    const asked = year2027("2026-12-27");
+    await screen.findByRole("table");
+    expect(asked).toEqual(["/api/v1/budget-year?year=2027&includeUnbudgeted=true"]);
+    const headings = screen
+      .getAllByRole("columnheader")
+      .map((one) => one.textContent!.replaceAll("\u00a0", " "));
+    expect(headings.slice(4, 7)).toEqual([
+      "Dec 25, 2026 – Jan 24, 2027 so far",
+      "Jan 25 – Feb 24 planned",
+      "Feb 25 – Mar 24 planned",
+    ]);
+    // What each cell is called on a phone, where there is no heading over it.
+    expect(
+      [...document.querySelectorAll(".budget-year-cell")]
+        .slice(0, 2)
+        .map((cell) => cell.getAttribute("data-figure")),
+    ).toEqual(["Dec 25, 2026 – Jan 24, 2027 so far", "Jan 25 – Feb 24, planned"]);
+  });
+
+  it("adds up and exports those months by their days, once one of them is over", async () => {
+    const saved: Blob[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(class extends URL {}, {
+        createObjectURL: (blob: Blob) => {
+          saved.push(blob);
+          return "blob:saved";
+        },
+        revokeObjectURL: () => undefined,
+      }),
+    );
+    year2027("2027-01-26");
+    expect(
+      await screen.findByText(/Planned, spent and left are for Dec 25, 2026 – Jan 24, 2027\./),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+    const [heading, line] = (await saved[0]!.text()).split("\r\n");
+    expect(heading).toContain("Dec 25, 2026 – Jan 24, 2027");
+    expect(heading).not.toContain("January");
+    // The same days in the column that says what the sums in the row are over.
+    expect(line).toContain("Dec 25, 2026 – Jan 24, 2027");
   });
 
   it("opens a budget's months for a phone, and says so to a screen reader", async () => {

@@ -5,7 +5,7 @@ import type {
   BudgetPeriodUnit,
   BudgetSubjectKind,
 } from "../../shared/domain.js";
-import { addPeriods, type Period } from "../../shared/periods.js";
+import { addPeriods, type MonthStarts, type Period, periodAt } from "../../shared/periods.js";
 import type { Database, DbTransaction } from "../db/client.js";
 import {
   budgetEntries,
@@ -17,7 +17,7 @@ import {
 } from "../db/schema.js";
 import { foldBudget, type FoldedPeriod } from "./budget-fold.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
-import { archivedExclusion, periodStartSql, withClause } from "./report-sql.js";
+import { archivedExclusion, type PeriodBuckets, periodBuckets, withClause } from "./report-sql.js";
 
 /**
  * What the books say about the periods a budget runs over.
@@ -48,13 +48,13 @@ type Archived = ReturnType<typeof archivedExclusion>;
  */
 export function spendingCte(
   userId: string,
-  unit: BudgetPeriodUnit,
+  { keyOf }: PeriodBuckets,
   window: { from: string; to: string },
   archived: Archived,
 ): SQL {
   return sql`spend as (
     select
-      ${periodStartSql(unit, sql`p.date`)} as period_start,
+      ${keyOf(sql`p.date`)} as period_start,
       case when p.leg_id is not null then l.category_id else t.category_id end
         as category_id,
       p.currency,
@@ -82,18 +82,24 @@ export function spendingCte(
 
 export const incomeKey = (periodKey: string, currency: string) => `${periodKey}:${currency}`;
 
-/** What came in, per period and currency, from the income counter-account. */
+/**
+ * What came in, per period and currency, from the income counter-account: from
+ * the period with key `from` to the day `to`.
+ */
 export async function incomeByPeriod(
   db: Executor,
   actor: Actor,
+  monthStarts: MonthStarts,
   unit: BudgetPeriodUnit,
   window: { from: string; to: string },
   archived: Archived,
 ) {
+  const from = periodAt(monthStarts, unit, window.from).start;
+  const { keyOf } = periodBuckets(monthStarts, unit, from, window.to);
   const rows = await db.execute(sql`
     ${withClause(archived.cte)}
     select
-      ${periodStartSql(unit, sql`p.date`)}::text as period_start,
+      ${keyOf(sql`p.date`)}::text as period_start,
       p.currency as currency,
       (-sum(p.amount))::text as income
     from posting p
@@ -101,7 +107,7 @@ export async function incomeByPeriod(
       on a.user_id = p.user_id and a.id = p.account_id and a.system_kind = 'income'
     ${archived.join}
     where p.user_id = ${actor.userId}
-      and p.date >= ${window.from}::date
+      and p.date >= ${from}::date
       and p.date <= ${window.to}::date
       ${archived.filter}
     group by 1, 2
@@ -116,7 +122,8 @@ export async function incomeByPeriod(
 
 /**
  * What crossed the edge of the budget without being spent or earned, per period
- * and currency.
+ * and currency: from the period with key `from` to the day `to`, as
+ * `incomeByPeriod` is.
  *
  * A transfer is read from its half inside the budget, so one between currencies
  * is counted in the currency the budget lost. A part of a split is read from
@@ -126,12 +133,15 @@ export async function incomeByPeriod(
 export async function movedOutByPeriod(
   db: Executor,
   actor: Actor,
+  monthStarts: MonthStarts,
   unit: BudgetPeriodUnit,
   window: { from: string; to: string },
 ) {
+  const from = periodAt(monthStarts, unit, window.from).start;
+  const { keyOf } = periodBuckets(monthStarts, unit, from, window.to);
   const { rows } = await db.execute(sql`
     select
-      ${periodStartSql(unit, sql`p.date`)}::text as period_start,
+      ${keyOf(sql`p.date`)}::text as period_start,
       p.currency as currency,
       sum(case when a.in_budget then -p.amount else p.amount end)::text as moved_out
     from posting p
@@ -150,7 +160,7 @@ export async function movedOutByPeriod(
       end
     where p.user_id = ${actor.userId}
       and (a.in_budget or p.leg_id is not null)
-      and p.date >= ${window.from}::date
+      and p.date >= ${from}::date
       and p.date <= ${window.to}::date
     group by 1, 2
   `);
@@ -259,6 +269,7 @@ const spentKey = (periodKey: string, currency: string, categoryId: string | null
   `${periodKey}:${currency}:${categoryId ?? ""}`;
 
 export type BudgetFacts = {
+  monthStarts: MonthStarts;
   unit: BudgetPeriodUnit;
   /** The last day counted, which is never after today. */
   to: string;
@@ -269,7 +280,8 @@ export type BudgetFacts = {
 };
 
 /**
- * What was spent and what came in over a run of periods.
+ * What was spent and what came in over a run of periods, from the one with key
+ * `from` to the day `to`.
  *
  * Money that went through an account since archived counts, as it does in the
  * report unless somebody asks it not to: a budget was never about an account.
@@ -277,12 +289,15 @@ export type BudgetFacts = {
 export async function readBudgetFacts(
   db: Executor,
   actor: Actor,
+  monthStarts: MonthStarts,
   unit: BudgetPeriodUnit,
   window: { from: string; to: string },
 ): Promise<BudgetFacts> {
   const archived = archivedExclusion(actor.userId, true);
+  const days = { from: periodAt(monthStarts, unit, window.from).start, to: window.to };
+  const buckets = periodBuckets(monthStarts, unit, days.from, days.to);
   const rows = await db.execute(sql`
-    ${withClause(spendingCte(actor.userId, unit, window, archived))}
+    ${withClause(spendingCte(actor.userId, buckets, days, archived))}
     select period_start::text as period_start, category_id, currency, actual::text as actual
     from spend
     where actual <> 0
@@ -297,6 +312,7 @@ export async function readBudgetFacts(
     spent.map((row) => [spentKey(row.periodKey, row.currency, row.categoryId), row.amount]),
   );
   return {
+    monthStarts,
     unit,
     to: window.to,
     spent,
@@ -308,10 +324,11 @@ export async function readBudgetFacts(
         ),
       ),
     // One period earlier than the first, because a share-of-income plan's own
-    // first period asks about the calendar period before it.
+    // first period asks about the period before it.
     income: await incomeByPeriod(
       db,
       actor,
+      monthStarts,
       unit,
       { from: addPeriods(unit, window.from, -1), to: window.to },
       archived,
@@ -329,7 +346,7 @@ export function foldFacts(
 ): FoldedPeriod<BudgetPlanRow>[] {
   const { subject, currency, periodUnit } = budget;
   const members = subject.kind === "group" ? groups.membersOf(subject.id) : [subject.id];
-  return foldBudget(periodUnit, budget.plans, periods, ({ key, start, end }) => {
+  return foldBudget(facts.monthStarts, periodUnit, budget.plans, periods, ({ key, start, end }) => {
     const entry = budget.entries.get(key);
     return {
       spent: facts.spentOn(key, currency, members),

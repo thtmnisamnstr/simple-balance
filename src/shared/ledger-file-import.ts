@@ -63,6 +63,7 @@ import {
   type CategoryKind,
   type CounterKind,
 } from "./domain.js";
+import { monthStartsSchema } from "./month-start.js";
 import {
   LEDGER_FILE_FORMAT,
   LEDGER_FILE_PART_MAX_BYTES,
@@ -84,6 +85,7 @@ import {
   type LedgerRecordDetail,
 } from "./ledger-file.js";
 import { listed, normalizeHumanName } from "./names.js";
+import { CALENDAR_MONTHS, periodAt, sameMonthStarts } from "./periods.js";
 
 export { addDecimalText, canonicalDecimalText };
 
@@ -449,6 +451,7 @@ export const ledgerFileHereSchema = z
           .describe(
             "False where suggested categories are turned off, and absent where they are on.",
           ),
+        monthStarts: monthStartsSchema.optional(),
       })
       .strict(),
   })
@@ -2485,6 +2488,13 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
       : null;
   };
   const herePlans = here.budgets.plans.map((plan) => ({ plan, landing: hereLanding(plan) }));
+  // The day a budget starts, by the months this ledger will have once the
+  // file's settings are taken or turned down. What the file calls it is the
+  // first of a month, which is not that day for everybody.
+  const months =
+    (here.preferences.chosen && input.preferences !== "file"
+      ? here.preferences.monthStarts
+      : (file.preferences?.monthStarts ?? here.preferences.monthStarts)) ?? CALENDAR_MONTHS;
   const placedPlans: { landing: string; plan: LedgerFileBudgetPlan }[] = [];
 
   for (const plan of file.budgets.plans) {
@@ -2492,7 +2502,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     const record = add(
       "budget_plan",
       ledgerBudgetPlanKey(plan),
-      `${targetName(target)} (${plan.currency}, by ${plan.periodUnit}) from ${plan.activeFrom}`,
+      `${targetName(target)} (${plan.currency}, by ${plan.periodUnit}) from ${periodAt(months, plan.periodUnit, plan.activeFrom).start}`,
       "full",
       plan,
     );
@@ -2737,7 +2747,11 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
       ours.theme !== theirs.theme ||
       // A file that says nothing may be from before there was anything to say.
       (ours.suggestCategories ?? theirs.suggestCategories ?? true) !==
-        (theirs.suggestCategories ?? true));
+        (theirs.suggestCategories ?? true) ||
+      // The same: a file from before anybody could choose the day a month starts
+      // on, or from somebody who never did, asks for no change here.
+      (ours.monthStarts !== undefined &&
+        !sameMonthStarts(ours.monthStarts, theirs.monthStarts ?? CALENDAR_MONTHS)));
   let preferences: LedgerFilePlan["preferences"]["action"] = "none";
   if (ours !== null && !theirs.chosen) preferences = "apply";
   else if (differs && input.preferences === "file") preferences = "apply";

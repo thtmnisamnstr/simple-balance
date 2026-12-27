@@ -9,6 +9,7 @@ import {
 } from "../src/client/saved-view.js";
 import { rangeForPresetOn } from "../src/shared/date-presets.js";
 import type { SavedFilterFields } from "../src/shared/domain.js";
+import { CALENDAR_MONTHS } from "../src/shared/periods.js";
 
 const saved = (filters: SavedFilterFields, page: SavedFilter["page"] = "reports"): SavedFilter => ({
   id: "f1",
@@ -81,18 +82,25 @@ describe("the range a filter is saved with", () => {
   const today = "2026-03-10";
   it("is the name while the days are the ones it names", () => {
     expect(
-      savedRange({ preset: "this-month", ...rangeForPresetOn("this-month", today) }, today),
+      savedRange(
+        { preset: "this-month", ...rangeForPresetOn("this-month", today, CALENDAR_MONTHS) },
+        today,
+        CALENDAR_MONTHS,
+      ),
     ).toEqual({ preset: "this-month" });
   });
 
   it("is the days once the name no longer says them", () => {
     // An address kept since February names this month and holds February.
     const february = { preset: "this-month" as const, start: "2026-02-01", end: "2026-02-17" };
-    expect(savedRange(february, today)).toEqual({ start: "2026-02-01", end: "2026-02-17" });
+    expect(savedRange(february, today, CALENDAR_MONTHS)).toEqual({
+      start: "2026-02-01",
+      end: "2026-02-17",
+    });
   });
 
   it("offers the whole of last year by name", () => {
-    expect(rangeForPresetOn("last-year", today)).toEqual({
+    expect(rangeForPresetOn("last-year", today, CALENDAR_MONTHS)).toEqual({
       start: "2025-01-01",
       end: "2025-12-31",
     });

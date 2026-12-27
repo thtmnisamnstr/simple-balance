@@ -13,6 +13,7 @@ import {
   type AlertKind,
 } from "../components.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
+import { periodSearch } from "../date-range.js";
 import { formatDate } from "../money.js";
 import {
   Figure,
@@ -38,12 +39,18 @@ import { yearSummaries, yearSummaryCsv } from "../year-summary.js";
  */
 export default function YearSummaryPage({
   opened,
+  ownMonths,
 }: {
   opened: ReturnType<typeof useOpenedFilter>;
+  /** Whether this person's months start on a day of their own, which these do not. */
+  ownMonths: boolean;
 }) {
   const location = useLocation();
   const controls = useReportControls("year-summary");
-  const { includeArchived, compare, accountIds, tagIds, asked } = controls;
+  const { includeArchived, compare, accountIds, tagIds, asked, start, end } = controls;
+  // A category's page reads "Last year" by their months, so what a figure opens
+  // is asked for by its days.
+  const search = ownMonths ? periodSearch(location.search, { start, end }) : location.search;
   const [notice, setNotice] = useState<{ kind: AlertKind; message: string } | null>(null);
   // Component state, as the categories report's exclusions are (`web.md` 11.8):
   // how much of the answer to read, and not which answer it is.
@@ -164,6 +171,9 @@ export default function YearSummaryPage({
           {includeArchived
             ? " Archived accounts are counted."
             : " What went through archived accounts is left out."}
+          {ownMonths
+            ? " Its months and years are the calendar’s, not the ones that start on the day you chose in Settings."
+            : null}
           {byAccount
             ? ` Only these accounts are counted: ${named(accountIds, everyAccount.listed)}.`
             : null}
@@ -250,7 +260,7 @@ export default function YearSummaryPage({
                               <CategoryFigureLink
                                 className="report-row-link"
                                 {...categoryOfRow(line.key)}
-                                search={location.search}
+                                search={search}
                                 currency={summary.currency}
                                 countsArchived={includeArchived}
                               >

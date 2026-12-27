@@ -4,6 +4,7 @@ import {
   type CounterKind,
   type TransactionType,
 } from "../shared/domain.js";
+import type { MonthStarts } from "../shared/periods.js";
 import type { Account } from "./api.js";
 import { searchToToday } from "./date-range.js";
 import { betweenPages, useSearchParams, withoutLedgerText } from "./router.js";
@@ -60,15 +61,17 @@ export function uncategorizedSearch(
     countsArchived,
     everyAccount,
     today,
+    monthStarts,
   }: {
     side: CounterKind;
     currency: string;
     countsArchived: boolean;
     everyAccount: readonly Pick<Account, "id" | "currency" | "archivedAt">[];
     today: string;
+    monthStarts: MonthStarts;
   },
 ): string {
-  const params = new URLSearchParams(withoutLedgerText(searchToToday(search, today)));
+  const params = new URLSearchParams(withoutLedgerText(searchToToday(search, today, monthStarts)));
   // A report's saved filter, which the list would look for among its own.
   params.delete("view");
   params.set("type", side === "income" ? "deposit" : "withdrawal");

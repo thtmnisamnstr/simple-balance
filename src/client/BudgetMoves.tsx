@@ -37,6 +37,7 @@ import {
   sumMoney,
 } from "./money.js";
 import { MoneyInput } from "./MoneyInput.js";
+import { useMonthStarts } from "./month-starts.js";
 import { useTimezone } from "./timezone.js";
 
 type ReportPeriod = BudgetReport["periods"][number];
@@ -138,6 +139,7 @@ export function BudgetMoveDialog({
   onClose: () => void;
   onMoved: (move: BudgetMove) => void;
 }) {
+  const monthStarts = useMonthStarts();
   const [fields, setFields] = useState({ from: "", to: "", amount: "" });
   const keys = useRef(new Map<string, string>());
   useEffect(() => {
@@ -183,7 +185,7 @@ export function BudgetMoveDialog({
   const choices = period ? movableIn(period) : [];
   const from = choices.find(({ key }) => key === fields.from);
   const to = choices.find(({ key }) => key === fields.to);
-  const when = period ? periodInSentence(unit, period.periodStart) : "";
+  const when = period ? periodInSentence(monthStarts, unit, period.periodStart) : "";
   const money = (amount: string) => roundedMoney(amount, period?.currency ?? "");
   const outcome =
     from && to && period ? moveInWords({ from, to, amount: fields.amount }, money, when) : null;
@@ -301,6 +303,7 @@ export function BudgetMoves({
 }) {
   const queryClient = useQueryClient();
   const timezone = useTimezone();
+  const monthStarts = useMonthStarts();
   const [outcome, setOutcome] = useState("");
   const table = useRef<HTMLDivElement>(null);
   const moves = useInfiniteQuery({
@@ -324,7 +327,7 @@ export function BudgetMoves({
     onMutate: () => setOutcome(""),
     onSuccess: (move) => {
       setOutcome(
-        `${roundedMoney(move.amount, move.currency)} moved back from ${move.to.name} to ${move.from.name} for ${periodInSentence(move.periodUnit, move.periodStart)}.`,
+        `${roundedMoney(move.amount, move.currency)} moved back from ${move.to.name} to ${move.from.name} for ${periodInSentence(monthStarts, move.periodUnit, move.periodStart)}.`,
       );
       void queryClient.invalidateQueries({ queryKey: ["budgets"] });
       void queryClient.invalidateQueries({ queryKey: ["forecast"] });
@@ -372,7 +375,7 @@ export function BudgetMoves({
           </thead>
           <tbody>
             {listed.map((move) => {
-              const when = periodName(move.periodUnit, move.periodStart);
+              const when = periodName(monthStarts, move.periodUnit, move.periodStart);
               const amount = roundedMoney(move.amount, move.currency);
               return (
                 <tr key={move.id}>

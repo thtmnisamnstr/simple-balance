@@ -11,7 +11,15 @@ import {
   type BudgetSuggestion,
   type BudgetSuggestions,
 } from "../api.js";
-import { periodInSentence, periodName, repeatInWords, unitNoun } from "../budget-display.js";
+import { type MonthStarts, periodOf } from "../../shared/periods.js";
+import {
+  periodEdge,
+  periodInSentence,
+  periodName,
+  repeatInWords,
+  startInSentence,
+  unitNoun,
+} from "../budget-display.js";
 import { CategoryFigureLink } from "../CategoryFigureLink.js";
 import {
   Alert,
@@ -27,6 +35,7 @@ import {
 import { periodSearch } from "../date-range.js";
 import { retainedIdempotencyKey } from "../idempotency.js";
 import { amountForInput, formatDate, moneyLabel, roundedMoney } from "../money.js";
+import { useMonthStarts } from "../month-starts.js";
 import { MoneyInput } from "../MoneyInput.js";
 import { NoticeAlert, type Notice } from "../notice.js";
 import { betweenPages, Link, useLocation } from "../router.js";
@@ -72,6 +81,7 @@ const refusedAt = (error: unknown): number | null => {
 export default function BudgetSetUpPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
+  const monthStarts = useMonthStarts();
   const keys = useRef(new Map<string, string>());
   const [answers, setAnswers] = useState<ReadonlyMap<string, Answer>>(new Map());
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -135,7 +145,7 @@ export default function BudgetSetUpPage() {
       setAnswers(new Map());
       setNotice({
         kind: "success",
-        message: `${formatCount(budgets.length)} ${budgets.length === 1 ? "budget" : "budgets"} set, from ${periodName("month", activeFrom)}.`,
+        message: `${formatCount(budgets.length)} ${budgets.length === 1 ? "budget" : "budgets"} set, from ${startInSentence(monthStarts, "month", activeFrom)}.`,
         link: {
           to: { pathname: "/budgets", search: betweenPages(location.search) },
           label: "See them on Budgets",
@@ -185,15 +195,15 @@ export default function BudgetSetUpPage() {
           onSubmit={(event) => {
             event.preventDefault();
             if (!save.isPending && chosen.length) {
-              save.mutate({ picked: chosen, activeFrom: data.startsIn });
+              save.mutate({ picked: chosen, activeFrom: data.startsIn.periodStart });
             }
           }}
         >
           <Note>
-            From {monthsInWords(data)}. A month with nothing spent counts as zero, so a bill paid
-            once in the year is spread over all of it. One large purchase raises an average too, so
-            look at the highest month beside it before you keep the figure. Each budget starts in{" "}
-            {periodName("month", data.startsIn)}.
+            From {monthsInWords(monthStarts, data)}. A month with nothing spent counts as zero, so a
+            bill paid once in the year is spread over all of it. One large purchase raises an
+            average too, so look at the highest month beside it before you keep the figure. Each
+            budget starts in {periodInSentence(monthStarts, "month", data.startsIn.periodStart)}.
           </Note>
           {inOneGo.length > 1 ? (
             <label className="check-label">
@@ -293,11 +303,13 @@ export default function BudgetSetUpPage() {
 const monthsSearch = (search: string, { start, end }: BudgetSuggestions) =>
   periodSearch(betweenPages(search), { start: start ?? "", end: end ?? "" });
 
-const monthsInWords = ({ months, start, end }: BudgetSuggestions) => {
-  const [first, last] = [periodName("month", start ?? ""), periodName("month", end ?? "")];
+const monthsInWords = (monthStarts: MonthStarts, { months, start, end }: BudgetSuggestions) => {
+  const [first, last] = [start, end].map(
+    (day) => periodOf(monthStarts, "month", day ?? "").key,
+  ) as [string, string];
   return months === 1
-    ? `your one finished month, ${first}`
-    : `your last ${formatCount(months)} finished months, ${first} to ${last}`;
+    ? `your one finished month, ${periodName(monthStarts, "month", first)}`
+    : `your last ${formatCount(months)} finished months, ${periodEdge(monthStarts, "month", first, "start")} to ${periodEdge(monthStarts, "month", last, "end")}`;
 };
 
 function SuggestionRow({
@@ -314,6 +326,7 @@ function SuggestionRow({
   onChange: (to: Partial<Answer>) => void;
 }) {
   const id = useId();
+  const monthStarts = useMonthStarts();
   const { category, currency, fund, budgets, coveredBy } = row;
   const money = (amount: string) => roundedMoney(amount, currency);
   const here = budgets.length > 0;
@@ -352,7 +365,9 @@ function SuggestionRow({
       </td>
       <td className="align-right" data-label="Highest month">
         <span className="nowrap">{money(row.highest.amount)}</span>{" "}
-        <span className="nowrap">in {periodName("month", row.highest.periodStart)}</span>
+        <span className="nowrap">
+          in {periodName(monthStarts, "month", row.highest.periodStart)}
+        </span>
       </td>
       <td data-label="Months with spending">
         {formatCount(row.monthsWithSpending)} of {formatCount(months)}
@@ -363,7 +378,7 @@ function SuggestionRow({
           {listed(
             budgets.map(
               ({ periodUnit, activeFrom }) =>
-                `every ${unitNoun[periodUnit]} from ${periodInSentence(periodUnit, activeFrom)}`,
+                `every ${unitNoun[periodUnit]} from ${startInSentence(monthStarts, periodUnit, activeFrom)}`,
             ),
           )}
           .
@@ -440,6 +455,7 @@ function Unfiled({ data }: { data: BudgetSuggestions }) {
 /** Why there is nothing to offer, which is one of three things and never only "nothing". */
 function NothingToOffer({ data }: { data: BudgetSuggestions }) {
   const location = useLocation();
+  const monthStarts = useMonthStarts();
   const byHand = (
     <Link
       className="button button-secondary"
@@ -456,7 +472,7 @@ function NothingToOffer({ data }: { data: BudgetSuggestions }) {
           icon={History}
           guide="budget-categories"
           title="No spending is filed under a category"
-          body={`Nothing in ${monthsInWords(data)} was filed under one, and a budget is about a category. File what you spent, then come back.`}
+          body={`Nothing in ${monthsInWords(monthStarts, data)} was filed under one, and a budget is about a category. File what you spent, then come back.`}
           action={byHand}
         />
         <Unfiled data={data} />

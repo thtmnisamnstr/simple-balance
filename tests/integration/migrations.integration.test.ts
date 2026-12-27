@@ -85,6 +85,7 @@ integration("PostgreSQL migrations", () => {
       "import_batch",
       "ledger_account",
       "ledger_transaction",
+      "month_start",
       "posting",
       "reconciliation",
       "reconciliation_entry",

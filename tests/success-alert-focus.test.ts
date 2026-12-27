@@ -42,6 +42,8 @@ describe("every sentence that reports a finished action", () => {
       "Rendered inside the entry form, directly above the actions that produced it, and the form stays open for the next entry. The control comes back and the sentence is the next thing in reading order, so moving focus would take somebody out of a form they are still filling in.",
     "src/client/pages/SettingsPage.tsx#Preferences saved.":
       "The same shape: the alert is inside the preferences form, one element above its own submit, and the form is still there to be submitted again. Nothing was removed, so there is nothing for focus to have lost.",
+    "src/client/MonthStartPreference.tsx#Month start saved.":
+      "The same shape again, in a form of its own on the same page: it stays, the day chosen is still in it, and the sentence is directly above the button that produced it.",
     "src/client/pages/SettingsPage.tsx#Password updated. Any connected agents have been disconnected.":
       "The same again, in the password form. The sentence matters enough that it carries the consequence rather than only the outcome, and it sits where the person who pressed the button is already reading.",
     "src/client/pages/SettingsPage.tsx#Password set. You can sign in with it and your email address from now on.":

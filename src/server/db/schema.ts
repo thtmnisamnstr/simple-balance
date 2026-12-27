@@ -441,6 +441,35 @@ export const userPreferences = pgTable(
 );
 
 /**
+ * Which day somebody's month starts on, from which month (`src/shared/periods.ts`).
+ *
+ * A row per choice that was ever in force and not one day on the preferences,
+ * because a month that is over keeps the days it had: a carry is folded from
+ * the first month on every read, and one day for all of them would move money
+ * between months that have closed. Nobody who never chose has a row.
+ *
+ * Its key is the person and the month, so choosing again before a choice begins
+ * replaces it, and a cluster can distribute the table as it is.
+ */
+export const monthStarts = pgTable(
+  "month_start",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** A month's key, the first of a calendar month, as a budget's period has. */
+    firstMonth: date("first_month").notNull(),
+    day: smallint("day").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.firstMonth] }),
+    check("month_start_day_check", sql`${table.day} between 1 and 31`),
+    check("month_start_first_month_check", sql`extract(day from ${table.firstMonth}) = 1`),
+  ],
+);
+
+/**
  * Sign-in and other auth attempts, counted where every replica can see them.
  *
  * Better Auth counts in the process by default, which bounds nothing once there

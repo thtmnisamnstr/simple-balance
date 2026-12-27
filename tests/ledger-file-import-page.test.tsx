@@ -817,6 +817,49 @@ describe("settings", () => {
     ]);
   });
 
+  it("say the day months start on in both, and from when, where the two are not the same", async () => {
+    const days = [
+      { firstMonth: "2026-02-01", day: 10 },
+      { firstMonth: "2026-06-01", day: 25 },
+    ];
+    const radios = async (monthStarts?: typeof days, defaultCurrency = "EUR") => {
+      const here = {
+        chosen: true,
+        timezone: "Europe/Berlin",
+        defaultCurrency,
+        theme: "system" as const,
+        ...(monthStarts ? { monthStarts } : {}),
+      };
+      stubServer({ facts: factsOf({}, { preferences: here }) });
+      renderImport();
+      const file = wholeLedger();
+      choose({
+        ...file,
+        preferences: {
+          ...file.preferences!,
+          monthStarts: days,
+        },
+      });
+      await checked();
+      return within(screen.getByRole("radiogroup", { name: "Regional defaults and appearance" }))
+        .getAllByRole("radio")
+        .map((radio) => radio.closest("label")!.textContent!.split(" · ").at(-1));
+    };
+    expect(await radios()).toEqual([
+      "Months start on day 25 from May 25, 2026",
+      "Months start on day 1",
+    ]);
+    cleanup();
+    // The same day and not the same months, so the day alone would read alike.
+    expect(await radios([{ firstMonth: "2026-03-01", day: 25 }])).toEqual([
+      "Months start on day 25 from May 25, 2026",
+      "Months start on day 25 from Feb 25, 2026",
+    ]);
+    cleanup();
+    // Where it is the currency that differs, the months are left out of it.
+    for (const said of await radios(days, "JPY")) expect(said).not.toContain("Months start");
+  });
+
   it("are taken from the file where this copy never chose, and the page says so", async () => {
     const { adds } = stubServer({ facts: factsOf() });
     renderImport();

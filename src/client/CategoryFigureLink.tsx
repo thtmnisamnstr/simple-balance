@@ -3,6 +3,7 @@ import type { CounterKind } from "../shared/domain.js";
 import { uncategorizedSearch } from "./narrowing.js";
 import { Link } from "./router.js";
 import { useEveryAccount } from "./SetFilter.js";
+import { useMonthStarts } from "./month-starts.js";
 import { useTimezone, useToday } from "./timezone.js";
 
 type Figure = {
@@ -34,13 +35,19 @@ export function CategoryFigureLink({
 
 function UncategorizedLink({ search, className, children, ...figure }: Figure) {
   const today = useToday(useTimezone());
+  const monthStarts = useMonthStarts();
   const { listed } = useEveryAccount();
   return (
     <Link
       className={className}
       to={{
         pathname: "/transactions",
-        search: uncategorizedSearch(search, { ...figure, everyAccount: listed, today }),
+        search: uncategorizedSearch(search, {
+          ...figure,
+          everyAccount: listed,
+          today,
+          monthStarts,
+        }),
       }}
     >
       {children}

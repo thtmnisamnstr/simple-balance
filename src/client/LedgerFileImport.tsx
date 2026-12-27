@@ -44,6 +44,7 @@ import {
   planLedgerFileMove,
 } from "../shared/ledger-file-move.js";
 import { listed, normalizeHumanName } from "../shared/names.js";
+import { CALENDAR_MONTHS, type MonthStarts, periodAt, sameMonthStarts } from "../shared/periods.js";
 import { progressFraction, type ProgressEvent } from "../shared/progress.js";
 import {
   api,
@@ -72,7 +73,7 @@ import {
   Skeleton,
 } from "./components.js";
 import { newIdempotencyKey } from "./idempotency.js";
-import { FIGURES, formatDate, formatMoney } from "./money.js";
+import { FIGURES, formatDate, formatMoney, formatOrdinal } from "./money.js";
 import { THEME_CHOICES } from "./pages/SettingsPage.js";
 import { Link } from "./router.js";
 
@@ -288,15 +289,21 @@ function fingerprint(text: string): string {
 function recordName(record: LedgerFilePlannedRecord): string {
   if (record.kind !== "budget_plan") return record.name;
   const [unit, activeFrom] = record.key.split("|").slice(-2);
-  const suffix = ` from ${activeFrom}`;
+  const [, budget, start] = /^(.*) from (\d{4}-\d{2}-\d{2})$/s.exec(record.name) ?? [];
   if (
     activeFrom === undefined ||
-    !record.name.endsWith(suffix) ||
+    start === undefined ||
     !budgetPeriodUnits.includes(unit as BudgetPeriodUnit)
   ) {
     return record.name;
   }
-  return `${record.name.slice(0, -suffix.length)} from ${periodName(unit as BudgetPeriodUnit, activeFrom)}`;
+  // The planner has worked out the day by the months this ledger will have. It
+  // is the first of a period that has a name, or a day and nothing more.
+  const from =
+    start === activeFrom
+      ? periodName(CALENDAR_MONTHS, unit as BudgetPeriodUnit, activeFrom)
+      : formatDate(start);
+  return `${budget} from ${from}`;
 }
 
 /**
@@ -2113,6 +2120,14 @@ function ArriveArchived({
   );
 }
 
+/** The day months start on and since when, because two copies can agree on the day alone. */
+function monthStartSaid(starts: MonthStarts) {
+  const last = starts.at(-1);
+  return last
+    ? `Months start on day ${formatOrdinal(last.day)} from ${formatDate(periodAt(starts, "month", last.firstMonth).start)}`
+    : `Months start on day ${formatOrdinal(1)}`;
+}
+
 /**
  * What happens to the file's regional defaults and appearance.
  *
@@ -2159,6 +2174,9 @@ function PreferencesChoice({
       ...(suggests(theirs) === suggests(ours)
         ? []
         : [suggests(one) ? "Suggested categories on" : "Suggested categories off"]),
+      ...(theirs.monthStarts && !sameMonthStarts(theirs.monthStarts, ours.monthStarts ?? [])
+        ? [monthStartSaid(one.monthStarts ?? [])]
+        : []),
     ].join(" · ");
   if (!plan.preferences.chosenHere) {
     return (

@@ -271,6 +271,8 @@ const forms = [
 
 describe.each(forms)("saving $of", ({ path, row, take, form, field, read, word, ...one }) => {
   const typed = word === "end date" ? "2027-06-30" : "Typed for a while";
+  // A budget ends with a month, so the day typed is sent as the month it is in.
+  const kept = word === "end date" ? "2027-06-01" : typed;
   const open = () => {
     done.mockClear();
     const server = serverHolding(path, row, take);
@@ -284,7 +286,7 @@ describe.each(forms)("saving $of", ({ path, row, take, form, field, read, word, 
     server.loseAnswer = true;
     save();
     expect(await said()).toContain("may not have been saved");
-    expect(read(server.row as never)).toBe(typed);
+    expect(read(server.row as never)).toBe(kept);
     save();
     await waitFor(() => expect(done).toHaveBeenCalled());
     expect(server.row.version).toBe(row.version + 1);
@@ -297,10 +299,10 @@ describe.each(forms)("saving $of", ({ path, row, take, form, field, read, word, 
     expect(await said()).toContain(`The ${word} of this changed while you were editing it.`);
     expect(screen.getByLabelText(field)).toHaveValue(typed);
     expect(done).not.toHaveBeenCalled();
-    expect(read(server.row as never)).not.toBe(typed);
+    expect(read(server.row as never)).not.toBe(kept);
     save();
     await waitFor(() => expect(done).toHaveBeenCalled());
-    expect(read(server.row as never)).toBe(typed);
+    expect(read(server.row as never)).toBe(kept);
   });
 
   it("asks nothing where what changed is nothing this would replace", async () => {
@@ -308,7 +310,7 @@ describe.each(forms)("saving $of", ({ path, row, take, form, field, read, word, 
     server.row = { ...one.elsewhere(server.row as never), version: row.version + 1 };
     save();
     await waitFor(() => expect(done).toHaveBeenCalled());
-    expect(read(server.row as never)).toBe(typed);
+    expect(read(server.row as never)).toBe(kept);
     expect(server.sent.map(({ expectedVersion }) => expectedVersion)).toEqual([
       row.version,
       row.version + 1,

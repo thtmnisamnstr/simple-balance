@@ -61,6 +61,7 @@ import {
   amountHint,
   BudgetEditDialog,
   fundDateHint,
+  fundDateSent,
   FundingOrderField,
   FundRepeatField,
   RuleValueField,
@@ -70,11 +71,12 @@ import { BudgetMoveDialog, BudgetMoves, movableIn, type MoveStarted } from "../B
 import { FundBar, goalInWords } from "../FundProgress.js";
 import { RowWords, StillToComeNote, stillToComeOn } from "../StillToCome.js";
 import { listed } from "../../shared/names.js";
-import { periodStartOf } from "../../shared/periods.js";
+import { periodAt, periodOf } from "../../shared/periods.js";
 import { MoneyInput } from "../MoneyInput.js";
 import { periodSearch, periodsBack, useDateRange } from "../date-range.js";
 import { CategoryFigureLink } from "../CategoryFigureLink.js";
 import { betweenPages, Link, useLocation, useSearchParams } from "../router.js";
+import { useMonthStarts } from "../month-starts.js";
 import { useTimezone, useToday } from "../timezone.js";
 import {
   amountsKept,
@@ -85,11 +87,13 @@ import {
   groupMembers,
   keptInWords,
   movedOutInWords,
+  periodEdge,
   periodInSentence,
   periodName,
   repeatInWords,
   rowState,
   runsInWords,
+  startInSentence,
   stateLabel,
   stateTone,
   unitNoun,
@@ -177,6 +181,7 @@ function PeriodActions({
   onMove: (started: MoveStarted) => void;
 }) {
   const reason = useId();
+  const monthStarts = useMonthStarts();
   const { target, name, limit, remaining } = row;
   const { currency, periodStart } = period;
   const key = "groupId" in target ? `group:${target.groupId}` : `category:${target.categoryId}`;
@@ -189,7 +194,9 @@ function PeriodActions({
         ? "There is no other budget here to move it to or from."
         : null;
   return (
-    <RowMenu label={`Actions for ${name} in ${periodName(unit, periodStart)}, ${currency}`}>
+    <RowMenu
+      label={`Actions for ${name} in ${periodName(monthStarts, unit, periodStart)}, ${currency}`}
+    >
       <button type="button" onClick={onSet}>
         <CalendarCog size={15} /> {row.source === "entry" ? "Change amount" : "Set amount"}
       </button>
@@ -221,6 +228,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
   const queryClient = useQueryClient();
   const location = useLocation();
   const { start, end } = useDateRange();
+  const monthStarts = useMonthStarts();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   /** What a row action in the single-periods table did, said where focus reaches it. */
@@ -324,7 +332,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
   // first budget starts after the range ends: there is nothing earlier to show.
   const today = useToday(useTimezone());
   const lastDay = end !== "" && end < today ? end : today;
-  const firstBudgeted = [
+  const firstPeriod = [
     ...(plans.data ?? [])
       .filter((plan) => plan.periodUnit === periodUnit)
       .map((plan) => plan.activeFrom),
@@ -332,7 +340,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
       .filter((entry) => entry.periodUnit === periodUnit)
       .map((entry) => entry.periodStart),
   ].sort()[0];
-  const earliestDrawn = periodsBack(periodUnit, lastDay, MAX_REPORT_BUCKETS);
+  const firstBudgeted =
+    firstPeriod === undefined ? undefined : periodAt(monthStarts, periodUnit, firstPeriod).start;
+  const earliestDrawn = periodsBack(monthStarts, periodUnit, lastDay, MAX_REPORT_BUCKETS);
   const startClipped = start === "" && firstBudgeted !== undefined && firstBudgeted < earliestDrawn;
   const reportStart =
     start !== "" || firstBudgeted === undefined || firstBudgeted > lastDay
@@ -431,11 +441,21 @@ export default function BudgetsPage({ session }: { session: Session }) {
           amount: targetAmount === "" && rule !== "income" ? amount : "0",
           currency,
           periodUnit,
-          activeFrom,
-          ...(activeTo !== "" ? { activeTo } : {}),
+          // By the period the day typed is in, because the first of a calendar
+          // month sent as it is names a month and not a day.
+          activeFrom: periodOf(monthStarts, periodUnit, activeFrom).key,
+          ...(activeTo !== "" ? { activeTo: periodOf(monthStarts, periodUnit, activeTo).key } : {}),
           rollover,
           ...(rollover && rolloverCap !== "" ? { rolloverCap } : {}),
-          ...(targetAmount !== "" ? { targetAmount, targetDate } : {}),
+          ...(targetAmount !== ""
+            ? {
+                targetAmount,
+                targetDate: fundDateSent(monthStarts, periodUnit, {
+                  targetDate,
+                  targetRepeatMonths,
+                }),
+              }
+            : {}),
           ...(targetAmount !== "" && targetRepeatMonths !== ""
             ? { targetRepeatMonths: Number(targetRepeatMonths) }
             : {}),
@@ -459,8 +479,8 @@ export default function BudgetsPage({ session }: { session: Session }) {
       setError("");
       // The first one puts the month under way above this form, and the sentence
       // saying it was set goes where the reader is about to be: at the top.
-      if (nothingYet) setRowOutcome(budgetInWords(plan));
-      else setNotice(budgetInWords(plan));
+      if (nothingYet) setRowOutcome(budgetInWords(monthStarts, plan));
+      else setNotice(budgetInWords(monthStarts, plan));
       setTarget("");
       setAmount("");
       setActiveTo("");
@@ -495,7 +515,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
       setError("");
       setOverride(null);
       setRowOutcome(
-        `${plan.targetName} is ${roundedMoney(overrideAmount, plan.currency)} every ${unitNoun[periodUnit]} from ${periodInSentence(periodUnit, from)} on.`,
+        `${plan.targetName} is ${roundedMoney(overrideAmount, plan.currency)} every ${unitNoun[periodUnit]} from ${startInSentence(monthStarts, periodUnit, from)} on.`,
       );
       invalidate();
     },
@@ -705,7 +725,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
       // And only from a period that is not over: what those were meant to be is
       // left alone here, and Standing budgets is where all of it can be changed.
       standing:
-        period.periodStart < periodStartOf(periodUnit, today)
+        period.periodStart < periodOf(monthStarts, periodUnit, today).key
           ? null
           : ((plans.data ?? []).find(
               (plan) =>
@@ -761,7 +781,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
     }: Pick<BudgetReport["periods"][number]["rows"][number], "goal" | "limit" | "remaining">,
   ) => [
     goal
-      ? goalInWords({
+      ? goalInWords(monthStarts, {
           goal,
           unit: periodUnit,
           currency: period.currency,
@@ -799,7 +819,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
   );
 
   const keptOnward = override?.standing
-    ? keptInWords(amountsKept(entries.data, override.standing, override.periodStart))
+    ? keptInWords(monthStarts, amountsKept(entries.data, override.standing, override.periodStart))
     : null;
 
   const planning = (
@@ -1081,7 +1101,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           Saving {roundedMoney(plan.targetAmount ?? "0", plan.currency)}{" "}
                           {plan.targetRepeatMonths
                             ? `every ${repeatInWords(plan.targetRepeatMonths)}, first by ${formatDate(plan.targetDate ?? plan.activeFrom)}`
-                            : `by ${periodName(plan.periodUnit, plan.targetDate ?? plan.activeFrom)}`}
+                            : `by ${periodName(monthStarts, plan.periodUnit, plan.targetDate ?? plan.activeFrom)}`}
                         </Badge>
                       ) : plan.rollover ? (
                         <Badge tone="neutral">
@@ -1117,7 +1137,11 @@ export default function BudgetsPage({ session }: { session: Session }) {
                     </td>
                     <td>{unitNoun[plan.periodUnit]}</td>
                     <td>
-                      <span className="nowrap">{periodName(plan.periodUnit, plan.activeFrom)}</span>
+                      <span className="nowrap">
+                        {plan.activeTo === plan.activeFrom
+                          ? periodName(monthStarts, plan.periodUnit, plan.activeFrom)
+                          : periodEdge(monthStarts, plan.periodUnit, plan.activeFrom, "start")}
+                      </span>
                       {plan.activeTo === null ? (
                         " onward"
                       ) : plan.activeTo === plan.activeFrom ? (
@@ -1126,7 +1150,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                         <>
                           {" to "}
                           <span className="nowrap">
-                            {periodName(plan.periodUnit, plan.activeTo)}
+                            {periodEdge(monthStarts, plan.periodUnit, plan.activeTo, "end")}
                           </span>
                         </>
                       )}
@@ -1145,7 +1169,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                           budgets: one may have ended, be in euros, or be by
                           the year. */}
                       <RowMenu
-                        label={`Actions for ${plan.targetName}, ${plan.currency} every ${unitNoun[plan.periodUnit]}, ${runsInWords(plan)}`}
+                        label={`Actions for ${plan.targetName}, ${plan.currency} every ${unitNoun[plan.periodUnit]}, ${runsInWords(monthStarts, plan)}`}
                       >
                         <button
                           type="button"
@@ -1193,7 +1217,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
           setMoving(null);
           setRowRefusal("");
           setRowOutcome(
-            `${roundedMoney(amount, currency)} moved from ${from.name} to ${to.name} for ${periodInSentence(periodUnit, periodStart)}. It is under Moved between budgets, where it can be moved back.`,
+            `${roundedMoney(amount, currency)} moved from ${from.name} to ${to.name} for ${periodInSentence(monthStarts, periodUnit, periodStart)}. It is under Moved between budgets, where it can be moved back.`,
           );
           invalidate();
         }}
@@ -1268,7 +1292,9 @@ export default function BudgetsPage({ session }: { session: Session }) {
                     <td className="align-right money">
                       {roundedMoney(entry.amount, entry.currency)}
                     </td>
-                    <td className="nowrap">{periodName(entry.periodUnit, entry.periodStart)}</td>
+                    <td className="nowrap">
+                      {periodName(monthStarts, entry.periodUnit, entry.periodStart)}
+                    </td>
                     {/* One action, so one icon (9.8): a text button naming the
                         row made the actions column the widest on the table and
                         said the name twice. */}
@@ -1276,7 +1302,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       <button
                         type="button"
                         {...iconName(
-                          `Remove the override for ${entry.targetName} in ${periodName(entry.periodUnit, entry.periodStart)}, ${entry.currency}`,
+                          `Remove the override for ${entry.targetName} in ${periodName(monthStarts, entry.periodUnit, entry.periodStart)}, ${entry.currency}`,
                         )}
                         disabled={clearEntry.isPending}
                         onClick={() => clearEntry.mutate(entry)}
@@ -1296,7 +1322,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
         open={override !== null}
         title={
           override
-            ? `${override.category}, ${periodName(periodUnit, override.periodStart)}`
+            ? `${override.category}, ${periodName(monthStarts, periodUnit, override.periodStart)}`
             : "Budget one period"
         }
         description={
@@ -1435,7 +1461,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
             <div className="panel" key={`${period.periodStart}:${period.currency}`}>
               <header className="panel-header">
                 <h2>
-                  {periodName(periodUnit, period.periodStart)}, {period.currency}
+                  {periodName(monthStarts, periodUnit, period.periodStart)}, {period.currency}
                   {period.partial ? " (so far)" : ""}
                 </h2>
                 <span className="subtle">
@@ -1799,7 +1825,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
       {periods.length > 0 ? (
         <BudgetMoves
           unit={periodUnit}
-          start={periods.at(-1)!.periodStart}
+          start={periodAt(monthStarts, periodUnit, periods.at(-1)!.periodStart).start}
           // Open where the last of them is under way, so one made ahead of time
           // by somebody's agent is not hidden until its month begins.
           end={periods[0]!.partial ? "" : periods[0]!.end}
@@ -2084,7 +2110,7 @@ export default function BudgetsPage({ session }: { session: Session }) {
                       <tr key={period.periodStart}>
                         <th scope="row">
                           <span className="nowrap">
-                            {periodName(periodUnit, period.periodStart)}
+                            {periodName(monthStarts, periodUnit, period.periodStart)}
                           </span>
                         </th>
                         <td className="align-right money">

@@ -115,6 +115,7 @@ import {
   type WrittenReference,
 } from "../../shared/ledger-file-move.js";
 import { listed, normalizeHumanName } from "../../shared/names.js";
+import { CALENDAR_MONTHS, type MonthStarts, periodAt } from "../../shared/periods.js";
 import type { ProgressEvent } from "../../shared/progress.js";
 import { addDays, startOfDayIn, todayIn } from "../../shared/recurrence-dates.js";
 import { APP_VERSION } from "../../shared/version.js";
@@ -222,6 +223,7 @@ export type LedgerSnapshot = {
     defaultCurrency: string;
     theme: string;
     suggestCategories?: false;
+    monthStarts?: MonthStarts;
   } | null;
   readonly accounts: readonly AccountRow[];
   /**
@@ -350,6 +352,16 @@ export async function readLedgerFile(
   }
   return { file: parsed.file, today: snapshot.today };
 }
+
+/**
+ * The days somebody's months have started on, as a file carries them: the month
+ * and the day, and not the date either works out to. Nothing at all for somebody
+ * who never chose one, so theirs is still a file an earlier release can read.
+ */
+const monthStartsSaid = (starts: MonthStarts) =>
+  starts.length === 0
+    ? {}
+    : { monthStarts: starts.map(({ firstMonth, day }) => ({ firstMonth, day })) };
 
 /**
  * Every read one export makes, on the snapshot transaction it was handed.
@@ -517,6 +529,8 @@ async function readLedgerSnapshot(
             // Said only when it is off, so that a file from somebody who never
             // touched it is still one an earlier release can read.
             ...(stored.suggestCategories ? {} : { suggestCategories: false }),
+            // And the days months have started on, only once somebody chose one.
+            ...monthStartsSaid(stored.monthStarts),
           }
         : null,
     accounts,
@@ -1364,6 +1378,9 @@ export function assembleLedgerFile(
       row.categoryId !== null
         ? { kind: "category", id: row.categoryId, name: categoryName.get(row.categoryId) ?? "" }
         : { kind: "group", id: row.groupId ?? "", name: groupName.get(row.groupId ?? "") ?? "" },
+      // The file names a period by its key alone, so the days it covers here are
+      // nothing it needs.
+      CALENDAR_MONTHS,
     );
     return {
       ...target(row),
@@ -1882,6 +1899,7 @@ async function readLedgerFileFacts(
         defaultCurrency: stored.defaultCurrency,
         theme: stored.theme as Theme,
         ...(stored.suggestCategories ? {} : { suggestCategories: false }),
+        ...monthStartsSaid(stored.monthStarts),
       },
     },
     rows: {
@@ -2058,14 +2076,18 @@ function recordSteps(
   // proposes and the day an account arriving archived is closed on.
   // `ifUnchosen` where nothing was chosen here when this was read, so a
   // choice somebody made since, in another tab, wins over the file.
+  // The days its months started on go beside the rest and not in it, because a
+  // request may say a day and never the months it counted for.
   const { preferences } = file;
   const settings: RecordStep[] =
     plan.preferences.action === "apply" && preferences !== null
       ? [
           async (tx) => {
+            const { monthStarts, ...chosen } = preferences;
             await setPreferences(
               actor,
-              { ...preferences, ifUnchosen: !facts.here.preferences.chosen },
+              { ...chosen, ifUnchosen: !facts.here.preferences.chosen },
+              { monthStarts },
               tx,
             );
             return { kind: "preferences" };
@@ -2156,9 +2178,18 @@ function recordSteps(
     return createRecurrence(actor, recurrence, { ...audit, lastOccurrenceDate }, tx);
   });
   const plans = new Map(file.budgets.plans.map((each) => [ledgerBudgetPlanKey(each), each]));
-  const planSteps = steps("budget_plan", (record, tx) =>
-    createBudgetPlan(actor, ledgerBudgetPlanInput(plans.get(record.key)!, ref), audit, tx),
-  );
+  const planSteps = steps("budget_plan", async (record, tx) => {
+    const { targetDate, ...plan } = ledgerBudgetPlanInput(plans.get(record.key)!, ref);
+    // A fund that saves up once keeps the period it is needed by, and the create
+    // takes a day in it. The first day of that period here is the one day that
+    // comes back as the period the file named, whatever day months start on.
+    const { monthStarts } = await getPreferences(actor, tx);
+    const neededBy =
+      targetDate && plan.targetRepeatMonths == null
+        ? periodAt(monthStarts, plan.periodUnit, targetDate).start
+        : targetDate;
+    return createBudgetPlan(actor, { ...plan, targetDate: neededBy }, audit, tx);
+  });
   const entrySteps = file.budgets.entries
     .filter((entry) => planned.budgetEntryAction(entry) === "create")
     .map((entry): RecordStep => async (tx) => {

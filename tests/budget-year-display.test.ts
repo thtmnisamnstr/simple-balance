@@ -16,13 +16,13 @@ import {
   soFarSpan,
 } from "../src/client/budget-year.js";
 import { roundedMoney } from "../src/client/money.js";
-import { periodsCovering } from "../src/shared/periods.js";
+import { CALENDAR_MONTHS, periodsCovering } from "../src/shared/periods.js";
 
 const money = (amount: string) => roundedMoney(amount, "USD");
 const nothing: BudgetYearCell = { planned: null, spent: null };
 
 const periodsOf = (unit: BudgetYearSection["periodUnit"], today: string): BudgetYearPeriod[] =>
-  periodsCovering(unit, "2026-01-01", "2026-12-31").map(({ key, start, end }) => ({
+  periodsCovering(CALENDAR_MONTHS, unit, "2026-01-01", "2026-12-31").map(({ key, start, end }) => ({
     periodStart: key,
     start,
     end,
@@ -60,19 +60,21 @@ const section = (
 
 describe("what the sums of a year are over", () => {
   it("names the finished months and never the one under way", () => {
-    expect(soFarSpan(section("month", "2026-12-26"))).toBe("January to November");
-    expect(soFarSpan(section("month", "2026-02-01"))).toBe("January");
-    expect(soFarSpan(section("month", "2026-12-31"))).toBe("January to December");
-    expect(soFarSpan(section("quarter", "2026-12-26"))).toBe("Q1 to Q3");
+    expect(soFarSpan(CALENDAR_MONTHS, section("month", "2026-12-26"))).toBe("January to November");
+    expect(soFarSpan(CALENDAR_MONTHS, section("month", "2026-02-01"))).toBe("January");
+    expect(soFarSpan(CALENDAR_MONTHS, section("month", "2026-12-31"))).toBe("January to December");
+    expect(soFarSpan(CALENDAR_MONTHS, section("quarter", "2026-12-26"))).toBe("Q1 to Q3");
   });
 
   it("says there is nothing to add up before the first one ends", () => {
-    expect(soFarSpan(section("month", "2026-01-20"))).toBeNull();
-    expect(sectionInWords(section("month", "2026-01-20"))).toBe(
+    expect(soFarSpan(CALENDAR_MONTHS, section("month", "2026-01-20"))).toBeNull();
+    expect(sectionInWords(CALENDAR_MONTHS, section("month", "2026-01-20"))).toBe(
       "By the month. No month has finished yet, so there is nothing to add up.",
     );
-    expect(sectionInWords(section("year", "2026-12-26"))).toContain("No year has finished yet");
-    expect(sectionInWords(section("quarter", "2026-12-26"))).toBe(
+    expect(sectionInWords(CALENDAR_MONTHS, section("year", "2026-12-26"))).toContain(
+      "No year has finished yet",
+    );
+    expect(sectionInWords(CALENDAR_MONTHS, section("quarter", "2026-12-26"))).toBe(
       "By the quarter. Planned, spent and left are for Q1 to Q3.",
     );
   });
@@ -200,7 +202,7 @@ describe("the year as a file", () => {
     ],
     leftOut: [],
   };
-  const lines = budgetYearCsv(year)
+  const lines = budgetYearCsv(CALENDAR_MONTHS, year)
     .trim()
     .split(/\r?\n/)
     .map((line) => line.split(","));
@@ -243,7 +245,10 @@ describe("the year as a file", () => {
     ]);
     expect(hasBudgets(unbudgeted)).toBe(false);
     expect(
-      budgetYearCsv({ ...year, currencies: [{ currency: "USD", sections: [unbudgeted] }] }),
+      budgetYearCsv(CALENDAR_MONTHS, {
+        ...year,
+        currencies: [{ currency: "USD", sections: [unbudgeted] }],
+      }),
     ).not.toContain("All budgets");
   });
 

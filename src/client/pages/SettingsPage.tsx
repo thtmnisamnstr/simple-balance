@@ -6,6 +6,7 @@ import { useSearchParams } from "../router.js";
 import { api, json, type AuthPublicOptions, type Session } from "../api.js";
 import { authClient } from "../auth-client.js";
 import { ConnectedAgents } from "../ConnectedAgents.js";
+import { MonthStartPreference } from "../MonthStartPreference.js";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../../shared/domain.js";
 import { listed } from "../../shared/names.js";
 import {
@@ -264,6 +265,8 @@ export default function SettingsPage({ session }: { session: Session }) {
               </div>
             </form>
           </section>
+
+          <MonthStartPreference preferences={session.preferences} />
 
           <SuggestionPreference session={session} />
 

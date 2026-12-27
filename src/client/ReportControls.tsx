@@ -16,6 +16,7 @@ import { narrowingQuery, useNarrowing } from "./narrowing.js";
 import { Link, useLocation, useSearchParams } from "./router.js";
 import { savedRange } from "./saved-view.js";
 import { AccountFilter, TagFilter } from "./SetFilter.js";
+import { useMonthStarts } from "./month-starts.js";
 import { useTimezone, useToday } from "./timezone.js";
 
 export const REPORT_TITLES: Record<SavedReportView, string> = {
@@ -69,6 +70,7 @@ export function ReportTabs({ view }: { view: SavedReportView }) {
 export function useReportControls(view: SavedReportView) {
   const [params, setParams] = useSearchParams();
   const today = useToday(useTimezone());
+  const monthStarts = useMonthStarts();
   const range = useDateRange();
   const { start, end } = range;
   const narrowing = useNarrowing();
@@ -91,7 +93,7 @@ export function useReportControls(view: SavedReportView) {
   const statement = view === "account-statement";
   const current: SavedFilterFields = {
     report: view,
-    ...savedRange(range, today),
+    ...savedRange(range, today, monthStarts),
     ...(accountIds.length ? { accountIds } : {}),
     ...(tagIds.length ? { tagIds } : {}),
     ...(statement

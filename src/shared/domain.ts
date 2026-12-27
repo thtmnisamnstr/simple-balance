@@ -2181,6 +2181,14 @@ const budgetAmountSchema = unsignedDecimalString(
   "A budget cannot be negative. Use zero to budget nothing.",
 ).describe(DECIMAL_DESCRIPTION);
 
+/**
+ * How a date somebody sends names a period. Said wherever one is taken, because
+ * the answers hold two dates for each and only one of them is safe to send back
+ * for a person whose months start on another day.
+ */
+const PERIOD_NAMED_BY =
+  "The first of a calendar month names that month, which is the periodStart every answer gives. Any other day names the period it falls in, by the days this person's months start on.";
+
 const budgetTarget = {
   categoryId: uuid()
     .optional()
@@ -2311,7 +2319,7 @@ const budgetCarry = {
     .nullable()
     .optional()
     .describe(
-      "The date the target amount is needed by, and with targetRepeatMonths the first of the dates it is needed by. Requires targetAmount. Once the fund is full, or its only date has passed, the amount for each period is nothing.",
+      "The day the target amount is needed by, and with targetRepeatMonths the first of the days it is needed by. Always a day, the first of a month as well. Requires targetAmount. Once the fund is full, or its only date has passed, the amount for each period is nothing.",
     ),
   targetRepeatMonths: z
     .number()
@@ -2465,14 +2473,12 @@ export const budgetPlanCreateSchema = z
   .object({
     ...budgetTarget,
     amount: budgetAmountSchema,
-    activeFrom: isoDateSchema.describe(
-      "The first period the budget covers: any day in it, and the period it falls in is the one that starts the budget.",
-    ),
+    activeFrom: isoDateSchema.describe(`The first period the budget covers. ${PERIOD_NAMED_BY}`),
     activeTo: isoDateSchema
       .nullable()
       .optional()
       .describe(
-        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Null or left out, the budget keeps running.",
+        "The last period this budget applies to, named as activeFrom is, and the budget covers the whole of it. Null or left out, the budget keeps running.",
       ),
     ...budgetCarry,
     ...budgetRule,
@@ -2581,7 +2587,9 @@ export const budgetPlanUpdateSchema = z
     amount: budgetAmountSchema.optional(),
     activeFrom: isoDateSchema
       .optional()
-      .describe("Moves the first period the budget covers. Left out, the start stays where it is."),
+      .describe(
+        `Moves the first period the budget covers. Left out, the start stays where it is. ${PERIOD_NAMED_BY}`,
+      ),
     // Present and null takes the end off the plan, absent leaves it alone. The
     // distinction is the one the templates already draw, so it reads the same
     // way here.
@@ -2589,14 +2597,14 @@ export const budgetPlanUpdateSchema = z
       .nullable()
       .optional()
       .describe(
-        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Null removes the end, so the budget keeps running; left out, whatever is there stays.",
+        "The last period this budget applies to, named as activeFrom is, and the budget covers the whole of it. Null removes the end, so the budget keeps running; left out, whatever is there stays.",
       ),
     ...budgetCarry,
     ...budgetRule,
     appliesFrom: isoDateSchema
       .optional()
       .describe(
-        "Make the change from this period on, named by any day in it, and leave the periods before it, and what they carry, as they were. The period under way or a later one. The budget ends at the period before, and another takes over with the change made and everything else kept, its end date included; the answer is that one, which has an id of its own. Left out, the change is to every period the budget covers, finished ones too.",
+        "Make the change from this period on, named as activeFrom is, and leave the periods before it, and what they carry, as they were. The period under way or a later one. The budget ends at the period before, and another takes over with the change made and everything else kept, its end date included; the answer is that one, which has an id of its own. Left out, the change is to every period the budget covers, finished ones too.",
       ),
     expectedVersion: expectedVersionSchema,
   })
@@ -2624,9 +2632,7 @@ export const budgetPlanUpdateSchema = z
 export const budgetEntrySetSchema = z
   .object({
     ...budgetTarget,
-    periodStart: isoDateSchema.describe(
-      "Any day in the period this amount is for; it is stored as that period's first day.",
-    ),
+    periodStart: isoDateSchema.describe(`The period this amount is for. ${PERIOD_NAMED_BY}`),
     amount: budgetAmountSchema,
     // Absent on the first set, required to change one that is already there.
     expectedVersion: expectedVersionSchema.optional(),
@@ -2714,7 +2720,7 @@ export const budgetMoveCreateSchema = z
       .default("month")
       .describe("The one period length both budgets are set by."),
     periodStart: isoDateSchema.describe(
-      "Any day in the period to move it in. Only that period changes: each side gets an amount of its own for it, and the standing budgets are left as they are.",
+      `The period to move it in. ${PERIOD_NAMED_BY} Only that period changes: each side gets an amount of its own for it, and the standing budgets are left as they are.`,
     ),
     amount: unsignedDecimalString("Amount must be greater than zero")
       .refine((value) => !/^0+(\.0*)?$/.test(value), "Amount must be greater than zero")
@@ -2781,7 +2787,9 @@ export const budgetYearQuerySchema = z
       .min(BUDGET_YEARS.first)
       .max(BUDGET_YEARS.last)
       .optional()
-      .describe("The calendar year to lay out, for example 2026. Left out, it is this one."),
+      .describe(
+        "The year to lay out, for example 2026: its twelve months, January to December, by the days this person's months start on. Left out, it is the one under way.",
+      ),
     includeUnbudgeted: queryBoolean(true).describe(
       "Include categories with no budget that were spent on, with nothing planned beside what they cost. Turn it off to see the budgets alone.",
     ),
@@ -2940,7 +2948,7 @@ export const reportQuerySchema = dateRangeSchema.extend({
     .enum(reportBuckets)
     .optional()
     .describe(
-      "Group the report into one column per week, month, quarter or year, or into a single column with none. Left out, each report has its own default: by month for net-worth, income-expense and cash-flow, and one column for categories, tags, balance-sheet and trial-balance. A range needing more than 600 columns is refused; ask for a coarser bucket.",
+      "Group the report into one column per week, month, quarter or year, or into a single column with none. Left out, each report has its own default: by month for net-worth, income-expense and cash-flow, and one column for categories, tags, balance-sheet and trial-balance. Months, quarters and years are the person's own, from the day their months start on. A range needing more than 600 columns is refused; ask for a coarser bucket.",
     ),
 });
 

@@ -65,6 +65,7 @@ import {
   uuid,
   type ValidationIssue,
 } from "./domain.js";
+import { monthStartsSchema } from "./month-start.js";
 import { normalizeHumanName } from "./names.js";
 import { reconciliationKinds } from "./reconciliation.js";
 import { APP_VERSION } from "./version.js";
@@ -880,7 +881,10 @@ export const ledgerFileSchema = z
     // Null when the export left settings out, and when the person had never
     // chosen any: defaults nobody picked are not a decision another copy should
     // take on as one.
-    preferences: preferencesSchema.strict().nullable(),
+    preferences: preferencesSchema
+      .extend({ monthStarts: monthStartsSchema.optional() })
+      .strict()
+      .nullable(),
     groups: z.array(groupSchema),
     categories: z.array(categorySchema),
     accounts: z.array(accountSchema),
@@ -1777,7 +1781,7 @@ export const ledgerFileSelectionSchema = z
       .array(z.enum(ledgerFileKinds))
       .min(1, "Choose at least one kind of record to export")
       .describe(
-        "Which kinds of record the file carries whole: preferences (from Settings: timezone, default currency, theme and whether categories are suggested), categories (with their groups), accounts, entries (committed transactions), deletedEntries (deleted entries, which net to zero; needs entries), templates (with their reminders), recurrences, budgets (plans and per-period amounts), staged (rows waiting in Staged transactions) and history (the activity log, which no import reads back). A record of a kind left out still travels as a reference, by name, wherever something in the file names it. The browser's Export section, on Import/Export, starts with every kind but history.",
+        "Which kinds of record the file carries whole: preferences (from Settings: timezone, default currency, theme, whether categories are suggested and the days months have started on), categories (with their groups), accounts, entries (committed transactions), deletedEntries (deleted entries, which net to zero; needs entries), templates (with their reminders), recurrences, budgets (plans and per-period amounts), staged (rows waiting in Staged transactions) and history (the activity log, which no import reads back). A record of a kind left out still travels as a reference, by name, wherever something in the file names it. The browser's Export section, on Import/Export, starts with every kind but history.",
       ),
     accountIds: z
       .array(uuid())

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetPeriodUnit } from "../src/shared/domain.js";
 import { dueDateAfter, fundDueFrom } from "../src/shared/budget-funds.js";
-import { addPeriods, periodsCovering } from "../src/shared/periods.js";
+import { addPeriods, CALENDAR_MONTHS, periodsCovering } from "../src/shared/periods.js";
 import { foldBudget, type FoldPlan } from "../src/server/services/budget-fold.js";
 
 /**
@@ -30,6 +30,8 @@ const plan = (over: Partial<FoldPlan>): FoldPlan => ({
 const fund = (over: Partial<FoldPlan>) =>
   plan({ targetAmount: "600", targetDate: "2026-06-15", amountRule: "sinking_fund", ...over });
 
+const june = { periodStart: "2026-06-01", start: "2026-06-01", end: "2026-06-30" };
+
 /**
  * What came in and out, by the number of the period, counting from one, and
  * which one is under way when the ones after it have not come.
@@ -47,8 +49,8 @@ function run(
   unit: BudgetPeriodUnit = "month",
   from = "2026-01-01",
 ) {
-  const list = periodsCovering(unit, from, addPeriods(unit, from, periods - 1));
-  return foldBudget(unit, [plans].flat(), list, ({ key }) => {
+  const list = periodsCovering(CALENDAR_MONTHS, unit, from, addPeriods(unit, from, periods - 1));
+  return foldBudget(CALENDAR_MONTHS, unit, [plans].flat(), list, ({ key }) => {
     const number = list.findIndex((period) => period.key === key) + 1;
     return {
       spent: spent[number] ?? "0",
@@ -118,7 +120,12 @@ describe("a fund that comes back", () => {
     // the $800, and nothing more is needed before the date.
     const folded = run(twiceAYear, 14, { spent: { 9: "600" } });
     expect(asks(folded).slice(8, 12)).toEqual([0, 0, 0, 0]);
-    expect(folded[9]!.goal!.paid).toEqual({ amount: "600", periodStart: "2026-09-01" });
+    expect(folded[9]!.goal!.paid).toEqual({
+      amount: "600",
+      periodStart: "2026-09-01",
+      start: "2026-09-01",
+      end: "2026-09-30",
+    });
     // Then the $200 that never went anywhere counts toward June.
     expect(asks(folded)[12]).toBeCloseTo((600 - 200) / 6, 2);
   });
@@ -228,6 +235,7 @@ describe("how a fund says it is getting on", () => {
     expect(goalAt(3, folded)).toEqual({
       targetAmount: "600",
       dueDate: "2026-06-15",
+      duePeriod: june,
       repeatMonths: 6,
       nextDueDate: "2026-12-15",
       saved: "300",
@@ -246,14 +254,14 @@ describe("how a fund says it is getting on", () => {
 
   it("names the month a bill was paid in, and saves for the next", () => {
     const folded = run(fund({ targetRepeatMonths: 6 }), 8, { spent: { 5: "250", 6: "350" } });
-    expect(goalAt(6, folded).paid).toEqual({ amount: "600", periodStart: "2026-06-01" });
+    expect(goalAt(6, folded).paid).toEqual({ amount: "600", ...june });
     expect(goalAt(8, folded)).toMatchObject({
       dueDate: "2026-12-15",
       saved: "200",
       paid: null,
       previous: {
         dueDate: "2026-06-15",
-        paid: { amount: "600", periodStart: "2026-06-01" },
+        paid: { amount: "600", ...june },
         held: "0",
       },
     });
@@ -278,11 +286,13 @@ describe("how a fund says it is getting on", () => {
     const folded = run(fund({}), 8, { spent: { 6: "600" } });
     expect(goalAt(5, folded)).toMatchObject({ saved: "500", periodsLeft: 1, nextDueDate: null });
     expect(goalAt(8, folded)).toMatchObject({
-      dueDate: "2026-06-15",
+      // A fund that saves up once keeps the month it is needed by and no day.
+      dueDate: "2026-06-01",
+      duePeriod: june,
       saved: "0",
       periodsLeft: 0,
       perPeriod: null,
-      paid: { amount: "600", periodStart: "2026-06-01" },
+      paid: { amount: "600", ...june },
     });
     expect(run(plan({ amount: "50" }), 1)[0]!.goal).toBeNull();
   });
@@ -374,16 +384,17 @@ describe("the dates a bill comes round on", () => {
 
   it("finds the next one from anywhere, and none after a date that comes once", () => {
     const repeats = { targetDate: "2026-06-15", targetRepeatMonths: 6 };
-    expect(fundDueFrom("month", repeats, "2026-01-01")!.date).toBe("2026-06-15");
-    expect(fundDueFrom("month", repeats, "2026-06-01")!.date).toBe("2026-06-15");
-    expect(fundDueFrom("month", repeats, "2026-07-01")!.date).toBe("2026-12-15");
-    expect(fundDueFrom("month", repeats, "2031-01-01")!.date).toBe("2031-06-15");
+    expect(fundDueFrom(CALENDAR_MONTHS, "month", repeats, "2026-01-01")!.date).toBe("2026-06-15");
+    expect(fundDueFrom(CALENDAR_MONTHS, "month", repeats, "2026-06-01")!.date).toBe("2026-06-15");
+    expect(fundDueFrom(CALENDAR_MONTHS, "month", repeats, "2026-07-01")!.date).toBe("2026-12-15");
+    expect(fundDueFrom(CALENDAR_MONTHS, "month", repeats, "2031-01-01")!.date).toBe("2031-06-15");
     // The week of June 15 is over by the 22nd, and the 15th is in it.
-    expect(fundDueFrom("week", { ...repeats, targetRepeatMonths: 1 }, "2026-06-22")!.date).toBe(
-      "2026-07-15",
-    );
+    expect(
+      fundDueFrom(CALENDAR_MONTHS, "week", { ...repeats, targetRepeatMonths: 1 }, "2026-06-22")!
+        .date,
+    ).toBe("2026-07-15");
     const once = { targetDate: "2026-06-01", targetRepeatMonths: null };
-    expect(fundDueFrom("month", once, "2026-06-01")!.date).toBe("2026-06-01");
-    expect(fundDueFrom("month", once, "2026-07-01")).toBeNull();
+    expect(fundDueFrom(CALENDAR_MONTHS, "month", once, "2026-06-01")!.date).toBe("2026-06-01");
+    expect(fundDueFrom(CALENDAR_MONTHS, "month", once, "2026-07-01")).toBeNull();
   });
 });

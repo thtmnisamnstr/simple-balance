@@ -41,11 +41,15 @@ import { type isUnfiledAdjustment, unfiledLabel } from "../shared/adjustment.js"
 import { APP_NAME } from "../shared/version.js";
 import { PROGRESS_VERB, type ProgressEvent } from "../shared/progress.js";
 import { errorIssues, worthAskingAgain } from "./api.js";
+import { rangeForPresetOn } from "../shared/date-presets.js";
+import type { MonthStarts } from "../shared/periods.js";
 import type { DatePreset } from "./date-range.js";
 import { rangeInWords, rangeIsReversed, useDateRange } from "./date-range.js";
 import { GUIDES, guideUrl, type Guide } from "./guides.js";
 import { LongFigure } from "./LongFigure.js";
-import { formatOrdinal, isolated } from "./money.js";
+import { formatDays, formatOrdinal, isolated } from "./money.js";
+import { useMonthStarts } from "./month-starts.js";
+import { useTimezone, useToday } from "./timezone.js";
 
 /**
  * What an icon-only control is called: read out, and shown to whoever hovers
@@ -1274,8 +1278,27 @@ const presets: { value: DatePreset; label: string }[] = [
   { value: "custom", label: "Custom" },
 ];
 
+/**
+ * A preset by its name, and by its days as well once somebody's months are their
+ * own: "This month" on the 27th is then a month two days old, and nothing else
+ * on the bar says why its first date is what it is.
+ */
+function presetLabel(
+  { value, label }: (typeof presets)[number],
+  today: string,
+  monthStarts: MonthStarts,
+) {
+  const byMonth = value === "this-month" || value === "last-month";
+  const byYear = value === "year-to-date" || value === "last-year";
+  if (monthStarts.length === 0 || !(byMonth || byYear)) return label;
+  const { start, end } = rangeForPresetOn(value, today, monthStarts);
+  return `${label} (${formatDays(start, end, byYear)})`;
+}
+
 export function DateRangeBar() {
   const { start, end, preset, reversed, setPreset, setRange, unreadable } = useDateRange();
+  const monthStarts = useMonthStarts();
+  const today = useToday(useTimezone());
   const errorId = useId();
   // What was typed, while its end is before its start or one of the two is
   // blank. Held here and not sent to the address, so that the page goes on
@@ -1322,7 +1345,7 @@ export function DateRangeBar() {
       >
         {presets.map((option) => (
           <option key={option.value} value={option.value}>
-            {option.label}
+            {presetLabel(option, today, monthStarts)}
           </option>
         ))}
       </Select>

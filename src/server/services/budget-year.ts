@@ -12,7 +12,7 @@ import {
   compareCurrencies,
   MAX_ROLLOVER_PERIODS,
 } from "../../shared/domain.js";
-import { addPeriods, periodsCovering, type Period } from "../../shared/periods.js";
+import { addPeriods, type Period, periodAt, periodOf, periodsFrom } from "../../shared/periods.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { categories, transactions } from "../db/schema.js";
@@ -190,7 +190,12 @@ function sectionOf(
     const folded = new Map(
       foldFacts(
         budget,
-        periodsCovering(unit, start < periods[0]!.key ? start : periods[0]!.key, last),
+        periodsFrom(
+          facts.monthStarts,
+          unit,
+          start < periods[0]!.key ? start : periods[0]!.key,
+          last,
+        ),
         facts,
         groups,
         today,
@@ -357,11 +362,16 @@ function sectionOf(
 
 export async function getBudgetYear(actor: Actor, input: unknown): Promise<BudgetYearView> {
   const parsed = budgetYearQuerySchema.parse(input);
-  const { timezone, defaultCurrency } = await getPreferences(actor);
+  const { timezone, defaultCurrency, monthStarts } = await getPreferences(actor);
   const today = todayIn(timezone);
-  const year = parsed.year ?? yearOf(today);
+  // The twelve months keyed January to December, so where a month starts on the
+  // 25th the year begins in December and the one under way in the last week of
+  // it is already the next.
+  const yearHolding = (day: string) => yearOf(periodOf(monthStarts, "year", day).key);
+  const year = parsed.year ?? yearHolding(today);
   const written = String(year).padStart(4, "0");
-  const [start, end] = [`${written}-01-01`, `${written}-12-31`];
+  const [firstMonth, lastMonth] = [`${written}-01-01`, `${written}-12-01`];
+  const { start, end } = periodAt(monthStarts, "year", firstMonth);
   const asOf = end < today ? end : today;
 
   const [allBudgets, groups] = [
@@ -383,19 +393,26 @@ export async function getBudgetYear(actor: Actor, input: unknown): Promise<Budge
     const budgets = allBudgets.filter(({ periodUnit }) => periodUnit === unit);
     // Months are always read, because spending nobody budgeted is shown by them.
     if (budgets.length === 0 && !(unit === "month" && parsed.includeUnbudgeted)) continue;
-    const periods = periodsCovering(unit, start, end);
-    const furthest = addPeriods(unit, start, -MAX_ROLLOVER_PERIODS);
+    const periods = periodsFrom(
+      monthStarts,
+      unit,
+      firstMonth,
+      periodAt(monthStarts, unit, lastMonth).key,
+    );
+    const furthest = addPeriods(unit, firstMonth, -MAX_ROLLOVER_PERIODS);
     const began = budgets
       .flatMap(({ plans }) => plans.filter(readsItsPast).map(({ activeFrom }) => activeFrom))
-      .reduce((earliest, one) => (one < earliest ? one : earliest), start);
-    const facts = await readBudgetFacts(getDb(), actor, unit, {
+      .reduce((earliest, one) => (one < earliest ? one : earliest), firstMonth);
+    const facts = await readBudgetFacts(getDb(), actor, monthStarts, unit, {
       from: began > furthest ? began : furthest,
       to: asOf,
     });
     const laidOver = { periods, states: periods.map((one) => stateOf(one, today)), today };
     const currencies = new Set([
       ...budgets.map(({ currency }) => currency),
-      ...facts.spent.filter(({ periodKey }) => periodKey >= start).map(({ currency }) => currency),
+      ...facts.spent
+        .filter(({ periodKey }) => periodKey >= firstMonth)
+        .map(({ currency }) => currency),
     ]);
     for (const currency of currencies) {
       const section = sectionOf(unit, currency, laidOver, {
@@ -413,17 +430,20 @@ export async function getBudgetYear(actor: Actor, input: unknown): Promise<Budge
     ...named.map(({ id, name }) => [`category:${id}`, name] as const),
     ...groups.groups.map(({ id, name }) => [`group:${id}`, name] as const),
   ]);
+  // Asked of the weeks alone, whose keys are days as these two are.
   const inYear = ({ plans, entries }: Budget) =>
     plans.some(({ activeFrom, activeTo }) => activeFrom <= end && (activeTo ?? end) >= start) ||
     [...entries.keys()].some((key) => key >= start && key <= end);
-  const starts = [
-    ...(span?.first ? [span.first] : []),
-    ...allBudgets.flatMap(({ plans, entries }) => [
-      ...plans.map(({ activeFrom }) => activeFrom),
-      ...entries.keys(),
-    ]),
+  const yearsWithSomething = [
+    ...(span?.first ? [yearHolding(span.first)] : []),
+    ...allBudgets.flatMap(({ periodUnit, plans, entries }) =>
+      [...plans.map(({ activeFrom }) => activeFrom), ...entries.keys()].map((key) =>
+        // The key of a week is a day, and it is in whichever year that day is.
+        periodUnit === "week" ? yearHolding(key) : yearOf(key),
+      ),
+    ),
   ];
-  const thisYear = yearOf(today);
+  const thisYear = yearHolding(today);
   const offered = (candidate: number) =>
     Math.min(Math.max(candidate, BUDGET_YEARS.first), BUDGET_YEARS.last);
   return {
@@ -432,10 +452,10 @@ export async function getBudgetYear(actor: Actor, input: unknown): Promise<Budge
     end,
     asOf,
     years: {
-      first: offered(Math.min(thisYear, year, ...starts.map(yearOf))),
+      first: offered(Math.min(thisYear, year, ...yearsWithSomething)),
       // One past this one, because the plan for next year is there to be read
       // before it comes, and any budget that starts later still.
-      last: offered(Math.max(thisYear + 1, year, ...starts.map(yearOf))),
+      last: offered(Math.max(thisYear + 1, year, ...yearsWithSomething)),
     },
     currencies: [...sections.entries()]
       .sort(([left], [right]) => compareCurrencies(defaultCurrency)(left, right))

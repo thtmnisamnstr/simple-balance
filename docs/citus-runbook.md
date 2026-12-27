@@ -208,15 +208,15 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
   -c "select create_reference_table('auth_agent_consent')"
 ```
 
-And the four tables added since that are distributed with the rest of the
+And the five tables added since that are distributed with the rest of the
 ledger: proposed changes (`0030`), transfers somebody turned down (`0032`), tags
-(`0037`) and saved filters (`0038`). The second already has its owner in its
-primary key:
+(`0037`), saved filters (`0038`) and the days somebody's months start on
+(`0040`). The second and the last already have their owner in their primary key:
 
 ```sh
-for table in change_proposal declined_transfer tag saved_filter; do
+for table in change_proposal declined_transfer tag saved_filter month_start; do
   key=()
-  if [ "$table" != declined_transfer ]; then
+  if [ "$table" != declined_transfer ] && [ "$table" != month_start ]; then
     key=(-c "alter table $table drop constraint ${table}_pkey" \
       -c "alter table $table add primary key (user_id, id)")
   fi
@@ -244,9 +244,9 @@ grep 'FOREIGN KEY' drizzle/0039_reconciliation.sql |
 
 A cluster that was already distributed when it upgraded has nothing to do here:
 the migrations did it. Without these steps the application still works, but
-those eleven tables stay on the coordinator alone.
+those twelve tables stay on the coordinator alone.
 `select citus_table_type, count(*) from citus_tables group by 1` should answer
-24 distributed and 18 reference.
+25 distributed and 18 reference.
 
 **Take a dump first.** It rewrites fourteen primary keys and rebuilds every index
 on them, and while it is atomic, an `ALTER TABLE` that takes a lock on

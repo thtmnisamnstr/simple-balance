@@ -5,7 +5,7 @@ import {
   serializeLedgerFile,
   type LedgerFile,
 } from "../src/shared/ledger-file.js";
-import { periodStartOf } from "../src/shared/periods.js";
+import { CALENDAR_MONTHS, periodOf } from "../src/shared/periods.js";
 import {
   DEMO_LEDGER_PATH,
   demoLedgerMove,
@@ -234,7 +234,7 @@ describe("bringing the demo ledger up to this month", () => {
 
   it("starts every budget on the first day of one of its own periods, and finds it again", () => {
     const startsItsPeriod = (plan: LedgerFile["budgets"]["plans"][number]) =>
-      periodStartOf(plan.periodUnit, plan.activeFrom) === plan.activeFrom;
+      periodOf(CALENDAR_MONTHS, plan.periodUnit, plan.activeFrom).start === plan.activeFrom;
     expect(committed.budgets.plans.every(startsItsPeriod)).toBe(true);
     for (const by of [-13, -7, -6, -2, -1, 1, 2, 3, 5, 6, 7, 18]) {
       const there = shiftLedgerFile(committed, by);

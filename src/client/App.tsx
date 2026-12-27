@@ -1270,7 +1270,10 @@ function Shell({ session }: { session: Session }) {
           </div>
         </header>
         <main className="content" id="main" tabIndex={-1} ref={main}>
-          <TimezoneProvider timezone={session.preferences.timezone}>
+          <TimezoneProvider
+            timezone={session.preferences.timezone}
+            monthStarts={session.preferences.monthStarts}
+          >
             <PageBoundary>
               <Routes>
                 <Route

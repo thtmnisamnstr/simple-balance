@@ -12,6 +12,7 @@ import { BrowserRouter, payeeDetailSearch, withoutListFilters } from "../src/cli
 import { savedFilterSearch } from "../src/client/saved-view.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import { TransactionBrowser } from "../src/client/TransactionBrowser.js";
+import { CALENDAR_MONTHS } from "../src/shared/periods.js";
 
 /**
  * What nobody has filed, on the two lists that hold it: the request, the
@@ -101,6 +102,7 @@ const figure = {
   countsArchived: false,
   everyAccount: accounts,
   today: "2026-08-14",
+  monthStarts: CALENDAR_MONTHS,
 };
 const list = (props: Partial<Parameters<typeof TransactionBrowser>[0]> = {}) => (
   <TransactionBrowser

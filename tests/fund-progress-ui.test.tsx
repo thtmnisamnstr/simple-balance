@@ -5,6 +5,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FundGoal } from "../src/client/api.js";
 import { FundBar, goalInWords } from "../src/client/FundProgress.js";
+import { CALENDAR_MONTHS } from "../src/shared/periods.js";
 
 /**
  * What a fund says about itself. The figures are the server's; these are the
@@ -24,7 +25,7 @@ const goal = (over: Partial<FundGoal> = {}): FundGoal => ({
 });
 
 const said = (over: Partial<FundGoal> = {}, limit: string | null = "152.857142857142857143") =>
-  goalInWords({
+  goalInWords(CALENDAR_MONTHS, {
     goal: goal(over),
     unit: "month",
     currency: "USD",
@@ -110,7 +111,7 @@ describe("what a fund says about itself", () => {
 
   it("names a week by its first day and draws the bar for the eye alone", () => {
     expect(
-      goalInWords({
+      goalInWords(CALENDAR_MONTHS, {
         goal: goal({ dueDate: "2027-02-17", periodsLeft: 3 }),
         unit: "week",
         currency: "USD",

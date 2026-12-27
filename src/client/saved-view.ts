@@ -1,5 +1,6 @@
 import type { SavedFilterFields, SavedFilterPage } from "../shared/domain.js";
 import { rangeForPresetOn, type DatePreset } from "../shared/date-presets.js";
+import type { MonthStarts } from "../shared/periods.js";
 import type { SavedFilter } from "./api.js";
 
 /** The address that opens a saved filter, and all a bookmark of one should hold. */
@@ -48,9 +49,10 @@ export function savedFilterSearch({ id, filters }: SavedFilter): string {
 export function savedRange(
   range: { preset: DatePreset; start: string; end: string },
   today: string,
+  monthStarts: MonthStarts,
 ): Pick<SavedFilterFields, "preset" | "start" | "end"> {
   if (range.preset !== "custom") {
-    const named = rangeForPresetOn(range.preset, today);
+    const named = rangeForPresetOn(range.preset, today, monthStarts);
     if (named.start === range.start && named.end === range.end) return { preset: range.preset };
   }
   return {

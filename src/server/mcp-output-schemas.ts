@@ -1216,6 +1216,23 @@ export const preferencesResultSchema = z
     defaultCurrency: z.string(),
     theme: z.string(),
     suggestCategories: z.boolean().optional(),
+    monthStartDay: z
+      .number()
+      .int()
+      .describe(
+        "The day this person's months start on, 1 for calendar months. The one chosen last, which may not have begun yet: monthStarts says when.",
+      ),
+    monthStarts: z
+      .array(
+        z.object({
+          firstMonth: isoDateSchema.describe("The month it counts from, by the first of it."),
+          day: z.number().int(),
+          start: isoDateSchema.describe("The day that month really starts, to tell a person."),
+        }),
+      )
+      .describe(
+        "Every day their months have started on, earliest first, and empty for somebody who never chose one. A month takes the last that had begun by then, so months already over keep the days they had.",
+      ),
     chosen: z
       .boolean()
       .describe(
@@ -1778,6 +1795,20 @@ export const recurrenceListResultSchema = z.object({
 });
 
 /**
+ * A period's date and its days, which are the same thing for somebody whose
+ * months start on the 1st and for nobody else. Declared once, so that every
+ * tool that names a period says which of the three may be said to a person.
+ */
+const periodKeySchema = isoDateSchema.describe(
+  "The date this period is kept under, and what to send back to name it: the first of a calendar month, quarter or year, or a Monday. It is not the first day for somebody whose months start on another day, so say start and end instead.",
+);
+const periodDaysSchema = {
+  periodStart: periodKeySchema,
+  start: isoDateSchema.describe("The first day of it."),
+  end: isoDateSchema.describe("The last day of it."),
+};
+
+/**
  * A budget is a plan or an entry, and the difference matters to an agent:
  * changing a plan changes every period it covers, and changing an entry changes
  * one. `source` on a report row says which of the two produced the figure, so
@@ -1804,13 +1835,17 @@ export const budgetPlanResultSchema = z
     periodUnit: z.enum(budgetPeriodUnits),
     amount: z.string().describe("Decimal string. Never a number."),
     activeFrom: isoDateSchema.describe(
-      "First day of the first period this amount applies to. Any day inside a period names that period, so this always comes back snapped to one.",
+      "The first period this amount applies to, by the date it is kept under. It is that period's first day only where months start on the 1st, so say start.",
     ),
     activeTo: isoDateSchema
       .nullable()
       .describe(
-        "First day of the last period it applies to, or null while it is still running. Snapped to the period, like activeFrom.",
+        "The last period it applies to, by the date it is kept under like activeFrom, or null while it is still running.",
       ),
+    start: isoDateSchema.describe("The day the budget starts, which is what to tell a person."),
+    end: isoDateSchema
+      .nullable()
+      .describe("The last day it covers, or null while it is still running."),
     rollover: z
       .boolean()
       .describe(
@@ -1825,8 +1860,12 @@ export const budgetPlanResultSchema = z
     targetDate: isoDateSchema
       .nullable()
       .describe(
-        "First day of the period the target is needed by, snapped like the window, or null when there is no target. With targetRepeatMonths it is the first date the bill is due, kept to the day.",
+        "The period the target is needed by, kept under its date like the window, or null when there is no target. With targetRepeatMonths it is the first date the bill is due, kept to the day.",
       ),
+    targetPeriod: z
+      .object(periodDaysSchema)
+      .nullable()
+      .describe("The period targetDate is in, or null when there is no target."),
     targetRepeatMonths: z
       .number()
       .int()
@@ -1872,7 +1911,7 @@ export const budgetEntryResultSchema = z
     targetName: z.string(),
     currency: z.string(),
     periodUnit: z.enum(budgetPeriodUnits),
-    periodStart: isoDateSchema.describe("First day of the period, already truncated to the unit."),
+    ...periodDaysSchema,
     amount: z.string().describe("Decimal string. Never a number."),
     version: versionSchema,
   })
@@ -1881,7 +1920,7 @@ export const budgetEntryResultSchema = z
 const fundPaymentSchema = z
   .object({
     amount: z.string().describe("Decimal string."),
-    periodStart: isoDateSchema.describe("The period the last of it was spent in."),
+    ...periodDaysSchema,
   })
   .nullable();
 
@@ -1892,6 +1931,7 @@ const fundGoalSchema = z
     dueDate: isoDateSchema.describe(
       "The bill being saved for now, or a fund's only date once it has passed.",
     ),
+    duePeriod: z.object(periodDaysSchema).describe("The period dueDate is in."),
     repeatMonths: z.number().int().nullable(),
     nextDueDate: isoDateSchema
       .nullable()
@@ -1908,7 +1948,9 @@ const fundGoalSchema = z
     perPeriod: nullableStringSchema.describe(
       "What each of those periods will be asked for if nothing else changes, or null with none left.",
     ),
-    paid: fundPaymentSchema.describe("What has already been spent on this bill, or null."),
+    paid: fundPaymentSchema.describe(
+      "What has already been spent on this bill, and the period the last of it was spent in, or null.",
+    ),
     previous: z
       .object({
         dueDate: isoDateSchema,
@@ -1941,7 +1983,7 @@ export const budgetReportResultSchema = z.object({
   rollover: z
     .object({
       from: isoDateSchema.describe(
-        "The first period the carry was worked out from, which is normally the earliest rolling budget's own start.",
+        "The day the carry was worked out from, which is normally the earliest rolling budget's own start.",
       ),
       clipped: z
         .boolean()
@@ -1953,7 +1995,7 @@ export const budgetReportResultSchema = z.object({
     .describe("Null when nothing in this report rolls over."),
   periods: z.array(
     z.object({
-      periodStart: isoDateSchema,
+      periodStart: periodKeySchema,
       start: isoDateSchema.describe(
         "The period's own first day. Never clipped to the range asked for: a limit belongs to a whole period, so the range chooses which periods to report rather than slicing them.",
       ),
@@ -2136,9 +2178,7 @@ export const forecastResultSchema = z.object({
         .describe("What the accounts in this currency hold today. A fact, not a projection."),
       periods: z.array(
         z.object({
-          periodStart: isoDateSchema,
-          start: isoDateSchema,
-          end: isoDateSchema,
+          ...periodDaysSchema,
           openingBalance: z.string().describe("What this period is projected to start with."),
           expectedIncome: z
             .string()
@@ -2202,7 +2242,7 @@ const moveSideSchema = z.object({
 export const budgetMoveResultSchema = z.object({
   id: uuid(),
   periodUnit: z.enum(budgetPeriodUnits),
-  periodStart: isoDateSchema,
+  ...periodDaysSchema,
   currency: z.string(),
   amount: z.string(),
   from: moveSideSchema.describe("The budget the amount came out of."),
@@ -2224,9 +2264,11 @@ export const budgetSuggestionsResultSchema = z.object({
     .describe(
       "How many finished months every figure is over, at most 12. Zero when the ledger holds no whole month yet.",
     ),
-  start: isoDateSchema.nullable(),
-  end: isoDateSchema.nullable(),
-  startsIn: isoDateSchema.describe("The first day of the month under way, to start a budget in."),
+  start: isoDateSchema.nullable().describe("The first day of the first of those months."),
+  end: isoDateSchema.nullable().describe("The last day of the last of them."),
+  startsIn: z
+    .object(periodDaysSchema)
+    .describe("The month under way, to start a budget in. Its periodStart is the activeFrom."),
   firstMonthEnds: isoDateSchema
     .nullable()
     .describe(
@@ -2243,7 +2285,7 @@ export const budgetSuggestionsResultSchema = z.object({
           "What was spent, less refunds, divided by every month counted, so a month with none counts as zero.",
         ),
       highest: z
-        .object({ amount: z.string(), periodStart: isoDateSchema })
+        .object({ amount: z.string(), ...periodDaysSchema })
         .describe("The most any one month came to, and which month."),
       monthsWithSpending: z
         .number()
@@ -2269,7 +2311,8 @@ export const budgetSuggestionsResultSchema = z.object({
           z.object({
             id: uuid(),
             periodUnit: z.enum(budgetPeriodUnits),
-            activeFrom: isoDateSchema,
+            activeFrom: periodKeySchema,
+            start: isoDateSchema.describe("The day it starts."),
           }),
         )
         .describe("The standing budgets it already has. Offer nothing where there is one."),
@@ -2313,8 +2356,10 @@ const budgetYearSoFarSchema = z
 
 export const budgetYearResultSchema = z.object({
   year: z.number().int(),
-  start: isoDateSchema,
-  end: isoDateSchema,
+  start: isoDateSchema.describe(
+    "The first day of the year's first month, which is in the December before where months start late in the month.",
+  ),
+  end: isoDateSchema.describe("The last day of its last month."),
   asOf: isoDateSchema.describe("The last day whose spending is counted, never after today."),
   years: z
     .object({ first: z.number().int(), last: z.number().int() })
@@ -2328,9 +2373,7 @@ export const budgetYearResultSchema = z.object({
             periodUnit: z.enum(budgetPeriodUnits),
             periods: z.array(
               z.object({
-                periodStart: isoDateSchema,
-                start: isoDateSchema,
-                end: isoDateSchema,
+                ...periodDaysSchema,
                 state: z
                   .enum(budgetPeriodStates)
                   .describe(
@@ -2392,9 +2435,7 @@ const scheduledSpendingFields = {
 
 export const scheduledSpendingResultSchema = z.object({
   periodUnit: z.enum(budgetPeriodUnits),
-  periodStart: isoDateSchema,
-  start: isoDateSchema,
-  end: isoDateSchema,
+  ...periodDaysSchema,
   from: isoDateSchema.describe("Today, where this person lives. What is counted comes after it."),
   categories: z.array(
     z.object({ categoryId: uuid(), category: z.string(), ...scheduledSpendingFields }),

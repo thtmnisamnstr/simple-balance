@@ -1,5 +1,5 @@
 import type { BudgetPeriodUnit } from "../../shared/domain.js";
-import type { Period } from "../../shared/periods.js";
+import type { MonthStarts, Period } from "../../shared/periods.js";
 import type { BudgetPlanRow } from "../db/schema.js";
 import {
   billToCome,
@@ -120,6 +120,7 @@ const readsBackward = (plan: FoldPlan) =>
   plan.rollover || plan.amountRule !== "fixed" || plan.priority !== 0;
 
 export function foldBudget<Plan extends FoldPlan>(
+  starts: MonthStarts,
   unit: BudgetPeriodUnit,
   plans: readonly Plan[],
   periods: readonly Period[],
@@ -181,7 +182,7 @@ export function foldBudget<Plan extends FoldPlan>(
     }
     const limit =
       facts.entry ??
-      derivedAmount(plan, unit, period, carry, {
+      derivedAmount(starts, plan, unit, period, carry, {
         memory,
         previousLimit,
         previousIncome: facts.previousIncome,
@@ -201,15 +202,17 @@ export function foldBudget<Plan extends FoldPlan>(
       available: canonicalDecimal(available),
       remaining: canonicalDecimal(remaining),
       carriedOut: plan.rollover ? canonicalDecimal(handedOn) : null,
-      goal: fundGoal(plan, unit, period.key, handedOn, memory),
+      goal: fundGoal(starts, plan, unit, period.key, handedOn, memory),
     };
     // After the figures above, which are about what happened. The rest of a bill
     // that is due here is taken out of what the next period starts with, and out
     // of nothing this one says.
     const toArrive =
-      facts.ahead === undefined ? decimal(ZERO) : billToCome(plan, unit, period.key, memory);
+      facts.ahead === undefined
+        ? decimal(ZERO)
+        : billToCome(starts, plan, unit, period.key, memory);
     if (toArrive.cmp(0) > 0) memory.spending.push({ key: period.key, spent: toArrive });
-    settleDue(plan, unit, period.key, memory);
+    settleDue(starts, plan, unit, period.key, memory);
     previousLimit = limit;
     carry = plan.rollover ? applyCap(remaining.minus(toArrive), plan.rolloverCap) : decimal(ZERO);
     return folded;
@@ -242,6 +245,7 @@ function applyCap(carry: Amount, cap: string | null) {
  * fails to compile rather than falling through to a fixed amount.
  */
 function derivedAmount(
+  starts: MonthStarts,
   plan: FoldPlan,
   unit: BudgetPeriodUnit,
   period: Period,
@@ -254,7 +258,7 @@ function derivedAmount(
 ): string {
   switch (plan.amountRule) {
     case "sinking_fund":
-      return fundAsk(plan, unit, period.key, carry, context.memory);
+      return fundAsk(starts, plan, unit, period.key, carry, context.memory);
     case "trailing_average": {
       // The finished periods before this one, and never this one: a period is
       // not part of its own average, or the budget would chase the spending it

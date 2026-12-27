@@ -18,6 +18,15 @@ import {
   reportQuerySchema,
 } from "../../shared/domain.js";
 import { ADJUSTMENTS_LABEL } from "../../shared/adjustment.js";
+import {
+  addPeriods,
+  CALENDAR_MONTHS,
+  type MonthStarts,
+  type Period,
+  periodAt,
+  periodOf,
+  periodsFrom,
+} from "../../shared/periods.js";
 import { daysInMonth, todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { notFound, validationError } from "./errors.js";
@@ -28,10 +37,10 @@ import {
   flowPostings,
   flowRow,
   type FlowScope,
-  gridQuery,
   idList,
   isUnfiledRow,
-  periodStartSql,
+  type PeriodBuckets,
+  periodBuckets,
   withClause,
 } from "./report-sql.js";
 import { arrivedInPart } from "./transaction-legs.js";
@@ -67,13 +76,13 @@ type CurrencyReport = {
 type Bucket = { start: string; end: string };
 
 /**
- * A column keeps the period start it is keyed on as well as the edges it is
- * reported with. A range opening mid-period reports the day it was asked for,
- * while the postings inside it are still grouped under `date_trunc`, so the two
- * have to be carried separately or every cell in the first column is dropped
- * for failing to match its own bucket.
+ * A column keeps the key of its period as well as the edges it is reported
+ * with. A range opening mid-period reports the day it was asked for, while the
+ * postings inside it are still grouped under the period, so the two have to be
+ * carried separately or every cell in the first column is dropped for failing
+ * to match its own bucket.
  */
-type BucketWindow = Bucket & { periodStart: string };
+type BucketWindow = Bucket & { key: string };
 
 export type Cell = {
   bucketStart: string;
@@ -125,7 +134,7 @@ const cashTypeList = () =>
  * postings rather than two.
  */
 function bucketExpression(
-  bucket: ReportBucket,
+  { keyOf }: PeriodBuckets,
   start: string,
   // The two table aliases this is called with, spelled out rather than typed
   // `string`. It is the one `sql.raw` in the product that is not a compile-time
@@ -133,10 +142,7 @@ function bucketExpression(
   alias: "p" | "m",
 ): SQL {
   const column = sql.raw(`${alias}.date`);
-  if (bucket === "none") {
-    return sql`case when ${column} < ${start}::date then null else ${start}::date end`;
-  }
-  return sql`case when ${column} < ${start}::date then null else ${periodStartSql(bucket, column)} end`;
+  return sql`case when ${column} < ${start}::date then null else ${keyOf(column)} end`;
 }
 
 /**
@@ -144,21 +150,12 @@ function bucketExpression(
  * August opens on the 16th rather than on July 1st, so a partial period reads
  * as the part of it that was asked for instead of as a full quarter that fell.
  */
-function clip(
-  rows: { bucket_start: unknown; period_end: unknown }[],
-  start: string,
-  asOf: string,
-): BucketWindow[] {
-  return rows.map((row) => {
-    const periodStart = String(row.bucket_start);
-    const periodEnd = String(row.period_end);
-    return {
-      periodStart,
-      start: periodStart < start ? start : periodStart,
-      end: periodEnd > asOf ? asOf : periodEnd,
-    };
-  });
-}
+const clip = (periods: readonly Period[], start: string, asOf: string): BucketWindow[] =>
+  periods.map((period) => ({
+    key: period.key,
+    start: period.start < start ? start : period.start,
+    end: period.end > asOf ? asOf : period.end,
+  }));
 
 /**
  * The first day anything in these books still stands on.
@@ -205,22 +202,49 @@ function accountScope(report: ReportName, accountIds?: readonly string[]): SQL {
 }
 
 /** A report's own arguments, settled: which days, and whose money. */
-type Asked = Omit<FlowScope, "start" | "asOf"> & { report: ReportName; bucket: ReportBucket };
+type Asked = Omit<FlowScope, "start" | "asOf"> & {
+  report: ReportName;
+  bucket: ReportBucket;
+  monthStarts: MonthStarts;
+};
 type Window = { start: string; asOf: string; buckets: BucketWindow[] };
 
 /** The columns of a range, or a refusal where there are more than a report draws. */
-async function windowOf(bucket: ReportBucket, start: string, asOf: string): Promise<Window> {
-  const grid = await getDb().execute(
-    sql`${gridQuery(bucket, start, asOf)} limit ${MAX_REPORT_BUCKETS + 1}`,
-  );
-  if (grid.rows.length > MAX_REPORT_BUCKETS) {
+async function windowOf(
+  { bucket, monthStarts }: Pick<Asked, "bucket" | "monthStarts">,
+  start: string,
+  asOf: string,
+): Promise<Window> {
+  const periods = await columnsOf(bucket, monthStarts, start, asOf);
+  if (periods.length > MAX_REPORT_BUCKETS) {
     throw validationError(
       `That range needs more than ${MAX_REPORT_BUCKETS} ${bucket} columns, which is the most a report will draw. Ask for a coarser bucket, one column for the whole range, or a shorter range.`,
       { limit: MAX_REPORT_BUCKETS },
     );
   }
-  const rows = grid.rows as { bucket_start: unknown; period_end: unknown }[];
-  return { start, asOf, buckets: clip(rows, start, asOf) };
+  return { start, asOf, buckets: clip(periods, start, asOf) };
+}
+
+/** The periods a range touches, and one more than a report draws where there are too many. */
+async function columnsOf(
+  bucket: ReportBucket,
+  monthStarts: MonthStarts,
+  start: string,
+  asOf: string,
+): Promise<Period[]> {
+  if (bucket !== "none" && bucket !== "week" && monthStarts.length > 0) {
+    const first = periodOf(monthStarts, bucket, start).key;
+    const last = periodOf(monthStarts, bucket, asOf).key;
+    const furthest = addPeriods(bucket, first, MAX_REPORT_BUCKETS);
+    return periodsFrom(monthStarts, bucket, first, last < furthest ? last : furthest);
+  }
+  const { grid } = periodBuckets(monthStarts, bucket, start, asOf);
+  const { rows } = await getDb().execute(sql`${grid} limit ${MAX_REPORT_BUCKETS + 1}`);
+  return rows.map((row) => ({
+    key: String(row.bucket_start),
+    start: String(row.bucket_start),
+    end: String(row.period_end),
+  }));
 }
 
 /**
@@ -237,6 +261,24 @@ export function yearBefore(day: string, closes = false): string {
 }
 
 /**
+ * The same day a year before, for somebody whose months start on a day of their
+ * own: in the month of the year before that has the same name.
+ *
+ * Columns are set side by side in order, so the first and last of them have to
+ * be the same months in both years. In the year after somebody chose a day they
+ * are not the same dates, and a month that began on 25 January is set beside
+ * one that began on 1 February.
+ */
+export function monthsYearBefore(monthStarts: MonthStarts, day: string, closes = false): string {
+  const month = periodOf(monthStarts, "month", day);
+  const before = periodAt(monthStarts, "month", addPeriods("month", month.key, -12));
+  if (day === (closes ? month.end : month.start)) return closes ? before.end : before.start;
+  const same = yearBefore(day, closes);
+  if (same < before.start) return before.start;
+  return same > before.end ? before.end : same;
+}
+
+/**
  * The days a report covers: what was asked for, never past today where the
  * person is, and from the first entry where no start was given.
  *
@@ -246,12 +288,12 @@ export function yearBefore(day: string, closes = false): string {
  */
 export async function daysAsked(actor: Actor, range: { start?: string; end?: string }) {
   assertRangeInOrder(range);
-  const { timezone, defaultCurrency } = await getPreferences(actor);
+  const { timezone, defaultCurrency, monthStarts } = await getPreferences(actor);
   const today = todayIn(timezone);
   const requestedEnd = range.end ?? "9999-12-31";
   const asOf = requestedEnd < today ? requestedEnd : today;
   const start = range.start ?? (await earliestActivityDate(actor.userId, asOf));
-  return { start, asOf, defaultCurrency };
+  return { start, asOf, defaultCurrency, monthStarts };
 }
 
 export async function getReport(actor: Actor, input: unknown, includeArchived = false) {
@@ -267,7 +309,7 @@ export async function getReport(actor: Actor, input: unknown, includeArchived = 
   if (query.compare && bucket === "week") {
     throw validationError(NO_WEEKLY_COMPARISON, { bucket });
   }
-  const { start, asOf, defaultCurrency } = await daysAsked(actor, query);
+  const { start, asOf, defaultCurrency, monthStarts } = await daysAsked(actor, query);
   await assertHere(getDb(), actor, query);
 
   const described = {
@@ -286,15 +328,19 @@ export async function getReport(actor: Actor, input: unknown, includeArchived = 
     userId: actor.userId,
     report: query.report,
     bucket,
+    monthStarts,
     includeArchived,
     ...(query.accountIds ? { accountIds: query.accountIds } : {}),
     ...(query.tagIds ? { tagIds: query.tagIds } : {}),
   };
-  const window = await windowOf(bucket, start, asOf);
+  const window = await windowOf(asked, start, asOf);
   const cells = await cellsOf(asked, window);
-  const earlier = query.compare
-    ? await windowOf(bucket, yearBefore(start), yearBefore(asOf, true))
-    : null;
+  // A column for the whole range is two dates whichever day a month starts on.
+  const before = (day: string, closes = false) =>
+    bucket === "none" || monthStarts.length === 0
+      ? yearBefore(day, closes)
+      : monthsYearBefore(monthStarts, day, closes);
+  const earlier = query.compare ? await windowOf(asked, before(start), before(asOf, true)) : null;
   const earlierCells = earlier ? await cellsOf(asked, earlier) : [];
   // Named apart over both years at once, or a category that was refunded in one
   // of them would be two differently named rows that are one.
@@ -377,7 +423,9 @@ export function balanceStatement(
   start: string,
   asOf: string,
   accountIds?: readonly string[],
+  monthStarts: MonthStarts = CALENDAR_MONTHS,
 ): SQL {
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
   return sql`
     with accounts as (
       select
@@ -393,7 +441,7 @@ export function balanceStatement(
     ),
     changes as (
       select
-        ${bucketExpression(bucket, start, "p")} as bucket,
+        ${bucketExpression(buckets, start, "p")} as bucket,
         p.account_id,
         sum(p.amount) as amount
       from posting p
@@ -402,7 +450,7 @@ export function balanceStatement(
         and p.date <= ${asOf}::date
       group by 1, 2
     ),
-    grid as (${gridQuery(bucket, start, asOf)})
+    grid as (${buckets.grid})
     select
       g.bucket_start,
       acc.id,
@@ -448,8 +496,10 @@ function chosenTrialBalanceStatement(
   start: string,
   asOf: string,
   accountIds: readonly string[],
+  monthStarts: MonthStarts,
 ): SQL {
   const chosen = idList(accountIds);
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
   return sql`
     with sides as (
       select distinct held.transaction_id, held.currency
@@ -466,7 +516,7 @@ function chosenTrialBalanceStatement(
     ),
     moved as (
       select
-        ${bucketExpression(bucket, start, "p")} as bucket,
+        ${bucketExpression(buckets, start, "p")} as bucket,
         case when a.system_kind is not null or a.id in (${chosen}) then a.id end as account_id,
         p.currency,
         sum(p.amount) as amount
@@ -483,7 +533,7 @@ function chosenTrialBalanceStatement(
         )
       group by 1, 2, 3
       union all
-      select ${bucketExpression(bucket, start, "p")}, null, p.currency, -sum(p.amount)
+      select ${bucketExpression(buckets, start, "p")}, null, p.currency, -sum(p.amount)
       from posting p
       left join sides s on s.transaction_id = p.transaction_id and s.currency = p.currency
       where p.user_id = ${userId}
@@ -505,7 +555,7 @@ function chosenTrialBalanceStatement(
       union
       select ch.account_id, ch.currency from changes ch
     ),
-    grid as (${gridQuery(bucket, start, asOf)})
+    grid as (${buckets.grid})
     select
       g.bucket_start,
       l.id,
@@ -542,14 +592,14 @@ function chosenTrialBalanceStatement(
  * fifty times slower and gets worse as the series lengthens.
  */
 async function balanceCells(
-  { userId, report, bucket, accountIds }: Asked,
+  { userId, report, bucket, accountIds, monthStarts }: Asked,
   { start, asOf }: Window,
 ): Promise<Cell[]> {
   const chosen = report === "trial-balance" ? accountIds : undefined;
   const result = await getDb().execute(
     chosen
-      ? chosenTrialBalanceStatement(userId, bucket, start, asOf, chosen)
-      : balanceStatement(userId, report, bucket, start, asOf, accountIds),
+      ? chosenTrialBalanceStatement(userId, bucket, start, asOf, chosen, monthStarts)
+      : balanceStatement(userId, report, bucket, start, asOf, accountIds, monthStarts),
   );
 
   return result.rows.map((row) => ({
@@ -568,15 +618,16 @@ async function balanceCells(
 }
 
 async function flowCells(
-  scope: Omit<FlowScope, "start" | "asOf"> & { bucket: ReportBucket },
+  { bucket, monthStarts, ...scope }: Asked,
   report: FlowReportName,
   { start, asOf }: Window,
 ): Promise<Cell[]> {
   const flow = flowPostings(report, { ...scope, start, asOf });
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
   const result = await getDb().execute(sql`
     ${withClause(...flow.ctes)}
     select
-      ${bucketExpression(scope.bucket, start, "p")} as bucket,
+      ${bucketExpression(buckets, start, "p")} as bucket,
       p.currency,
       ${flow.kind} as kind,
       ${flow.subject.id} as subject_id,
@@ -631,7 +682,9 @@ export function cashFlowStatement(
   asOf: string,
   includeArchived: boolean,
   accountIds?: readonly string[],
+  monthStarts: MonthStarts = CALENDAR_MONTHS,
 ): SQL {
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
   return sql`
     with cash as (
       select a.id
@@ -686,7 +739,7 @@ export function cashFlowStatement(
       having sum(p.amount) <> 0
     )
     select
-      ${bucketExpression(bucket, start, "m")} as bucket,
+      ${bucketExpression(buckets, start, "m")} as bucket,
       m.currency,
       case
         -- The equity half of an opening pair is joined by the account it opens
@@ -730,11 +783,11 @@ export function cashFlowStatement(
  * the day it was closed.
  */
 async function cashFlowCells(
-  { userId, bucket, includeArchived, accountIds }: Asked,
+  { userId, bucket, includeArchived, accountIds, monthStarts }: Asked,
   { start, asOf }: Window,
 ): Promise<Cell[]> {
   const result = await getDb().execute(
-    cashFlowStatement(userId, bucket, start, asOf, includeArchived, accountIds),
+    cashFlowStatement(userId, bucket, start, asOf, includeArchived, accountIds, monthStarts),
   );
 
   return result.rows.map((row) => ({
@@ -1043,7 +1096,7 @@ function assemble(
   const byCurrency = new Map<string, Map<string, Filled>>();
 
   const fill = (side: "values" | "previousValues", { cells, buckets }: Series) => {
-    const index = new Map(buckets.map((bucket, position) => [bucket.periodStart, position]));
+    const index = new Map(buckets.map((bucket, position) => [bucket.key, position]));
     for (const cell of cells) {
       const position = index.get(cell.bucketStart);
       if (position === undefined) continue;

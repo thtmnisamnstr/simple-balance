@@ -1116,7 +1116,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Get preferences",
         description:
-          "This person's timezone, default currency and color theme. Read it before dating anything: what counts as today is decided by their timezone, not the server's, and a transaction dated by the wrong one lands on the wrong day. `theme` is `system`, `light` or `dark`, where `system` means they follow whatever their own machine is set to; it affects nothing but what their screen looks like. `suggestCategories` is whether waiting rows are offered a category. `chosen` is false until somebody has actually picked these rather than been given them.",
+          "This person's timezone, default currency and color theme. Read it before dating anything: what counts as today is decided by their timezone, not the server's, and a transaction dated by the wrong one lands on the wrong day. `theme` is `system`, `light` or `dark`, where `system` means they follow whatever their own machine is set to; it affects nothing but what their screen looks like. `suggestCategories` is whether waiting rows are offered a category. `monthStartDay` is the day their months start on, usually payday, and `monthStarts` says from when: budgets, the forecast, reports by month and ranges such as this-month all go by it, so say a month by its first and last day and never by a calendar name unless they are the same days. `chosen` is false until somebody has actually picked these rather than been given them.",
         inputSchema: toolInput({}),
         outputSchema: mcpOutputSchema(preferencesResultSchema),
         annotations: readAnnotations,
@@ -1494,7 +1494,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "List saved filters",
         description:
-          "List the filters the person named to come back to, on transactions and on reports. To use one, pass what is in `filters` to `list_transactions` or `get_report` in the same names, but `start` and `end` from `range` in place of `preset`: a filter kept as this-month covers whichever month it is. One listing anything in `missing` no longer means what its name says, so say so rather than running the rest of it. `year-summary` is `get_report` with `categories` and one column, and `account-statement` is `get_account_statement`, with the one account as `id`.",
+          "List the filters the person named to come back to, on transactions and on reports. To use one, pass what is in `filters` to `list_transactions` or `get_report` in the same names, but `start` and `end` from `range` in place of `preset`: a filter kept as this-month covers whichever month it is, by the days their months start on. One listing anything in `missing` no longer means what its name says, so say so rather than running the rest of it. `year-summary` is `get_report` with `categories` and one column, and `account-statement` is `get_account_statement`, with the one account as `id`.",
         inputSchema: savedFilterListQuerySchema.strict(),
         outputSchema: mcpOutputSchema(cursorPageResultSchema(savedFilterResultSchema)),
         annotations: readAnnotations,
@@ -1693,7 +1693,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Get a year of budgets",
         description:
-          "Every budget over one calendar year: what each period planned and what was spent, with the year so far beside it. Finished periods say both, the one under way says both so far, and later ones say what is planned. The later plans come from the budgets alone and assume that a bill being saved for arrives on its date; an amount that will be worked out from spending or income is marked undecided. soFar counts finished periods with a budget only, so name the months it covers when quoting it. Budgets by the quarter and the year are sections of their own, and ones by the week are named in leftOut. One table per currency, and never a total across them. For one month in detail, with what was carried and what is left to assign, use `get_budget_report`.",
+          "Every budget over the twelve months of one year: what each period planned and what was spent, with the year so far beside it. Finished periods say both, the one under way says both so far, and later ones say what is planned. The later plans come from the budgets alone and assume that a bill being saved for arrives on its date; an amount that will be worked out from spending or income is marked undecided. soFar counts finished periods with a budget only, so name the months it covers when quoting it. Budgets by the quarter and the year are sections of their own, and ones by the week are named in leftOut. One table per currency, and never a total across them. For one month in detail, with what was carried and what is left to assign, use `get_budget_report`.",
         inputSchema: budgetYearQuerySchema.strict(),
         outputSchema: mcpOutputSchema(budgetYearResultSchema),
         annotations: readAnnotations,
@@ -2757,7 +2757,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Set preferences",
         description:
-          'Set the timezone, the default currency, the color theme, or whether waiting rows are offered a category. What you leave out keeps its current value. The timezone decides what today means everywhere a date is worked out, so changing it changes which day an open-ended range stops at and which day an entry dated "today" lands on. Confirm it with the person before changing it; there is no version to check and no undo beyond setting it back. The theme is `system`, `light` or `dark`, where `system` follows whatever the person\'s own machine is set to and is the only one of the three that keeps following it when they change it. Set the theme only when asked to: it is what their screen looks like, and you cannot see it.',
+          "Set the timezone, the default currency, the color theme, whether waiting rows are offered a category, or the day this person's months start on. What you leave out keeps its current value. The timezone decides what today means everywhere a date is worked out, so changing it changes which day an open-ended range stops at and which day an entry dated \"today\" lands on. Confirm it with the person before changing it; there is no version to check and no undo beyond setting it back. The theme is `system`, `light` or `dark`, where `system` follows whatever the person's own machine is set to and is the only one of the three that keeps following it when they change it. Set the theme only when asked to: it is what their screen looks like, and you cannot see it. monthStartDay moves the edges of every budget month from the next one that has not begun, so say what the month under way will run to before you set it; the answer's monthStarts has the day the first new month starts.",
         // Every field of the patch is optional, so without this an agent is
         // told `{ idempotencyKey }` alone is a valid call and finds out
         // otherwise from a runtime refusal. The service checks it too; this is
@@ -2776,7 +2776,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       ({ idempotencyKey, ...input }) =>
         runTool(() =>
           runIdempotentMcpMutation(actor, "preferences.set", idempotencyKey, input, (tx) =>
-            setPreferences(actor, input, tx),
+            setPreferences(actor, input, {}, tx),
           ),
         ),
     );

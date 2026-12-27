@@ -15,6 +15,7 @@ import type {
 import BudgetsPage from "../src/client/pages/BudgetsPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
+import type { MonthStarts } from "../src/shared/periods.js";
 
 const groceries = "11111111-1111-4111-8111-111111111111";
 const dining = "22222222-2222-4222-8222-222222222222";
@@ -138,6 +139,13 @@ function serve(over: {
   moves?: BudgetMove[];
   scheduled?: ScheduledSpending;
   write?: (sent: Write) => Response;
+  monthStarts?: MonthStarts;
+  /** The range the page is opened on. */
+  search?: string;
+  /** What the page asks the report for. */
+  asked?: (query: URLSearchParams) => void;
+  /** And what it asks for the moves under it. */
+  movesAsked?: (query: URLSearchParams) => void;
 }) {
   const writes: Write[] = [];
   vi.stubGlobal(
@@ -151,6 +159,8 @@ function serve(over: {
         writes.push(sent);
         return over.write?.(sent) ?? Response.json({ ...plan(), ...sent.body, id: "new" });
       }
+      if (path === "budget-report") over.asked?.(url.searchParams);
+      if (path === "budget-moves") over.movesAsked?.(url.searchParams);
       const answers: Record<string, unknown> = {
         "budget-report": over.report ?? twoMonths,
         "budget-plans": over.plans ?? [plan()],
@@ -166,7 +176,8 @@ function serve(over: {
       return Response.json(answers[path] ?? []);
     }),
   );
-  window.history.replaceState(null, "", "/budgets?start=2026-10-01&end=2026-12-31&preset=custom");
+  const search = over.search ?? "start=2026-10-01&end=2026-12-31&preset=custom";
+  window.history.replaceState(null, "", `/budgets?${search}`);
   render(
     <QueryClientProvider
       client={
@@ -175,7 +186,7 @@ function serve(over: {
         })
       }
     >
-      <TimezoneProvider timezone="UTC">
+      <TimezoneProvider timezone="UTC" monthStarts={over.monthStarts}>
         <BrowserRouter>
           <Routes>
             <Route
@@ -331,7 +342,7 @@ describe("changing a budget from one month on", () => {
     fireEvent.change(dialog.getByLabelText(/^Ends after/), { target: { value: "2027-03-31" } });
     press("Save budget");
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]!.body).toEqual({ activeTo: "2027-03-31", expectedVersion: 4 });
+    expect(writes[0]!.body).toEqual({ activeTo: "2027-03-01", expectedVersion: 4 });
   });
 
   it("names the amounts set for one month that stay as they are", async () => {
@@ -553,6 +564,324 @@ describe("moving an amount between two budgets", () => {
       "$50.00 moved back from Dining to Groceries for November 2026.",
     );
     expect(said.closest(".alert")).toHaveFocus();
+  });
+});
+
+describe("once somebody's months start on the 25th", () => {
+  const monthStarts: MonthStarts = [{ firstMonth: "2020-01-01", day: 25 }];
+  // The months kept under October and November, and the days those are.
+  const payday = reportOf(
+    period("2026-10-01", "2026-10-24", { start: "2026-09-25" }),
+    period("2026-11-01", "2026-11-24", { start: "2026-10-25" }),
+  );
+  const november = "the month of Oct 25 – Nov 24, 2026";
+  const some = { monthStarts, report: payday };
+  const edit = async (over: Partial<BudgetPlan> = {}) => {
+    const writes = serve({ ...some, plans: [plan(over)] });
+    await screen.findByRole("button", { name: /Actions for Groceries, / });
+    press(/Actions for Groceries, /);
+    press("Edit");
+    const dialog = within(await screen.findByRole("dialog", { name: "Budget for Groceries" }));
+    return { writes, dialog };
+  };
+
+  it.each(["the first", "one more"])(
+    "sends %s budget by the months its days are in",
+    async (nth) => {
+      const writes = serve({ ...some, plans: nth === "the first" ? [] : [plan()] });
+      await screen.findByRole("heading", { name: /Oct 25 – Nov 24, 2026/ });
+      const form = within(screen.getByRole("button", { name: "Set budget" }).closest("form")!);
+      const type = (label: RegExp, value: string) =>
+        fireEvent.change(form.getByLabelText(label), { target: { value } });
+      type(/^Category or group/, `category:${dining}`);
+      type(/^Saving up for/, "90.00");
+      type(/^Starting/, "2026-11-25");
+      type(/^Ends after/, "2027-01-25");
+      // The first of a month is a day here, in the month that began on the 25th.
+      type(/^Needed by/, "2027-01-01");
+      press("Set budget");
+      await waitFor(() => expect(writes).toHaveLength(1));
+      expect(writes[0]!.body).toMatchObject({
+        activeFrom: "2026-12-01",
+        activeTo: "2027-02-01",
+        targetDate: "2026-12-25",
+      });
+      expect(
+        await screen.findByText(/^Budgeting .* every month, from Nov 25, 2026\.$/),
+      ).toBeVisible();
+    },
+  );
+
+  it("asks for all time from the day its first budget starts, and no more than is drawn", async () => {
+    const from: (string | null)[] = [];
+    const all = {
+      ...some,
+      monthStarts: [{ firstMonth: "1900-01-01", day: 25 }],
+      search: "preset=all-time",
+      asked: (query: URLSearchParams) => from.push(query.get("start")),
+    };
+    serve(all);
+    await waitFor(() => expect(from.at(-1)).toBe("2025-12-25"));
+    cleanup();
+    // Six hundred months, which is the most a report will draw.
+    serve({ ...all, plans: [plan({ activeFrom: "1950-01-01" })] });
+    await waitFor(() => expect(from.at(-1)).toBe("1976-11-25"));
+  });
+
+  it("offers a change from the day a month starts, and shows the last day it runs", async () => {
+    const { writes, dialog } = await edit({ activeTo: "2027-02-01" });
+    expect(dialog.getByLabelText(/^Ends after/)).toHaveValue("2027-02-24");
+    const from = dialog.getByLabelText(/^Change it from/);
+    expect(
+      within(from)
+        .getAllByRole("option")
+        .map((one) => one.textContent)
+        .slice(0, 2),
+    ).toEqual(["Oct 25, 2026 on", "Nov 25, 2026 on"]);
+    fireEvent.change(from, { target: { value: "2026-12-01" } });
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "450.00" } });
+    press("Save budget");
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toEqual({
+      amount: "450.00",
+      appliesFrom: "2026-12-01",
+      expectedVersion: 4,
+    });
+    expect(
+      await screen.findByText(/^Groceries changes from Nov 25, 2026 on\. Every month before/),
+    ).toBeInTheDocument();
+  });
+
+  it("ends a budget with the month its last day is in, and a fund by the day it is needed", async () => {
+    const { writes, dialog } = await edit({
+      amountRule: "sinking_fund",
+      rollover: true,
+      targetAmount: "90",
+      targetDate: "2027-01-01",
+    });
+    const needed = dialog.getByLabelText(/^Needed by/);
+    expect(needed).toHaveValue("2026-12-25");
+    fireEvent.change(needed, { target: { value: "2027-02-01" } });
+    fireEvent.change(dialog.getByLabelText(/^Ends after/), { target: { value: "2027-02-25" } });
+    fireEvent.change(dialog.getByLabelText(/^Change it from/), { target: { value: "" } });
+    press("Save budget");
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toEqual({
+      activeTo: "2027-03-01",
+      targetAmount: "90.00",
+      targetDate: "2027-01-25",
+      expectedVersion: 4,
+    });
+  });
+
+  it("gives a fund an end without cutting it in two", async () => {
+    const { writes, dialog } = await edit({
+      amountRule: "sinking_fund",
+      rollover: true,
+      targetAmount: "90",
+      targetDate: "2027-01-01",
+    });
+    fireEvent.change(dialog.getByLabelText(/^Ends after/), { target: { value: "2027-02-24" } });
+    press("Save budget");
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toEqual({ activeTo: "2027-02-01", expectedVersion: 4 });
+  });
+
+  it("offers the month that has begun a week before the calendar's does", async () => {
+    vi.setSystemTime(new Date("2026-11-26T15:00:00Z"));
+    const { writes, dialog } = await edit();
+    const from = dialog.getByLabelText(/^Change it from/);
+    expect(within(from).getAllByRole("option")[0]).toHaveTextContent("Nov 25, 2026 on");
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "450.00" } });
+    press("Save budget");
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toMatchObject({ appliesFrom: "2026-12-01" });
+  });
+
+  it("is not told that somebody else made the change it made itself", async () => {
+    // Saved, and the answer to it was lost, so what is read back is this
+    // change: the same months, by the days a form shows for them.
+    const fund = { amountRule: "sinking_fund", rollover: true, targetAmount: "90" } as const;
+    const writes = serve({
+      ...some,
+      monthStarts: [{ firstMonth: "2020-01-01", day: 10 }],
+      plans: [plan({ ...fund, targetDate: "2027-01-01" })],
+      now: () => plan({ ...fund, activeTo: "2027-02-01", targetDate: "2027-02-01", version: 5 }),
+      write: () =>
+        Response.json(
+          { error: { code: "STALE_VERSION", message: "Changed.", details: {} } },
+          { status: 409 },
+        ),
+    });
+    await screen.findByRole("button", { name: /Actions for Groceries, / });
+    press(/Actions for Groceries, /);
+    press("Edit");
+    const dialog = within(await screen.findByRole("dialog", { name: "Budget for Groceries" }));
+    const type = (label: RegExp, value: string) =>
+      fireEvent.change(dialog.getByLabelText(label), { target: { value } });
+    type(/^Change it from/, "");
+    type(/^Ends after/, "2027-02-28");
+    type(/^Needed by/, "2027-03-05");
+    press("Save budget");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(writes).toHaveLength(1);
+  });
+
+  it("saves an amount over an end somebody else moved, which it says nothing about", async () => {
+    const writes = serve({
+      ...some,
+      monthStarts: [{ firstMonth: "2020-01-01", day: 10 }],
+      plans: [plan({ activeTo: "2027-02-01" })],
+      now: () => plan({ activeTo: "2027-06-01", version: 5 }),
+      write: ({ body }) =>
+        body.expectedVersion === 5
+          ? Response.json({ ...plan(), ...body })
+          : Response.json(
+              { error: { code: "STALE_VERSION", message: "Changed.", details: {} } },
+              { status: 409 },
+            ),
+    });
+    await screen.findByRole("button", { name: /Actions for Groceries, / });
+    press(/Actions for Groceries, /);
+    press("Edit");
+    const dialog = within(await screen.findByRole("dialog", { name: "Budget for Groceries" }));
+    fireEvent.change(dialog.getByLabelText(/^Change it from/), { target: { value: "" } });
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "450.00" } });
+    press("Save budget");
+    await waitFor(() =>
+      expect(writes.map(({ body }) => body)).toEqual([
+        { amount: "450.00", expectedVersion: 4 },
+        { amount: "450.00", expectedVersion: 5 },
+      ]),
+    );
+  });
+
+  it("asks whether an amount is for one month or from its first day on", async () => {
+    const writes = serve({ ...some, entries: [entry("2026-12-01", "550")] });
+    press("Set amount", await rowOf("Groceries", "Oct 25 – Nov 24, 2026"));
+    const dialog = within(screen.getByRole("dialog", { name: "Groceries, Oct 25 – Nov 24, 2026" }));
+    expect(dialog.getByRole("radio", { name: `Only ${november}` })).toBeChecked();
+    fireEvent.click(dialog.getByRole("radio", { name: "From Oct 25, 2026 on" }));
+    expect(dialog.getByText(/^The month of Nov 25 – Dec 24, 2026 keeps/)).toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "425.00" } });
+    press("Save amount", dialog);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toMatchObject({ appliesFrom: "2026-11-01" });
+    expect(
+      await screen.findByText("Groceries is $425.00 every month from Oct 25, 2026 on."),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no change from a month that is over, a week before the calendar's is", async () => {
+    vi.setSystemTime(new Date("2026-11-26T15:00:00Z"));
+    serve(some);
+    press("Set amount", await rowOf("Groceries", "Oct 25 – Nov 24, 2026"));
+    const dialog = within(screen.getByRole("dialog", { name: "Groceries, Oct 25 – Nov 24, 2026" }));
+    expect(dialog.queryByRole("radio")).toBeNull();
+  });
+
+  it("moves an amount for the month of the row it was started from", async () => {
+    const read: (string | null)[] = [];
+    const writes = serve({
+      ...some,
+      movesAsked: (query) => read.push(query.get("start")),
+      write: () => Response.json(moved(), { status: 201 }),
+    });
+    press("Move some to another budget", await rowOf("Groceries", "Oct 25 – Nov 24, 2026"));
+    const dialog = within(screen.getByRole("dialog", { name: `Move an amount in ${november}` }));
+    fireEvent.change(dialog.getByLabelText(/^Give it to/), {
+      target: { value: `category:${dining}` },
+    });
+    fireEvent.change(dialog.getByLabelText(/^Amount/), { target: { value: "50.00" } });
+    press("Move amount", dialog);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toMatchObject({ periodStart: "2026-11-01" });
+    expect(
+      await screen.findByText(new RegExp(`moved from Groceries to Dining for ${november}\\.`)),
+    ).toBeInTheDocument();
+    // The moves under the report begin where the first of its months does.
+    expect(read.at(-1)).toBe("2026-09-25");
+  });
+
+  it("names the amounts kept, and a move, by their days", async () => {
+    serve({
+      ...some,
+      entries: [entry("2026-12-01", "550")],
+      moves: [moved()],
+      write: () => Response.json(moved({ movedBack: true })),
+    });
+    const list = within(
+      await screen.findByRole("table", { name: "Amounts moved from one budget to another" }),
+    );
+    press("Move it back: $50.00 from Dining to Groceries, Oct 25 – Nov 24, 2026", list);
+    expect(
+      await screen.findByText(`$50.00 moved back from Dining to Groceries for ${november}.`),
+    ).toBeInTheDocument();
+    press("Move some to another budget", await rowOf("Groceries", "Oct 25 – Nov 24, 2026"));
+    const dialog = within(screen.getByRole("dialog", { name: `Move an amount in ${november}` }));
+    press("Cancel", dialog);
+    press(/Actions for Groceries, /);
+    press("Edit");
+    expect(
+      await screen.findByText(
+        "The month of Nov 25 – Dec 24, 2026 keeps the amount set for it alone, $550.00.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says how far a fund has got, and by which days it is needed", async () => {
+    const goal = {
+      targetAmount: "600",
+      dueDate: "2027-01-28",
+      repeatMonths: null,
+      nextDueDate: null,
+      saved: "100",
+      periodsLeft: 3,
+      perPeriod: "150",
+      paid: null,
+      previous: null,
+    };
+    const rows = [row({ categoryId: groceries, category: "Groceries", limit: "100", goal })];
+    serve({
+      ...some,
+      report: reportOf(period("2026-11-01", "2026-11-24", { start: "2026-10-25", rows })),
+    });
+    expect(
+      await screen.findByText(/reaches it by the month of Jan 25 – Feb 24, 2027\./),
+    ).toBeInTheDocument();
+  });
+
+  it("says when each standing budget runs, and the months set by hand", async () => {
+    serve({
+      ...some,
+      plans: [
+        plan(),
+        plan({ id: "b", targetName: "Dining", activeTo: "2026-12-01" }),
+        plan({ id: "c", targetName: "Gym", activeFrom: "2026-12-01", activeTo: "2026-12-01" }),
+        plan({
+          id: "d",
+          targetName: "Trip",
+          amountRule: "sinking_fund",
+          rollover: true,
+          targetAmount: "90",
+          targetDate: "2027-02-01",
+        }),
+      ],
+      entries: [entry("2026-12-01", "550")],
+    });
+    await screen.findByRole("button", {
+      name: /^Actions for Gym, .* Nov 25 – Dec 24, 2026 only$/,
+    });
+    screen.getByRole("button", {
+      name: "Remove the override for Groceries in Nov 25 – Dec 24, 2026, USD",
+    });
+    const text = (region: string) =>
+      screen.getByRole("region", { name: region }).textContent!.replaceAll("\u00a0", " ");
+    expect(text("Standing budgets")).toContain("Dec 25, 2025 onward");
+    expect(text("Standing budgets")).toContain("Dec 25, 2025 to Dec 24, 2026");
+    expect(text("Standing budgets")).toContain("Nov 25 – Dec 24, 2026 only");
+    expect(text("Standing budgets")).toContain("Saving $90.00 by Jan 25 – Feb 24, 2027");
+    expect(text("Amounts set for one period")).toContain("Nov 25 – Dec 24, 2026");
   });
 });
 

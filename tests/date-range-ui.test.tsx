@@ -8,6 +8,7 @@ import { DateRangeBar } from "../src/client/components.js";
 import { periodsBack, rangeForPreset, useDateRange } from "../src/client/date-range.js";
 import { BrowserRouter } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
+import { CALENDAR_MONTHS } from "../src/shared/periods.js";
 
 function visit(search: string) {
   window.history.replaceState(null, "", `/transactions${search}`);
@@ -236,12 +237,12 @@ describe("the first of the last few periods", () => {
   it("counts the period the day is in, and lands inside the one it names", () => {
     // From the 31st, because a month counted back from it by moving the date
     // alone lands in the month after the one meant, in every shorter one.
-    expect(periodsBack("month", "2026-03-31", 1)).toBe("2026-03-01");
-    expect(periodsBack("month", "2026-03-31", 2)).toBe("2026-02-01");
-    expect(periodsBack("month", "2026-03-31", 15)).toBe("2025-01-01");
-    expect(periodsBack("week", "2026-03-31", 3)).toBe("2026-03-16");
-    expect(periodsBack("quarter", "2026-03-31", 2)).toBe("2025-10-01");
-    expect(periodsBack("year", "2026-03-31", 4)).toBe("2023-01-01");
+    expect(periodsBack(CALENDAR_MONTHS, "month", "2026-03-31", 1)).toBe("2026-03-01");
+    expect(periodsBack(CALENDAR_MONTHS, "month", "2026-03-31", 2)).toBe("2026-02-01");
+    expect(periodsBack(CALENDAR_MONTHS, "month", "2026-03-31", 15)).toBe("2025-01-01");
+    expect(periodsBack(CALENDAR_MONTHS, "week", "2026-03-31", 3)).toBe("2026-03-16");
+    expect(periodsBack(CALENDAR_MONTHS, "quarter", "2026-03-31", 2)).toBe("2025-10-01");
+    expect(periodsBack(CALENDAR_MONTHS, "year", "2026-03-31", 4)).toBe("2023-01-01");
   });
 });
 

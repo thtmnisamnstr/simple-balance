@@ -21,9 +21,13 @@ import {
 import { fundDueFrom } from "../../shared/budget-funds.js";
 import {
   addPeriods,
+  isCalendarPeriod,
+  type MonthStarts,
+  periodAt,
+  periodNamed,
+  periodOf,
   periodsBetween,
-  periodsCovering,
-  periodStartOf,
+  periodsFrom,
   type Period,
 } from "../../shared/periods.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
@@ -60,7 +64,7 @@ import {
 } from "./helpers.js";
 import { AppError, conflict, notFound, staleVersion, validationError } from "./errors.js";
 import { getPreferences } from "./preferences.js";
-import { archivedExclusion, gridQuery, periodStartSql, withClause } from "./report-sql.js";
+import { archivedExclusion, periodBuckets, withClause } from "./report-sql.js";
 
 /**
  * Budgeting sits over the ledger and never inside it.
@@ -75,6 +79,21 @@ import { archivedExclusion, gridQuery, periodStartSql, withClause } from "./repo
  * says the amount. Otherwise nothing is budgeted, and the row reports what was
  * spent against no limit at all.
  */
+
+/**
+ * A period in a reply: what it is stored and asked for under, and the days it
+ * covers. The two agree for a month that starts on the 1st and for no other.
+ */
+export type PeriodView = { periodStart: string; start: string; end: string };
+
+export const periodView = (
+  monthStarts: MonthStarts,
+  unit: BudgetPeriodUnit,
+  of: string,
+): PeriodView => {
+  const { key, start, end } = periodAt(monthStarts, unit, of);
+  return { periodStart: key, start, end };
+};
 
 export type BudgetPlanView = {
   id: string;
@@ -94,14 +113,20 @@ export type BudgetPlanView = {
   currency: string;
   periodUnit: BudgetPeriodUnit;
   amount: string;
+  /** The key of the first period it covers, which is a month's own first day only on a calendar. */
   activeFrom: string;
   activeTo: string | null;
+  /** The first day it covers, and the last, or null while it runs on. */
+  start: string;
+  end: string | null;
   /** Whether the difference at the end of a period belongs to the next one. */
   rollover: boolean;
   rolloverCap: string | null;
   targetAmount: string | null;
   /** The period it is needed by, or for a fund that repeats the day it is first due. */
   targetDate: string | null;
+  /** That period and its days, for a program that has only the key of one. */
+  targetPeriod: PeriodView | null;
   /** How many months lie between one bill and the next, or null to save up once. */
   targetRepeatMonths: number | null;
   /** Periods a trailing average looks back over, or null for any other rule. */
@@ -129,10 +154,9 @@ export type BudgetEntryView = {
   targetName: string;
   currency: string;
   periodUnit: BudgetPeriodUnit;
-  periodStart: string;
   amount: string;
   version: number;
-};
+} & PeriodView;
 
 type BudgetPeriodRow = {
   categoryId: string | null;
@@ -337,7 +361,12 @@ const ZERO = "0";
  * the rule, and a second copy of that choice is one that could make a file say
  * a plan grows by a share of income when the page says it steps up.
  */
-export function planView(row: BudgetPlanRow, target: BudgetTargetName): BudgetPlanView {
+export function planView(
+  row: BudgetPlanRow,
+  target: BudgetTargetName,
+  monthStarts: MonthStarts,
+): BudgetPlanView {
+  const { periodUnit: unit, targetDate } = row;
   return {
     id: row.id,
     categoryId: row.categoryId,
@@ -350,10 +379,24 @@ export function planView(row: BudgetPlanRow, target: BudgetTargetName): BudgetPl
     amount: canonicalDecimal(row.amount),
     activeFrom: row.activeFrom,
     activeTo: row.activeTo,
+    start: periodAt(monthStarts, unit, row.activeFrom).start,
+    end: row.activeTo === null ? null : periodAt(monthStarts, unit, row.activeTo).end,
     rollover: row.rollover,
     rolloverCap: row.rolloverCap === null ? null : canonicalDecimal(row.rolloverCap),
     targetAmount: row.targetAmount === null ? null : canonicalDecimal(row.targetAmount),
-    targetDate: row.targetDate,
+    targetDate,
+    targetPeriod:
+      targetDate === null
+        ? null
+        : periodView(
+            monthStarts,
+            unit,
+            // The key of a period for a fund that saves up once, and a day in
+            // one for a bill that comes back.
+            row.targetRepeatMonths === null
+              ? targetDate
+              : periodOf(monthStarts, unit, targetDate).key,
+          ),
     targetRepeatMonths: row.targetRepeatMonths,
     lookbackPeriods: row.ruleLookback,
     // One stored column, two names, and the rule decides which one it answers
@@ -372,7 +415,11 @@ export function planView(row: BudgetPlanRow, target: BudgetTargetName): BudgetPl
   };
 }
 
-function entryView(row: BudgetEntryRow, target: BudgetTargetName): BudgetEntryView {
+function entryView(
+  row: BudgetEntryRow,
+  target: BudgetTargetName,
+  monthStarts: MonthStarts,
+): BudgetEntryView {
   return {
     id: row.id,
     categoryId: row.categoryId,
@@ -382,7 +429,7 @@ function entryView(row: BudgetEntryRow, target: BudgetTargetName): BudgetEntryVi
     targetName: target.name,
     currency: row.currency,
     periodUnit: row.periodUnit,
-    periodStart: row.periodStart,
+    ...periodView(monthStarts, row.periodUnit, row.periodStart),
     amount: canonicalDecimal(row.amount),
     version: row.version,
   };
@@ -443,20 +490,29 @@ export async function requireBudgetableTarget(
 
 /**
  * A period in a refusal, as a person reads one: "June 2026", "the week of Jun
- * 1, 2026". The stored dates are in the refusal's details, for a program.
+ * 1, 2026", and by its dates where a month's name would not say which days, "the
+ * month of May 25 – Jun 24, 2026". The stored dates are in the refusal's
+ * details, for a program.
  */
-export const periodInWords = (unit: BudgetPeriodUnit, start: string) => {
-  const [year, month, day] = start.split("-").map(Number);
+export const periodInWords = (
+  monthStarts: MonthStarts,
+  unit: BudgetPeriodUnit,
+  key: string,
+): string => {
+  const { start, end } = periodAt(monthStarts, unit, key);
+  const [from, to] = [start, end].map((date) => new Date(`${date}T00:00:00Z`)) as [Date, Date];
   const written = (options: Intl.DateTimeFormatOptions) =>
-    new Date(Date.UTC(year!, month! - 1, day!)).toLocaleDateString("en-US", {
-      year: "numeric",
-      timeZone: "UTC",
-      ...options,
-    });
-  if (unit === "month") return written({ month: "long" });
-  if (unit === "year") return String(year);
-  if (unit === "quarter") return `Q${Math.floor((month! - 1) / 3) + 1} ${year}`;
-  return `the week of ${written({ month: "short", day: "numeric" })}`;
+    new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "UTC", ...options });
+  const byDay = written({ month: "short", day: "numeric" });
+  if (unit === "week") return `the week of ${byDay.format(from)}`;
+  if (!isCalendarPeriod(unit, { start, end })) {
+    // The spaces around the dash are thin ones, which half of what prints a
+    // refusal shows as a box.
+    return `the ${unit} of ${byDay.formatRange(from, to).replace(/\s+/g, " ")}`;
+  }
+  if (unit === "month") return written({ month: "long" }).format(from);
+  if (unit === "year") return String(from.getUTCFullYear());
+  return `Q${Math.floor(from.getUTCMonth() / 3) + 1} ${from.getUTCFullYear()}`;
 };
 
 /**
@@ -471,6 +527,7 @@ export const periodInWords = (unit: BudgetPeriodUnit, start: string) => {
 async function assertNoOverlap(
   tx: DbTransaction,
   actor: Actor,
+  monthStarts: MonthStarts,
   target: {
     categoryId?: string | null;
     groupId?: string | null;
@@ -517,13 +574,12 @@ async function assertNoOverlap(
     // answers are to change the amount on the budget already there, or to set
     // an amount for this one period.
     const startsInSamePeriod = clash.activeFrom >= window.activeFrom;
+    const inWords = (key: string) => periodInWords(monthStarts, target.periodUnit, key);
     throw validationError(
       startsInSamePeriod
-        ? `That ${target.groupId != null ? "group" : "category"}'s budget already starts in ${periodInWords(target.periodUnit, clash.activeFrom)}, which is this period or later. Change that budget's amount instead, or set an amount for one period only.`
-        : `Another budget for this ${target.groupId != null ? "group" : "category"} already covers ${periodInWords(target.periodUnit, clash.activeFrom)}${
-            clash.activeTo
-              ? ` through ${periodInWords(target.periodUnit, clash.activeTo)}`
-              : " and every period after it"
+        ? `That ${target.groupId != null ? "group" : "category"}'s budget already starts in ${inWords(clash.activeFrom)}, which is this period or later. Change that budget's amount instead, or set an amount for one period only.`
+        : `Another budget for this ${target.groupId != null ? "group" : "category"} already covers ${inWords(clash.activeFrom)}${
+            clash.activeTo ? ` through ${inWords(clash.activeTo)}` : " and every period after it"
           }. Windows are whole periods, so end that one at the period before this one starts.`,
       {
         conflictingPlanId: clash.id,
@@ -548,6 +604,7 @@ const targetNameOf = (categoryName: string | null, groupName: string | null): Bu
     : { kind: "category", id: "", name: categoryName ?? "Unnamed" };
 
 export async function listBudgetPlans(actor: Actor) {
+  const { monthStarts } = await getPreferences(actor);
   const rows = await getDb()
     .select({
       plan: budgetPlans,
@@ -576,7 +633,9 @@ export async function listBudgetPlans(actor: Actor) {
       asc(budgetPlans.activeFrom),
       asc(budgetPlans.id),
     );
-  return rows.map((row) => planView(row.plan, targetNameOf(row.categoryName, row.groupName)));
+  return rows.map((row) =>
+    planView(row.plan, targetNameOf(row.categoryName, row.groupName), monthStarts),
+  );
 }
 
 export async function getBudgetPlan(actor: Actor, id: string) {
@@ -601,8 +660,20 @@ export async function getBudgetPlan(actor: Actor, id: string) {
     .where(and(eq(budgetPlans.id, id), eq(budgetPlans.userId, actor.userId)))
     .limit(1);
   if (!row) throw notFound("Budget not found");
-  return planView(row.plan, targetNameOf(row.categoryName, row.groupName));
+  const { monthStarts } = await getPreferences(actor);
+  return planView(row.plan, targetNameOf(row.categoryName, row.groupName), monthStarts);
 }
+
+const endsTooSoon = (
+  activeFrom: string,
+  activeTo: string,
+  inWords: (key: string) => string,
+  instead: string,
+) =>
+  validationError(
+    `A budget cannot end before it starts. This one runs from ${inWords(activeFrom)}, and ending it in ${inWords(activeTo)} would be earlier than that. ${instead}`,
+    { activeFrom, activeTo, fields: ["activeTo"] },
+  );
 
 export async function createBudgetPlan(
   actor: Actor,
@@ -614,6 +685,7 @@ export async function createBudgetPlan(
   return withTransaction(transaction, async (tx) => {
     await lockCategoryNamespace(tx, actor);
     const target = await requireBudgetableTarget(tx, actor, parsed);
+    const { monthStarts } = await getPreferences(actor, tx);
     // Snapped to the period, both ends. A window is asked for in days and
     // answered in periods, and leaving the two in different units was three
     // defects at once: a budget set on the 23rd covered nothing that month, a
@@ -621,10 +693,17 @@ export async function createBudgetPlan(
     // absorbed spending from the 28th, and a window living entirely inside one
     // period resolved nowhere while still blocking the plan that would have.
     // Snapping on the way in means the row says what it does.
-    const activeFrom = periodStartOf(parsed.periodUnit, parsed.activeFrom);
-    const activeTo = parsed.activeTo ? periodStartOf(parsed.periodUnit, parsed.activeTo) : null;
-    await assertNoOverlap(tx, actor, parsed, { activeFrom, activeTo });
-    const carry = resolveCarry(parsed.periodUnit, activeFrom, {
+    const keyOf = (date: string) => periodNamed(monthStarts, parsed.periodUnit, date).key;
+    const activeFrom = keyOf(parsed.activeFrom);
+    const activeTo = parsed.activeTo ? keyOf(parsed.activeTo) : null;
+    // The schema has compared the two dates as they were sent, and one of them
+    // may name a month by its key and the other a day in the month before it.
+    if (activeTo !== null && activeTo < activeFrom) {
+      const inWords = (key: string) => periodInWords(monthStarts, parsed.periodUnit, key);
+      throw endsTooSoon(activeFrom, activeTo, inWords, "Choose a later end.");
+    }
+    await assertNoOverlap(tx, actor, monthStarts, parsed, { activeFrom, activeTo });
+    const carry = resolveCarry(monthStarts, parsed.periodUnit, activeFrom, {
       rollover: parsed.rollover ?? false,
       rolloverCap: parsed.rolloverCap ?? null,
       targetAmount: parsed.targetAmount ?? null,
@@ -654,7 +733,7 @@ export async function createBudgetPlan(
       entityId: created.id,
       after: created,
     });
-    return planView(created, target);
+    return planView(created, target, monthStarts);
   });
 }
 
@@ -756,21 +835,21 @@ export async function updateBudgetPlan(
       throw staleVersion({ currentVersion: before.version });
     }
     const target = await requireBudgetableTarget(tx, actor, before);
+    const { monthStarts, timezone } = await getPreferences(actor, tx);
+    const keyOf = (date: string) => periodNamed(monthStarts, before.periodUnit, date).key;
+    const inWords = (key: string) => periodInWords(monthStarts, before.periodUnit, key);
     const splitAt =
       parsed.appliesFrom === undefined
         ? null
-        : await changesFrom(
-            tx,
-            actor,
-            before,
-            periodStartOf(before.periodUnit, parsed.appliesFrom),
-          );
+        : changesFrom(before, keyOf(parsed.appliesFrom), {
+            running: periodOf(monthStarts, before.periodUnit, todayIn(timezone)).key,
+            inWords,
+          });
     // What the row says of the periods being changed, which for a change from
     // one of them on is not always what it says of its first.
-    const stands = splitAt === null ? before : await asItStandsIn(tx, actor, before, splitAt);
-    const activeFrom = parsed.activeFrom
-      ? periodStartOf(before.periodUnit, parsed.activeFrom)
-      : stands.activeFrom;
+    const stands =
+      splitAt === null ? before : await asItStandsIn(tx, actor, monthStarts, before, splitAt);
+    const activeFrom = parsed.activeFrom ? keyOf(parsed.activeFrom) : stands.activeFrom;
     // Absent leaves the end alone, null takes it off, a date moves it. The same
     // three-way patch the templates already use, so it reads the same way.
     const activeTo =
@@ -778,16 +857,14 @@ export async function updateBudgetPlan(
         ? before.activeTo
         : parsed.activeTo === null
           ? null
-          : periodStartOf(before.periodUnit, parsed.activeTo);
+          : keyOf(parsed.activeTo);
     if (activeTo !== null && activeTo < activeFrom) {
-      throw validationError(
-        `A budget cannot end before it starts. This one runs from ${periodInWords(before.periodUnit, activeFrom)}, and ending it in ${periodInWords(before.periodUnit, activeTo)} would be earlier than that. Choose a later end, or delete the budget.`,
-        { activeFrom, activeTo, fields: ["activeTo"] },
-      );
+      throw endsTooSoon(activeFrom, activeTo, inWords, "Choose a later end, or delete the budget.");
     }
     await assertNoOverlap(
       tx,
       actor,
+      monthStarts,
       {
         categoryId: before.categoryId,
         groupId: before.groupId,
@@ -802,12 +879,19 @@ export async function updateBudgetPlan(
     // and the schema cannot see that: it reads the patch and the patch alone.
     const targetAmount =
       parsed.targetAmount === undefined ? before.targetAmount : (parsed.targetAmount ?? null);
-    const carry = resolveCarry(before.periodUnit, activeFrom, {
+    const carry = resolveCarry(monthStarts, before.periodUnit, activeFrom, {
       rollover: parsed.rollover ?? before.rollover,
       rolloverCap:
         parsed.rolloverCap === undefined ? before.rolloverCap : (parsed.rolloverCap ?? null),
       targetAmount,
       targetDate: parsed.targetDate === undefined ? stands.targetDate : (parsed.targetDate ?? null),
+      // One that saves up once stores a period, and a client that read it sends
+      // the same date back. Read as a day, the first of a month that starts on
+      // the 10th belongs to the month before, and every save would have moved
+      // the fund a month earlier.
+      targetIsPeriod:
+        before.targetRepeatMonths === null &&
+        (parsed.targetDate === undefined || parsed.targetDate === before.targetDate),
       // Goes with the target it is about. A client from before funds could
       // repeat takes a target off by naming its two halves and nothing else,
       // and refusing that over a field it has never heard of would leave it
@@ -852,7 +936,7 @@ export async function updateBudgetPlan(
     if (
       patchChangesNothing(stands, next, ["amount", "rolloverCap", "targetAmount", "rulePercent"])
     ) {
-      return planView(before, target);
+      return planView(before, target, monthStarts);
     }
     const [updated] = await tx
       .update(budgetPlans)
@@ -880,7 +964,7 @@ export async function updateBudgetPlan(
       before,
       after: updated,
     });
-    if (splitAt === null) return planView(updated, target);
+    if (splitAt === null) return planView(updated, target, monthStarts);
     const takesOver = await insertPlan(tx, {
       userId: actor.userId,
       categoryId: before.categoryId,
@@ -896,7 +980,7 @@ export async function updateBudgetPlan(
       before,
       after: takesOver,
     });
-    return planView(takesOver, target);
+    return planView(takesOver, target, monthStarts);
   });
 }
 
@@ -909,10 +993,11 @@ export async function updateBudgetPlan(
  * changed: the reason for asking is to leave what happened alone, and
  * somebody who does mean the past can say nothing about when.
  */
-async function changesFrom(tx: DbTransaction, actor: Actor, plan: BudgetPlanRow, from: string) {
-  const { timezone } = await getPreferences(actor, tx);
-  const running = periodStartOf(plan.periodUnit, todayIn(timezone));
-  const inWords = (key: string) => periodInWords(plan.periodUnit, key);
+function changesFrom(
+  plan: BudgetPlanRow,
+  from: string,
+  { running, inWords }: { running: string; inWords: (key: string) => string },
+) {
   if (from < running) {
     throw validationError(
       `${sentenceStart(inWords(from))} is over, and a change can start in ${inWords(running)} or later. To change every period this budget covers, finished ones too, leave out when the change starts.`,
@@ -943,6 +1028,7 @@ const sentenceStart = (words: string) => words.charAt(0).toUpperCase() + words.s
 async function asItStandsIn(
   tx: DbTransaction,
   actor: Actor,
+  monthStarts: MonthStarts,
   plan: BudgetPlanRow,
   key: string,
 ): Promise<BudgetPlanRow> {
@@ -951,25 +1037,34 @@ async function asItStandsIn(
     ...plan,
     activeFrom: key,
     amount:
-      plan.amountRule === "incremental" ? await steppedAmountIn(tx, actor, plan, key) : plan.amount,
+      plan.amountRule === "incremental"
+        ? await steppedAmountIn(tx, actor, monthStarts, plan, key)
+        : plan.amount,
     targetDate:
       targetDate !== null && targetRepeatMonths !== null
-        ? fundDueFrom(plan.periodUnit, { targetDate, targetRepeatMonths }, key)!.date
+        ? fundDueFrom(monthStarts, plan.periodUnit, { targetDate, targetRepeatMonths }, key)!.date
         : targetDate,
   };
 }
 
 /** What a stepping budget comes to in one period, through any amounts set by hand on the way. */
-async function steppedAmountIn(tx: DbTransaction, actor: Actor, plan: BudgetPlanRow, key: string) {
+async function steppedAmountIn(
+  tx: DbTransaction,
+  actor: Actor,
+  monthStarts: MonthStarts,
+  plan: BudgetPlanRow,
+  key: string,
+) {
   const [budget] = await readBudgets(tx, actor, {
     subject: subjectOf(plan),
     currency: plan.currency,
     periodUnit: plan.periodUnit,
   });
   const folded = foldBudget(
+    monthStarts,
     plan.periodUnit,
     [plan],
-    periodsCovering(plan.periodUnit, plan.activeFrom, key),
+    periodsFrom(monthStarts, plan.periodUnit, plan.activeFrom, key),
     (period) => ({
       // A step reads what was budgeted and nothing that happened.
       spent: ZERO,
@@ -1034,6 +1129,7 @@ export async function deleteBudgetPlan(
  * somebody picked the words from a list.
  */
 function resolveCarry(
+  monthStarts: MonthStarts,
   periodUnit: BudgetPeriodUnit,
   activeFrom: string,
   input: {
@@ -1041,6 +1137,8 @@ function resolveCarry(
     rolloverCap: string | null;
     targetAmount: string | null;
     targetDate: string | null;
+    /** Whether that is the key of the period it is needed by, and not a day in it. */
+    targetIsPeriod?: boolean;
     targetRepeatMonths: number | null;
     lookbackPeriods: number | null;
     percentOfPrevious: string | null;
@@ -1074,17 +1172,24 @@ function resolveCarry(
   }
   // Snapped like both ends of the window, and for the same reason: a fund
   // divides what is left by the periods left, so the date it is needed by has
-  // to be one of them. Any day inside a period names that period.
+  // to be one of them. Any day inside a period names that period, and here the
+  // first of a month is a day like any other: somebody whose month starts on the
+  // 10th and who needs the money on 1 February needs it in the month before.
   //
   // One that comes back keeps the day. The dates after the first are counted
   // from it, so rounding it to a Monday would put a bill due on the 20th in the
   // week of the 14th for good.
-  const targetPeriod = input.targetDate ? periodStartOf(periodUnit, input.targetDate) : null;
-  const targetDate = input.targetRepeatMonths === null ? targetPeriod : input.targetDate;
-  if (targetPeriod !== null && targetPeriod < activeFrom) {
+  const targetPeriod =
+    input.targetDate === null
+      ? null
+      : (input.targetIsPeriod ? periodAt : periodOf)(monthStarts, periodUnit, input.targetDate);
+  const targetDay = input.targetIsPeriod ? (targetPeriod?.start ?? null) : input.targetDate;
+  const targetDate = input.targetRepeatMonths === null ? (targetPeriod?.key ?? null) : targetDay;
+  if (targetPeriod !== null && targetPeriod.key < activeFrom) {
+    const inWords = (key: string) => periodInWords(monthStarts, periodUnit, key);
     throw validationError(
-      `A sinking fund cannot be needed before it starts saving. This one starts in ${periodInWords(periodUnit, activeFrom)} and is needed by ${periodInWords(periodUnit, targetPeriod)}.`,
-      { activeFrom, targetDate: targetPeriod, fields: ["targetDate"] },
+      `A sinking fund cannot be needed before it starts saving. This one starts in ${inWords(activeFrom)} and is needed by ${inWords(targetPeriod.key)}.`,
+      { activeFrom, targetDate: targetPeriod.key, fields: ["targetDate"] },
     );
   }
   // The rest are shared, because an import previews the budgets it is about
@@ -1185,7 +1290,8 @@ export async function setBudgetEntry(
   return withTransaction(transaction, async (tx) => {
     await lockCategoryNamespace(tx, actor);
     const target = await requireBudgetableTarget(tx, actor, parsed);
-    const periodStart = periodStartOf(parsed.periodUnit, parsed.periodStart);
+    const { monthStarts } = await getPreferences(actor, tx);
+    const periodStart = periodNamed(monthStarts, parsed.periodUnit, parsed.periodStart).key;
     const [before] = await tx
       .select()
       .from(budgetEntries)
@@ -1224,7 +1330,7 @@ export async function setBudgetEntry(
         entityId: created.id,
         after: created,
       });
-      return entryView(created, target);
+      return entryView(created, target, monthStarts);
     }
 
     if (parsed.expectedVersion === undefined) {
@@ -1236,7 +1342,7 @@ export async function setBudgetEntry(
       throw staleVersion({ currentVersion: before.version });
     }
     if (patchChangesNothing(before, { amount: parsed.amount }, ["amount"])) {
-      return entryView(before, target);
+      return entryView(before, target, monthStarts);
     }
     const updated = await writeBudgetEntry(tx, actor, { ...before, amount: parsed.amount });
     await writeAudit(tx, actor, {
@@ -1246,7 +1352,7 @@ export async function setBudgetEntry(
       before,
       after: updated,
     });
-    return entryView(updated, target);
+    return entryView(updated, target, monthStarts);
   });
 }
 
@@ -1286,6 +1392,7 @@ export async function deleteBudgetEntry(
 }
 
 export async function listBudgetEntries(actor: Actor) {
+  const { monthStarts } = await getPreferences(actor);
   const rows = await getDb()
     .select({
       entry: budgetEntries,
@@ -1312,7 +1419,9 @@ export async function listBudgetEntries(actor: Actor) {
       asc(categoryGroups.name),
       asc(budgetEntries.id),
     );
-  return rows.map((row) => entryView(row.entry, targetNameOf(row.categoryName, row.groupName)));
+  return rows.map((row) =>
+    entryView(row.entry, targetNameOf(row.categoryName, row.groupName), monthStarts),
+  );
 }
 
 /**
@@ -1331,8 +1440,8 @@ export async function listBudgetEntries(actor: Actor) {
  * to zero, so each falls out of summing signed postings. A transfer cannot
  * appear because it has no expense-side posting to sum.
  *
- * The grid comes from the same `date_trunc` and `generate_series` the reports
- * use, so a limit and its actual cannot land on different periods.
+ * The grid comes from the same `periodBuckets` the reports use, so a limit and
+ * its actual cannot land on different periods.
  *
  * And every figure stops at today in the person's own timezone, like every
  * other figure in the product, because money dated tomorrow has not moved.
@@ -1340,7 +1449,7 @@ export async function listBudgetEntries(actor: Actor) {
 export async function getBudgetReport(actor: Actor, input: unknown): Promise<BudgetReportView> {
   const parsed = budgetReportQuerySchema.parse(input);
   assertRangeInOrder(parsed);
-  const { timezone } = await getPreferences(actor);
+  const { timezone, monthStarts } = await getPreferences(actor);
   const today = todayIn(timezone);
   const requestedEnd = parsed.end ?? today;
   const asOf = requestedEnd < today ? requestedEnd : today;
@@ -1350,7 +1459,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   // the wrong answer arrived at silently and on the path most people take. A
   // start that was asked for is honored as it stands, the way every other
   // report clips to the window rather than to the period.
-  const start = parsed.start ?? periodStartOf(parsed.periodUnit, asOf);
+  const start = parsed.start ?? periodOf(monthStarts, parsed.periodUnit, asOf).start;
   if (start > asOf) {
     return {
       periodUnit: parsed.periodUnit,
@@ -1366,25 +1475,28 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   // far back the rest of this has to look. A report with none of them costs
   // exactly what it did before: one query over the periods asked for.
   const carrying = await rolloverPlans(actor, parsed.periodUnit);
-  const foldFrom =
-    carrying.length === 0
-      ? start
-      : carrying.map((plan) => plan.activeFrom).reduce((a, b) => (a < b ? a : b), start);
+  const unit = parsed.periodUnit;
+  // The first period actually being reported, by its key and not by the date
+  // that was asked for. `start` may be any day inside its period — that is the
+  // whole point of a grid of whole periods — so comparing the two as strings
+  // dropped the first period of every report whose start was not the first of a
+  // month.
+  const firstReported = periodOf(monthStarts, unit, start).key;
+  const lastReported = periodOf(monthStarts, unit, asOf).key;
+  const foldFrom = carrying
+    .map((plan) => plan.activeFrom)
+    .reduce((a, b) => (a < b ? a : b), firstReported);
 
   // The same ceiling the reports draw, and for the same reason: a decade of
   // weeks is thousands of periods nobody can read and a reply nobody wants to
   // hold in memory, and over MCP it is megabytes of context.
-  const unit = parsed.periodUnit;
-  if (
-    periodsBetween(unit, periodStartOf(unit, start), periodStartOf(unit, asOf)) >=
-    MAX_REPORT_BUCKETS
-  ) {
+  if (periodsBetween(unit, firstReported, lastReported) >= MAX_REPORT_BUCKETS) {
     throw validationError(
       `That range needs more than ${MAX_REPORT_BUCKETS} ${unit} periods, which is the most a budget report will draw. Ask for a coarser period or a shorter range.`,
       { limit: MAX_REPORT_BUCKETS },
     );
   }
-  const reported = periodsCovering(unit, start, asOf);
+  const reported = periodsFrom(monthStarts, unit, firstReported, lastReported);
   // The day the figures actually stop at, which is the end of the last period
   // shown or today, whichever comes first. Not the end that was asked for:
   // whole periods mean a range ending on the tenth still counts the whole
@@ -1396,28 +1508,24 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   // Every period the carry has to be folded over: the ones being reported, and
   // the ones before them that the carry came through. Bounded, and the bound is
   // reported rather than assumed — see `MAX_ROLLOVER_PERIODS`.
-  const foldPeriods = periodsCovering(unit, foldFrom, countedTo);
-  // The first period actually being reported, which is a period start and not
-  // the date that was asked for. `start` may be any day inside its period —
-  // that is the whole point of a grid of whole periods — so comparing the two
-  // as strings dropped the first period of every report whose start was not the
-  // first of a month.
-  const firstReported = reported[0]?.key ?? start;
+  const foldPeriods = periodsFrom(monthStarts, unit, foldFrom, lastReported);
   const clipped = foldPeriods.length > MAX_ROLLOVER_PERIODS + reported.length;
   const folded = foldPeriods.slice(-(MAX_ROLLOVER_PERIODS + reported.length));
-  const queryStart = folded[0]?.start ?? start;
+  const { key: firstKey, start: queryStart } = folded[0]!;
+  const startOf = new Map(folded.map((period) => [period.key, period.start]));
+  const buckets = periodBuckets(monthStarts, unit, queryStart, asOf);
 
   const result = await getDb().execute(sql`
     ${withClause(
       archived.cte,
-      sql`grid as (${gridQuery(parsed.periodUnit, queryStart, asOf)})`,
+      sql`grid as (${buckets.grid})`,
       // The zero filter below belongs to the unbudgeted branch alone. A
       // budgeted category that was never spent on is the row this page exists
       // to show, so the budgeted branch keeps its zeroes; a category that only
       // ever appears because money moved has nothing to say once that money
       // nets to nothing, and leaving it in accumulated a phantom row for every
       // deleted entry and every collapsed split.
-      spendingCte(actor.userId, unit, { from: queryStart, to: countedTo }, archived),
+      spendingCte(actor.userId, buckets, { from: queryStart, to: countedTo }, archived),
       // The amount each budgeted category is allowed in each period: the entry
       // if there is one, otherwise the plan whose window covers the period.
       // A budget names a category or a group, and both travel through here the
@@ -1538,7 +1646,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
     if (!period) {
       period = {
         periodStart,
-        start: periodStart,
+        start: startOf.get(periodStart)!,
         end: periodEnd,
         // Against today, never against the end that was asked for. A July
         // requested to the 10th is still a July that finished six weeks ago,
@@ -1606,10 +1714,11 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   const income = await incomeByPeriod(
     getDb(),
     actor,
+    monthStarts,
     unit,
     // One period earlier than the fold's first, because a share-of-income
-    // plan's first period asks about the calendar period before it.
-    { from: addPeriods(unit, queryStart, -1), to: countedTo },
+    // plan's first period asks about the period before it.
+    { from: addPeriods(unit, firstKey, -1), to: countedTo },
     archived,
   );
   for (const period of periods.values()) {
@@ -1649,10 +1758,10 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
   // window. A correlated subquery per period would have been the obvious
   // alternative and is the shape this repository prices out of its reports.
   const perimeterRows = await getDb().execute(sql`
-    with grid as (${gridQuery(parsed.periodUnit, queryStart, asOf)}),
+    with grid as (${buckets.grid}),
     deltas as (
       select
-        greatest(${periodStartSql(unit, sql`p.date`)}, ${queryStart}::date) as bucket,
+        greatest(${buckets.keyOf(sql`p.date`)}, ${firstKey}::date) as bucket,
         p.currency as currency,
         sum(p.amount) as delta
       from posting p
@@ -1684,8 +1793,8 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
     perimeter.set(`${String(row.period_start)}:${String(row.currency)}`, String(row.balance));
   }
 
-  const movedOut = await movedOutByPeriod(getDb(), actor, unit, {
-    from: queryStart,
+  const movedOut = await movedOutByPeriod(getDb(), actor, monthStarts, unit, {
+    from: firstKey,
     to: countedTo,
   });
   for (const period of periods.values()) {
@@ -1702,7 +1811,7 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
       period.rows = period.rows.filter((row) => row.limit !== null);
     }
   }
-  foldRollover(periods, folded, carrying, parsed.periodUnit, income);
+  foldRollover(periods, folded, carrying, monthStarts, unit, income);
   sumChildBudgets(periods, groups, membership);
   allocateByPriority(periods);
 
@@ -2031,6 +2140,7 @@ function foldRollover(
   periods: Map<string, BudgetPeriodView>,
   ordered: readonly Period[],
   carrying: readonly CarryingPlan[],
+  monthStarts: MonthStarts,
   unit: BudgetPeriodUnit,
   income: ReadonlyMap<string, string>,
 ) {
@@ -2055,7 +2165,7 @@ function foldRollover(
         ? view?.groups.find((candidate) => candidate.groupId === targetId)
         : view?.rows.find((candidate) => candidate.categoryId === targetId);
     };
-    const folded = foldBudget(unit, plans, ordered, (period) => {
+    const folded = foldBudget(monthStarts, unit, plans, ordered, (period) => {
       const row = rowIn(period);
       return {
         spent: row?.actual ?? ZERO,

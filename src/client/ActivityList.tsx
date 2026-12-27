@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useRef, type ReactNode } from "react";
 import { Bot, CalendarClock, History, Monitor, Terminal } from "lucide-react";
-import { budgetPeriodUnits, type ActorSource } from "../shared/domain.js";
+import { budgetPeriodUnits, type ActorSource, type BudgetPeriodUnit } from "../shared/domain.js";
 import { listed } from "../shared/names.js";
+import { CALENDAR_MONTHS, type MonthStarts } from "../shared/periods.js";
 import { agentPath } from "./agent-access.js";
 import {
   api,
@@ -13,9 +14,10 @@ import {
   type CategoryGroup,
   type Page,
 } from "./api.js";
-import { periodInSentence } from "./budget-display.js";
+import { periodInSentence, startInSentence } from "./budget-display.js";
 import { Alert, Badge, Button, formatCount, Skeleton } from "./components.js";
 import { formatTimestamp, roundedMoney } from "./money.js";
+import { useMonthStarts } from "./month-starts.js";
 import { Link } from "./router.js";
 import { useTimezone } from "./timezone.js";
 
@@ -172,13 +174,20 @@ function payeeMerge({ before, after }: Partial<Pick<AuditEvent, "before" | "afte
 }
 
 /** The period a budget's snapshot names, as a sentence says it. */
-function periodOfSnapshot(unit: unknown, start: unknown): string | null {
+function periodOfSnapshot(
+  unit: unknown,
+  key: unknown,
+  say: (unit: BudgetPeriodUnit, key: string) => string,
+): string | null {
   const known = budgetPeriodUnits.find((one) => one === unit);
-  return known && typeof start === "string" ? periodInSentence(known, start) : null;
+  return known && typeof key === "string" ? say(known, key) : null;
 }
 
 /** How much went from which budget to which, and for when. */
-function budgetMove({ operation, after }: Pick<AuditEvent, "operation" | "after">) {
+function budgetMove(
+  { operation, after }: Pick<AuditEvent, "operation" | "after">,
+  monthStarts: MonthStarts,
+) {
   const move = after as {
     amount?: unknown;
     currency?: unknown;
@@ -187,7 +196,9 @@ function budgetMove({ operation, after }: Pick<AuditEvent, "operation" | "after"
     from?: { name?: unknown };
     to?: { name?: unknown };
   } | null;
-  const when = periodOfSnapshot(move?.periodUnit, move?.periodStart);
+  const when = periodOfSnapshot(move?.periodUnit, move?.periodStart, (unit, key) =>
+    periodInSentence(monthStarts, unit, key),
+  );
   if (!move || !when || typeof move.amount !== "string" || !move.from || !move.to) return null;
   const amount = roundedMoney(move.amount, String(move.currency));
   const [from, to] = [move.from, move.to].map(({ name }) => `“${shortened(String(name))}”`);
@@ -197,10 +208,15 @@ function budgetMove({ operation, after }: Pick<AuditEvent, "operation" | "after"
 }
 
 /** Which period a budget's change starts in, which is the whole of what sets it apart. */
-function changedFrom({ operation, after }: Pick<AuditEvent, "operation" | "after">) {
+function changedFrom(
+  { operation, after }: Pick<AuditEvent, "operation" | "after">,
+  monthStarts: MonthStarts,
+) {
   if (operation !== "budgetPlan.changeFrom") return null;
   const plan = after as { periodUnit?: unknown; activeFrom?: unknown } | null;
-  const when = periodOfSnapshot(plan?.periodUnit, plan?.activeFrom);
+  const when = periodOfSnapshot(plan?.periodUnit, plan?.activeFrom, (unit, key) =>
+    startInSentence(monthStarts, unit, key),
+  );
   return when && `changed from ${when} on`;
 }
 
@@ -219,17 +235,21 @@ export function activitySentence(
     Partial<Pick<AuditEvent, "before" | "after">>,
   /** What each category, group and account is called, by id, for a line about one of them. */
   names?: ReadonlyMap<string, string>,
+  /** The days months start on where this is read, for the ones a budget names. */
+  monthStarts: MonthStarts = CALENDAR_MONTHS,
 ) {
   const merged =
     event.entityType === "payee" && event.operation === "merge" ? payeeMerge(event) : null;
   if (merged) return merged;
   const { operation: written, after = null } = event;
   const moved =
-    event.entityType === "budget_move" ? budgetMove({ operation: written, after }) : null;
+    event.entityType === "budget_move"
+      ? budgetMove({ operation: written, after }, monthStarts)
+      : null;
   if (moved) return moved;
   const operation = event.operation.slice(event.operation.lastIndexOf(".") + 1);
   const verb =
-    changedFrom({ operation: written, after }) ??
+    changedFrom({ operation: written, after }, monthStarts) ??
     operationWords[operation] ??
     operation
       .replace(/([a-z])([A-Z])/g, "$1 $2")
@@ -264,6 +284,7 @@ export function ActivityList({
   empty: ReactNode;
 }) {
   const timezone = useTimezone();
+  const monthStarts = useMonthStarts();
   const events = useInfiniteQuery({
     queryKey: ["audit-events", { clientId, transactionId }],
     initialPageParam: undefined as string | undefined,
@@ -347,7 +368,7 @@ export function ActivityList({
                 <Icon size={17} />
               </span>
               <div>
-                <strong>{activitySentence(event, names)}</strong>
+                <strong>{activitySentence(event, names, monthStarts)}</strong>
                 <small>
                   {/* In the account's stored timezone, not the browser's:
                     an audit trail read while traveling must agree with

@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { FlowReportName, ReportBucket } from "../../shared/domain.js";
+import { addPeriods, type MonthStarts, periodAt, periodsCovering } from "../../shared/periods.js";
 
 export const idList = (ids: readonly string[]) =>
   sql.join(
@@ -258,29 +259,66 @@ const PERIOD_UNITS: Record<Exclude<ReportBucket, "none">, SQL> = {
   year: sql`'year'`,
 };
 
-/**
- * The first day of the period a date falls in, as SQL.
- *
- * The queries' own answer to what `periodStartOf` in `src/shared/periods.ts`
- * answers everywhere else, and the one expression that spells it: a figure is
- * bucketed by this and looked up by that, so the two are held to each other by
- * `tests/integration/periods.integration.test.ts`.
- */
-export const periodStartSql = (bucket: Exclude<ReportBucket, "none">, date: SQL): SQL =>
-  sql`date_trunc(${PERIOD_UNITS[bucket]}, ${date})::date`;
+export type PeriodBuckets = {
+  /** The key of the period a date falls in. */
+  keyOf: (date: SQL) => SQL;
+  /** A row for each period, `bucket_start` its key and `period_end` its last day. */
+  grid: SQL;
+};
 
-export function gridQuery(bucket: ReportBucket, start: string, asOf: string): SQL {
+/**
+ * The periods from one day to another, as SQL.
+ *
+ * The queries' own answer to what `periodOf` in `src/shared/periods.ts` answers
+ * everywhere else, and the one expression that spells it: a figure is bucketed
+ * by this and looked up by that, so the two are held to each other by
+ * `tests/integration/periods.integration.test.ts`.
+ *
+ * A calendar's month is one PostgreSQL can work out for itself, and somebody
+ * who never chose a day has the query they always had. Any other month depends
+ * on a history no expression knows, so the periods are worked out here and sent
+ * as two lists, and a date is looked up in them. One outside them has no
+ * period, which is why the list of starts ends with the day after the last.
+ */
+export function periodBuckets(
+  monthStarts: MonthStarts,
+  bucket: ReportBucket,
+  from: string,
+  to: string,
+): PeriodBuckets {
   if (bucket === "none") {
-    return sql`select ${start}::date as bucket_start, ${asOf}::date as period_end`;
+    return {
+      keyOf: () => sql`${from}::date`,
+      grid: sql`select ${from}::date as bucket_start, ${to}::date as period_end`,
+    };
   }
-  return sql`
+  if (bucket === "week" || monthStarts.length === 0) {
+    return {
+      keyOf: (date) => sql`date_trunc(${PERIOD_UNITS[bucket]}, ${date})::date`,
+      grid: sql`
     select
       b.bucket::date as bucket_start,
       (b.bucket + ${PERIOD_STEPS[bucket]} - interval '1 day')::date as period_end
     from generate_series(
-      date_trunc(${PERIOD_UNITS[bucket]}, ${start}::date),
-      date_trunc(${PERIOD_UNITS[bucket]}, ${asOf}::date),
+      date_trunc(${PERIOD_UNITS[bucket]}, ${from}::date),
+      date_trunc(${PERIOD_UNITS[bucket]}, ${to}::date),
       ${PERIOD_STEPS[bucket]}
     ) as b(bucket)
-  `;
+  `,
+    };
+  }
+  const periods = periodsCovering(monthStarts, bucket, from, to);
+  const dates = (of: readonly string[]) => sql`${`{${of.join(",")}}`}::date[]`;
+  const keys = dates(periods.map(({ key }) => key));
+  const ends = dates(periods.map(({ end }) => end));
+  const bounds = dates([
+    ...periods.map(({ start }) => start),
+    ...periods
+      .slice(-1)
+      .map(({ key }) => periodAt(monthStarts, bucket, addPeriods(bucket, key, 1)).start),
+  ]);
+  return {
+    keyOf: (date) => sql`(${keys})[width_bucket(${date}, ${bounds})]`,
+    grid: sql`select b.bucket_start, b.period_end from unnest(${keys}, ${ends}) as b(bucket_start, period_end)`,
+  };
 }

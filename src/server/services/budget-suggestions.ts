@@ -2,14 +2,22 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Actor, BudgetPeriodUnit, BudgetSubjectKind } from "../../shared/domain.js";
 import { compareCurrencies } from "../../shared/domain.js";
 import { dueDateAfter } from "../../shared/budget-funds.js";
-import { addPeriods, periodOf, periodsBetween, periodsCovering } from "../../shared/periods.js";
+import {
+  addPeriods,
+  type Period,
+  periodAt,
+  periodOf,
+  periodsBetween,
+  periodsFrom,
+} from "../../shared/periods.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { categories, transactions } from "../db/schema.js";
 import { readBudgets, readGroups } from "./budget-facts.js";
+import { periodView, type PeriodView } from "./budgets.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
-import { periodStartSql } from "./report-sql.js";
+import { periodBuckets } from "./report-sql.js";
 
 /**
  * What somebody has really been spending, as budgets they could set.
@@ -43,7 +51,7 @@ export type BudgetSuggestion = {
   currency: string;
   /** What it came to, over every month counted and not only the ones it was spent in. */
   average: string;
-  highest: { amount: string; periodStart: string };
+  highest: { amount: string } & PeriodView;
   /** How many of the months counted had spending in them. */
   monthsWithSpending: number;
   /** A monthly amount: the average, at the currency's own precision. */
@@ -51,7 +59,7 @@ export type BudgetSuggestion = {
   /** What to save up instead, for a bill that comes a few times a year. */
   fund: SuggestedFund | null;
   /** The standing budgets it already has now or later, which this offers nothing beside. */
-  budgets: { id: string; periodUnit: BudgetPeriodUnit; activeFrom: string }[];
+  budgets: { id: string; periodUnit: BudgetPeriodUnit; activeFrom: string; start: string }[];
   /** The group it is in, when that group holds a budget that already covers it. */
   coveredBy: { groupId: string; name: string } | null;
 };
@@ -62,7 +70,7 @@ export type BudgetSuggestionsView = {
   start: string | null;
   end: string | null;
   /** The month a budget set up from this would start in. */
-  startsIn: string;
+  startsIn: PeriodView;
   /**
    * With no finished month to go by, the last day of the first one there will
    * be. Null when there is one already, and when nothing is in the books at all.
@@ -104,11 +112,11 @@ function fundFor(
   monthsCounted: number,
   spentIn: readonly Month[],
   highest: Month,
-  running: string,
+  running: Period,
 ): SuggestedFund | null {
   // The month under way counts for when the last one was and for nothing else:
   // a yearly bill paid a week ago is next due in a year and not today.
-  const finished = spentIn.filter(({ key }) => key < running);
+  const finished = spentIn.filter(({ key }) => key < running.key);
   if (monthsCounted < MONTHS_LOOKED_AT || finished.length === 0) return null;
   if (finished.length > MOST_TIMES_A_YEAR) return null;
   const targetRepeatMonths = MONTHS_LOOKED_AT / finished.length;
@@ -122,7 +130,7 @@ function fundFor(
   const last = spentIn.at(-1)!;
   // A turn that has already gone by was missed, and the next is what to save for.
   let turn = 1;
-  while (dueDateAfter(last.lastSpent, targetRepeatMonths, turn) < running) turn += 1;
+  while (dueDateAfter(last.lastSpent, targetRepeatMonths, turn) < running.start) turn += 1;
   return {
     targetAmount: canonicalDecimal(highest.spent),
     targetDate: dueDateAfter(last.lastSpent, targetRepeatMonths, turn),
@@ -131,14 +139,15 @@ function fundFor(
 }
 
 export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggestionsView> {
-  const { timezone, defaultCurrency } = await getPreferences(actor);
+  const { timezone, defaultCurrency, monthStarts } = await getPreferences(actor);
   const today = todayIn(timezone);
-  const running = periodOf("month", today);
+  const running = periodOf(monthStarts, "month", today);
+  const monthOf = (key: string) => periodView(monthStarts, "month", key);
   const [first] = await getDb()
     .select({ date: sql<string | null>`min(${transactions.date})::text` })
     .from(transactions)
     .where(and(eq(transactions.userId, actor.userId), isNull(transactions.deletedAt)));
-  const firstMonth = first?.date ? periodOf("month", first.date) : null;
+  const firstMonth = first?.date ? periodOf(monthStarts, "month", first.date) : null;
   // The month the ledger starts in is counted only if it starts on its first
   // day. One it starts part-way through spent more than the ledger knows.
   const firstWhole =
@@ -153,18 +162,20 @@ export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggesti
       months: 0,
       start: null,
       end: null,
-      startsIn: running.key,
-      firstMonthEnds: firstMonth === null ? null : periodOf("month", firstWhole).end,
+      startsIn: monthOf(running.key),
+      firstMonthEnds: firstMonth === null ? null : monthOf(firstWhole).end,
       suggestions: [],
       uncategorized: [],
     };
   }
-  const counted = periodsCovering(
+  const counted = periodsFrom(
+    monthStarts,
     "month",
     addPeriods("month", running.key, -months),
     addPeriods("month", running.key, -1),
   );
   const start = counted[0]!.start;
+  const { keyOf } = periodBuckets(monthStarts, "month", start, today);
 
   // By month, on the month budgets are kept by, and through today, because the
   // month under way says when a bill last came. Archived accounts count: the
@@ -190,7 +201,7 @@ export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggesti
       group by 1, 2, 3
     )
     select
-      ${periodStartSql("month", sql`d.date`)}::text as month,
+      ${keyOf(sql`d.date`)}::text as month,
       d.category_id as category_id,
       d.currency as currency,
       sum(d.spent)::text as spent,
@@ -235,7 +246,7 @@ export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggesti
       .flatMap(({ plans }) => plans)
       .filter(
         ({ periodUnit, activeTo }) =>
-          activeTo === null || periodOf(periodUnit, activeTo).end >= today,
+          activeTo === null || periodAt(monthStarts, periodUnit, activeTo).end >= today,
       );
 
   const suggestions: BudgetSuggestion[] = [];
@@ -266,14 +277,15 @@ export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggesti
       category: category.name,
       currency,
       average: canonicalDecimal(average),
-      highest: { amount: canonicalDecimal(highest.spent), periodStart: highest.key },
+      highest: { amount: canonicalDecimal(highest.spent), ...monthOf(highest.key) },
       monthsWithSpending: spentInFinished.length,
       monthly: { amount: atOwnPrecision(average, currency) },
-      fund: fundFor(months, spentIn, highest, running.start),
+      fund: fundFor(months, spentIn, highest, running),
       budgets: standing("category", categoryId, currency).map(({ id, periodUnit, activeFrom }) => ({
         id,
         periodUnit,
         activeFrom,
+        start: periodAt(monthStarts, periodUnit, activeFrom).start,
       })),
       coveredBy:
         group && standing("group", group.id, currency).length > 0
@@ -286,7 +298,7 @@ export async function getBudgetSuggestions(actor: Actor): Promise<BudgetSuggesti
     months,
     start,
     end: counted.at(-1)!.end,
-    startsIn: running.key,
+    startsIn: monthOf(running.key),
     firstMonthEnds: null,
     // The most first in each currency, which is the order somebody setting a
     // budget works down.

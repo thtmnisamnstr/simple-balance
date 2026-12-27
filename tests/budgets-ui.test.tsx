@@ -18,6 +18,7 @@ import { budgetInWords, rowState } from "../src/client/budget-display.js";
 import BudgetsPage from "../src/client/pages/BudgetsPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
+import { CALENDAR_MONTHS } from "../src/shared/periods.js";
 
 const groceries = "11111111-1111-4111-8111-111111111111";
 const rent = "22222222-2222-4222-8222-222222222222";
@@ -389,7 +390,7 @@ describe("the budgets page", () => {
     await screen.findByText(/onward|June 2026/);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.body).toMatchObject({
-      activeTo: "2026-06-30",
+      activeTo: "2026-06-01",
       priority: 2,
       expectedVersion: 1,
     });
@@ -1476,7 +1477,7 @@ describe("setting a budget", () => {
    */
   it("says what was set by its rule", () => {
     const said = (over: Partial<BudgetPlan>) =>
-      budgetInWords(standingBudget({ activeFrom: "2026-06-01", ...over }));
+      budgetInWords(CALENDAR_MONTHS, standingBudget({ activeFrom: "2026-06-01", ...over }));
     expect(said({})).toBe("Budgeting $200.00 for Groceries every month, from June 2026.");
     expect(said({ amount: "0", amountRule: "percent_of_income", percentOfIncome: "10" })).toBe(
       "Budgeting 10% of the income of the month before for Groceries, every month from June 2026.",

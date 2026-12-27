@@ -1355,6 +1355,19 @@ one that was cleared is no date. A browser reports a date with one of its parts
 missing as blank. Sent on as "no end", that became today, in the field and under
 whoever was typing in it, and 01/15/2027 was read as November 5.
 
+**A range offered by name goes by the person's own months**, once they have
+chosen the day those start, and then it says its days: "Last month (Dec 25 – Jan
+24)". The names alone would be read as the calendar's. An address holds the name
+and the days both, so it can hold a name beside days it does not mean, from a
+bookmark made before the day was changed or from the year summary, and that is
+shown as **Custom**. The days win, because they are what the page was of. The
+year summary is the one page that goes by the calendar whatever was chosen
+(`ByCalendarMonths`), which it says under its title, and the figures on it open
+by their days. A new page that offers a range or works out a period takes the
+days from `useMonthStarts` (`src/client/month-starts.tsx`); one that names a
+month from a date alone shows somebody paid on the 25th the wrong one.
+*Checked by:* `tests/month-start-ui.test.tsx`.
+
 This is the one place where this guide and
 [`code/client.md`](code/client.md#31-field-wraps-every-labeled-control-in-a-form)
 disagreed, and the disagreement is recorded rather than resolved by silence:
@@ -2920,8 +2933,10 @@ Two names an axis or a heading uses are not dates in a row: `bucketLabel`
 (`src/client/charts.tsx:282-289`) writes a chart's time axis, where the year is
 already in the caption below it, and `periodName`
 (`src/client/budget-display.ts:35-40`) names a budget period, where "June 2026"
-is the answer and "1 June" is a boundary somebody would misread. Both build the
-name from `formatMonth`, `formatQuarter`, `formatYear` and `formatDay` in
+is the answer and "1 June" is a boundary somebody would misread. A month that is
+not the calendar's has no such name, and both write its days instead
+([`common.md`](common.md#dates-and-times)). Both build the name from
+`formatMonth`, `formatQuarter`, `formatYear`, `formatDay` and `formatDays` in
 `money.ts`, so a page writes its months in the one language its days are in. A
 refusal names a period too, in English, with `periodInWords` in
 `src/server/services/budgets.ts`.

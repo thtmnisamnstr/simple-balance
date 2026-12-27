@@ -99,9 +99,9 @@ two assumptions with nothing watching.
 
 ### 1.2 The browser tier is small on purpose
 
-**House.** Twenty-one files, one worker, against a real API and a real
+**House.** Twenty-three files, one worker, against a real API and a real
 PostgreSQL. `budgets.spec.ts` is the one that drives flows — twenty-three tests
-of a person getting through the budgets page — and the other twenty are each
+of a person getting through the budgets page — and the other twenty-two are each
 here rather than in jsdom for the reason 1.1 gives: what they assert is
 something only a layout, paint or focus engine computes. `plan-buttons.spec.ts`
 measures an offset between two buttons, `progress-paint.spec.ts` reads a
@@ -175,7 +175,11 @@ and saved from the keyboard, an amount moved from one to another with focus on
 the sentence saying so and moved back after a reload, whether the line a row says
 in words is inside the table's own frame at 1280px and at 320px, a real download
 of the year, and its months hidden on a phone until a button is pressed.
-`stylesheet.spec.ts` asks what only a drawn page answers: where a long name, a
+`month-start.spec.ts` reads the demo ledger by months that start on a payday,
+picks another day in Settings from the keyboard and goes from page to page with
+no reload, because a page that kept its old month until one is what other
+products shipped, and looks for sideways scroll where a run of days stands in
+for a month's name. `stylesheet.spec.ts` asks what only a drawn page answers: where a long name, a
 balance or a date breaks, what paper and forced colors keep, what moves when an
 advertisement arrives, and which way a Hebrew or an Arabic figure reads. The
 tier is slow and it is the only one that proves the whole stack works, so it

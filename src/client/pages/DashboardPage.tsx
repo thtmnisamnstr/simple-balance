@@ -31,6 +31,7 @@ import { emptyScreen, waysOut } from "../list-filters.js";
 import { addEntryProps, useFreeze } from "../writable-accounts.js";
 import { type Notice, NoticeAlert, savedElsewhereNotice } from "../notice.js";
 import { formatDate, roundedMoney } from "../money.js";
+import { useMonthStarts } from "../month-starts.js";
 import { listed } from "../../shared/names.js";
 import { CurrencyOverview } from "../CurrencyOverview.js";
 import { periodSearch, useDateRange } from "../date-range.js";
@@ -51,6 +52,7 @@ import { AccountForm, TransactionForm } from "../forms.js";
 
 export default function DashboardPage({ defaultCurrency }: { defaultCurrency: string }) {
   const { start, end } = useDateRange();
+  const monthStarts = useMonthStarts();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(false);
@@ -367,7 +369,11 @@ export default function DashboardPage({ defaultCurrency }: { defaultCurrency: st
                         <div className="spending-row">
                           <div>
                             <span>
-                              {periodName(budgets.data!.periodUnit, period.periodStart)}
+                              {periodName(
+                                monthStarts,
+                                budgets.data!.periodUnit,
+                                period.periodStart,
+                              )}
                               {period.partial ? " (so far)" : ""}
                             </span>
                             {/* `available`, like the bar at the end of this row

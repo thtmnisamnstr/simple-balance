@@ -473,6 +473,25 @@
   forecast's own, has a route and a tool of its own, and is in no figure the
   budget report returns. `tests/forecast-boundary.test.ts` holds it like
   everything else the forecast says.
+- A month starts on the day somebody chose, and a stored period is still the
+  calendar's. `month_start` holds each day chosen and the first month it counts
+  from, and somebody who never chose has no row in it and every query, figure
+  and label they had. A stored period, `budget_entry.period_start` or either end
+  of a plan, is the first day of a calendar month, quarter or year: a name for
+  the period and never its first day. So a change of day rewrites no budget, and
+  a replica one release back reads and writes the same rows. Which days a name
+  stands for is answered by `src/shared/periods.ts` and nowhere else: days 1 to
+  15 start the month they are in and 16 to 31 the one after, a day some months
+  lack is their last, and a quarter and a year are three and twelve of these
+  months. A query gets its periods from `periodBuckets` and never calls
+  `date_trunc` for one. **Nothing that has happened moves.** A change counts from
+  the first month to begin after today, so no finished month changes its days,
+  its figures or what it carries, and what a fund asked of one is worked out from
+  the days as they stood then (`monthStartsAsOf`). A period that is not the
+  calendar's is said by its days and never by a month's name, which is about
+  other ones. A week, a schedule, a statement and any two dates somebody types
+  are outside it, and so is the year summary, because a tax return goes by the
+  calendar.
 - Deleting a category group clears its categories' `group_id` in the service,
   not in the foreign key. On one PostgreSQL the key is `on delete set null` and
   would do it; on a Citus cluster it cannot be, because Citus refuses `SET NULL`
@@ -652,9 +671,9 @@
   `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
   `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
   `0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql`,
-  `0039_reconciliation.sql`, `0040_repeating_funds.sql` and
-  `0041_split_parts_in_accounts.sql` are written and unreleased; the next schema
-  change after them starts at `0042`.
+  `0039_reconciliation.sql`, `0040_repeating_funds.sql`,
+  `0041_split_parts_in_accounts.sql` and `0042_month_start.sql` are written and
+  unreleased; the next schema change after them starts at `0043`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -703,7 +722,8 @@
   once, a row per budget. `0041` adds two nullable columns to the legs and four
   columns to the accounts, a foreign key and two partial indexes on columns that
   are empty when it runs, and checks on both tables; its header says what each
-  costs.
+  costs. `0042` adds one empty table, of the days somebody's months start on,
+  distributed as `0030`'s is.
   `0023` is
   the one migration that does nothing on most
   deployments and says so at the top: it distributes the ledger and is gated on
@@ -711,7 +731,7 @@
   machine runs a plain PostgreSQL 18 — records it as run and keeps the schema it
   had, and so does any deployment pointed at a database of its own. That gate is
   what let the profile grow a database of its own with no migration at all. But
-  for the tables `0028`, `0030`, `0032`, `0037`, `0038` and `0039` add, it is also the only
+  for the tables `0028`, `0030`, `0032`, `0037`, `0038`, `0039` and `0042` add, it is also the only
   place the cluster's schema is written down, which is why `deploy/citus/` no longer holds a second
   copy — `docs/citus-runbook.md` points an operator at the migration itself for
   the by-hand path. Two references

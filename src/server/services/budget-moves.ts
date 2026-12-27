@@ -6,7 +6,13 @@ import {
   budgetMovesQuerySchema,
   MAX_ROLLOVER_PERIODS,
 } from "../../shared/domain.js";
-import { addPeriods, periodsCovering, periodStartOf } from "../../shared/periods.js";
+import {
+  addPeriods,
+  type MonthStarts,
+  periodNamed,
+  periodOf,
+  periodsFrom,
+} from "../../shared/periods.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import { auditEvents, budgetEntries, type BudgetEntryRow } from "../db/schema.js";
@@ -17,7 +23,13 @@ import {
   readBudgets,
   readGroups,
 } from "./budget-facts.js";
-import { periodInWords, requireBudgetableTarget, writeBudgetEntry } from "./budgets.js";
+import {
+  periodInWords,
+  periodView,
+  type PeriodView,
+  requireBudgetableTarget,
+  writeBudgetEntry,
+} from "./budgets.js";
 import {
   collectionFingerprint,
   cursorInstant,
@@ -80,10 +92,9 @@ type RecordedMove = {
   to: MoveSide & { hadItsOwn: boolean };
 };
 
-export type BudgetMoveView = {
+export type BudgetMoveView = PeriodView & {
   id: string;
   periodUnit: BudgetPeriodUnit;
-  periodStart: string;
   currency: string;
   amount: string;
   from: MoveSide;
@@ -102,6 +113,7 @@ const sideView = ({ categoryId, groupId, name, before, after }: MoveSide): MoveS
 });
 
 const moveView = (
+  monthStarts: MonthStarts,
   id: string,
   move: RecordedMove,
   movedAt: Date,
@@ -109,7 +121,7 @@ const moveView = (
 ): BudgetMoveView => ({
   id,
   periodUnit: move.periodUnit,
-  periodStart: move.periodStart,
+  ...periodView(monthStarts, move.periodUnit, move.periodStart),
   currency: move.currency,
   amount: move.amount,
   from: sideView(move.from),
@@ -122,6 +134,14 @@ type Place = { currency: string; periodUnit: BudgetPeriodUnit; periodStart: stri
 
 type Side = BudgetSubject & { name: string };
 
+/** Which months these are, and which of them is under way. */
+type When = { monthStarts: MonthStarts; today: string };
+
+async function whenFor(tx: DbTransaction, actor: Actor): Promise<When> {
+  const { timezone, monthStarts } = await getPreferences(actor, tx);
+  return { monthStarts, today: todayIn(timezone) };
+}
+
 const subjectsOf = (side: { categoryId?: string | null; groupId?: string | null }) => ({
   categoryId: side.categoryId ?? null,
   groupId: side.groupId ?? null,
@@ -131,9 +151,15 @@ const subjectsOf = (side: { categoryId?: string | null; groupId?: string | null 
  * What one budget plans for one period, by the fold the report uses, and the
  * amount set for that period alone if there is one.
  */
-async function plannedIn(tx: DbTransaction, actor: Actor, side: Side, place: Place) {
+async function plannedIn(
+  tx: DbTransaction,
+  actor: Actor,
+  { monthStarts, today }: When,
+  side: Side,
+  place: Place,
+) {
   const { currency, periodUnit, periodStart } = place;
-  const when = periodInWords(periodUnit, periodStart);
+  const when = periodInWords(monthStarts, periodUnit, periodStart);
   const [budget] = await readBudgets(tx, actor, { subject: side, currency, periodUnit });
   const covered =
     budget?.entries.has(periodStart) ||
@@ -150,13 +176,16 @@ async function plannedIn(tx: DbTransaction, actor: Actor, side: Side, place: Pla
   const started = budget.plans[0]?.activeFrom ?? periodStart;
   const furthest = addPeriods(periodUnit, periodStart, -MAX_ROLLOVER_PERIODS);
   const from = started > furthest ? started : furthest;
-  const { timezone } = await getPreferences(actor, tx);
-  const today = todayIn(timezone);
-  const periods = periodsCovering(periodUnit, from < periodStart ? from : periodStart, periodStart);
+  const periods = periodsFrom(
+    monthStarts,
+    periodUnit,
+    from < periodStart ? from : periodStart,
+    periodStart,
+  );
   const folded = foldFacts(
     budget,
     periods,
-    await readBudgetFacts(tx, actor, periodUnit, { from: periods[0]!.start, to: today }),
+    await readBudgetFacts(tx, actor, monthStarts, periodUnit, { from: periods[0]!.key, to: today }),
     await readGroups(tx, actor),
     today,
   ).at(-1)!;
@@ -237,19 +266,20 @@ export async function moveBudgetAmount(
     const existing = await getIdempotent<BudgetMoveView>(tx, actor, MOVED, idempotencyKey, request);
     if (existing) return existing;
     const amount = canonicalDecimal(request.amount);
+    const its = await whenFor(tx, actor);
     const place: Place = {
       currency: request.currency,
       periodUnit: request.periodUnit,
-      periodStart: periodStartOf(request.periodUnit, request.periodStart),
+      periodStart: periodNamed(its.monthStarts, request.periodUnit, request.periodStart).key,
     };
-    const when = periodInWords(place.periodUnit, place.periodStart);
+    const when = periodInWords(its.monthStarts, place.periodUnit, place.periodStart);
     const [from, to] = await sidesOf(tx, actor, {
       from: subjectsOf({ categoryId: request.fromCategoryId, groupId: request.fromGroupId }),
       to: subjectsOf({ categoryId: request.toCategoryId, groupId: request.toGroupId }),
     });
     await assertNotCoveringEachOther(tx, actor, from, to);
-    const source = await plannedIn(tx, actor, from, place);
-    const destination = await plannedIn(tx, actor, to, place);
+    const source = await plannedIn(tx, actor, its, from, place);
+    const destination = await plannedIn(tx, actor, its, to, place);
     if (decimal(source.planned).cmp(amount) < 0) {
       const onlyCarried =
         decimal(source.planned).cmp(0) === 0 && decimal(source.carriedIn ?? "0").cmp(0) > 0;
@@ -287,7 +317,7 @@ export async function moveBudgetAmount(
       entityId: id,
       after: move,
     });
-    const response = moveView(id, move, new Date(), false);
+    const response = moveView(its.monthStarts, id, move, new Date(), false);
     await setIdempotent(tx, actor, MOVED, idempotencyKey, request, response);
     return response;
   });
@@ -333,15 +363,16 @@ export async function undoBudgetMove(
     const move = made.after as RecordedMove;
     const { periodUnit, periodStart, currency, amount } = move;
     const place: Place = { periodUnit, periodStart, currency };
-    const when = periodInWords(periodUnit, periodStart);
+    const its = await whenFor(tx, actor);
+    const when = periodInWords(its.monthStarts, periodUnit, periodStart);
     const [from, to] = await sidesOf(tx, actor, move).catch((error: unknown) => {
       if (!(error instanceof AppError) || error.code !== "NOT_FOUND") throw error;
       throw conflict(
         `${move.from.name} and ${move.to.name} are not both here anymore, so the amount cannot be moved back.`,
       );
     });
-    const source = await plannedIn(tx, actor, from, place);
-    const destination = await plannedIn(tx, actor, to, place);
+    const source = await plannedIn(tx, actor, its, from, place);
+    const destination = await plannedIn(tx, actor, its, to, place);
     if (decimal(destination.planned).cmp(amount) < 0) {
       throw validationError(
         `${to.name} has ${destination.planned} ${currency} planned for ${when} now, so ${amount} ${currency} cannot be moved back out of it.`,
@@ -379,7 +410,7 @@ export async function undoBudgetMove(
         to: { ...move.to, before: destination.planned, after: after.to },
       },
     });
-    return moveView(id, move, made.createdAt, true);
+    return moveView(its.monthStarts, id, move, made.createdAt, true);
   });
 }
 
@@ -387,10 +418,10 @@ export async function undoBudgetMove(
 export async function listBudgetMoves(actor: Actor, input: unknown): Promise<Page<BudgetMoveView>> {
   const query = budgetMovesQuerySchema.parse(input);
   assertRangeInOrder(query);
-  const { timezone } = await getPreferences(actor);
+  const { timezone, monthStarts } = await getPreferences(actor);
   const { periodUnit, limit } = query;
-  const first = periodStartOf(periodUnit, query.start ?? todayIn(timezone));
-  const last = query.end === undefined ? null : periodStartOf(periodUnit, query.end);
+  const first = periodOf(monthStarts, periodUnit, query.start ?? todayIn(timezone)).key;
+  const last = query.end === undefined ? null : periodOf(monthStarts, periodUnit, query.end).key;
   // Again, for an end with no start, which may be before the period it starts at.
   assertRangeInOrder({ start: first, end: last ?? undefined });
   // The periods and not the days that named them, so a page asked for on the
@@ -444,7 +475,7 @@ export async function listBudgetMoves(actor: Actor, input: unknown): Promise<Pag
   const oldest = page.at(-1);
   return {
     items: page.map(({ moveId, after, createdAt }) =>
-      moveView(moveId, after as RecordedMove, createdAt, movedBack.has(moveId)),
+      moveView(monthStarts, moveId, after as RecordedMove, createdAt, movedBack.has(moveId)),
     ),
     nextCursor:
       rows.length > limit && oldest

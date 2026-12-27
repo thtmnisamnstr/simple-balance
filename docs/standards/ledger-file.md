@@ -85,7 +85,7 @@ The top level is strict and is written in this order:
 | `throughDate` | The day the balance checks describe: today where the person lives, or the range's last day when that is earlier |
 | `producer` | `{version}`, the release that wrote it |
 | `scope` | `{kinds, accounts: "all" \| "chosen", start, end}`, what was asked for, so a reader can tell a kind left out from one the ledger had none of |
-| `preferences` | Timezone, default currency and theme, and `suggestCategories` only where it was turned off, so a 0.2.2 copy still reads the file. `null` when left out or never chosen |
+| `preferences` | Timezone, default currency and theme, and `suggestCategories` only where it was turned off and `monthStarts` only where a day was chosen, so a 0.2.2 copy still reads the file of somebody who never touched either. `null` when left out or never chosen |
 | `groups`, `categories`, `accounts`, `templates`, `recurrences` | The records, each with a `key` |
 | `budgets` | `{plans, entries}` |
 | `entries`, `staged` | The rows, entries sorted by date and then origin |
@@ -125,7 +125,7 @@ it rather than copied from it.
 | The file | `format`, `exportedAt`, `throughDate`, `producer`, `scope`, `preferences`, `groups`, `categories`, `accounts`, `templates`, `recurrences`, `budgets`, `entries`, `staged`, `history?` |
 | Producer | `version` |
 | Scope | `kinds`, `accounts`, `start`, `end` |
-| Settings | `timezone`, `defaultCurrency`, `theme`, `suggestCategories?` |
+| Settings | `timezone`, `defaultCurrency`, `theme`, `suggestCategories?`, `monthStarts?` |
 | Category group | `key`, `name`, `detail`, `policy` |
 | Category, whole | `key`, `name`, `detail`, `kind`, `group`, `archivedAt` |
 | Category, reference | `key`, `name`, `detail`, `kind`, `group` |

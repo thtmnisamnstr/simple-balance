@@ -49,13 +49,13 @@ integration("budgets suggested from what was spent", () => {
       months: 12,
       start: "2025-06-01",
       end: "2026-05-31",
-      startsIn: "2026-06-01",
+      startsIn: { periodStart: "2026-06-01", start: "2026-06-01", end: "2026-06-30" },
       firstMonthEnds: null,
     });
     expect(await suggestionFor(books, "Pets")).toMatchObject({
       currency: "USD",
       average: "10",
-      highest: { amount: "90", periodStart: "2025-08-01" },
+      highest: { amount: "90", periodStart: "2025-08-01", start: "2025-08-01", end: "2025-08-31" },
       monthsWithSpending: 2,
       monthly: { amount: "10" },
     });
@@ -190,7 +190,7 @@ integration("budgets suggested from what was spent", () => {
     const [insurance, food] = [await books.category("Insurance"), await books.category("Food")];
     await books.spend("2025-09-15", "600.00", insurance.id);
     await books.spend("2026-04-15", "100.00", food.id);
-    const { startsIn } = await suggest(books);
+    const { periodStart: startsIn } = (await suggest(books)).startsIn;
     const fund = (await suggestionFor(books, "Insurance"))!.fund!;
     const { monthly } = (await suggestionFor(books, "Food"))!;
     // A hundred over twelve months is 8.333..., and a budget is in cents.

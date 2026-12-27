@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ReportBucket } from "../shared/domain.js";
+import {
+  CALENDAR_MONTHS,
+  isCalendarPeriod,
+  type MonthStarts,
+  periodOf,
+} from "../shared/periods.js";
 import { formatCount } from "./components.js";
 import {
   formatDate,
@@ -17,6 +23,7 @@ import {
   moneyUnits,
   sumMoney,
 } from "./money.js";
+import { useMonthStarts } from "./month-starts.js";
 
 type Series = {
   key: string;
@@ -279,13 +286,22 @@ function useMeasuredWidth() {
  * axis only has to say which period this is. A quarter is named as one rather
  * than by the day it starts, which is a date nobody picked.
  */
-export function bucketLabel(start: string, bucket: ReportBucket): string {
-  if (bucket === "year") return formatYear(start);
-  if (bucket === "quarter") return formatQuarter(start);
-  if (bucket === "month") return formatMonth(start);
+export function bucketLabel(
+  day: string,
+  bucket: ReportBucket,
+  monthStarts: MonthStarts = CALENDAR_MONTHS,
+): string {
   // A week, or an ungrouped range: the day is the thing that identifies it, and
   // the year is already on the caption under the chart.
-  return formatDay(start);
+  if (bucket === "week" || bucket === "none") return formatDay(day);
+  // So is a month that is not the calendar's, whose name would be about other
+  // days. Quarters and years are few enough that the caption's two dates do not
+  // say which year a day is in.
+  if (!isCalendarPeriod(bucket, periodOf(monthStarts, bucket, day))) {
+    return bucket === "month" ? formatDay(day) : formatDate(day);
+  }
+  if (bucket === "year") return formatYear(day);
+  return bucket === "quarter" ? formatQuarter(day) : formatMonth(day);
 }
 
 /**
@@ -415,6 +431,7 @@ const tickPositions = (values: string[], low: string, high: string) =>
 
 export function LineChart({ buckets, series: every, currency, title, bucket }: ChartProps) {
   const plot = useMeasuredWidth();
+  const monthStarts = useMonthStarts();
   const series = drawnSeries(every);
   const { low, high } = bounds(series);
   const zeroAt = !isPositiveMoney(low) && !isNegativeMoney(high) ? y("0", low, high) : null;
@@ -425,9 +442,9 @@ export function LineChart({ buckets, series: every, currency, title, bucket }: C
   // whole stride whenever thinning stopped short of the final bucket.
   const timeLabels = datedBuckets(buckets.length, plot.width).map((index) => ({
     key: buckets[index]!.start,
-    // The day the point is the balance on. A month, a quarter or a year is named
-    // the same from either end; a week is not.
-    text: bucketLabel(buckets[index]!.end, bucket),
+    // The day the point is the balance on. A period with a name is named the same
+    // from either end; one said by its day is not.
+    text: bucketLabel(buckets[index]!.end, bucket, monthStarts),
     at: (columnCenter(index, buckets.length) / VIEW.width) * 100,
     edge: index === 0 ? ("start" as const) : index === buckets.length - 1 ? ("end" as const) : null,
   }));
@@ -467,6 +484,7 @@ export function LineChart({ buckets, series: every, currency, title, bucket }: C
 
 export function BarChart({ buckets, series: every, currency, title, bucket }: ChartProps) {
   const plot = useMeasuredWidth();
+  const monthStarts = useMonthStarts();
   const series = drawnSeries(every);
   const { low, high } = bounds(series);
   const baseline = y("0", low, high);
@@ -478,7 +496,7 @@ export function BarChart({ buckets, series: every, currency, title, bucket }: Ch
   // only a label whose bucket really is first or last sits on the frame edge.
   const timeLabels = datedBuckets(buckets.length, plot.width).map((index) => ({
     key: buckets[index]!.start,
-    text: bucketLabel(buckets[index]!.start, bucket),
+    text: bucketLabel(buckets[index]!.start, bucket, monthStarts),
     at: ((index * groupWidth + groupWidth / 2) / VIEW.width) * 100,
     edge: index === 0 ? ("start" as const) : index === buckets.length - 1 ? ("end" as const) : null,
   }));

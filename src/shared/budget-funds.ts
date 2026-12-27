@@ -11,7 +11,7 @@
  * toward it.
  */
 import type { BudgetPeriodUnit } from "./domain.js";
-import { periodStartOf } from "./periods.js";
+import { type MonthStarts, monthStartsAsOf, periodAt, periodOf } from "./periods.js";
 import { daysInMonth } from "./recurrence-dates.js";
 
 /** Ten years, which is as far back as a carry is folded for a monthly budget. */
@@ -46,26 +46,55 @@ export function dueDateAfter(first: string, repeatMonths: number, count: number)
 }
 
 export type FundDue = {
+  /** The day, for a fund that repeats. For one that does not, the key of its period. */
   date: string;
-  /** The period it falls in. */
+  /** The period it was to fall in, as somebody's months stood in the one that asks. */
   key: string;
+  /**
+   * The period it does fall in. The two differ only for a bill due beside a
+   * change of the day months start on, which the period under way had already
+   * asked for as due in one month and which is paid in the next.
+   */
+  falls: string;
   /** How many turns after the first it is. Below zero is before there was one. */
   turn: number;
 };
 
+/**
+ * What a fund saves toward. One that saves up once keeps the key of the period
+ * it is needed by, and one whose bill comes back keeps the day it is first due.
+ */
 type Fund = { targetDate: string; targetRepeatMonths: number | null };
 
-export function fundDueAt(unit: BudgetPeriodUnit, fund: Fund, turn: number): FundDue {
-  const date =
-    fund.targetRepeatMonths === null
-      ? fund.targetDate
-      : dueDateAfter(fund.targetDate, fund.targetRepeatMonths, turn);
-  return { date, key: periodStartOf(unit, date), turn };
+/** One of a fund's due dates, as the period with key `askedIn` sees it. */
+export function fundDueAt(
+  starts: MonthStarts,
+  unit: BudgetPeriodUnit,
+  fund: Fund,
+  turn: number,
+  askedIn: string,
+): FundDue {
+  if (fund.targetRepeatMonths === null) {
+    const { key } = periodAt(starts, unit, fund.targetDate);
+    return { date: key, key, falls: key, turn };
+  }
+  const date = dueDateAfter(fund.targetDate, fund.targetRepeatMonths, turn);
+  return {
+    date,
+    key: periodOf(monthStartsAsOf(starts, askedIn), unit, date).key,
+    falls: periodOf(starts, unit, date).key,
+    turn,
+  };
 }
 
 /** The first due date in a period or after it, or null once a fund's only date has passed. */
-export function fundDueFrom(unit: BudgetPeriodUnit, fund: Fund, key: string): FundDue | null {
-  const first = fundDueAt(unit, fund, 0);
+export function fundDueFrom(
+  starts: MonthStarts,
+  unit: BudgetPeriodUnit,
+  fund: Fund,
+  key: string,
+): FundDue | null {
+  const first = fundDueAt(starts, unit, fund, 0, key);
   if (first.key >= key) return first;
   if (fund.targetRepeatMonths === null) return null;
   const monthsPast =
@@ -73,8 +102,8 @@ export function fundDueFrom(unit: BudgetPeriodUnit, fund: Fund, key: string): Fu
     (Number(key.slice(5, 7)) - Number(first.date.slice(5, 7)));
   // Whole turns is one too few at most, because the day of the month and the
   // period's own length decide the last of them.
-  let due = fundDueAt(unit, fund, Math.floor(monthsPast / fund.targetRepeatMonths));
-  while (due.key < key) due = fundDueAt(unit, fund, due.turn + 1);
+  let due = fundDueAt(starts, unit, fund, Math.floor(monthsPast / fund.targetRepeatMonths), key);
+  while (due.key < key) due = fundDueAt(starts, unit, fund, due.turn + 1, key);
   return due;
 }
 

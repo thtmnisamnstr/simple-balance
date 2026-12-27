@@ -4,6 +4,7 @@ import {
   type ProgressEvent,
   type ProgressFrame,
 } from "../shared/progress.js";
+import type { MonthStarts } from "../shared/periods.js";
 import type {
   CsvAccountsPreview,
   CsvLayoutPreview,
@@ -714,6 +715,13 @@ export type Preferences = {
   theme: Theme;
   /** Whether waiting rows with no category are offered one. */
   suggestCategories: boolean;
+  /**
+   * The day this person's months start on, once everything they chose has
+   * begun, and the month each choice counts from. Both left out by a server
+   * from before there was a choice, where every month starts on the 1st.
+   */
+  monthStartDay?: number;
+  monthStarts?: MonthStarts;
   /** Whether the starter categories have been taken or turned down. */
   starterCategoriesAnswered: boolean;
   /** False until somebody has actually picked these, rather than been given them. */
@@ -1453,6 +1461,13 @@ export type CategoryGroup = {
   version: number;
 };
 
+/**
+ * `activeFrom`, `activeTo` and a fund's one `targetDate` are the dates its
+ * periods are kept under and not the days they start on. The answer has those
+ * days as well, in `start`, `end` and `targetPeriod`, for a program that has
+ * only the answer to go by. The browser drops them, because it has the days
+ * this person's months start on and works every other period out from those.
+ */
 export type BudgetPlan = {
   id: string;
   /** A budget is about a category or a group, so one of these is always null. */
@@ -1493,7 +1508,11 @@ export type BudgetEntry = {
   version: number;
 };
 
-/** How far a fund has got. The server settles which bill a payment was for. */
+/**
+ * How far a fund has got. The server settles which bill a payment was for.
+ * `duePeriod` is dropped for the reason `targetPeriod` is: `dueDate` is a day,
+ * and which period that is in is worked out here like any other.
+ */
 export type FundGoal = {
   targetAmount: string;
   dueDate: string;
@@ -1603,6 +1622,9 @@ export type BudgetReport = {
   }[];
 };
 
+/** A period of a budget: the day it is kept under, and the days it covers. */
+type PeriodDays = { periodStart: string; start: string; end: string };
+
 /** One budget in one period of a year, in the order its section names the periods. */
 export type BudgetYearCell = {
   planned: string | null;
@@ -1630,12 +1652,7 @@ export type BudgetYearRow = {
   carriedIn: string | null;
 };
 
-export type BudgetYearPeriod = {
-  periodStart: string;
-  start: string;
-  end: string;
-  state: BudgetPeriodState;
-};
+export type BudgetYearPeriod = PeriodDays & { state: BudgetPeriodState };
 
 export type BudgetYearSection = {
   /** Never a week, which belongs to no month. */
@@ -1660,7 +1677,7 @@ export type BudgetSuggestion = {
   category: string;
   currency: string;
   average: string;
-  highest: { amount: string; periodStart: string };
+  highest: { amount: string } & PeriodDays;
   monthsWithSpending: number;
   monthly: { amount: string };
   fund: { targetAmount: string; targetDate: string; targetRepeatMonths: number } | null;
@@ -1672,7 +1689,7 @@ export type BudgetSuggestions = {
   months: number;
   start: string | null;
   end: string | null;
-  startsIn: string;
+  startsIn: PeriodDays;
   firstMonthEnds: string | null;
   suggestions: BudgetSuggestion[];
   uncategorized: { currency: string; average: string }[];

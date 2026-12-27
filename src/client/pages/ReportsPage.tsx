@@ -37,6 +37,7 @@ import {
   rowSide,
   saveCsv,
 } from "../report-csv.js";
+import { ByCalendarMonths } from "../ByCalendarMonths.js";
 import { CategoryFigureLink } from "../CategoryFigureLink.js";
 import { categoryOfRow } from "../narrowing.js";
 import { OpenedFilterNotes, SavedFilters, useOpenedFilter } from "../SavedFilters.js";
@@ -157,7 +158,9 @@ export default function ReportsPage() {
   return (
     <ReadAs search={opened.search}>
       {view === "year-summary" ? (
-        <YearSummaryPage opened={opened} />
+        <ByCalendarMonths>
+          {(ownMonths) => <YearSummaryPage opened={opened} ownMonths={ownMonths} />}
+        </ByCalendarMonths>
       ) : view === "account-statement" ? (
         <AccountStatementPage opened={opened} />
       ) : (

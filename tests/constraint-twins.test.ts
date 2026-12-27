@@ -62,6 +62,16 @@ const TWINS: Readonly<Record<string, Twin>> = {
       "A posting's currency is taken from the account it is against. No request names it, and nothing but the ledger services writes a posting at all.",
   },
 
+  // The day somebody's months start on.
+  month_start_day_check: {
+    zod: "monthStartDaySchema",
+    why: "A day of the month, 1 to 31, and the shorter months are dealt with where one is worked out.",
+  },
+  month_start_first_month_check: {
+    zod: "monthStartsSchema",
+    why: "Worked out by `changeMonthStart` from a day, except in a Simple Balance file, whose history this schema holds to the first of a month.",
+  },
+
   // Versions.
   ledger_account_loan_check: {
     zod: "accountCreateSchema",

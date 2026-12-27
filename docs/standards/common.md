@@ -103,9 +103,20 @@ where somebody lives is answered in one place."
   refusal about a period names it as well, in English like every refusal, with
   `periodInWords` in `src/server/services/budgets.ts`: it said "2026-06-01" for
   as long as only the browser had such a function.
+- **A month is said by its name only while it is the calendar's.** Somebody can
+  choose the day their months start on, and then "February 2027" is about other
+  days than the ones being counted. A period that is not a calendar one is said
+  by its first and last day, "Jan 25 – Feb 24, 2027", and one something starts
+  from by the day itself. `periodName`, `periodInSentence` and `startInSentence`
+  in the browser and `periodInWords` on the server decide which, so nothing else
+  turns a stored period into words. A range offered by name says its days beside
+  it, "This month (Jan 25 – Feb 10)". `src/shared/periods.ts` answers which days
+  a month has, and a filter kept as **This month** keeps the name.
 
-*Checked by:* `tests/recurrence-dates.test.ts`, `tests/locale-detection.test.ts`
-for the arithmetic, and `tests/raw-dates-on-screen.test.ts` for the fourth
+*Checked by:* `tests/recurrence-dates.test.ts`, `tests/periods.test.ts` and
+`tests/locale-detection.test.ts` for the arithmetic, `tests/month-start-labels.test.ts`
+and `tests/month-start-ui.test.tsx` for a month that is not the calendar's, and
+`tests/raw-dates-on-screen.test.ts` for the fourth
 bullet: a raw `YYYY-MM-DD` reaching a caption, an `aria-label` or any other
 string somebody reads, including the ones only a screen reader reaches. Which
 fields count as dates is derived from what the client already passes to a
@@ -322,6 +333,7 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Proposed change** | An edit, a mass edit or delete, or a merge that an agent asked for and nobody has decided. `proposal` on the wire and in tool names. *Committed* or *discarded*, like a staged row. | A staged transaction, or a draft of an edit: nobody can change one, only make another. |
 | **Budget plan** | A standing amount for one category or one group, never both, per period, over a window of periods. | A posting. Nothing in budgeting writes one. |
 | **Budget entry** | An amount for one period, overriding the budget plan for that period alone. | A budget plan for one period. |
+| **Month start** | The day of the month a person's own months begin on, the 1st until they choose another. *When your month starts* in Settings, asked as the day they are paid; `monthStartDay` on the wire. | A payday that moves, or a pay cycle that is not a month. Nor the date a budget's period is kept under, which is always the first of a calendar month. |
 | **Forecast** | A projection of what the books would hold if the future arrived as scheduled. | A balance. Money dated in the future has not moved. |
 | **Recurring transaction** | A saved shape and a schedule that proposes a staged row on its due date. `recurrence` on the wire and in tool names, and the same two words on every screen, in every tool title and in the reminder mail. Like a staged transaction, it is named for what it makes rather than for being one. | Something that posts. A *recurrence* in a heading or a button: the Recurring page said that while every page pointing at it said this. |
 | **Template** | A saved shape with no schedule. | A recurring transaction. |

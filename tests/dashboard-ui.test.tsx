@@ -8,6 +8,7 @@ import type { BudgetReport, Summary } from "../src/client/api.js";
 import DashboardPage from "../src/client/pages/DashboardPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
+import type { MonthStarts } from "../src/shared/periods.js";
 
 const groceries = "11111111-1111-4111-8111-111111111111";
 const rent = "22222222-2222-4222-8222-222222222222";
@@ -290,13 +291,13 @@ function stub(
   );
 }
 
-function renderOverview(search = "?start=2026-03-01&end=2026-03-31") {
+function renderOverview(search = "?start=2026-03-01&end=2026-03-31", monthStarts?: MonthStarts) {
   window.history.replaceState(null, "", `/${search}`);
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <TimezoneProvider timezone="UTC">
+      <TimezoneProvider timezone="UTC" monthStarts={monthStarts}>
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<DashboardPage defaultCurrency="USD" />} />
@@ -578,6 +579,14 @@ describe("the Overview's budget panel", () => {
     renderOverview();
     expect(await screen.findByRole("heading", { name: "Budget" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/March 2026/)).toBeInTheDocument());
+  });
+
+  it("says which days the period is where months start on a day somebody chose", async () => {
+    stub();
+    renderOverview(undefined, [{ firstMonth: "2020-01-01", day: 25 }]);
+    const panel = await budgetPanel();
+    expect(await within(panel).findByText(/Feb 25 – Mar 24, 2026/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/March 2026/)).toBeNull();
   });
 
   it("breaks the period down by category, linked and with the range", async () => {

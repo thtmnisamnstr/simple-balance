@@ -1,5 +1,12 @@
 import { budgetPeriodUnits } from "../shared/domain.js";
-import { addPeriods, periodStartOf } from "../shared/periods.js";
+import {
+  addPeriods,
+  isCalendarPeriod,
+  type MonthStarts,
+  type Period,
+  periodAt,
+  periodOf,
+} from "../shared/periods.js";
 import { listed } from "../shared/names.js";
 import type {
   BudgetEntry,
@@ -12,6 +19,7 @@ import { formatCount } from "./components.js";
 import {
   compareMoney,
   formatDate,
+  formatDays,
   roundedMoney,
   formatMonth,
   formatPercent,
@@ -32,20 +40,42 @@ import {
  * dashboard calling a category fine while the budgets page calls it over.
  */
 
+/** The name the calendar has for a period, or null where the days in it have none. */
+function calendarName(monthStarts: MonthStarts, unit: BudgetPeriodUnitName, key: string) {
+  if (unit === "week") return `week of ${formatDate(key)}`;
+  if (!isCalendarPeriod(unit, periodAt(monthStarts, unit, key))) return null;
+  if (unit === "month") return formatMonth(key, "long");
+  return unit === "quarter" ? formatQuarter(key) : formatYear(key);
+}
+
 /**
  * The period a stored date names, written the way somebody would say it.
  *
- * Both ends of a window are stored as the first day of a period, so printing
- * one raw says "to June 1" about a budget that covers all of June, and a budget
- * covering exactly one month reads as a single day. The date is right; it is
- * the name of a period rather than a boundary, so it is rendered as one.
+ * Both ends of a window are stored as the key of a period, so printing one raw
+ * says "to June 1" about a budget that covers all of June, and a budget
+ * covering exactly one month reads as a single day.
+ *
+ * A month that is not the calendar's is written as its days and never by a
+ * month's name. The one that starts on 25 January is kept under February, and
+ * somebody told "February" on the 27th of January would think it was not theirs
+ * yet.
  */
-export function periodName(unit: BudgetPeriodUnitName, isoDate: string) {
-  if (unit === "month") return formatMonth(isoDate, "long");
-  if (unit === "year") return formatYear(isoDate);
-  if (unit === "quarter") return formatQuarter(isoDate);
-  return `week of ${formatDate(isoDate)}`;
+export function periodName(monthStarts: MonthStarts, unit: BudgetPeriodUnitName, key: string) {
+  const { start, end } = periodAt(monthStarts, unit, key);
+  return calendarName(monthStarts, unit, key) ?? formatDays(start, end);
 }
+
+/**
+ * One end of a run of periods, for "from" and "to". By the period's name where
+ * it has one, which says both ends at once, and otherwise by the day the run
+ * begins on or the last day in it.
+ */
+export const periodEdge = (
+  monthStarts: MonthStarts,
+  unit: BudgetPeriodUnitName,
+  key: string,
+  edge: Exclude<keyof Period, "key">,
+) => calendarName(monthStarts, unit, key) ?? formatDate(periodAt(monthStarts, unit, key)[edge]);
 
 /**
  * How far through a limit the spending has got, as a width.
@@ -166,17 +196,43 @@ export const unitNoun: Record<BudgetPeriodUnitName, string> = {
 
 /** When a budget runs, for a label, which holds no markup to keep a name whole. */
 export function runsInWords(
-  plan: Pick<BudgetPlan, "periodUnit" | "activeFrom" | "activeTo">,
+  monthStarts: MonthStarts,
+  { periodUnit, activeFrom, activeTo }: Pick<BudgetPlan, "periodUnit" | "activeFrom" | "activeTo">,
 ): string {
-  const from = periodName(plan.periodUnit, plan.activeFrom);
-  if (plan.activeTo === null) return `${from} onward`;
-  if (plan.activeTo === plan.activeFrom) return `${from} only`;
-  return `${from} to ${periodName(plan.periodUnit, plan.activeTo)}`;
+  const from = periodEdge(monthStarts, periodUnit, activeFrom, "start");
+  if (activeTo === null) return `${from} onward`;
+  if (activeTo === activeFrom) return `${periodName(monthStarts, periodUnit, activeFrom)} only`;
+  return `${from} to ${periodEdge(monthStarts, periodUnit, activeTo, "end")}`;
 }
 
-/** A period inside a sentence, where a week needs its article. */
-export const periodInSentence = (unit: BudgetPeriodUnitName, isoDate: string) =>
-  `${unit === "week" ? "the " : ""}${periodName(unit, isoDate)}`;
+/** A period inside a sentence, where a week needs its article and a run of days needs a noun. */
+export function periodInSentence(
+  monthStarts: MonthStarts,
+  unit: BudgetPeriodUnitName,
+  key: string,
+) {
+  const name = calendarName(monthStarts, unit, key);
+  if (name !== null) return unit === "week" ? `the ${name}` : name;
+  return `the ${unitNoun[unit]} of ${periodName(monthStarts, unit, key)}`;
+}
+
+/** The period something counts from, after "from": the day it starts where it has no name. */
+export const startInSentence = (
+  monthStarts: MonthStarts,
+  unit: BudgetPeriodUnitName,
+  key: string,
+) => `${unit === "week" ? "the " : ""}${periodEdge(monthStarts, unit, key, "start")}`;
+
+/**
+ * The day a form shows for the last period a budget runs in, which is what is
+ * typed there: any day in it. The day it is filed under, which the calendar's
+ * months start on, and otherwise its last day, because a budget that runs to
+ * 24 February and says it ends after 25 January contradicts itself.
+ */
+export function lastPeriodDay(monthStarts: MonthStarts, unit: BudgetPeriodUnitName, key: string) {
+  const period = periodAt(monthStarts, unit, key);
+  return isCalendarPeriod(unit, period) ? key : period.end;
+}
 
 /** How far ahead a change to a budget may be asked to start, counting the period under way. */
 const PERIODS_OFFERED = 12;
@@ -188,10 +244,11 @@ const PERIODS_OFFERED = 12;
  * the server refuses it. None at all where the budget has ended.
  */
 export function changeableFrom(
+  monthStarts: MonthStarts,
   { periodUnit, activeFrom, activeTo }: Pick<BudgetPlan, "periodUnit" | "activeFrom" | "activeTo">,
   today: string,
 ): string[] {
-  const running = periodStartOf(periodUnit, today);
+  const running = periodOf(monthStarts, periodUnit, today).key;
   const first = activeFrom > running ? activeFrom : running;
   return Array.from({ length: PERIODS_OFFERED }, (_, ahead) =>
     addPeriods(periodUnit, first, ahead),
@@ -217,11 +274,11 @@ export const amountsKept = (
     )
     .sort((left, right) => left.periodStart.localeCompare(right.periodStart));
 
-export function keptInWords(kept: readonly BudgetEntry[]): string | null {
+export function keptInWords(monthStarts: MonthStarts, kept: readonly BudgetEntry[]): string | null {
   const [only, ...rest] = kept;
   if (!only) return null;
   const named = ({ periodUnit, periodStart }: BudgetEntry) =>
-    periodInSentence(periodUnit, periodStart);
+    periodInSentence(monthStarts, periodUnit, periodStart);
   const amount = (entry: BudgetEntry) => roundedMoney(entry.amount, entry.currency);
   if (!rest.length) {
     const when = named(only);
@@ -248,9 +305,9 @@ export const repeatInWords = (months: number) =>
  * By its rule and not by its amount: two of the rules hold an amount of zero
  * that nothing reads, and setting one was answered "Budgeting $0.00".
  */
-export function budgetInWords(plan: BudgetPlan): string {
+export function budgetInWords(monthStarts: MonthStarts, plan: BudgetPlan): string {
   const unit = unitNoun[plan.periodUnit];
-  const from = periodInSentence(plan.periodUnit, plan.activeFrom);
+  const from = startInSentence(monthStarts, plan.periodUnit, plan.activeFrom);
   const amount = roundedMoney(plan.amount, plan.currency);
   if (plan.amountRule === "sinking_fund" && plan.targetAmount && plan.targetDate) {
     // To the day for one that comes back, because the later dates are counted
@@ -260,7 +317,7 @@ export function budgetInWords(plan: BudgetPlan): string {
     // while a rollout moves, and it holds no fund that comes back.
     const by = plan.targetRepeatMonths
       ? `${formatDate(plan.targetDate)} and every ${repeatInWords(plan.targetRepeatMonths)} after`
-      : periodInSentence(plan.periodUnit, plan.targetDate);
+      : periodInSentence(monthStarts, plan.periodUnit, plan.targetDate);
     return `Saving ${roundedMoney(plan.targetAmount, plan.currency)} for ${plan.targetName} by ${by}, some of it every ${unit} from ${from}.`;
   }
   if (plan.amountRule === "percent_of_income") {
@@ -272,7 +329,7 @@ export function budgetInWords(plan: BudgetPlan): string {
   }
   if (plan.amountRule === "incremental") {
     const step = plan.percentOfPrevious ?? "0";
-    return `Budgeting ${amount} for ${plan.targetName} in ${from}, and ${formatPercent(step.replace(/^-/, ""))} ${isNegativeMoney(step) ? "less" : "more"} each ${unit} after it.`;
+    return `Budgeting ${amount} for ${plan.targetName} in ${periodInSentence(monthStarts, plan.periodUnit, plan.activeFrom)}, and ${formatPercent(step.replace(/^-/, ""))} ${isNegativeMoney(step) ? "less" : "more"} each ${unit} after it.`;
   }
   return `Budgeting ${amount} for ${plan.targetName} every ${unit}, from ${from}.`;
 }

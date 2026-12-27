@@ -1,4 +1,4 @@
-import { periodStartOf } from "../shared/periods.js";
+import { type MonthStarts, periodOf } from "../shared/periods.js";
 import type { BudgetPeriodUnitName, FundGoal } from "./api.js";
 import { fillPercent, periodInSentence, unitNoun } from "./budget-display.js";
 import { formatCount } from "./components.js";
@@ -34,19 +34,24 @@ const difference = (left: string, right: string) =>
  *
  * Being behind is said as what would put it right and never as a failing.
  */
-export function goalInWords({ goal, unit, currency, periodStart, limit }: Standing): string[] {
+export function goalInWords(
+  monthStarts: MonthStarts,
+  { goal, unit, currency, periodStart, limit }: Standing,
+): string[] {
   const money = (amount: string) => roundedMoney(amount, currency);
   const showsNothing = (amount: string) => isZeroMoney(amount) || money(amount) === money("0");
-  const within = (date: string) => periodInSentence(unit, periodStartOf(unit, date));
+  const named = (key: string) => periodInSentence(monthStarts, unit, key);
+  // A due date is a day, and the period it falls in is the person's own.
+  const within = (date: string) => named(periodOf(monthStarts, unit, date).key);
   const paidInWords = (paid: { amount: string; periodStart: string }) =>
-    `${compareMoney(paid.amount, goal.targetAmount) === 0 ? "Paid" : `${money(paid.amount)} paid`} in ${within(paid.periodStart)}`;
+    `${compareMoney(paid.amount, goal.targetAmount) === 0 ? "Paid" : `${money(paid.amount)} paid`} in ${named(paid.periodStart)}`;
   const due = within(goal.dueDate);
   const target = money(goal.targetAmount);
   const { previous, paid, saved, periodsLeft } = goal;
   const words: string[] = [];
 
   // Its only date has gone, and nothing is being saved for anymore.
-  if (periodStart > periodStartOf(unit, goal.dueDate)) {
+  if (periodStart > periodOf(monthStarts, unit, goal.dueDate).key) {
     words.push(paid ? `${paidInWords(paid)}.` : `It was needed by ${due}.`);
     if (!isNegativeMoney(saved) && !showsNothing(saved)) words.push(`${money(saved)} is left.`);
     return words;

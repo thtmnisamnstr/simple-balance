@@ -542,6 +542,31 @@ export function formatDay(value: string) {
 }
 
 /**
+ * A run of days, "Jan 25 – Feb 24, 2027", for a month that is not the
+ * calendar's and so has no name that says which days it covers.
+ *
+ * The locale decides what the two dates share and how they are joined. Its thin
+ * spaces come out as ordinary ones: a file opened elsewhere draws them as boxes,
+ * and nobody searching a page for what they can read on it types one.
+ */
+export function formatDays(start: string, end: string, year = true) {
+  const [from, to] = [start, end].map((day) => new Date(`${day.slice(0, 10)}T00:00:00Z`)) as [
+    Date,
+    Date,
+  ];
+  if ([from, to].some((day) => Number.isNaN(day.getTime()))) {
+    return `${formatDate(start)} – ${formatDate(end)}`;
+  }
+  const format = dateFormat({
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+    ...(year ? { year: "numeric" } : {}),
+  });
+  return isolated(format.formatRange(from, to).replace(/\s+/g, " "));
+}
+
+/**
  * A calendar year, or a quarter of one, named for a column or an axis.
  *
  * `Intl` has no quarter to ask for, so the word is ours and only the figures

@@ -8,6 +8,7 @@ import type { BudgetSuggestion, BudgetSuggestions } from "../src/client/api.js";
 import BudgetSetUpPage from "../src/client/pages/BudgetSetUpPage.js";
 import { BrowserRouter } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
+import type { MonthStarts } from "../src/shared/periods.js";
 
 const groceries = "11111111-1111-4111-8111-111111111111";
 const insurance = "22222222-2222-4222-8222-222222222222";
@@ -19,7 +20,12 @@ const suggestion = (over: Partial<BudgetSuggestion>): BudgetSuggestion => ({
   category: "Groceries",
   currency: "USD",
   average: "412.5",
-  highest: { amount: "655", periodStart: "2026-12-01" },
+  highest: {
+    amount: "655",
+    periodStart: "2026-12-01",
+    start: "2026-12-01",
+    end: "2026-12-31",
+  },
   monthsWithSpending: 12,
   monthly: { amount: "412.5" },
   fund: null,
@@ -32,7 +38,7 @@ const history = (over: Partial<BudgetSuggestions> = {}): BudgetSuggestions => ({
   months: 12,
   start: "2026-01-01",
   end: "2026-12-31",
-  startsIn: "2027-01-01",
+  startsIn: { periodStart: "2027-01-01", start: "2027-01-01", end: "2027-01-31" },
   firstMonthEnds: null,
   suggestions: [
     suggestion({
@@ -46,7 +52,12 @@ const history = (over: Partial<BudgetSuggestions> = {}): BudgetSuggestions => ({
       categoryId: insurance,
       category: "Insurance",
       average: "125",
-      highest: { amount: "750", periodStart: "2026-08-01" },
+      highest: {
+        amount: "750",
+        periodStart: "2026-08-01",
+        start: "2026-08-01",
+        end: "2026-08-31",
+      },
       monthsWithSpending: 2,
       monthly: { amount: "125" },
       fund: { targetAmount: "750", targetDate: "2027-02-14", targetRepeatMonths: 6 },
@@ -64,6 +75,7 @@ function serve(
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   }),
+  monthStarts?: MonthStarts,
 ) {
   const writes: Write[] = [];
   vi.stubGlobal(
@@ -79,7 +91,7 @@ function serve(
   window.history.replaceState(null, "", "/budgets/set-up");
   render(
     <QueryClientProvider client={client}>
-      <TimezoneProvider timezone="UTC">
+      <TimezoneProvider timezone="UTC" monthStarts={monthStarts}>
         <BrowserRouter>
           <BudgetSetUpPage />
         </BrowserRouter>
@@ -288,6 +300,58 @@ describe("setting budgets from what was spent", () => {
     expect(screen.getByRole("link", { name: /^\$81\.25 a month/ }).getAttribute("href")).toMatch(
       /start=2026-01-01/,
     );
+  });
+});
+
+describe("somebody whose months start on the 25th", () => {
+  const own: MonthStarts = [{ firstMonth: "2020-01-01", day: 25 }];
+  const december = { periodStart: "2026-12-01", start: "2026-11-25", end: "2026-12-24" };
+  const paidOnThe25th = (over: Partial<BudgetSuggestions> = {}) =>
+    history({
+      start: "2025-12-25",
+      end: "2026-12-24",
+      startsIn: { periodStart: "2027-01-01", start: "2026-12-25", end: "2027-01-24" },
+      suggestions: [
+        suggestion({ highest: { amount: "655", ...december } }),
+        suggestion({
+          categoryId: rent,
+          category: "Rent",
+          budgets: [{ id: "rent-plan", periodUnit: "month", activeFrom: "2026-01-01" }],
+        }),
+      ],
+      ...over,
+    });
+
+  it("is told their months by the days in them, and sends the one it starts in", async () => {
+    const writes = serve(paidOnThe25th(), undefined, undefined, own);
+    await screen.findByRole("table");
+    expect(
+      screen.getByText(/your last 12 finished months, Dec 25, 2025 to Dec 24, 2026\./),
+    ).toHaveTextContent(/Each budget starts in the month of Dec 25, 2026 – Jan 24, 2027\.$/);
+    expect(rowFor("Groceries").getByText("in Nov 25 – Dec 24, 2026")).toBeInTheDocument();
+    expect(
+      rowFor("Rent").getByText("Budgeted already: every month from Dec 25, 2025."),
+    ).toBeInTheDocument();
+    choose("Groceries");
+    fireEvent.click(screen.getByRole("button", { name: "Save 1 budget" }));
+    expect(await screen.findByText(/1 budget set, from Dec 25, 2026\./)).toBeInTheDocument();
+    expect(writes[0]!.body.budgets).toEqual([
+      expect.objectContaining({ categoryId: groceries, activeFrom: "2027-01-01" }),
+    ]);
+  });
+
+  it("is told of one finished month by its days, where nothing in it was filed", async () => {
+    serve(
+      paidOnThe25th({ months: 1, start: "2026-11-25", suggestions: [] }),
+      undefined,
+      undefined,
+      own,
+    );
+    expect(
+      await screen.findByText(
+        /Nothing in your one finished month, Nov 25 – Dec 24, 2026 was filed under one/,
+      ),
+    ).toBeInTheDocument();
   });
 });
 

@@ -5,6 +5,9 @@
  * works it out when the filter is opened, and an agent is told the days it
  * covers today by the same function.
  */
+import type { BudgetPeriodUnit } from "./domain.js";
+import { addPeriods, type MonthStarts, periodAt, periodOf } from "./periods.js";
+
 export const datePresets = [
   "this-month",
   "last-month",
@@ -31,25 +34,27 @@ export const addDaysUtc = (date: Date, days: number) => {
   return result;
 };
 
-/** Empty at an end the preset leaves open. */
-export function rangeForPresetOn(preset: DatePreset, today: string) {
+/**
+ * Empty at an end the preset leaves open. A month and a year are the person's
+ * own, so this month here and this month on the budget page are the same days.
+ */
+export function rangeForPresetOn(preset: DatePreset, today: string, monthStarts: MonthStarts) {
   const [year, month, day] = today.split("-").map(Number) as [number, number, number];
   const calendarNow = new Date(Date.UTC(year, month - 1, day));
+  const last = (unit: BudgetPeriodUnit) => {
+    const { key } = periodOf(monthStarts, unit, today);
+    const { start, end } = periodAt(monthStarts, unit, addPeriods(unit, key, -1));
+    return { start, end };
+  };
   switch (preset) {
     case "this-month":
-      return {
-        start: `${year}-${String(month).padStart(2, "0")}-01`,
-        end: today,
-      };
+      return { start: periodOf(monthStarts, "month", today).start, end: today };
     case "last-month":
-      return {
-        start: dateOnlyUtc(new Date(Date.UTC(year, month - 2, 1))),
-        end: dateOnlyUtc(new Date(Date.UTC(year, month - 1, 0))),
-      };
+      return last("month");
     case "year-to-date":
-      return { start: `${year}-01-01`, end: today };
+      return { start: periodOf(monthStarts, "year", today).start, end: today };
     case "last-year":
-      return { start: `${year - 1}-01-01`, end: `${year - 1}-12-31` };
+      return last("year");
     case "last-30":
       return { start: dateOnlyUtc(addDaysUtc(calendarNow, -29)), end: today };
     case "last-90":

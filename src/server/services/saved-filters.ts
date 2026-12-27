@@ -12,6 +12,7 @@ import {
   type SavedFilterPage,
 } from "../../shared/domain.js";
 import { normalizeHumanName } from "../../shared/names.js";
+import { CALENDAR_MONTHS } from "../../shared/periods.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import { savedFilters } from "../db/schema.js";
@@ -38,7 +39,8 @@ type SavedFilterRow = typeof savedFilters.$inferSelect;
 const fieldsOf = (row: SavedFilterRow) => row.filters as SavedFilterFields;
 
 async function views(db: Executor, actor: Actor, rows: readonly SavedFilterRow[]) {
-  const today = todayIn((await getPreferences(actor, db)).timezone);
+  const { timezone, monthStarts } = await getPreferences(actor, db);
+  const today = todayIn(timezone);
   const named = (key: keyof Narrowing) => [
     ...new Set(rows.flatMap((row) => fieldsOf(row)[key] ?? [])),
   ];
@@ -50,7 +52,10 @@ async function views(db: Executor, actor: Actor, rows: readonly SavedFilterRow[]
     (filters[key] ?? []).filter((id) => missing[key].includes(id));
   return rows.map((row) => {
     const filters = fieldsOf(row);
-    const range = filters.preset ? rangeForPresetOn(filters.preset, today) : filters;
+    // The year summary goes by the calendar's months and years, whatever a
+    // person's own are, because a tax return does.
+    const months = filters.report === "year-summary" ? CALENDAR_MONTHS : monthStarts;
+    const range = filters.preset ? rangeForPresetOn(filters.preset, today, months) : filters;
     return {
       id: row.id,
       page: row.page,

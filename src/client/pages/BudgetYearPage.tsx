@@ -3,7 +3,7 @@ import { ArrowLeft, CalendarRange, Download } from "lucide-react";
 import { useState } from "react";
 import { BUDGET_YEARS } from "../../shared/domain.js";
 import { listed } from "../../shared/names.js";
-import { periodOf } from "../../shared/periods.js";
+import { periodAt, periodOf } from "../../shared/periods.js";
 import {
   api,
   queryString,
@@ -20,10 +20,10 @@ import {
   isUnderGroup,
   MONTHS_IN,
   monthsOf,
+  overColumn,
   periodOfYear,
   rowNotes,
   sectionInWords,
-  soFarSpan,
 } from "../budget-year.js";
 import { CategoryFigureLink } from "../CategoryFigureLink.js";
 import {
@@ -38,7 +38,8 @@ import {
 } from "../components.js";
 import { periodSearch } from "../date-range.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
-import { formatMonthOfYear, formatOrdinal, isNegativeMoney, roundedMoney } from "../money.js";
+import { formatOrdinal, isNegativeMoney, roundedMoney } from "../money.js";
+import { useMonthStarts } from "../month-starts.js";
 import { saveCsv } from "../report-csv.js";
 import { betweenPages, Link, useLocation, useSearchParams } from "../router.js";
 import { useTimezone, useToday } from "../timezone.js";
@@ -66,7 +67,10 @@ export default function BudgetYearPage() {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const today = useToday(useTimezone());
-  const year = yearAsked(params) ?? Number(today.slice(0, 4));
+  const monthStarts = useMonthStarts();
+  // The year of the month under way, which on 27 December is next year's for
+  // somebody whose January starts on the 25th.
+  const year = yearAsked(params) ?? Number(periodOf(monthStarts, "year", today).key.slice(0, 4));
   const includeUnbudgeted = params.get(UNBUDGETED_PARAMETER) !== UNBUDGETED_LEFT_OUT;
   const set = (key: string, value: string | null) => {
     const updated = new URLSearchParams(params);
@@ -114,7 +118,9 @@ export default function BudgetYearPage() {
             disabled={!data || empty}
             disabledReason={empty ? "This year is empty." : undefined}
             onClick={() =>
-              data ? saveCsv(budgetYearCsv(data), `budgets-${data.year}.csv`) : undefined
+              data
+                ? saveCsv(budgetYearCsv(monthStarts, data), `budgets-${data.year}.csv`)
+                : undefined
             }
           >
             <Download size={16} /> Download CSV
@@ -216,6 +222,7 @@ function YearTable({
   // Which rows a phone has open. How much of the answer to read and not which
   // answer it is, so it is no part of the address (`web.md` 11.8).
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const monthStarts = useMonthStarts();
   const months = monthsOf(year.year);
   const money = (amount: string) => roundedMoney(amount, currency);
   const toggle = (key: string) =>
@@ -226,8 +233,10 @@ function YearTable({
     });
   // The month's own state and not a section's, because one heading stands over
   // quarters and months alike.
-  const monthState = (month: string) =>
-    month > year.asOf ? "planned" : periodOf("month", month).end > year.asOf ? "so far" : null;
+  const monthState = (month: string) => {
+    const { start, end } = periodAt(monthStarts, "month", month);
+    return start > year.asOf ? "planned" : end > year.asOf ? "so far" : null;
+  };
   const { start, asOf } = year;
   const search = periodSearch(betweenPages(location.search), { start, end: asOf });
   return (
@@ -267,7 +276,9 @@ function YearTable({
                 const state = monthState(month);
                 return (
                   <th scope="col" className="align-right" key={month}>
-                    {formatMonthOfYear(month)}
+                    {overColumn(
+                      periodOfYear(monthStarts, "month", { periodStart: month }, "short"),
+                    )}
                     {state ? <small> {state}</small> : null}
                   </th>
                 );
@@ -278,7 +289,7 @@ function YearTable({
             <tbody key={section.periodUnit}>
               <tr className="budget-year-section">
                 <th scope="rowgroup" colSpan={4 + months.length}>
-                  <span>{sectionInWords(section)}</span>
+                  <span>{sectionInWords(monthStarts, section)}</span>
                 </th>
               </tr>
               {section.rows.map((row) => {
@@ -361,8 +372,9 @@ function YearRow({
   open: boolean;
   onToggle: () => void;
 }) {
+  const monthStarts = useMonthStarts();
   const { periodUnit, periods } = section;
-  const finished = soFarSpan(section) !== null;
+  const finished = periods.some(({ state }) => state === "finished");
   const notes = rowNotes(row, section, money);
   // One figure to a year is not worth a button in front of it.
   const folds = periods.length > 1;
@@ -415,7 +427,7 @@ function YearRow({
         <YearCell
           key={period.periodStart}
           cell={row.cells[at]!}
-          label={`${periodOfYear(periodUnit, period)}${period.state === "running" ? " so far" : period.state === "later" ? ", planned" : ""}`}
+          label={`${periodOfYear(monthStarts, periodUnit, period)}${period.state === "running" ? " so far" : period.state === "later" ? ", planned" : ""}`}
           columns={MONTHS_IN[periodUnit]}
           money={money}
         />

@@ -12,6 +12,7 @@ import { useSearchAsRead } from "../src/client/SavedFilters.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import { rangeForPresetOn } from "../src/shared/date-presets.js";
 import { savedFilterSchemas, type SavedFilterFields } from "../src/shared/domain.js";
+import { CALENDAR_MONTHS, type MonthStarts } from "../src/shared/periods.js";
 import { todayIn } from "../src/shared/recurrence-dates.js";
 
 /**
@@ -127,7 +128,7 @@ function answer(url: URL, init: RequestInit | undefined): Response {
   return Response.json([]);
 }
 
-function open(path: string) {
+function open(path: string, monthStarts?: MonthStarts) {
   window.history.replaceState(null, "", path);
   vi.stubGlobal(
     "fetch",
@@ -143,7 +144,7 @@ function open(path: string) {
         })
       }
     >
-      <TimezoneProvider timezone="UTC">
+      <TimezoneProvider timezone="UTC" monthStarts={monthStarts}>
         <BrowserRouter>
           <Routes>
             <Route path="/transactions" element={<TransactionsPage />} />
@@ -245,6 +246,19 @@ describe("saving what a page is narrowed to", () => {
     expect(address()).toEqual({ view: "f1" });
   });
 
+  it.each(["/transactions", "/reports/categories"])(
+    "keeps a range by its name on %s, whichever day the months in it start on",
+    async (page) => {
+      open(`${page}?preset=last-month`, [{ firstMonth: "2020-01-01", day: 25 }]);
+      await screen.findByRole("button", { name: /^Saved filters/ });
+      choose("Save as a new filter");
+      await nameIt("Last month", "Save filter");
+      await screen.findByText("Saved as “Last month”.");
+      expect(sent[0]!.body.filters).toMatchObject({ preset: "last-month" });
+      expect(sent[0]!.body.filters).not.toHaveProperty("start");
+    },
+  );
+
   it("says in the dialog why a name was refused, and keeps the dialog", async () => {
     refuse = "A filter called Mine already exists.";
     open("/transactions");
@@ -278,7 +292,7 @@ describe("opening a saved filter", () => {
     await waitFor(() => expect(asked("/api/v1/transactions").length).toBeGreaterThan(0));
     expect(asked("/api/v1/transactions")).toEqual([
       {
-        ...rangeForPresetOn("this-month", today),
+        ...rangeForPresetOn("this-month", today, CALENDAR_MONTHS),
         search: "Rent",
         type: "withdrawal",
         accountIds: `${CHECKING},${SAVINGS}`,

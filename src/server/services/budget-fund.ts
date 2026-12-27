@@ -1,6 +1,6 @@
 import type { BudgetPeriodUnit } from "../../shared/domain.js";
 import { fundDueAt, fundDueFrom, type FundDue } from "../../shared/budget-funds.js";
-import { addPeriods, periodsBetween } from "../../shared/periods.js";
+import { addPeriods, type MonthStarts, periodAt, periodsBetween } from "../../shared/periods.js";
 import type { BudgetPlanRow } from "../db/schema.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 
@@ -55,10 +55,19 @@ export type FundMemory = {
   reached: Reached[];
 };
 
+/** A period as a goal names one: what it is filed under and the days it covers. */
+type FundPeriod = { periodStart: string; start: string; end: string };
+type FundPaid = { amount: string } & FundPeriod;
+
 export type FundGoal = {
   targetAmount: string;
-  /** The date it is saving for now, or its only one once that has passed. */
+  /**
+   * The date it is saving for now, or its only one once that has passed. A fund
+   * that saves up once keeps a period and no day, and this is that one's first.
+   */
   dueDate: string;
+  /** The period it is due in. */
+  duePeriod: FundPeriod;
   repeatMonths: number | null;
   /** The one after `dueDate`, for a fund that comes back. */
   nextDueDate: string | null;
@@ -72,11 +81,11 @@ export type FundGoal = {
   /** What each of those will ask for if nothing else changes, or null with none left. */
   perPeriod: string | null;
   /** What has been spent on this one already, and the last period it was in. */
-  paid: { amount: string; periodStart: string } | null;
+  paid: FundPaid | null;
   /** The bill before it, once this budget has been through one. */
   previous: {
     dueDate: string;
-    paid: { amount: string; periodStart: string } | null;
+    paid: FundPaid | null;
     /** What is still being kept for it, and zero once it is paid or given up on. */
     held: string;
   } | null;
@@ -90,6 +99,7 @@ const nearerToFirst = (unit: BudgetPeriodUnit, key: string, first: string, secon
   periodsBetween(unit, first, key) < periodsBetween(unit, key, second);
 
 function position(
+  starts: MonthStarts,
   plan: FundPlan & { targetRepeatMonths: number },
   unit: BudgetPeriodUnit,
   key: string,
@@ -99,7 +109,7 @@ function position(
 ) {
   const fund = { targetDate: plan.targetDate!, targetRepeatMonths: plan.targetRepeatMonths };
   const real = reached.at(-1);
-  const previousKey = real?.key ?? fundDueAt(unit, fund, due.turn - 1).key;
+  const previousKey = real?.key ?? fundDueAt(starts, unit, fund, due.turn - 1, key).key;
   const olderKey =
     reached.at(-2)?.key ??
     // Only ever a boundary: what was spent before the first bill this budget
@@ -142,6 +152,7 @@ function position(
  * budget would move while somebody was spending against it.
  */
 export function fundAsk(
+  starts: MonthStarts,
   plan: FundPlan,
   unit: BudgetPeriodUnit,
   key: string,
@@ -150,7 +161,7 @@ export function fundAsk(
 ): string {
   if (plan.targetAmount === null || plan.targetDate === null) return ZERO;
   const { targetRepeatMonths } = plan;
-  const due = fundDueFrom(unit, { targetDate: plan.targetDate, targetRepeatMonths }, key);
+  const due = fundDueFrom(starts, unit, { targetDate: plan.targetDate, targetRepeatMonths }, key);
   // Past its only date, a fund asks for nothing at all. The money is either
   // still there or it was spent on the thing it was for; either way the date
   // has gone and another one is another budget. Without this a fund that was
@@ -159,6 +170,7 @@ export function fundAsk(
   let missing = decimal(plan.targetAmount).minus(carry);
   if (targetRepeatMonths !== null) {
     const { need, early, held } = position(
+      starts,
       { ...plan, targetRepeatMonths },
       unit,
       key,
@@ -173,11 +185,20 @@ export function fundAsk(
   return canonicalDecimal(periods === 1 ? missing : missing.div(periods));
 }
 
-const lastPaid = (of: FundMemory["spending"]) => {
+const shownAs = (starts: MonthStarts, unit: BudgetPeriodUnit, of: string): FundPeriod => {
+  const { key, start, end } = periodAt(starts, unit, of);
+  return { periodStart: key, start, end };
+};
+
+const lastPaid = (
+  starts: MonthStarts,
+  unit: BudgetPeriodUnit,
+  of: FundMemory["spending"],
+): FundPaid | null => {
   const amount = sum(of);
   const last = of.filter(({ spent }) => spent.cmp(0) > 0).at(-1);
   return amount.cmp(0) > 0 && last
-    ? { amount: canonicalDecimal(amount), periodStart: last.key }
+    ? { amount: canonicalDecimal(amount), ...shownAs(starts, unit, last.key) }
     : null;
 };
 
@@ -186,6 +207,7 @@ const lastPaid = (of: FundMemory["spending"]) => {
  * period's spending and `carry` is what it hands on.
  */
 export function fundGoal(
+  starts: MonthStarts,
   plan: FundPlan & { amountRule: BudgetPlanRow["amountRule"] },
   unit: BudgetPeriodUnit,
   key: string,
@@ -196,8 +218,11 @@ export function fundGoal(
   if (plan.targetAmount === null || plan.targetDate === null) return null;
   const { targetRepeatMonths } = plan;
   const fund = { targetDate: plan.targetDate, targetRepeatMonths };
-  const due = fundDueFrom(unit, fund, key);
-  const periodsLeft = due === null ? 0 : periodsBetween(unit, key, due.key);
+  const due = fundDueFrom(starts, unit, fund, key);
+  // Where it does fall, which after a change of the day months start on may be
+  // a period away from where this one had been asking for it. How far off it is
+  // is about what is still to come, and only the money is settled.
+  const periodsLeft = due === null ? 0 : periodsBetween(unit, key, due.falls);
   const common = {
     targetAmount: canonicalDecimal(plan.targetAmount),
     repeatMonths: targetRepeatMonths,
@@ -205,22 +230,30 @@ export function fundGoal(
     // Asked of the rule rather than worked out beside it, so the line that says
     // what is still to come cannot disagree with the period that asks for it.
     perPeriod:
-      periodsLeft === 0 ? null : fundAsk(plan, unit, addPeriods(unit, key, 1), carry, memory),
+      periodsLeft === 0
+        ? null
+        : fundAsk(starts, plan, unit, addPeriods(unit, key, 1), carry, memory),
   };
   if (targetRepeatMonths === null || due === null) {
-    const only = fundDueAt(unit, fund, 0);
+    const duePeriod = shownAs(starts, unit, fundDueAt(starts, unit, fund, 0, key).key);
     return {
       ...common,
-      dueDate: only.date,
+      dueDate: duePeriod.start,
+      duePeriod,
       nextDueDate: null,
       saved: canonicalDecimal(carry),
       // Before its date, spending from a fund is spending what was saved, and
       // the fund asks for it again. From the date on it is what it was for.
-      paid: lastPaid(memory.spending.filter((one) => one.key >= only.key)),
+      paid: lastPaid(
+        starts,
+        unit,
+        memory.spending.filter((one) => one.key >= duePeriod.periodStart),
+      ),
       previous: null,
     };
   }
   const { early, held, onDue, onPrevious, previous } = position(
+    starts,
     { ...plan, targetRepeatMonths },
     unit,
     key,
@@ -231,12 +264,13 @@ export function fundGoal(
   return {
     ...common,
     dueDate: due.date,
-    nextDueDate: fundDueAt(unit, fund, due.turn + 1).date,
+    duePeriod: shownAs(starts, unit, due.falls),
+    nextDueDate: fundDueAt(starts, unit, fund, due.turn + 1, key).date,
     saved: canonicalDecimal(carry.plus(early).minus(held)),
-    paid: lastPaid(onDue),
+    paid: lastPaid(starts, unit, onDue),
     previous: previous && {
       dueDate: previous.date,
-      paid: lastPaid(onPrevious),
+      paid: lastPaid(starts, unit, onPrevious),
       held: canonicalDecimal(held),
     },
   };
@@ -247,6 +281,7 @@ export function fundGoal(
  * its target. `memory` already holds the period's own spending.
  */
 export function billToCome(
+  starts: MonthStarts,
   plan: FundPlan,
   unit: BudgetPeriodUnit,
   key: string,
@@ -254,18 +289,21 @@ export function billToCome(
 ): Amount {
   if (plan.targetAmount === null || plan.targetDate === null) return decimal(ZERO);
   const { targetDate, targetRepeatMonths } = plan;
-  const due = fundDueFrom(unit, { targetDate, targetRepeatMonths }, key);
-  if (due?.key !== key) return decimal(ZERO);
+  const due = fundDueFrom(starts, unit, { targetDate, targetRepeatMonths }, key);
+  // The period it is paid in, and not the one it was once expected in.
+  if (due?.falls !== key) return decimal(ZERO);
   const paid =
     targetRepeatMonths === null
       ? sum(memory.spending.filter((one) => one.key >= key))
-      : position({ ...plan, targetRepeatMonths }, unit, key, due, decimal(ZERO), memory).early;
+      : position(starts, { ...plan, targetRepeatMonths }, unit, key, due, decimal(ZERO), memory)
+          .early;
   const left = decimal(plan.targetAmount).minus(paid);
   return left.cmp(0) > 0 ? left : decimal(ZERO);
 }
 
 /** Remembers that a due period has been through, at the end of the one it is in. */
 export function settleDue(
+  starts: MonthStarts,
   plan: FundPlan,
   unit: BudgetPeriodUnit,
   key: string,
@@ -273,7 +311,7 @@ export function settleDue(
 ): void {
   if (plan.targetAmount === null || plan.targetDate === null) return;
   const { targetDate, targetRepeatMonths } = plan;
-  const due = fundDueFrom(unit, { targetDate, targetRepeatMonths }, key);
-  if (due?.key !== key) return;
+  const due = fundDueFrom(starts, unit, { targetDate, targetRepeatMonths }, key);
+  if (due?.falls !== key) return;
   memory.reached.push({ date: due.date, key, target: decimal(plan.targetAmount) });
 }

@@ -1,3 +1,4 @@
+import { isCalendarPeriod, type MonthStarts, periodAt } from "../shared/periods.js";
 import type {
   BudgetYear,
   BudgetYearCell,
@@ -8,6 +9,7 @@ import type {
 import { formatCount } from "./components.js";
 import {
   compareMoney,
+  formatDays,
   formatMonthOfYear,
   formatQuarterOfYear,
   formatYear,
@@ -24,41 +26,65 @@ export const MONTHS_IN: Record<BudgetYearSection["periodUnit"], number> = {
   year: 12,
 };
 
-/** The twelve months as the days they start on, for a year of any size. */
+/** The twelve months by their keys, for a year of any size. */
 export const monthsOf = (year: number) =>
   Array.from(
     { length: 12 },
     (_, month) => `${String(year).padStart(4, "0")}-${String(month + 1).padStart(2, "0")}-01`,
   );
 
-/** A period of the year the page is about, which does not say the year again. */
+/** Some days of one year, which say it only where they run over into the next. */
+const daysOfYear = (start: string, end: string) =>
+  formatDays(start, end, start.slice(0, 4) !== end.slice(0, 4));
+
+/**
+ * A period of the year the page is about, which does not say the year again.
+ *
+ * By its days once it is not the calendar's. The first of twelve months that
+ * start on the 25th begins in December, so there the years are said.
+ */
 export function periodOfYear(
+  monthStarts: MonthStarts,
   unit: BudgetYearSection["periodUnit"],
   { periodStart }: Pick<BudgetYearPeriod, "periodStart">,
   month: MonthLength = "long",
 ) {
+  const { start, end } = periodAt(monthStarts, unit, periodStart);
+  if (!isCalendarPeriod(unit, { start, end })) return daysOfYear(start, end);
   if (unit === "month") return formatMonthOfYear(periodStart, month);
   return unit === "quarter" ? formatQuarterOfYear(periodStart) : formatYear(periodStart);
 }
+
+/** Over a column, where a run of days may break at the dash and never inside a date. */
+export const overColumn = (name: string) =>
+  name
+    .split(" – ")
+    .map((day) => day.replaceAll(" ", "\u00a0"))
+    .join("\u00a0– ");
 
 /**
  * The finished periods in words, "January to November", which is what the three
  * figures for the year so far are over. Null before the first one ends.
  */
-export function soFarSpan({ periodUnit, periods }: BudgetYearSection): string | null {
+export function soFarSpan(
+  monthStarts: MonthStarts,
+  { periodUnit, periods }: BudgetYearSection,
+): string | null {
   const finished = periods.filter(({ state }) => state === "finished");
   const [first] = finished;
   const last = finished.at(-1);
   if (!first || !last) return null;
-  return first === last
-    ? periodOfYear(periodUnit, first)
-    : `${periodOfYear(periodUnit, first)} to ${periodOfYear(periodUnit, last)}`;
+  if (first === last) return periodOfYear(monthStarts, periodUnit, first);
+  // Two names say two spans, and days said as two spans are four dates.
+  return isCalendarPeriod(periodUnit, first) && isCalendarPeriod(periodUnit, last)
+    ? `${periodOfYear(monthStarts, periodUnit, first)} to ${periodOfYear(monthStarts, periodUnit, last)}`
+    : daysOfYear(first.start, last.end);
 }
 
 /** What heads a section: how long each budget in it is for, and what its three sums are over. */
-export function sectionInWords(section: BudgetYearSection): string {
+export function sectionInWords(monthStarts: MonthStarts, section: BudgetYearSection): string {
   const unit = section.periodUnit;
-  const span = soFarSpan(section);
+  const span = soFarSpan(monthStarts, section);
   return `By the ${unit}. ${
     span
       ? `Planned, spent and left are for ${span}.`
@@ -140,7 +166,7 @@ const UNDECIDED = "not known yet";
  * the year has its figures in the first month it covers and nothing in the rest,
  * which is how a cell drawn across three columns is written in a file.
  */
-export function budgetYearCsv({ year, currencies }: BudgetYear): string {
+export function budgetYearCsv(monthStarts: MonthStarts, { year, currencies }: BudgetYear): string {
   const months = monthsOf(year);
   return linesToCsv(
     [
@@ -154,14 +180,17 @@ export function budgetYearCsv({ year, currencies }: BudgetYear): string {
       { heading: "Left so far" },
       { heading: "Spent with no budget" },
       ...months.flatMap((month) => {
-        const name = `${formatMonthOfYear(month)} ${formatYear(month)}`;
+        const { start, end } = periodAt(monthStarts, "month", month);
+        const name = isCalendarPeriod("month", { start, end })
+          ? `${formatMonthOfYear(month)} ${formatYear(month)}`
+          : formatDays(start, end);
         return [{ heading: `${name} planned` }, { heading: `${name} spent` }];
       }),
     ],
     currencies.flatMap(({ currency, sections }) =>
       sections.flatMap((section) => {
         const width = MONTHS_IN[section.periodUnit];
-        const span = soFarSpan(section);
+        const span = soFarSpan(monthStarts, section);
         const line = (
           name: string,
           group: string,

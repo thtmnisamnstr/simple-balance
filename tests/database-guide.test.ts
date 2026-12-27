@@ -29,6 +29,7 @@ const DISTRIBUTION = [
   "drizzle/0037_tags.sql",
   "drizzle/0038_saved_filters.sql",
   "drizzle/0039_reconciliation.sql",
+  "drizzle/0042_month_start.sql",
 ];
 
 /**

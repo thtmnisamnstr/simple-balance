@@ -110,6 +110,7 @@ import {
 import { savedRange } from "./saved-view.js";
 import { OpenedFilterNotes, SavedFilters, type useOpenedFilter } from "./SavedFilters.js";
 import { AccountFilter, TagFilter, UncategorizedOnly } from "./SetFilter.js";
+import { useMonthStarts } from "./month-starts.js";
 import { useTimezone, useToday } from "./timezone.js";
 
 /**
@@ -361,6 +362,7 @@ export function TransactionBrowser({
   const payeeListId = useId();
   const queryClient = useQueryClient();
   const today = useToday(useTimezone());
+  const monthStarts = useMonthStarts();
   const settledSearch = useDebounced(search);
   const params = {
     start,
@@ -1225,7 +1227,7 @@ export function TransactionBrowser({
             page="transactions"
             opened={opened}
             current={{
-              ...savedRange(range, today),
+              ...savedRange(range, today, monthStarts),
               ...(search.trim() ? { search: search.trim() } : {}),
               ...(type ? { type } : {}),
               ...(accountIds.length ? { accountIds } : {}),

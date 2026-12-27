@@ -31,10 +31,10 @@ distribution set, `0022` through `0025`, in 0.2.0, and `0026` and `0027` in
 `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
 `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
 `0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql`,
-`0039_reconciliation.sql`, `0040_repeating_funds.sql` and
-`0041_split_parts_in_accounts.sql` are written and unreleased, so they are the
-fourteen files that may still change, under 1.5's condition; the next schema
-change after them starts at `0042`. A change to what
+`0039_reconciliation.sql`, `0040_repeating_funds.sql`,
+`0041_split_parts_in_accounts.sql` and `0042_month_start.sql` are written and
+unreleased, so they are the fifteen files that may still change, under 1.5's
+condition; the next schema change after them starts at `0043`. A change to what
 has shipped is a new forward-only migration, generated with `npm run db:generate`.
 
 The freeze line moves at every cut and this paragraph has to move with it. It
@@ -305,8 +305,11 @@ scoped again by the id it produced.
 
 **House.** Budgets and reports both bucket money by period, and they do it with
 one shared query builder in `src/server/services/report-sql.ts` rather than two
-that agree today. `PERIOD_STEPS` and `PERIOD_UNITS` live beside it, so "what is
-a month" has one answer.
+that agree today. `periodBuckets` beside it is what puts a date in a period, so
+"what is a month" has one answer: the calendar's, which PostgreSQL works out for
+itself, or the months of somebody who chose the day theirs start on, which it is
+handed as lists worked out by `src/shared/periods.ts`. A query that calls
+`date_trunc` for a period of its own is right for everybody except them.
 
 This is the result of an actual divergence: the budget report was written with
 its own bucketing and got the period boundaries subtly different from the
@@ -318,12 +321,18 @@ reports page.
 A stored `periodStart` is therefore a **name for a period**, not a boundary to
 compare dates against.
 
-The read side widens spending to whole periods at **both** ends
-(`src/server/services/budgets.ts:1235`):
+It is not the period's first day either. For somebody whose month starts on the
+25th, the budget kept under `2027-02-01` runs from 25 January, and which days it
+covers is asked of `src/shared/periods.ts` each time and stored nowhere. So a key
+is compared with another key (`periodOf(…).key`) and a posting's date with a
+period's `start` and `end`, and never one with the other.
 
-```sql
-and p.date >= date_trunc(${unit}, ${queryStart}::date)::date
-and p.date <= ${countedTo}::date
+The read side widens spending to whole periods at **both** ends
+(`src/server/services/budgets.ts:1235`): from the first day of the first of them
+to the last day of the last, or today where that is sooner.
+
+```ts
+spendingCte(actor.userId, buckets, { from: queryStart, to: countedTo }, archived)
 ```
 
 Widening one end and not the other is a defect that survived two rounds of
@@ -335,6 +344,10 @@ particular its `describe.each` over the four period units. Each unit gets one
 plan starting mid-period and one override named by a day inside a period, and
 asserts the plan covers the period its start falls in and no earlier one, with
 the dates read back from what the service snapped rather than computed by hand.
+`tests/integration/periods.integration.test.ts` holds what a query calls a
+period to what `src/shared/periods.ts` does, over months that start on every kind
+of day, and `tests/integration/month-start-budgets.integration.test.ts` compares
+a whole report before and after the day is changed.
 Eight cases, not every (plan, period) pair: a window starting mid-period is the
 shape the defect needed, and every other test that reports a figure is monthly.
 The only two naming another unit ask for a refusal and for the list of units a

@@ -16,10 +16,11 @@ import {
 import { normalizeHumanName } from "../../shared/names.js";
 import {
   addPeriods,
+  type MonthStarts,
+  periodAt,
   periodOf,
   periodsBetween,
-  periodsCovering,
-  periodStartOf,
+  periodsFrom,
 } from "../../shared/periods.js";
 import type { Occurrence } from "../../shared/recurrence-dates.js";
 import {
@@ -44,7 +45,7 @@ import { preferredCategory } from "./categories.js";
 import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { ruleOf } from "./recurrences.js";
-import { periodStartSql } from "./report-sql.js";
+import { periodBuckets } from "./report-sql.js";
 import { legsByTransaction, partAccountIds } from "./transaction-legs.js";
 import {
   duplicateClaims,
@@ -582,10 +583,11 @@ const saysItsAmount = (plan: Budget["plans"][number]) =>
  * somebody intends. Everything else a fold reads has not happened, and the two
  * rules that are counted read none of it.
  */
-function intendedBy(budget: Budget, through: string) {
+function intendedBy(budget: Budget, monthStarts: MonthStarts, lastKey: string) {
   const { periodUnit: unit, plans, entries } = budget;
   const began = [...plans.map(({ activeFrom }) => activeFrom), ...entries.keys()].sort()[0]!;
-  const folded = foldBudget(unit, plans, periodsCovering(unit, began, through), ({ key }) => ({
+  const periods = periodsFrom(monthStarts, unit, began, lastKey);
+  const folded = foldBudget(monthStarts, unit, plans, periods, ({ key }) => ({
     spent: ZERO,
     entry: entries.get(key)?.amount ?? null,
     previousIncome: null,
@@ -601,14 +603,15 @@ function intendedBy(budget: Budget, through: string) {
 
 export async function getForecast(actor: Actor, input: unknown): Promise<ForecastView> {
   const parsed = forecastQuerySchema.parse(input);
-  const { timezone, defaultCurrency } = await getPreferences(actor);
+  const { timezone, defaultCurrency, monthStarts } = await getPreferences(actor);
   const from = todayIn(timezone);
   const unit = parsed.periodUnit;
 
   // The periods being projected, from the one place that says where a period
   // starts, so a forecast month and a budget month are the same month.
-  const firstBucket = periodStartOf(unit, from);
-  const periods = periodsCovering(unit, from, addPeriods(unit, firstBucket, parsed.periods - 1));
+  const { key: firstKey } = periodOf(monthStarts, unit, from);
+  const lastKey = addPeriods(unit, firstKey, parsed.periods - 1);
+  const periods = periodsFrom(monthStarts, unit, firstKey, lastKey);
   const through = periods.at(-1)?.end ?? from;
 
   // What this period has already spent, by category, so the first period's
@@ -679,7 +682,11 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     // is not part of its own average — the same rule `trailing_average` follows
     // in `budgets.ts`, and the two must agree or the product answers one
     // question about one category with two numbers.
-    const historyFrom = addPeriods(unit, firstPeriod.start, -parsed.lookback);
+    const historyFrom = periodAt(
+      monthStarts,
+      unit,
+      addPeriods(unit, firstKey, -parsed.lookback),
+    ).start;
     // What every average below is divided by: the finished periods in the window
     // that this ledger existed for. One number for the whole ledger, because a
     // period in which nothing was spent is a period of spending nothing. It was
@@ -697,7 +704,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     const countedFrom = first?.date && first.date > historyFrom ? first.date : historyFrom;
     const periodsCounted = Math.max(
       1,
-      periodsBetween(unit, periodStartOf(unit, countedFrom), firstPeriod.start),
+      periodsBetween(unit, periodOf(monthStarts, unit, countedFrom).key, firstKey),
     );
     const spendingRows = await getDb().execute(sql`
       select
@@ -782,15 +789,15 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     datedEntries: 0,
   });
   const byCurrency = new Map<string, Map<string, Bucket>>();
-  const bucketFor = (currency: string, periodStart: string) => {
+  const bucketFor = (currency: string, periodKey: string) => {
     const periodsOf = byCurrency.get(currency) ?? new Map<string, Bucket>();
     byCurrency.set(currency, periodsOf);
-    const bucket = periodsOf.get(periodStart) ?? emptyBucket();
-    periodsOf.set(periodStart, bucket);
+    const bucket = periodsOf.get(periodKey) ?? emptyBucket();
+    periodsOf.set(periodKey, bucket);
     return bucket;
   };
-  const periodOf = (date: string) =>
-    periods.find((period) => date >= period.start && date <= period.end)?.start;
+  const projectedIn = (date: string) =>
+    periods.find((period) => date >= period.start && date <= period.end)?.key;
 
   const unprojectable: ForecastView["unprojectable"] = [];
   const spendingByCategory = new Map<string, string>();
@@ -822,10 +829,11 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   // money sent: both totals were wrong by it and only the balance was right. It
   // is read as the account's own, where the two halves meet and leave nothing.
   // What a live account sends to an archived one is still money that leaves.
+  const { keyOf } = periodBuckets(monthStarts, unit, periods[0]!.start, through);
   const dated = await getDb().execute(sql`
     with entry as (
       select
-        ${periodStartSql(unit, sql`p.date`)} as period_start,
+        ${keyOf(sql`p.date`)} as period_start,
         p.currency as currency,
         case when archived.id is null then a.system_kind::text else 'equity' end as kind,
         case
@@ -870,16 +878,16 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   `);
   for (const row of dated.rows) {
     const currency = String(row.currency);
-    const periodStart = String(row.period_start);
+    const periodKey = String(row.period_start);
     if (!row.whole) {
       // By category as well, so a budget or an average the entry already pays
       // is covered by it, as one a recurrence pays is.
       if (row.category_id !== null) {
-        spendFrom(`${currency}:${periodStart}:${String(row.category_id)}`, String(row.spent));
+        spendFrom(`${currency}:${periodKey}:${String(row.category_id)}`, String(row.spent));
       }
       continue;
     }
-    const bucket = bucketFor(currency, periodStart);
+    const bucket = bucketFor(currency, periodKey);
     bucket.earned = canonicalDecimal(String(row.earned));
     bucket.income = canonicalDecimal(decimal(String(row.earned)).plus(String(row.arrived)));
     bucket.spending = canonicalDecimal(decimal(String(row.spent)).plus(String(row.sent)));
@@ -923,8 +931,10 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       // over is still to be paid, and is in no balance, so it is counted where
       // the projection starts.
       const starts = periods[0]!.start;
-      const periodStart = periodOf(occurrence.postedDate < starts ? starts : occurrence.postedDate);
-      if (periodStart === undefined) continue;
+      const periodKey = projectedIn(
+        occurrence.postedDate < starts ? starts : occurrence.postedDate,
+      );
+      if (periodKey === undefined) continue;
       if (
         schedule.alreadyEntered({
           type: shape.type,
@@ -944,7 +954,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         const accountId = shape.type === "deposit" ? destination : source;
         const currency = accountId ? accountCurrency.get(accountId) : undefined;
         if (!currency) continue;
-        const bucket = bucketFor(currency, periodStart);
+        const bucket = bucketFor(currency, periodKey);
         bucket.occurrences += 1;
         // Income in, or income going back out; spending out, or spending
         // coming back as a refund. Each lands on the side it reverses.
@@ -964,7 +974,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         for (const attribution of attributions) {
           if (!attribution.categoryId) continue;
           spendFrom(
-            `${currency}:${periodStart}:${attribution.categoryId}`,
+            `${currency}:${periodKey}:${attribution.categoryId}`,
             shape.type === "withdrawal"
               ? decimal(attribution.amount)
               : decimal(attribution.amount).negated(),
@@ -989,10 +999,10 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
           });
           continue;
         }
-        const out = bucketFor(sourceCurrency, periodStart);
+        const out = bucketFor(sourceCurrency, periodKey);
         out.spending = canonicalDecimal(decimal(out.spending).plus(amount));
         out.occurrences += 1;
-        const into = bucketFor(destinationCurrency, periodStart);
+        const into = bucketFor(destinationCurrency, periodKey);
         into.income = canonicalDecimal(decimal(into.income).plus(destinationAmount));
         // The arrival is the same occurrence seen from the other currency.
         // Without this a ledger whose only recurrence is a cross-currency
@@ -1016,13 +1026,13 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   const nameOf = new Map([...categoryRows, ...groups].map(({ id, name }) => [id, name]));
   const budgets = (await readBudgets(getDb(), actor, { periodUnit: unit })).map((budget) => ({
     ...budget,
-    intended: intendedBy(budget, through),
+    intended: intendedBy(budget, monthStarts, lastKey),
   }));
 
   for (const { subject, plans } of budgets) {
     for (const plan of plans) {
       if (saysItsAmount(plan)) continue;
-      if (plan.activeTo !== null && plan.activeTo < firstBucket) continue;
+      if (plan.activeTo !== null && plan.activeTo < firstKey) continue;
       unprojectable.push({
         id: plan.id,
         name: nameOf.get(subject.id) ?? "A budget",
@@ -1040,7 +1050,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       // about, and a currency with nothing else in it is not one to draw.
       .filter(
         ({ plans, entries }) =>
-          plans.length > 0 || [...entries.keys()].some((key) => key >= firstBucket),
+          plans.length > 0 || [...entries.keys()].some((key) => key >= firstKey),
       )
       .map(({ currency }) => currency),
   ]);
@@ -1053,13 +1063,13 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
     let running = decimal(opening);
     const rows: ForecastPeriod[] = [];
     for (const period of periods) {
-      const bucket = byCurrency.get(currency)?.get(period.start) ?? emptyBucket();
+      const bucket = byCurrency.get(currency)?.get(period.key) ?? emptyBucket();
       // What this period already accounts for in one category: a recurrence, an
       // entry dated ahead, and — in the period that has already started — what
       // has been spent, which today's balance has already been reduced by.
       const coveredIn = (categoryId: string) =>
-        decimal(spendingByCategory.get(`${currency}:${period.start}:${categoryId}`) ?? ZERO).plus(
-          period.start === firstPeriod?.start
+        decimal(spendingByCategory.get(`${currency}:${period.key}:${categoryId}`) ?? ZERO).plus(
+          period.key === firstKey
             ? (spentThisPeriod.get(`${currency}:${categoryId}`) ?? ZERO)
             : ZERO,
         );
@@ -1122,11 +1132,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
         uncoveredIncome = atLeastZero(
           decimal(typicalIncomeByCurrency.get(currency) ?? ZERO)
             .minus(bucket.earned)
-            .minus(
-              period.start === firstPeriod?.start
-                ? (receivedThisPeriod.get(currency) ?? ZERO)
-                : ZERO,
-            ),
+            .minus(period.key === firstKey ? (receivedThisPeriod.get(currency) ?? ZERO) : ZERO),
         );
       }
       const spending = decimal(bucket.spending)
@@ -1141,7 +1147,7 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       const openingBalance = canonicalDecimal(running);
       running = running.plus(income).minus(spending);
       rows.push({
-        periodStart: period.start,
+        periodStart: period.key,
         start: period.start,
         end: period.end,
         openingBalance,
@@ -1215,9 +1221,9 @@ export async function getScheduledSpending(
   input: unknown,
 ): Promise<ScheduledSpendingView> {
   const { periodUnit } = scheduledSpendingQuerySchema.parse(input);
-  const { timezone, defaultCurrency } = await getPreferences(actor);
+  const { timezone, defaultCurrency, monthStarts } = await getPreferences(actor);
   const from = todayIn(timezone);
-  const period = periodOf(periodUnit, from);
+  const period = periodOf(monthStarts, periodUnit, from);
   const { categoryRows, resolveCategory } = await categoriesNamed(actor);
   const accountCurrency = await accountCurrencies(actor);
 
