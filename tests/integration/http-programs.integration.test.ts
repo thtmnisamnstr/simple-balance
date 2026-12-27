@@ -272,6 +272,99 @@ integration("a program calling the HTTP API with a token", () => {
     expect(passed.status).toBe(201);
   });
 
+  it("is told about one inside what it sends, and an entry keeps its notes", async () => {
+    const draft = {
+      type: "deposit",
+      date: "2026-03-02",
+      toAccountId: accountId,
+      amount: "12.00",
+      payee: "Refund desk",
+    };
+    const send = (method: string, path: string, body: object) =>
+      server.program(tokens.write, method, path, body);
+    const made = await send("POST", "/api/v1/transactions", {
+      draft: { ...draft, notes: "Ask about the second box" },
+      idempotencyKey: "notes-kept",
+    });
+    expect(made.status, await made.clone().text()).toBe(201);
+    const entry = (await made.json()) as { id: string; version: number };
+    const misspelled = { ...draft, note: "They sent it" };
+
+    for (const [method, path, body, field] of [
+      [
+        "PUT",
+        `/api/v1/transactions/${entry.id}`,
+        { draft: misspelled, expectedVersion: entry.version },
+        "draft.note",
+      ],
+      [
+        "POST",
+        "/api/v1/transactions",
+        { draft: misspelled, idempotencyKey: "misspelled" },
+        "draft.note",
+      ],
+      [
+        "POST",
+        "/api/v1/proposals",
+        {
+          kind: "update_transaction",
+          transactionId: entry.id,
+          expectedVersion: entry.version,
+          draft: misspelled,
+          idempotencyKey: "misspelled-proposal",
+        },
+        "draft.note",
+      ],
+      [
+        "POST",
+        "/api/v1/csv/preview",
+        { csv: "Date,Amount\n2026-03-02,1.00\n", mapping: { date: "Date", ammount: "Amount" } },
+        "mapping.ammount",
+      ],
+    ] as const) {
+      const answer = await send(method, path, body);
+      expect([path, answer.status, await answer.json()]).toEqual([
+        path,
+        422,
+        { error: expect.objectContaining({ details: [expect.objectContaining({ field })] }) },
+      ]);
+    }
+    const kept = await server.program(tokens.read, "GET", `/api/v1/transactions/${entry.id}`);
+    expect(await kept.json()).toMatchObject({ notes: "Ask about the second box" });
+
+    const waiting = await send("POST", "/api/v1/staged-transactions", {
+      draft: misspelled,
+      idempotencyKey: "misspelled-waiting",
+    });
+    expect(waiting.status).toBe(201);
+    const older = await browser("PUT", `/api/v1/transactions/${entry.id}`, {
+      draft: { ...misspelled, notes: "Ask about the second box" },
+      expectedVersion: entry.version,
+    });
+    expect(older.status).toBe(200);
+  });
+
+  it("starts an entry from a template by copying the draft, whatever side that holds", async () => {
+    const made = await server.program(tokens.write, "POST", "/api/v1/transaction-templates", {
+      name: "Refund, copied",
+      draft: {
+        type: "deposit",
+        fromAccountId: accountId,
+        toAccountId: accountId,
+        amount: "4.00",
+        payee: "Refund desk",
+      },
+    });
+    expect(made.status, await made.clone().text()).toBe(201);
+    const { id: templateId, draft } = (await made.json()) as { id: string; draft: object };
+    expect(draft).toHaveProperty("fromAccountId");
+    const entry = await server.program(tokens.write, "POST", "/api/v1/transactions", {
+      draft: { ...draft, date: "2026-03-03", templateId },
+      idempotencyKey: "from-a-template",
+    });
+    expect(entry.status, await entry.clone().text()).toBe(201);
+  });
+
   it("is told about a query parameter no route takes, on a read and on a write", async () => {
     const quiet: string[] = [];
     for (const route of ROUTE_SCOPES.keys()) {

@@ -67,6 +67,13 @@ a rehearsal into a write, and `accuntId` returns every account's transactions as
 though that were one account's. No program had a token before this shipped, so
 refusing took nothing away from anybody.
 
+That goes for the fields inside a `draft` and a CSV `mapping` as well, where an
+agent's tool still drops one: an edit is the whole of an entry, so `note` for
+`notes` would take the notes off it. A field that only another type of entry
+takes is passed over, because a template keeps both accounts whatever its type
+and its draft is made to be copied. So is anything in the draft of a row that is
+waiting, which keeps whatever it is sent.
+
 A failure to read the database is a `500` and never a `401`, on `/mcp` as well,
 because a program told that its token is no good gives up its sign-in.
 

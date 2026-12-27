@@ -2073,7 +2073,12 @@ app.use(
  * rehearsal it asked for is a write. A browser is not, because a tab left open
  * across an upgrade may send one this release has stopped reading.
  */
-const refuseUnknown = (sent: object, known: readonly string[], what: string) => {
+const refuseUnknown = (
+  sent: object,
+  known: readonly string[],
+  what: string,
+  inside: readonly string[] = [],
+) => {
   const keys = Object.keys(sent).filter((key) => !known.includes(key));
   if (keys.length === 0) return;
   throw new z.ZodRealError(
@@ -2081,7 +2086,7 @@ const refuseUnknown = (sent: object, known: readonly string[], what: string) => 
       code: "unrecognized_keys" as const,
       keys: [key],
       // On the key rather than on the whole request, so `field` names it.
-      path: [key],
+      path: [...inside, key],
       message: `This request takes no ${what} called "${key}"`,
     })),
   );
@@ -2106,13 +2111,44 @@ app.use("/api/v1/*", async (c, next) => {
   }
   await next();
 });
+type Fields = Record<string, unknown>;
+const isFields = (value: unknown): value is Fields =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const fieldsFor = (
+  schema: unknown,
+  sent: Fields,
+): { object: z.ZodObject; known: string[] } | undefined => {
+  if (schema instanceof z.ZodOptional) return fieldsFor(schema.unwrap(), sent);
+  if (schema instanceof z.ZodObject) return { object: schema, known: Object.keys(schema.shape) };
+  if (!(schema instanceof z.ZodDiscriminatedUnion)) return undefined;
+  const { discriminator } = schema.def;
+  const options = schema.options.flatMap((option) => fieldsFor(option, sent) ?? []);
+  const named = options.find(
+    ({ object }) => object.shape[discriminator]?.safeParse(sent[discriminator]).success,
+  );
+  return named && { object: named.object, known: options.flatMap(({ known }) => known) };
+};
+/**
+ * Inside a `draft` and a `mapping` as well. An edit is the whole of an entry, so
+ * `note` for `notes` is otherwise an edit that takes the notes off it. What only
+ * another type of entry takes is passed over: a template keeps both accounts
+ * whatever its type, and its draft is made to be copied into an entry. A draft
+ * that is waiting keeps whatever it is sent, and its schema says so.
+ */
+const refuseUnknownFields = (schema: unknown, sent: unknown, inside: readonly string[] = []) => {
+  const fields = isFields(sent) ? fieldsFor(schema, sent) : undefined;
+  if (!fields || !isFields(sent)) return;
+  const { catchall } = fields.object.def;
+  if (catchall && !(catchall instanceof z.ZodNever)) return;
+  refuseUnknown(sent, fields.known, "field", inside);
+  for (const [field, inner] of Object.entries(fields.object.shape)) {
+    refuseUnknownFields(inner, sent[field], [...inside, field]);
+  }
+};
 /** A request's JSON, for a service that checks it against `schema` itself. */
 const body = async (c: Context<AppEnv>, schema?: z.ZodType) => {
   const read = await jsonBody(c);
-  const sent = read && typeof read === "object" && !Array.isArray(read) ? read : {};
-  if (c.get("program") && schema instanceof z.ZodObject) {
-    refuseUnknown(sent, Object.keys(schema.shape), "field");
-  }
+  if (c.get("program")) refuseUnknownFields(schema, read);
   return read;
 };
 const parsedBody = async <Schema extends z.ZodType>(c: Context<AppEnv>, schema: Schema) =>
