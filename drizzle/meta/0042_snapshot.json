@@ -4305,6 +4305,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "noted_balance": {
+          "name": "noted_balance",
+          "type": "numeric(44, 18)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "version": {
           "name": "version",
           "type": "integer",

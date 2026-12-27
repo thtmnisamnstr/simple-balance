@@ -34,6 +34,7 @@ CREATE TABLE "reconciliation" (
 	"noted_at" timestamp with time zone,
 	"adjustment_id" uuid,
 	"opening_balance" numeric(44, 18),
+	"noted_balance" numeric(44, 18),
 	"version" integer DEFAULT 1 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,

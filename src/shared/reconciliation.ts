@@ -44,6 +44,9 @@ export const MAX_TICKED_ENTRIES = 500;
 
 export const ADJUSTMENT_PAYEE = ADJUSTMENT_LABEL;
 
+export const TICKS_CHANGED =
+  "What was ticked on an earlier statement has changed since this was finished. Those entries are in your books, so an adjustment would count them twice. Finish that reconciliation again, or reopen this one and tick what is no longer ticked.";
+
 // ---------------------------------------------------------------------------
 // What a request says.
 // ---------------------------------------------------------------------------
@@ -269,6 +272,9 @@ export const reconciliationDetailSchema = reconciliationSchema.extend({
     .object({
       count: z.number().int().nonnegative(),
       rows: z.array(reconciliationChangeSchema),
+      fromTicks: money.describe(
+        "How much of the change came from no entry, but from ticks taken off or put on an earlier statement since: one that was reopened, and perhaps discarded. With anything but 0 here `align_reconciliation` is refused, because an adjustment would count those entries twice. Finish that one again, or reopen this one and tick them.",
+      ),
     })
     .describe("What has changed since it was finished. `rows` lists the first 50."),
 });

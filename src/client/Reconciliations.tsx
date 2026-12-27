@@ -10,6 +10,7 @@ import {
   type ReconciliationDetail,
   type ReconciliationKind,
   type ReconciliationList,
+  TICKS_CHANGED,
 } from "../shared/reconciliation.js";
 import { api, json, queryString, type Account, type AccountBalanceSnapshot } from "./api.js";
 import {
@@ -371,7 +372,8 @@ export function OutOfLine({
   });
   const reopen = useReopen(account, record, onReopened);
   const changes = detail.data?.changes;
-  const canAlign = record.kind === "stated" || record.adjustmentId !== null;
+  const ticksChanged = changes !== undefined && !isZeroMoney(changes.fromTicks);
+  const canAlign = !ticksChanged && (record.kind === "stated" || record.adjustmentId !== null);
   const failure = align.error ?? reopen.error;
   return (
     <div className="proposed-review">
@@ -415,14 +417,16 @@ export function OutOfLine({
           ) : null}
         </ul>
       ) : changes ? (
-        <Note>
-          Nothing here says which entry changed it. If you discarded an earlier reconciliation, or
-          took ticks off it, reopen this one and tick what was on that. Otherwise it came with
-          another ledger already out, or an entry was being written as it was finished.
-        </Note>
+        ticksChanged ? null : (
+          <Note>
+            Nothing here says which entry changed it. It came with another ledger already out, or an
+            entry was being written as it was finished.
+          </Note>
+        )
       ) : detail.error ? null : (
         <Skeleton height={60} label="Looking for what changed…" />
       )}
+      {ticksChanged ? <Note>{TICKS_CHANGED}</Note> : null}
       {failure ? <Alert takeFocus>{failure.message}</Alert> : null}
       {editable ? (
         <>
@@ -442,7 +446,7 @@ export function OutOfLine({
               <Button
                 type="button"
                 loading={align.isPending}
-                disabled={reopen.isPending}
+                disabled={reopen.isPending || detail.isPending}
                 onClick={() => align.mutate()}
               >
                 Bring adjustment into line

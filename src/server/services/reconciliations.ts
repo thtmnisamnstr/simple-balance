@@ -25,6 +25,7 @@ import {
   reconciliationUpdateSchema,
   type StatementOffer,
   statedBalanceSchema,
+  TICKS_CHANGED,
 } from "../../shared/reconciliation.js";
 import { todayIn } from "../../shared/recurrence-dates.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
@@ -728,8 +729,8 @@ async function changesSince(
   db: Executor,
   actor: Actor,
   record: ReconciliationRow,
-): Promise<ReconciliationDetail["changes"]> {
-  if (!record.finishedAt || !record.notedAt) return { count: 0, rows: [] };
+): Promise<ReconciliationChange[]> {
+  if (!record.finishedAt || !record.notedAt) return [];
   const { accountId, statementDate } = record;
   const isStatement = record.kind === "statement";
   const own = isStatement
@@ -832,7 +833,26 @@ async function changesSince(
   }
   const dayOf = ({ was, is }: ReconciliationChange) => (is ?? was)?.date ?? "";
   changes.sort((a, b) => dayOf(a).localeCompare(dayOf(b)));
-  return { count: changes.length, rows: changes.slice(0, NAMED_ROWS) };
+  return changes;
+}
+
+/**
+ * What a finished statement has gained or lost with no entry to show for it. It
+ * counts what is ticked on the ones before it, so reopening one of those and
+ * taking its ticks off changes this one though every entry is as it was.
+ */
+function changedByTicks(
+  record: ReconciliationRow,
+  bookBalance: string,
+  changes: readonly ReconciliationChange[],
+) {
+  if (record.kind !== "statement" || !record.finishedAt || record.notedBalance === null) {
+    return decimal("0");
+  }
+  return changes.reduce(
+    (left, { was, is }) => left.plus(was?.amount ?? "0").minus(is?.amount ?? "0"),
+    decimal(bookBalance).minus(record.notedBalance),
+  );
 }
 
 export async function getReconciliation(actor: Actor, id: string): Promise<ReconciliationDetail> {
@@ -859,8 +879,10 @@ export async function getReconciliation(actor: Actor, id: string): Promise<Recon
     from entries
   `);
   const { ticked, unticked, not_in_file: notInFile } = counted.rows[0]!;
+  const described = await describeRecord(db, actor, record);
+  const changes = await changesSince(db, actor, record);
   return {
-    ...(await describeRecord(db, actor, record)),
+    ...described,
     accountName: account.name,
     accountType: account.type,
     currency: account.currency,
@@ -868,7 +890,11 @@ export async function getReconciliation(actor: Actor, id: string): Promise<Recon
     imported,
     waiting: await waitingRows(db, actor, accountId, statementDate),
     thrownOut: await missingRows(db, actor, accountId, earlier?.day ?? "", statementDate),
-    changes: await changesSince(db, actor, record),
+    changes: {
+      count: changes.length,
+      rows: changes.slice(0, NAMED_ROWS),
+      fromTicks: canonicalDecimal(changedByTicks(record, described.bookBalance, changes)),
+    },
   };
 }
 
@@ -1367,6 +1393,7 @@ export async function finishReconciliation(actor: Actor, id: string, input: unkn
       {
         ...(await finishedNow(tx)),
         openingBalance: canonicalDecimal(await openingBalanceOf(tx, actor, account.id)),
+        notedBalance: record.statementBalance,
         ...(adjustment.id ? { adjustmentId: adjustment.id } : {}),
       },
       "finish",
@@ -1613,9 +1640,17 @@ export async function alignAdjustment(actor: Actor, id: string, input: unknown) 
     if (!record.finishedAt) {
       throw conflict("That reconciliation is open. Finish it, and the difference is settled then.");
     }
-    const difference = await differenceOf(tx, actor, record);
+    const { bookBalance, difference: now } = await describeRecord(tx, actor, record);
+    const difference = decimal(now);
     assertSameDifference(seen, difference);
     if (difference.isZero()) return describeRecord(tx, actor, record);
+    const fromTicks = changedByTicks(record, bookBalance, await changesSince(tx, actor, record));
+    if (!fromTicks.isZero()) {
+      throw conflict(TICKS_CHANGED, {
+        reconciliationId: id,
+        fromTicks: canonicalDecimal(fromTicks),
+      });
+    }
     const adjustment = await adjustmentOf(tx, actor, record);
     if (!adjustment && record.kind === "statement") {
       throw conflict(
@@ -1677,10 +1712,12 @@ export async function alignAdjustment(actor: Actor, id: string, input: unknown) 
       {
         ...(await notedNow(tx)),
         adjustmentId,
-        openingBalance:
-          record.kind === "statement"
-            ? canonicalDecimal(await openingBalanceOf(tx, actor, account.id))
-            : null,
+        ...(record.kind === "statement"
+          ? {
+              openingBalance: canonicalDecimal(await openingBalanceOf(tx, actor, account.id)),
+              notedBalance: record.statementBalance,
+            }
+          : {}),
       },
       "align",
     );
@@ -1816,22 +1853,22 @@ export async function settleReconciliation(
       );
     return;
   }
+  const [arrived] = await tx
+    .select()
+    .from(reconciliations)
+    .where(and(which, isNotNull(reconciliations.finishedAt), isNull(reconciliations.notedAt)));
+  if (!arrived) return;
   await tx
     .update(reconciliations)
     .set({
       ...(await notedNow(tx)),
       adjustmentId,
-      openingBalance:
-        record.kind === "statement"
-          ? canonicalDecimal(await openingBalanceOf(tx, actor, accountId))
-          : null,
+      ...(arrived.kind === "statement"
+        ? {
+            openingBalance: canonicalDecimal(await openingBalanceOf(tx, actor, accountId)),
+            notedBalance: (await describeRecord(tx, actor, arrived)).bookBalance,
+          }
+        : {}),
     })
-    .where(
-      and(
-        eq(reconciliations.userId, actor.userId),
-        which,
-        isNotNull(reconciliations.finishedAt),
-        isNull(reconciliations.notedAt),
-      ),
-    );
+    .where(and(eq(reconciliations.userId, actor.userId), eq(reconciliations.id, arrived.id)));
 }

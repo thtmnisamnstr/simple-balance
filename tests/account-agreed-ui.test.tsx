@@ -92,7 +92,7 @@ function open(
       const [, id] = /^\/api\/v1\/reconciliations\/([^/]+)$/.exec(pathname) ?? [];
       if (id) {
         const found = records.find((record) => record.id === id)!;
-        return Response.json({ ...found, changes: { count: 0, rows: [] } });
+        return Response.json({ ...found, changes: { count: 0, rows: [], fromTicks: "0" } });
       }
       if (pathname === `/api/v1/accounts/${accountId}`) {
         return Response.json({ ...checking, ...over });

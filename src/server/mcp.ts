@@ -2667,7 +2667,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Bring a balance adjustment into line",
         description:
-          "Correct the adjusting entry of a finished reconciliation, so that the balance agreed then holds again after an older entry was added, changed or deleted. It edits that one entry by the difference, and deletes it where nothing is left to adjust. One finished on a statement with no adjusting entry is refused: reopen it instead. Tell the person what changed, from `get_reconciliation`, and confirm it first.",
+          "Correct the adjusting entry of a finished reconciliation, so that the balance agreed then holds again after an older entry was added, changed or deleted. It edits that one entry by the difference, and deletes it where nothing is left to adjust. One finished on a statement with no adjusting entry is refused: reopen it instead. So is one that is out because ticks changed on an earlier statement, which `changes.fromTicks` says. Tell the person what changed, from `get_reconciliation`, and confirm it first.",
         inputSchema: reconciliationAlignSchema
           .extend({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema })
           .strict(),

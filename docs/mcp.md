@@ -310,6 +310,10 @@ the same sentences before a proposal is committed, and `commit_proposal` after.
 `changes` on `get_reconciliation` names what each entry was and is. From there
 `reopen_reconciliation` goes back to the ticks, and `align_reconciliation`
 corrects the adjusting entry the finish recorded, by the difference you name.
+Where `changes.fromTicks` is not 0 it is refused: an earlier statement was
+reopened and its ticks changed, the entries are still in the books, and an
+adjustment would count them twice. Finish that one again, or reopen this one and
+tick them.
 Reopening is in the audit history, as finishing is.
 
 ## Transactions

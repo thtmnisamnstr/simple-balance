@@ -301,9 +301,11 @@
   agreed, on its own account or on one a part of it is in (`movementsOf`), says
   so (`agreedBalanceChanges`, in the browser before and in `warnings`
   after), never refuses for it, and a record whose own ticks it changed shows as
-  out until somebody reopens it or brings its adjustment into line. A balance
-  set without a statement is a record of its own kind and never counts as
-  reconciled.
+  out until somebody reopens it or brings its adjustment into line. One that is
+  out because ticks changed on an earlier statement is refused the second
+  (`TICKS_CHANGED`): those entries are in the books, and an adjustment would
+  count them twice. A balance set without a statement is a record of its own kind
+  and never counts as reconciled.
 - A report narrowed to some accounts is a part of the whole. The figures for any
   way of dividing the accounts add up to it, and the trial balance carries what
   moved to the other accounts as a row of its own rather than failing to come to

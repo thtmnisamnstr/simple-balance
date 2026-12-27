@@ -52,6 +52,7 @@ import {
   updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { joinTransfer, undoTransferJoin } from "../../src/server/services/transfer-matches.js";
+import { TICKS_CHANGED } from "../../src/shared/reconciliation.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -985,6 +986,8 @@ integration("agreeing an account with its bank", () => {
       });
     });
 
+    const reopen = async (id: string) =>
+      reopenReconciliation(actor, id, (await getReconciliation(actor, id)).version);
     const align = async (id: string, extra: Extra = {}) => {
       const { version, difference } = await getReconciliation(actor, id);
       return alignAdjustment(actor, id, { expectedVersion: version, difference, ...extra });
@@ -1029,6 +1032,58 @@ integration("agreeing an account with its bank", () => {
         ],
       });
       expect(await getReconciliation(actor, two.id)).toMatchObject({ difference: "-30" });
+    });
+
+    it("leaves the adjustment alone where ticks went from an earlier statement and no entry changed", async () => {
+      const { id: november, first } = await reconciled();
+      const december = await start("900", "2026-12-20");
+      const { adjustmentId } = await finish(december.id, { adjust: true });
+      const reopened = await reopen(november);
+      expect((await getReconciliation(actor, december.id)).changes.fromTicks).toBe("0");
+      await discardReconciliation(actor, november, reopened.version);
+      expect(await getReconciliation(actor, december.id)).toMatchObject({
+        difference: "-60",
+        changes: { count: 0, fromTicks: "60" },
+      });
+      await expect(align(december.id)).rejects.toMatchObject({
+        status: 409,
+        message: TICKS_CHANGED,
+        details: { reconciliationId: december.id, fromTicks: "60" },
+      });
+      expect(await getTransaction(actor, adjustmentId!)).toMatchObject({ version: 1 });
+
+      await tick((await reopen(december.id)).id, first.id);
+      await finish(december.id, { adjust: true });
+      expect(await getReconciliation(actor, december.id)).toMatchObject({
+        difference: "0",
+        changes: { count: 0, fromTicks: "0" },
+      });
+    });
+
+    it("tells what ticks did from what an entry did, and corrects for an entry alone", async () => {
+      const { id: november } = await reconciled();
+      const older = await spend("8", "2026-11-25");
+      const bought = await spend("15", "2026-12-04");
+      const december = await start("900", "2026-12-20");
+      await tick(december.id, bought.id);
+      await finish(december.id, { adjust: true });
+      await edit(bought.id, { amount: "22" });
+      expect(await getReconciliation(actor, december.id)).toMatchObject({
+        difference: "7",
+        changes: { count: 1, fromTicks: "0" },
+      });
+      await reopen(november);
+      await tick(november, older.id);
+      expect(await getReconciliation(actor, december.id)).toMatchObject({
+        difference: "15",
+        changes: { count: 1, fromTicks: "-8" },
+      });
+      await expect(align(december.id)).rejects.toThrow(TICKS_CHANGED);
+      await tickReconciliationEntries(actor, november, {
+        ticked: false,
+        transactionIds: [older.id],
+      });
+      expect(await align(december.id)).toMatchObject({ difference: "0" });
     });
 
     it("flips the entry when the difference does, and voids it when nothing is left", async () => {

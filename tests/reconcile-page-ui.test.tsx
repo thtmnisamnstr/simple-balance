@@ -9,6 +9,7 @@ import ReconcilePage from "../src/client/pages/ReconcilePage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import { subtractDecimalText, sumDecimalText } from "../src/shared/amounts.js";
+import { TICKS_CHANGED } from "../src/shared/reconciliation.js";
 import type {
   ReconciliationDetail,
   ReconciliationEntry,
@@ -70,7 +71,7 @@ const record = (over: Partial<ReconciliationDetail> = {}): ReconciliationDetail 
   imported: null,
   waiting: { count: 0, rows: [] },
   thrownOut: { count: 0, rows: [] },
-  changes: { count: 0, rows: [] },
+  changes: { count: 0, rows: [], fromTicks: "0" },
   ...over,
 });
 
@@ -457,6 +458,7 @@ describe("a finished reconciliation", () => {
     adjustmentId: uuidOf(9),
     changes: {
       count: 3,
+      fromTicks: "0",
       rows: [
         {
           transactionId: uuidOf(6),
@@ -492,11 +494,18 @@ describe("a finished reconciliation", () => {
     expect(screen.getByText("Out by $20.00")).toBeInTheDocument();
   });
 
-  it("says what to do where the ticks of an earlier one went", async () => {
-    open({ detail: { ...out, changes: { count: 0, rows: [] } }, address });
-    expect(
-      await screen.findByText(/reopen this one and tick what was on that/),
-    ).toBeInTheDocument();
+  it("says what to do where the ticks of an earlier one went, and offers no adjustment for them", async () => {
+    open({ detail: { ...out, changes: { count: 0, rows: [], fromTicks: "-20" } }, address });
+    expect(await screen.findByText(TICKS_CHANGED)).toBeInTheDocument();
+    expect(await button("Reopen reconciliation")).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Bring adjustment into line" })).toBeNull();
+    expect(screen.queryByText(/changes its balance adjustment by/)).toBeNull();
+  });
+
+  it("says it cannot name what changed where neither an entry nor a tick did", async () => {
+    open({ detail: { ...out, changes: { count: 0, rows: [], fromTicks: "0" } }, address });
+    expect(await screen.findByText(/^Nothing here says which entry changed it/)).toBeVisible();
+    expect(await button("Bring adjustment into line")).toBeEnabled();
   });
 
   it("brings its adjustment into line by the difference on screen", async () => {

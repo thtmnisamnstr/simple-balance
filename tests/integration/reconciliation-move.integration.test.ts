@@ -20,10 +20,12 @@ import {
   previewLedgerFile,
 } from "../../src/server/services/ledger-file.js";
 import {
+  discardReconciliation,
   finishReconciliation,
   getReconciliation,
   listReconciliationEntries,
   listReconciliations,
+  reopenReconciliation,
   setStatedBalance,
   startReconciliation,
   tickReconciliationEntries,
@@ -335,6 +337,33 @@ integration("moving a ledger that has been reconciled", () => {
     expect((await seen(copy, "Checking"))[0]).toMatchObject({
       difference: "-40",
       ticked: ["2026-10-11 -5"],
+    });
+  });
+
+  it("tells ticks taken off in the copy from the difference a record arrived with", async () => {
+    const first = await spend("40", "2026-10-10");
+    await reconcile(checking, "2026-10-31", "960", [first]);
+    const second = await spend("5", "2026-11-10");
+    const later = await reconcile(checking, "2026-11-30", "950", [second]);
+    const { adjustmentId } = await getReconciliation(source, later);
+    const entry = await getTransaction(source, adjustmentId!);
+    await setTransactionDeleted(source, entry.id, entry.version, true);
+    await move(await exportOf());
+    const [november, october] = (
+      await listReconciliations(
+        copy,
+        (await listAccounts(copy)).find(({ name }) => name === "Checking")!.id,
+      )
+    ).items;
+    expect(await getReconciliation(copy, november!.id)).toMatchObject({
+      difference: "-5",
+      changes: { count: 0, fromTicks: "0" },
+    });
+    const reopened = await reopenReconciliation(copy, october!.id, october!.version);
+    await discardReconciliation(copy, october!.id, reopened.version);
+    expect(await getReconciliation(copy, november!.id)).toMatchObject({
+      difference: "-45",
+      changes: { count: 0, fromTicks: "40" },
     });
   });
 

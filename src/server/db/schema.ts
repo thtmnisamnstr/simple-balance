@@ -1378,6 +1378,9 @@ export const reconciliations = pgTable(
     // What the account opened with when that was. Changing it later
     // moves every balance since, and no entry would say why.
     openingBalance: numeric("opening_balance", { precision: 44, scale: 18 }),
+    // What the books came to for a statement when that was. Whatever is different
+    // now and no changed entry explains, ticks on an earlier statement do.
+    notedBalance: numeric("noted_balance", { precision: 44, scale: 18 }),
     version: integer("version").default(1).notNull(),
     ...timestamps,
   },

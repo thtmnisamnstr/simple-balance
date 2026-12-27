@@ -447,7 +447,10 @@ how much. If the entry was ticked, the reconciliation then says **Out by** that
 amount and names what changed. A new entry was never on the statement, so it is
 left for you to tick the next time. **Reopen reconciliation** takes you back to
 the ticks, and **Bring adjustment into line** changes the adjustment it recorded
-so the two agree again.
+so the two agree again. That button is not there when what changed is the ticks
+on an earlier statement, because you reopened that one: the entries are still in
+your books, and an adjustment would count them twice. Finish the earlier one
+again, or reopen this one and tick them.
 
 ### Set a balance without a statement
 
