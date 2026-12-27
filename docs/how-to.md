@@ -426,7 +426,7 @@ This is how you find out that nothing is missing, doubled or wrong.
    much is **left to find**, and it changes with each tick. If they are all on
    it, press **Tick everything up to this date**.
 5. While something is left, look at what the page lists: rows from a file that
-   are still in **Staged** or were thrown out of it, and, under **Not in an
+   are still in **Staged** or have been deleted since, and, under **Not in an
    imported file**, entries your bank never mentioned. Add what is missing, or
    fix the entry that is wrong, and come back. Your ticks are saved.
 6. When it says **Nothing left to find**, press **Finish reconciliation**.

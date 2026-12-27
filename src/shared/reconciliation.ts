@@ -250,7 +250,7 @@ export const reconciliationDetailSchema = reconciliationSchema.extend({
       .int()
       .nonnegative()
       .describe(
-        "Entries up to the statement date, ticked or not, that no file imported for this account has a line for although one covers their day: in the books and not on the statement.",
+        "Entries up to the statement date, ticked or not, that no file imported for this account has a line for although one covers their day: in the books and not on the statement. A month between two files that neither covers is not known about, and is not counted.",
       ),
   }),
   imported: z
@@ -263,7 +263,7 @@ export const reconciliationDetailSchema = reconciliationSchema.extend({
     "Rows from a file that are waiting for review and dated on or before the statement date: on the statement and not in the books yet.",
   ),
   thrownOut: fileRowsSchema.describe(
-    "Rows a file brought that somebody deleted from the queue: on the statement and not in the books.",
+    "Rows a file brought that this account has nothing for now: deleted from the queue, or committed and since deleted or moved to another account. One that another import still has here is not listed, and neither is anything from a file with nothing left on this account, which was imported to the wrong one.",
   ),
   changes: z
     .object({

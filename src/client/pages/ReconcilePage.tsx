@@ -348,7 +348,7 @@ function MissingFromBooks({
       {thrownOut.count ? (
         <>
           <Note>
-            {`${formatCount(thrownOut.count)} ${thrownOut.count === 1 ? "row was" : "rows were"} deleted from the queue. If the statement has ${thrownOut.count === 1 ? "it" : "one of them"}, add it as an entry.`}
+            {`${formatCount(thrownOut.count)} ${thrownOut.count === 1 ? "row was" : "rows were"} deleted, or moved to another account. If the statement has ${thrownOut.count === 1 ? "it" : "one of them"}, put it back or add it as an entry.`}
           </Note>
           {listed(thrownOut)}
         </>
@@ -366,7 +366,7 @@ function Unexplained({ detail }: { detail: ReconciliationDetail }) {
       ? `${formatCount(waiting.count)} ${waiting.count === 1 ? "row" : "rows"} from a file waiting in Staged`
       : null,
     thrownOut.count
-      ? `${formatCount(thrownOut.count)} ${thrownOut.count === 1 ? "row" : "rows"} from a file deleted from the queue`
+      ? `${formatCount(thrownOut.count)} ${thrownOut.count === 1 ? "row" : "rows"} from a file deleted, or moved to another account`
       : null,
     counts.notInFile ? `${entries(counts.notInFile)} that no imported file has` : null,
   ].filter((one) => one !== null);

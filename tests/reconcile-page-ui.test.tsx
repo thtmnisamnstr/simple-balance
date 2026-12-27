@@ -317,7 +317,7 @@ describe("ticking a statement off", () => {
     expect(panel).toHaveTextContent("6 rows are waiting for review.");
     expect(panel).toHaveTextContent(/Gym.*Nov 9, 2026 · −\$25\.00/);
     expect(panel).toHaveTextContent("And 1 more.");
-    expect(panel).toHaveTextContent("1 row was deleted from the queue.");
+    expect(panel).toHaveTextContent("1 row was deleted, or moved to another account.");
     expect(panel).toHaveTextContent("The files imported for this account stop at Nov 20, 2026");
     expect(within(panel).getByRole("link", { name: "Go to Staged" })).toHaveAttribute(
       "href",

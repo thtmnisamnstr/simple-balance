@@ -132,7 +132,7 @@ export const draftUncategorized = (draft: AnyPgColumn) => {
  * reaches the date at all and files nothing against it; such a row would carry
  * a bad date and no date issue.
  */
-const dayOf = (row: SQL) => sql`(
+export const dayOf = (row: SQL) => sql`(
   case
     when ${row}.draft ->> 'date' ~ '^\\d{4}-\\d{2}-\\d{2}$'
       and ${row}.draft ->> 'type' in ('deposit', 'withdrawal', 'transfer')
@@ -208,8 +208,8 @@ const readOf = (row: SQL) => sql`
  * name, a line for each part and one for all of an account's together:
  * `partLines`, for a query.
  */
-const draftPartLines = (draft: SQL) => sql`(
-  select said.account, sum(said.arrived) as arrived,
+export const draftPartLines = (draft: SQL) => sql`(
+  select said.account, sum(said.arrived) as arrived, grouping(said.place) = 1 as whole,
     case when grouping(said.place) = 0 then max(said.reference) end as reference
   from (
     select one.leg ->> 'accountId' as account, one.place,

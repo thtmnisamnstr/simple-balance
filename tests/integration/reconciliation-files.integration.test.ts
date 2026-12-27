@@ -15,7 +15,12 @@ import {
 } from "../../src/server/services/reconciliations.js";
 import { commitStages, deleteStages } from "../../src/server/services/staging.js";
 import { stageStatementFile } from "../../src/server/services/statement-file.js";
-import { createTransaction } from "../../src/server/services/transactions.js";
+import {
+  bulkEditTransactions,
+  createTransaction,
+  listTransactions,
+  setTransactionDeleted,
+} from "../../src/server/services/transactions.js";
 import { joinTransfer } from "../../src/server/services/transfer-matches.js";
 import { type BankStatement, ofxFile, qifFile } from "../support/statement-files.js";
 import { scratchDatabase } from "./support/scratch-database.js";
@@ -177,6 +182,117 @@ integration("reconciling with a bank's own file", () => {
       idempotencyKey: key(),
     });
     expect((await getReconciliation(actor, id)).waiting.rows.map((row) => row.id)).toContain(late);
+  });
+
+  const inTheBooks = async (payee: string) =>
+    (await listTransactions(actor, { limit: 50 })).items.find((entry) => entry.payee === payee)!;
+  const missing = async (id: string) =>
+    (await getReconciliation(actor, id)).thrownOut.rows.map((row) => row.payee);
+  const upTo = async (statementDate: string) =>
+    (await startReconciliation(actor, checking, { statementDate, statementBalance: "0" })).id;
+
+  it("names a line whose entry has been deleted since, or moved to another account", async () => {
+    await commit(
+      ...(await bring([{ account: "111", lines: [shop, payroll, check], balance: endOfMarch }])),
+    );
+    const id = await upTo("2026-03-31");
+    expect(await missing(id)).toEqual([]);
+    const { id: bought, version } = await inTheBooks("Corner Shop");
+    await setTransactionDeleted(actor, bought, version, true);
+    const paid = await inTheBooks("Plumber");
+    await bulkEditTransactions(actor, {
+      selection: { mode: "ids", items: [{ id: paid.id, expectedVersion: paid.version }] },
+      patch: { accountId: savings },
+      idempotencyKey: key(),
+    });
+    expect((await getReconciliation(actor, id)).thrownOut).toMatchObject({
+      count: 2,
+      rows: [
+        { payee: "Corner Shop", amount: "-12.5" },
+        { payee: "Plumber", amount: "-40" },
+      ],
+    });
+    // Typed in again by hand, it is here, though its row knows nothing of that.
+    await typed("12.50", "2026-03-02", "The shop");
+    expect(await missing(id)).toEqual(["Plumber"]);
+  });
+
+  it("does not name a line that another import of it kept, and names one neither did once", async () => {
+    const bankCsv = async (...rows: string[]) =>
+      (
+        (await stageCsv(actor, {
+          csv: ["Date,Payee,Amount", ...rows].join("\n"),
+          mapping: { date: "Date", payee: "Payee", amount: "Amount" },
+          defaultAccountId: checking,
+          fileName: "bank.csv",
+          idempotencyKey: key(),
+        })) as { stagedIds: string[] }
+      ).stagedIds;
+    const [bread, meat] = ["2026-03-03,Bakery,-4.00", "2026-03-04,Butcher,-9.00"];
+    const [firstBread, firstMeat] = await bankCsv(bread!, meat!, "2026-03-04,Kiosk,-1.00");
+    const [secondBread, secondMeat] = await bankCsv(bread!, meat!);
+    await commit(secondBread!);
+    await throwOut(firstBread!, firstMeat!, secondMeat!);
+    const id = await upTo("2026-03-31");
+    expect(await missing(id)).toEqual(["Butcher"]);
+    // The later import is the one that says what became of a line.
+    await commit((await bankCsv(meat!))[0]!);
+    expect(await missing(id)).toEqual([]);
+  });
+
+  it("forgets a file that was put on the wrong account, thrown out or moved off it", async () => {
+    const lines = [shop, payroll, check];
+    const ids = await bring([{ account: "111", lines, balance: endOfMarch }]);
+    expect((await listReconciliations(actor, checking)).offer).not.toBeNull();
+    await throwOut(...ids);
+    expect((await listReconciliations(actor, checking)).offer).toBeNull();
+
+    await commit(...(await bring([{ account: "111", lines, balance: endOfMarch }])));
+    const entries = (await listTransactions(actor, { limit: 50 })).items;
+    await bulkEditTransactions(actor, {
+      selection: {
+        mode: "ids",
+        items: entries.map(({ id, version }) => ({ id, expectedVersion: version })),
+      },
+      patch: { accountId: savings },
+      idempotencyKey: key(),
+    });
+    await typed("7", "2026-03-06");
+    expect((await listReconciliations(actor, checking)).offer).toBeNull();
+    const id = await upTo("2026-03-31");
+    expect(await getReconciliation(actor, id)).toMatchObject({
+      imported: null,
+      counts: { unticked: 1, notInFile: 0 },
+      thrownOut: { count: 0 },
+    });
+    expect(await entriesOf(id)).toMatchObject([{ payee: "Typed by hand", inFile: null }]);
+  });
+
+  it("says nothing of a month no file covers, and does of a quiet week between two", async () => {
+    for (const [name, date] of [
+      ["January", "2026-01-20"],
+      ["February", "2026-02-10"],
+      ["June", "2026-06-15"],
+    ] as const) {
+      const line = { date, amount: "-5.00", id: name, name };
+      await commit(
+        ...(await bring([{ account: "111", lines: [line], balance: { amount: "1.00", date } }])),
+      );
+    }
+    await typed("7", "2026-01-28", "Between");
+    await typed("8", "2026-04-12", "Never covered");
+    const id = await upTo("2026-06-30");
+    expect(await entriesOf(id)).toMatchObject([
+      { payee: "January", inFile: true },
+      { payee: "Between", inFile: false },
+      { payee: "February", inFile: true },
+      { payee: "Never covered", inFile: null },
+      { payee: "June", inFile: true },
+    ]);
+    expect(await getReconciliation(actor, id)).toMatchObject({
+      imported: { from: "2026-01-20", through: "2026-06-15" },
+      counts: { notInFile: 1 },
+    });
   });
 
   it("does not name a line thrown out for repeating an entry, and counts that entry", async () => {

@@ -53,7 +53,7 @@ import {
   writeAudit,
 } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
-import { draftHasPartIn } from "./staged-sql.js";
+import { dayOf, draftAmount, draftHasPartIn, draftPartLines } from "./staged-sql.js";
 import { legsByTransaction } from "./transaction-legs.js";
 import {
   createTransactionWithinTx,
@@ -250,6 +250,7 @@ async function statementOffer(
       and s.balance_date > ${after ?? "0001-01-01"}::date
       and s.balance_date <= ${todayIn(timezone)}::date
       and s.balance_date >= coalesce(s.entries_through, s.balance_date)
+      and ${standsFor(actor, account.id, sql`s.import_batch_id`)}
     order by s.balance_date desc, s.created_at desc
     limit 1
   `);
@@ -367,14 +368,15 @@ export async function listReconciliationEntries(actor: Actor, id: string, query:
   const { ticked, inFile, page, limit } = reconciliationEntriesQuerySchema.parse(query);
   const db = getDb();
   const record = await readRecord(db, actor, id);
-  const said = isInFile(await importedDays(db, actor, record.accountId));
+  const { covered } = await importedDays(db, actor, record.accountId);
   const entries = sql`
     entries as materialized (${entriesOf(actor, record)}),
     mentioned as materialized (${inAFile(actor, record.accountId)}),
+    covered as materialized (${covered}),
     shown as (
-      select entries.*, ${said} as in_file from entries
+      select entries.*, ${isInFile} as in_file from entries
       where ${ticked === undefined ? sql`true` : sql`entries.ticked = ${ticked}`}
-        and ${inFile === undefined ? sql`true` : sql`(${said}) = ${inFile}`}
+        and ${inFile === undefined ? sql`true` : sql`(${isInFile}) = ${inFile}`}
     )
   `;
   const { rows } = await db.execute<{
@@ -416,15 +418,15 @@ export async function listReconciliationEntries(actor: Actor, id: string, query:
 }
 
 /**
- * Whether a file had a line for one of `entries`, with `mentioned` beside it.
- * Null, and not no, where no file covers the day: somebody who began importing
- * in June has not lost everything from before it.
+ * Whether a file had a line for one of `entries`, with `mentioned` and `covered`
+ * beside it. Null, and not no, where no file covers the day: somebody who began
+ * importing in June has not lost everything from before it.
  */
-const isInFile = (imported: ReconciliationDetail["imported"]) => sql`case
+const isInFile = sql`case
     when entries.id in (select transaction_id from mentioned) then true
-    when not entries.adjustment
-      and entries.date between ${imported?.from ?? null}::date and ${imported?.through ?? null}::date
-      then false
+    when not entries.adjustment and exists (
+      select 1 from covered where entries.date between covered.first and covered.last
+    ) then false
   end`;
 
 type FileDraft = {
@@ -480,53 +482,228 @@ function fileRow(accountId: string, id: string, draft: FileDraft) {
   };
 }
 
-async function queueRows(db: Executor, actor: Actor, accountId: string, where: SQL) {
-  const { rows } = await db.execute<{ id: string; draft: FileDraft; total: number }>(sql`
+const draftIsOn = (draft: SQL, accountId: string) => sql`(
+  ${draft} ->> 'fromAccountId' = ${accountId}
+  or ${draft} ->> 'toAccountId' = ${accountId}
+  or ${draftHasPartIn(draft, [accountId])}
+)`;
+
+type QueueRow = { id: string; draft: FileDraft; total: number };
+const named = (accountId: string, rows: readonly QueueRow[]) => ({
+  count: rows[0]?.total ?? 0,
+  rows: rows.map((row) => fileRow(accountId, row.id, row.draft)),
+});
+
+async function waitingRows(db: Executor, actor: Actor, accountId: string, through: string) {
+  const { rows } = await db.execute<QueueRow>(sql`
     select s.id, s.draft, count(*) over ()::int as total
     from staged_transaction s
-    left join import_batch b on b.user_id = s.user_id and b.id = s.import_batch_id
     where s.user_id = ${actor.userId}
-      and (
-        s.draft ->> 'fromAccountId' = ${accountId}
-        or s.draft ->> 'toAccountId' = ${accountId}
-        or ${draftHasPartIn(sql`s.draft`, [accountId])}
-      )
-      and ${where}
+      and s.status = 'staged'
+      and ${draftIsOn(sql`s.draft`, accountId)}
+      and coalesce(s.draft ->> 'date', '') <= ${through}
     order by s.draft ->> 'date' nulls last, s.id
     limit ${NAMED_ROWS}
   `);
-  return {
-    count: rows[0]?.total ?? 0,
-    rows: rows.map((row) => fileRow(accountId, row.id, row.draft)),
-  };
+  return named(accountId, rows);
 }
 
 /**
- * The days a bank's files have covered here, or null where none ever has. One
- * that gives a balance for the end of the month covers it, though its last line
- * is from the ninth.
+ * Asked of the postings and not of the row's status, because an entry may be
+ * deleted or moved to another account long after its row was dealt with.
  */
-async function importedDays(db: Executor, actor: Actor, accountId: string) {
+const stillHere = (row: SQL, accountId: string) => sql`(
+  ${row}.status = 'staged'
+  or (${row}.status = 'joined' and ${row}.committed_transaction_id is null)
+  or exists (
+    select 1 from posting p
+    where p.user_id = ${row}.user_id
+      and p.account_id = ${accountId}::uuid
+      and p.transaction_id in (${row}.committed_transaction_id, ${row}.duplicate_of_id)
+    group by p.transaction_id
+    having sum(p.amount) <> 0
+  )
+)`;
+
+/**
+ * A file put on the wrong account is thrown out, or its rows are moved, and
+ * imported again where it belongs. What it said of the first account was never
+ * so: its balance is another account's, and its days and its lines are too. One
+ * with nothing left here of what it brought is that file. One that brought
+ * nothing, because every line of it was here already, still counts, and so does
+ * a line of another account's file that somebody put a part of here.
+ */
+const standsFor = (actor: Actor, accountId: string, batchId: SQL) => {
+  const row = sql.raw("brought");
+  const ofIt = sql`${row}.user_id = ${actor.userId} and ${row}.import_batch_id = ${batchId}`;
+  return sql`(
+    exists (
+      select 1 from staged_transaction ${row}
+      where ${ofIt} and ${draftIsOn(sql`${row}.draft`, accountId)} and ${stillHere(row, accountId)}
+    )
+    or not exists (
+      select 1 from staged_transaction ${row}
+      where ${ofIt} and (
+        ${draftIsOn(sql`${row}.draft`, accountId)}
+        or (
+          coalesce(${row}.draft ->> 'fromAccountId', ${row}.draft ->> 'toAccountId') is not null
+          and not exists (
+            select 1 from statement_balance about
+            where about.user_id = ${row}.user_id
+              and about.import_batch_id = ${row}.import_batch_id
+              and about.account_id::text in (
+                ${row}.draft ->> 'fromAccountId', ${row}.draft ->> 'toAccountId'
+              )
+          )
+        )
+      )
+    )
+    or (
+      select bool_and(about.account_id <> ${accountId}::uuid) from statement_balance about
+      where about.user_id = ${actor.userId} and about.import_batch_id = ${batchId}
+    )
+  )`;
+};
+
+/**
+ * The same line may have come more than once, thrown out of one import and kept
+ * from another. So one that any other file still has here is not missing, and one
+ * no file has is named once, by the last that did. Neither is one missing whose
+ * day and amount an entry has that no file accounts for: it was typed.
+ */
+async function missingRows(
+  db: Executor,
+  actor: Actor,
+  accountId: string,
+  after: string,
+  through: string,
+) {
+  const { rows } = await db.execute<QueueRow>(sql`
+    with line as materialized (
+      select s.id, s.draft, ${dayOf(sql`s`)} as day, b.id as batch_id,
+        b.created_at as brought_at, ${stillHere(sql`s`, accountId)} as here,
+        case ${accountId}
+          when s.draft ->> 'fromAccountId' then
+            -coalesce(${draftAmount("amount", sql`s.draft`)}, ${draftAmount("sourceAmount", sql`s.draft`)})
+          when s.draft ->> 'toAccountId' then coalesce(
+            ${draftAmount("amount", sql`s.draft`)},
+            ${draftAmount("destinationAmount", sql`s.draft`)},
+            ${draftAmount("sourceAmount", sql`s.draft`)}
+          )
+          else part.arrived
+        end as amount
+      from staged_transaction s
+      join import_batch b on b.user_id = s.user_id and b.id = s.import_batch_id
+      left join lateral ${draftPartLines(sql`s.draft`)} part
+        on part.account = ${accountId} and part.whole
+      where s.user_id = ${actor.userId}
+        and b.kind::text in ('csv', 'statement')
+        and ${draftIsOn(sql`s.draft`, accountId)}
+        and s.draft ->> 'date' > ${after}
+        and s.draft ->> 'date' <= ${through}
+    ),
+    counted as (
+      select line.*,
+        count(*) filter (where here) over alike
+          > count(*) filter (where here) over (partition by day, amount, batch_id) as elsewhere,
+        first_value(batch_id) over (alike order by brought_at desc, batch_id) as last_batch_id
+      from line
+      window alike as (partition by day, amount)
+    ),
+    mentioned as materialized (${inAFile(actor, accountId)}),
+    standing as materialized (
+      select file.batch_id
+      from (select distinct batch_id from line where not here) file
+      where ${standsFor(actor, accountId, sql`file.batch_id`)}
+    )
+    select counted.id, counted.draft, count(*) over ()::int as total
+    from counted
+    where not here
+      and batch_id in (select batch_id from standing)
+      and (
+        day is null or amount is null
+        or (
+          not elsewhere
+          and batch_id = last_batch_id
+          and not exists (
+            select 1 from posting p
+            join ledger_transaction t on t.user_id = p.user_id and t.id = p.transaction_id
+            where ${onAccount(actor, accountId)}
+              and p.date = counted.day
+              and not t.adjustment
+              and t.id not in (select transaction_id from mentioned)
+            group by p.transaction_id
+            having sum(p.amount) = counted.amount
+          )
+        )
+      )
+    order by counted.draft ->> 'date', counted.id
+    limit ${NAMED_ROWS}
+  `);
+  return named(accountId, rows);
+}
+
+/**
+ * How far apart two files may be with the days between them covered. Shorter
+ * than a month, because the account had nothing for a week or two, and longer
+ * may be a statement nobody imported.
+ */
+const QUIET_DAYS = 27;
+
+/**
+ * The days a bank's files have covered here, first to last and stretch by
+ * stretch, or none where no file ever has. One that gives a balance for the end
+ * of the month covers it, though its last line is from the ninth.
+ */
+async function importedDays(
+  db: Executor,
+  actor: Actor,
+  accountId: string,
+): Promise<{ imported: ReconciliationDetail["imported"]; covered: SQL }> {
+  const files = sql`
+    select s.entries_from as first, greatest(s.entries_through, s.balance_date) as last
+    from statement_balance s
+    where s.user_id = ${actor.userId} and s.account_id = ${accountId}::uuid
+      and ${standsFor(actor, accountId, sql`s.import_batch_id`)}
+  `;
   const { rows } = await db.execute<{ first: string | null; last: string | null; files: number }>(
     sql`
-      select min(entries_from)::text as first,
-        max(greatest(entries_through, balance_date))::text as last, count(*)::int as files
-      from statement_balance
-      where user_id = ${actor.userId} and account_id = ${accountId}::uuid
+      select min(first)::text as first, max(last)::text as last, count(*)::int as files
+      from (${files}) file
     `,
   );
-  const { first, last, files } = rows[0]!;
-  if (files) return { from: first, through: last };
+  const [said] = rows;
+  if (said!.files) {
+    return {
+      imported: { from: said!.first, through: said!.last },
+      covered: sql`
+        with file as materialized (${files})
+        select file.first, case
+          when next.first - file.last <= ${QUIET_DAYS}::int then next.first else file.last
+        end as last
+        from file
+        left join lateral (
+          select min(later.first) as first from file later where later.first > file.last
+        ) next on true
+      `,
+    };
+  }
   // An import from before its accounts were kept with it.
   const earlier = await db.execute<{ first: string | null; last: string | null }>(sql`
-    select min(p.date)::text as first, max(p.date)::text as last
-    from (${inAFile(actor, accountId)}) mentioned
-    join posting p
-      on p.user_id = ${actor.userId} and p.account_id = ${accountId}::uuid
-      and p.transaction_id = mentioned.transaction_id
+    select min(day.date)::text as first, max(day.date)::text as last
+    from (
+      select p.date from posting p
+      where ${onAccount(actor, accountId)}
+        and p.transaction_id in (${inAFile(actor, accountId)})
+      group by p.transaction_id, p.date
+      having sum(p.amount) <> 0
+    ) day
   `);
-  const [days] = earlier.rows;
-  return days!.first ? { from: days!.first, through: days!.last } : null;
+  const { first, last } = earlier.rows[0]!;
+  return {
+    imported: first ? { from: first, through: last } : null,
+    covered: sql`select ${first}::date as first, ${last}::date as last`,
+  };
 }
 
 type Effect = { date: string; amount: string };
@@ -671,13 +848,14 @@ export async function getReconciliation(actor: Actor, id: string): Promise<Recon
       and r.kind = 'statement' and r.statement_date < ${statementDate}::date
   `)
     .then(({ rows }) => rows);
-  const imported = await importedDays(db, actor, accountId);
+  const { imported, covered } = await importedDays(db, actor, accountId);
   const counted = await db.execute<{ ticked: number; unticked: number; not_in_file: number }>(sql`
     with entries as materialized (${entriesOf(actor, record, 0)}),
-      mentioned as materialized (${inAFile(actor, accountId)})
+      mentioned as materialized (${inAFile(actor, accountId)}),
+      covered as materialized (${covered})
     select count(*) filter (where ticked)::int as ticked,
       count(*) filter (where not ticked)::int as unticked,
-      count(*) filter (where ${isInFile(imported)} = false)::int as not_in_file
+      count(*) filter (where ${isInFile} = false)::int as not_in_file
     from entries
   `);
   const { ticked, unticked, not_in_file: notInFile } = counted.rows[0]!;
@@ -688,22 +866,8 @@ export async function getReconciliation(actor: Actor, id: string): Promise<Recon
     currency: account.currency,
     counts: { ticked, unticked, notInFile },
     imported,
-    waiting: await queueRows(
-      db,
-      actor,
-      accountId,
-      sql`s.status = 'staged' and coalesce(s.draft ->> 'date', '') <= ${statementDate}`,
-    ),
-    // Not the ones thrown out for repeating an entry, which the books do have.
-    thrownOut: await queueRows(
-      db,
-      actor,
-      accountId,
-      sql`s.status = 'deleted' and s.duplicate_of_id is null
-        and b.kind::text in ('csv', 'statement')
-        and s.draft ->> 'date' > ${earlier?.day ?? ""}
-        and s.draft ->> 'date' <= ${statementDate}`,
-    ),
+    waiting: await waitingRows(db, actor, accountId, statementDate),
+    thrownOut: await missingRows(db, actor, accountId, earlier?.day ?? "", statementDate),
     changes: await changesSince(db, actor, record),
   };
 }
