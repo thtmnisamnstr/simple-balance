@@ -1813,14 +1813,14 @@ async function readHeldHere(
        and (${file.scope.start}::date is null or t.date >= ${file.scope.start}::date)
      group by a.id
   `);
-  const held: Record<string, { entries: number; fromFile: number }> = {};
-  for (const row of result.rows) {
-    const key = keys.get(String(row.id));
-    if (key !== undefined) {
-      held[key] = { entries: Number(row.entries), fromFile: Number(row.from_file) };
-    }
-  }
-  return held;
+  return Object.fromEntries(
+    result.rows.flatMap((row) => {
+      const key = keys.get(String(row.id));
+      return key === undefined
+        ? []
+        : [[key, { entries: Number(row.entries), fromFile: Number(row.from_file) }] as const];
+    }),
+  );
 }
 
 /**
@@ -1871,11 +1871,11 @@ async function readLedgerFileFacts(
   // here, because it passes over them and the new account would never hold
   // them. Not one waiting in Staged, which is on no account yet and which a
   // move refuses over in its own words.
-  const alreadyHereOn: Record<string, number> = {};
+  const alreadyHereOn = new Map<string, number>();
   for (const entry of file.entries) {
     if (entry.deleted || !found.has(entry.id) || waiting.has(entry.id)) continue;
     for (const key of ledgerEntryAccounts(entry))
-      alreadyHereOn[key] = (alreadyHereOn[key] ?? 0) + 1;
+      alreadyHereOn.set(key, (alreadyHereOn.get(key) ?? 0) + 1);
   }
   // Only where a move is possible at all: a ledger that cannot take one is
   // never asked what its accounts hold, and that is every busy ledger, whose
@@ -1917,7 +1917,7 @@ async function readLedgerFileFacts(
       stagedAlreadyHere: staged.filter((origin) => found.has(origin)).length,
       deletedAlreadyHere: deleted.filter((origin) => found.has(origin)).length,
       waiting: waiting.size,
-      alreadyHereOn,
+      alreadyHereOn: Object.fromEntries(alreadyHereOn),
       heldHere,
     },
     move,

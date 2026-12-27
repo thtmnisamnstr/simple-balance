@@ -1773,6 +1773,20 @@ describe("a file in parts", () => {
     expect(mergeLedgerFileFacts([one, two]).here).toBe(one.here);
   });
 
+  it("counts what is on an account called what every object already answers to", () => {
+    const rows = {
+      alreadyHere: 1,
+      alreadyHereOn: { constructor: 1 },
+      heldHere: { constructor: { entries: 3, fromFile: 1 } },
+    };
+    const none = { alreadyHere: 0, stagedAlreadyHere: 0 };
+    const parts = [rows, rows, none].map((each) => factsOf({}, { rows: each }));
+    expect(mergeLedgerFileFacts(parts).rows).toMatchObject({
+      alreadyHereOn: { constructor: 2 },
+      heldHere: { constructor: { entries: 3, fromFile: 2 } },
+    });
+  });
+
   it("resolves what a part created by the key the write kept it under", () => {
     const planned = planLedgerFileAdd({ file: whole(), facts: factsOf() });
     const created = new Map([[ledgerCreatedKey("account", "Checking"), origin(777)]]);

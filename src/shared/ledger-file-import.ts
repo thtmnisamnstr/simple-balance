@@ -1461,6 +1461,10 @@ type Planned = LedgerFilePlannedRecord & {
 
 const recordId = (kind: string, key: string) => `${kind}\u0000${key}`;
 
+/** What a record keyed by somebody's names says of one, which may be called `constructor`. */
+const said = <T>(byKey: Readonly<Record<string, T>>, key: string): T | undefined =>
+  Object.hasOwn(byKey, key) ? byKey[key] : undefined;
+
 /**
  * Stable text for a comparison: keys in order, absent and null alike. Two
  * records are the same exactly when this is.
@@ -1901,7 +1905,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
    */
   const heldElsewhere = (entry: HereEntry): number => {
     if (!moving || !wholeFile) return 0;
-    const held = facts.rows.heldHere[entry.key];
+    const held = said(facts.rows.heldHere, entry.key);
     return held === undefined ? 0 : Math.max(0, held.entries - held.fromFile);
   };
   const heldSentence = (entry: HereEntry, n: number) =>
@@ -2850,7 +2854,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
         (record.action === "undecided" &&
           record.choices.length > 0 &&
           record.choices.every((choice) => choice === "rename"));
-      const n = facts.rows.alreadyHereOn[record.key] ?? 0;
+      const n = said(facts.rows.alreadyHereOn, record.key) ?? 0;
       if (!onlyNew || n === 0) continue;
       const as =
         record.importName !== null && fold(record.importName) === fold(record.name)
@@ -3093,11 +3097,11 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
  * transaction typed in between — so it qualifies only if every read said so.
  */
 function sumByKey(counts: readonly Readonly<Record<string, number>>[]): Record<string, number> {
-  const total: Record<string, number> = {};
+  const total = new Map<string, number>();
   for (const each of counts) {
-    for (const [key, n] of Object.entries(each)) total[key] = (total[key] ?? 0) + n;
+    for (const [key, n] of Object.entries(each)) total.set(key, (total.get(key) ?? 0) + n);
   }
-  return total;
+  return Object.fromEntries(total);
 }
 
 export function mergeLedgerFileFacts(parts: readonly LedgerFileFacts[]): LedgerFileFacts {
@@ -3120,7 +3124,7 @@ export function mergeLedgerFileFacts(parts: readonly LedgerFileFacts[]): LedgerF
           {
             entries: held.entries,
             fromFile: parts.reduce(
-              (total, part) => total + (part.rows.heldHere[key]?.fromFile ?? 0),
+              (total, part) => total + (said(part.rows.heldHere, key)?.fromFile ?? 0),
               0,
             ),
           },
