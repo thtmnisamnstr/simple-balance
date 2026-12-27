@@ -22,7 +22,6 @@ import {
   getStage,
   listStages,
 } from "../../src/server/services/staging.js";
-import { createTransactionTemplate } from "../../src/server/services/transaction-templates.js";
 import {
   createTransaction,
   setTransactionDeleted,
@@ -1050,19 +1049,15 @@ integration("CSV import and export identification", () => {
     });
     expect(staged).toMatchObject({ validCount: 1, sample: [{ draft: { payee: "Café Zoë" } }] });
 
-    const half = "Lunch \ud83d";
-    const row = await createStage(actor, {
-      draft: { type: "withdrawal", payee: `${half}\0`, legs: [{ note: half }] },
-      rawData: { [half]: half },
-      idempotencyKey: "a-row-with-half-a-character",
+    const half = await stageCsv(actor, {
+      csv: "Date,Payee,Amount\n2026-03-02,Lunch \ud83d,-4.50\n",
+      fileName: "half-a-character.csv",
+      idempotencyKey: "a-file-with-half-a-character",
+      defaultAccountId: checkingId,
+      dateFormat: "YMD",
+      mapping: { date: "Date", payee: "Payee", amount: "Amount" },
     });
-    expect(row.draft).toMatchObject({ payee: "Lunch \ufffd", legs: [{ note: "Lunch \ufffd" }] });
-    expect(row.rawData).toEqual({ "Lunch \ufffd": "Lunch \ufffd" });
-    const template = await createTransactionTemplate(actor, {
-      name: half,
-      draft: { type: "withdrawal", payee: half },
-    });
-    expect(template).toMatchObject({ name: "Lunch \ufffd", draft: { payee: "Lunch \ufffd" } });
+    expect(half).toMatchObject({ validCount: 1, sample: [{ draft: { payee: "Lunch \ufffd" } }] });
   });
 
   /**

@@ -173,9 +173,9 @@ The departures, all on the read side, all deliberate:
 - **What PostgreSQL will not keep is taken out before a file is read**
   (`storableText`, `src/shared/names.ts`). A NUL goes, which is also what makes
   a UTF-16 file saved without its mark readable, and half of a character becomes
-  U+FFFD, which is what a text column writes for one and `jsonb` refuses. The
-  schemas do it to everything they take, a staged draft and its `rawData`
-  included, so none of it is a server error. **House.** *Checked by:*
+  U+FFFD. Only a CSV and a statement are read so: anywhere else a request that
+  holds either is refused and says which (`asRefusal`), because whoever sent it
+  can take it out, and nobody can from a bank's file. **House.** *Checked by:*
   `tests/integration/import-export.integration.test.ts` ("keeps a row whose text
   has what PostgreSQL will not keep").
 - **A payee longer than an index will hold is kept to its first 500

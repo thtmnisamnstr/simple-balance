@@ -2,7 +2,7 @@ import { z } from "zod";
 import { plainAmount, readTypedAmount } from "./amounts.js";
 import { MAX_TARGET_REPEAT_MONTHS, repeatRefusal } from "./budget-funds.js";
 import { datePresets } from "./date-presets.js";
-import { cleanHumanName, listed, storable, storableText } from "./names.js";
+import { cleanHumanName, listed } from "./names.js";
 
 /**
  * A UUID, published as a format and not also as a 166-character regex.
@@ -433,18 +433,17 @@ export const idempotencyKeySchema = z
 const forbiddenAnywhere = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
 const forbiddenOnOneLine = /[\u0000-\u001F\u007F]/u;
 
-export const oneLine = (schema: z.ZodString) =>
-  schema
-    .refine(
-      (value) => !forbiddenOnOneLine.test(value),
-      "Text cannot contain line breaks or control characters",
-    )
-    .overwrite(storableText);
+export const oneLine = <T extends z.ZodString>(schema: T) =>
+  schema.refine(
+    (value) => !forbiddenOnOneLine.test(value),
+    "Text cannot contain line breaks or control characters",
+  );
 
-const freeText = (schema: z.ZodString) =>
-  schema
-    .refine((value) => !forbiddenAnywhere.test(value), "Text cannot contain control characters")
-    .overwrite(storableText);
+const freeText = <T extends z.ZodString>(schema: T) =>
+  schema.refine(
+    (value) => !forbiddenAnywhere.test(value),
+    "Text cannot contain control characters",
+  );
 
 /**
  * The sentences a free-text field refuses with, written rather than left to
@@ -1260,8 +1259,7 @@ const stagedDraftSchema = z
         "The split, if the proposal came with one: an array shaped like `create_transaction`'s legs — amount, and categoryId or categoryName with its own categoryKind, or accountId for a part that went to or came from another of the person's accounts, plus an optional note and tags. The legs have to add up to the amount before the row can commit, and a transfer may not carry any. Leaving it out of an update clears the split, because an update replaces the draft whole.",
       ),
   })
-  .catchall(z.unknown())
-  .overwrite(storable);
+  .catchall(z.unknown());
 
 export type StagedDraft = z.infer<typeof stagedDraftSchema>;
 
@@ -1897,7 +1895,6 @@ export const stageCreateSchema = z
     idempotencyKey: idempotencyKeySchema,
     rawData: z
       .record(z.string(), z.unknown())
-      .overwrite(storable)
       .optional()
       .nullable()
       .describe(
