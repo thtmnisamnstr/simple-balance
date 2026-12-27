@@ -317,6 +317,25 @@ test("the year is every month at once, and a file of it", async () => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Budgets for ${last}`);
 });
 
+test("a yearly budget's figure is in sight before the year is scrolled", async () => {
+  // One cell as wide as twelve months, whose right-hand end is off the screen.
+  const club = await post("categories", { name: "Club", kind: "expense" });
+  await post("budget-plans", {
+    categoryId: club.id,
+    currency: "USD",
+    periodUnit: "year",
+    amount: "120.00",
+    activeFrom: `${today.slice(0, 4)}-01-01`,
+  });
+  await page.goto("/budgets/year");
+  const scrolled = page.getByRole("region", { name: /in USD$/ });
+  const cell = scrolled.getByRole("row", { name: /^Club/ }).last().locator(".budget-year-cell");
+  await expect(cell).toHaveText("$0.00 of $120.00");
+  const figure = cell.getByText("$0.00", { exact: true });
+  const [wrap, box] = await Promise.all([scrolled.boundingBox(), figure.boundingBox()]);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(wrap!.x + wrap!.width);
+});
+
 test("on a phone a year is three sums a budget, and its months when they are asked for", async () => {
   await page.setViewportSize({ width: 320, height: 760 });
   await page.goto("/budgets/year");

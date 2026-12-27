@@ -436,9 +436,11 @@ function YearCell({
   money: (amount: string) => string;
 }) {
   const words = cellInWords(cell, money);
+  // A year's cell is as wide as twelve months, and its right-hand end is out of
+  // sight until the table is scrolled.
   return (
     <td
-      className={`align-right budget-year-cell${cell.spent === null ? " budget-year-later" : ""}`}
+      className={`${columns === MONTHS_IN.year ? "" : "align-right "}budget-year-cell${cell.spent === null ? " budget-year-later" : ""}`}
       colSpan={columns}
       data-figure={label}
     >
