@@ -75,3 +75,35 @@ export async function writtenBy022(
     }
   });
 }
+
+/**
+ * Takes the parts in accounts out of a split the way 0.2.2 does, whether what is
+ * left is a split of the rest or an entry filed whole. It empties the part and
+ * says nothing of the account it named, a column it has not heard of.
+ */
+export async function partsTakenOutBy022(actor: Actor, id: string, categoryId: string) {
+  await getDb().execute(sql`
+    update transaction_leg set amount = 0
+    where user_id = ${actor.userId} and transaction_id = ${id}::uuid and account_id is not null
+  `);
+  await getDb().execute(sql`
+    with live as (
+      select count(*)::int as parts, sum(amount) as total from transaction_leg
+      where user_id = ${actor.userId} and transaction_id = ${id}::uuid and amount <> 0
+    )
+    update ledger_transaction set
+      leg_count = case when parts > 1 then parts else 0 end,
+      category_id = case when parts > 1 then null else ${categoryId}::uuid end,
+      source_amount = total
+    from live where user_id = ${actor.userId} and id = ${id}::uuid
+  `);
+  await getDb().execute(sql`
+    update transaction_leg set amount = 0
+    where user_id = ${actor.userId} and transaction_id = ${id}::uuid
+      and not exists (
+        select 1 from ledger_transaction t
+        where t.user_id = ${actor.userId} and t.id = ${id}::uuid and t.leg_count > 0
+      )
+  `);
+  await writtenBy022(actor, id);
+}

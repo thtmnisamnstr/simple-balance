@@ -21,12 +21,14 @@ import { REPAIR_NOTE, repairMispostedEntries } from "../../src/server/services/p
 import { getReport } from "../../src/server/services/reports.js";
 import {
   createTransaction,
+  getBulkTransactionSelection,
   getTransaction,
+  listTransactions,
   setTransactionDeleted,
   updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
-import { writtenBy022 } from "./support/written-by-0-2-2.js";
+import { partsTakenOutBy022, writtenBy022 } from "./support/written-by-0-2-2.js";
 
 const integration = describe.skipIf(!process.env.TEST_DATABASE_URL);
 const database = scratchDatabase("misposted_entries");
@@ -295,6 +297,36 @@ integration("entries a 0.2.2 server posted in the wrong place", () => {
     expect(await posted(id)).toEqual(
       Object.fromEntries(Object.entries(amounts).map(([at, n]) => [`${at} 2026-03-09`, n])),
     );
+  });
+
+  it("is not on an account 0.2.2 took its part out of", async () => {
+    const still = await pay(mine);
+    const whole = await pay(mine);
+    const without = await pay(mine, {
+      legs: [
+        { accountId: mine.accounts.Mortgage, amount: "271.20" },
+        { categoryId: mine.interest, amount: "1025.00" },
+        { categoryId: mine.interest, amount: "600.00" },
+      ],
+    });
+    for (const id of [whole, without]) await partsTakenOutBy022(mine.actor, id, mine.interest);
+    expect(await repairMispostedEntries()).toEqual(NOTHING);
+    expect(await posted(without)).toEqual({
+      "Checking 2026-03-01": "-1625",
+      "expense 2026-03-01": "1625",
+    });
+
+    const accountId = mine.accounts.Mortgage!;
+    const { items } = await listTransactions(mine.actor, { accountId } as Parameters<
+      typeof listTransactions
+    >[1]);
+    expect(items.map(({ id }) => id)).toEqual([still]);
+    // What a mass edit or a mass delete of everything on the loan would take.
+    expect(
+      await getBulkTransactionSelection(mine.actor, { filter: { accountId } } as Parameters<
+        typeof getBulkTransactionSelection
+      >[1]),
+    ).toMatchObject({ count: 1 });
   });
 
   it("never touches an entry that is right, however often it looks", async () => {

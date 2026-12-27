@@ -47,7 +47,7 @@ import { canonicalDecimal, decimal } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
 import { ruleOf } from "./recurrences.js";
 import { periodBuckets } from "./report-sql.js";
-import { legsByTransaction, partAccountIds } from "./transaction-legs.js";
+import { legsByTransaction, liveLegs, partAccountIds } from "./transaction-legs.js";
 import {
   duplicateClaims,
   halvesOfTransfer,
@@ -457,11 +457,12 @@ async function readSchedule(
       );
     // One joined out of two records says one half's day and payee, and the
     // schedule that expects the other half knows it by the ones it had.
-    const legsOf = await legsByTransaction(
+    const stored = await legsByTransaction(
       getDb(),
       actor,
       entries.filter(({ legCount }) => legCount > 0).map(({ id }) => id),
     );
+    const legsOf = new Map([...stored].map(([id, legs]) => [id, liveLegs(legs)]));
     const joined = await joinedHalvesOf(getDb(), actor, {
       column: "committedTransactionId",
       origins: new Map(

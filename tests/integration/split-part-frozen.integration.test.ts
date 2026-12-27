@@ -43,7 +43,7 @@ import {
   updateTransaction,
 } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
-import { writtenBy022 } from "./support/written-by-0-2-2.js";
+import { partsTakenOutBy022, writtenBy022 } from "./support/written-by-0-2-2.js";
 
 const integration = describe.skipIf(!process.env.TEST_DATABASE_URL);
 const database = scratchDatabase("split_part_frozen");
@@ -145,6 +145,35 @@ integration("a part of a split on a frozen account", () => {
     const gone = await setTransactionDeleted(actor, payment.id, payment.version, true);
     await paid(null);
     await refused(setTransactionDeleted(actor, payment.id, gone.version, false));
+  });
+
+  it("holds nothing back once 0.2.2 has taken that part out", async () => {
+    await thaw();
+    const { id } = await createTransaction(
+      actor,
+      draft({
+        date: "2026-05-01",
+        legs: [
+          { accountId: mortgage, amount: "271.20" },
+          { categoryId: interest.id, amount: "1025.00" },
+          { categoryId: interest.id, amount: "600.00" },
+        ],
+      }),
+      randomUUID(),
+    );
+    await paid(null);
+    await partsTakenOutBy022(actor, id, interest.id);
+    const { version } = await getTransaction(actor, id);
+    const items = [{ id, expectedVersion: version }];
+    expect(
+      await getBulkTransactionSelection(actor, { filter: { payee: "Home Loan Servicing" } }),
+    ).toMatchObject({ count: 2, frozenCount: 1 });
+    await bulkEditTransactions(actor, {
+      selection: { mode: "ids", items },
+      patch: { payee: "Somebody else" },
+      idempotencyKey: randomUUID(),
+    } as Parameters<typeof bulkEditTransactions>[1]);
+    expect(await getTransaction(actor, id)).toMatchObject({ payee: "Somebody else" });
   });
 
   it("is found by a mass edit, a mass delete and a merge that name no account", async () => {

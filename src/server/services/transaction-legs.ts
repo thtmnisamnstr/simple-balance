@@ -25,13 +25,21 @@ export const partAccountIds = (legs: readonly NamesAnAccount[] | null | undefine
   ...new Set((legs ?? []).flatMap((leg) => (leg.accountId ? [leg.accountId] : []))),
 ];
 
-/** Every account an entry touches: the ones it is on, and the ones its parts name. */
+/**
+ * The parts an entry has now. One taken out is emptied and never deleted, and a
+ * 0.2.2 server that empties one leaves the account it named, where the entry no
+ * longer has a part.
+ */
+export const liveLegs = <Leg extends { amount: string }>(legs: readonly Leg[]): Leg[] =>
+  legs.filter((leg) => !decimal(leg.amount).isZero());
+
+/** Every account an entry touches: the ones it is on, and the ones its parts are in. */
 export const heldAccountIds = (
   row: Pick<TransactionRow, "sourceAccountId" | "destinationAccountId">,
-  legs: readonly NamesAnAccount[] | undefined,
+  legs: readonly (NamesAnAccount & { amount: string })[] | undefined,
 ): string[] => [
   ...[row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-  ...partAccountIds(legs),
+  ...partAccountIds(liveLegs(legs ?? [])),
 ];
 
 /**
@@ -42,12 +50,14 @@ export const heldAccountIds = (
  * array worked out once rather than an `exists` per entry, because it is always
  * one arm of an `or` beside the entry's own two accounts, and PostgreSQL uses the
  * index on each arm only where every arm is a comparison with something it
- * already knows. A leg taken out of a split names no account, so there is no
- * amount to look at.
+ * already knows. The amount is looked at for `liveLegs`' reason: without it an
+ * entry 0.2.2 took a part out of stayed on that account's list, and in a mass
+ * edit or a mass delete of it, for good.
  */
 export const entriesWithPartsIn = (actor: Actor, accountIds: SQL): SQL => sql`array(
   select part.transaction_id from transaction_leg part
   where part.user_id = ${actor.userId} and part.account_id in (${accountIds})
+    and part.amount <> 0
 )`;
 
 /**
@@ -97,6 +107,7 @@ export const hasPartOn = (userId: string, entry: SQL, account: SQL): SQL => sql`
   where part.user_id = ${userId}
     and part.transaction_id = ${entry}.id
     and part.account_id::text = ${account}
+    and part.amount <> 0
 )`;
 
 /**
@@ -179,7 +190,7 @@ export function hasRoomForLine(
  * it is how a leg is removed, and a list of them is what the entry now says.
  */
 export function auditedTransaction(row: TransactionRow, legs: readonly TransactionLegRow[]) {
-  const live = legs.filter((leg) => !decimal(leg.amount).isZero());
+  const live = liveLegs(legs);
   // Without the origin (`auditedRow`), as every snapshot of an entry or a
   // staged row is.
   const serialized = auditedRow(row)!;
