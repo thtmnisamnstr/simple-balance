@@ -61,7 +61,13 @@ import {
   hasLocalPassword,
   isLocalBootstrapOpen,
 } from "./auth-policy.js";
-import { adsEnabled, getConfig, isEmailAllowed, isRegistrationClosed } from "./config.js";
+import {
+  adsEnabled,
+  getConfig,
+  isEmailAllowed,
+  isLoopbackHostname,
+  isRegistrationClosed,
+} from "./config.js";
 import { LOCAL_BOOTSTRAP_LOCK } from "./db/advisory-locks.js";
 import { getAuthBootstrapLockPool } from "./db/client.js";
 import { onBehalfOf } from "./db/fair-share.js";
@@ -128,7 +134,9 @@ import {
   scopeList,
   tokenFields,
   tokenRequest,
+  tokenResource,
 } from "./oauth-requests.js";
+import { warnOfRedirect, warnOfResource } from "./oauth-warnings.js";
 import {
   createAccount,
   deleteAccount,
@@ -1084,7 +1092,7 @@ app.post("/api/auth/mcp/register", async (c) => {
   const bounded = boundedRegistration(body as Record<string, unknown>);
   const headers = new Headers(c.req.raw.headers);
   headers.delete("content-length");
-  return getAuth().handler(
+  const response = await getAuth().handler(
     authRequest(
       c,
       new Request(c.req.raw.url, {
@@ -1094,6 +1102,9 @@ app.post("/api/auth/mcp/register", async (c) => {
       }),
     ),
   );
+  // Taken, so every one of them is text: the schema says so.
+  if (response.ok) (bounded.redirect_uris as string[]).forEach(warnOfRedirect);
+  return response;
 });
 
 /** The token endpoint's own refusal, in the shape RFC 6749 section 5.2 gives it. */
@@ -1133,6 +1144,7 @@ app.post("/api/auth/mcp/token", async (c) => {
   if (!accessToken) {
     return invalidGrant(c, "That refresh token has already been used. Sign in again.");
   }
+  warnOfResource(await tokenResource(c.req.raw), getConfig().baseUrl);
   c.header("Cache-Control", "no-store");
   c.header("Pragma", "no-cache");
   // Named one by one rather than passed through, because the library's reply
@@ -1164,6 +1176,11 @@ app.get("/api/auth/mcp/authorize", async (c) => {
   const response = await getAuth().handler(authRequest(c, authorizeRequest(c.req.raw, parameters)));
   const location = response.headers.get("location");
   const page = pagePath(location, getConfig().baseUrl);
+  if (page === "/sign-in" || page === "/oauth/consent") {
+    // Again, because an agent 0.2.2 registered will not be back to register.
+    warnOfRedirect(parameters.get("redirect_uri") ?? "");
+    warnOfResource(new URL(c.req.raw.url).searchParams.getAll("resource"), getConfig().baseUrl);
+  }
   // Two of the library's redirects are to pages of ours, and it writes the
   // whole request into both with a signature and a clock. The sign-in page
   // sends its parameters back here once somebody has signed in, so it gets the
@@ -1212,8 +1229,7 @@ export function redirectDestination(redirectURI: string | null) {
   const web = scheme === "http" || scheme === "https";
   return {
     redirectHost: web ? host : host ? `${scheme}://${host}` : scheme,
-    redirectIsLoopback:
-      web && (host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host)),
+    redirectIsLoopback: web && isLoopbackHostname(host),
   };
 }
 

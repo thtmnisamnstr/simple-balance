@@ -1905,6 +1905,17 @@ creating state which expires says so, which is prose in a description.
   the stored authorize request and the session, never the link
   (`tests/oauth-consent-ui.test.tsx`, and the lifecycle test in
   `tests/integration/auth.integration.test.ts`).
+- **House, and on its way to a refusal.** A redirect address that is plain
+  `http` to another machine or no URL at all, and a `resource` naming another
+  server, are taken as 0.2.2 took them and warned about
+  (`src/server/oauth-warnings.ts`). RFC 8707 asks for `invalid_target` for the
+  second, and refusing either in the release that first mentions it would stop an
+  agent that works. The line is for whoever runs the server, who can change the
+  agent and is the only one who reads it. Anybody may register one, so it repeats
+  nothing they wrote but a host, once each, and at most a hundred.
+  *Checked by:* `tests/oauth-warnings.test.ts` for what a line can hold, and
+  `tests/integration/oauth-warnings.integration.test.ts`, which signs each kind
+  of agent in and finds the line.
 - **House.** A refresh retires the refresh token it presented, and the access
   token issued beside it, in the response that issues the replacement. The old
   one is remembered rather than deleted, because what a second use means depends

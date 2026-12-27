@@ -80,6 +80,12 @@ choose so freely — a loopback address is called out as a program on the
 person's own machine — and the email of the account whose ledger is being
 granted, since a browser still signed in to one account approves for that one.
 
+Register an `https` address to be sent back to, a loopback one, or a scheme of
+your app's own. If you send `resource`, make it this server's `/mcp`. Plain
+`http` to another machine, an address that is no URL and another server's name
+are taken today, with a warning in the server's log, and a later release will
+refuse them. Whatever `resource` says, the token is good only here.
+
 OAuth access tokens returned to clients are RS256 JWTs with issuer, subject,
 client, scope, expiry, and an audience fixed to this deployment's `/mcp` resource.
 The public key is exposed at the discovery document's `jwks_uri`. Signing keys
@@ -803,7 +809,8 @@ overspend is owed by it, with `rolloverCap` holding that carry inside a number
 in both directions. `targetAmount` with `targetDate` makes it a sinking fund,
 which works out each period's figure from what is still needed and how many
 periods are left. `targetRepeatMonths` beside them says the bill comes round
-again, 12 for once a year: what is left after one counts toward the next, what
+again, 12 for once a year, and `targetDate` is then any date it is due, past ones
+included, which the others are counted from: what is left after one counts toward the next, what
 it went over is added to the next, and the date the next one is due is worked
 out when it is read and stored nowhere. `lookbackPeriods`, `percentOfPrevious` and `percentOfIncome`
 each make it work its amount out a different way, and only one of them may be

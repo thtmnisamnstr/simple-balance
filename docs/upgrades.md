@@ -207,6 +207,13 @@ and changing your password ends all of them. While a 0.2.2 server is still
 running beside this release, a refresh it answers is good for seven days, until
 the next one.
 
+**Look in the log for an agent that a later release will turn away.** Nothing is
+refused yet. A line starting `An agent comes back to` names a machine an agent
+is sent back to over plain `http`: give that agent an `https` address. One
+starting `An agent asked for access to` names a server that is not yours: give
+the agent this server's address, the one in `APP_BASE_URL` with `/mcp` after it.
+An agent on the computer you approve it from keeps its `http://localhost`.
+
 **An `ha` cluster starts sending reminders.** It never had, because of a defect
 this release fixes. The first sweep after upgrading sends one message for each
 template reminder that was missed, about the most recent day it missed.

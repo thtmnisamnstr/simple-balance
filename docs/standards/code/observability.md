@@ -935,7 +935,9 @@ tomorrow carries something it should not is still review.
 `configuredRecurrenceTickSeconds` runs on every scheduler tick, so a
 misconfigured `RECURRENCE_TICK_SECONDS` would otherwise fill a log with one
 mistake (`src/server/config-limits.ts:146`, and `warnOnce` at
-`src/server/config-files.ts:59`).
+`src/server/config-files.ts:59`). One a stranger can cause has a bound as well,
+because each new host they make up would be a first time: the warnings about an
+agent's sign-in stop at a hundred lines (`src/server/oauth-warnings.ts`).
 
 ### 2.6 A recovered failure is logged, never swallowed
 

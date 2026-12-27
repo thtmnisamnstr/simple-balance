@@ -18,7 +18,7 @@ const CONSENT = "/api/auth/oauth2/consent";
 /**
  * `resource` is not among them, and it is the one MCP clients do send. This
  * server protects one resource, every token is bound to it when it is wrapped,
- * and a client that names another is refused at `/mcp` for its audience. The
+ * and naming another changes nothing about it: `warnOfResource` says so. The
  * library given one would issue a JWT of its own, which no row records and so
  * nobody could revoke.
  */
@@ -112,8 +112,7 @@ function basicCredentials(authorization: string | null) {
   }
 }
 
-/** What a token request says, from a form, a JSON body, or a Basic header. */
-export async function tokenFields(request: Request): Promise<TokenFields> {
+async function tokenBody(request: Request) {
   const type = request.headers.get("content-type") ?? "";
   const body: unknown = await (
     type.includes("application/json")
@@ -125,7 +124,18 @@ export async function tokenFields(request: Request): Promise<TokenFields> {
   )
     // Not a body this route accepts. It reads as empty, and the library refuses it.
     .catch(() => null);
-  const sent = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+}
+
+/** The server a token request names, which is not a field the exchange is given. */
+export async function tokenResource(request: Request) {
+  const resource = textField((await tokenBody(request)).resource);
+  return resource ? [resource] : [];
+}
+
+/** What a token request says, from a form, a JSON body, or a Basic header. */
+export async function tokenFields(request: Request): Promise<TokenFields> {
+  const sent = await tokenBody(request);
   const fields: TokenFields = {};
   for (const field of TOKEN_FIELDS) {
     const value = textField(sent[field]);
