@@ -220,32 +220,35 @@ describe("what an entry was reconciled to", () => {
         reconciliations: new Map(
           [checking, savings].map(({ id }, n) => [
             id,
-            [
-              {
-                id: origin(700 + n),
-                userId: USER,
-                accountId: id,
-                kind: "statement",
-                statementDate: "2026-03-31",
-                statementBalance: "100",
-                finishedAt: at(1),
-                adjustmentId: null,
-                version: 1,
-                ...stamps(n),
-              },
-            ],
+            (["statement", "stated"] as const).map((kind) => ({
+              id: origin(kind === "stated" ? 710 + n : 700 + n),
+              userId: USER,
+              accountId: id,
+              kind,
+              statementDate: kind === "stated" ? deposit.date : "2026-03-31",
+              statementBalance: "100",
+              finishedAt: at(1),
+              adjustmentId: null,
+              version: 1,
+              ...stamps(n),
+            })),
           ]),
         ) as unknown as Snapshot["reconciliations"],
         ticks: new Map([[deposit.id, new Map([[accountId, "2026-03-31"]])]]),
+        enteredAfter: new Map([[deposit.id, [accountId]]]),
       },
-    ).entries[0]!.reconciled;
+    ).entries[0]!;
 
   it("travels with it on an account it is on", () => {
-    expect(tickedOn(checking.id)).toEqual({ Checking: "2026-03-31" });
+    expect(tickedOn(checking.id)).toMatchObject({
+      reconciled: { Checking: "2026-03-31" },
+      afterBalanceSet: ["Checking"],
+    });
   });
 
   it("stays behind on one it has been moved off, and the file is still one a copy reads", () => {
-    expect(tickedOn(savings.id)).toBeUndefined();
+    expect(tickedOn(savings.id)).not.toHaveProperty("reconciled");
+    expect(tickedOn(savings.id)).not.toHaveProperty("afterBalanceSet");
   });
 });
 
