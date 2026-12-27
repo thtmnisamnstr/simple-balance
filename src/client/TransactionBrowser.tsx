@@ -497,6 +497,15 @@ export function TransactionBrowser({
     queryKey: ["accounts"],
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
+  // An entry on an archived account can still be corrected and deleted. Without
+  // that account the form opened with none chosen, so the only entry it would
+  // save was one moved somewhere else, and nothing said what a change did to a
+  // balance agreed there.
+  const withArchived = useQuery({
+    queryKey: ["accounts", "including-archived"],
+    queryFn: () => api<Account[]>("/api/v1/accounts?includeArchived=true"),
+  });
+  const everyAccount = withArchived.data ?? accounts.data ?? [];
   const categories = useQuery({
     queryKey: ["categories", true],
     queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
@@ -736,7 +745,7 @@ export function TransactionBrowser({
   const agreedInSelection = (patch: TransactionBulkEditPatch | null) =>
     agreedAccountsSentence(
       agreedBalancesAmong(
-        accounts.data ?? [],
+        everyAccount,
         selection.mode === "filter"
           ? (filterSelectionPreview.data?.accountDates ?? [])
           : accountsInSelection.filter(({ counts }) => counts),
@@ -748,7 +757,7 @@ export function TransactionBrowser({
   const agreedByRow = (transaction: Transaction | null, coming: boolean) => {
     if (!transaction) return [];
     const moved = movementsOf(draftFromTransaction(transaction), transaction.countedIn);
-    return agreedBalanceChanges(accounts.data ?? [], coming ? [] : moved, coming ? moved : []).map(
+    return agreedBalanceChanges(everyAccount, coming ? [] : moved, coming ? moved : []).map(
       (change) => agreedBalanceSentence(change, FIGURES),
     );
   };
@@ -1427,6 +1436,7 @@ export function TransactionBrowser({
           ["transactions", transactions.error],
           ["staged rows", staged.error],
           ["accounts", accounts.error],
+          ["archived accounts", withArchived.error],
           ["categories", categories.error],
         ]}
       />
@@ -1991,7 +2001,7 @@ export function TransactionBrowser({
       >
         {editing ? (
           <TransactionForm
-            accounts={accounts.data ?? []}
+            accounts={everyAccount}
             categories={categories.data ?? []}
             transaction={editing === "new" ? undefined : editing}
             initialAccountId={fixedAccountId}

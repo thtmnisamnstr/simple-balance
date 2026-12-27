@@ -63,12 +63,13 @@ function show(node: ReactNode, answers: Record<string, unknown> = {}, address = 
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const { pathname } = new URL(String(input), window.location.origin);
+      const { pathname, search } = new URL(String(input), window.location.origin);
       const path = pathname.replace("/api/v1", "");
       if (init?.method && init.method !== "GET") {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>;
         sent.push({ method: init.method, path, body });
       }
+      if (path + search in answers) return Response.json(answers[path + search]);
       if (path in answers) return Response.json(answers[path]);
       if (path === "/accounts") return Response.json([checking, savings]);
       return Response.json([]);
@@ -302,6 +303,30 @@ describe("the transactions list", () => {
     await press("Delete selected");
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       `${ON_CHECKING} This changes what it held then.`,
+    );
+  });
+
+  it("says it of an account that is archived, and holds the entry to that account in the form", async () => {
+    const closed = { ...checking, archivedAt: "2026-08-20T00:00:00.000Z", balance: "0" };
+    list([spent], {
+      "/accounts": [savings],
+      "/accounts?includeArchived=true": [savings, closed],
+    });
+    await press(/^Edit.*Market/);
+    const form = await screen.findByRole("dialog", { name: "Edit transaction" });
+    await waitFor(() => expect(within(form).getByLabelText("Account")).toHaveValue(checking.id));
+    type(/^Amount/, "60");
+    expect(form).toHaveTextContent(`${ON_CHECKING} This takes $20.00 off what it held then.`);
+    cleanup();
+
+    list([spent], {
+      "/accounts": [savings],
+      "/accounts?includeArchived=true": [savings, closed],
+    });
+    await press(/^Delete.*Market/);
+    const asked = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(`${ON_CHECKING} This adds $40.00 to what it held then.`),
     );
   });
 
