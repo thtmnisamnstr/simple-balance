@@ -146,12 +146,15 @@ function renderImport(partLimits?: LedgerFilePartLimits) {
 const NAME = "simple-balance-2026-10-25.json";
 
 /** Choose a file the way the drop zone's input would be given one. */
-function choose(contents: Json | string, name = NAME) {
+function choose(contents: Json | string | Uint8Array<ArrayBuffer>, name = NAME) {
   const input = document.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error("no file input");
-  const text = typeof contents === "string" ? contents : JSON.stringify(contents);
+  const written =
+    typeof contents === "string" || contents instanceof Uint8Array
+      ? contents
+      : JSON.stringify(contents);
   fireEvent.change(input, {
-    target: { files: [new File([text], name, { type: "application/json" })] },
+    target: { files: [new File([written], name, { type: "application/json" })] },
   });
 }
 
@@ -231,6 +234,19 @@ describe("a file the browser refuses", () => {
 });
 
 describe("checking the file", () => {
+  it.each([
+    ["Windows-1252", (text: string) => Buffer.from(text.replaceAll("€", "\x80"), "latin1")],
+    ["UTF-16", (text: string) => Buffer.from(`\ufeff${text}`, "utf16le")],
+  ])("keeps the accents of one an editor saved again as %s", async (_name, written) => {
+    const { previews } = stubServer({ facts: factsOf() });
+    renderImport();
+    const file = wholeLedger();
+    (file.entries as Json[])[0]!.payee = "Café Müller";
+    choose(new Uint8Array(written(JSON.stringify(file))));
+    await checked();
+    expect(previews).toEqual(partsOf(file));
+  });
+
   it("previews every part in order, says which part it is on, and plans the whole file", async () => {
     let release: () => void = () => {};
     const { previews } = stubServer({

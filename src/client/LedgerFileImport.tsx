@@ -46,6 +46,7 @@ import {
 import { listed, normalizeHumanName } from "../shared/names.js";
 import { CALENDAR_MONTHS, type MonthStarts, periodAt, sameMonthStarts } from "../shared/periods.js";
 import { progressFraction, type ProgressEvent } from "../shared/progress.js";
+import { decodeStatementBytes } from "../shared/statement-file.js";
 import {
   api,
   ApiClientError,
@@ -721,7 +722,7 @@ export function LedgerFileImport({ partLimits }: { partLimits?: LedgerFilePartLi
         ({ name, identity, file, parts } = source.again);
       } else {
         name = source.file.name;
-        const text = await source.file.text();
+        const text = decodeStatementBytes(new Uint8Array(await source.file.arrayBuffer()));
         identity = fingerprint(text);
         const parsed = parseLedgerFileText(text);
         if (!parsed.ok) throw new FileRefusal(parsed.issues);
