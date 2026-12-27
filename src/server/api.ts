@@ -246,6 +246,14 @@ import {
 } from "../shared/ledger-file-import.js";
 import { ledgerFileMoveInputSchema } from "../shared/ledger-file-move.js";
 import {
+  reconciliationAlignSchema,
+  reconciliationFinishSchema,
+  reconciliationStartSchema,
+  reconciliationTicksSchema,
+  reconciliationUpdateSchema,
+  statedBalanceSchema,
+} from "../shared/reconciliation.js";
+import {
   addLedgerFile,
   exportLedgerFile,
   moveLedgerFile,
@@ -287,6 +295,19 @@ import {
   updateStage,
 } from "./services/staging.js";
 import { getAccountStatement } from "./services/account-statement.js";
+import {
+  alignAdjustment,
+  discardReconciliation,
+  finishReconciliation,
+  getReconciliation,
+  listReconciliationEntries,
+  listReconciliations,
+  reopenReconciliation,
+  setStatedBalance,
+  startReconciliation,
+  tickReconciliationEntries,
+  updateReconciliation,
+} from "./services/reconciliations.js";
 import { getReportEntries } from "./services/report-entries.js";
 import { getAccountRegister, getReport } from "./services/reports.js";
 import {
@@ -2308,6 +2329,73 @@ app.delete("/api/v1/accounts/:id", async (c) => {
   const parsed = await parsedBody(c, versionedMutationSchema);
   return c.json(await deleteAccount(c.get("actor"), pathId(c), parsed.expectedVersion));
 });
+
+app.get("/api/v1/accounts/:id/reconciliations", async (c) =>
+  c.json(await listReconciliations(c.get("actor"), pathId(c), query(c))),
+);
+app.post("/api/v1/accounts/:id/reconciliations", async (c) =>
+  created(
+    c,
+    "reconciliations",
+    await startReconciliation(c.get("actor"), pathId(c), await body(c, reconciliationStartSchema)),
+  ),
+);
+app.post("/api/v1/accounts/:id/stated-balances", async (c) =>
+  created(
+    c,
+    "reconciliations",
+    await setStatedBalance(c.get("actor"), pathId(c), await body(c, statedBalanceSchema)),
+  ),
+);
+app.get("/api/v1/reconciliations/:id", async (c) =>
+  c.json(await getReconciliation(c.get("actor"), pathId(c))),
+);
+app.put("/api/v1/reconciliations/:id", async (c) =>
+  c.json(
+    await updateReconciliation(
+      c.get("actor"),
+      pathId(c),
+      await body(c, reconciliationUpdateSchema),
+    ),
+  ),
+);
+app.delete("/api/v1/reconciliations/:id", async (c) => {
+  const parsed = await parsedBody(c, versionedMutationSchema);
+  return c.json(await discardReconciliation(c.get("actor"), pathId(c), parsed.expectedVersion));
+});
+app.get("/api/v1/reconciliations/:id/entries", async (c) =>
+  c.json(await listReconciliationEntries(c.get("actor"), pathId(c), query(c))),
+);
+// The ticks it is sent and not the whole set, so a page that holds a hundred of
+// ten thousand can say what it knows. Sending the same ones again changes
+// nothing, which is why it takes no version.
+app.put("/api/v1/reconciliations/:id/entries", async (c) =>
+  c.json(
+    await tickReconciliationEntries(
+      c.get("actor"),
+      pathId(c),
+      await body(c, reconciliationTicksSchema),
+    ),
+  ),
+);
+app.post("/api/v1/reconciliations/:id/finished", async (c) =>
+  c.json(
+    await finishReconciliation(
+      c.get("actor"),
+      pathId(c),
+      await body(c, reconciliationFinishSchema),
+    ),
+  ),
+);
+app.delete("/api/v1/reconciliations/:id/finished", async (c) => {
+  const parsed = await parsedBody(c, versionedMutationSchema);
+  return c.json(await reopenReconciliation(c.get("actor"), pathId(c), parsed.expectedVersion));
+});
+app.put("/api/v1/reconciliations/:id/adjustment", async (c) =>
+  c.json(
+    await alignAdjustment(c.get("actor"), pathId(c), await body(c, reconciliationAlignSchema)),
+  ),
+);
 
 app.get("/api/v1/categories", async (c) =>
   c.json(await listCategories(c.get("actor"), includeArchivedFlag(c))),

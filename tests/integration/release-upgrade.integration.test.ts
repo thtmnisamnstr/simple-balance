@@ -160,9 +160,17 @@ integration("upgrading a ledger from the oldest supported state to this one", ()
       select
         (select count(*)::int from transaction_leg) as legs,
         (select count(*)::int from posting where leg_id is not null) as claimed,
-        (select count(*)::int from ledger_transaction where leg_count <> 0) as counted
+        (select count(*)::int from ledger_transaction where leg_count <> 0) as counted,
+        (select count(*)::int from ledger_transaction where adjustment) as adjusting,
+        (select count(*)::int from reconciliation) as reconciled
     `);
-    expect(added.rows[0]).toEqual({ legs: 0, claimed: 0, counted: 0 });
+    expect(added.rows[0]).toEqual({
+      legs: 0,
+      claimed: 0,
+      counted: 0,
+      adjusting: 0,
+      reconciled: 0,
+    });
 
     // 0006's half of the same promise. The queued row keeps its draft and gains
     // two nulls, the audit event is untouched, and the enum has grown a value

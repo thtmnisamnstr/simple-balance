@@ -171,7 +171,19 @@ A deployment already running this release on a single PostgreSQL has
 because there was no Citus extension to act on. Installing Citus later does not
 re-run it.
 
-So the distribution is applied by hand, once:
+So the distribution is applied by hand, once. The three tables of `0039`,
+reconciliations and what they are made of, refer to accounts, entries and imports
+by keys `0023` takes off and puts back, so theirs come off first. The last step
+below gives them back:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tA -c "
+  select format('alter table %s drop constraint %I;', conrelid::regclass, conname)
+  from pg_constraint
+  where contype = 'f' and conrelid in
+    ('reconciliation'::regclass, 'reconciliation_entry'::regclass, 'statement_balance'::regclass)" |
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1
+```
 
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f drizzle/0023_citus_distribution.sql
@@ -217,11 +229,24 @@ for table in change_proposal declined_transfer tag saved_filter; do
 done
 ```
 
+And the three of `0039`, whose keys are read out of the migration, so that they are
+written down once. Each already has its owner in its primary key:
+
+```sh
+for table in reconciliation reconciliation_entry statement_balance; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -c "select create_distributed_table('$table', 'user_id', colocate_with => 'user_preferences')"
+done
+grep 'FOREIGN KEY' drizzle/0039_reconciliation.sql |
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+    -c "set local citus.multi_shard_modify_mode = 'sequential'" -f -
+```
+
 A cluster that was already distributed when it upgraded has nothing to do here:
 the migrations did it. Without these steps the application still works, but
-those eight tables stay on the coordinator alone.
+those eleven tables stay on the coordinator alone.
 `select citus_table_type, count(*) from citus_tables group by 1` should answer
-21 distributed and 18 reference.
+24 distributed and 18 reference.
 
 **Take a dump first.** It rewrites fourteen primary keys and rebuilds every index
 on them, and while it is atomic, an `ALTER TABLE` that takes a lock on

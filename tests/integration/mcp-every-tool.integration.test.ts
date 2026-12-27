@@ -85,6 +85,17 @@ const TOOLS_UNDER_TEST = [
   "delete_tag",
   "merge_tags",
   "set_transaction_deleted",
+  "list_reconciliations",
+  "get_reconciliation",
+  "list_reconciliation_entries",
+  "start_reconciliation",
+  "update_reconciliation",
+  "tick_reconciliation_entries",
+  "discard_reconciliation",
+  "update_account_balance",
+  "finish_reconciliation",
+  "reopen_reconciliation",
+  "align_reconciliation",
 ] as const;
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -733,6 +744,174 @@ integration("every tool no other integration test calls, over a real connection"
       },
     );
     expect(restored.deletedAt).toBeNull();
+  });
+
+  /**
+   * Each write is sent twice under one key, because an agent whose answer was
+   * lost sends it again: the second has to be the first one's answer, and not a
+   * refusal for the version the first moved on or a second entry.
+   */
+  it("reconciles an account from start to finish, and answers every retry the same", async () => {
+    type Record = Versioned & {
+      difference: string;
+      finishedAt: string | null;
+      adjustmentId: string | null;
+      warnings?: string[];
+    };
+    let sent = 0;
+    const twice = async <T = Record>(name: string, args: { [field: string]: unknown }) => {
+      sent += 1;
+      const request = { ...args, idempotencyKey: `every-tool-reconcile-${sent}` };
+      const first = await call<T>(name, request);
+      expect(await call<T>(name, request), `${name}, sent again`).toEqual(first);
+      return first;
+    };
+    const { id: accountId } = await createAccount(actor, {
+      name: "Reconciled",
+      type: "checking",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "100",
+    });
+    const spend = async (date: string, amount: string) =>
+      (
+        await createTransaction(
+          actor,
+          {
+            type: "withdrawal",
+            date,
+            payee: `Shop ${date}`,
+            fromAccountId: accountId,
+            amount,
+            description: null,
+            categoryId: groceriesId,
+          },
+          `seed-reconciled-${date}`,
+        )
+      ).id;
+    const first = await spend("2026-03-02", "10");
+    const second = await spend("2026-03-20", "20");
+
+    const discarded = await twice("start_reconciliation", {
+      id: accountId,
+      statementDate: "2026-03-10",
+      statementBalance: "90",
+    });
+    expect(
+      await twice("discard_reconciliation", {
+        id: discarded.id,
+        expectedVersion: discarded.version,
+      }),
+    ).toEqual({ id: discarded.id, deleted: true });
+
+    const started = await twice("start_reconciliation", {
+      id: accountId,
+      statementDate: "2026-03-30",
+      statementBalance: "60",
+    });
+    const { id } = started;
+    expect(started).toMatchObject({ difference: "-40", finishedAt: null });
+    const corrected = await twice("update_reconciliation", {
+      id,
+      expectedVersion: started.version,
+      statementDate: "2026-03-31",
+      statementBalance: "65",
+    });
+    expect(
+      await twice("tick_reconciliation_entries", { id, ticked: true, all: true }),
+    ).toMatchObject({ difference: "-5" });
+    expect(
+      await twice("tick_reconciliation_entries", {
+        id,
+        ticked: false,
+        transactionIds: [second],
+      }),
+    ).toMatchObject({ difference: "-25" });
+
+    const page = async (query: { [field: string]: unknown }) =>
+      (
+        await call<{ items: { transactionId: string; ticked: boolean }[] }>(
+          "list_reconciliation_entries",
+          { id, ...query },
+        )
+      ).items.map((entry) => entry.transactionId);
+    expect(await page({})).toEqual([first, second]);
+    expect(await page({ ticked: false })).toEqual([second]);
+    expect(await page({ ticked: true, limit: 1, page: 1 })).toEqual([first]);
+    // No file was ever imported for it, so there is none for an entry to be missing from.
+    expect(await page({ inFile: false })).toEqual([]);
+
+    await twice("tick_reconciliation_entries", { id, ticked: true, transactionIds: [second] });
+    const refused = await client.callTool({
+      name: "finish_reconciliation",
+      arguments: {
+        id,
+        expectedVersion: corrected.version,
+        difference: "-5",
+        idempotencyKey: "every-tool-reconcile-unexplained",
+      },
+    });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain("send adjust true only when they ask");
+    const finished = await twice("finish_reconciliation", {
+      id,
+      expectedVersion: corrected.version,
+      difference: "-5",
+      adjust: true,
+    });
+    expect(finished).toMatchObject({ difference: "0", finishedAt: expect.any(String) });
+    expect(await call("get_transaction", { id: finished.adjustmentId })).toMatchObject({
+      adjustment: true,
+      sourceAmount: "5",
+      type: "withdrawal",
+      date: "2026-03-31",
+    });
+
+    // An older entry, which the answer to the write itself says something about.
+    const late = await twice<{ warnings?: string[] }>("create_transaction", {
+      draft: {
+        type: "withdrawal",
+        date: "2026-03-05",
+        payee: "Forgotten",
+        fromAccountId: accountId,
+        amount: "3",
+        categoryId: groceriesId,
+      },
+    });
+    expect(late.warnings).toEqual([
+      "You reconciled Reconciled to 65 USD on 2026-03-31. This takes 3 USD off what it held then.",
+    ]);
+
+    // Setting the balance posts what is missing, and the entry after it puts it out.
+    const stated = await twice("update_account_balance", {
+      id: accountId,
+      balance: "70",
+      date: "2026-04-10",
+    });
+    expect(stated).toMatchObject({ difference: "0", adjustmentId: expect.any(String) });
+    await spend("2026-04-08", "4");
+    const out = await call<Record & { changes: { count: number } }>("get_reconciliation", {
+      id: stated.id,
+    });
+    expect(out).toMatchObject({ difference: "4", changes: { count: 1 } });
+    expect(
+      await twice("align_reconciliation", {
+        id: stated.id,
+        expectedVersion: stated.version,
+        difference: "4",
+      }),
+    ).toMatchObject({ difference: "0", adjustmentId: stated.adjustmentId });
+
+    const reopened = await twice("reopen_reconciliation", {
+      id,
+      expectedVersion: finished.version,
+    });
+    expect(reopened).toMatchObject({ finishedAt: null, adjustmentId: finished.adjustmentId });
+    const list = await call<{ items: { id: string }[]; offer: unknown }>("list_reconciliations", {
+      id: accountId,
+    });
+    expect(list.items.map((record) => record.id)).toEqual([id, stated.id]);
+    expect(list.offer).toBeNull();
   });
 
   it("revokes another agent's access", async () => {

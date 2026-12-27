@@ -437,7 +437,8 @@ describe("migration baseline", () => {
   /**
    * PostgreSQL refuses to use an enum's new value in the transaction that adds
    * it, and every pending file runs in one. So a statement here, or in a later
-   * file, that writes the value would stop an upgrade that starts below it.
+   * file, that writes the value would stop an upgrade that starts below it. The
+   * values another enum is created with are not that one's.
    */
   it.each([
     ["statement", "0029_statement_import_kind.sql", "import_batch_kind"],
@@ -448,7 +449,7 @@ describe("migration baseline", () => {
     for (const name of files) {
       const statements = (await readFile(path.join(migrationDirectory, name), "utf8"))
         .split("\n")
-        .filter((line) => !line.trimStart().startsWith("--"))
+        .filter((line) => !/^\s*(--|CREATE TYPE )/.test(line))
         .join("\n");
       if (statements.includes(`'${value}'`)) using.push([name, statements.trim()]);
     }
@@ -483,9 +484,10 @@ describe("migration baseline", () => {
   });
 
   /**
-   * Links, tags and saved filters only add: columns with no default, which
-   * rewrite no row and which a 0.2.2 replica writes entries without, and new
-   * tables, each distributed in its own file as `0030`'s is.
+   * Links, tags, saved filters and reconciliations only add: columns with no
+   * default or a constant one, which rewrite no row and which a 0.2.2 replica
+   * writes entries without, and new tables, each distributed in its own file as
+   * `0030`'s is.
    */
   it.each([
     ["0036_entry_links.sql", [], [`"ledger_transaction" ADD COLUMN "links" text[]`]],
@@ -498,6 +500,11 @@ describe("migration baseline", () => {
       ],
     ],
     ["0038_saved_filters.sql", ["saved_filter"], []],
+    [
+      "0039_reconciliation.sql",
+      ["reconciliation_entry", "reconciliation", "statement_balance"],
+      [`"ledger_transaction" ADD COLUMN "adjustment" boolean DEFAULT false NOT NULL`],
+    ],
   ])("adds what %s adds and rewrites nothing", async (file, tables, columns) => {
     const statements = (await readFile(path.join(migrationDirectory, file), "utf8"))
       .split("\n")
@@ -523,9 +530,34 @@ describe("migration baseline", () => {
       );
       expect(statements).toContain("ON DELETE cascade");
     }
-    for (const [index] of statements.matchAll(/CREATE INDEX [^;]*;/g)) {
-      expect(index).toMatch(/WHERE "\w+"\."tag_ids" is not null;$/);
+    // On a table that has rows already, only one that is partial on a column
+    // empty when it runs, or building it would read the ledger.
+    for (const [index, table] of statements.matchAll(
+      /CREATE (?:UNIQUE )?INDEX "\w+" ON "(\w+)"[^;]*/g,
+    )) {
+      if (!tables.includes(table!)) expect(index).toMatch(/WHERE "\w+"\."tag_ids" is not null$/);
     }
+  });
+
+  /**
+   * A 0.2.2 replica deletes an account, or a person, without having heard of the
+   * three tables `0039` adds, so a key of theirs that does not cascade would
+   * refuse it. And nothing in the file may name the enum value it adds:
+   * PostgreSQL will not use one in the transaction that added it.
+   */
+  it("lets a server that has not heard of reconciliations delete what they name", async () => {
+    const statements = (
+      await readFile(path.join(migrationDirectory, "0039_reconciliation.sql"), "utf8")
+    )
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"));
+
+    const keys = statements.filter((line) => line.includes("FOREIGN KEY"));
+    expect(keys).toHaveLength(8);
+    for (const key of keys) expect(key).toContain("ON DELETE cascade");
+    expect(statements.filter((line) => line.includes("'adjustment'"))).toEqual([
+      expect.stringContaining(`ALTER TYPE "public"."system_account_kind" ADD VALUE 'adjustment';`),
+    ]);
   });
 
   /**

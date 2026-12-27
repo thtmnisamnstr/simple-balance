@@ -2,6 +2,10 @@ import type { Context } from "hono";
 import { matchedRoutes } from "hono/route";
 import type { LedgerTier } from "../shared/agent-access.js";
 import { auditListQuerySchema, listQuerySchema, stageListQuerySchema } from "../shared/domain.js";
+import {
+  reconciliationEntriesQuerySchema,
+  reconciliationListQuerySchema,
+} from "../shared/reconciliation.js";
 
 /**
  * What a program's token has to hold to reach each route under `/api/v1`: the
@@ -61,6 +65,9 @@ const ROUTES_BY_TIER: Record<LedgerTier, readonly string[]> = {
     "GET /api/v1/reports/:report/entries",
     "GET /api/v1/accounts/:id/register",
     "GET /api/v1/accounts/:id/statement",
+    "GET /api/v1/accounts/:id/reconciliations",
+    "GET /api/v1/reconciliations/:id",
+    "GET /api/v1/reconciliations/:id/entries",
     "GET /api/v1/saved-filters",
     "GET /api/v1/audit-events",
   ],
@@ -71,6 +78,10 @@ const ROUTES_BY_TIER: Record<LedgerTier, readonly string[]> = {
     "POST /api/v1/staged-transactions/bulk-delete",
     "POST /api/v1/proposals",
     "DELETE /api/v1/proposals/:id",
+    "POST /api/v1/accounts/:id/reconciliations",
+    "PUT /api/v1/reconciliations/:id",
+    "PUT /api/v1/reconciliations/:id/entries",
+    "DELETE /api/v1/reconciliations/:id",
     "POST /api/v1/csv/stage",
     "POST /api/v1/statement-file:stage",
   ],
@@ -82,6 +93,10 @@ const ROUTES_BY_TIER: Record<LedgerTier, readonly string[]> = {
     "PUT /api/v1/accounts/:id",
     "POST /api/v1/accounts/:id/archived",
     "DELETE /api/v1/accounts/:id",
+    "POST /api/v1/accounts/:id/stated-balances",
+    "POST /api/v1/reconciliations/:id/finished",
+    "DELETE /api/v1/reconciliations/:id/finished",
+    "PUT /api/v1/reconciliations/:id/adjustment",
     "POST /api/v1/recurrences",
     "PUT /api/v1/recurrences/:id",
     "DELETE /api/v1/recurrences/:id",
@@ -142,6 +157,7 @@ export const ROUTE_SCOPES: ReadonlyMap<string, LedgerTier> = new Map(
 export const ROUTE_QUERIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["GET /api/v1/accounts", ["end", "includeArchived"]],
   ["GET /api/v1/accounts/:id/balances", ["start", "end"]],
+  ["GET /api/v1/accounts/:id/reconciliations", Object.keys(reconciliationListQuerySchema.shape)],
   ["GET /api/v1/accounts/:id/register", ["start", "end"]],
   ["GET /api/v1/accounts/:id/statement", ["start", "end"]],
   ["GET /api/v1/audit-events", Object.keys(auditListQuerySchema.shape)],
@@ -173,6 +189,7 @@ export const ROUTE_QUERIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["GET /api/v1/ledger-file", ["kinds", "accountIds", "start", "end"]],
   ["GET /api/v1/payees", ["search"]],
   ["GET /api/v1/payees/suggestions", ["search"]],
+  ["GET /api/v1/reconciliations/:id/entries", Object.keys(reconciliationEntriesQuerySchema.shape)],
   [
     "GET /api/v1/reports/:report",
     ["start", "end", "bucket", "accountIds", "tagIds", "compare", "includeArchived"],

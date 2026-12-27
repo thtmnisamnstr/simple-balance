@@ -108,6 +108,12 @@ export const APP_CSV_ACCOUNT_COLUMN = "account_name";
 export const APP_CSV_TAGS_COLUMN = "tags";
 export const APP_CSV_LINKS_COLUMN = "links";
 
+/**
+ * "yes" on an entry that only makes a balance right, and blank on every other.
+ * Outside the recognition list for the reason `legs_json` is.
+ */
+export const APP_CSV_ADJUSTMENT_COLUMN = "balance_adjustment";
+
 export function isAppExportCsv(headers: readonly string[]) {
   const available = new Set(headers);
   return APP_CSV_COLUMNS.every((column) => available.has(column));

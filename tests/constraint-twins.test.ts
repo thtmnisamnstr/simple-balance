@@ -75,6 +75,7 @@ const TWINS: Readonly<Record<string, Twin>> = {
   tag_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   recurrence_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   saved_filter_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
+  reconciliation_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   budget_plan_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   budget_entry_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
 
@@ -106,6 +107,16 @@ const TWINS: Readonly<Record<string, Twin>> = {
   transaction_leg_ordinal_check: {
     serverWritten:
       "The ordinal is the leg's position in the array the request sent, numbered by the service. A caller sends an order, never an index.",
+  },
+
+  // Reconciliations, and what a bank's file said.
+  reconciliation_stated_check: {
+    serverWritten:
+      "A balance set without a statement is finished as it is written. The kind and the instant are both the service's, and no request names either.",
+  },
+  statement_balance_dated_check: {
+    serverWritten:
+      "A balance and the day it is for come out of a file together or not at all. The import writes the row, and no request reaches it.",
   },
 
   // Postings, which no request ever reaches.

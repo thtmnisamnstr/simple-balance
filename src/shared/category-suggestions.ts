@@ -19,5 +19,7 @@ export function unfiled(input: unknown): { payee: string; type: EntryType } | nu
   if (!type || !payee) return null;
   if (said(draft, "categoryId") || said(draft, "categoryName")) return null;
   if (Array.isArray(draft.legs) && draft.legs.length) return null;
+  // Neither income nor spending on purpose, so there is nothing to guess.
+  if (draft.adjustment === true) return null;
   return { payee, type };
 }

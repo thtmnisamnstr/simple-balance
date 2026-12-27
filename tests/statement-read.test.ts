@@ -358,6 +358,96 @@ describe("reading a camt.053", () => {
   });
 });
 
+describe("what a bank says an account held", () => {
+  const coveredBy = (text: string) => Object.fromEntries(read(text).covered);
+  const ofx = (inside: string) =>
+    `<OFX><STMTRS><CURDEF>USD<BANKACCTFROM><ACCTID>1</BANKACCTFROM><BANKTRANLIST><DTEND>20260331<STMTTRN><DTPOSTED>20260302<TRNAMT>-5</STMTTRN></BANKTRANLIST>${inside}</STMTRS></OFX>`;
+  const march = { from: "2026-03-02", through: "2026-03-02" };
+
+  it("takes an OFX's booked balance on its own day, and never what is available", () => {
+    const available = "<AVAILBAL><BALAMT>900<DTASOF>20260415</AVAILBAL>";
+    const booked = "<LEDGERBAL><BALAMT>-1,234.56<DTASOF>20260408120000[-5:EST]</LEDGERBAL>";
+    const balance = { date: "2026-04-08", amount: "-1234.56" };
+    expect(coveredBy(ofx(booked + available))).toEqual({ "1": { ...march, balance } });
+    expect(coveredBy(ofx(available + booked))).toEqual({ "1": { ...march, balance } });
+    expect(coveredBy(ofx(available))).toEqual({ "1": march });
+  });
+
+  it("has no balance where the bank wrote none it could mean", () => {
+    for (const written of [
+      "<BALAMT><DTASOF>20260331",
+      "<BALAMT/><DTASOF/>",
+      "<BALAMT>5<DTASOF>00000000",
+      "<BALAMT>5<DTASOF>20260231",
+      "<BALAMT>5<DTASOF>30/06/2025",
+      "<BALAMT>R$ 5.326,43<DTASOF>20260331",
+      "<BALAMT>5",
+    ]) {
+      expect(coveredBy(ofx(`<LEDGERBAL>${written}</LEDGERBAL>`)), written).toEqual({ "1": march });
+    }
+  });
+
+  it("goes by the latest of several statements, whichever comes first", () => {
+    const statement = (amount: string, day: string) =>
+      `<STMTRS><CURDEF>USD<BANKACCTFROM><ACCTID>1</BANKACCTFROM><LEDGERBAL><BALAMT>${amount}<DTASOF>${day}</LEDGERBAL></STMTRS>`;
+    const file = `<OFX>${statement("2", "20260331")}${statement("1", "20260228")}</OFX>`;
+    expect(coveredBy(file)).toEqual({
+      "1": { from: null, through: null, balance: { date: "2026-03-31", amount: "2" } },
+    });
+  });
+
+  it("does not take the word of a file this product wrote", () => {
+    const booked = "<LEDGERBAL><BALAMT>5<DTASOF>20260331</LEDGERBAL>";
+    const file = ofx(booked).replace("<OFX>", "<OFX><FI><ORG>Simple Balance</FI>");
+    expect(coveredBy(file)).toEqual({ "1": march });
+  });
+
+  const balance = (code: string, amount: string, day: string, { way = "CRDT", part = "" } = {}) =>
+    `<Bal><Tp><CdOrPrtry><Cd>${code}</Cd></CdOrPrtry>${part ? `<SubTp><Cd>${part}</Cd></SubTp>` : ""}</Tp><Amt Ccy="EUR">${amount}</Amt><CdtDbtInd>${way}</CdtDbtInd><Dt><Dt>${day}</Dt></Dt></Bal>`;
+  const camt = (inside: string, header = "") =>
+    `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt>${header}<Stmt><Acct><Id><IBAN>DE1</IBAN></Id><Ccy>EUR</Ccy></Acct>${inside}</Stmt></BkToCstmrStmt></Document>`;
+
+  it("takes a camt.053's closing booked balance, and no other", () => {
+    const closing = balance("CLBD", "12.50", "2026-03-31", { way: "DBIT" });
+    const others =
+      balance("OPBD", "1", "2026-03-01") +
+      balance("CLAV", "500", "2026-03-31") +
+      balance("FWAV", "600", "2026-04-02");
+    for (const file of [camt(closing + others), camt(others + closing)]) {
+      expect(coveredBy(file)).toEqual({
+        de1: { from: null, through: null, balance: { date: "2026-03-31", amount: "-12.50" } },
+      });
+    }
+    expect(coveredBy(camt(others))).toEqual({});
+  });
+
+  it("offers no balance off a page that is not the last", () => {
+    const closing = balance("CLBD", "12.50", "2026-03-31");
+    const page = (last: string) => `<StmtPgntn><LastPgInd>${last}</LastPgInd></StmtPgntn>`;
+    const message = (last: string) =>
+      `<GrpHdr><MsgPgntn><LastPgInd>${last}</LastPgInd></MsgPgntn></GrpHdr>`;
+    const none = [
+      camt(balance("CLBD", "12.50", "2026-03-31", { part: "INTM" })),
+      camt(balance("ITBD", "12.50", "2026-03-31")),
+      camt(page("false") + closing),
+      camt(closing + page("false")),
+      camt(closing, message("false")),
+    ];
+    for (const file of none) expect(coveredBy(file)).toEqual({});
+    for (const file of [camt(page("true") + closing), camt(closing, message("true"))]) {
+      expect(coveredBy(file)["de1"]?.balance).toEqual({ date: "2026-03-31", amount: "12.50" });
+    }
+  });
+
+  it("covers the account a QIF is of, and not the one a transfer names", () => {
+    const file = qifFile(
+      "!Account | NChecking | ^",
+      "!Type:Bank | D3/2/26 | T-5 | PShop | ^ | D3/20/26 | T-50 | L[Savings] | ^",
+    );
+    expect(coveredBy(file)).toEqual({ checking: { from: "2026-03-02", through: "2026-03-20" } });
+  });
+});
+
 describe("the same line in two files", () => {
   const row = { account: "One", date: "2026-03-02", amount: "-5.00", payee: "Cafe" };
   const bank = { format: "ofx", own: false } as const;

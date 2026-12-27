@@ -29,12 +29,14 @@ import {
   importBatchKinds,
   savedFilterFieldsSchema,
   savedFilterPages,
+  type PaginatedPage,
   PLAN_LABELS,
   plans,
   proposalChangeFields,
   proposalKinds,
   type TransferJoin,
   type TransferMatches,
+  warningsSchema,
 } from "../shared/domain.js";
 import {
   categoryResolutions,
@@ -57,6 +59,14 @@ import {
 } from "../shared/statement-file.js";
 import { ledgerTiers } from "../shared/agent-access.js";
 import { ledgerFileHereSchema, ledgerFilePreviewSchema } from "../shared/ledger-file-import.js";
+import {
+  agreedBalanceSchema,
+  type ReconciliationList,
+  reconciliationDetailSchema,
+  reconciliationEntrySchema,
+  reconciliationSchema,
+  statementOfferSchema,
+} from "../shared/reconciliation.js";
 
 const uuidSchema = uuid();
 
@@ -193,6 +203,30 @@ export const accountResultSchema = z
       .describe(
         "Whether this account is closed to changes. A plan that limits how many accounts may be active leaves the rest frozen: still readable, and refusing every change to what it holds — no new entry, no edit, no deleted entry, not even a rename — though it can still be archived, or deleted while nothing is on it. Everything about it still counts toward balances and reports. Which accounts are active is chosen with `set_active_accounts` or on the Accounts page, and the choice is made once: afterward a frozen account can only take a place that opens up when an account in use is archived or deleted, unless time on the paid plan left more accounts marked active than the plan keeps, which opens the choice again (see `set_active_accounts`).",
       ),
+    // These may be missing: a write sent again is answered with what was stored
+    // the first time, by a release from before there were any.
+    reconciledTo: agreedBalanceSchema
+      .nullable()
+      .optional()
+      .describe(
+        "The latest statement this account was checked against entry by entry and finished, or null if none ever was.",
+      ),
+    balanceSetTo: agreedBalanceSchema
+      .nullable()
+      .optional()
+      .describe(
+        "The last balance somebody set with `update_account_balance`, or null. It was not checked against a statement.",
+      ),
+    unreconciledCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .nullable()
+      .optional()
+      .describe(
+        "How many entries up to today are on no finished reconciliation. Null where the account has never been reconciled.",
+      ),
+    warnings: warningsSchema,
   })
   .passthrough();
 
@@ -359,6 +393,14 @@ export const transactionResultSchema = z
       .describe(
         "The counter-account side cut into parts, empty for an entry filed under one category. Each leg carries the id an edit must send back to keep meaning that leg, and the legs add up to the entry's amount.",
       ),
+    // Missing for the reason the join above may be.
+    adjustment: z
+      .boolean()
+      .optional()
+      .describe(
+        "Set on an entry that is there to make a balance right. With no category and no split it counts as neither income nor spending; filed under one, it counts as any entry does.",
+      ),
+    warnings: warningsSchema,
   })
   .passthrough();
 
@@ -530,6 +572,7 @@ export const transferJoinResultSchema = z.object({
     ),
   from: joinedHalfSchema.describe("The withdrawal, as it was before."),
   to: joinedHalfSchema.describe("The deposit, as it was before."),
+  warnings: warningsSchema,
 } satisfies Record<keyof TransferJoin, z.ZodType>);
 
 export const undoneTransferJoinResultSchema = z.object({
@@ -539,6 +582,7 @@ export const undoneTransferJoinResultSchema = z.object({
   other: z
     .object({ kind: z.enum(duplicateSideKinds), id: uuidSchema })
     .describe("The half that was the transfer, which says again what it said before."),
+  warnings: warningsSchema,
 });
 
 export const declinedTransferResultSchema = z.object({
@@ -735,6 +779,10 @@ export const accountStatementResultSchema = z.object({
       description: nullableStringSchema,
       categories: z.array(z.string()),
       otherAccount: nullableStringSchema.describe("The other account of a transfer."),
+      adjustment: z
+        .literal(true)
+        .optional()
+        .describe("There to make a balance right, and filed under nothing."),
       amount: decimalSchema,
       balance: decimalSchema.describe("What the account held after it."),
     }),
@@ -1481,6 +1529,7 @@ export const committedStagesResultSchema = z.union([
         suggestedCategory: suggestedCategorySchema.optional(),
       }),
     ),
+    warnings: warningsSchema,
   }),
   z.object({
     committed: z.array(
@@ -1489,8 +1538,30 @@ export const committedStagesResultSchema = z.union([
         transactionId: uuidSchema,
       }),
     ),
+    warnings: warningsSchema,
   }),
 ]);
+
+export const reconciliationListResultSchema = pageResultSchema(reconciliationSchema).extend({
+  offer: statementOfferSchema
+    .nullable()
+    .describe(
+      "The balance the last imported file gave for this account, where nothing has been reconciled that far and none is open. Ask the person whether it is the one on the statement.",
+    ),
+} satisfies Record<Exclude<keyof ReconciliationList, keyof PaginatedPage<unknown>>, z.ZodType>);
+
+export const reconciliationEntriesResultSchema = pageResultSchema(reconciliationEntrySchema);
+
+export const reconciliationDetailResultSchema = reconciliationDetailSchema;
+
+export const reconciliationResultSchema = reconciliationSchema.extend({
+  warnings: warningsSchema,
+});
+
+export const discardedReconciliationResultSchema = z.object({
+  id: uuidSchema,
+  deleted: z.literal(true),
+});
 
 const connectedAppSchema = z.object({
   clientId: z.string(),

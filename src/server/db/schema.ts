@@ -41,6 +41,7 @@ import {
   themes,
   transactionTypes,
 } from "../../shared/domain.js";
+import { reconciliationKinds } from "../../shared/reconciliation.js";
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -391,6 +392,7 @@ export const categoryKindEnum = pgEnum("category_kind", categoryKinds);
 export const transactionTypeEnum = pgEnum("transaction_type", transactionTypes);
 export const stagedStatusEnum = pgEnum("staged_status", stagedStatuses);
 export const proposalKindEnum = pgEnum("proposal_kind", proposalKinds);
+export const reconciliationKindEnum = pgEnum("reconciliation_kind", reconciliationKinds);
 export const actorSourceEnum = pgEnum("actor_source", actorSources);
 export const recurrenceFrequencyEnum = pgEnum("recurrence_frequency", recurrenceFrequencies);
 export const recurrenceMonthPolicyEnum = pgEnum("recurrence_month_policy", recurrenceMonthPolicies);
@@ -734,6 +736,10 @@ export const transactions = pgTable(
     // this ever drifted it would weaken the check rather than answer anything
     // incorrectly.
     legCount: smallint("leg_count").default(0).notNull(),
+    // Whether it is here to make a balance right rather than to record money
+    // somebody knows about. It stays set while the entry is filed under a
+    // category, which decides where the other half goes until it is taken off.
+    adjustment: boolean("adjustment").default(false).notNull(),
     version: integer("version").default(1).notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
@@ -1232,6 +1238,145 @@ export const declinedTransfers = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.withdrawalId, table.depositId] })],
+);
+
+/**
+ * What an account was said to hold on a day, and whether somebody has agreed it
+ * with these books.
+ *
+ * A `statement` is worked through, its entries ticked one by one, and is open
+ * until it is finished. A `stated` one is "it holds this much" with no
+ * statement behind it, and is finished as it is written. Neither is ever part
+ * of a balance: a difference reaches the books as an ordinary entry, and this
+ * says which one.
+ */
+export const reconciliations = pgTable(
+  "reconciliation",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    id: uuid("id").defaultRandom().notNull(),
+    accountId: uuid("account_id").notNull(),
+    kind: reconciliationKindEnum("kind").notNull(),
+    statementDate: date("statement_date").notNull(),
+    // In the ledger's sign, so what is owed is negative, whatever the page asked.
+    statementBalance: numeric("statement_balance", { precision: 44, scale: 18 }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    // When what it is made of was last written down: on finishing it, on putting
+    // its adjustment right, and at the end of a move that brought it. What is
+    // posted after that is a change. Null while there is nothing to compare.
+    notedAt: timestamp("noted_at", { withTimezone: true }),
+    // The entry that made up the difference. Provenance, so no key: it is an
+    // entry like any other, and may be deleted or filed as something else.
+    adjustmentId: uuid("adjustment_id"),
+    // What the account opened with when that was. Changing it later
+    // moves every balance since, and no entry would say why.
+    openingBalance: numeric("opening_balance", { precision: 44, scale: 18 }),
+    version: integer("version").default(1).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.id] }),
+    // Cascading, because a server of the release before this one deletes an
+    // account without having heard of this table.
+    foreignKey({
+      columns: [table.userId, table.accountId],
+      foreignColumns: [ledgerAccounts.userId, ledgerAccounts.id],
+      name: "reconciliation_account_owner_fk",
+    }).onDelete("cascade"),
+    index("reconciliation_account_date_idx").on(table.userId, table.accountId, table.statementDate),
+    uniqueIndex("reconciliation_open_unique")
+      .on(table.userId, table.accountId)
+      .where(sql`${table.finishedAt} is null`),
+    check("reconciliation_version_check", sql`${table.version} >= 1`),
+    check(
+      "reconciliation_stated_check",
+      sql`${table.kind} <> 'stated' or ${table.finishedAt} is not null`,
+    ),
+  ],
+);
+
+/**
+ * An entry ticked against a statement, once for each account it moved.
+ *
+ * By account, because a transfer is a line on two statements that come on
+ * different days. The amount and the date are what the entry said when the
+ * reconciliation was finished. Nothing is worked out from them: they are here to
+ * name what has changed since.
+ */
+export const reconciliationEntries = pgTable(
+  "reconciliation_entry",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id").notNull(),
+    transactionId: uuid("transaction_id").notNull(),
+    reconciliationId: uuid("reconciliation_id").notNull(),
+    date: date("date").notNull(),
+    amount: numeric("amount", { precision: 44, scale: 18 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.accountId, table.transactionId] }),
+    foreignKey({
+      columns: [table.userId, table.reconciliationId],
+      foreignColumns: [reconciliations.userId, reconciliations.id],
+      name: "reconciliation_entry_reconciliation_owner_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.userId, table.transactionId],
+      foreignColumns: [transactions.userId, transactions.id],
+      name: "reconciliation_entry_transaction_owner_fk",
+    }).onDelete("cascade"),
+    index("reconciliation_entry_reconciliation_idx").on(table.userId, table.reconciliationId),
+    // The primary key starts with the account, and deleting an entry's owner
+    // looks for what names the entry.
+    index("reconciliation_entry_transaction_idx").on(table.userId, table.transactionId),
+  ],
+);
+
+/**
+ * What an import was about, an account at a time: the days its lines cover, and
+ * the balance the file gave on the day the file gives for it.
+ *
+ * A file with no balance in it still has a row, because which accounts a file
+ * was about is said nowhere else, and an entry a file for one account mentions
+ * may be a transfer whose other side is on another's statement.
+ */
+export const statementBalances = pgTable(
+  "statement_balance",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    importBatchId: uuid("import_batch_id").notNull(),
+    accountId: uuid("account_id").notNull(),
+    balance: numeric("balance", { precision: 44, scale: 18 }),
+    balanceDate: date("balance_date"),
+    entriesFrom: date("entries_from"),
+    entriesThrough: date("entries_through"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.importBatchId, table.accountId] }),
+    foreignKey({
+      columns: [table.userId, table.importBatchId],
+      foreignColumns: [importBatches.userId, importBatches.id],
+      name: "statement_balance_import_batch_owner_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.userId, table.accountId],
+      foreignColumns: [ledgerAccounts.userId, ledgerAccounts.id],
+      name: "statement_balance_account_owner_fk",
+    }).onDelete("cascade"),
+    index("statement_balance_account_idx").on(table.userId, table.accountId),
+    check(
+      "statement_balance_dated_check",
+      sql`(${table.balance} is null) = (${table.balanceDate} is null)`,
+    ),
+  ],
 );
 
 export const idempotencyRecords = pgTable(
@@ -1823,6 +1968,7 @@ export type TransactionLegRow = typeof transactionLegs.$inferSelect;
 export type StagedTransactionRow = typeof stagedTransactions.$inferSelect;
 export type ChangeProposalRow = typeof changeProposals.$inferSelect;
 export type RecurrenceRow = typeof recurrences.$inferSelect;
+export type ReconciliationRow = typeof reconciliations.$inferSelect;
 export type CategoryGroupRow = typeof categoryGroups.$inferSelect;
 export type BudgetPlanRow = typeof budgetPlans.$inferSelect;
 export type BudgetEntryRow = typeof budgetEntries.$inferSelect;

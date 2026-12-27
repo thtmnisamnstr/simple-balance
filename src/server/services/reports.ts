@@ -17,6 +17,7 @@ import {
   isFlowReport,
   reportQuerySchema,
 } from "../../shared/domain.js";
+import { ADJUSTMENTS_LABEL } from "../../shared/adjustment.js";
 import { daysInMonth, todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { notFound, validationError } from "./errors.js";
@@ -103,6 +104,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   internal: "Between your own accounts",
   exchange: "Currency exchange",
   opening: "Opening balances",
+  adjustment: ADJUSTMENTS_LABEL,
   other: "Other",
 };
 
@@ -663,6 +665,7 @@ export function cashFlowStatement(
         when s.system_kind in ('income', 'expense') then 'operating'
         when s.system_kind = 'exchange' then 'exchange'
         when s.system_kind = 'equity' then 'opening'
+        when s.system_kind = 'adjustment' then 'adjustment'
         when s.type in ('investment', 'crypto_wallet', 'other_asset') then 'investing'
         when s.type in ('loan', 'credit_card', 'other_liability') then 'financing'
         when s.type in (${cashTypeList()}) then 'internal'

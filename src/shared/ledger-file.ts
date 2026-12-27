@@ -61,6 +61,7 @@ import {
   type ValidationIssue,
 } from "./domain.js";
 import { normalizeHumanName } from "./names.js";
+import { reconciliationKinds } from "./reconciliation.js";
 import { APP_VERSION } from "./version.js";
 
 export const LEDGER_FILE_FORMAT = "simple-balance-ledger-1";
@@ -250,6 +251,25 @@ const categorySchema = z.discriminatedUnion("detail", [
 const accountFields = accountCreateSchema.shape;
 
 /**
+ * A statement an account was reconciled to, or a balance somebody set.
+ *
+ * Which entries were ticked is on the entries, because a file is sent in parts
+ * and each part carries every account: a list here would name entries that are
+ * in another part. `adjustment` is the id of the entry that made up the
+ * difference, and may name one the file does not hold, since that entry may
+ * have been deleted.
+ */
+const accountReconciliation = z
+  .object({
+    kind: z.enum(reconciliationKinds),
+    statementDate: isoDateSchema,
+    statementBalance: exactAmount(decimalStringSchema),
+    finishedAt: instantSchema.nullable(),
+    adjustment: uuid().optional(),
+  })
+  .strict();
+
+/**
  * An account, whole or as a reference.
  *
  * Three fields on a whole account are checks rather than data, and an import
@@ -298,6 +318,8 @@ const accountSchema = z.discriminatedUnion("detail", [
         .nullable()
         .optional(),
       balance: exactAmount(decimalStringSchema).optional(),
+      // Since 0.2.3, and only where there are some, as the tags are.
+      reconciliations: z.array(accountReconciliation).optional(),
     })
     .strict(),
   z
@@ -567,9 +589,15 @@ const entryCommon = {
   tagNames,
   // Since 0.2.3, as the tags are.
   links: depositFields.links,
+  // Since 0.2.3, as the tags are: the date of the statement the entry was
+  // ticked against, by the key of the account whose statement it was.
+  reconciled: z.record(keySchema, isoDateSchema).optional(),
   template: keySchema.optional(),
   deleted: z.literal(true).optional(),
 };
+
+/** Only ever `true`, as `deleted` is, on an entry that makes a balance right. */
+const adjustment = z.literal(true).optional();
 
 /**
  * `postedAs` is which counter-account the entry's postings actually hit, and it
@@ -599,6 +627,8 @@ const entrySchema = z.discriminatedUnion("type", [
       externalId: entryCommon.externalId,
       tagNames: entryCommon.tagNames,
       links: entryCommon.links,
+      adjustment,
+      reconciled: entryCommon.reconciled,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -619,6 +649,8 @@ const entrySchema = z.discriminatedUnion("type", [
       externalId: entryCommon.externalId,
       tagNames: entryCommon.tagNames,
       links: entryCommon.links,
+      adjustment,
+      reconciled: entryCommon.reconciled,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -647,6 +679,7 @@ const entrySchema = z.discriminatedUnion("type", [
       // Since 0.2.3. A file without it says only that no second bank's
       // reference is known, which is all an earlier release could say.
       destinationExternalId: transferFields.destinationExternalId,
+      reconciled: entryCommon.reconciled,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
     })
@@ -711,6 +744,7 @@ const stagedDraftFileSchema = z
     destinationExternalId: stagedFields.destinationExternalId,
     tagNames: stagedFields.tagNames,
     links: stagedFields.links,
+    adjustment: stagedFields.adjustment,
     template: keySchema.nullable().optional(),
   })
   .strict();
@@ -1040,6 +1074,30 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
 
   file.categories.forEach((record, at) => group(record.group, `categories.${at}.group`));
 
+  const statements = new Map<string, Set<string>>();
+  file.accounts.forEach((record, at) => {
+    if (record.detail !== "full" || !record.reconciliations) return;
+    const days = new Set<string>();
+    let open = false;
+    record.reconciliations.forEach((each, eachAt) => {
+      const path = `accounts.${at}.reconciliations.${eachAt}`;
+      if (each.kind === "statement") {
+        if (days.has(each.statementDate)) {
+          refuse(`${path}.statementDate`, "An account is reconciled to a day once.");
+        }
+        days.add(each.statementDate);
+      }
+      if (each.finishedAt !== null) return;
+      if (each.kind === "stated") {
+        refuse(`${path}.finishedAt`, "A balance that was set is finished as it is written.");
+      } else if (open) {
+        refuse(`${path}.finishedAt`, "An account has one reconciliation open at a time.");
+      }
+      open = true;
+    });
+    statements.set(record.key, days);
+  });
+
   file.templates.forEach((record, at) => {
     if (record.detail !== "full") return;
     const path = `templates.${at}`;
@@ -1130,6 +1188,16 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
           `${path}.legs`,
           "An entry is filed under one category or split into legs, not both.",
         );
+      }
+    }
+    for (const [key, day] of Object.entries(entry.reconciled ?? {})) {
+      const on =
+        (entry.type !== "deposit" && entry.from === key) ||
+        (entry.type !== "withdrawal" && entry.to === key);
+      if (!on) {
+        refuse(`${path}.reconciled`, `This entry is not on an account with the key "${key}".`);
+      } else if (!statements.get(key)?.has(day)) {
+        refuse(`${path}.reconciled`, `"${key}" has no reconciliation to ${day} in this file.`);
       }
     }
     if (entry.deleted && !kinds.has("deletedEntries")) {
@@ -1268,6 +1336,17 @@ function scopeProblems(
       );
     }
     if (account.detail !== "full") return;
+    // What a reconciliation comes to is every entry up to its day, so a file
+    // without them all could only bring one that no longer adds up.
+    if (
+      account.reconciliations !== undefined &&
+      (!kinds.has("entries") || scope.start !== null || scope.end !== null)
+    ) {
+      refuse(
+        `${path}.reconciliations`,
+        "Only a file with every entry on an account carries what it was reconciled to.",
+      );
+    }
     const carried = account.carriedForward ?? null;
     // Every whole account of a file whose entries start partway through
     // carries what it held the day before, whatever its opening date: money
@@ -1341,9 +1420,18 @@ export function ledgerFileRowCount(
   return file.entries.length + file.staged.length + file.budgets.entries.length;
 }
 
+/** How many reconciliations a file's accounts carry, the balances somebody set included. */
+export const ledgerFileReconciliations = (file: Pick<LedgerFile, "accounts">) =>
+  file.accounts.reduce(
+    (count, account) =>
+      count + (account.detail === "full" ? (account.reconciliations?.length ?? 0) : 0),
+    0,
+  );
+
 /**
  * The records one part creates or matches before its first row: groups,
- * categories, accounts, templates, recurring transactions and budget plans.
+ * categories, accounts and what they were reconciled to, templates, recurring
+ * transactions and budget plans.
  *
  * Bounded on their own at the same ten thousand, rather than counted into the
  * rows. Every part carries every record, so a row cap that counted them would
@@ -1363,7 +1451,8 @@ export function ledgerFileRecordCount(
     file.accounts.length +
     file.templates.length +
     file.recurrences.length +
-    file.budgets.plans.length
+    file.budgets.plans.length +
+    ledgerFileReconciliations(file)
   );
 }
 
@@ -1506,7 +1595,7 @@ export function splitLedgerFile(
   if (ledgerFileRecordCount(file) > (limits.maxRecords ?? MAX_BULK_SELECTION_ENTRIES)) {
     return {
       ok: false,
-      message: `This file holds ${ledgerFileRecordCount(file).toLocaleString("en-US")} accounts, categories, groups, templates, recurring transactions and budgets, and one part of an import holds at most ${(limits.maxRecords ?? MAX_BULK_SELECTION_ENTRIES).toLocaleString("en-US")}. Every part carries all of them, so it cannot be sent in parts.`,
+      message: `This file holds ${ledgerFileRecordCount(file).toLocaleString("en-US")} accounts, reconciliations, categories, groups, templates, recurring transactions and budgets, and one part of an import holds at most ${(limits.maxRecords ?? MAX_BULK_SELECTION_ENTRIES).toLocaleString("en-US")}. Every part carries all of them, so it cannot be sent in parts.`,
     };
   }
   const { history: _history, ...records } = file;

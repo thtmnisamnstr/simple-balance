@@ -38,6 +38,8 @@
  * nothing, without anybody keeping a list of what an import made.
  */
 import { z } from "zod";
+import { isUnfiledAdjustment } from "./adjustment.js";
+import { addDecimalText, canonicalDecimalText, subtractDecimalText } from "./amounts.js";
 import {
   accountCreateSchema,
   atMost,
@@ -65,6 +67,7 @@ import {
   LEDGER_FILE_FORMAT,
   LEDGER_FILE_PART_MAX_BYTES,
   ledgerFileSchema,
+  ledgerFileReconciliations,
   ledgerRecordDetails,
   utf8Length,
   type LedgerFile,
@@ -80,6 +83,8 @@ import {
   type LedgerRecordDetail,
 } from "./ledger-file.js";
 import { listed, normalizeHumanName } from "./names.js";
+
+export { addDecimalText, canonicalDecimalText };
 
 /**
  * The kinds of record an import decides about, as a decision names them.
@@ -862,6 +867,13 @@ export const ledgerFilePlanSchema = z
           .describe(
             "Rows this puts in Staged: the entries and the file's own staged rows when adding, and only the file's own staged rows when moving.",
           ),
+        reconciliations: z
+          .number()
+          .int()
+          .nonnegative()
+          .describe(
+            "The statements the file's accounts were reconciled to, and the balances somebody set. Moving brings them. Adding does not, because the entries they are made of wait in Staged.",
+          ),
         postedAsDiffers: z
           .number()
           .int()
@@ -951,59 +963,6 @@ export function ledgerBudgetKey(
 export function ledgerBudgetPlanKey(plan: LedgerFileBudgetPlan): string {
   return `${ledgerBudgetKey(plan)}|${plan.activeFrom}`;
 }
-
-// ---------------------------------------------------------------------------
-// Money as text, without a float anywhere.
-// ---------------------------------------------------------------------------
-
-const SCALE = 18;
-const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/;
-
-/**
- * A decimal string in the form the API writes one: no trailing zeros, no point
- * with nothing after it, and no negative zero. Two amounts are the same amount
- * exactly when this makes them the same text, which is what lets a figure read
- * back from the database — `12.500000000000000000` — be compared with the
- * `12.5` a file carries. Anything that is not a decimal comes back as it was.
- */
-export function canonicalDecimalText(value: string): string {
-  const match = DECIMAL.exec(value.trim());
-  if (!match) return value;
-  const [, sign, whole, fraction = ""] = match;
-  const integer = whole!.replace(/^0+(?=\d)/, "");
-  const decimals = fraction.replace(/0+$/, "");
-  const text = decimals ? `${integer}.${decimals}` : integer;
-  return text === "0" ? "0" : `${sign}${text}`;
-}
-
-const toUnits = (value: string): bigint => {
-  const match = DECIMAL.exec(value.trim());
-  if (!match) throw new Error(`Not a decimal string: ${value}`);
-  const [, sign, whole, fraction = ""] = match;
-  if (fraction.length > SCALE) throw new Error(`More than ${SCALE} decimal places: ${value}`);
-  const units = BigInt(whole! + fraction.padEnd(SCALE, "0"));
-  return sign ? -units : units;
-};
-
-const fromUnits = (units: bigint): string => {
-  const negative = units < 0n;
-  const digits = (negative ? -units : units).toString().padStart(SCALE + 1, "0");
-  return canonicalDecimalText(
-    `${negative ? "-" : ""}${digits.slice(0, -SCALE)}.${digits.slice(-SCALE)}`,
-  );
-};
-
-/**
- * Two decimal strings added exactly, in integer units of the ledger's own
- * eighteen places, so no binary float holds money on the way. The same way
- * `sumsExactly` in `domain.ts` checks a split, for the same reason.
- */
-export function addDecimalText(left: string, right: string): string {
-  return fromUnits(toUnits(left) + toUnits(right));
-}
-
-const subtractDecimalText = (left: string, right: string): string =>
-  fromUnits(toUnits(left) - toUnits(right));
 
 // ---------------------------------------------------------------------------
 // A file's records as the API's own create inputs.
@@ -1352,6 +1311,7 @@ export function ledgerEntryDraft(
       ? present("toAccountId", accountId(ref, entry.to))
       : present("fromAccountId", accountId(ref, entry.from))),
     amount: entry.amount,
+    ...present("adjustment", entry.adjustment),
     ...categoryFields(entry.category, ref, true, false),
     ...(entry.legs === undefined
       ? {}
@@ -2864,6 +2824,8 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
         if (template?.action !== "use" && template?.action !== "create") templateDropped += 1;
       }
       if (entry.type === "transfer") continue;
+      // One nobody has filed is on neither side, here or there.
+      if (isUnfiledAdjustment({ ...entry, categoryId: entry.category })) continue;
       const keys = entryCategories(entry);
       const kinds = keys.map(kindHere);
       if (kinds.some((kind) => kind === null)) continue;
@@ -3041,6 +3003,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
       alreadyHere,
       stagedAlreadyHere,
       toStage: (moving ? 0 : live - alreadyHere) + file.staged.length - stagedAlreadyHere,
+      reconciliations: ledgerFileReconciliations(file),
       postedAsDiffers: file.entries.filter(
         (entry) => !entry.deleted && entry.type !== "transfer" && entry.postedAs !== undefined,
       ).length,

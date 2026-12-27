@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Decimal } from "decimal.js";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   atMost,
@@ -19,6 +19,7 @@ import {
   APP_CSV_EXTERNAL_ID_COLUMN,
   APP_CSV_FORMAT,
   APP_CSV_LEGS_COLUMN,
+  APP_CSV_ADJUSTMENT_COLUMN,
   APP_CSV_LINKS_COLUMN,
   APP_CSV_TAGS_COLUMN,
   csvCell,
@@ -52,7 +53,14 @@ import {
   type PayeeResolution,
 } from "../../shared/csv.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
-import { categories, importBatches, stagedTransactions, type CategoryRow } from "../db/schema.js";
+import {
+  categories,
+  importBatches,
+  ledgerAccounts,
+  stagedTransactions,
+  statementBalances,
+  type CategoryRow,
+} from "../db/schema.js";
 import {
   configuredCsvMaxBytes,
   configuredCsvMaxRows,
@@ -80,6 +88,7 @@ import {
 } from "../csv-layout.js";
 import { parseCsvFile, previewCsvFile } from "../csv-parse.js";
 import { draftOrPartial } from "../import-draft.js";
+import { type CoveredAccount, coverDay } from "../statement-rows.js";
 import { validationError } from "./errors.js";
 import {
   accountsForCsv,
@@ -509,6 +518,7 @@ function appExportDraft(
   // The JSON alone, because a column of its own would be blank on every row of
   // a file from a release that has none.
   const destinationExternalId = roundtripExtras.data?.destinationExternalId || null;
+  const adjustment = row[APP_CSV_ADJUSTMENT_COLUMN] === "yes" ? { adjustment: true } : {};
 
   if (row.transaction_type === "transfer" && !named) {
     return {
@@ -550,6 +560,7 @@ function appExportDraft(
       type: "deposit",
       toAccountId: accountId,
       amount: row.destination_amount,
+      ...adjustment,
       ...common,
     };
   } else if (row.transaction_type === "withdrawal") {
@@ -557,6 +568,7 @@ function appExportDraft(
       type: "withdrawal",
       fromAccountId: accountId,
       amount: row.source_amount,
+      ...adjustment,
       ...common,
     };
   } else {
@@ -1418,6 +1430,11 @@ export type ImportSource<Row extends object> = {
   openings?: ReadonlyMap<string, { date: string | null; amount: string }>;
   /** The rows that say so, where it is rows of the file that do. */
   openingRows?: readonly { row: Row; amount: string }[];
+  /**
+   * The accounts whose statements the file is, by normalized name, where it says
+   * more of them than its rows do. A row may name an account it is not about.
+   */
+  covered?: ReadonlyMap<string, CoveredAccount>;
   checkAccounts: (plan: CsvAccountPlan) => void;
   drafts: (rows: Row[], accountsOf: (row: Row) => CsvRowAccount[]) => CsvStageRow[];
   categoryColumn?: string;
@@ -1522,6 +1539,86 @@ function draftsOf<Row extends object>(
 /** The account opened for the rows that name none, once it has been. */
 const openedForRest = (accounts: readonly CsvFileAccount[]) =>
   accounts.find((file) => !file.inputName)?.accountId;
+
+/**
+ * Keeps which accounts an import was about, the days it covers on each and the
+ * balance its bank gave. Reconciling reads it, long after the file has gone.
+ *
+ * An account the file has a balance for and no line is one nobody was asked
+ * about, so it is taken only where an earlier import settled whose number that is.
+ */
+async function noteCoveredAccounts<Row extends object>(
+  tx: DbTransaction,
+  actor: Actor,
+  source: ImportSource<Row>,
+  accounts: readonly CsvFileAccount[],
+  importBatchId: string,
+) {
+  const { namedIn, defaultAccountId } = source;
+  // A name nobody has said the account of is here too, and is nobody's.
+  const places = new Map(
+    accounts.map(({ inputName, accountId }) => [normalizeHumanName(inputName), accountId]),
+  );
+  if (defaultAccountId && !places.get("")) places.set("", defaultAccountId);
+  let covered = source.covered;
+  if (!covered) {
+    const days = new Map<string, CoveredAccount>();
+    for (const row of source.rows) {
+      const date = source.dateOf(row);
+      const day = isoDateSchema.safeParse(date).success ? date : null;
+      for (const { name } of namedIn?.(row) ?? [{ name: "" }]) coverDay(days, name, day);
+    }
+    covered = days;
+  }
+  const known = [...covered.keys()].some((name) => !places.has(name))
+    ? await source.known?.(tx)
+    : undefined;
+  // Two names may be one account here, and an account is noted once: the later
+  // balance, over all of the days.
+  const byAccount = new Map<string, CoveredAccount>();
+  for (const [name, said] of covered) {
+    const id = places.has(name) ? places.get(name) : known?.get(name);
+    if (!id) continue;
+    const { from, through, balance } = byAccount.get(id) ?? { from: null, through: null };
+    const days = [from, through, said.from, said.through].flatMap((day) => day ?? []).sort();
+    byAccount.set(id, {
+      from: days[0] ?? null,
+      through: days.at(-1) ?? null,
+      balance: [balance, said.balance]
+        .flatMap((each) => each ?? [])
+        .reduce<CoveredAccount["balance"]>(
+          (latest, each) => (latest && latest.date > each.date ? latest : each),
+          undefined,
+        ),
+    });
+  }
+  if (!byAccount.size) return;
+  await lockAccountReferences(tx, actor, [...byAccount.keys()]);
+  const here = await tx
+    .select({ id: ledgerAccounts.id })
+    .from(ledgerAccounts)
+    .where(
+      and(
+        eq(ledgerAccounts.userId, actor.userId),
+        inArray(ledgerAccounts.id, [...byAccount.keys()]),
+      ),
+    );
+  if (!here.length) return;
+  await tx.insert(statementBalances).values(
+    here.map(({ id }) => {
+      const { from, through, balance } = byAccount.get(id)!;
+      return {
+        userId: actor.userId,
+        importBatchId,
+        accountId: id,
+        entriesFrom: from,
+        entriesThrough: through,
+        balance: balance?.amount ?? null,
+        balanceDate: balance?.date ?? null,
+      };
+    }),
+  );
+}
 
 /** What opening the accounts a plan creates needs of the file and the ledger. */
 const openingsFor = <Row extends object>(
@@ -1898,6 +1995,7 @@ export async function stageImport<Row extends object>(
           operation: "create",
           after: serializeRow(batch),
         });
+        await noteCoveredAccounts(tx, actor, source, accounts, batch.id);
         return batch.id;
       });
 
@@ -1989,6 +2087,7 @@ const APP_CSV_EXPORT_COLUMNS = [
   APP_CSV_ACCOUNT_COLUMN,
   APP_CSV_TAGS_COLUMN,
   APP_CSV_LINKS_COLUMN,
+  APP_CSV_ADJUSTMENT_COLUMN,
   "source_account_id",
   "source_account_name",
   "source_amount",
@@ -2088,6 +2187,7 @@ export async function exportTransactionsCsv(
     [APP_CSV_ACCOUNT_COLUMN]: (transaction.sourceAccount ?? transaction.destinationAccount)?.name,
     [APP_CSV_TAGS_COLUMN]: tagNamesOf(transaction).join(", "),
     [APP_CSV_LINKS_COLUMN]: transaction.links.join(" "),
+    [APP_CSV_ADJUSTMENT_COLUMN]: transaction.adjustment ? "yes" : "",
     source_account_id: transaction.sourceAccountId,
     source_account_name: transaction.sourceAccount?.name,
     source_amount: transaction.sourceAmount,

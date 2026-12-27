@@ -90,6 +90,12 @@ describe("every exported service write", () => {
       "Holds an authorization for the ten minutes somebody has to answer it. Nothing has been approved, and most of these are answered or forgotten without anything having happened to the ledger.",
     answerConsentRequest:
       "Takes that request up when it is answered. The approval is recorded as a consent row, which Settings lists with its date, and a refusal leaves nothing to look back on.",
+    tickReconciliationEntries:
+      "Ticks are the working of a reconciliation, made and taken off by the dozen while somebody looks for a difference. What they came to is what a person did, and finishing audits that with the date, the balance and the entry it posted.",
+    tickMovedEntries:
+      "The ticks a Simple Balance file carried, for the reason above. The record they are ticks of is audited as it arrives.",
+    settleReconciliation:
+      "Finishes writing down a record a move brought once the entries it names are in: which entry here is its adjustment, and what the account opened with. `bringReconciliation` audited the record in the same move.",
     setIdempotent:
       "The idempotency record, which is how a retry gets the first answer back rather than a second write. It is infrastructure for the mutation beside it, and that mutation audits what it did.",
     inBatches:

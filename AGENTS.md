@@ -245,6 +245,29 @@
   it is `http` or `https` with no name or password in it, and `entryLinkSchema`
   says so both where one is written and where one is drawn. A receipt is for one
   purchase, so a template and a recurrence hold none and a clone drops them.
+- An adjusting entry is an ordinary deposit or withdrawal that says nobody knows
+  what the money was. Its other half posts to a counter-account of its own, of
+  kind `adjustment`, which is equity, and `resolveOtherHalf` in
+  `src/shared/adjustment.ts` is the one place that decides it: filed under a
+  category, or split, it is an entry like any other and `resolveEntrySide`
+  answers, and with the category taken off it goes back. It is never
+  "Uncategorized", and reports give adjustments a line of their own. A transfer
+  has no counter-account side and so is never one.
+- A reconciliation says what somebody agreed an account held on a day, and
+  changes no entry. A tick is a (transaction, account) pair, so a transfer is
+  ticked on each account by itself, and it writes no posting. What is cleared is
+  the account's opening postings and every entry ticked by that statement, read
+  from postings each time: a figure stored on a record says only what changed
+  since, and no page shows it as a balance. The difference is posted only when
+  somebody finishes with it, as one entry dated the statement date, and the
+  request names the difference it saw and is refused if that has moved. So an
+  agent with `ledger:stage` may start one and tick it, and finishing, reopening,
+  setting a balance and correcting an adjustment need `ledger:write`. Nothing
+  corrects itself: a write that changes what an account held on a day somebody
+  agreed says so (`agreedBalanceChanges`, in the browser before and in `warnings`
+  after), never refuses for it, and the record shows as out until somebody
+  reopens it or brings its adjustment into line. A balance set without a
+  statement is a record of its own kind and never counts as reconciled.
 - A report narrowed to some accounts is a part of the whole. The figures for any
   way of dividing the accounts add up to it, and the trial balance carries what
   moved to the other accounts as a row of its own rather than failing to come to
@@ -578,8 +601,9 @@
   `0030_change_proposals.sql`, `0031_http_actor_source.sql`,
   `0032_transfer_joins.sql`, `0033_suggested_categories.sql`,
   `0034_starter_categories_answered.sql`, `0035_agent_access.sql`,
-  `0036_entry_links.sql`, `0037_tags.sql` and `0038_saved_filters.sql` are written
-  and unreleased; the next schema change after them starts at `0039`.
+  `0036_entry_links.sql`, `0037_tags.sql`, `0038_saved_filters.sql` and
+  `0039_reconciliation.sql` are written and unreleased; the next schema change
+  after them starts at `0040`.
   A migration written between releases may be regenerated only while no
   database anywhere has run it, and permitted is not the same as free:
   drizzle's migrator runs a file only where the recorded timestamp is older
@@ -620,6 +644,9 @@
   nullable column. `0037` adds one empty table, of tags, one nullable column to
   the entries and one to their legs, and an index on each that is partial on it;
   `0038` adds one empty table, of saved filters. Both tables are distributed as
+  `0030`'s is. `0039` adds one value to an enum, one column with a constant
+  default, on `0024`'s terms, and three empty tables — reconciliations, what was
+  ticked in them, and what a bank's file said an account held — distributed as
   `0030`'s is.
   `0023` is
   the one migration that does nothing on most
@@ -628,7 +655,7 @@
   machine runs a plain PostgreSQL 18 — records it as run and keeps the schema it
   had, and so does any deployment pointed at a database of its own. That gate is
   what let the profile grow a database of its own with no migration at all. But
-  for the tables `0028`, `0030`, `0032`, `0037` and `0038` add, it is also the only
+  for the tables `0028`, `0030`, `0032`, `0037`, `0038` and `0039` add, it is also the only
   place the cluster's schema is written down, which is why `deploy/citus/` no longer holds a second
   copy — `docs/citus-runbook.md` points an operator at the migration itself for
   the by-hand path. Two references

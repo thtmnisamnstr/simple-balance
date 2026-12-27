@@ -1048,7 +1048,7 @@ integration("tags", () => {
     it("survive a CSV, which shows them to somebody reading it", async () => {
       await three();
       const { csv } = await exportTransactionsCsv(actor, {});
-      expect(csv.split("\r\n")[0]).toMatch(/,account_name,tags,links,source_account_id,/);
+      expect(csv.split("\r\n")[0]).toMatch(/,account_name,tags,links,/);
       expect(csv).toContain('"\'=Work, Italy trip"');
       const other = await person();
       const into = await account(other, "Checking");

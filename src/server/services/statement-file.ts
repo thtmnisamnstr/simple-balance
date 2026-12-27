@@ -155,7 +155,13 @@ export async function previewStatementFile(
 ): Promise<StatementPreview> {
   const { file } = statementPreviewInputSchema.parse(input);
   const { format, read } = await readFile(file);
-  const { rows, openings, kinds, ...questions } = interpretStatement(read, format);
+  const {
+    rows,
+    openings,
+    covered: _covered,
+    kinds,
+    ...questions
+  } = interpretStatement(read, format);
   const named = rows.map(({ row }) => accountsNamed(row));
   const plan = await withTransaction(undefined, async (tx) =>
     planCsvAccounts(
@@ -504,6 +510,7 @@ export async function stageStatementFile(
       },
       known: (tx) => rememberedAccounts(tx, actor, statement.kinds),
       openings: statement.openings,
+      covered: statement.covered,
       checkAccounts: assertAccountCount,
       drafts: (rows, accountsOf) =>
         rows.map((row) =>

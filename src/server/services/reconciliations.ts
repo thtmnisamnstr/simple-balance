@@ -1,0 +1,1601 @@
+import { and, asc, desc, eq, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import type { Decimal } from "decimal.js";
+import { type Actor, isoDateSchema, MAX_BULK_SELECTION_ENTRIES } from "../../shared/domain.js";
+import type { LedgerFileAccount } from "../../shared/ledger-file.js";
+import {
+  ADJUSTMENT_PAYEE,
+  DAYS_AFTER_STATEMENT,
+  type Reconciliation,
+  type ReconciliationChange,
+  type ReconciliationDetail,
+  type ReconciliationEntry,
+  type ReconciliationList,
+  reconciliationAlignSchema,
+  reconciliationEntriesQuerySchema,
+  reconciliationFinishSchema,
+  reconciliationListQuerySchema,
+  reconciliationStartSchema,
+  reconciliationTicksSchema,
+  reconciliationUpdateSchema,
+  type StatementOffer,
+  statedBalanceSchema,
+} from "../../shared/reconciliation.js";
+import { todayIn } from "../../shared/recurrence-dates.js";
+import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { BATCH_ROWS, expectRows } from "../db/fair-share.js";
+import {
+  type ReconciliationRow,
+  reconciliationEntries,
+  reconciliations,
+  transactions,
+} from "../db/schema.js";
+import { ledgerWrites } from "../metrics.js";
+import { accountFreeze, assertAccountsWritable, readOwnAccount } from "./accounts.js";
+import { agreedBalanceWarnings } from "./agreed-balances.js";
+import { conflict, notFound, staleVersion, validationError } from "./errors.js";
+import {
+  canonicalDecimal,
+  countAfterCommit,
+  decimal,
+  type Executor,
+  flushDeferredCounts,
+  getIdempotent,
+  lockAccountReferences,
+  lockIdempotencyKey,
+  serializeRow,
+  setIdempotent,
+  writeAudit,
+} from "./helpers.js";
+import { getPreferences } from "./preferences.js";
+import { legsByTransaction } from "./transaction-legs.js";
+import {
+  createTransactionWithinTx,
+  postingsOf,
+  setTransactionDeleted,
+  transactionToDraft,
+  updateTransaction,
+} from "./transactions.js";
+
+/**
+ * Agreeing an account with what its bank says, and setting a balance with no
+ * statement.
+ *
+ * Nothing here is part of a balance. Which entries are ticked and what somebody
+ * said an account held sit beside the ledger, and a difference reaches the
+ * books only as an ordinary entry somebody asked for. Every figure is worked out
+ * from the postings as it is read, so a record whose entries change is out by
+ * exactly what changed, and nobody has to remember to say so.
+ *
+ * An entry is asked what it did to one account and never what it is, because a
+ * transfer is on two statements and one entry may move more accounts than its
+ * own row names.
+ */
+
+type Account = Awaited<ReturnType<typeof readOwnAccount>>;
+
+/** How many of a list a record names. The count beside it is of all of them. */
+const NAMED_ROWS = 50;
+
+const onAccount = (actor: Actor, accountId: string) =>
+  sql`p.user_id = ${actor.userId} and p.account_id = ${accountId}::uuid`;
+
+// ---------------------------------------------------------------------------
+// The figures.
+// ---------------------------------------------------------------------------
+
+async function openingBalanceOf(db: Executor, actor: Actor, accountId: string) {
+  const { rows } = await db.execute<{ opening: string }>(sql`
+    select coalesce(sum(p.amount), 0)::text as opening
+    from posting p
+    where ${onAccount(actor, accountId)} and p.opening_account_id = ${accountId}::uuid
+  `);
+  return decimal(rows[0]!.opening);
+}
+
+/**
+ * What the books say for each record of one account.
+ *
+ * For a statement, what the account opened with and every entry ticked against
+ * it or an earlier one, whatever day the entry is on now: the bank had it. For a
+ * balance somebody stated, everything on the account up to the end of that day.
+ * Archiving posts the balance out of an account, which is not something the
+ * account did, so those pairs are left out.
+ */
+async function bookBalances(
+  db: Executor,
+  actor: Actor,
+  accountId: string,
+  records: readonly ReconciliationRow[],
+) {
+  const held = new Map<string, Decimal>();
+  if (records.some((record) => record.kind === "statement")) {
+    const ticked = await db.execute<{ day: string; amount: string }>(sql`
+      select r.statement_date::text as day, sum(p.amount)::text as amount
+      from reconciliation_entry e
+      join reconciliation r on r.user_id = e.user_id and r.id = e.reconciliation_id
+      join posting p
+        on p.user_id = e.user_id and p.account_id = e.account_id
+        and p.transaction_id = e.transaction_id
+      where e.user_id = ${actor.userId} and e.account_id = ${accountId}::uuid
+      group by r.statement_date
+    `);
+    const opening = await openingBalanceOf(db, actor, accountId);
+    for (const record of records.filter(({ kind }) => kind === "statement")) {
+      held.set(
+        record.id,
+        ticked.rows
+          .filter(({ day }) => day <= record.statementDate)
+          .reduce((sum, { amount }) => sum.plus(amount), opening),
+      );
+    }
+  }
+  const stated = records.filter((record) => record.kind === "stated");
+  if (stated.length) {
+    const last = stated.reduce(
+      (day, { statementDate }) => (statementDate > day ? statementDate : day),
+      "",
+    );
+    const days = await db.execute<{ day: string; amount: string }>(sql`
+      select p.date::text as day, sum(p.amount)::text as amount
+      from posting p
+      where ${onAccount(actor, accountId)}
+        and p.closing_account_id is null
+        and p.date <= ${last}::date
+      group by p.date
+      order by p.date
+    `);
+    let sum = decimal("0");
+    let next = 0;
+    for (const record of [...stated].sort((a, b) =>
+      a.statementDate.localeCompare(b.statementDate),
+    )) {
+      while (next < days.rows.length && days.rows[next]!.day <= record.statementDate) {
+        sum = sum.plus(days.rows[next]!.amount);
+        next += 1;
+      }
+      held.set(record.id, sum);
+    }
+  }
+  return held;
+}
+
+async function describeRecords(
+  db: Executor,
+  actor: Actor,
+  accountId: string,
+  records: readonly ReconciliationRow[],
+): Promise<Reconciliation[]> {
+  const held = await bookBalances(db, actor, accountId, records);
+  return records.map((record) => {
+    const bookBalance = held.get(record.id)!;
+    return {
+      id: record.id,
+      accountId,
+      kind: record.kind,
+      statementDate: record.statementDate,
+      statementBalance: canonicalDecimal(record.statementBalance),
+      finishedAt: record.finishedAt?.toISOString() ?? null,
+      adjustmentId: record.adjustmentId,
+      bookBalance: canonicalDecimal(bookBalance),
+      difference: canonicalDecimal(decimal(record.statementBalance).minus(bookBalance)),
+      version: record.version,
+      createdAt: record.createdAt.toISOString(),
+      updatedAt: record.updatedAt.toISOString(),
+    };
+  });
+}
+
+const describeRecord = async (db: Executor, actor: Actor, record: ReconciliationRow) =>
+  (await describeRecords(db, actor, record.accountId, [record]))[0]!;
+
+// ---------------------------------------------------------------------------
+// Reading.
+// ---------------------------------------------------------------------------
+
+async function readRecord(db: Executor, actor: Actor, id: string) {
+  const [record] = await db
+    .select()
+    .from(reconciliations)
+    .where(and(eq(reconciliations.userId, actor.userId), eq(reconciliations.id, id)));
+  if (!record) throw notFound("Reconciliation not found");
+  return record;
+}
+
+const recordsOf = (db: Executor, actor: Actor, accountId: string) =>
+  db
+    .select()
+    .from(reconciliations)
+    .where(and(eq(reconciliations.userId, actor.userId), eq(reconciliations.accountId, accountId)))
+    .orderBy(
+      sql`${reconciliations.finishedAt} is not null`,
+      desc(reconciliations.statementDate),
+      desc(reconciliations.finishedAt),
+      asc(reconciliations.id),
+    );
+
+/**
+ * What a bank's own file said this account held, where that is worth offering.
+ *
+ * Only a balance newer than the last reconciliation, and never one from before
+ * the last entry in its own file: some banks print the balance of the day the
+ * file was asked for whatever it covers, and others one they stopped updating.
+ */
+async function statementOffer(
+  db: Executor,
+  actor: Actor,
+  account: Account,
+  after: string | null,
+): Promise<StatementOffer | null> {
+  const { timezone } = await getPreferences(actor, db);
+  const { rows } = await db.execute<{
+    balance: string;
+    date: string;
+    entries_through: string | null;
+    file_name: string;
+  }>(sql`
+    select s.balance::text as balance, s.balance_date::text as date,
+      s.entries_through::text as entries_through, b.file_name
+    from statement_balance s
+    join import_batch b on b.user_id = s.user_id and b.id = s.import_batch_id
+    where s.user_id = ${actor.userId} and s.account_id = ${account.id}::uuid
+      and s.balance is not null
+      and s.balance_date >= ${account.openingDate}::date
+      and s.balance_date > ${after ?? "0001-01-01"}::date
+      and s.balance_date <= ${todayIn(timezone)}::date
+      and s.balance_date >= coalesce(s.entries_through, s.balance_date)
+    order by s.balance_date desc, s.created_at desc
+    limit 1
+  `);
+  const [offer] = rows;
+  return offer
+    ? {
+        balance: canonicalDecimal(offer.balance),
+        date: offer.date,
+        entriesThrough: offer.entries_through,
+        fileName: offer.file_name,
+      }
+    : null;
+}
+
+/** Neither list has an order a cursor could resume, because a tick moves nothing and a page is read again whole. */
+const pageOf = <Item>(items: Item[], page: number, pageSize: number, totalCount: number) => ({
+  items,
+  nextCursor: null,
+  page,
+  pageSize,
+  totalCount,
+  totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
+  cursorAvailable: false,
+});
+
+export async function listReconciliations(
+  actor: Actor,
+  accountId: string,
+  query: unknown = {},
+): Promise<ReconciliationList> {
+  const { page, limit } = reconciliationListQuerySchema.parse(query);
+  const db = getDb();
+  const account = await readOwnAccount(db, actor, accountId);
+  const { rows } = await db.execute<{ total: number; open: boolean; day: string | null }>(sql`
+    select count(*)::int as total, coalesce(bool_or(finished_at is null), false) as open,
+      max(statement_date) filter (where kind = 'statement' and finished_at is not null)::text as day
+    from reconciliation
+    where user_id = ${actor.userId} and account_id = ${accountId}::uuid
+  `);
+  const { total, open, day } = rows[0]!;
+  const records = await recordsOf(db, actor, accountId)
+    .limit(limit)
+    .offset((page - 1) * limit);
+  return {
+    ...pageOf(await describeRecords(db, actor, accountId, records), page, limit, total),
+    offer: open ? null : await statementOffer(db, actor, account, day),
+  };
+}
+
+/**
+ * The entries a bank's file has mentioned on this account: the ones it brought,
+ * the ones a line was thrown out for repeating, and the transfers a line became
+ * one half of.
+ *
+ * A line a later file repeats is left out of that import only because the row
+ * an earlier one brought is still here, so the earlier one answers for both.
+ *
+ * An import from before accounts were kept with it says nothing of which it was
+ * about, and is taken at the word of the entries it brought. A Simple Balance
+ * file is not a bank's.
+ */
+const inAFile = (actor: Actor, accountId: string) => sql`
+  select named.transaction_id
+  from staged_transaction s
+  join import_batch b on b.user_id = s.user_id and b.id = s.import_batch_id
+  cross join lateral unnest(array[s.committed_transaction_id, s.duplicate_of_id])
+    as named(transaction_id)
+  where s.user_id = ${actor.userId}
+    and b.kind::text in ('csv', 'statement')
+    and s.status <> 'staged'
+    and named.transaction_id is not null
+    and (
+      not exists (
+        select 1 from statement_balance o
+        where o.user_id = b.user_id and o.import_batch_id = b.id
+      )
+      or exists (
+        select 1 from statement_balance o
+        where o.user_id = b.user_id and o.import_batch_id = b.id
+          and o.account_id = ${accountId}::uuid
+      )
+    )
+`;
+
+/**
+ * The entries a reconciliation is about: the ones ticked in it, and everything
+ * on the account that nothing has ticked, however old, up to a few days past the
+ * statement. A void entry nets to nothing and is not one of them.
+ */
+const entriesOf = (actor: Actor, record: ReconciliationRow, days = DAYS_AFTER_STATEMENT) => sql`
+  select t.id, t.date, t.type, t.payee, t.description, t.adjustment, moved.amount,
+    e.reconciliation_id is not null as ticked,
+    t.date > ${record.statementDate}::date as after_statement
+  from (
+    select p.transaction_id, sum(p.amount) as amount
+    from posting p
+    where ${onAccount(actor, record.accountId)} and p.transaction_id is not null
+      and not exists (
+        select 1 from reconciliation_entry o
+        where o.user_id = p.user_id and o.account_id = p.account_id
+          and o.transaction_id = p.transaction_id
+          and o.reconciliation_id <> ${record.id}::uuid
+      )
+    group by p.transaction_id
+    having sum(p.amount) <> 0
+  ) moved
+  join ledger_transaction t on t.user_id = ${actor.userId} and t.id = moved.transaction_id
+  left join reconciliation_entry e
+    on e.user_id = ${actor.userId} and e.account_id = ${record.accountId}::uuid
+    and e.transaction_id = t.id
+  where e.reconciliation_id is not null or t.date <= ${record.statementDate}::date + ${days}::int
+`;
+
+export async function listReconciliationEntries(actor: Actor, id: string, query: unknown) {
+  const { ticked, inFile, page, limit } = reconciliationEntriesQuerySchema.parse(query);
+  const db = getDb();
+  const record = await readRecord(db, actor, id);
+  const said = isInFile(await importedDays(db, actor, record.accountId));
+  const entries = sql`
+    entries as materialized (${entriesOf(actor, record)}),
+    mentioned as materialized (${inAFile(actor, record.accountId)}),
+    shown as (
+      select entries.*, ${said} as in_file from entries
+      where ${ticked === undefined ? sql`true` : sql`entries.ticked = ${ticked}`}
+        and ${inFile === undefined ? sql`true` : sql`(${said}) = ${inFile}`}
+    )
+  `;
+  const { rows } = await db.execute<{
+    id: string;
+    date: string;
+    type: ReconciliationEntry["type"];
+    payee: string;
+    description: string | null;
+    amount: string;
+    ticked: boolean;
+    after_statement: boolean;
+    adjustment: boolean;
+    in_file: boolean | null;
+  }>(sql`
+    with ${entries}
+    select id, date::text as date, type::text as type, payee, description,
+      amount::text as amount, ticked, after_statement, adjustment, in_file
+    from shown
+    order by shown.date, shown.id
+    limit ${limit} offset ${(page - 1) * limit}
+  `);
+  const counted = await db.execute<{ total: number }>(
+    sql`with ${entries} select count(*)::int as total from shown`,
+  );
+  const totalCount = counted.rows[0]!.total;
+  const items = rows.map((row): ReconciliationEntry => ({
+    transactionId: row.id,
+    date: row.date,
+    type: row.type,
+    payee: row.payee,
+    description: row.description,
+    amount: canonicalDecimal(row.amount),
+    ticked: row.ticked,
+    afterStatement: row.after_statement,
+    adjustment: row.adjustment,
+    inFile: row.in_file,
+  }));
+  return pageOf(items, page, limit, totalCount);
+}
+
+/**
+ * Whether a file had a line for one of `entries`, with `mentioned` beside it.
+ * Null, and not no, where no file covers the day: somebody who began importing
+ * in June has not lost everything from before it.
+ */
+const isInFile = (imported: ReconciliationDetail["imported"]) => sql`case
+    when entries.id in (select transaction_id from mentioned) then true
+    when not entries.adjustment
+      and entries.date between ${imported?.from ?? null}::date and ${imported?.through ?? null}::date
+      then false
+  end`;
+
+type FileDraft = {
+  type?: string;
+  date?: string;
+  payee?: string;
+  amount?: string;
+  sourceAmount?: string;
+  destinationAmount?: string;
+  fromAccountId?: string;
+};
+
+const PLAIN_AMOUNT = /^\d{1,26}(?:\.\d{1,18})?$/;
+
+function fileRow(accountId: string, id: string, draft: FileDraft) {
+  const leaves =
+    draft.type === "withdrawal" || (draft.type === "transfer" && draft.fromAccountId === accountId);
+  const amount =
+    draft.type === "transfer"
+      ? leaves
+        ? draft.sourceAmount
+        : (draft.destinationAmount ?? draft.sourceAmount)
+      : draft.amount;
+  const said = typeof amount === "string" && PLAIN_AMOUNT.test(amount) ? decimal(amount) : null;
+  const type = (["deposit", "withdrawal", "transfer"] as const).find((one) => one === draft.type);
+  return {
+    id,
+    date: isoDateSchema.safeParse(draft.date).data ?? null,
+    payee: draft.payee ?? null,
+    amount: said && type ? canonicalDecimal(leaves ? said.negated() : said) : null,
+    type: type ?? null,
+  };
+}
+
+async function queueRows(db: Executor, actor: Actor, accountId: string, where: SQL) {
+  const { rows } = await db.execute<{ id: string; draft: FileDraft; total: number }>(sql`
+    select s.id, s.draft, count(*) over ()::int as total
+    from staged_transaction s
+    left join import_batch b on b.user_id = s.user_id and b.id = s.import_batch_id
+    where s.user_id = ${actor.userId}
+      and (s.draft ->> 'fromAccountId' = ${accountId} or s.draft ->> 'toAccountId' = ${accountId})
+      and ${where}
+    order by s.draft ->> 'date' nulls last, s.id
+    limit ${NAMED_ROWS}
+  `);
+  return {
+    count: rows[0]?.total ?? 0,
+    rows: rows.map((row) => fileRow(accountId, row.id, row.draft)),
+  };
+}
+
+/**
+ * The days a bank's files have covered here, or null where none ever has. One
+ * that gives a balance for the end of the month covers it, though its last line
+ * is from the ninth.
+ */
+async function importedDays(db: Executor, actor: Actor, accountId: string) {
+  const { rows } = await db.execute<{ first: string | null; last: string | null; files: number }>(
+    sql`
+      select min(entries_from)::text as first,
+        max(greatest(entries_through, balance_date))::text as last, count(*)::int as files
+      from statement_balance
+      where user_id = ${actor.userId} and account_id = ${accountId}::uuid
+    `,
+  );
+  const { first, last, files } = rows[0]!;
+  if (files) return { from: first, through: last };
+  // An import from before its accounts were kept with it.
+  const earlier = await db.execute<{ first: string | null; last: string | null }>(sql`
+    select min(p.date)::text as first, max(p.date)::text as last
+    from (${inAFile(actor, accountId)}) mentioned
+    join posting p
+      on p.user_id = ${actor.userId} and p.account_id = ${accountId}::uuid
+      and p.transaction_id = mentioned.transaction_id
+  `);
+  const [days] = earlier.rows;
+  return days!.first ? { from: days!.first, through: days!.last } : null;
+}
+
+type Effect = { date: string; amount: string };
+
+function effectOf(days: readonly { date: string; amount: string }[]): Effect | null {
+  const live = days.filter(({ amount }) => !decimal(amount).isZero());
+  if (!live.length) return null;
+  const amount = live.reduce((sum, day) => sum.plus(day.amount), decimal("0"));
+  return { date: live.at(-1)!.date, amount: canonicalDecimal(amount) };
+}
+
+/**
+ * What has changed since a record was finished: what each entry was then, and
+ * what it is now.
+ *
+ * The entries ticked in it are compared with what was written down of them. The
+ * rest of what the figure is made of — an earlier statement's entries, or every
+ * entry up to the day of a balance somebody stated — is told by postings made
+ * since, which are only ever added.
+ */
+async function changesSince(
+  db: Executor,
+  actor: Actor,
+  record: ReconciliationRow,
+): Promise<ReconciliationDetail["changes"]> {
+  if (!record.finishedAt || !record.notedAt) return { count: 0, rows: [] };
+  const { accountId, statementDate } = record;
+  const isStatement = record.kind === "statement";
+  const own = isStatement
+    ? await db.execute<{
+        id: string;
+        payee: string;
+        was_date: string;
+        was_amount: string;
+        date: string;
+        amount: string;
+      }>(sql`
+        select t.id, t.payee, e.date::text as was_date, e.amount::text as was_amount,
+          t.date::text as date, coalesce(sum(p.amount), 0)::text as amount
+        from reconciliation_entry e
+        join ledger_transaction t on t.user_id = e.user_id and t.id = e.transaction_id
+        left join posting p
+          on p.user_id = e.user_id and p.account_id = e.account_id
+          and p.transaction_id = e.transaction_id
+        where e.user_id = ${actor.userId} and e.reconciliation_id = ${record.id}::uuid
+        group by e.user_id, e.account_id, e.transaction_id, t.user_id, t.id
+        having coalesce(sum(p.amount), 0) <> e.amount or t.date <> e.date
+      `)
+    : { rows: [] };
+  const changes: ReconciliationChange[] = own.rows.map((row) => ({
+    transactionId: row.id,
+    payee: row.payee,
+    was: { date: row.was_date, amount: canonicalDecimal(row.was_amount) },
+    is: effectOf([row]),
+  }));
+
+  // Compared in the database, which keeps the instant finer than a Date does.
+  const since = sql`p.created_at > (
+    select r.noted_at from reconciliation r
+    where r.user_id = ${actor.userId} and r.id = ${record.id}::uuid
+  )`;
+  const { rows } = await db.execute<{
+    id: string | null;
+    payee: string | null;
+    date: string;
+    was: string;
+    is: string;
+  }>(sql`
+    with touched as (
+      select distinct p.transaction_id, p.opening_account_id
+      from posting p
+      where ${onAccount(actor, accountId)} and p.closing_account_id is null and ${since}
+        ${
+          isStatement
+            ? sql`and exists (
+                select 1 from reconciliation_entry e
+                join reconciliation r on r.user_id = e.user_id and r.id = e.reconciliation_id
+                where e.user_id = p.user_id and e.account_id = p.account_id
+                  and e.transaction_id = p.transaction_id
+                  and r.statement_date < ${statementDate}::date
+              )`
+            : sql``
+        }
+    )
+    select p.transaction_id as id, t.payee, p.date::text as date,
+      coalesce(sum(p.amount) filter (where not (${since})), 0)::text as was,
+      sum(p.amount)::text as is
+    from touched
+    join posting p
+      on p.user_id = ${actor.userId} and p.account_id = ${accountId}::uuid
+      and p.transaction_id is not distinct from touched.transaction_id
+      and p.opening_account_id is not distinct from touched.opening_account_id
+      and p.closing_account_id is null
+    left join ledger_transaction t on t.user_id = p.user_id and t.id = p.transaction_id
+    group by p.transaction_id, t.payee, p.date
+    order by p.date
+  `);
+  for (const id of new Set(rows.map((row) => row.id))) {
+    const days = rows.filter((row) => row.id === id);
+    const was = effectOf(days.map(({ date, was: amount }) => ({ date, amount })));
+    const is = effectOf(days.map(({ date, is: amount }) => ({ date, amount })));
+    const counted = (effect: Effect | null) =>
+      effect && effect.date <= statementDate ? effect.amount : "0";
+    if (
+      isStatement
+        ? was?.amount !== is?.amount || was?.date !== is?.date
+        : counted(was) !== counted(is)
+    ) {
+      changes.push({ transactionId: id, payee: days[0]!.payee, was, is });
+    }
+  }
+
+  // An opening balance counts toward a statement whatever day it is on.
+  if (isStatement && record.openingBalance !== null) {
+    const { openingDate } = await readOwnAccount(db, actor, accountId);
+    const before = canonicalDecimal(record.openingBalance);
+    const now = canonicalDecimal(await openingBalanceOf(db, actor, accountId));
+    if (before !== now) {
+      changes.push({
+        transactionId: null,
+        payee: null,
+        was: effectOf([{ date: openingDate, amount: before }]),
+        is: effectOf([{ date: openingDate, amount: now }]),
+      });
+    }
+  }
+  const dayOf = ({ was, is }: ReconciliationChange) => (is ?? was)?.date ?? "";
+  changes.sort((a, b) => dayOf(a).localeCompare(dayOf(b)));
+  return { count: changes.length, rows: changes.slice(0, NAMED_ROWS) };
+}
+
+export async function getReconciliation(actor: Actor, id: string): Promise<ReconciliationDetail> {
+  const db = getDb();
+  const record = await readRecord(db, actor, id);
+  const { accountId, statementDate } = record;
+  const account = await readOwnAccount(db, actor, accountId);
+  const [earlier] = await db
+    .execute<{ day: string | null }>(sql`
+    select max(r.statement_date)::text as day
+    from reconciliation r
+    where r.user_id = ${actor.userId} and r.account_id = ${accountId}::uuid
+      and r.kind = 'statement' and r.statement_date < ${statementDate}::date
+  `)
+    .then(({ rows }) => rows);
+  const imported = await importedDays(db, actor, accountId);
+  const counted = await db.execute<{ ticked: number; unticked: number; not_in_file: number }>(sql`
+    with entries as materialized (${entriesOf(actor, record, 0)}),
+      mentioned as materialized (${inAFile(actor, accountId)})
+    select count(*) filter (where ticked)::int as ticked,
+      count(*) filter (where not ticked)::int as unticked,
+      count(*) filter (where ${isInFile(imported)} = false)::int as not_in_file
+    from entries
+  `);
+  const { ticked, unticked, not_in_file: notInFile } = counted.rows[0]!;
+  return {
+    ...(await describeRecord(db, actor, record)),
+    accountName: account.name,
+    accountType: account.type,
+    currency: account.currency,
+    counts: { ticked, unticked, notInFile },
+    imported,
+    waiting: await queueRows(
+      db,
+      actor,
+      accountId,
+      sql`s.status = 'staged' and coalesce(s.draft ->> 'date', '') <= ${statementDate}`,
+    ),
+    // Not the ones thrown out for repeating an entry, which the books do have.
+    thrownOut: await queueRows(
+      db,
+      actor,
+      accountId,
+      sql`s.status = 'deleted' and s.duplicate_of_id is null
+        and b.kind::text in ('csv', 'statement')
+        and s.draft ->> 'date' > ${earlier?.day ?? ""}
+        and s.draft ->> 'date' <= ${statementDate}`,
+    ),
+    changes: await changesSince(db, actor, record),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Writing.
+// ---------------------------------------------------------------------------
+
+async function assertUsable(tx: DbTransaction, actor: Actor, account: Account) {
+  if (account.archivedAt) {
+    throw conflict(
+      `"${account.name}" is archived, so what it was reconciled to stays as it is. Restore it first.`,
+    );
+  }
+  assertAccountsWritable(await accountFreeze(tx, actor), [account.id]);
+}
+
+/**
+ * The record, held for the rest of the transaction, with the account it is on
+ * locked first: that is the order a delete of the account takes the two in.
+ */
+async function heldRecord(tx: DbTransaction, actor: Actor, id: string, expectedVersion?: number) {
+  const { accountId } = await readRecord(tx, actor, id);
+  await lockAccountReferences(tx, actor, [accountId]);
+  const [record] = await tx
+    .select()
+    .from(reconciliations)
+    .where(and(eq(reconciliations.userId, actor.userId), eq(reconciliations.id, id)))
+    .for("update");
+  if (!record) throw notFound("Reconciliation not found");
+  if (expectedVersion !== undefined && record.version !== expectedVersion) {
+    throw staleVersion({ currentVersion: record.version });
+  }
+  return { record, account: await readOwnAccount(tx, actor, accountId) };
+}
+
+function assertOpen(record: ReconciliationRow) {
+  if (record.finishedAt) {
+    throw conflict("That reconciliation is finished. Reopen it to change it.", {
+      reconciliationId: record.id,
+    });
+  }
+}
+
+async function writeRecord(
+  tx: DbTransaction,
+  actor: Actor,
+  before: ReconciliationRow,
+  changes: Partial<typeof reconciliations.$inferInsert> | { notedAt: SQL },
+  operation: string,
+) {
+  const [updated] = await tx
+    .update(reconciliations)
+    .set({ ...changes, version: before.version + 1, updatedAt: new Date() } as Partial<
+      typeof reconciliations.$inferInsert
+    >)
+    .where(and(eq(reconciliations.userId, actor.userId), eq(reconciliations.id, before.id)))
+    .returning();
+  await writeAudit(tx, actor, {
+    entityType: "reconciliation",
+    entityId: before.id,
+    operation,
+    before: serializeRow(before),
+    after: serializeRow(updated!),
+  });
+  return updated!;
+}
+
+/**
+ * One statement ends where the next begins, so a date falls between the ones on
+ * either side of it, and an account has no statement from before it opened.
+ */
+async function assertStatementDate(
+  tx: DbTransaction,
+  actor: Actor,
+  account: Account,
+  date: string,
+  record?: ReconciliationRow,
+) {
+  const { timezone } = await getPreferences(actor, tx);
+  if (date > todayIn(timezone)) {
+    throw validationError("That day has not ended yet. Use the date printed on the statement.", [
+      { path: ["statementDate"], message: "Use a date up to today" },
+    ]);
+  }
+  if (date < account.openingDate) {
+    throw validationError(
+      `${account.name} starts on ${account.openingDate}, so nothing on it can be checked before then.`,
+      [{ path: ["statementDate"], message: `Use a date from ${account.openingDate} on` }],
+    );
+  }
+  const others = (await recordsOf(tx, actor, account.id)).filter(
+    (other) => other.kind === "statement" && other.id !== record?.id,
+  );
+  const [last] = record
+    ? others.filter((other) => other.statementDate < record.statementDate)
+    : others;
+  const next = record
+    ? others.filter((other) => other.statementDate > record.statementDate).at(-1)
+    : undefined;
+  if (last && date <= last.statementDate) {
+    throw conflict(
+      `${account.name} is already reconciled to ${last.statementDate}. Use a later date, or reopen that one.`,
+      { reconciliationId: last.id, statementDate: last.statementDate },
+    );
+  }
+  if (next && date >= next.statementDate) {
+    throw conflict(
+      `${account.name} has a later reconciliation, to ${next.statementDate}. Use a date before that.`,
+      { reconciliationId: next.id, statementDate: next.statementDate },
+    );
+  }
+}
+
+async function tickSome(tx: DbTransaction, actor: Actor, record: ReconciliationRow, where: SQL) {
+  const { rowCount } = await tx.execute(sql`
+    insert into reconciliation_entry
+      (user_id, account_id, transaction_id, reconciliation_id, date, amount)
+    select ${actor.userId}, ${record.accountId}::uuid, entries.id, ${record.id}::uuid,
+      entries.date, entries.amount
+    from (${entriesOf(actor, record)}) entries
+    where not entries.ticked and ${where}
+    order by entries.date, entries.id
+    limit ${BATCH_ROWS}
+    on conflict do nothing
+  `);
+  return rowCount ?? 0;
+}
+
+/** The rows to write are settled first in both of these, or the plan may work them out again for each. */
+async function untickSome(tx: DbTransaction, actor: Actor, record: ReconciliationRow, where: SQL) {
+  const { rowCount } = await tx.execute(sql`
+    with going as materialized (
+      select o.transaction_id
+      from reconciliation_entry o
+      join ledger_transaction t on t.user_id = o.user_id and t.id = o.transaction_id
+      where o.user_id = ${actor.userId} and o.reconciliation_id = ${record.id}::uuid and ${where}
+      limit ${BATCH_ROWS}
+    )
+    delete from reconciliation_entry e using going
+    where e.user_id = ${actor.userId} and e.account_id = ${record.accountId}::uuid
+      and e.transaction_id = going.transaction_id
+  `);
+  return rowCount ?? 0;
+}
+
+/** Writes down what the ticked entries come to now, where that is not what was written before. */
+async function noteFigures(tx: DbTransaction, actor: Actor, record: ReconciliationRow) {
+  const { rowCount } = await tx.execute(sql`
+    with changed as materialized (
+      select o.transaction_id, t.date, coalesce(sum(p.amount), 0) as amount
+      from reconciliation_entry o
+      join ledger_transaction t on t.user_id = o.user_id and t.id = o.transaction_id
+      left join posting p
+        on p.user_id = o.user_id and p.account_id = o.account_id
+        and p.transaction_id = o.transaction_id
+      where o.user_id = ${actor.userId} and o.reconciliation_id = ${record.id}::uuid
+      group by o.user_id, o.account_id, o.transaction_id, t.user_id, t.id
+      having coalesce(sum(p.amount), 0) <> o.amount or t.date <> o.date
+      limit ${BATCH_ROWS}
+    )
+    update reconciliation_entry e
+    set date = changed.date, amount = changed.amount
+    from changed
+    where e.user_id = ${actor.userId} and e.account_id = ${record.accountId}::uuid
+      and e.transaction_id = changed.transaction_id
+  `);
+  return rowCount ?? 0;
+}
+
+type SmallWrite = (tx: DbTransaction, record: ReconciliationRow) => Promise<number>;
+
+/**
+ * The same small write until there is none left to do, each in a transaction of
+ * its own. Each is complete and says nothing the next has to finish, so one that
+ * stops part-way leaves a reconciliation with fewer ticks and nothing wrong.
+ *
+ * It stops at ten thousand too, as every request does: an account with more
+ * than that to tick is ticked by asking again.
+ */
+async function untilDone(
+  actor: Actor,
+  id: string,
+  some: SmallWrite,
+  { usable = true, most = MAX_BULK_SELECTION_ENTRIES } = {},
+) {
+  for (let done = 0; done < most; done += BATCH_ROWS) {
+    let opened: DbTransaction | undefined;
+    const written = await getDb().transaction(async (tx) => {
+      opened = tx;
+      const { record, account } = await heldRecord(tx, actor, id);
+      if (usable) await assertUsable(tx, actor, account);
+      return some(tx, record);
+    });
+    if (opened) flushDeferredCounts(opened);
+    if (written < BATCH_ROWS) return;
+  }
+}
+
+/** So that ticking a ledger's worth waits its turn as a large write. */
+async function expectEntries(actor: Actor, record: ReconciliationRow) {
+  const { rows } = await getDb().execute<{ total: number }>(
+    sql`select count(*)::int as total from (${entriesOf(actor, record)}) entries`,
+  );
+  expectRows(rows[0]!.total);
+}
+
+const fromAFile = (actor: Actor, record: ReconciliationRow) =>
+  sql`entries.id in (${inAFile(actor, record.accountId)})`;
+
+/**
+ * Starts one, with the entries its bank's file has mentioned ticked.
+ *
+ * It takes no key: an account has one open at a time, and the same date and
+ * balance sent again is answered with the one they started.
+ */
+export async function startReconciliation(actor: Actor, accountId: string, input: unknown) {
+  const { statementDate, statementBalance } = reconciliationStartSchema.parse(input);
+  const started = await getDb().transaction(async (tx) => {
+    await lockAccountReferences(tx, actor, [accountId]);
+    const account = await readOwnAccount(tx, actor, accountId);
+    await assertUsable(tx, actor, account);
+    const open = (await recordsOf(tx, actor, accountId)).find((record) => !record.finishedAt);
+    if (open) {
+      if (
+        open.statementDate === statementDate &&
+        decimal(open.statementBalance).equals(statementBalance)
+      ) {
+        return { record: open, isNew: false };
+      }
+      throw conflict(
+        `A reconciliation of ${account.name} to ${open.statementDate} is open already. Finish it or discard it first.`,
+        { reconciliationId: open.id, statementDate: open.statementDate },
+      );
+    }
+    await assertStatementDate(tx, actor, account, statementDate);
+    const [record] = await tx
+      .insert(reconciliations)
+      .values({
+        userId: actor.userId,
+        accountId,
+        kind: "statement",
+        statementDate,
+        statementBalance: canonicalDecimal(statementBalance),
+      })
+      .returning();
+    await writeAudit(tx, actor, {
+      entityType: "reconciliation",
+      entityId: record!.id,
+      operation: "create",
+      after: serializeRow(record!),
+    });
+    return { record: record!, isNew: true };
+  });
+  if (started.isNew) {
+    await expectEntries(actor, started.record);
+    await untilDone(actor, started.record.id, (tx, record) =>
+      tickSome(tx, actor, record, sql`not entries.after_statement and ${fromAFile(actor, record)}`),
+    );
+  }
+  return describeRecord(getDb(), actor, started.record);
+}
+
+/**
+ * Corrects the date or the balance of an open one. The ticks go with the date:
+ * an entry the statement no longer reaches is not on it, and one it now reaches
+ * starts as it would have.
+ */
+export async function updateReconciliation(actor: Actor, id: string, input: unknown) {
+  const { expectedVersion, statementDate, statementBalance } =
+    reconciliationUpdateSchema.parse(input);
+  const { before, after } = await getDb().transaction(async (tx) => {
+    const { record, account } = await heldRecord(tx, actor, id, expectedVersion);
+    await assertUsable(tx, actor, account);
+    assertOpen(record);
+    const date = statementDate ?? record.statementDate;
+    const balance = canonicalDecimal(statementBalance ?? record.statementBalance);
+    if (date === record.statementDate && balance === canonicalDecimal(record.statementBalance)) {
+      return { before: record, after: record };
+    }
+    if (date !== record.statementDate) {
+      await assertStatementDate(tx, actor, account, date, record);
+    }
+    return {
+      before: record,
+      after: await writeRecord(
+        tx,
+        actor,
+        record,
+        { statementDate: date, statementBalance: balance },
+        "update",
+      ),
+    };
+  });
+  if (after.statementDate !== before.statementDate) {
+    await expectEntries(actor, before);
+    await untilDone(actor, id, (tx, record) =>
+      after.statementDate < before.statementDate
+        ? untickSome(tx, actor, record, sql`t.date > ${after.statementDate}::date`)
+        : tickSome(
+            tx,
+            actor,
+            record,
+            sql`not entries.after_statement and entries.date > ${before.statementDate}::date
+              and ${fromAFile(actor, record)}`,
+          ),
+    );
+  }
+  return describeRecord(getDb(), actor, after);
+}
+
+async function assertTickable(
+  tx: DbTransaction,
+  actor: Actor,
+  record: ReconciliationRow,
+  ids: readonly string[],
+) {
+  const wanted = sql`any(${sql.param([...ids])}::uuid[])`;
+  const { rows } = await tx.execute<{ id: string }>(
+    sql`select entries.id from (${entriesOf(actor, record)}) entries where entries.id = ${wanted}`,
+  );
+  const offered = new Set(rows.map((row) => row.id));
+  const missing = ids.filter((id) => !offered.has(id));
+  if (!missing.length) return;
+  const elsewhere = await tx.execute<{ id: string; day: string }>(sql`
+    select e.transaction_id as id, r.statement_date::text as day
+    from reconciliation_entry e
+    join reconciliation r on r.user_id = e.user_id and r.id = e.reconciliation_id
+    where e.user_id = ${actor.userId} and e.account_id = ${record.accountId}::uuid
+      and e.reconciliation_id <> ${record.id}::uuid
+      and e.transaction_id = ${wanted}
+    order by r.statement_date
+    limit 1
+  `);
+  const [taken] = elsewhere.rows;
+  if (taken) {
+    throw conflict(
+      `One of those entries was ticked against the statement of ${taken.day}. Reopen that one to take the tick off.`,
+      { transactionId: taken.id, statementDate: taken.day },
+    );
+  }
+  throw notFound(
+    "One or more of those entries cannot be ticked here. Reload the list and try again.",
+    { transactionIds: missing },
+    `These entries move nothing on this account, are deleted, or are dated more than ${DAYS_AFTER_STATEMENT} days after the statement; details.transactionIds lists them. Use ids from list_reconciliation_entries.`,
+  );
+}
+
+/**
+ * Ticks entries, or takes the ticks off. It says which ones are ticked rather
+ * than how to change that, so sending it twice leaves what sending it once did,
+ * and it takes no version and leaves none behind.
+ */
+export async function tickReconciliationEntries(actor: Actor, id: string, input: unknown) {
+  const { ticked, transactionIds, all } = reconciliationTicksSchema.parse(input);
+  if (all) await expectEntries(actor, await readRecord(getDb(), actor, id));
+  const named = transactionIds && sql`any(${sql.param([...new Set(transactionIds)])}::uuid[])`;
+  await untilDone(actor, id, async (tx, record) => {
+    assertOpen(record);
+    if (ticked) {
+      if (transactionIds) await assertTickable(tx, actor, record, transactionIds);
+      const which = named ? sql`entries.id = ${named}` : sql`not entries.after_statement`;
+      return tickSome(tx, actor, record, which);
+    }
+    return untickSome(tx, actor, record, named ? sql`o.transaction_id = ${named}` : sql`true`);
+  });
+  return describeRecord(getDb(), actor, await readRecord(getDb(), actor, id));
+}
+
+/** The two halves of a draft that a signed amount decides: which way it runs, and so which side the account is on. */
+const oneSided = (accountId: string, amount: Decimal) =>
+  amount.isPositive()
+    ? { type: "deposit" as const, toAccountId: accountId, amount: canonicalDecimal(amount) }
+    : {
+        type: "withdrawal" as const,
+        fromAccountId: accountId,
+        amount: canonicalDecimal(amount.abs()),
+      };
+
+/**
+ * The entry that makes up a difference: ordinary in every way but its marker.
+ * One already here on that day for that amount is no reason to refuse it, since
+ * the difference is what is left once that one is counted.
+ */
+async function postAdjustment(
+  tx: DbTransaction,
+  actor: Actor,
+  accountId: string,
+  date: string,
+  amount: Decimal,
+) {
+  const created = await createTransactionWithinTx(
+    tx,
+    actor,
+    {
+      ...oneSided(accountId, amount),
+      date,
+      payee: ADJUSTMENT_PAYEE,
+      description: null,
+      adjustment: true,
+    },
+    "create",
+    true,
+  );
+  const posted = await postingsOf(tx, actor, created.id);
+  return { id: created.id, ...(await agreedBalanceWarnings(tx, actor, posted)) };
+}
+
+function assertSameDifference(seen: string, now: Decimal) {
+  if (decimal(seen).equals(now)) return;
+  throw conflict(
+    "The difference has changed since you looked. Check it again before going on.",
+    { difference: canonicalDecimal(now) },
+    "The difference has changed since you read it, and details.difference is what it is now. Read the reconciliation again and tell the person what is unexplained before sending it.",
+  );
+}
+
+/**
+ * The instant it is, as the database's own clock has it, which is what postings
+ * are dated by. Text, because a Date would drop what is finer than a
+ * millisecond, and read by itself, because Citus refuses a volatile function in
+ * an update of a distributed table.
+ */
+async function clockNow(tx: DbTransaction) {
+  const { rows } = await tx.execute<{ at: string }>(sql`select clock_timestamp()::text as at`);
+  return sql<Date>`${rows[0]!.at}::timestamptz`;
+}
+
+const notedNow = async (tx: DbTransaction) => ({ notedAt: await clockNow(tx) });
+async function finishedNow(tx: DbTransaction) {
+  const at = await clockNow(tx);
+  return { finishedAt: at, notedAt: at };
+}
+
+const differenceOf = async (tx: DbTransaction, actor: Actor, record: ReconciliationRow) =>
+  decimal((await describeRecord(tx, actor, record)).difference);
+
+export async function finishReconciliation(actor: Actor, id: string, input: unknown) {
+  const { idempotencyKey, ...request } = reconciliationFinishSchema.parse(input);
+  const operation = "reconciliation.finish";
+  const payload = { id, ...request };
+  // Ahead of the finish rather than in it, because a mass edit may have changed
+  // more of the ticked entries than one transaction touches. It says what is
+  // already so, and a finish refused after it has lost nothing.
+  if (!(await readRecord(getDb(), actor, id)).finishedAt) {
+    await untilDone(
+      actor,
+      id,
+      (tx, record) => (record.finishedAt ? Promise.resolve(0) : noteFigures(tx, actor, record)),
+      { most: Infinity },
+    );
+  }
+  let adjusted = false;
+  const finished = await getDb().transaction(async (tx) => {
+    await lockIdempotencyKey(tx, actor, operation, idempotencyKey);
+    const existing = await getIdempotent<Reconciliation & { warnings?: string[] }>(
+      tx,
+      actor,
+      operation,
+      idempotencyKey,
+      payload,
+    );
+    if (existing) return existing;
+    const { record, account } = await heldRecord(tx, actor, id);
+    assertOpen(record);
+    if (record.version !== request.expectedVersion) {
+      throw staleVersion({ currentVersion: record.version });
+    }
+    await assertUsable(tx, actor, account);
+    const difference = await differenceOf(tx, actor, record);
+    assertSameDifference(request.difference, difference);
+    if (!difference.isZero() && !request.adjust) {
+      throw validationError(
+        "There is still a difference. Find it, leave this for later, or finish with an adjusting entry.",
+        { difference: canonicalDecimal(difference) },
+        "There is still a difference, in details.difference. Tell the person what is unexplained, and send adjust true only when they ask for an adjusting entry for it.",
+      );
+    }
+    let adjustment: Partial<Awaited<ReturnType<typeof postAdjustment>>> = {};
+    if (!difference.isZero()) {
+      adjusted = true;
+      adjustment = await postAdjustment(tx, actor, account.id, record.statementDate, difference);
+      await tickSome(tx, actor, record, sql`entries.id = ${adjustment.id}::uuid`);
+    }
+    await noteFigures(tx, actor, record);
+    const updated = await writeRecord(
+      tx,
+      actor,
+      record,
+      {
+        ...(await finishedNow(tx)),
+        openingBalance: canonicalDecimal(await openingBalanceOf(tx, actor, account.id)),
+        ...(adjustment.id ? { adjustmentId: adjustment.id } : {}),
+      },
+      "finish",
+    );
+    const answer = {
+      ...(await describeRecord(tx, actor, updated)),
+      ...(adjustment.warnings ? { warnings: adjustment.warnings } : {}),
+    };
+    await setIdempotent(tx, actor, operation, idempotencyKey, payload, answer);
+    return answer;
+  });
+  if (adjusted) countAfterCommit(undefined, () => ledgerWrites.inc({ operation: "create" }));
+  return finished;
+}
+
+/** Opens a finished one again, as it was: its ticks stay, and so does an entry it posted. */
+export async function reopenReconciliation(
+  actor: Actor,
+  id: string,
+  expectedVersion: number,
+  transaction?: DbTransaction,
+) {
+  return withTransaction(transaction, async (tx) => {
+    const { record, account } = await heldRecord(tx, actor, id, expectedVersion);
+    await assertUsable(tx, actor, account);
+    if (record.kind === "stated") {
+      throw conflict(
+        "That balance was set without a statement, so there is nothing to reopen. Update the balance again instead.",
+      );
+    }
+    if (!record.finishedAt) throw conflict("That reconciliation is open already.");
+    const open = (await recordsOf(tx, actor, account.id)).find((other) => !other.finishedAt);
+    if (open) {
+      throw conflict(
+        `A reconciliation of ${account.name} to ${open.statementDate} is open. Finish it or discard it first.`,
+        { reconciliationId: open.id, statementDate: open.statementDate },
+      );
+    }
+    const updated = await writeRecord(
+      tx,
+      actor,
+      record,
+      { finishedAt: null, notedAt: null },
+      "reopen",
+    );
+    return describeRecord(tx, actor, updated);
+  });
+}
+
+/**
+ * Throws an open one away, and its ticks with it. No entry goes, not even one an
+ * earlier finish posted: that is in the books, and leaves them as any entry does.
+ */
+export async function discardReconciliation(actor: Actor, id: string, expectedVersion: number) {
+  const record = await readRecord(getDb(), actor, id);
+  assertOpen(record);
+  if (record.version !== expectedVersion) throw staleVersion({ currentVersion: record.version });
+  await expectEntries(actor, record);
+  const frozenOnly = async (tx: DbTransaction, accountId: string) =>
+    assertAccountsWritable(await accountFreeze(tx, actor), [accountId]);
+  await untilDone(
+    actor,
+    id,
+    async (tx, held) => {
+      await frozenOnly(tx, held.accountId);
+      assertOpen(held);
+      return untickSome(tx, actor, held, sql`true`);
+    },
+    // An archived account may have been put away with one open.
+    { usable: false, most: Infinity },
+  );
+  return getDb().transaction(async (tx) => {
+    const { record: held } = await heldRecord(tx, actor, id, expectedVersion);
+    await frozenOnly(tx, held.accountId);
+    assertOpen(held);
+    await tx
+      .delete(reconciliations)
+      .where(and(eq(reconciliations.userId, actor.userId), eq(reconciliations.id, id)));
+    await writeAudit(tx, actor, {
+      entityType: "reconciliation",
+      entityId: id,
+      operation: "delete",
+      before: serializeRow(held),
+    });
+    return { id, deleted: true as const };
+  });
+}
+
+/** What the account held at the end of a day, as `bookBalances` has it for a stated record. */
+async function heldOn(tx: DbTransaction, actor: Actor, accountId: string, date: string) {
+  const { rows } = await tx.execute<{ held: string }>(sql`
+    select coalesce(sum(p.amount), 0)::text as held
+    from posting p
+    where ${onAccount(actor, accountId)} and p.closing_account_id is null and p.date <= ${date}::date
+  `);
+  return decimal(rows[0]!.held);
+}
+
+/**
+ * Says what an account holds, with no statement behind it, and makes the books
+ * agree in the same step.
+ */
+export async function setStatedBalance(
+  actor: Actor,
+  accountId: string,
+  input: unknown,
+  transaction?: DbTransaction,
+) {
+  const { idempotencyKey, ...request } = statedBalanceSchema.parse(input);
+  const operation = "account.stated_balance";
+  const payload = { accountId, ...request };
+  let adjusted = false;
+  const answer = await withTransaction(transaction, async (tx) => {
+    await lockIdempotencyKey(tx, actor, operation, idempotencyKey);
+    const existing = await getIdempotent<Reconciliation & { warnings?: string[] }>(
+      tx,
+      actor,
+      operation,
+      idempotencyKey,
+      payload,
+    );
+    if (existing) return existing;
+    await lockAccountReferences(tx, actor, [accountId]);
+    const account = await readOwnAccount(tx, actor, accountId);
+    await assertUsable(tx, actor, account);
+    const { timezone } = await getPreferences(actor, tx);
+    const today = todayIn(timezone);
+    const date = request.date ?? today;
+    if (date > today) {
+      throw validationError(
+        "That day has not ended yet. Say what the account holds today, or held before.",
+        [{ path: ["date"], message: "Use a date up to today" }],
+      );
+    }
+    if (date < account.openingDate) {
+      throw validationError(
+        `${account.name} starts on ${account.openingDate}. Use a day from then on, or change its opening balance instead.`,
+        [{ path: ["date"], message: `Use a date from ${account.openingDate} on` }],
+      );
+    }
+    const difference = decimal(request.balance).minus(await heldOn(tx, actor, accountId, date));
+    adjusted = !difference.isZero();
+    const adjustment = adjusted
+      ? await postAdjustment(tx, actor, accountId, date, difference)
+      : undefined;
+    const [record] = await tx
+      .insert(reconciliations)
+      .values({
+        userId: actor.userId,
+        accountId,
+        kind: "stated",
+        statementDate: date,
+        statementBalance: canonicalDecimal(request.balance),
+        ...(await finishedNow(tx)),
+        adjustmentId: adjustment?.id ?? null,
+      })
+      .returning();
+    await writeAudit(tx, actor, {
+      entityType: "reconciliation",
+      entityId: record!.id,
+      operation: "set_balance",
+      after: serializeRow(record!),
+    });
+    const response = {
+      ...(await describeRecord(tx, actor, record!)),
+      ...(adjustment?.warnings ? { warnings: adjustment.warnings } : {}),
+    };
+    await setIdempotent(tx, actor, operation, idempotencyKey, payload, response);
+    return response;
+  });
+  if (adjusted) countAfterCommit(transaction, () => ledgerWrites.inc({ operation: "create" }));
+  return answer;
+}
+
+/**
+ * The adjusting entry a record posted, where it is still one that can be
+ * corrected by its amount: in the books, on this account alone, and in one piece.
+ */
+async function adjustmentOf(tx: DbTransaction, actor: Actor, record: ReconciliationRow) {
+  if (!record.adjustmentId) return null;
+  const [entry] = await tx
+    .select()
+    .from(transactions)
+    .where(and(eq(transactions.userId, actor.userId), eq(transactions.id, record.adjustmentId)));
+  if (!entry || entry.deletedAt || entry.type === "transfer") return null;
+  const legs = (await legsByTransaction(tx, actor, [entry.id])).get(entry.id) ?? [];
+  const draft = transactionToDraft(entry, legs);
+  if (draft.type === "transfer" || draft.legs?.length) return null;
+  const accountId = draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId;
+  if (accountId !== record.accountId) return null;
+  // A stated balance counts what is dated up to its day, and a statement what
+  // is ticked against it.
+  if (record.kind === "stated") return entry.date <= record.statementDate ? { entry, draft } : null;
+  const [tick] = await tx
+    .select({ id: reconciliationEntries.transactionId })
+    .from(reconciliationEntries)
+    .where(
+      and(
+        eq(reconciliationEntries.userId, actor.userId),
+        eq(reconciliationEntries.accountId, record.accountId),
+        eq(reconciliationEntries.transactionId, entry.id),
+        eq(reconciliationEntries.reconciliationId, record.id),
+      ),
+    );
+  return tick ? { entry, draft } : null;
+}
+
+/**
+ * Corrects the adjusting entry of a finished record by how far out the record
+ * is, so that what was agreed holds again. Through the edit a person would make,
+ * so nothing about an entry is decided a second time here.
+ */
+export async function alignAdjustment(actor: Actor, id: string, input: unknown) {
+  const { expectedVersion, difference: seen } = reconciliationAlignSchema.parse(input);
+  let opened: DbTransaction | undefined;
+  const aligned = await getDb().transaction(async (tx) => {
+    opened = tx;
+    const { record, account } = await heldRecord(tx, actor, id, expectedVersion);
+    await assertUsable(tx, actor, account);
+    if (!record.finishedAt) {
+      throw conflict("That reconciliation is open. Finish it, and the difference is settled then.");
+    }
+    const difference = await differenceOf(tx, actor, record);
+    assertSameDifference(seen, difference);
+    if (difference.isZero()) return describeRecord(tx, actor, record);
+    const adjustment = await adjustmentOf(tx, actor, record);
+    if (!adjustment && record.kind === "statement") {
+      throw conflict(
+        "This has no adjusting entry left to correct. Reopen it to find the difference.",
+        { reconciliationId: id },
+      );
+    }
+    let adjustmentId = record.adjustmentId;
+    if (adjustment) {
+      const { entry, draft } = adjustment;
+      const moved = draft.type === "deposit" ? draft.amount : `-${draft.amount}`;
+      const amount = decimal(moved).plus(difference);
+      if (amount.isZero()) {
+        await setTransactionDeleted(actor, entry.id, entry.version, true, false, {}, tx);
+      } else {
+        const {
+          fromAccountId: _from,
+          toAccountId: _to,
+          ...kept
+        } = {
+          fromAccountId: null,
+          toAccountId: null,
+          ...draft,
+        };
+        await updateTransaction(
+          actor,
+          entry.id,
+          {
+            draft: { ...kept, ...oneSided(account.id, amount) },
+            expectedVersion: entry.version,
+            allowDuplicate: true,
+          },
+          {},
+          tx,
+        );
+      }
+    } else {
+      adjustmentId = (await postAdjustment(tx, actor, account.id, record.statementDate, difference))
+        .id;
+      countAfterCommit(tx, () => ledgerWrites.inc({ operation: "create" }));
+    }
+    await noteFigures(tx, actor, record);
+    const updated = await writeRecord(
+      tx,
+      actor,
+      record,
+      {
+        ...(await notedNow(tx)),
+        adjustmentId,
+        openingBalance:
+          record.kind === "statement"
+            ? canonicalDecimal(await openingBalanceOf(tx, actor, account.id))
+            : null,
+      },
+      "align",
+    );
+    return describeRecord(tx, actor, updated);
+  });
+  if (opened) flushDeferredCounts(opened);
+  // Whatever is left of what changed, which is now agreed.
+  await untilDone(actor, id, (tx, record) => noteFigures(tx, actor, record), { most: Infinity });
+  return aligned;
+}
+
+// ---------------------------------------------------------------------------
+// Arriving with a whole ledger.
+// ---------------------------------------------------------------------------
+
+type FileReconciliation = NonNullable<
+  Extract<LedgerFileAccount, { detail: "full" }>["reconciliations"]
+>[number];
+
+const sameAsFile = (actor: Actor, accountId: string, record: FileReconciliation) =>
+  and(
+    eq(reconciliations.userId, actor.userId),
+    eq(reconciliations.accountId, accountId),
+    eq(reconciliations.kind, record.kind),
+    eq(reconciliations.statementDate, record.statementDate),
+    ...(record.kind === "stated"
+      ? [eq(reconciliations.statementBalance, record.statementBalance)]
+      : []),
+  );
+
+/**
+ * Brings one record of a file's, unless it is here. It keeps the instant it was
+ * finished, and names its adjusting entry by the id it has in the file until
+ * `settleReconciliation` finds the entry, which a later part may bring.
+ */
+export async function bringReconciliation(
+  tx: DbTransaction,
+  actor: Actor,
+  accountId: string,
+  record: FileReconciliation,
+  auditOperation: string,
+) {
+  const [here] = await tx
+    .select({ id: reconciliations.id })
+    .from(reconciliations)
+    .where(
+      record.finishedAt === null
+        ? or(
+            sameAsFile(actor, accountId, record),
+            and(
+              eq(reconciliations.userId, actor.userId),
+              eq(reconciliations.accountId, accountId),
+              isNull(reconciliations.finishedAt),
+            ),
+          )
+        : sameAsFile(actor, accountId, record),
+    )
+    .limit(1);
+  if (here) return;
+  const [created] = await tx
+    .insert(reconciliations)
+    .values({
+      userId: actor.userId,
+      accountId,
+      kind: record.kind,
+      statementDate: record.statementDate,
+      statementBalance: canonicalDecimal(record.statementBalance),
+      finishedAt: record.finishedAt === null ? null : new Date(record.finishedAt),
+      adjustmentId: record.adjustment ?? null,
+    })
+    .returning();
+  await writeAudit(tx, actor, {
+    entityType: "reconciliation",
+    entityId: created!.id,
+    operation: auditOperation,
+    after: serializeRow(created!),
+  });
+}
+
+export type FileTick = { origin: string; account: string; day: string };
+
+export async function tickMovedEntries(
+  tx: DbTransaction,
+  actor: Actor,
+  ticks: readonly FileTick[],
+) {
+  await tx.execute(sql`
+    insert into reconciliation_entry
+      (user_id, account_id, transaction_id, reconciliation_id, date, amount)
+    select r.user_id, r.account_id, t.id, r.id, t.date, sum(p.amount)
+    from unnest(
+      ${sql.param(ticks.map(({ origin }) => origin))}::uuid[],
+      ${sql.param(ticks.map(({ account }) => account))}::uuid[],
+      ${sql.param(ticks.map(({ day }) => day))}::date[]
+    ) as ticked(origin, account_id, day)
+    join ledger_transaction t
+      on t.user_id = ${actor.userId} and t.import_origin = ticked.origin
+    join reconciliation r
+      on r.user_id = ${actor.userId} and r.account_id = ticked.account_id
+      and r.kind = 'statement' and r.statement_date = ticked.day
+    join posting p
+      on p.user_id = ${actor.userId} and p.account_id = r.account_id
+      and p.transaction_id = t.id
+    group by r.user_id, r.account_id, t.id, t.date, r.id
+    on conflict do nothing
+  `);
+}
+
+/** Writes down what a record that arrived is made of, once every entry of its file is in. */
+export async function settleReconciliation(
+  tx: DbTransaction,
+  actor: Actor,
+  accountId: string,
+  record: FileReconciliation,
+) {
+  const origin = record.adjustment ?? null;
+  const [entry] = origin
+    ? await tx
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(and(eq(transactions.userId, actor.userId), eq(transactions.importOrigin, origin)))
+    : [];
+  const adjustmentId = entry?.id ?? null;
+  const which = sameAsFile(actor, accountId, record);
+  if (record.finishedAt === null) {
+    if (!origin) return;
+    await tx
+      .update(reconciliations)
+      .set({ adjustmentId })
+      .where(
+        and(
+          eq(reconciliations.userId, actor.userId),
+          which,
+          eq(reconciliations.adjustmentId, origin),
+        ),
+      );
+    return;
+  }
+  await tx
+    .update(reconciliations)
+    .set({
+      ...(await notedNow(tx)),
+      adjustmentId,
+      openingBalance:
+        record.kind === "statement"
+          ? canonicalDecimal(await openingBalanceOf(tx, actor, accountId))
+          : null,
+    })
+    .where(
+      and(
+        eq(reconciliations.userId, actor.userId),
+        which,
+        isNotNull(reconciliations.finishedAt),
+        isNull(reconciliations.notedAt),
+      ),
+    );
+}

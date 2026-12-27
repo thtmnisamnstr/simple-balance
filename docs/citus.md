@@ -28,7 +28,8 @@ atomic transaction. After it: **17 distributed tables, 14 reference tables, all 
 foreign keys restored.** `0028_oauth_provider_tables.sql` adds four more
 reference tables, and hands them to Citus itself. `0030_change_proposals.sql`,
 `0032_transfer_joins.sql`, `0037_tags.sql` and `0038_saved_filters.sql` each add
-one more distributed table and do the same.
+one more distributed table and do the same, and `0039_reconciliation.sql` adds
+three.
 
 ## The shape
 

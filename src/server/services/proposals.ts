@@ -1,7 +1,6 @@
 import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import type {
   Actor,
-  CounterKind,
   EntryType,
   ProposalChangeField,
   ProposalCommitResult,
@@ -15,14 +14,18 @@ import type {
 } from "../../shared/domain.js";
 import {
   type Page,
-  countsAsWords,
   MAX_PROPOSAL_ROWS,
   MAX_PROPOSALS,
   proposalChangeFields,
   proposalCommitSchema,
   proposalCreateSchema,
-  resolveEntrySide,
 } from "../../shared/domain.js";
+import {
+  categorySide,
+  type OtherHalfKind,
+  otherHalfWords,
+  resolveOtherHalf,
+} from "../../shared/adjustment.js";
 import { cleanHumanName, listed, normalizeHumanName } from "../../shared/names.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
 import {
@@ -426,7 +429,7 @@ function sideOf(
   draft: TransactionDraft,
   names: Names,
   asTransfer: boolean,
-  held: CounterKind | undefined,
+  held: OtherHalfKind | undefined,
 ): Side {
   const text = (value: string | null | undefined): ProposalValue[] =>
     value ? [{ text: value }] : [];
@@ -462,13 +465,14 @@ function sideOf(
   // write itself decides it (`prepareTransaction`). Read from the categories
   // alone, a refund under one that has been widened since was described as
   // income, and moving it to another such category said nothing would change.
-  const countsAs = (type: EntryType) => {
+  const countsAs = (entry: Extract<TransactionDraft, { type: EntryType }>) => {
     const kinds = names.kindsNamed(draft);
-    const side = resolveEntrySide(
-      type,
-      held && kinds.every((kind) => kind === "both") ? [held] : kinds,
+    const side = categorySide(held);
+    const half = resolveOtherHalf(
+      entry,
+      side && kinds.every((kind) => kind === "both") ? [side] : kinds,
     );
-    return side.ok ? text(countsAsWords[type][side.counterKind]) : [];
+    return half.ok ? text(otherHalfWords(entry.type, half.kind)) : [];
   };
 
   return {
@@ -494,7 +498,7 @@ function sideOf(
         .join(" ");
       return { ...filed, ...(label ? { text: label } : {}), ...money(leg.amount, from ?? to)[0] };
     }),
-    countsAs: draft.type === "transfer" ? [] : countsAs(draft.type),
+    countsAs: draft.type === "transfer" ? [] : countsAs(draft),
     description: text(draft.description),
     notes: text(draft.notes),
     links: (draft.links ?? []).map((link) => ({ text: link })),
@@ -508,7 +512,7 @@ function changesBetween(
   before: TransactionDraft,
   after: TransactionDraft,
   names: Names,
-  held: CounterKind | undefined,
+  held: OtherHalfKind | undefined,
 ): ProposalFieldChange[] {
   const asTransfer = before.type === "transfer" || after.type === "transfer";
   const from = sideOf(before, names, asTransfer, held);

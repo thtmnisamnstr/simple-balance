@@ -205,6 +205,29 @@ import {
   listProposals,
 } from "./services/proposals.js";
 import { getAccountStatement } from "./services/account-statement.js";
+import {
+  alignAdjustment,
+  discardReconciliation,
+  finishReconciliation,
+  getReconciliation,
+  listReconciliationEntries,
+  listReconciliations,
+  reopenReconciliation,
+  setStatedBalance,
+  startReconciliation,
+  tickReconciliationEntries,
+  updateReconciliation,
+} from "./services/reconciliations.js";
+import {
+  reconciliationAlignSchema,
+  reconciliationEntriesQuerySchema,
+  reconciliationFinishSchema,
+  reconciliationListQuerySchema,
+  reconciliationStartSchema,
+  reconciliationTicksSchema,
+  reconciliationUpdateSchema,
+  statedBalanceSchema,
+} from "../shared/reconciliation.js";
 import { getReportEntries } from "./services/report-entries.js";
 import { getAccountRegister, getReport } from "./services/reports.js";
 import {
@@ -328,6 +351,11 @@ import {
   transferJoinResultSchema,
   transferMatchesResultSchema,
   undoneTransferJoinResultSchema,
+  discardedReconciliationResultSchema,
+  reconciliationDetailResultSchema,
+  reconciliationEntriesResultSchema,
+  reconciliationListResultSchema,
+  reconciliationResultSchema,
 } from "./mcp-output-schemas.js";
 
 const toolResult = (result: unknown) => {
@@ -448,6 +476,35 @@ async function runIdempotentMcpMutation(
   return result;
 }
 
+/**
+ * The same for a write that opens its own transactions, because it may touch
+ * more rows than one of them holds.
+ *
+ * The answer is kept after the work rather than beside it, so this is only for
+ * work that comes out the same done twice. A retry that arrives before the
+ * answer was kept does it again, and changes nothing by it.
+ */
+async function runKeyedMcpWork<Answer>(
+  actor: Actor,
+  operation: string,
+  key: string,
+  requestPayload: unknown,
+  work: () => Promise<Answer>,
+) {
+  const kept = (tx: DbTransaction) =>
+    getIdempotent<Answer>(tx, actor, `mcp.${operation}`, key, requestPayload);
+  const before = await getDb().transaction(kept);
+  if (before) return before;
+  const answer = await work();
+  return getDb().transaction(async (tx) => {
+    await lockIdempotencyKey(tx, actor, operation, key);
+    const existing = await kept(tx);
+    if (existing) return existing;
+    await setIdempotent(tx, actor, `mcp.${operation}`, key, requestPayload, answer);
+    return answer;
+  });
+}
+
 const readAnnotations = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -556,6 +613,9 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["get_account_register", "ledger:read"],
   ["get_report_entries", "ledger:read"],
   ["get_account_statement", "ledger:read"],
+  ["list_reconciliations", "ledger:read"],
+  ["get_reconciliation", "ledger:read"],
+  ["list_reconciliation_entries", "ledger:read"],
   ["list_saved_filters", "ledger:read"],
   ["export_transactions_csv", "ledger:read"],
   ["export_statement_file", "ledger:read"],
@@ -584,6 +644,10 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["propose_payee_merge", "ledger:stage"],
   ["propose_transfer_join", "ledger:stage"],
   ["discard_proposal", "ledger:stage"],
+  ["start_reconciliation", "ledger:stage"],
+  ["update_reconciliation", "ledger:stage"],
+  ["tick_reconciliation_entries", "ledger:stage"],
+  ["discard_reconciliation", "ledger:stage"],
   ["create_saved_filter", "ledger:write"],
   ["update_saved_filter", "ledger:write"],
   ["delete_saved_filter", "ledger:write"],
@@ -604,6 +668,10 @@ export const TOOL_SCOPES: ReadonlyMap<string, LedgerTier> = new Map<string, Ledg
   ["archive_account", "ledger:write"],
   ["set_active_accounts", "ledger:write"],
   ["delete_account", "ledger:write"],
+  ["update_account_balance", "ledger:write"],
+  ["finish_reconciliation", "ledger:write"],
+  ["reopen_reconciliation", "ledger:write"],
+  ["align_reconciliation", "ledger:write"],
   ["create_category", "ledger:write"],
   ["update_category", "ledger:write"],
   ["archive_category", "ledger:write"],
@@ -1349,6 +1417,42 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         runTool(() => getAccountStatement(actor, id, { start, end }, MCP_NAMED_ENTRIES_MAX)),
     );
     server.registerTool(
+      "list_reconciliations",
+      {
+        title: "List an account's reconciliations",
+        description:
+          "List the times an account was checked against its bank, and the balances somebody set on it: the open one first, then the finished ones from the latest back, each with what the books hold for it now and how far out that is. `offer` is the balance the last imported file gave, with the day the file gives for it. 50 a page, up to 200.",
+        inputSchema: reconciliationListQuerySchema.extend({ id: recordIdSchema }).strict(),
+        outputSchema: mcpOutputSchema(reconciliationListResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id, ...query }) => runTool(() => listReconciliations(actor, id, query)),
+    );
+    server.registerTool(
+      "get_reconciliation",
+      {
+        title: "Read one reconciliation",
+        description:
+          "Read one reconciliation with the difference still to find and what might explain it: rows from a bank's file that are waiting for review or were deleted from the queue, how many entries no file mentions, and, on a finished one, which entries have changed since and what each was. Its entries are `list_reconciliation_entries`.",
+        inputSchema: toolInput({ id: recordIdSchema }),
+        outputSchema: mcpOutputSchema(reconciliationDetailResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id }) => runTool(() => getReconciliation(actor, id)),
+    );
+    server.registerTool(
+      "list_reconciliation_entries",
+      {
+        title: "List the entries on a reconciliation",
+        description:
+          "List the entries one reconciliation is about, oldest first, each with what it does to the account and whether it is ticked: every entry up to the statement date that no other reconciliation has ticked, and the few dated in the days after it. 100 a page, up to 200; page through by number.",
+        inputSchema: reconciliationEntriesQuerySchema.extend({ id: recordIdSchema }).strict(),
+        outputSchema: mcpOutputSchema(reconciliationEntriesResultSchema),
+        annotations: readAnnotations,
+      },
+      ({ id, ...query }) => runTool(() => listReconciliationEntries(actor, id, query)),
+    );
+    server.registerTool(
       "list_saved_filters",
       {
         title: "List saved filters",
@@ -1817,6 +1921,90 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
         runTool(() =>
           runIdempotentMcpMutation(actor, "proposal.discard", idempotencyKey, { id }, (tx) =>
             discardProposal(actor, id, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "start_reconciliation",
+      {
+        title: "Start reconciling an account",
+        description:
+          "Start checking an account against a bank statement. Ask the person for the date and the balance printed on it, and never work the balance out from the books. Entries a file imported for the account mentions start ticked; everything else is for `tick_reconciliation_entries`. It changes no entry and no balance. An account has one open at a time: the same date and balance again answers with it, and another is refused until that one is finished or discarded. An archived or frozen account is refused.",
+        inputSchema: reconciliationStartSchema
+          .extend({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(reconciliationResultSchema),
+        annotations: additiveAnnotations,
+      },
+      ({ id, idempotencyKey, ...input }) =>
+        runTool(() =>
+          runKeyedMcpWork(actor, "reconciliation.start", idempotencyKey, { id, ...input }, () =>
+            startReconciliation(actor, id, input),
+          ),
+        ),
+    );
+    server.registerTool(
+      "update_reconciliation",
+      {
+        title: "Correct an open reconciliation's date or balance",
+        description:
+          "Correct the statement date or balance of an open reconciliation. Moving the date earlier takes the ticks off entries dated after it, and moving it later ticks the ones an imported file mentions. A finished one is refused: `reopen_reconciliation` comes first. Confirm the figure with the person when it is not one they gave you.",
+        inputSchema: reconciliationUpdateSchema.safeExtend({
+          id: recordIdSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(reconciliationResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, idempotencyKey, ...input }) =>
+        runTool(() =>
+          runKeyedMcpWork(actor, "reconciliation.update", idempotencyKey, { id, ...input }, () =>
+            updateReconciliation(actor, id, input),
+          ),
+        ),
+    );
+    server.registerTool(
+      "tick_reconciliation_entries",
+      {
+        title: "Tick entries against a statement",
+        description:
+          "Tick the entries that are on the statement, or take ticks off, and read back the difference still to find. Tick only what the person or their statement confirms: a tick says the bank had it. `all` ticks everything up to the statement date, for when they say the rest agrees. It changes no entry and no balance, and can be undone by sending the same entries with ticked false. An entry ticked on another reconciliation is refused.",
+        inputSchema: reconciliationTicksSchema.safeExtend({
+          id: recordIdSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(reconciliationResultSchema),
+        annotations: additiveAnnotations,
+      },
+      ({ id, idempotencyKey, ...input }) =>
+        runTool(() =>
+          runKeyedMcpWork(actor, "reconciliation.tick", idempotencyKey, { id, ...input }, () =>
+            tickReconciliationEntries(actor, id, input),
+          ),
+        ),
+    );
+    server.registerTool(
+      "discard_reconciliation",
+      {
+        title: "Discard an open reconciliation",
+        description:
+          "Drop an open reconciliation and its ticks. No entry and no balance changes. A finished one is refused. There is no undo, so confirm it with the person first unless you started it and are replacing it.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(discardedReconciliationResultSchema),
+        annotations: unrecoverableAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(() =>
+          runKeyedMcpWork(
+            actor,
+            "reconciliation.discard",
+            idempotencyKey,
+            { id, expectedVersion },
+            () => discardReconciliation(actor, id, expectedVersion),
           ),
         ),
     );
@@ -2296,6 +2484,74 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
             idempotencyKey,
             { id, expectedVersion },
             (tx) => deleteAccount(actor, id, expectedVersion, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "update_account_balance",
+      {
+        title: "Set what an account holds",
+        description:
+          "Make an account agree with a balance the person gives you, with no statement to check. The difference is recorded as an adjusting entry dated that day, which counts as neither income nor spending until somebody files it under a category; it moves no real money. An account that already agrees gets no entry. Every entry already there stays as it is. Confirm the balance and the day with the person first. An archived or frozen account is refused.",
+        inputSchema: statedBalanceSchema.extend({ id: recordIdSchema }).strict(),
+        outputSchema: mcpOutputSchema(reconciliationResultSchema),
+        annotations: additiveAnnotations,
+      },
+      ({ id, ...input }) => runTool(() => setStatedBalance(actor, id, input)),
+    );
+    server.registerTool(
+      "finish_reconciliation",
+      {
+        title: "Finish a reconciliation",
+        description:
+          "Finish an open reconciliation. At a difference of 0 it records that the account agreed with its bank that day. With a difference left it is refused, unless adjust is true, which records an adjusting entry for exactly that amount: tell the person what is still unexplained and confirm they want one before sending it. A difference that has changed since you read it is refused. It can be undone with `reopen_reconciliation`, which leaves the adjusting entry in place.",
+        inputSchema: reconciliationFinishSchema.extend({ id: recordIdSchema }).strict(),
+        outputSchema: mcpOutputSchema(reconciliationResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, ...input }) => runTool(() => finishReconciliation(actor, id, input)),
+    );
+    server.registerTool(
+      "reopen_reconciliation",
+      {
+        title: "Reopen a finished reconciliation",
+        description:
+          "Open a finished reconciliation again, to change its ticks, its date or its balance. The ticks and any adjusting entry stay as they are, and until it is finished again the account counts as reconciled only to the statement before. Refused while another is open on the account. It can be undone by finishing it again. Confirm it with the person first.",
+        inputSchema: toolInput({
+          id: recordIdSchema,
+          expectedVersion: expectedVersionSchema,
+          idempotencyKey: idempotencyKeySchema,
+        }),
+        outputSchema: mcpOutputSchema(reconciliationResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, expectedVersion, idempotencyKey }) =>
+        runTool(() =>
+          runIdempotentMcpMutation(
+            actor,
+            "reconciliation.reopen",
+            idempotencyKey,
+            { id, expectedVersion },
+            (tx) => reopenReconciliation(actor, id, expectedVersion, tx),
+          ),
+        ),
+    );
+    server.registerTool(
+      "align_reconciliation",
+      {
+        title: "Bring a balance adjustment into line",
+        description:
+          "Correct the adjusting entry of a finished reconciliation, so that the balance agreed then holds again after an older entry was added, changed or deleted. It edits that one entry by the difference, and deletes it where nothing is left to adjust. One finished on a statement with no adjusting entry is refused: reopen it instead. Tell the person what changed, from `get_reconciliation`, and confirm it first.",
+        inputSchema: reconciliationAlignSchema
+          .extend({ id: recordIdSchema, idempotencyKey: idempotencyKeySchema })
+          .strict(),
+        outputSchema: mcpOutputSchema(reconciliationResultSchema),
+        annotations: destructiveAnnotations,
+      },
+      ({ id, idempotencyKey, ...input }) =>
+        runTool(() =>
+          runKeyedMcpWork(actor, "reconciliation.align", idempotencyKey, { id, ...input }, () =>
+            alignAdjustment(actor, id, input),
           ),
         ),
     );
@@ -2795,7 +3051,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Add a Simple Balance file to this ledger",
         description:
-          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. With preferences file it replaces the settings this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
+          "Add a Simple Balance file, or one part of one, to this ledger. Accounts, categories and groups, templates, recurring transactions and budgets that nothing here is like are created at once; one already here in the same form is used; one that differs, or one the file only names, is handled as decisions says, and the call is refused with the preview's problems until every record that needs a decision has one. Entries go to Staged for review like any import, with both sides of a transfer filled in, and an entry already here by its origin is skipped rather than staged again. Deleted entries are not brought, and neither are reconciliations, whose entries wait in Staged. Preview first with `preview_ledger_file`. A file in several parts is sent a part at a time, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. With preferences file it replaces the settings this copy chose, and the timezone decides what today means, so confirm that with the person first; `set_preferences` puts them back.",
         inputSchema: ledgerFileAddInputSchema,
         outputSchema: mcpOutputSchema(ledgerFileAddResultSchema),
         // Destructive, not additive: `preferences: "file"` overwrites settings
@@ -2812,7 +3068,7 @@ export function createMcpServer(actor: Actor, scopes: Set<string>) {
       {
         title: "Move a Simple Balance file into this ledger",
         description:
-          "Move a Simple Balance file, or one part of one, straight into this ledger's books. Only while every transaction and waiting staged row here came from a Simple Balance file — a new ledger, or one part-way through a move; otherwise use `add_ledger_file`, and `preview_ledger_file` says which applies in move.qualifies. Records are created, used or decided as `add_ledger_file` does them, except that an account or category the file's transactions name has to come in; read movePlan from the preview for the choices. Every transaction is written, deleted ones written and deleted again, archived accounts arrive archived with their transactions in them, and the part carrying the file's balances is refused, writing nothing, if any account comes out different. Send the parts in order, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. Files exported a date range at a time are moved oldest first, each into the accounts the earlier ones brought. What it writes is undone only by deleting each transaction and record, so confirm with the person first; with preferences file it also replaces this copy's settings, which `set_preferences` puts back.",
+          "Move a Simple Balance file, or one part of one, straight into this ledger's books. Only while every transaction and waiting staged row here came from a Simple Balance file — a new ledger, or one part-way through a move; otherwise use `add_ledger_file`, and `preview_ledger_file` says which applies in move.qualifies. Records are created, used or decided as `add_ledger_file` does them, except that an account or category the file's transactions name has to come in; read movePlan from the preview for the choices. Every transaction is written, deleted ones written and deleted again, archived accounts arrive archived with their transactions in them, reconciliations come with what was ticked, and the part carrying the file's balances is refused, writing nothing, if any account comes out different. Send the parts in order, the same decisions with every part and a fresh idempotencyKey for each; sending a part again with its key returns what it did. Files exported a date range at a time are moved oldest first, each into the accounts the earlier ones brought. What it writes is undone only by deleting each transaction and record, so confirm with the person first; with preferences file it also replaces this copy's settings, which `set_preferences` puts back.",
         inputSchema: ledgerFileMoveInputSchema,
         outputSchema: mcpOutputSchema(ledgerFileMoveResultSchema),
         // Destructive for the add's reason, `preferences: "file"`, and for its

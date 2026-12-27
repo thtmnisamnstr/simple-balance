@@ -228,6 +228,10 @@ const VERSION_LEFT_ALONE = new Map([
     "A tick advancing a watermark is not a change to what they configured",
   ],
   [
+    "reconciliations.ts settleReconciliation reconciliations",
+    "The rest of a record the same move has just brought, once its entries are in. Nobody has read it at any version yet",
+  ],
+  [
     "saved-filters.ts rewriteSavedFilterTags savedFilters",
     "The merges' reason: a tag merged into another relabels what the filter names without changing what somebody saved",
   ],
@@ -566,7 +570,22 @@ describe("services.md's own counts", () => {
   });
 
   it("counts the places that open a transaction directly", () => {
-    const words = ["nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"];
+    const words = [
+      "nine",
+      "ten",
+      "eleven",
+      "twelve",
+      "thirteen",
+      "fourteen",
+      "fifteen",
+      "sixteen",
+      "seventeen",
+      "eighteen",
+      "nineteen",
+      "twenty",
+      "twenty-one",
+      "twenty-two",
+    ];
     let opened = 0;
     for (const file of files) {
       opened += (file.code.match(/(?:getDb\(\)|\bdb)\s*\.transaction\(/g) ?? []).length;

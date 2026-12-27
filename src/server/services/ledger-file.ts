@@ -121,6 +121,8 @@ import {
   importBatches,
   ledgerAccounts,
   postings,
+  reconciliationEntries,
+  reconciliations,
   recurrences,
   stagedTransactions,
   tags,
@@ -132,6 +134,7 @@ import {
   type BudgetPlanRow,
   type CategoryGroupRow,
   type CategoryRow,
+  type ReconciliationRow,
   type RecurrenceRow,
   type StagedTransactionRow,
   type TransactionLegRow,
@@ -161,6 +164,12 @@ import {
   writeAudit,
 } from "./helpers.js";
 import { getPreferences, setPreferences } from "./preferences.js";
+import {
+  bringReconciliation,
+  type FileTick,
+  settleReconciliation,
+  tickMovedEntries,
+} from "./reconciliations.js";
 import { createRecurrence, ruleOf } from "./recurrences.js";
 import { DRAFT_TAG_IDS } from "./staged-sql.js";
 import { insertImportedStages, withFreeze } from "./staging.js";
@@ -238,6 +247,10 @@ export type LedgerSnapshot = {
   readonly legs: ReadonlyMap<string, readonly TransactionLegRow[]>;
   /** For each live deposit and withdrawal, the counter-account kinds its postings net to non-zero on. */
   readonly postedSides: ReadonlyMap<string, readonly CounterKind[]>;
+  /** What each account was reconciled to and set to, oldest first. */
+  readonly reconciliations: ReadonlyMap<string, readonly ReconciliationRow[]>;
+  /** For each ticked entry, the statement's date by the account it is on. */
+  readonly ticks: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly staged: readonly StagedTransactionRow[];
   readonly history: readonly AuditRow[];
 };
@@ -456,6 +469,13 @@ async function readLedgerSnapshot(
     ? await readPostedSides(tx, actor, entryScope)
     : new Map<string, CounterKind[]>();
 
+  // Only with every entry there is: a reconciliation missing some of its own
+  // would say the account no longer agrees with its bank.
+  const agreed =
+    kinds.has("accounts") && kinds.has("entries") && !start && !selection.end
+      ? await readReconciliations(tx, actor)
+      : { reconciliations: new Map(), ticks: new Map() };
+
   const staged = kinds.has("staged")
     ? await tx
         .select()
@@ -520,9 +540,46 @@ async function readLedgerSnapshot(
     committedFrom,
     legs,
     postedSides,
+    ...agreed,
     staged,
     history,
   };
+}
+
+/** What this person's accounts were reconciled to, and which entry was ticked against which. */
+async function readReconciliations(
+  tx: DbTransaction,
+  actor: Actor,
+): Promise<Pick<LedgerSnapshot, "reconciliations" | "ticks">> {
+  const records = await tx
+    .select()
+    .from(reconciliations)
+    .where(eq(reconciliations.userId, actor.userId))
+    .orderBy(
+      asc(reconciliations.statementDate),
+      asc(reconciliations.finishedAt),
+      asc(reconciliations.id),
+    );
+  const byAccount = new Map<string, ReconciliationRow[]>();
+  for (const row of records) {
+    byAccount.set(row.accountId, [...(byAccount.get(row.accountId) ?? []), row]);
+  }
+  const dayOf = new Map(records.map((row) => [row.id, row.statementDate]));
+  const ticks = new Map<string, Map<string, string>>();
+  const ticked = await tx
+    .select({
+      entryId: reconciliationEntries.transactionId,
+      accountId: reconciliationEntries.accountId,
+      reconciliationId: reconciliationEntries.reconciliationId,
+    })
+    .from(reconciliationEntries)
+    .where(eq(reconciliationEntries.userId, actor.userId))
+    .orderBy(asc(reconciliationEntries.accountId));
+  for (const { entryId, accountId, reconciliationId } of ticked) {
+    const days = ticks.get(entryId) ?? new Map<string, string>();
+    ticks.set(entryId, days.set(accountId, dayOf.get(reconciliationId)!));
+  }
+  return { reconciliations: byAccount, ticks };
 }
 
 /**
@@ -945,6 +1002,7 @@ const STAGED_PASSTHROUGH = [
   "externalId",
   "destinationExternalId",
   "links",
+  "adjustment",
 ] as const;
 const STAGED_AMOUNTS = ["amount", "sourceAmount", "destinationAmount"] as const;
 
@@ -1034,15 +1092,25 @@ export function assembleLedgerFile(
     return Array.isArray(names) && !names.length ? {} : { tagNames: names };
   };
 
+  /**
+   * The origin, which is the entry's own id unless it arrived in a Simple
+   * Balance file: then it keeps the one it arrived with, so a ledger moved on a
+   * second time is still recognized by the copy it started in. One committed
+   * from a row that waited in Staged keeps the row's id, which is what every
+   * export written while it waited called it.
+   */
+  const originOf = (row: TransactionRow) =>
+    row.importOrigin ?? snapshot.committedFrom.get(row.id) ?? row.id;
+  /** Whether an account travels whole, so with what it was reconciled to. */
+  const travelsWhole = (id: string) => kinds.has("accounts") && (chosen === null || chosen.has(id));
+
   const entries = snapshot.entries.map((row) => {
     const draft = transactionToDraft(row, snapshot.legs.get(row.id) ?? []);
+    const reconciled = [...(snapshot.ticks.get(row.id) ?? [])].flatMap(([id, day]) =>
+      travelsWhole(id) ? [[accountKeys.get(id)!, day] as const] : [],
+    );
     const common = {
-      // The origin, which is the entry's own id unless it arrived in a Simple
-      // Balance file: then it keeps the one it arrived with, so a ledger moved
-      // on a second time is still recognized by the copy it started in. One
-      // committed from a row that waited in Staged keeps the row's id, which
-      // is what every export written while it waited called it.
-      id: row.importOrigin ?? snapshot.committedFrom.get(row.id) ?? row.id,
+      id: originOf(row),
       date: draft.date,
       payee: draft.payee,
       ...present("description", draft.description),
@@ -1050,6 +1118,7 @@ export function assembleLedgerFile(
       ...present("externalId", draft.externalId),
       ...tagged(draft),
       ...(draft.links?.length ? { links: draft.links } : {}),
+      ...(reconciled.length ? { reconciled: Object.fromEntries(reconciled) } : {}),
       ...present("template", template(draft.templateId)),
       ...(row.deletedAt === null ? {} : { deleted: true }),
       ...present("category", category(draft.categoryId)),
@@ -1079,6 +1148,7 @@ export function assembleLedgerFile(
       ...common,
       ...side,
       amount: draft.amount,
+      ...(draft.adjustment ? { adjustment: true } : {}),
       ...(legs ? { legs } : {}),
       ...present("postedAs", row.deletedAt === null ? postedAs(row.id, draft) : undefined),
     };
@@ -1315,9 +1385,9 @@ export function assembleLedgerFile(
   // Accounts last, for the same reason. Whole when every account was asked
   // for, whole for the ones somebody chose, and a reference for anything else
   // the file names — the far side of a transfer, most often.
+  const origins = new Map(snapshot.entries.map((row) => [row.id, originOf(row)]));
   const accountRecords = snapshot.accounts.flatMap((row) => {
-    const whole = kinds.has("accounts") && (chosen === null || chosen.has(row.id));
-    if (!whole) {
+    if (!travelsWhole(row.id)) {
       return named.accounts.has(row.id)
         ? [
             {
@@ -1331,6 +1401,7 @@ export function assembleLedgerFile(
         : [];
     }
     const archivedAt = row.archivedAt?.toISOString() ?? null;
+    const agreed = snapshot.reconciliations.get(row.id) ?? [];
     return [
       {
         key: accountKeys.get(row.id)!,
@@ -1352,6 +1423,17 @@ export function assembleLedgerFile(
             ? { date: start, amount: snapshot.carried?.get(row.id) }
             : null,
         ...(snapshot.balances ? { balance: snapshot.balances.get(row.id) } : {}),
+        ...(agreed.length
+          ? {
+              reconciliations: agreed.map((each) => ({
+                kind: each.kind,
+                statementDate: each.statementDate,
+                statementBalance: canonicalDecimal(each.statementBalance),
+                finishedAt: each.finishedAt?.toISOString() ?? null,
+                ...present("adjustment", origins.get(each.adjustmentId ?? "")),
+              })),
+            }
+          : {}),
       },
     ];
   });
@@ -1467,7 +1549,7 @@ function readPart(text: string): LedgerFile {
   const records = ledgerFileRecordCount(parsed.file);
   if (records > MAX_BULK_SELECTION_ENTRIES) {
     throw validationError(
-      `This part holds ${records.toLocaleString("en-US")} accounts, categories, groups, templates, recurring transactions and budgets, and one part holds at most ${MAX_BULK_SELECTION_ENTRIES.toLocaleString("en-US")}. Every part carries all of them, so leave some kinds out of the export, such as budgets or categories, to bring it under that.`,
+      `This part holds ${records.toLocaleString("en-US")} accounts, reconciliations, categories, groups, templates, recurring transactions and budgets, and one part holds at most ${MAX_BULK_SELECTION_ENTRIES.toLocaleString("en-US")}. Every part carries all of them, so leave some kinds out of the export, such as budgets or categories, to bring it under that.`,
       { limit: MAX_BULK_SELECTION_ENTRIES, count: records },
     );
   }
@@ -1855,7 +1937,7 @@ async function lockForPart(
 
 /** What one record a part wrote was, for the rest of the part and for a later try of it. */
 type RecordWritten =
-  | { readonly kind: "preferences" | "budget_entry" }
+  | { readonly kind: "preferences" | "budget_entry" | "reconciliation" }
   | {
       readonly kind: LedgerImportKind;
       readonly key: string;
@@ -2038,6 +2120,33 @@ function recordSteps(
       return { kind: "budget_entry" };
     });
 
+  // A move's alone. Written before the entries, so that each can be ticked as
+  // its part brings it, and settled once the last of them is in: until then
+  // there is nothing to say has changed. An account a plan has frozen takes no
+  // change, and this is one.
+  const frozen = new Set(
+    facts.here.accounts.flatMap((account) =>
+      account.detail === "full" && !account.inUse && account.archivedAt === null
+        ? [facts.here.ids.account[account.key]!]
+        : [],
+    ),
+  );
+  const reconciliationSteps = (
+    write: typeof bringReconciliation | typeof settleReconciliation,
+  ): RecordStep[] =>
+    file.accounts.flatMap((account) =>
+      (account.detail === "full" ? (account.reconciliations ?? []) : []).map(
+        (record): RecordStep =>
+          async (tx) => {
+            const target = ref("account", account.key);
+            if (target && "id" in target && !frozen.has(target.id)) {
+              await write(tx, actor, target.id, record, ADD_OPERATION);
+            }
+            return { kind: "reconciliation" };
+          },
+      ),
+    );
+
   const before = [...settings, ...groupSteps, ...categorySteps, ...accountSteps, ...templateSteps];
   const after = [...planSteps, ...entrySteps];
   if (move === null) return { first: [...before, ...recurrenceSteps, ...after], last: [] };
@@ -2046,7 +2155,10 @@ function recordSteps(
   // lands, and a row nobody imported waiting in Staged is exactly what ends a
   // ledger's taking the rest of the file straight into the books. The plan
   // says so on each, and counts them.
-  return { first: [...before, ...after], last: move.lastPart ? recurrenceSteps : [] };
+  return {
+    first: [...before, ...after, ...reconciliationSteps(bringReconciliation)],
+    last: move.lastPart ? [...recurrenceSteps, ...reconciliationSteps(settleReconciliation)] : [],
+  };
 }
 
 const openingDatesDecided = (decisions: readonly LedgerFileDecision[]) =>
@@ -2980,6 +3092,21 @@ export async function moveLedgerFile(
           },
         },
       );
+
+      // The ones already here too: a transfer comes with the first of two
+      // accounts' files, and is ticked on the other account by the second.
+      const ticks = file.entries.flatMap(({ id, reconciled }) =>
+        Object.entries(reconciled ?? {}).flatMap(([key, day]): FileTick[] => {
+          const target = ref("account", key);
+          return target && "id" in target ? [{ origin: id, account: target.id, day }] : [];
+        }),
+      );
+      for (const [index, chunk] of chunksOf(ticks).entries()) {
+        await batches.write(`ticks-${index}`, async (tx) => {
+          await lock(tx);
+          return tickMovedEntries(tx, actor, chunk);
+        });
+      }
 
       // The file's own staged rows, which stage again as they do in an add.
       const { importBatchId, staged, needsReview } = await stageFileRows(

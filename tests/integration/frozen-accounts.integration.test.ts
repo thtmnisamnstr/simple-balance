@@ -31,6 +31,15 @@ import {
   updateAccount,
 } from "../../src/server/services/accounts.js";
 import { mergePayees } from "../../src/server/services/payees.js";
+import {
+  discardReconciliation,
+  finishReconciliation,
+  listReconciliations,
+  setStatedBalance,
+  startReconciliation,
+  tickReconciliationEntries,
+  updateReconciliation,
+} from "../../src/server/services/reconciliations.js";
 import { getSummary } from "../../src/server/services/summary.js";
 import { deleteTag, listTags, mergeTags, updateTag } from "../../src/server/services/tags.js";
 import {
@@ -237,6 +246,37 @@ integration("a frozen account", () => {
     await expect(setTransactionDeleted(actor, entry.id, entry.version, true)).rejects.toThrow(
       /"Fourth" is frozen/,
     );
+  });
+
+  it("refuses to be reconciled or given a balance, and shows what was agreed", async () => {
+    await paidUntil(new Date("2099-01-01"));
+    const { id } = await startReconciliation(actor, ids.Fourth!, {
+      statementDate: "2026-01-31",
+      statementBalance: "480",
+    });
+    await paidUntil(null);
+    const [listed] = (await listReconciliations(actor, ids.Fourth!)).items;
+    expect(listed).toMatchObject({ id, difference: "-20" });
+    for (const attempt of [
+      () => tickReconciliationEntries(actor, id, { ticked: true, all: true }),
+      () => updateReconciliation(actor, id, { expectedVersion: 1, statementBalance: "500" }),
+      () =>
+        finishReconciliation(actor, id, {
+          expectedVersion: 1,
+          difference: "-20",
+          adjust: true,
+          idempotencyKey: nextKey(),
+        }),
+      () =>
+        startReconciliation(actor, ids.Fourth!, {
+          statementDate: "2026-02-28",
+          statementBalance: "480",
+        }),
+      () => setStatedBalance(actor, ids.Fourth!, { balance: "480", idempotencyKey: nextKey() }),
+      () => discardReconciliation(actor, id, 1),
+    ]) {
+      await expect(attempt()).rejects.toThrow(/"Fourth" is frozen/);
+    }
   });
 
   it("refuses an edit that moves an entry off it", async () => {

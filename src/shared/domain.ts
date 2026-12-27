@@ -50,7 +50,13 @@ export type UserAccountType = (typeof userAccountTypes)[number];
 export type AccountType = (typeof accountTypes)[number];
 
 /** Which side of the books a server-owned counter-account represents. */
-export const systemAccountKinds = ["income", "expense", "exchange", "equity"] as const;
+export const systemAccountKinds = [
+  "income",
+  "expense",
+  "exchange",
+  "equity",
+  "adjustment",
+] as const;
 export type SystemAccountKind = (typeof systemAccountKinds)[number];
 
 export const accountTypeLabels: Record<UserAccountType, string> = {
@@ -856,6 +862,20 @@ const transactionCommon = {
   ...transactionShapeCommon,
 };
 
+/**
+ * Whether an entry is there to make a balance right.
+ *
+ * On a deposit and a withdrawal only: a transfer's other half is an account
+ * somebody owns, so there is nothing left to say about it. `resolveOtherHalf`
+ * in `adjustment.ts` is what it does.
+ */
+const adjustmentField = z
+  .boolean()
+  .optional()
+  .describe(
+    "true for an entry that only makes a balance right, such as the difference left when an account was reconciled. With no category and no legs it counts as neither income nor spending: its other half goes to Balance adjustments. Filed under a category, or split, it counts as that category says, and taking the category off puts it back. Leave the field out of an edit to keep what the entry says.",
+  );
+
 const depositDraftSchema = z
   .object({
     type: z
@@ -868,6 +888,7 @@ const depositDraftSchema = z
       "Where the money landed: a deposit's account, or a transfer's destination. Its currency is the currency the money arrived in, so a transfer whose two accounts differ in currency is refused without destinationAmount.",
     ),
     amount: positiveDecimalStringSchema,
+    adjustment: adjustmentField,
   })
   .superRefine(checkTransactionLegs);
 
@@ -883,6 +904,7 @@ const withdrawalDraftSchema = z
       "Where the money came from: a withdrawal's account, or a transfer's source, whose currency sourceAmount is in. A transfer's two accounts must differ.",
     ),
     amount: positiveDecimalStringSchema,
+    adjustment: adjustmentField,
   })
   .superRefine(checkTransactionLegs);
 
@@ -1035,6 +1057,12 @@ const stagedDraftSchema = z
       .optional()
       .describe(
         "What arrived in the destination account, in that account's currency. A cross-currency transfer cannot commit without it, which is the most common reason a row waits here.",
+      ),
+    adjustment: z
+      .unknown()
+      .optional()
+      .describe(
+        "true for a row that only makes a balance right, as on a committed deposit or withdrawal. With no category it commits as neither income nor spending.",
       ),
     legs: z
       .unknown()
@@ -2630,7 +2658,7 @@ export const listQuerySchema = dateRangeSchema.extend({
   accountIds: accountSetSchema.describe("Only rows touching any of these accounts."),
   categoryId: uuid().optional().describe("Only rows filed under this category."),
   uncategorized: laterQueryBoolean.describe(
-    "Only rows nobody has filed: a deposit or withdrawal with no category, or a split with a part that has none. A transfer is never one, because it is filed under nothing. False, or left out, narrows nothing.",
+    "Only rows nobody has filed: a deposit or withdrawal with no category, or a split with a part that has none. A transfer is never one, because it is filed under nothing, and neither is a balance adjustment, which is waiting for no category. False, or left out, narrows nothing.",
   ),
   tagIds: tagSetSchema.describe(
     "Only rows carrying any of these tags, on the entry or on one part of a split.",
@@ -2917,6 +2945,18 @@ export const bulkTransactionFilterSelectionRequestSchema = z
     }
   });
 
+export const accountDatesSchema = z
+  .object({ accountId: uuid(), earliest: isoDateSchema, latest: isoDateSchema })
+  .strict();
+
+/** What a write did that somebody may not have meant. Never a refusal: it is written all the same. */
+export const warningsSchema = z
+  .array(z.string())
+  .optional()
+  .describe(
+    "Said only where this changed what an account held on a day somebody had reconciled it to, or set its balance for. The change is made: tell the person, in these words.",
+  );
+
 export const bulkTransactionSelectionSnapshotSchema = z
   .object({
     count: z.number().int().nonnegative(),
@@ -2936,6 +2976,11 @@ export const bulkTransactionSelectionSnapshotSchema = z
     frozenAccounts: z
       .array(z.object({ id: uuid(), name: z.string() }).strict())
       .describe("The frozen accounts those are on."),
+    accountDates: z
+      .array(accountDatesSchema)
+      .describe(
+        "The accounts they are on, with the first and last day on each. An edit or a delete reaching back to a day an account was reconciled to changes what it held then.",
+      ),
   })
   .strict();
 
@@ -3057,6 +3102,7 @@ export const bulkTransactionEditResultSchema = z
     currencies: z.array(currencyCodeSchema),
     itemsTruncated: z.boolean(),
     items: z.array(bulkTransactionEditItemSchema),
+    warnings: warningsSchema,
   })
   .strict();
 
@@ -3353,6 +3399,7 @@ export type TransferJoin = {
   transfer: { kind: DuplicateSideKind; id: string; version: number };
   from: JoinedHalf;
   to: JoinedHalf;
+  warnings?: string[];
 };
 
 export type ProposalCommitResult = {

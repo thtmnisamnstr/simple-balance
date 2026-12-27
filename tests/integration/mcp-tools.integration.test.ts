@@ -623,6 +623,12 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       other: { kind: "staged", id: halves[1]!.id, expectedVersion: halves[1]!.version },
       idempotencyKey: "sweep-join",
     })) as { id: string };
+    const reconciliation = (await call("start_reconciliation", {
+      id: savingsId,
+      statementDate: "2026-01-31",
+      statementBalance: "0",
+      idempotencyKey: "sweep-reconcile",
+    })) as { id: string };
 
     // The preview reads a file, so it is handed the one the export just wrote.
     const exported = (await call("export_ledger_file", { kinds: ["accounts", "entries"] })) as {
@@ -640,6 +646,9 @@ describe.skipIf(!connection)("every tool answers over a real connection", () => 
       get_report: { report: "net-worth" },
       get_report_entries: { report: "categories" },
       get_account_statement: { id: accountId },
+      list_reconciliations: { id: savingsId },
+      get_reconciliation: { id: reconciliation.id },
+      list_reconciliation_entries: { id: reconciliation.id },
       get_category: { id: categoryId },
       get_transaction: { id: transaction.id },
       get_staged_transaction: { id: staged.id },

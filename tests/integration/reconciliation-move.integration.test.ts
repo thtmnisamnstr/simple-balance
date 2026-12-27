@@ -1,0 +1,319 @@
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Actor, TransactionDraft } from "../../src/shared/domain.js";
+import {
+  defaultLedgerFileKinds,
+  type LedgerFile,
+  parseLedgerFileText,
+  serializeLedgerFile,
+  splitLedgerFile,
+} from "../../src/shared/ledger-file.js";
+import { getDb } from "../../src/server/db/client.js";
+import { user } from "../../src/server/db/schema.js";
+import { createAccount, listAccounts } from "../../src/server/services/accounts.js";
+import {
+  addLedgerFile,
+  exportLedgerFile,
+  moveLedgerFile,
+  previewLedgerFile,
+} from "../../src/server/services/ledger-file.js";
+import {
+  finishReconciliation,
+  getReconciliation,
+  listReconciliationEntries,
+  listReconciliations,
+  setStatedBalance,
+  startReconciliation,
+  tickReconciliationEntries,
+} from "../../src/server/services/reconciliations.js";
+import { listStages } from "../../src/server/services/staging.js";
+import {
+  createTransaction,
+  getTransaction,
+  listTransactions,
+  setTransactionDeleted,
+} from "../../src/server/services/transactions.js";
+import { scratchDatabase } from "./support/scratch-database.js";
+
+const integration = describe.skipIf(!process.env.TEST_DATABASE_URL);
+const database = scratchDatabase("reconcile_move");
+const key = () => randomUUID();
+const kinds = defaultLedgerFileKinds.filter((kind) => kind !== "history");
+
+let source: Actor;
+let copy: Actor;
+let checking: string;
+let savings: string;
+
+const person = async (): Promise<Actor> => {
+  const id = randomUUID();
+  await getDb()
+    .insert(user)
+    .values({ id, name: id, email: `${id}@example.com`, emailVerified: true });
+  return { userId: id, source: "web" };
+};
+const open = async (name: string, openingBalance: string) =>
+  (
+    await createAccount(source, {
+      name,
+      type: "checking",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance,
+    })
+  ).id;
+const enter = async (draft: Record<string, unknown>) =>
+  (
+    await createTransaction(
+      source,
+      { payee: "Someone", description: null, ...draft } as TransactionDraft,
+      key(),
+      true,
+    )
+  ).id;
+const spend = (amount: string, date: string) =>
+  enter({ type: "withdrawal", date, amount, fromAccountId: checking });
+
+/** Reconciles an account of the source's to a day, ticking the entries named. */
+const reconcile = async (
+  accountId: string,
+  statementDate: string,
+  statementBalance: string,
+  ticked: readonly string[],
+) => {
+  const { id } = await startReconciliation(source, accountId, { statementDate, statementBalance });
+  await tickReconciliationEntries(source, id, { ticked: true, transactionIds: ticked });
+  const { version, difference } = await getReconciliation(source, id);
+  await finishReconciliation(source, id, {
+    expectedVersion: version,
+    difference,
+    adjust: difference !== "0",
+    idempotencyKey: key(),
+  });
+  return id;
+};
+
+const exportOf = async (selection: Record<string, unknown> = {}) => {
+  const { ledgerFile } = await exportLedgerFile(
+    source,
+    { kinds, ...selection },
+    { maxRows: 100_000, maxContentBytes: 100_000_000 },
+  );
+  const parsed = parseLedgerFileText(ledgerFile);
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+  return parsed.file;
+};
+const move = (file: LedgerFile, part = { index: 1, count: 1 }) =>
+  moveLedgerFile(copy, {
+    ledgerFile: serializeLedgerFile(file),
+    fileName: "ledger.json",
+    idempotencyKey: key(),
+    part,
+  });
+
+/** What a person sees of one account's records, with nothing of either ledger's own in it. */
+const seen = async (actor: Actor, name: string) => {
+  const account = (await listAccounts(actor)).find((each) => each.name === name)!;
+  const { items } = await listReconciliations(actor, account.id);
+  return Promise.all(
+    items.map(async (record) => {
+      const detail = await getReconciliation(actor, record.id);
+      const entries = await listReconciliationEntries(actor, record.id, { ticked: "true" });
+      return {
+        kind: record.kind,
+        statementDate: record.statementDate,
+        statementBalance: record.statementBalance,
+        finishedAt: record.finishedAt,
+        difference: record.difference,
+        adjustment: record.adjustmentId
+          ? (await getTransaction(actor, record.adjustmentId)).payee
+          : null,
+        ticked: entries.items.map(({ date, amount }) => `${date} ${amount}`),
+        changes: detail.changes,
+      };
+    }),
+  );
+};
+
+integration("moving a ledger that has been reconciled", () => {
+  beforeAll(database.create, 60_000);
+  afterAll(database.drop, 60_000);
+  beforeEach(async () => {
+    source = await person();
+    copy = await person();
+    checking = await open("Checking", "1000");
+    savings = await open("Savings", "0");
+  });
+
+  /** Two statements, an open one, a balance that was set, a transfer on each side of it. */
+  const kept = async () => {
+    const transfer = await enter({
+      type: "transfer",
+      date: "2026-10-05",
+      sourceAmount: "100",
+      fromAccountId: checking,
+      toAccountId: savings,
+    });
+    const october = await spend("40", "2026-10-10");
+    await reconcile(checking, "2026-10-31", "850", [transfer, october]);
+    await reconcile(savings, "2026-10-20", "100", [transfer]);
+    const november = await spend("20", "2026-11-10");
+    await setStatedBalance(source, savings, {
+      balance: "103",
+      date: "2026-11-15",
+      idempotencyKey: key(),
+    });
+    const { id } = await startReconciliation(source, checking, {
+      statementDate: "2026-11-30",
+      statementBalance: "830",
+    });
+    await tickReconciliationEntries(source, id, { ticked: true, transactionIds: [november] });
+    await spend("7", "2026-12-01");
+  };
+
+  it("brings the statements, the ticks and the balances somebody set, as they stood", async () => {
+    await kept();
+    const before = {
+      checking: await seen(source, "Checking"),
+      savings: await seen(source, "Savings"),
+    };
+    expect(before.checking).toMatchObject([
+      {
+        statementDate: "2026-11-30",
+        finishedAt: null,
+        ticked: ["2026-11-10 -20"],
+        difference: "0",
+      },
+      {
+        statementDate: "2026-10-31",
+        adjustment: "Balance adjustment",
+        ticked: ["2026-10-05 -100", "2026-10-10 -40", "2026-10-31 -10"],
+        changes: { count: 0 },
+      },
+    ]);
+    const file = await exportOf();
+    expect(
+      (await previewLedgerFile(copy, { ledgerFile: serializeLedgerFile(file) })).movePlan.rows,
+    ).toMatchObject({ reconciliations: 4 });
+    await move(file);
+    expect(await seen(copy, "Checking")).toEqual(before.checking);
+    expect(await seen(copy, "Savings")).toEqual(before.savings);
+    const agreed = async (actor: Actor) =>
+      (await listAccounts(actor)).map(
+        ({ name, balance, reconciledTo, balanceSetTo, unreconciledCount }) => ({
+          name,
+          balance,
+          reconciledTo,
+          balanceSetTo,
+          unreconciledCount,
+        }),
+      );
+    expect(await agreed(copy)).toEqual(await agreed(source));
+
+    // Sent again under another key, as one whose key has expired is.
+    await move(file);
+    expect(await seen(copy, "Checking")).toEqual(before.checking);
+
+    // What changes from here on is told as it is anywhere.
+    const { items } = await listTransactions(copy, { limit: 100 });
+    const spent = items.find((entry) => entry.date === "2026-10-10")!;
+    await setTransactionDeleted(copy, spent.id, spent.version, true);
+    expect((await seen(copy, "Checking"))[1]).toMatchObject({
+      difference: "-40",
+      changes: { count: 1, rows: [{ was: { amount: "-40", date: "2026-10-10" }, is: null }] },
+    });
+  });
+
+  it("does the same in parts, however the entries fall between them", async () => {
+    await kept();
+    const file = await exportOf();
+    const split = splitLedgerFile(file, { maxRows: 2, maxBytes: 1_000_000 });
+    if (!split.ok) throw new Error(split.message);
+    expect(split.parts.length).toBeGreaterThan(2);
+    for (const [index, part] of split.parts.entries()) {
+      await move(part, { index: index + 1, count: split.parts.length });
+      // Half of a ledger is not a ledger that has changed.
+      for (const record of await seenLoosely(copy)) expect(record.changes.count).toBe(0);
+    }
+    expect(await seen(copy, "Checking")).toEqual(await seen(source, "Checking"));
+    expect(await seen(copy, "Savings")).toEqual(await seen(source, "Savings"));
+  });
+
+  it("ticks a transfer on its second account when that account's file comes after", async () => {
+    await kept();
+    for (const accountId of [checking, savings]) {
+      const file = await exportOf({
+        kinds: ["accounts", "categories", "entries", "deletedEntries"],
+        accountIds: [accountId],
+      });
+      const other = accountId === checking ? "Savings" : "Checking";
+      expect(file.accounts.find((account) => account.name === other)?.detail).toBe("reference");
+      await moveLedgerFile(copy, {
+        ledgerFile: serializeLedgerFile(file),
+        fileName: "ledger.json",
+        idempotencyKey: key(),
+        // Only the first file names an account that is not here yet.
+        decisions:
+          accountId === checking
+            ? [{ kind: "account", key: other, action: "create", openingDate: "2026-01-01" }]
+            : [],
+      });
+    }
+    const on = async (name: string) =>
+      (await seen(copy, name)).map(({ statementDate, ticked }) => ({ statementDate, ticked }));
+    const there = async (name: string) =>
+      (await seen(source, name)).map(({ statementDate, ticked }) => ({ statementDate, ticked }));
+    expect(await on("Checking")).toEqual(await there("Checking"));
+    expect(await on("Savings")).toEqual(await there("Savings"));
+  });
+
+  it("leaves them out of a file with a date range, and of an add", async () => {
+    await kept();
+    const ranged = await exportOf({ end: "2026-11-30" });
+    expect(JSON.stringify(ranged)).not.toContain("reconcil");
+    const file = await exportOf();
+    const added = await addLedgerFile(copy, {
+      ledgerFile: serializeLedgerFile(file),
+      fileName: "ledger.json",
+      idempotencyKey: key(),
+    });
+    expect(added.plan.rows.reconciliations).toBe(4);
+    const { rows } = await getDb().execute(
+      sql`select 1 from reconciliation where user_id = ${copy.userId}`,
+    );
+    expect(rows).toEqual([]);
+    // The adjusting entry is still one when it is committed.
+    const { items } = await listStages(copy, { limit: 100 });
+    expect(
+      items.filter(({ draft }) => (draft as { adjustment?: boolean }).adjustment),
+    ).toHaveLength(2);
+  });
+
+  it("keeps a record that does not add up as it is, and an adjustment whose entry was deleted", async () => {
+    const first = await spend("40", "2026-10-10");
+    const id = await reconcile(checking, "2026-10-31", "950", [first]);
+    const { adjustmentId } = await getReconciliation(source, id);
+    const entry = await getTransaction(source, adjustmentId!);
+    await setTransactionDeleted(source, entry.id, entry.version, true);
+    const whole = await exportOf();
+    await move(whole);
+    expect(await seen(copy, "Checking")).toMatchObject([
+      { difference: "-10", changes: { count: 0 } },
+    ]);
+
+    copy = await person();
+    await move(await exportOf({ kinds: kinds.filter((kind) => kind !== "deletedEntries") }));
+    expect(await seen(copy, "Checking")).toMatchObject([{ difference: "-10", adjustment: null }]);
+  });
+});
+
+/** Every record there is, with what has changed on it. */
+const seenLoosely = async (actor: Actor) => {
+  const records = await Promise.all(
+    (await listAccounts(actor)).map(({ id }) => listReconciliations(actor, id)),
+  );
+  return Promise.all(
+    records.flatMap(({ items }) => items).map((record) => getReconciliation(actor, record.id)),
+  );
+};

@@ -72,7 +72,8 @@ export const draftCarriesTag = (
  *
  * `unfiled` asks the same of a draft that can be offered a category, and reads
  * a name the same way: a category nothing here answers to yet is still somebody
- * saying. A suggestion is not, so a row showing one is here.
+ * saying. A suggestion is not, so a row showing one is here. A balance
+ * adjustment is waiting for nobody, so it is not.
  */
 export const draftUncategorized = (draft: AnyPgColumn) => {
   const legs = sql`case
@@ -86,7 +87,9 @@ export const draftUncategorized = (draft: AnyPgColumn) => {
   return sql`(
     coalesce(${draft} ->> 'type', '') <> 'transfer'
     and case
-      when jsonb_array_length(${legs}) = 0 then ${unsaid(sql`${draft}`)}
+      when jsonb_array_length(${legs}) = 0
+        then ${unsaid(sql`${draft}`)}
+          and coalesce(${draft} ->> 'adjustment', '') <> 'true'
       else exists (
         select 1 from jsonb_array_elements(${legs}) as leg where ${unsaid(sql`leg`)}
       )

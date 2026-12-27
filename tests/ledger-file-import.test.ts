@@ -209,6 +209,7 @@ describe("records nothing here is like", () => {
       stagedAlreadyHere: 1,
       // Five live entries, two already here; two staged rows, one already here.
       toStage: 4,
+      reconciliations: 0,
       postedAsDiffers: 1,
     });
     expect(record(result, "account", "Checking").rows).toBe(7);

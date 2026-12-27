@@ -71,6 +71,7 @@ type Seed = {
   tag: Record_;
   proposal: { id: string };
   join: { id: string; transfer: Record_ };
+  reconciliation: Record_;
   clientId: string;
   draft: Record<string, unknown>;
 };
@@ -92,6 +93,40 @@ const PROBES: Record<string, Probe> = {
   "GET /api/v1/accounts/:id/balances": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/register": (seed) => ({ id: seed.account.id }),
   "GET /api/v1/accounts/:id/statement": (seed) => ({ id: seed.account.id }),
+  "GET /api/v1/accounts/:id/reconciliations": (seed) => ({ id: seed.account.id }),
+  "POST /api/v1/accounts/:id/reconciliations": (seed) => ({
+    id: seed.account.id,
+    body: { statementDate: "2026-03-31", statementBalance: "1" },
+  }),
+  "POST /api/v1/accounts/:id/stated-balances": (seed) => ({
+    id: seed.account.id,
+    body: { balance: "1", date: "2026-03-31", idempotencyKey: "tenant-routes-balance" },
+  }),
+  "GET /api/v1/reconciliations/:id": (seed) => ({ id: seed.reconciliation.id }),
+  "PUT /api/v1/reconciliations/:id": (seed) => ({
+    id: seed.reconciliation.id,
+    body: { statementBalance: "1", expectedVersion: seed.reconciliation.version },
+  }),
+  "DELETE /api/v1/reconciliations/:id": (seed) => versioned(seed.reconciliation),
+  "GET /api/v1/reconciliations/:id/entries": (seed) => ({ id: seed.reconciliation.id }),
+  "PUT /api/v1/reconciliations/:id/entries": (seed) => ({
+    id: seed.reconciliation.id,
+    body: { ticked: true, all: true },
+  }),
+  "POST /api/v1/reconciliations/:id/finished": (seed) => ({
+    id: seed.reconciliation.id,
+    body: {
+      expectedVersion: seed.reconciliation.version,
+      difference: "-50",
+      adjust: true,
+      idempotencyKey: "tenant-routes-finish",
+    },
+  }),
+  "DELETE /api/v1/reconciliations/:id/finished": (seed) => versioned(seed.reconciliation),
+  "PUT /api/v1/reconciliations/:id/adjustment": (seed) => ({
+    id: seed.reconciliation.id,
+    body: { expectedVersion: seed.reconciliation.version, difference: "-50" },
+  }),
   "PUT /api/v1/saved-filters/:id": (seed) => ({
     id: seed.savedFilter.id,
     body: { name: "Taken over", expectedVersion: seed.savedFilter.version },
@@ -387,6 +422,15 @@ integration("another person's record, by every route that names one", () => {
       idempotencyKey: "tenant-routes-join",
     });
 
+    // A difference left, so a finish that reached across would post an entry.
+    const reconciliation = await created<Record_>(
+      `/api/v1/accounts/${account.id}/reconciliations`,
+      {
+        statementDate: "2026-02-28",
+        statementBalance: "950",
+      },
+    );
+
     // An agent connected to the first person, which only the OAuth flow makes,
     // so its three rows are written directly as that flow would leave them.
     const clientId = "tenant-routes-agent";
@@ -407,6 +451,7 @@ integration("another person's record, by every route that names one", () => {
       tag,
       proposal,
       join,
+      reconciliation,
       clientId,
       draft,
     };
@@ -465,6 +510,10 @@ integration("another person's record, by every route that names one", () => {
     expect(await versionOf(`/api/v1/transaction-templates/${seed.template.id}`)).toBe(
       seed.template.version,
     );
+    // The whole of it, because a tick or an entry posted leaves the version alone.
+    expect(
+      await (await request("owner", `/api/v1/reconciliations/${seed.reconciliation.id}`)).json(),
+    ).toMatchObject(seed.reconciliation);
     const tags = (await (await request("owner", "/api/v1/tags")).json()) as { items: Record_[] };
     expect(tags.items).toEqual([seed.tag]);
     const groups = (await (await request("owner", "/api/v1/category-groups")).json()) as Record_[];

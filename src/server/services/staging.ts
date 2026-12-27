@@ -91,6 +91,7 @@ import {
   NOTHING_FROZEN,
   readAccountFreeze,
 } from "./accounts.js";
+import { agreedAccountWarnings } from "./agreed-balances.js";
 import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
 import {
   categoryKindsHere,
@@ -1992,6 +1993,9 @@ export async function commitStages(
           const suggestedCategory = suggested.get(row.id);
           return { stagedId: row.id, draft, ...(suggestedCategory && { suggestedCategory }) };
         }),
+        ...(await read((tx) =>
+          agreedAccountWarnings(tx, actor, { drafts: checked.map(({ draft }) => draft) }),
+        )),
       };
     });
   }
@@ -2051,7 +2055,11 @@ export async function commitStages(
       // the request named the rows, which is the order this reply always had.
       const requested = new Map(parsed.stagedIds.map((stagedId, index) => [stagedId, index]));
       committed.sort((a, b) => requested.get(a.stagedId)! - requested.get(b.stagedId)!);
-      return { committed };
+      const ids = committed.map((row) => row.transactionId);
+      return {
+        committed,
+        ...(await batches.read((tx) => agreedAccountWarnings(tx, actor, { ids }))),
+      };
     },
   );
   return answer;

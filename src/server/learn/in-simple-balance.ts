@@ -249,13 +249,18 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Compare the closing balance",
-      tools: ["get_account_register", "get_account_balances"],
-      how: "The balance after the last row on or before the statement's closing date, or `get_account_balances` with `end` on that date.",
+      tools: [
+        "list_reconciliations",
+        "start_reconciliation",
+        "tick_reconciliation_entries",
+        "finish_reconciliation",
+      ],
+      how: "`start_reconciliation` with the statement's `statementDate` and `statementBalance`, which `offer` from `list_reconciliations` may already know from the file; then `tick_reconciliation_entries` until `difference` is 0, and `finish_reconciliation`. This is Reconcile account on the account's page, and it keeps what the guide's comparison only looks at.",
     },
     {
       step: "Find where it went wrong",
-      tools: ["get_account_register"],
-      how: "Read down the rows until the running balance stops matching the bank's; that row is the one to fix.",
+      tools: ["get_reconciliation", "list_reconciliation_entries", "get_account_register"],
+      how: "`waiting` and `thrownOut` on `get_reconciliation` are what the bank's file has and the books do not, and `list_reconciliation_entries` with `inFile` false is the other way round. With no file, read down `get_account_register` until the running balance stops matching the bank's; that row is the one to fix.",
     },
     {
       step: "Fix it and keep the history",

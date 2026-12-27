@@ -479,10 +479,77 @@ describe("an entry", () => {
     );
   });
 
+  it("is a balance adjustment only as `true`, and never as a transfer", () => {
+    const { entries } = read(wholeLedger());
+    const deposit = entries.findIndex((entry) => entry.type === "deposit");
+    const transfer = entries.findIndex((entry) => entry.type === "transfer");
+    const marked = (at: number, value: boolean) =>
+      edit(read(wholeLedger()), `entries.${at}.adjustment`, value);
+    expect(throughText(marked(deposit, true)).entries[deposit]).toMatchObject({
+      adjustment: true,
+    });
+    expect(refusals(marked(deposit, false))[0]?.field).toBe(`entries.${deposit}.adjustment`);
+    expect(refusals(marked(transfer, true))[0]?.message).toContain('"adjustment" is not part of');
+  });
+
   it("is deleted only as `true`, never as `false`", () => {
     expect(refusals(edit(wholeLedger(), "entries.0.deleted", false))[0]?.field).toBe(
       "entries.0.deleted",
     );
+  });
+});
+
+describe("a reconciliation", () => {
+  const november = {
+    kind: "statement",
+    statementDate: "2026-11-30",
+    statementBalance: "940.5",
+    finishedAt: "2026-12-02T10:00:00.000Z",
+  };
+  const october = { ...november, statementDate: "2026-10-31", finishedAt: null };
+  const stated = { ...november, kind: "stated", adjustment: origin(0) };
+  const ledger = read(wholeLedger());
+  const accountKey = ledger.accounts[0]!.key;
+  const on = (records: unknown) => edit(ledger, "accounts.0.reconciliations", records);
+  const entryOn = ledger.entries.findIndex(
+    (entry) => entry.type === "withdrawal" && entry.from === accountKey,
+  );
+
+  it("is on its account, with its ticks on the entries, and survives being written out", () => {
+    const file = throughText(
+      edit(on([october, november, stated]), `entries.${entryOn}.reconciled`, {
+        [accountKey]: "2026-11-30",
+      }),
+    );
+    expect(file.accounts[0]).toMatchObject({ reconciliations: [october, november, stated] });
+    expect(file.entries[entryOn]!.reconciled).toEqual({ [accountKey]: "2026-11-30" });
+  });
+
+  it("is one to a day, and one open at a time, and a balance that was set is never open", () => {
+    const fields = (records: unknown) => refusals(on(records)).map(({ field }) => field);
+    const at = (field: string) => [`accounts.0.reconciliations.${field}`];
+    expect(fields([november, november])).toEqual(at("1.statementDate"));
+    expect(fields([october, { ...november, finishedAt: null }])).toEqual(at("1.finishedAt"));
+    expect(fields([{ ...stated, finishedAt: null }])).toEqual(at("0.finishedAt"));
+    expect(throughText(on([stated, stated])).accounts).toHaveLength(ledger.accounts.length);
+  });
+
+  it("is named by an entry only where the entry is on the account and the statement is here", () => {
+    const messages = (reconciled: unknown) =>
+      refusals(edit(on([november]), `entries.${entryOn}.reconciled`, reconciled)).map(
+        ({ message }) => message,
+      );
+    expect(messages({ Nowhere: "2026-11-30" })).toEqual([
+      'This entry is not on an account with the key "Nowhere".',
+    ]);
+    expect(messages({ [accountKey]: "2026-10-31" })).toEqual([
+      `"${accountKey}" has no reconciliation to 2026-10-31 in this file.`,
+    ]);
+  });
+
+  it("travels only with every entry on its account", () => {
+    const ranged = edit(on([november]), "scope.end", "2030-01-01");
+    expect(refusals(ranged).map(({ field }) => field)).toContain("accounts.0.reconciliations");
   });
 });
 

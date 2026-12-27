@@ -39,10 +39,28 @@ export type InterpretedRow = {
 /** One part of `StatementRow.split`, its amount signed as the row's is. */
 export type SplitPart = { category: string; amount: string; note: string };
 
+/** The days an account's lines run over, and the balance its bank gave. */
+export type CoveredAccount = {
+  from: string | null;
+  through: string | null;
+  balance?: { date: string; amount: string };
+};
+
+export function coverDay(covered: Map<string, CoveredAccount>, name: string, date: string | null) {
+  const key = normalizeHumanName(name);
+  const days = covered.get(key) ?? { from: null, through: null };
+  if (date) {
+    if (!days.from || date < days.from) days.from = date;
+    if (!days.through || date > days.through) days.through = date;
+  }
+  covered.set(key, days);
+}
+
 export type InterpretedStatement = {
   rows: InterpretedRow[];
   /** What each account held before its first line, by normalized name. */
   openings: Map<string, { date: string | null; amount: string }>;
+  covered: Map<string, CoveredAccount>;
   /** What an OFX says each account is beside its number, by normalized name. */
   kinds: Map<string, string>;
   dateFormats: CsvDateFormat[];
@@ -246,6 +264,7 @@ export function interpretStatement(
     accounts.flatMap(({ name }) => (shared.has(name) ? [] : [normalizeHumanName(name)])),
   );
   const rows: InterpretedRow[] = [];
+  const covered: InterpretedStatement["covered"] = new Map();
   /** Rows by the account whose statement they are on, which may name another. */
   const halves: Half[] = [];
 
@@ -253,6 +272,7 @@ export function interpretStatement(
     const place = line.account === null ? null : accounts[line.account]!;
     const problems: StatementProblem[] = [];
     const date = line.date ? dayOf(line.date) : null;
+    coverDay(covered, place?.name ?? "", date);
     if (!date) {
       problems.push({
         field: "date",
@@ -327,9 +347,17 @@ export function interpretStatement(
     if (!amount) continue;
     openings.set(normalizeHumanName(name), { date: dayOf(opening.date), amount });
   }
+  for (const { name, closing } of accounts) {
+    const [amount, date] = closing ? [amountOf(closing.amount), dayOf(closing.date)] : [];
+    // What a file of ours says is what the books said, and no bank's word.
+    if (!amount || !date || own) continue;
+    coverDay(covered, name, null);
+    covered.get(normalizeHumanName(name))!.balance = { date, amount };
+  }
   return {
     rows: rows.flatMap((row) => (dropped.has(row) ? [] : [sourceFirst(row, own)])),
     openings,
+    covered,
     kinds,
     dateFormats: dates?.ways ?? [],
     decimalSeparators: amounts?.ways ?? [],

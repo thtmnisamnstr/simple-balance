@@ -172,6 +172,36 @@ const SECOND_AUDIENCE = [
       "which is a menu item in the browser and, for an agent, a tool and the id it takes.",
   },
   {
+    where: "src/server/services/reconciliations.ts",
+    declaration: "assertTickable",
+    raises: "notFound",
+    times: 1,
+    because:
+      "Entries that cannot be ticked against this statement. A person sees them leave the list " +
+      "when it is read again; an agent named them by id, so it is told which ones, the three " +
+      "reasons there are, and the call whose ids can be ticked.",
+  },
+  {
+    where: "src/server/services/reconciliations.ts",
+    declaration: "assertSameDifference",
+    raises: "conflict",
+    times: 1,
+    because:
+      "A difference that moved after it was read. The page reads the record again by itself " +
+      "and shows the new one; an agent is told where the new figure is, and to put it to the " +
+      "person before sending it.",
+  },
+  {
+    where: "src/server/services/reconciliations.ts",
+    declaration: "finishReconciliation",
+    raises: "validationError",
+    times: 1,
+    because:
+      "Finishing with a difference left. The page asks about it in a dialog, so a person meets " +
+      "this only by another tab; an agent is told the field that posts an adjusting entry, and " +
+      "that it is the person who asks for one.",
+  },
+  {
     where: "src/server/services/billing.ts",
     declaration: "closeBillingForDeletion",
     raises: "conflict",

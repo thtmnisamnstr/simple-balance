@@ -4,6 +4,7 @@ import * as csv from "../src/shared/csv.js";
 import * as domain from "../src/shared/domain.js";
 import * as ledgerFileImport from "../src/shared/ledger-file-import.js";
 import * as ledgerFileMove from "../src/shared/ledger-file-move.js";
+import * as reconciliation from "../src/shared/reconciliation.js";
 import * as statementFile from "../src/shared/statement-file.js";
 import { idempotencyKeySchema } from "../src/shared/domain.js";
 import { sourceFiles, topLevelDeclarations, type SourceFile } from "./support/source.js";
@@ -157,6 +158,7 @@ describe("every mutating route", () => {
           (csv as Record<string, unknown>)[name] ??
           (ledgerFileImport as Record<string, unknown>)[name] ??
           (ledgerFileMove as Record<string, unknown>)[name] ??
+          (reconciliation as Record<string, unknown>)[name] ??
           (statementFile as Record<string, unknown>)[name];
         if (!schema) continue;
         read += 1;
@@ -228,6 +230,12 @@ describe("every mutating route", () => {
       "The same: a proposal is never edited, and one already committed or discarded is not found.",
     "POST /api/v1/transfer-joins:decline":
       "Records that two records are not one transfer, and changes neither. Declining twice is declining, and refusing the second attempt because one of them had been edited since would offer the pair again after somebody said no.",
+    "POST /api/v1/accounts/:id/reconciliations":
+      "A create. An account has one open at a time, held to by a unique index, so a second submit of the same date and balance answers with the one the first made and any other is refused.",
+    "PUT /api/v1/reconciliations/:id/entries":
+      "Says whether the entries it names are ticked, so sending it twice leaves what sending it once did. Two tabs ticking different entries both mean it, and a version would refuse one of them for the other's tick. What protects the finish is the difference it names, which has to be the one there is now.",
+    "POST /api/v1/accounts/:id/stated-balances":
+      "A create that may write postings, so it carries an idempotency key instead, as an entry's create does.",
     "POST /api/v1/ledger-file:preview":
       "Reads a Simple Balance file against the ledger and says what adding it would do. It writes nothing at all and names no record by id.",
     "POST /api/v1/ledger-file:add":
@@ -253,6 +261,8 @@ describe("every mutating route", () => {
       "An account edit can move the opening balance, which reposts. It is an update and carries the expected version.",
     "PUT /api/v1/transactions/:id":
       "An edit reposts the difference per account, currency and date. It is an update of a transaction somebody named and carries the expected version, which is what makes a repeat of the same request safe.",
+    "PUT /api/v1/reconciliations/:id/adjustment":
+      "Corrects one adjusting entry by the difference the caller read, and carries the record's expected version and that difference. A second one finds the version moved on, and nothing left to correct.",
     "DELETE /api/v1/transfer-joins/:id":
       "Undoing a join edits the transfer back to the half it was, and carries the transfer's expected version. A second one finds no join and writes nothing.",
   };

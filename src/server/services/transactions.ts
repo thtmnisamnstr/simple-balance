@@ -41,14 +41,18 @@ import {
   MAX_BULK_SELECTION_ENTRIES,
   MAX_ENTRY_TAGS,
   positiveDecimalStringSchema,
-  resolveEntrySide,
   reversesEntry,
   transactionDraftSchema,
   transactionUpdateSchema,
-  type CounterKind,
   type EntryType,
   type TransactionType,
 } from "../../shared/domain.js";
+import {
+  categorySide,
+  otherHalfKinds,
+  resolveOtherHalf,
+  type OtherHalfKind,
+} from "../../shared/adjustment.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
 import { getDb, type Database, type DbTransaction, withTransaction } from "../db/client.js";
 import {
@@ -100,6 +104,7 @@ import {
   findSystemAccount,
   postClosingBalance,
 } from "./accounts.js";
+import { accountDatesOf, agreedAccountWarnings, agreedBalanceWarnings } from "./agreed-balances.js";
 import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
 import { pruneOrphanedCategories, resolveDraftCategory } from "./categories.js";
 import { normalizeHumanName } from "../../shared/names.js";
@@ -158,6 +163,7 @@ type PostingAccount = {
 };
 
 export type TransactionView = ReturnType<typeof transactionView>;
+type WrittenTransaction = TransactionView & { warnings?: string[] };
 
 type CategoryLabel = { id: string; name: string; kind: string };
 type TagLabel = { id: string; name: string };
@@ -335,7 +341,7 @@ type PrepareTransactionOptions = {
    * without this a refund filed before the widening came back as income the next
    * time anybody corrected its notes.
    */
-  heldSide?: CounterKind;
+  heldSide?: OtherHalfKind;
 };
 
 /**
@@ -426,14 +432,17 @@ function counterAccount(
 /**
  * Which counter-account the non-account half of an entry posts to.
  *
- * The rule itself is `resolveEntrySide` in the shared contracts, because the
+ * The rule itself is `resolveOtherHalf` in the shared contracts, because the
  * browser previews it and this enforces it. All this adds is the refusal: the
  * form shows the sentence beside the field, and here it is a 422.
  */
-function counterKindFor(type: EntryType, namedKinds: ReadonlySet<CategoryKind>): SystemAccountKind {
-  const side = resolveEntrySide(type, namedKinds);
-  if (!side.ok) throw validationError(side.message);
-  return side.counterKind;
+function counterKindFor(
+  draft: Extract<TransactionDraft, { type: EntryType }>,
+  namedKinds: ReadonlySet<CategoryKind>,
+): SystemAccountKind {
+  const half = resolveOtherHalf(draft, namedKinds);
+  if (!half.ok) throw validationError(half.message);
+  return half.kind;
 }
 
 /**
@@ -559,6 +568,7 @@ export function buildPreparedTransaction(
     templateId: draft.templateId ?? null,
     notes: draft.notes ?? null,
     externalId: draft.externalId ?? null,
+    adjustment: draft.type !== "transfer" && draft.adjustment === true,
     tagIds: storedList(draft.tagIds),
     links: storedList(draft.links),
   };
@@ -591,11 +601,8 @@ export function buildPreparedTransaction(
         ...counterPostings(
           actor,
           draft,
-          counterAccount(
-            systemAccounts,
-            counterKindFor("deposit", namedKinds),
-            destination.currency,
-          ).id,
+          counterAccount(systemAccounts, counterKindFor(draft, namedKinds), destination.currency)
+            .id,
           draft.amount,
           destination.currency,
           -1,
@@ -626,8 +633,7 @@ export function buildPreparedTransaction(
         ...counterPostings(
           actor,
           draft,
-          counterAccount(systemAccounts, counterKindFor("withdrawal", namedKinds), source.currency)
-            .id,
+          counterAccount(systemAccounts, counterKindFor(draft, namedKinds), source.currency).id,
           draft.amount,
           source.currency,
           1,
@@ -740,6 +746,8 @@ function transactionShapeColumns(values: typeof transactions.$inferInsert) {
     // Editing a split down to one category has to clear this, or the check
     // constraint holds the row to a shape it no longer has.
     legCount: values.legCount ?? 0,
+    // A transfer is never one, so an entry made into one stops being it.
+    adjustment: values.adjustment ?? false,
     tagIds: values.tagIds ?? null,
     links: values.links ?? null,
   };
@@ -920,6 +928,7 @@ function withLegIds(
  * postings back restores it.
  *
  * The rows still sum to the current position, and the path there stays legible.
+ * What was added is handed back, being all that the change did to the books.
  */
 export async function repostTransaction(
   tx: DbTransaction,
@@ -987,7 +996,7 @@ export async function repostTransaction(
       amount: canonicalDecimal(slot.amount),
       currency: slot.currency,
     }));
-  if (!rows.length) return false;
+  if (!rows.length) return rows;
   await tx.insert(postings).values(rows);
 
   // An archived account was closed out to zero, and this just posted into it.
@@ -1002,13 +1011,14 @@ export async function repostTransaction(
       rows.map((row) => row.accountId),
     );
   }
-  return true;
+  return rows;
 }
 
 /**
- * Which side of the books each of these entries was last posted on: income or
- * spending. Read from the postings, because the entry itself does not say and a
- * category that covers both directions cannot.
+ * Which side of the books each of these entries was last posted on: income,
+ * spending, or the adjustments that are neither. Read from the postings, because
+ * the entry itself does not say and a category that covers both directions
+ * cannot.
  *
  * A live entry nets to something on one side only. A deleted one nets to
  * nothing on every side it was ever on, so for that the last posting written is
@@ -1019,7 +1029,7 @@ export async function heldSides(
   actor: Actor,
   transactionIds: readonly string[],
 ) {
-  const sides = new Map<string, CounterKind>();
+  const sides = new Map<string, OtherHalfKind>();
   if (!transactionIds.length) return sides;
   const rows = await tx
     .select({
@@ -1032,7 +1042,7 @@ export async function heldSides(
       and(
         eq(ledgerAccounts.userId, postings.userId),
         eq(ledgerAccounts.id, postings.accountId),
-        inArray(ledgerAccounts.systemKind, ["income", "expense"]),
+        inArray(ledgerAccounts.systemKind, [...otherHalfKinds]),
       ),
     )
     .where(
@@ -1043,7 +1053,7 @@ export async function heldSides(
     // not, and older before newer.
     .orderBy(sql`sum(${postings.amount}) = 0 desc`, sql`max(${postings.createdAt})`);
   for (const row of rows) {
-    if (row.transactionId) sides.set(row.transactionId, row.kind as CounterKind);
+    if (row.transactionId) sides.set(row.transactionId, row.kind as OtherHalfKind);
   }
   return sides;
 }
@@ -1203,9 +1213,11 @@ export async function prepareTransaction(
   }
 
   // An entry nobody is recategorizing keeps the side it is on, unless one of
-  // its categories says otherwise.
-  if (options.heldSide && ![...namedKinds].some((kind) => kind !== "both")) {
-    namedKinds.add(options.heldSide);
+  // its categories says otherwise. One that was an adjustment has no such side
+  // to keep: it is one still, or somebody has just said it is not.
+  const heldSide = categorySide(options.heldSide);
+  if (heldSide && ![...namedKinds].some((kind) => kind !== "both")) {
+    namedKinds.add(heldSide);
   }
 
   // Resolve the counter-accounts this entry needs before building it, so the
@@ -1214,12 +1226,12 @@ export async function prepareTransaction(
   const needed: { kind: SystemAccountKind; currency: string }[] = [];
   if (draft.type === "deposit") {
     needed.push({
-      kind: counterKindFor("deposit", namedKinds),
+      kind: counterKindFor(draft, namedKinds),
       currency: accountMap.get(draft.toAccountId)!.currency,
     });
   } else if (draft.type === "withdrawal") {
     needed.push({
-      kind: counterKindFor("withdrawal", namedKinds),
+      kind: counterKindFor(draft, namedKinds),
       currency: accountMap.get(draft.fromAccountId)!.currency,
     });
   } else {
@@ -1340,6 +1352,13 @@ export async function createTransactionWithinTx(
   return created;
 }
 
+/** Everything an entry has posted, which for one just written is what it does to the books. */
+export const postingsOf = (tx: DbTransaction, actor: Actor, transactionId: string) =>
+  tx
+    .select()
+    .from(postings)
+    .where(and(eq(postings.userId, actor.userId), eq(postings.transactionId, transactionId)));
+
 export async function createTransaction(
   actor: Actor,
   draft: TransactionDraft,
@@ -1353,9 +1372,9 @@ export async function createTransaction(
     allowDuplicate,
   };
   let replayed = false;
-  const written = await withTransaction(transaction, async (tx) => {
+  const written = await withTransaction(transaction, async (tx): Promise<WrittenTransaction> => {
     await lockIdempotencyKey(tx, actor, "transaction.create", idempotencyKey);
-    const existing = await getIdempotent<TransactionView>(
+    const existing = await getIdempotent<WrittenTransaction>(
       tx,
       actor,
       "transaction.create",
@@ -1373,7 +1392,10 @@ export async function createTransaction(
       "create",
       allowDuplicate,
     );
-    const view = await hydrateTransaction(tx, actor, created);
+    const view = {
+      ...(await hydrateTransaction(tx, actor, created)),
+      ...(await agreedBalanceWarnings(tx, actor, await postingsOf(tx, actor, created.id))),
+    };
     await setIdempotent(tx, actor, "transaction.create", idempotencyKey, idempotencyPayload, view);
     return view;
   });
@@ -1806,9 +1828,10 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
   }
   if (query.uncategorized) {
     // What the reports call Uncategorized: a split with an unfiled part, and an
-    // entry with no parts at all, which is what null says here. The legs with an
-    // amount are asked rather than `leg_count`, as everywhere a selection for a
-    // mass edit rests on the answer.
+    // entry with no parts at all, which is what null says here, unless it is a
+    // balance adjustment, which is waiting for nobody. The legs with an amount
+    // are asked rather than `leg_count`, as everywhere a selection for a mass
+    // edit rests on the answer.
     conditions.push(
       ne(transactions.type, "transfer"),
       isNull(transactions.categoryId),
@@ -1817,7 +1840,7 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
         where l.user_id = ${transactions.userId}
           and l.transaction_id = ${transactions.id}
           and l.amount <> 0
-      ), true)`,
+      ), not ${transactions.adjustment})`,
     );
   }
   if (query.templateId) conditions.push(eq(transactions.templateId, query.templateId));
@@ -2000,6 +2023,11 @@ export async function getBulkTransactionSelection(
     ...(await bulkSelectionSummaryFor(getDb(), actor, rows)),
     frozenCount,
     frozenAccounts: [...closed].map((id) => ({ id, name: frozen.get(id)! })),
+    accountDates: await accountDatesOf(
+      getDb(),
+      actor,
+      rows.map((row) => row.id),
+    ),
   });
 }
 
@@ -2065,6 +2093,9 @@ export function applyBulkPatch(
     tagNames: current.tagNames,
     links: current.links,
   };
+  // An adjustment stays one whichever way it runs, and only the two types that
+  // have a side to put it on can hold it.
+  const adjustment = current.type === "transfer" ? undefined : current.adjustment;
 
   if (!patch.type) {
     if (current.type === "deposit") {
@@ -2072,6 +2103,7 @@ export function applyBulkPatch(
         type: "deposit",
         toAccountId: patch.accountId ?? current.toAccountId,
         amount: current.amount,
+        adjustment,
         ...common,
       };
     }
@@ -2080,6 +2112,7 @@ export function applyBulkPatch(
         type: "withdrawal",
         fromAccountId: patch.accountId ?? current.fromAccountId,
         amount: current.amount,
+        adjustment,
         ...common,
       };
     }
@@ -2106,12 +2139,14 @@ export function applyBulkPatch(
         type: "deposit",
         toAccountId: accountId,
         amount,
+        adjustment,
         ...common,
       }
     : {
         type: "withdrawal",
         fromAccountId: accountId,
         amount,
+        adjustment,
         ...common,
       };
 }
@@ -2355,16 +2390,19 @@ async function describeBulkSelection(
   tx: DbTransaction,
   actor: Actor,
   selection: BulkTransactionEditInput["selection"],
+  patch: BulkTransactionPatch | null,
 ) {
   const rows = await selectBulkSnapshot(tx, actor, selection);
   if (!rows.length) throw validationError("Select at least one transaction");
+  const refs = rows.map(({ id, version }): SelectedTransaction => ({ id, version }));
   return {
     rows,
-    refs: rows.map(({ id, version }): SelectedTransaction => ({ id, version })),
+    refs,
     summary: {
       selectionCount: rows.length,
       selectionFingerprint: selectionFingerprint(rows),
       ...(await bulkSelectionSummaryFor(tx, actor, rows)),
+      ...(await agreedAccountWarnings(tx, actor, { ids: refs.map((ref) => ref.id) }, patch)),
     },
   };
 }
@@ -2702,7 +2740,7 @@ export async function bulkEditTransactions(
 
   const settle = async (read: Reading, divided: boolean) => {
     const { rows, refs, summary } = await read(async (tx) => {
-      const described = await describeBulkSelection(tx, actor, selection);
+      const described = await describeBulkSelection(tx, actor, selection, patch);
       const ids = described.refs.map((ref) => ref.id);
       const legs = await legsByTransaction(tx, actor, ids);
       const references = await loadLedgerReferences(tx, actor);
@@ -2884,7 +2922,7 @@ export async function bulkDeleteTransactions(
   const total = bulkSelectionSize(selection);
 
   const settle = async (read: Reading, divided: boolean) => {
-    const { refs, summary } = await read((tx) => describeBulkSelection(tx, actor, selection));
+    const { refs, summary } = await read((tx) => describeBulkSelection(tx, actor, selection, null));
     const items: DeletedItem[] = [];
     if (divided || parsed.dryRun) {
       for (const chunk of chunksOf(refs)) {
@@ -2975,14 +3013,14 @@ export async function updateTransaction(
     apart,
     joinedTemplateId,
   }: {
-    apart?: { heldSide: CounterKind | undefined; templateId: string | null };
+    apart?: { heldSide: OtherHalfKind | undefined; templateId: string | null };
     joinedTemplateId?: string;
   } = {},
   transaction?: DbTransaction,
 ) {
   const { draft, expectedVersion, allowDuplicate } = transactionUpdateSchema.parse(input);
   let wrote = true;
-  const updated = await withTransaction(transaction, async (tx) => {
+  const updated = await withTransaction(transaction, async (tx): Promise<WrittenTransaction> => {
     const [before] = await tx
       .select()
       .from(transactions)
@@ -3089,7 +3127,7 @@ export async function updateTransaction(
     const legIds = await resyncLegs(tx, actor, id, prepared.legs);
     // Editing a deleted entry keeps it deleted: the labels change, the ledger
     // stays void until it is restored.
-    await repostTransaction(
+    const added = await repostTransaction(
       tx,
       actor,
       id,
@@ -3119,7 +3157,10 @@ export async function updateTransaction(
       actor,
       tagsReleasedBy({ ...before, legs: beforeLegs ?? [] }, { ...updated, legs: afterLegs }),
     );
-    return hydrateTransaction(tx, actor, updated);
+    return {
+      ...(await hydrateTransaction(tx, actor, updated)),
+      ...(await agreedBalanceWarnings(tx, actor, added)),
+    };
   });
   if (wrote) countAfterCommit(transaction, () => ledgerWrites.inc({ operation: "update" }));
   return updated;
@@ -3148,7 +3189,7 @@ export async function setTransactionDeleted(
     throw new Error("A deferred close needs the caller's transaction");
   }
   let wrote = true;
-  const changed = await withTransaction(transaction, async (tx) => {
+  const changed = await withTransaction(transaction, async (tx): Promise<WrittenTransaction> => {
     const [before] = await tx
       .select()
       .from(transactions)
@@ -3259,7 +3300,7 @@ export async function setTransactionDeleted(
       const legIds = await resyncLegs(tx, actor, id, prepared.legs);
       restored = withLegIds(prepared.postings, legIds, id);
     }
-    await repostTransaction(tx, actor, id, restored, {
+    const added = await repostTransaction(tx, actor, id, restored, {
       reconcile: options.deferArchivedClose !== true,
     });
     await writeAudit(tx, actor, {
@@ -3269,7 +3310,12 @@ export async function setTransactionDeleted(
       before: auditedTransaction(before, legs),
       after: auditedTransaction(updated, legs),
     });
-    return hydrateTransaction(tx, actor, updated);
+    return {
+      ...(await hydrateTransaction(tx, actor, updated)),
+      // A move voids what was deleted where its file came from, and nobody
+      // reads an answer about each.
+      ...(options.deferArchivedClose ? {} : await agreedBalanceWarnings(tx, actor, added)),
+    };
   });
   // Deleting and restoring are one function with a flag, and they are two
   // things to watch: a deployment deleting steadily is somebody cleaning up,
@@ -3557,8 +3603,8 @@ export async function assertKeepsJoinedHalf(
 
 /**
  * What an edit that says nothing about it leaves as it was: the tags on the
- * entry and on each part of its split, its links, and a transfer's second
- * reference.
+ * entry and on each part of its split, its links, whether it is a balance
+ * adjustment, and a transfer's second reference.
  *
  * Any other field left out of a draft is cleared. These arrived after clients
  * that send a whole draft back without them, and clearing them there would take
@@ -3590,6 +3636,9 @@ export function withWhatItKeeps<T extends object>(before: unknown, draft: T): T 
     ...draft,
     ...keptTags(was, now),
     ...(now.links === undefined ? { links: was.links } : {}),
+    ...(was.adjustment !== undefined && now.type !== "transfer" && now.adjustment === undefined
+      ? { adjustment: was.adjustment }
+      : {}),
     ...(Array.isArray(now.legs)
       ? {
           legs: now.legs.map((leg: unknown, index, all) =>
@@ -3894,6 +3943,7 @@ export function transactionToDraft(
       type: "deposit",
       toAccountId: row.destinationAccountId!,
       amount: canonicalDecimal(row.destinationAmount!),
+      adjustment: row.adjustment,
       ...common,
     };
   }
@@ -3902,6 +3952,7 @@ export function transactionToDraft(
       type: "withdrawal",
       fromAccountId: row.sourceAccountId!,
       amount: canonicalDecimal(row.sourceAmount!),
+      adjustment: row.adjustment,
       ...common,
     };
   }

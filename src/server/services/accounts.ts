@@ -37,11 +37,18 @@ import {
   transactionTemplates,
   transactions,
 } from "../db/schema.js";
+import {
+  agreedBalanceWarnings,
+  type AgreedState,
+  agreedStates,
+  NEVER_AGREED,
+} from "./agreed-balances.js";
 import { conflict, notFound, staleVersion, validationError, duplicate } from "./errors.js";
 import {
   assertRangeInOrder,
   canonicalDecimal,
   decimal,
+  type Executor,
   lockAccountNamespace,
   lockAccountReferences,
   patchChangesNothing,
@@ -87,6 +94,7 @@ const systemAccountNames: Record<SystemAccountKind, string> = {
   expense: "Expenses",
   exchange: "Currency Exchange",
   equity: "Opening Balances",
+  adjustment: "Balance Adjustments",
 };
 
 /**
@@ -225,7 +233,8 @@ async function ensureSystemAccountUncached(
  * with the account side instead of stranding it on the old day.
  *
  * Like every other correction this appends the difference rather than editing
- * what is already posted, and writes nothing when nothing changed.
+ * what is already posted, and writes nothing when nothing changed. What it
+ * wrote is handed back, for what that does to a balance somebody agreed.
  */
 async function postOpeningBalance(
   tx: DbTransaction,
@@ -278,6 +287,7 @@ async function postOpeningBalance(
       currency: account.currency,
     }));
   if (rows.length) await tx.insert(postings).values(rows);
+  return rows;
 }
 
 /**
@@ -483,6 +493,16 @@ function userAccountById(actor: Actor, id: string) {
   );
 }
 
+export async function readOwnAccount(executor: Executor, actor: Actor, id: string) {
+  const [account] = await executor
+    .select()
+    .from(ledgerAccounts)
+    .where(userAccountById(actor, id))
+    .limit(1);
+  if (!account) throw notFound("Account not found");
+  return account;
+}
+
 /**
  * The balance an account actually holds, summed from its postings.
  *
@@ -501,11 +521,26 @@ async function currentBalance(tx: Pick<DbTransaction, "execute">, actor: Actor, 
   return String((result.rows[0] as { balance: string }).balance);
 }
 
-function accountView(account: typeof ledgerAccounts.$inferSelect, balance?: string) {
+function accountView(
+  account: typeof ledgerAccounts.$inferSelect,
+  balance: string,
+  agreed: AgreedState = NEVER_AGREED,
+) {
   return {
     ...serializeRow(account),
-    ...presentAccountBalance(account.type as AccountType, balance ?? account.openingBalance),
+    ...presentAccountBalance(account.type as AccountType, balance),
+    ...agreed,
   };
+}
+
+/** One account as it is now, on the connection that may just have changed it. */
+async function currentAccountView(
+  tx: Executor,
+  actor: Actor,
+  account: typeof ledgerAccounts.$inferSelect,
+) {
+  const agreed = await agreedStates(tx, actor, account.id);
+  return accountView(account, await currentBalance(tx, actor, account.id), agreed.get(account.id));
 }
 
 export async function listAccounts(
@@ -561,6 +596,7 @@ export async function listAccounts(
   const timestamp = (value: unknown) =>
     value === null || value === undefined ? null : new Date(String(value));
 
+  const agreed = await agreedStates(db, actor);
   const rows: FreezableAccount[] = [];
   const views = result.rows.map((row) => {
     const normalized = {
@@ -582,7 +618,7 @@ export async function listAccounts(
       updatedAt: timestamp(row.updated_at),
     } as unknown as typeof ledgerAccounts.$inferSelect;
     rows.push(normalized);
-    return accountView(normalized, String(row.calculated_balance));
+    return accountView(normalized, String(row.calculated_balance), agreed.get(String(row.id)));
   });
   // Stated on every account rather than left for the browser to work out: a
   // page that re-derived it would be a second implementation of the rule. Asked
@@ -595,17 +631,12 @@ export async function listAccounts(
 
 export async function getAccount(actor: Actor, id: string) {
   const db = getDb();
-  const [account] = await db
-    .select()
-    .from(ledgerAccounts)
-    .where(userAccountById(actor, id))
-    .limit(1);
-  if (!account) throw notFound("Account not found");
+  const account = await readOwnAccount(db, actor, id);
   // Declared on `accountResultSchema`, so every account response carries it
   // or the tool call fails its own output validation.
   const { frozen } = await readAccountFreeze(actor);
   return {
-    ...accountView(account, await currentBalance(db, actor, account.id)),
+    ...(await currentAccountView(db, actor, account)),
     frozen: frozen.has(account.id),
   };
 }
@@ -1237,7 +1268,7 @@ export async function updateAccount(
     // and an opening-balance edit posts twice.
     assertAccountsWritable(await accountFreeze(tx, actor), [id]);
     if (patchChangesNothing(before, changes, ["openingBalance"])) {
-      return { ...accountView(before, await currentBalance(tx, actor, id)), frozen: false };
+      return { ...(await currentAccountView(tx, actor, before)), frozen: false };
     }
 
     if (changes.name && changes.name !== before.name) {
@@ -1277,12 +1308,11 @@ export async function updateAccount(
       .returning();
     if (!updated) throw staleVersion();
     // Keeps the ledger in step when the declared opening balance changes.
-    await postOpeningBalance(tx, actor, updated);
+    const moved = await postOpeningBalance(tx, actor, updated);
     // Re-posting the opening balance of an archived account would otherwise put
     // money back into one that is supposed to hold nothing, where no total
     // counts it.
     await postClosingBalance(tx, actor, updated, updated.archivedAt !== null);
-    const balance = await currentBalance(tx, actor, updated.id);
     await writeAudit(tx, actor, {
       entityType: "account",
       entityId: id,
@@ -1291,7 +1321,11 @@ export async function updateAccount(
       after: serializeRow(updated),
     });
     // `assertAccountsWritable` above refused if it were frozen.
-    return { ...accountView(updated, balance), frozen: false };
+    return {
+      ...(await currentAccountView(tx, actor, updated)),
+      ...(await agreedBalanceWarnings(tx, actor, moved)),
+      frozen: false,
+    };
   });
 }
 
@@ -1332,7 +1366,7 @@ export async function setAccountArchived(
     // Asked for the state it is already in: nothing moves, so nothing is written.
     if ((before.archivedAt !== null) === archived) {
       return {
-        ...accountView(before, await currentBalance(tx, actor, id)),
+        ...(await currentAccountView(tx, actor, before)),
         frozen: (await accountFreeze(tx, actor)).frozen.has(id),
       };
     }
@@ -1399,7 +1433,7 @@ export async function setAccountArchived(
     if (archived) await markFittingAccountsActive(tx, actor);
     // Archived now, which is never frozen, or restored, which has just been
     // written active into a place that was free.
-    return { ...accountView(updated, await currentBalance(tx, actor, updated.id)), frozen: false };
+    return { ...(await currentAccountView(tx, actor, updated)), frozen: false };
   });
 }
 

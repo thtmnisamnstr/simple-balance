@@ -216,7 +216,7 @@ describe("the byte cap", () => {
     ).toEqual({
       ok: false,
       message:
-        "This file holds 14 accounts, categories, groups, templates, recurring transactions and budgets, and one part of an import holds at most 13. Every part carries all of them, so it cannot be sent in parts.",
+        "This file holds 14 accounts, reconciliations, categories, groups, templates, recurring transactions and budgets, and one part of an import holds at most 13. Every part carries all of them, so it cannot be sent in parts.",
     });
   });
 

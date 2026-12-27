@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import type { OtherHalfKind } from "../../shared/adjustment.js";
 import {
   declineTransferSchema,
   joinTransferSchema,
@@ -8,7 +9,6 @@ import {
   transactionDraftSchema,
   transferMatchQuerySchema,
   type Actor,
-  type CounterKind,
   type DuplicateSideKind,
   type JoinedHalf,
   type JoinTransferInput,
@@ -528,6 +528,7 @@ export async function joinTransfer(
 
     let goes = halves.staged;
     let joined: Partial<typeof stagedTransactions.$inferInsert>;
+    let warnings: string[] | undefined;
     if (halves.other.kind === "committed") {
       const kept = halfOf(halves.other.draft, other.id);
       // Both before the edit, which takes away a category nothing else is filed
@@ -536,7 +537,7 @@ export async function joinTransfer(
         ...(await withCategoryNamed(tx, actor, kept)),
         heldSide: (await heldSides(tx, actor, [other.id])).get(other.id),
       };
-      await updateTransaction(
+      ({ warnings } = await updateTransaction(
         actor,
         other.id,
         {
@@ -546,7 +547,7 @@ export async function joinTransfer(
         },
         { joinedTemplateId: await templateHeldBy(tx, actor, halves.staged.draft) },
         tx,
-      );
+      ));
       joined = {
         committedTransactionId: other.id,
         joinedIntoId: null,
@@ -576,7 +577,10 @@ export async function joinTransfer(
     const draft = await withCategoryNamed(tx, actor, halfOf(goes.draft, goes.id));
     await writeStage(tx, actor, goes, { ...joined, draft, status: "joined" }, "join");
     await forgetDecline(tx, actor, request);
-    const response = await describeJoin(tx, actor, goes.id);
+    const response = {
+      ...(await describeJoin(tx, actor, goes.id)),
+      ...(warnings ? { warnings } : {}),
+    };
     await setIdempotent(tx, actor, "transfer.join", idempotencyKey, request, response);
     return response;
   });
@@ -740,13 +744,14 @@ export async function undoTransferJoin(
     const { gone, transfer } = await readJoin(tx, actor, id);
     versionOf(transfer.row, expectedVersion, transfer.row.id);
     const before = halfOf(gone.joinedDraft, transfer.row.id);
+    let warnings: string[] | undefined;
     if (transfer.kind === "committed") {
       if (transfer.row.deletedAt) {
         throw conflict("That transfer has been deleted. Restore it before undoing the join.", {
           id: transfer.row.id,
         });
       }
-      await updateTransaction(
+      ({ warnings } = await updateTransaction(
         actor,
         transfer.row.id,
         {
@@ -763,12 +768,12 @@ export async function undoTransferJoin(
         },
         {
           apart: {
-            heldSide: (gone.joinedDraft as { heldSide?: CounterKind }).heldSide,
+            heldSide: (gone.joinedDraft as { heldSide?: OtherHalfKind }).heldSide,
             templateId: before.templateId ?? null,
           },
         },
         tx,
-      );
+      ));
     } else {
       const kept = transfer.row;
       const draft = await withCategoryFound(tx, actor, before);
@@ -797,6 +802,7 @@ export async function undoTransferJoin(
     return {
       staged: { id: back.id, version: back.version },
       other: { kind: transfer.kind, id: transfer.row.id },
+      ...(warnings ? { warnings } : {}),
     };
   });
   if (opened && !transaction) flushDeferredCounts(opened);

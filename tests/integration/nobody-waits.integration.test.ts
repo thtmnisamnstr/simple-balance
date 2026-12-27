@@ -69,6 +69,22 @@ integration("one person's work and everybody else", { timeout: 30_000 }, () => {
       body: JSON.stringify({ confirmEmail: `${name}@agents.test` }),
     });
 
+  const reconciling = async (cookie: string, accountId: string) =>
+    (
+      await created(
+        `/api/v1/accounts/${accountId}/reconciliations`,
+        { statementDate: "2026-02-28", statementBalance: "7" },
+        cookie,
+      )
+    ).id;
+  const tickEverything = async (cookie: string, id: string) =>
+    deployment.request(`/api/v1/reconciliations/${id}/entries`, {
+      method: "PUT",
+      cookie,
+      headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+      body: JSON.stringify({ ticked: true, all: true }),
+    });
+
   /** Everything somebody else does while a request of another person's is stuck. */
   const everybodyElseIsAnswered = async () => {
     const refreshed = await deployment.form(TOKEN, {
@@ -197,6 +213,45 @@ integration("one person's work and everybody else", { timeout: 30_000 }, () => {
       await outside.query("rollback");
     }
     for (const imported of await Promise.all(imports)) expect(imported.status).toBe(200);
+  });
+
+  it("is not kept waiting by as many people ticking a long statement", async () => {
+    const people = await Promise.all(
+      ["ticking-one", "ticking-two", "ticking-three"].map((name) => person(name)),
+    );
+    const open = await Promise.all(
+      people.map(async ({ cookie, userId }) => {
+        const { id } = await account(cookie);
+        // One more than a batch, and only this account's half of each, because
+        // what is asked is who waits.
+        await outside.query(
+          `with entry as (
+             insert into ledger_transaction
+               (user_id, type, date, payee, source_account_id, source_amount, source_currency)
+             select $1, 'withdrawal', '2026-02-01', 'Shop ' || n, $2, 1, 'USD'
+             from generate_series(1, 501) n
+             returning id
+           )
+           insert into posting (user_id, transaction_id, account_id, date, amount, currency)
+           select $1, id, $2, '2026-02-01', -1, 'USD' from entry`,
+          [userId, id],
+        );
+        return { cookie, id: await reconciling(cookie, id) };
+      }),
+    );
+    await outside.query("begin");
+    await outside.query("lock table reconciliation_entry in exclusive mode");
+    const ticked = open.map(({ cookie, id }) => tickEverything(cookie, id));
+    try {
+      await stuck(1);
+      await everybodyElseIsAnswered();
+    } finally {
+      await outside.query("rollback");
+    }
+    for (const answered of await Promise.all(ticked)) {
+      expect(answered.status).toBe(200);
+      expect(await answered.json()).toMatchObject({ difference: "498" });
+    }
   });
 
   it("does not lose a deletion to an entry being written at the same moment", async () => {

@@ -95,6 +95,7 @@ export async function getAccountStatement(
       e.payee,
       e.description,
       other.name as other_account,
+      e.adjustment and e.category_id is null and e.leg_count = 0 as adjusts,
       coalesce(filed.names, case when c.name is not null then array[c.name] end) as categories,
       count(*) over ()::int as entry_count
     from lines s
@@ -128,6 +129,7 @@ export async function getAccountStatement(
     description: row.description ? String(row.description) : null,
     categories: ((row.categories as string[] | null) ?? []).map(String),
     otherAccount: row.other_account ? String(row.other_account) : null,
+    ...(row.adjusts ? { adjustment: true } : {}),
     amount: canonicalDecimal(String(row.amount)),
     balance: canonicalDecimal(decimal(openingBalance).plus(String(row.running))),
   }));

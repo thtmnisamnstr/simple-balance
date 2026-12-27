@@ -174,6 +174,8 @@ function snapshot(fields: Partial<Snapshot> = {}): LedgerSnapshot {
     committedFrom: new Map(),
     legs: new Map(),
     postedSides: new Map(),
+    reconciliations: new Map(),
+    ticks: new Map(),
     staged: [],
     history: [],
     ...fields,

@@ -529,9 +529,10 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
   // will hold. Netted per entry first: a voided entry and the old half of a
   // corrected one each come to nothing on their own date, and only what is left
   // counts as an entry. A conversion's halves are on the exchange account and
-  // an account opened from a later day is on the equity one; neither is income
-  // or spending, so the sign says which way it went, the way a scheduled
-  // conversion is counted below. A transfer inside one currency has no
+  // an account opened from a later day is on the equity one, and a balance
+  // adjustment nobody has filed has one of its own; none is income or spending,
+  // so the sign says which way it went, the way a scheduled conversion is counted
+  // below. A transfer inside one currency has no
   // counter-account half and changes no total, so it is counted nowhere.
   //
   // An archived account is closed on the equity one as each thing on it moves,
@@ -576,10 +577,10 @@ export async function getForecast(actor: Actor, input: unknown): Promise<Forecas
       category_id,
       grouping(category_id) = 1 as whole,
       coalesce(sum(-amount) filter (where kind = 'income'), 0)::text as earned,
-      coalesce(sum(-amount) filter (where kind in ('exchange', 'equity') and amount < 0), 0)::text
+      coalesce(sum(-amount) filter (where kind in ('exchange', 'equity', 'adjustment') and amount < 0), 0)::text
         as arrived,
       coalesce(sum(amount) filter (where kind = 'expense'), 0)::text as spent,
-      coalesce(sum(amount) filter (where kind in ('exchange', 'equity') and amount > 0), 0)::text
+      coalesce(sum(amount) filter (where kind in ('exchange', 'equity', 'adjustment') and amount > 0), 0)::text
         as sent,
       count(distinct entry_id)::int as entries
     from entry

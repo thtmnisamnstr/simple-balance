@@ -13,6 +13,7 @@ import {
   importBatches,
   ledgerAccounts,
   recurrences,
+  reconciliationEntries,
   stagedTransactions,
   transactions,
   user,
@@ -181,6 +182,8 @@ export async function summarizeOwnData(actor: Actor): Promise<OwnDataSummary> {
  * and postings go with it.
  */
 const GROWS_WITH_USE = [
+  // Ahead of the entries it names, which would otherwise look for theirs one at a time.
+  reconciliationEntries,
   stagedTransactions,
   transactions,
   declinedTransfers,

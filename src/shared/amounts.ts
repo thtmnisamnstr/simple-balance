@@ -97,3 +97,55 @@ export function plainAmount(text: string) {
   const read = readTypedAmount(text);
   return read.kind === "amount" ? read.amount : text;
 }
+
+const SCALE = 18;
+const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/;
+
+/**
+ * A decimal string in the form the API writes one: no trailing zeros, no point
+ * with nothing after it, and no negative zero. Two amounts are the same amount
+ * exactly when this makes them the same text, which is what lets a figure read
+ * back from the database — `12.500000000000000000` — be compared with the
+ * `12.5` a file carries. Anything that is not a decimal comes back as it was.
+ */
+export function canonicalDecimalText(value: string): string {
+  const match = DECIMAL.exec(value.trim());
+  if (!match) return value;
+  const [, sign, whole, fraction = ""] = match;
+  const integer = whole!.replace(/^0+(?=\d)/, "");
+  const decimals = fraction.replace(/0+$/, "");
+  const text = decimals ? `${integer}.${decimals}` : integer;
+  return text === "0" ? "0" : `${sign}${text}`;
+}
+
+const toUnits = (value: string): bigint => {
+  const match = DECIMAL.exec(value.trim());
+  if (!match) throw new Error(`Not a decimal string: ${value}`);
+  const [, sign, whole, fraction = ""] = match;
+  if (fraction.length > SCALE) throw new Error(`More than ${SCALE} decimal places: ${value}`);
+  const units = BigInt(whole! + fraction.padEnd(SCALE, "0"));
+  return sign ? -units : units;
+};
+
+const fromUnits = (units: bigint): string => {
+  const negative = units < 0n;
+  const digits = (negative ? -units : units).toString().padStart(SCALE + 1, "0");
+  return canonicalDecimalText(
+    `${negative ? "-" : ""}${digits.slice(0, -SCALE)}.${digits.slice(-SCALE)}`,
+  );
+};
+
+/**
+ * Two decimal strings added exactly, in integer units of the ledger's own
+ * eighteen places, so no binary float holds money on the way. The same way
+ * `sumsExactly` in `domain.ts` checks a split, for the same reason.
+ */
+export function addDecimalText(left: string, right: string): string {
+  return fromUnits(toUnits(left) + toUnits(right));
+}
+
+export const subtractDecimalText = (left: string, right: string): string =>
+  fromUnits(toUnits(left) - toUnits(right));
+
+export const sumDecimalText = (values: readonly string[]): string =>
+  fromUnits(values.reduce((total, value) => total + toUnits(value), 0n));
