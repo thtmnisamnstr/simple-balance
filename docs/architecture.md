@@ -214,7 +214,13 @@ Budgeting sits over the ledger and never inside it. A budget is a comparison
 against the postings, not an entry among them: nothing in a budget writes a
 posting, deleting every budget leaves the books exactly as they were, and a
 carried-forward balance is folded at read time rather than stored, which is
-what lets a back-dated correction change every period after it. A forecast is
+what lets a back-dated correction change every period after it. Which bill a
+repeating fund is saving for is worked out the same way, on read, from its first
+date and what was spent since. Moving an amount between two budgets writes one
+amount for each side in one transaction, and the audit entry that names both is
+the only record that it was a move. Where a period starts and ends is answered
+by `src/shared/periods.ts` alone, for the report, the year, the suggestions and
+the forecast. A forecast is
 a projection and never a balance. Money dated in the future has not moved, so
 no figure the forecast produces may reach a balance, a report total or the
 trial balance; only the two transports may import it, and it writes nothing.

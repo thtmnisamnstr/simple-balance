@@ -707,21 +707,41 @@ stops being useful. Each step works on its own.
    things actually cost. Guessed budgets get abandoned; measured ones stick.
 2. Open **Budgets**. Under **Set a budget**, pick a category (Groceries is the
    classic), type a monthly amount, set when it starts, and press **Set
-   budget**.
+   budget**. Once you have a budget, the month you are in comes first on this
+   page and the form is below it: press **New budget** to go to it.
 3. Read the row it produces: **Budget** is the limit, **Spent** is the signed
    truth from your entries (refunds lower it), **Remaining** is the
    difference, and **So far** marks a month still running. A month you are
    halfway through is not yet a month you stayed within.
 
 A budget is a standing instruction: one line covers every month until you end
-it. December is allowed to be different. Press the calendar button at the end
-of the row to set an amount for that period alone (a screen reader names it
-"Set the amount for Groceries in December 2026", and "Change" once an override
-exists), and clear the override to fall back.
+it. December is allowed to be different. Open the menu at the end of the row
+and press **Set amount** to set one for that period alone. It says **Change
+amount** once there is one, and **Use standing budget** in the same dialog
+takes it away again.
 
 Add categories one at a time as the numbers teach you something. A category
 you budgeted and never spent on still shows, at zero. That is usually the
 interesting row.
+
+### Or start from what you already spend
+
+With a few months in your books, press **Set up from what you spent** on
+Budgets. It lists every category you spent on over your last finished months,
+up to twelve, with three figures beside each other: what it averages a month,
+its highest month, and how many months had any spending.
+
+1. Check the ones you want. Nothing is chosen for you and nothing is saved
+   until you press **Save budgets**, which saves all of them or none.
+2. Change any amount. A month with no spending counts as zero, so a bill paid
+   once a year is spread over all twelve. One large purchase raises an average
+   the same way, which is what the highest month is there to show you.
+3. For a category you spend on in only a few months of the year, **Save up for
+   it** is offered in place of **Every month**, with the amount, the date and
+   how often it comes back already filled in.
+
+A category that has a budget is listed underneath and left alone. If your first
+month has not finished, the page says when it does.
 
 ### Step 2: make the leftovers mean something (envelopes)
 
@@ -753,6 +773,15 @@ For a known future expense, like insurance in June or a vacation in August:
    needed divided by the months left, adjusts as the fund fills, and stops
    asking when it is full. Carrying is turned on for you, because saving *is*
    carrying.
+3. For a bill that comes back, fill in **Comes back every (months)**: 12 for
+   once a year, 6 for twice. When it has been paid, the fund starts on the next
+   one by itself. What is left over counts toward it, and what the bill went
+   over by is added to what the next one needs. Leave it blank to save up once
+   and stop.
+
+The line under the row says how far it has got, such as "$860.00 of $3,000.00.
+14 months to go." When a change in the amount or a missed month leaves it
+behind, the same line says how much more a month reaches it in time.
 
 ### Step 4: let the amount decide itself
 
@@ -778,6 +807,50 @@ first and you have "pay yourself first"; budget *only* savings and rank it,
 leaving everything else unbudgeted, and you have the anti-budget. Budgets you
 never ranked are funded last, after every ranked one, and the column only
 appears once you rank something.
+
+### When a category runs over
+
+Take it from somewhere you have spare. Open the menu at the end of the row and
+press **Cover it from another budget**, or **Move some to another budget** on a
+row that is not over. Choose the two budgets and the amount, and the dialog
+says what each one becomes before you press **Move amount**. Both change for
+that month alone, or neither does, and no money moves between your accounts.
+
+You can move more than a budget has left. The dialog says how far over that
+leaves it first. What you moved is listed under **Moved between budgets**,
+where the arrow at the end of its row moves it back.
+
+### When a cost changes for good
+
+**Edit** in a budget's menu, under **Standing budgets**, asks what month to
+change it from, and starts on the one you are in. The months before it stay as
+they were, and so does anything they carried over. Choose **Every month it
+covers, finished ones too** to change all of it, as if it had always been so.
+
+Setting one month's amount asks the same thing the other way round: **Only
+December 2026**, or **From December 2026 on**.
+
+An amount you already set for one later month stays, and the dialog names it.
+
+### What is still to come
+
+In the month you are in, a row with something due before the end of it says so:
+"$60.00 left, $45.00 still to come, $15.00 after that." It comes from your
+recurring transactions and from entries you have dated ahead. None of it has
+happened, so it is in no figure on the page. A recurring transaction with no
+amount is named underneath, because nobody can say what it will come to.
+
+### The whole year
+
+**Whole year** on Budgets puts every month beside each other, one table for
+each currency. A finished month has what it spent and what was planned, the
+month you are in is marked **so far**, and the ones after it have their plan
+alone. The three figures at the start of each row add up the finished months
+and no others.
+
+On a phone each budget shows those three figures, and **Show months** opens the
+rest. **Download CSV** gives you the same table as a file. A weekly budget
+belongs to no month, so it is left out and named at the bottom.
 
 ### Grouping categories
 

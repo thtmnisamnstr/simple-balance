@@ -97,13 +97,13 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
   "make-a-budget": [
     {
       step: "Start with real spending",
-      tools: ["stage_csv", "create_transaction", "get_financial_summary"],
-      how: "Bring in or enter a month or two first, then set each amount from the spending by category `get_financial_summary` reports.",
+      tools: ["stage_csv", "create_transaction", "suggest_budgets"],
+      how: "Bring in or enter a month or two first. `suggest_budgets` then gives each category's `average`, its `highest` month and how many months had spending, from finished months alone.",
     },
     {
       step: "Set a budget",
-      tools: ["create_budget_plan"],
-      how: "One `create_budget_plan` per category, with `amount`, `periodUnit` month and `activeFrom`. It covers every period from then on until `activeTo` ends it.",
+      tools: ["create_budget_plan", "create_budget_plans"],
+      how: "One `create_budget_plan` per category, with `amount`, `periodUnit` month and `activeFrom`. It covers every period from then on until `activeTo` ends it. `create_budget_plans` sets several together, or none of them.",
     },
     {
       step: "Read your budget",
@@ -139,8 +139,8 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Move money between jobs",
-      tools: ["set_budget_entry"],
-      how: "Two `set_budget_entry` calls with the same `periodStart`, one lowering the category with money to spare and one raising the one that ran over.",
+      tools: ["move_budget_amount", "undo_budget_move"],
+      how: "`move_budget_amount` takes the amount out of the category with money to spare and puts it in the one that ran over, for one `periodStart`. `undo_budget_move` puts it back.",
     },
     {
       step: "Set a limit on an envelope",
@@ -179,17 +179,17 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     {
       step: "Set the goal",
       tools: ["create_budget_plan"],
-      how: '`targetAmount` is Saving up for and `targetDate` is Needed by, not `activeTo`. The budget needs `rollover` on and an `amount` of "0", because it works out its own.',
+      how: '`targetAmount` is Saving up for and `targetDate` is Needed by, not `activeTo`. The budget needs `rollover` on and an `amount` of "0", because it works out its own. `targetRepeatMonths` is Comes back every, 12 for a bill once a year.',
     },
     {
       step: "Let it work out the amount",
       tools: ["get_budget_report"],
-      how: "Each period's worked-out figure is the row's `limit` in `get_budget_report`; the standing budget's own amount stays 0.",
+      how: "Each period's worked-out figure is the row's `limit` in `get_budget_report`, and its `goal` says what is saved and how many periods are left; the standing budget's own amount stays 0.",
     },
     {
       step: "Pay the bill from the same category",
-      tools: ["create_transaction"],
-      how: "A withdrawal in the fund's category, which the money it carried covers.",
+      tools: ["create_transaction", "get_budget_report"],
+      how: "A withdrawal in the fund's category, which the money it carried covers. A fund for a bill that comes back then starts on the next one, and its `goal` in `get_budget_report` says which bill it was counted for.",
     },
     {
       step: "Know where the money is",

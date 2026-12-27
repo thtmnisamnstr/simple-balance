@@ -727,7 +727,10 @@ envelope, where what a period does not spend belongs to the next one and an
 overspend is owed by it, with `rolloverCap` holding that carry inside a number
 in both directions. `targetAmount` with `targetDate` makes it a sinking fund,
 which works out each period's figure from what is still needed and how many
-periods are left. `lookbackPeriods`, `percentOfPrevious` and `percentOfIncome`
+periods are left. `targetRepeatMonths` beside them says the bill comes round
+again, 12 for once a year: what is left after one counts toward the next, what
+it went over is added to the next, and the date the next one is due is worked
+out when it is read and stored nowhere. `lookbackPeriods`, `percentOfPrevious` and `percentOfIncome`
 each make it work its amount out a different way, and only one of them may be
 named at a time. `priority` decides which budgets a short period funds first.
 None of these is a mode anybody picks: the parameter is the choice, and
@@ -747,9 +750,30 @@ alone and takes the group's own budget with it.
 `update_budget_plan` and `delete_budget_plan` handle the standing amounts. One
 plan covers every period in its window, so a budget that runs all year is one
 row rather than twelve, and nothing materializes the months nobody has reached.
-Windows for one category, or one group, may not overlap: raising a budget means
-ending the old plan and starting another from the next period, which is also
-what keeps last March answering with what last March intended.
+Windows for one category, or one group, may not overlap. An update applies to
+every period a plan covers, finished ones included, unless `appliesFrom` names
+the period to change it from: then the plan ends before that period and the
+answer is a new one from it, which keeps last March answering with what last
+March intended and keeps whatever it had carried. Amounts already set for one
+period stay as they are.
+
+`suggest_budgets` is where a first set comes from: for each category and
+currency, what the finished months averaged, with a month that spent nothing
+counted as zero, the highest of them, and how many had any spending. Where a
+category spends in only a few months of the year it also offers `fund`, a bill
+to save up for and how often it comes round. It writes nothing. Pass what the
+person agreed to on to `create_budget_plans`, which creates up to 500
+together or none of them, and refuses naming the one it could not create.
+
+`get_budget_year` is one year at once: planned and spent for every month of
+each budget, and what the finished ones came to. Spending stops at today, so a
+month still to come has its plan alone. A weekly budget belongs to no month and
+is named in `leftOut` instead.
+
+`get_scheduled_spending` says what is still to come in the period under way,
+from recurring transactions and entries dated ahead. None of it has happened
+and none of it is in a figure `get_budget_report` returns, so say "still to
+come" and never add it to what was spent.
 
 `get_forecast` projects the balances forward from the entries already in the
 books and dated after today, and from the recurrences that have dates and
@@ -775,6 +799,12 @@ single period, of a category or of a group that holds a budget of its own.
 Use one for a one-time change, such as a larger food budget in December.
 `periodStart` is truncated to the period unit, so any day inside the period
 names it.
+
+`move_budget_amount` takes an amount out of one budget and puts it in another
+for one period, both or neither, so the two still add up to what they did. It
+is what to use when a category ran over, rather than two `set_budget_entry`
+calls: it is one record, `list_budget_moves` lists it, Activity names both
+sides, and `undo_budget_move` puts it back. No money moves between accounts.
 
 `get_budget_report` is the figure anybody actually wants: what each budgeted
 category was allowed and what it spent, period by period. A group's budget, and

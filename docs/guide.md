@@ -476,11 +476,17 @@ Clearing the override puts the standing amount back.
 **A running budget can be changed in place.** **Edit** in its menu changes
 whatever its amount is worked out from — the amount itself, a fund's target and
 date, how many periods an average looks back over, the percentage — and whether
-it carries, when it ends and where it comes in the funding order. A change
-applies to every period the budget covers, past ones included. To leave the
-earlier ones as they were, end the budget and set another that starts after it.
-Deciding the amount another way is also a new budget: delete this one, or end
-it.
+it carries, when it ends and where it comes in the funding order. "Change it
+from" says which period the change starts in, and starts on the one you are in:
+the periods before it stay as they were, and so does what they carried over. It
+ends the budget there and sets another after it, which is why the list then has
+two. Choose every period instead and past ones change too. Deciding the amount
+another way is also a new budget: delete this one, or end it.
+
+**An amount can move between two budgets for one period.** The menu on a row
+takes from it, or covers it where it is over, and both sides change or neither
+does. The two still add up to what they did, no money moves between accounts,
+and what was moved is listed so it can be moved back.
 
 **A refund lowers the category it came back to**, rather than raising income.
 Thirty back from the store makes groceries thirty lighter, because spending is
@@ -514,6 +520,13 @@ with the date you need it by, and there is no amount to type: each period puts
 aside what is still needed divided by the periods left, the figure adjusts as
 the fund fills, and it stops asking once the fund is full. Carrying is part of
 what a fund is, so it is turned on for you.
+
+**A bill that comes back is saved for again.** Say how many months there are
+between one and the next, and the fund starts on the next one by itself. What
+is left after paying counts toward it, and a bill that came to more than was
+saved adds the difference to it. Which bill a payment was for is worked out
+from the date it is nearest, and the row says what it settled on. Without a
+number of months, a fund saves up once and stops.
 
 Carried figures are worked out from the budget's own start. Where that is more
 than 120 periods back — ten years of months, or a little over two of weeks —
@@ -570,6 +583,23 @@ about the money in this account" when you add or edit one. The page names the
 ones that are left out. Cards are counted by
 default, because spending on a card empties an envelope even though no cash has
 moved yet.
+
+**What is still to come this period is beside what is left.** It is read from
+your recurring transactions and the entries you have dated ahead, and it is in
+no figure: the row says what is left, what is due, and what would be left after
+that. A recurring transaction with no amount is named instead of guessed at.
+
+**A year of budgets is one page.** Every month is beside the others, planned
+and spent, with a table for each currency. Spending stops at today, so a month
+still to come has only its plan, and the sums at the start of a row are over
+finished months alone. A budget by the quarter or the year has rows of its own;
+one by the week belongs to no month, so it is left out and named.
+
+**A first set of budgets can come from what you spent.** "Set up from what you
+spent" lists each category with its average over your finished months, its
+highest month and how many months had any spending. A month with none counts as
+zero, or a bill paid once a year would read as due every month. Nothing is
+chosen for you, and saving writes all of what you chose or none of it.
 
 **"What happens next" projects your balances forward.** It walks each period
 from what your accounts hold today, which is written over the table. Nothing in

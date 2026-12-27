@@ -61,9 +61,11 @@ three accounts in use and carries ads, and the paid plan lifts both;
 - A budget per category, per group, or per period — standing or set for one
   month, compared against what was actually spent, including what a refund gave
   back. It carries what a period did not spend into the next one if you want it
-  to, saves up for something with a date, works its own amount out from what you
-  usually spend or what came in, says what a short month funds first, and
-  projects the balances forward from what is already scheduled
+  to, saves up for something with a date, once or every time it comes back, works
+  its own amount out from what you usually spend or what came in, says what a
+  short month funds first, and projects the balances forward from what is already
+  scheduled. A first set of them can come from what you spent, an amount can move
+  between two of them, and a year of them is one page
 - Categories and payees that match case-insensitively, flag near-duplicates, and
   merge
 - An audit log of everything you or an agent did

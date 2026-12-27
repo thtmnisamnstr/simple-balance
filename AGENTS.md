@@ -430,6 +430,22 @@
   the sum of its categories may not hold a budget of its own. No method is ever
   chosen: the parameter is the choice, and `amount_rule` is derived from the row
   rather than asked for.
+- What a budget allows in a period comes from one fold,
+  `src/server/services/budget-fold.ts`, and where a period starts and ends from
+  `src/shared/periods.ts`, so the report, the year, a move and the forecast
+  cannot disagree about a month. A fund whose bill comes back stores its first date and the months
+  between: which one it is saving for, what was paid and the next date are worked
+  out on read, because a stored next date would have to be moved by something,
+  and nothing here runs when a bill is paid. An amount changed from a period on
+  ends the plan before that period and starts another from it, carrying what the
+  first one had, so no finished period changes. Moving an amount changes two
+  budgets of one currency and period together or neither, and is recorded only in
+  the audit history, which is what undoing reads: it leaves two ordinary amounts
+  for one period, and a ledger file carries those and not the move.
+- What is still to come in the period under way (`getScheduledSpending`) is the
+  forecast's own, has a route and a tool of its own, and is in no figure the
+  budget report returns. `tests/forecast-boundary.test.ts` holds it like
+  everything else the forecast says.
 - Deleting a category group clears its categories' `group_id` in the service,
   not in the foreign key. On one PostgreSQL the key is `on delete set null` and
   would do it; on a Citus cluster it cannot be, because Citus refuses `SET NULL`
