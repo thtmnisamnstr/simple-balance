@@ -231,6 +231,41 @@ test("a period's name is not squeezed by the sentence beside it", async () => {
   }
 });
 
+test("a note in a panel of tables stands clear of what is above and below it", async () => {
+  // Money out of the budget, which is said in a note over the tables.
+  const accounts = (await (await page.request.get("/api/v1/accounts")).json()) as {
+    id: string;
+    name: string;
+  }[];
+  const [from, to] = ["Everyday Checking", "Car Loan"].map(
+    (name) => accounts.find((account) => account.name === name)!.id,
+  );
+  await post("/api/v1/transactions", {
+    idempotencyKey: randomUUID(),
+    draft: {
+      type: "transfer",
+      date: today,
+      payee: "Lender",
+      sourceAmount: "10",
+      destinationAmount: "10",
+      fromAccountId: from,
+      toAccountId: to,
+    },
+  });
+  await open(page, "/budgets", 1280);
+  const note = page.locator(".panel > .note", { hasText: "not in the budget" }).first();
+  await expect(note).toBeVisible();
+  const [above, below] = await note.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return [
+      box.top - element.previousElementSibling!.getBoundingClientRect().bottom,
+      element.nextElementSibling!.getBoundingClientRect().top - box.bottom,
+    ].map(Math.round);
+  });
+  expect(above).toBeGreaterThanOrEqual(10);
+  expect(below).toBeGreaterThanOrEqual(10);
+});
+
 test("a report keeps a figure and its sign together, and a heading's date whole", async () => {
   const year = Number(today.slice(0, 4)) - 1;
   await open(

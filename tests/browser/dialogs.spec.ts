@@ -250,3 +250,31 @@ test("the page behind a dialog or the open menu does not scroll", async () => {
     await expect.poll(() => page.evaluate(() => scrollY), opener).toBeGreaterThan(before);
   }
 });
+
+const gapsIn = (selector: string) =>
+  page.locator(selector).evaluate((element) => {
+    const boxes = [...element.children]
+      .filter((child) => child.getClientRects().length > 0)
+      .map((child) => child.getBoundingClientRect());
+    return boxes.slice(1).map((box, at) => Math.round(box.top - boxes[at]!.bottom));
+  });
+
+test("a confirmation with nothing to warn of has no empty band in it", async () => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto("/transactions");
+  await page.getByRole("button", { name: "Delete Corner Shop" }).click();
+  await expect(page.getByRole("dialog", { name: "Delete this transaction?" })).toBeVisible();
+  expect(await gapsIn("dialog[open] .modal-card")).toEqual([0]);
+  await page.keyboard.press("Escape");
+});
+
+test("the lines of a form are one distance apart, the one about required fields too", async () => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(`/accounts/${accountId}/reconcile`);
+  await page.getByRole("button", { name: "Change statement" }).click();
+  await expect(page.getByRole("dialog", { name: "Change statement" })).toBeVisible();
+  const [first, ...rest] = await gapsIn("dialog[open] .form-grid");
+  expect(first).toBe(16);
+  expect(rest[0]).toBe(first);
+  await page.keyboard.press("Escape");
+});

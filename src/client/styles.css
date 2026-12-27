@@ -1004,6 +1004,18 @@ a {
   font-size: 11px;
 }
 
+/* What a panel says between its header and its tables, or after them. The panel
+   has no gap of its own to hold them apart, so a sentence stood on the first
+   line of the table under it and two sentences read as one. A panel that is a
+   stack has its gap already. */
+.panel:has(> .panel-header):not(.panel-stack, .import-preview, .duplicate-side) > :is(.note, .alert) {
+  margin: 14px 0;
+}
+
+.panel:has(> .panel-header):not(.panel-stack, .import-preview, .duplicate-side) > :is(.note, .alert):last-child {
+  margin-bottom: 0;
+}
+
 /* One filter bar, one gap, one wrap rule. It was three classes — `.toolbar`
    on Accounts alone, `.category-toolbar` on four pages, `.filter-bar` on the
    other two — at two gaps, and only `.filter-bar` wrapped. That last one is
@@ -3395,6 +3407,12 @@ input[type="radio"] {
   padding: 21px;
 }
 
+/* A confirmation passes what it may have to warn of and usually has nothing to:
+   without this it drew 42px of padding between two rules. */
+.modal-body:empty {
+  display: none;
+}
+
 /* The footer lays its own actions out, rather than depending on whoever fills
    it to remember. It carried padding and a border and no `display`, so the five
    call sites passing a bare fragment left two `display: contents` wrappers in a
@@ -5729,7 +5747,7 @@ polyline.chart-line {
   flex-wrap: wrap;
   gap: 12px;
   align-items: flex-end;
-  padding: 0 0 4px;
+  padding-top: 14px;
 }
 .budget-form .field { margin-bottom: 0; }
 /* The form-wide note is a line of its own, as on every `.form-grid` form
@@ -5737,7 +5755,6 @@ polyline.chart-line {
    The row's 12px gap already separates it from the fields below. */
 .budget-form > .required-note {
   flex-basis: 100%;
-  margin-bottom: 0;
 }
 /* A field in a wrapping row is as wide as its longest line, and Funded
    first's one-line hint stretched a box for a small integer to about 700px
@@ -5908,7 +5925,7 @@ polyline.chart-line {
 }
 
 .required-note {
-  margin-bottom: 14px;
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
 }
