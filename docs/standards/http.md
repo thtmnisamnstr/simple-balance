@@ -1787,7 +1787,7 @@ so a second submit fails rather than duplicating."
   with a different request (`src/server/services/helpers.ts:197-229`). The
   request is canonicalized before hashing, with object keys sorted and `Date`
   instances stringified, so key order cannot change the fingerprint
-  (`src/server/services/helpers.ts:280-335`). Concurrent uses of one key are
+  (`src/server/services/helpers.ts:280-314`). Concurrent uses of one key are
   serialized by a transaction-scoped advisory lock
   (`src/server/services/helpers.ts:345-354`), which is stronger than Stripe,
   which errors on a concurrent conflict rather than waiting.
