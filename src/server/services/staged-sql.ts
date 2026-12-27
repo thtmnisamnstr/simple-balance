@@ -201,7 +201,8 @@ const movedBy = ({
     case ${field("type")}
       when 'deposit' then ${amount("amount")}
       when 'transfer' then coalesce(${amount("destinationAmount")}, ${amount("sourceAmount")})
-    end as reached_amount`;
+    end as reached_amount,
+    null::text as split_account`;
 };
 
 /** What these comparisons read of one row in the queue, or of one that would be. */
@@ -266,7 +267,11 @@ const partRowsOf = (row: SQL) => sql`
     case when part.arrived < 0 then part.account end as left_account,
     case when part.arrived < 0 then -part.arrived end as left_amount,
     case when part.arrived > 0 then part.account end as reached_account,
-    case when part.arrived > 0 then part.arrived end as reached_amount`;
+    case when part.arrived > 0 then part.arrived end as reached_amount,
+    case ${row}.draft ->> 'type'
+      when 'withdrawal' then ${row}.draft ->> 'fromAccountId'
+      else ${row}.draft ->> 'toAccountId'
+    end as split_account`;
 
 /** Those rows of whatever is `named` in `from`. Only a split has any, and few rows are one. */
 const withPartRows = ({ named, from, where }: { named: SQL; from: SQL; where: SQL }) => sql`
@@ -358,15 +363,28 @@ const differentOrigins = (one: SQL, other: SQL) => sql`(
 )`;
 
 /**
- * What a part of a split is compared with: the one line it is the other end of.
- * Two payments that put the same principal on a loan are two, and a part is not
- * half of a transfer.
+ * What a part of a split is compared with: the one line it is the other end of,
+ * or the transfer between the same two accounts that says the same as it. Two
+ * payments that put the same principal on a loan are two, and a transfer from
+ * some other account is no part of either.
  */
 const comparable = (one: SQL, other: SQL) => {
-  const isOneLine = (row: SQL) => sql`(${row}.stands_for = 'whole' and ${row}.type <> 'transfer')`;
-  return sql`(${one}.stands_for <> 'part' or ${isOneLine(other)})
-    and (${other}.stands_for <> 'part' or ${isOneLine(one)})`;
+  const asPartOf = (part: SQL, row: SQL) => sql`(
+    ${part}.stands_for <> 'part'
+    or (
+      ${row}.stands_for = 'whole'
+      and (
+        ${row}.type <> 'transfer'
+        or ${part}.split_account = ${farSide(part, sql`${row}.left_account`, sql`${row}.reached_account`)}
+      )
+    )
+  )`;
+  return sql`${asPartOf(one, other)} and ${asPartOf(other, one)}`;
 };
+
+/** The side of a transfer that the split's own account would be, for a part of it. */
+const farSide = (part: SQL, left: SQL, reached: SQL) =>
+  sql`(case ${part}.type when 'deposit' then ${left} else ${reached} end)`;
 
 /**
  * The ways a record is said to hold the money another one does, as
@@ -477,8 +495,18 @@ export const joinedRowOf = (userId: string) => sql`(
 const likeAnEntry = (mine: SQL, entryIs: "whole" | "part" = "whole") => {
   const oneLine =
     entryIs === "part"
-      ? sql`(${mine}.stands_for = 'whole' and ${mine}.type <> 'transfer')`
-      : sql`(${mine}.stands_for <> 'part' or entry.type::text <> 'transfer')`;
+      ? sql`(
+          ${mine}.stands_for = 'whole'
+          and (
+            ${mine}.type <> 'transfer'
+            or entry.split_account = ${farSide(sql`entry`, sql`${mine}.left_account`, sql`${mine}.reached_account`)}
+          )
+        )`
+      : sql`(
+          ${mine}.stands_for <> 'part'
+          or entry.type::text <> 'transfer'
+          or ${mine}.split_account = ${farSide(mine, sql`entry.source_account_id::text`, sql`entry.destination_account_id::text`)}
+        )`;
   return [
     sql`(
     entry.source_account_id::text = ${mine}.left_account
@@ -499,17 +527,23 @@ const likeAnEntry = (mine: SQL, entryIs: "whole" | "part" = "whole") => {
 };
 
 /** The same of one entry at a time, where its parts have no rows of their own. */
-const likeAPartOf = (userId: string, mine: SQL) => sql`(
+const likeAPartOf = (userId: string, mine: SQL) => {
+  const partIs = (account: SQL, arrived: SQL) => partArrived(userId, sql`entry`, account, arrived);
+  return sql`(
   entry.leg_count > 0
   and ${mine}.stands_for = 'whole'
-  and ${mine}.type <> 'transfer'
-  and ${partArrived(
-    userId,
-    sql`entry`,
-    sql`coalesce(${mine}.reached_account, ${mine}.left_account)`,
-    sql`coalesce(${mine}.reached_amount, -${mine}.left_amount)`,
-  )}
+  and case
+    when ${mine}.type <> 'transfer' then ${partIs(
+      sql`coalesce(${mine}.reached_account, ${mine}.left_account)`,
+      sql`coalesce(${mine}.reached_amount, -${mine}.left_amount)`,
+    )}
+    when entry.type = 'withdrawal' then entry.source_account_id::text = ${mine}.left_account
+      and ${partIs(sql`${mine}.reached_account`, sql`${mine}.reached_amount`)}
+    else entry.destination_account_id::text = ${mine}.reached_account
+      and ${partIs(sql`${mine}.left_account`, sql`-${mine}.left_amount`)}
+  end
 )`;
+};
 
 const fromAnotherEntry = (mine: SQL) => sql`(
   entry.import_origin is not null
@@ -651,7 +685,7 @@ const repeatsCommittedRow = (userId: string) => sql`(
  */
 const toCompare = (rows: SQL) => sql`
   select id, duplicate_of_id, day, said_day, type, stands_for, payee, origin, left_amount,
-    reached_amount,
+    reached_amount, split_account,
     coalesce(duplicate_key, id::text) as duplicate_key,
     coalesce(arrival_key, id::text) as arrival_key,
     coalesce(left_account, id::text) as left_account,
@@ -754,7 +788,8 @@ const possibleDuplicates = (userId: string, asked: SQL, others: SQL) => sql`
   entry_part as materialized (
     select entry.id, line.type, entry.date, entry.deleted_at, entry.import_origin,
       line.source_account_id, line.source_amount,
-      line.destination_account_id, line.destination_amount
+      line.destination_account_id, line.destination_amount,
+      coalesce(entry.source_account_id, entry.destination_account_id)::text as split_account
     from (
       select entry.id, part.account_id, sum(${arrivedInPart(sql`entry`, sql`part`)}) as arrived
       from entry

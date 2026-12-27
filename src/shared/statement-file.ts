@@ -145,9 +145,18 @@ export type StatementRow = {
   other_amount?: string;
   /** The bank's id for the other end's own line, which is another line there. */
   other_reference?: string;
-  /** A split's parts, as JSON: a category, a signed amount and a note each. */
+  /** A split's parts, as JSON: a `StatementPart` each. */
   split?: string;
 };
+
+/**
+ * One part of a split: filed under a category, or money that went to an account
+ * or came from one. Its amount is signed as the row's is.
+ */
+export type StatementPart = { category?: string; account?: string; amount: string; note: string };
+
+export const statementParts = ({ split }: StatementRow): StatementPart[] =>
+  split ? (JSON.parse(split) as StatementPart[]) : [];
 
 /** What a file may hold that this ledger does not take. */
 export const statementLeftOutKinds = ["investment", "pending"] as const;

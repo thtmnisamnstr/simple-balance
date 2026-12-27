@@ -40,6 +40,7 @@ import {
   detectStatementFormat,
   STATEMENT_FILE_ACCEPT,
   statementFormatInfo,
+  statementParts,
   type StatementPreview,
   type StatementRow,
   unreadableFileAdvice,
@@ -187,8 +188,15 @@ const statementColumns: readonly { field: keyof StatementRow; heading: string }[
   { field: "account", heading: "Account" },
   { field: "other_account", heading: "Other account" },
   { field: "category", heading: "Category" },
+  { field: "split", heading: "Split" },
   { field: "description", heading: "Description" },
 ];
+
+/** A split's parts as the file has them, an account's name standing where a category's does. */
+const splitAsWritten = (row: StatementRow) =>
+  statementParts(row)
+    .map(({ category, account, amount }) => `${category || account || "Uncategorized"} ${amount}`)
+    .join(", ");
 
 /** How many payees are named one by one before the rest are counted. */
 const RENAMES_NAMED = 3;
@@ -1380,7 +1388,11 @@ export default function ImportPage({ defaultCurrency }: { defaultCurrency: strin
                               staging. The file is RFC 4180-conformant; the
                               server reader has used `csvCell` all along. */}
                             {sampleColumns.map(({ field }) => (
-                              <td key={field}>{csvCell(row, field)}</td>
+                              <td key={field}>
+                                {statement && field === "split"
+                                  ? splitAsWritten(row)
+                                  : csvCell(row, field)}
+                              </td>
                             ))}
                           </tr>
                         ))}

@@ -394,7 +394,8 @@
   of it.
 - A loan's own statement shows one part of a payment that checking's shows whole.
   So a line there is compared with what the entry did to that account, each part
-  and the sum of them, and a waiting row that is the other end of a part is joined
+  and the sum of them, and so is a transfer, where it is between the entry's own
+  account and that one. A waiting row that is the other end of a part is joined
   to it: the entry stays the split it is, the row becomes `joined`, and the leg
   keeps that bank's reference. Where one account has several parts, each takes one
   line, and a line for all of them together leaves room for no other. An entry

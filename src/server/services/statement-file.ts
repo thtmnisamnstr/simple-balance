@@ -14,6 +14,7 @@ import {
   statementExportSelectionSchema,
   statementFileName,
   statementFormatInfo,
+  statementParts,
   statementPreviewInputSchema,
   statementStageInputSchema,
   unreadableFileAdvice,
@@ -32,9 +33,9 @@ import {
   isTransferRow,
   lineKeys,
   lineKeysOf,
+  negated,
   type InterpretedRow,
   type RowSource,
-  type SplitPart,
 } from "../statement-rows.js";
 import type { ReadStatement } from "../statement-worker.js";
 import { cannotHold, statementsOf, writeCamt, writeOfx, writeQif } from "../statement-write.js";
@@ -42,6 +43,8 @@ import {
   accountsForCsv,
   assertMayOpenAccounts,
   planCsvAccounts,
+  splitsHeldWhole,
+  withSplitsWhole,
   type CsvAccountPlan,
 } from "./csv-accounts.js";
 import { validationError } from "./errors.js";
@@ -160,21 +163,38 @@ export async function previewStatementFile(
   const { file } = statementPreviewInputSchema.parse(input);
   const { format, read } = await readFile(file);
   const {
-    rows,
+    rows: apart,
+    splits,
     openings,
     covered: _covered,
     kinds,
     ...questions
   } = interpretStatement(read, format);
-  const named = rows.map(({ row }) => accountsNamed(row));
-  const plan = await withTransaction(undefined, async (tx) =>
-    planCsvAccounts(
-      named,
-      await accountsForCsv(tx, actor),
-      [],
-      await rememberedAccounts(tx, actor, kinds),
-    ),
-  );
+  const { plan, rows, named } = await withTransaction(undefined, async (tx) => {
+    const here = await accountsForCsv(tx, actor);
+    const known = await rememberedAccounts(tx, actor, kinds);
+    const planned = (rows: readonly InterpretedRow[]) => {
+      const named = rows.map(({ row }) => accountsNamed(row));
+      return { rows, named, plan: planCsvAccounts(named, here, [], known) };
+    };
+    const { accounts } = planned(apart).plan;
+    const byId = new Map(here.map((account) => [account.id, account]));
+    const settled = new Map(
+      accounts.map((file) => [normalizeHumanName(file.inputName), byId.get(file.accountId ?? "")]),
+    );
+    const whole = splitsHeldWhole(
+      splits.map(({ places, row }) => ({ places, named: accountsNamed(row) })),
+      (name) => settled.get(name),
+      { unsettled: "whole" },
+    );
+    return planned(
+      withSplitsWhole(
+        apart,
+        splits.map((split) => ({ places: split.places, row: split })),
+        whole,
+      ).map(({ row }) => row),
+    );
+  });
   assertAccountCount(plan);
   return {
     format,
@@ -425,11 +445,17 @@ function statementDraft(
       ...common,
     };
     if (row.split) {
-      candidate.legs = (JSON.parse(row.split) as SplitPart[]).map((part) => ({
-        amount: part.amount.replace(/^-/, ""),
-        ...(part.category ? { categoryName: cleanHumanName(part.category) } : {}),
-        ...(part.note ? { note: cutText(part.note, 240) } : {}),
-      }));
+      const holding = accounts.slice(1);
+      candidate.legs = statementParts(row).map((part) => {
+        const account = part.account ? holding.shift() : undefined;
+        return {
+          // A part that runs against the entry is one in an account, and is negative.
+          amount: out ? negated(part.amount) : part.amount,
+          ...(account && "id" in account ? { accountId: account.id } : {}),
+          ...(part.category ? { categoryName: cleanHumanName(part.category) } : {}),
+          ...(part.note ? { note: cutText(part.note, 240) } : {}),
+        };
+      });
     }
   }
   return draftOrPartial(candidate, issues);
@@ -480,7 +506,9 @@ export async function stageStatementFile(
   }
   const fileHash = createHash("sha256").update(file).digest("hex");
   const identifying = referencesOnce(statement.rows);
-  const problemsOf = new Map(statement.rows.map((row) => [row.row, row.problems]));
+  const problemsOf = new Map(
+    [...statement.rows, ...statement.splits].map((row) => [row.row, row.problems]),
+  );
 
   const staged = await stageImport<StatementRow>(
     actor,
@@ -500,6 +528,7 @@ export async function stageStatementFile(
         ...(asked.newAccount ? { newAccount: asked.newAccount } : {}),
       },
       rows: statement.rows.map(({ row }) => row),
+      splits: statement.splits,
       namedIn: accountsNamed,
       unnamedSides: true,
       dateOf: (row) => row.date ?? null,

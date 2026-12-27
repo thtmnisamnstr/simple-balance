@@ -204,6 +204,32 @@ describe("choosing a bank's file", () => {
     expect(answer).toHaveTextContent(`out of 2 rows. ${said} Nothing was changed`);
   });
 
+  it("shows what is in a split, the account a part of it names included", async () => {
+    const parts = [
+      { category: "Interest", amount: "-200.00", note: "" },
+      { account: "Loan", amount: "-100.00", note: "Principal" },
+      { category: "", amount: "-5.00", note: "" },
+    ];
+    renderPage(
+      preview({
+        format: "qif",
+        rowCount: 2,
+        rows: [
+          { date: "2026-01-02", amount: "-305.00", payee: "Bank", split: JSON.stringify(parts) },
+          { date: "2026-01-03", amount: "9.00", payee: "Work", category: "Salary" },
+        ],
+      }),
+    );
+    await chooseFile(QIF, "books.qif");
+    const table = await screen.findByRole("region", { name: "Preview of the file being imported" });
+    expect(within(table).getByRole("columnheader", { name: "Split" })).toBeVisible();
+    expect(
+      within(table).getByRole("cell", {
+        name: "Interest -200.00, Loan -100.00, Uncategorized -5.00",
+      }),
+    ).toBeVisible();
+  });
+
   it("asks which way an ambiguous date runs before anything is staged", async () => {
     const sent = renderPage(ambiguous);
     await chooseFile(QIF, "money.qif");

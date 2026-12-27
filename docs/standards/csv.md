@@ -1027,6 +1027,12 @@ two transfers. Until then a withdrawal was never compared with a transfer, and
 the line came back as new
 (`tests/integration/transfer-halves.integration.test.ts`).
 
+A part of a split that is in another account is compared the same way, with that
+account's own line and with a transfer between the two accounts, which is how a
+program's file for the loan has the principal of a payment. A transfer from any
+other account is money of its own, and so is another split with an equal part
+(`tests/integration/split-part-joins.integration.test.ts`).
+
 Loosening the guard to match the badge would start turning down two genuine
 coffees bought on one card in one week. Tightening the badge to match the guard
 would stop it catching anything real. **They are two different questions and

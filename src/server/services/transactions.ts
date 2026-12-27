@@ -3567,7 +3567,8 @@ export async function findDuplicate(
   const asksTheWhole = asks(transactionHeuristicDuplicateKey(draft));
   // A part an edit left as it was is not asked about, as a reference is not.
   const parts = partsElsewhere(draft).filter((part) => asks(transferHalfKey(part)));
-  const referencesOnly = !asksTheWhole && !parts.length;
+  const within = transfersWithin(draft).filter((transfer) => asks(transferPartKey(transfer)));
+  const referencesOnly = !asksTheWhole && !parts.length && !within.length;
   const exclusion = excludeTransactionId ? ne(transactions.id, excludeTransactionId) : sql`true`;
   const sameOrigin =
     importOrigin === null
@@ -3678,6 +3679,26 @@ export async function findDuplicate(
             amount: draft.sourceAmount,
           }),
           isEntry({ type: "deposit", accountId: draft.toAccountId, amount: received! }),
+          // Or a part of a split between the same two accounts. A part that
+          // agrees on one of them is another payment's.
+          and(
+            eq(transactions.type, "withdrawal"),
+            eq(transactions.sourceAccountId, draft.fromAccountId),
+            partMoved(actor.userId, sql`${transactions}`, {
+              type: "deposit",
+              accountId: draft.toAccountId,
+              amount: received!,
+            }),
+          ),
+          and(
+            eq(transactions.type, "deposit"),
+            eq(transactions.destinationAccountId, draft.toAccountId),
+            partMoved(actor.userId, sql`${transactions}`, {
+              type: "withdrawal",
+              accountId: draft.fromAccountId,
+              amount: draft.sourceAmount,
+            }),
+          ),
         )
       : or(
           asksTheWhole
@@ -3688,6 +3709,13 @@ export async function findDuplicate(
               )
             : undefined,
           ...parts.map((part) => isEntry(lineOf(part))),
+          ...within.map(({ fromAccountId, toAccountId, sourceAmount }) =>
+            and(
+              eq(transactions.type, "transfer"),
+              left(fromAccountId, sourceAmount),
+              reached(toAccountId, sourceAmount),
+            ),
+          ),
         );
   const [match] = referencesOnly
     ? []
@@ -4196,11 +4224,24 @@ export function duplicateClaims(draft: MovedMoney) {
     draft.type === "transfer"
       ? [[], halvesOfTransfer(draft)]
       : [[transferHalfKey(draft)], partsElsewhere(draft)];
+  // A split repeats a transfer that is one of its parts, and never another split
+  // that has the same part: so each looks for what only the other claims.
+  const [said, soughtAs] =
+    draft.type === "transfer"
+      ? [[`transfer:${transactionHeuristicDuplicateKey(draft)}`], [transferPartKey(draft)]]
+      : [
+          transfersWithin(draft).map(transferPartKey),
+          transfersWithin(draft).map(
+            (within) => `transfer:${transactionHeuristicDuplicateKey(within)}`,
+          ),
+        ];
   return {
-    claims: [...own, ...halves.map(transferHalfKey)],
-    repeats: [...own, ...whole, ...halves.map(transactionHeuristicDuplicateKey)],
+    claims: [...own, ...halves.map(transferHalfKey), ...said],
+    repeats: [...own, ...whole, ...halves.map(transactionHeuristicDuplicateKey), ...soughtAs],
   };
 }
+
+const transferPartKey = (within: MovedMoney) => `part:${transactionHeuristicDuplicateKey(within)}`;
 
 /** Every key saying what an entry is compared by, so an edit can ask about what it changed. */
 const comparedBy = (draft: MovedMoney) => duplicateClaims(draft).claims;
@@ -4227,6 +4268,25 @@ export const partsElsewhere = (draft: MovedMoney) =>
     amount,
     ...(type === "deposit" ? { toAccountId: accountId } : { fromAccountId: accountId }),
   }));
+
+/**
+ * The same lines as the transfers they would be if each were an entry of its
+ * own. A program's file for the other account has one so, because it names the
+ * account the money came from, and so does anybody who writes a payment's
+ * principal down apart from its interest.
+ */
+function transfersWithin(draft: MovedMoney) {
+  if (draft.type === "transfer") return [];
+  const own = lineOf(draft).accountId;
+  return partLines(draft).map(({ type, accountId, amount }) => ({
+    type: "transfer" as const,
+    date: draft.date,
+    payee: draft.payee,
+    sourceAmount: amount,
+    fromAccountId: type === "deposit" ? own : accountId,
+    toAccountId: type === "deposit" ? accountId : own,
+  }));
+}
 
 /** What a transfer holds for the payment that is one half of it, and a split for one of its parts. */
 export const transferHalfKey = (half: MovedMoney) =>

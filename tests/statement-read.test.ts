@@ -266,6 +266,31 @@ describe("reading a QIF", () => {
   });
 });
 
+describe("a QIF split with an account in it", () => {
+  const splitsOf = (...parts: string[]) =>
+    read(
+      qifFile(
+        "!Account | NChecking | ^ | !Type:Bank",
+        ...["2026-03-01 | T-5.00 | LFood", ...parts].map((record) => `D${record} | PBank | ^`),
+      ),
+    ).splits;
+
+  it("says which splits may be one entry", () => {
+    const [payment, ...others] = splitsOf(
+      "2026-03-02 | T-300.00 | SInterest | $-200.00 | S[Loan] | $-100.00",
+      // One runs against the line, one is all in one place, and one is on itself.
+      "2026-03-03 | T-90.00 | SInterest | $10.00 | S[Loan] | $-100.00",
+      "2026-03-04 | T-100.00 | SInterest | $0.00 | S[Loan] | $-100.00",
+      "2026-03-05 | T-300.00 | SInterest | $-200.00 | S[checking] | $-100.00",
+      "2026-03-06 | T-300.00 | SInterest | $-200.00 | SFees | $-100.00",
+    );
+    expect(others).toEqual([]);
+    expect(payment!.row).toMatchObject({ account: "Checking", amount: "-300.00" });
+    // The rows it is read apart as, which are the second and third of the file.
+    expect(payment!.places).toEqual([1, 2]);
+  });
+});
+
 describe("reading a camt.053", () => {
   const entry = (inside: string, details = "") =>
     `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Acct><Id><IBAN>de89 3704 0044 0532 0130 00</IBAN></Id><Ccy>EUR</Ccy><Ownr><Nm>Me</Nm></Ownr></Acct><Ntry>${inside}<Sts>BOOK</Sts><BookgDt><Dt>2026-03-02</Dt></BookgDt><NtryDtls>${details}</NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>`;

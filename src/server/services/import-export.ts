@@ -100,6 +100,8 @@ import {
   either,
   planCsvAccounts,
   repeatedTransfers,
+  splitsHeldWhole,
+  withSplitsWhole,
   csvAccountOf,
   openCsvAccounts,
   type AccountHere,
@@ -1435,6 +1437,8 @@ export type ImportSource<Row extends object> = {
   dryRun: boolean;
   /** Every row of the file, each kept on the staged row it becomes. */
   rows: Row[];
+  /** What stands for several of them where every account it names can hold a part. */
+  splits?: readonly { places: readonly number[]; row: Row }[];
   /** The rows to list the accounts of, where that is more than the ones above. */
   about?: Row[];
   /** The accounts a row names, or null where every row goes to one account. */
@@ -1485,6 +1489,8 @@ type ImportPlan<Row extends object> = {
   creates: [string, PlannedCreate][];
   /** The rows here already, by place, and what is left of each. */
   alreadyHere: [number, Row | null][];
+  /** The splits that are one entry each, by number. A plan kept by 0.2.2 has none. */
+  whole?: number[];
   /** The opening balances the books have without a row for them, by place. */
   openingsHeld: { rows: number[]; leftOut: number };
   payees: CsvReferenceResolution["payees"];
@@ -1532,25 +1538,52 @@ function openingsHeld<Row extends object>(
 
 /** The file's rows less the ones here already, and what is left of one half here. */
 function rowsLeft<Row extends object>(
-  { rows }: Pick<ImportSource<Row>, "rows">,
-  alreadyHere: ImportPlan<Row>["alreadyHere"],
+  { rows, splits = [] }: Pick<ImportSource<Row>, "rows" | "splits">,
+  { alreadyHere, whole = [] }: Pick<ImportPlan<Row>, "alreadyHere" | "whole">,
   held: ReadonlySet<number> = new Set(),
 ) {
   const here = new Map(alreadyHere);
-  return rows.flatMap((row, index) => {
-    if (held.has(index)) return [];
-    const left = here.has(index) ? here.get(index) : row;
+  return withSplitsWhole(rows, splits, whole).flatMap(({ row, place }) => {
+    if (held.has(place)) return [];
+    const left = here.has(place) ? here.get(place) : row;
     return left ? [left] : [];
   });
+}
+
+/** Which splits are one entry each, in the accounts this import has for the names in them. */
+function splitsWhole<Row extends object>(
+  { splits = [], namedIn, defaultAccountId, newAccount }: ImportSource<Row>,
+  { here, accounts, creates, alreadyHere }: Omit<ImportPlan<Row>, "payees" | "openingsHeld">,
+) {
+  const settled = new Map<string, { id: string; currency: string }>();
+  for (const [key, { currency }] of [
+    ...creates,
+    ...(newAccount ? [["", newAccount] as const] : []),
+  ]) {
+    settled.set(key, { id: `new:${key}`, currency });
+  }
+  const byId = new Map(here.map((account) => [account.id, account]));
+  for (const [name, id] of [
+    ["", defaultAccountId] as const,
+    ...accounts.map((file) => [normalizeHumanName(file.inputName), file.accountId] as const),
+  ]) {
+    const account = byId.get(id ?? "");
+    if (account) settled.set(name, account);
+  }
+  return splitsHeldWhole(
+    splits.map(({ places, row }) => ({ places, named: namedIn?.(row) ?? [] })),
+    (name) => settled.get(name),
+    { here: new Set(alreadyHere.map(([place]) => place)), unsettled: "apart" },
+  );
 }
 
 /** The file's rows as drafts, in the accounts and under the payees settled for them. */
 function draftsOf<Row extends object>(
   source: ImportSource<Row>,
-  plan: Pick<ImportPlan<Row>, "here" | "accounts" | "alreadyHere" | "openingsHeld">,
+  plan: Pick<ImportPlan<Row>, "here" | "accounts" | "alreadyHere" | "whole" | "openingsHeld">,
   opened: readonly OpenedAccount[],
 ) {
-  const rawRows = rowsLeft(source, plan.alreadyHere, new Set(plan.openingsHeld.rows));
+  const rawRows = rowsLeft(source, plan, new Set(plan.openingsHeld.rows));
   const { namedIn, defaultAccountId } = source;
   const accountOf = csvAccountOf(plan.accounts, plan.here, opened, defaultAccountId);
   const accountsOf = namedIn
@@ -1693,18 +1726,23 @@ async function planImport<Row extends object>(
   const alreadyHere = [...(await source.alreadyHere(tx))];
   let accounts: CsvFileAccount[] = [];
   let creates: ImportPlan<Row>["creates"] = [];
+  let whole: number[] = [];
   if (namedIn) {
     // Over the whole file, repeats included, because the preview was: a name
     // only a skipped transfer has was still asked about, and answered.
-    const plan = planCsvAccounts(
-      about.map(namedIn),
-      here,
-      accountDecisions,
-      await source.known?.(tx),
-    );
+    const known = await source.known?.(tx);
+    const planned = (rows: readonly Row[]) =>
+      planCsvAccounts(rows.map(namedIn), here, accountDecisions, known);
+    const plan = planned(about);
     source.checkAccounts(plan);
     accounts = plan.accounts;
     creates = [...plan.creates];
+    whole = splitsWhole(source, { here, accounts, creates, alreadyHere });
+    if (whole.length) {
+      // The same accounts, each with the rows it has now that these are one.
+      const read = withSplitsWhole(source.rows, source.splits!, whole);
+      accounts = planned(read.map(({ row }) => row)).accounts;
+    }
     const undecided = accounts.filter((account) => account.resolution === "undecided");
     if (undecided.length && !dryRun) {
       throw validationError(
@@ -1729,7 +1767,7 @@ async function planImport<Row extends object>(
     }
     // Only what will be put in it: a statement whose every line is here already
     // would otherwise leave an empty account behind, on a plan that counts them.
-    const arriving = unnamed(rowsLeft(source, alreadyHere));
+    const arriving = unnamed(rowsLeft(source, { alreadyHere, whole }));
     const currencies = [...new Set(arriving.flatMap(({ currency }) => currency ?? []))];
     const { name, currency } = source.newAccount;
     if (currencies.length && !currencies.includes(currency)) {
@@ -1761,6 +1799,7 @@ async function planImport<Row extends object>(
     accounts,
     creates,
     alreadyHere,
+    whole,
     openingsHeld: openingsHeld(source, { here, accounts, creates }),
   };
   const opened = await openCsvAccounts(tx, actor, {
@@ -1858,13 +1897,16 @@ function importReport<Row extends object>(
   stand: StagedStand,
   shown: (row: CsvStageRow) => CsvStageRow = (row) => row,
 ) {
+  const here = new Set(plan.alreadyHere.map(([place]) => place));
   return {
     fileName: source.fileName,
     rowCount: rows.length,
     validCount: rows.length - stand.invalidCount,
     invalidCount: stand.invalidCount,
     duplicateCount: stand.duplicateCount,
-    skippedCount: plan.alreadyHere.length,
+    skippedCount: withSplitsWhole(source.rows, source.splits ?? [], plan.whole ?? []).filter(
+      ({ place }) => here.has(place),
+    ).length,
     ...(source.openingRows ? { openingBalances: plan.openingsHeld.leftOut } : {}),
     sample: rows
       .slice(0, SAMPLE_ROWS)

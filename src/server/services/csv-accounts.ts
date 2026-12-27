@@ -393,6 +393,55 @@ export function csvAccountOf(
   };
 }
 
+/**
+ * Which of a file's splits that name accounts are one entry each, by number.
+ *
+ * Each account has to be one a part can be in: another than the split's own, and
+ * in its currency. An account nobody has settled leaves the split as the rows it
+ * is read apart as, so that what is known of it is not held up by what is not;
+ * a preview takes each as one that will be. A split with one of its rows here
+ * already is what is left of it, and where two splits are each other's transfer
+ * the first has it.
+ */
+export function splitsHeldWhole(
+  splits: readonly { places: readonly number[]; named: readonly NamedCsvAccount[] }[],
+  accountOf: (name: string) => { id: string; currency: string } | undefined,
+  { here = new Set(), unsettled }: { here?: ReadonlySet<number>; unsettled: "apart" | "whole" },
+): number[] {
+  const taken = new Set<number>();
+  return splits.flatMap(({ places, named }, number) => {
+    const [own, ...parts] = named.map(({ name }) => accountOf(normalizeHumanName(name)));
+    const held = parts.every((account) =>
+      own && account
+        ? account.id !== own.id && account.currency === own.currency
+        : unsettled === "whole",
+    );
+    const already = places.filter((place) => here.has(place)).length;
+    if (!held || (already && already < places.length) || places.some((at) => taken.has(at))) {
+      return [];
+    }
+    for (const place of places) taken.add(place);
+    return [number];
+  });
+}
+
+/** A file's rows, each of those splits in place of the rows it is read apart as. */
+export function withSplitsWhole<Row>(
+  rows: readonly Row[],
+  splits: readonly { places: readonly number[]; row: Row }[],
+  whole: readonly number[],
+): { row: Row; place: number }[] {
+  const instead = new Map<number, Row | null>();
+  for (const number of whole) {
+    const { places, row } = splits[number]!;
+    for (const [index, place] of places.entries()) instead.set(place, index ? null : row);
+  }
+  return rows.flatMap((row, place) => {
+    const split = instead.get(place);
+    return split === null ? [] : [{ row: split ?? row, place }];
+  });
+}
+
 const cellsOf = (row: unknown) =>
   JSON.stringify(Object.entries(row as CsvRow).sort(([left], [right]) => (left < right ? -1 : 1)));
 

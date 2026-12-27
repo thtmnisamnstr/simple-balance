@@ -149,11 +149,18 @@ anything is staged").
 **House.** An entry here runs one way and a transfer is an entry of its own.
 Neither is true of these files.
 
-- **A split becomes one entry for each direction and one for each transfer.**
-  Quicken keeps a paycheck as one record: the salary, the tax taken out of it
-  and what went to savings. Here that is a deposit, a withdrawal and a transfer,
-  and the account moves by the same total. A split whose parts do not come to its
-  line stages as the line, flagged, with both sums in the sentence.
+- **A split is one entry where an entry here could be it, and is read apart where
+  not.** The parts of an entry that are in categories all run its way, and a part
+  in another account needs that account to be here, in the same currency and not
+  the one the split is on. A loan payment keeps to that, so once somebody has said
+  which account the loan is, it comes in as the one line the bank has, with its
+  principal in the loan. A paycheck with tax taken out of it does not: Quicken
+  keeps the salary, the tax and what went to savings as one record, and here that
+  is a deposit, a withdrawal and a transfer, one entry for each direction and one
+  for each transfer. The account moves by the same total either way, and a file
+  read apart the first time and whole the next is found to be here both times. A
+  split whose parts do not come to its line stages as the line, flagged, with
+  both sums in the sentence.
 - **A transfer both accounts have is one entry.** Each account's statement has its
   own half, naming the other account on the same day with the money going the
   other way. The same reference pairs them, then the same amount, then being the
@@ -165,9 +172,11 @@ Neither is true of these files.
 
 *Checked by:* `tests/statement-read.test.ts` ("joins a transfer both accounts
 have, and tells two alike apart", "flags a split that does not come to its total,
-and changes neither") and
+and changes neither", "says which splits may be one entry"),
 `tests/integration/statement-file.integration.test.ts` ("makes one transfer of
-the two lines two accounts have of it").
+the two lines two accounts have of it") and
+`tests/integration/statement-file-splits.integration.test.ts`, which is all of
+it for a split with an account in it.
 
 ## 5. Whose account it is
 

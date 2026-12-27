@@ -242,8 +242,10 @@ Most name their account, usually by its number. You are asked where that goes
 once, and the next file from that bank remembers. A new account opens with the
 balance the file says it had. A line you already imported from an earlier
 statement is left out and counted, so statements may overlap. A transfer that
-both accounts in a file show comes in as one. A file that was cut short says so
-and what it holds still comes in, so download it again if anything is missing.
+both accounts in a file show comes in as one. A loan payment that a QIF splits
+between interest and the loan comes in as one transaction too, with its
+principal in the loan. A file that was cut short says so and what it holds still
+comes in, so download it again if anything is missing.
 
 A QIF does not say which way round its dates are. Where nothing in the file
 settles it, you are asked. Investment lines are left out, because this ledger

@@ -14,7 +14,12 @@ import {
 } from "../shared/csv-cells.js";
 import { MAX_TRANSACTION_LEGS } from "../shared/domain.js";
 import { cleanHumanName, cutText, normalizeHumanName } from "../shared/names.js";
-import type { StatementFormat, StatementRow } from "../shared/statement-file.js";
+import {
+  statementParts,
+  type StatementFormat,
+  type StatementPart,
+  type StatementRow,
+} from "../shared/statement-file.js";
 import {
   noReference,
   type ReadLine,
@@ -36,8 +41,13 @@ export type InterpretedRow = {
   /** The line each account has of a transfer the file has twice. */
   halves?: [InterpretedRow, InterpretedRow];
 };
-/** One part of `StatementRow.split`, its amount signed as the row's is. */
-export type SplitPart = { category: string; amount: string; note: string };
+/**
+ * A split that is one entry here if each account a part of it names can hold
+ * one, and where the rows are that it is read as otherwise. A transfer the
+ * other account's lines have as well is one of those rows, so taking them out
+ * takes both halves of it.
+ */
+type InterpretedSplit = InterpretedRow & { places: number[] };
 
 /** The days an account's lines run over, the days its file says it is for, and the balance it gave. */
 export type CoveredAccount = {
@@ -59,6 +69,7 @@ export function coverDay(covered: Map<string, CoveredAccount>, name: string, dat
 
 export type InterpretedStatement = {
   rows: InterpretedRow[];
+  splits: InterpretedSplit[];
   /** What each account held before its first line, by normalized name. */
   openings: Map<string, { date: string | null; amount: string }>;
   covered: Map<string, CoveredAccount>;
@@ -130,7 +141,8 @@ function writtenDay(raw: string): string | null {
   return year ? validDay(year, month!, day!) : null;
 }
 
-const negated = (amount: string) => (amount.startsWith("-") ? amount.slice(1) : `-${amount}`);
+export const negated = (amount: string) =>
+  amount.startsWith("-") ? amount.slice(1) : `-${amount}`;
 const unsigned = (amount: string) => amount.replace(/^-/, "");
 
 const PAYEE_LIMIT = 160;
@@ -164,10 +176,23 @@ const kept = (row: StatementRow): StatementRow =>
 /** Whether a row moves money between two accounts, one of which it may not name. */
 export const isTransferRow = (row: StatementRow) => Boolean(row.other_account || row.other_amount);
 
-/** The accounts a row names: one, or the one a transfer left and the one it reached. */
-export const accountsNamed = (row: StatementRow): { name: string; currency: string | null }[] => {
+/**
+ * The accounts a row names: one, or the one a transfer left and the one it
+ * reached. A split's own is first, and then the account of each part that names
+ * one, in the order of the parts.
+ */
+export const accountsNamed = (
+  row: StatementRow,
+): { name: string; currency: string | null; part?: true }[] => {
   const own = { name: row.account ?? "", currency: row.currency ?? null };
-  if (!isTransferRow(row)) return [own];
+  if (!isTransferRow(row)) {
+    return [
+      own,
+      ...statementParts(row).flatMap(({ account }) =>
+        account ? [{ name: account, currency: own.currency, part: true as const }] : [],
+      ),
+    ];
+  }
   return [own, { name: row.other_account ?? "", currency: row.other_currency ?? null }];
 };
 
@@ -203,14 +228,23 @@ function lineKey(
  * The lines a stored row stands for: one, or each end of a transfer.
  *
  * QIF gives a transfer no reference and names both its accounts, in the file of
- * either, so there the whole transfer is the line.
+ * either, so there the whole transfer is the line. A split that names accounts
+ * stands for what it would have been read apart as, because the other account's
+ * file has its own line for a part, and this one may be read apart next time.
  */
 export function lineKeys(row: StatementRow, source: RowSource): string[] {
+  const parts = statementParts(row);
+  if (parts.some((part) => part.account)) {
+    const { split: _split, ...common } = row;
+    return readApart(common, parts).flatMap((each) => lineKeys(each, source));
+  }
   const near = [row.account, row.bank_reference, row.amount];
   if (!isTransferRow(row)) return [lineKey(row, source, near, true)];
   if (source.format === "qif") {
     const amount = unsigned(row.amount ?? row.other_amount ?? "");
     const ends = [row.account, row.other_account].map((name) => normalizeHumanName(name ?? ""));
+    // One not yet turned to run from the account it left (`sourceFirst`).
+    if (!row.other_amount && row.amount && !row.amount.startsWith("-")) ends.reverse();
     return [JSON.stringify(["transfer", ...ends, row.date, amount])];
   }
   return [near, [row.other_account, row.other_reference, row.other_amount]].flatMap((end) =>
@@ -268,6 +302,7 @@ export function interpretStatement(
   const covered: InterpretedStatement["covered"] = new Map();
   /** Rows by the account whose statement they are on, which may name another. */
   const halves: Half[] = [];
+  const whole: { split: InterpretedRow; apart: InterpretedRow[] }[] = [];
 
   for (const line of lines) {
     const place = line.account === null ? null : accounts[line.account]!;
@@ -325,11 +360,14 @@ export function interpretStatement(
       const added = { row: kept(row), problems, written: line.date };
       rows.push(added);
       if (to && place) halves.push({ added, from: place.name, to });
+      return added;
     };
 
     if (line.splits && amount && (qif || addsUp(line.splits, amount, amountOf))) {
-      for (const part of splitRows(line, common, amount, amountOf, categoryOf, problems)) {
-        add(part, part.row.other_account ?? null);
+      const { entries, split } = splitRows(line, common, amount, amountOf, categoryOf, problems);
+      const apart = entries.map((part) => add(part, part.row.other_account ?? null));
+      if (split) {
+        whole.push({ split: { row: kept(split), problems, written: line.date }, apart });
       }
     } else if (elsewhere && (outright || inFile.has(normalizeHumanName(other)))) {
       add({ row: { ...common, other_account: outright ? other : undefined }, problems }, other);
@@ -342,6 +380,8 @@ export function interpretStatement(
   }
 
   const dropped = pairTransfers(halves);
+  const left = rows.filter((row) => !dropped.has(row));
+  const places = new Map(left.map((row, place) => [row, place]));
   const openings: InterpretedStatement["openings"] = new Map();
   for (const { name, opening } of accounts) {
     const amount = opening && amountOf(opening.amount);
@@ -362,7 +402,13 @@ export function interpretStatement(
     covered.get(normalizeHumanName(name))!.covers = { from, through };
   }
   return {
-    rows: rows.flatMap((row) => (dropped.has(row) ? [] : [sourceFirst(row, own)])),
+    rows: left.map((row) => sourceFirst(row, own)),
+    splits: whole.flatMap(({ split, apart }) => {
+      const found = apart.map((row) => dropped.get(row) ?? row);
+      return found.every(arrivedAsItLeft)
+        ? [{ ...split, places: found.map((row) => places.get(row)!) }]
+        : [];
+    }),
     openings,
     covered,
     kinds,
@@ -425,13 +471,15 @@ function addsUp(
 }
 
 /**
- * A QIF split as the entries it is made of.
+ * A QIF split as the entries it is made of, and as one entry where it may be.
  *
  * Quicken puts a paycheck in one record: the salary, the tax taken from it and
- * what went to savings, adding up to what reached the bank. Here an entry's
- * parts all run one way and a transfer is an entry of its own, so the record
- * becomes one entry for the parts that came in, one for those that went out and
- * one for each transfer. The account moves by the same total.
+ * what went to savings, adding up to what reached the bank. The parts of one
+ * entry here that are in categories all run its way, so that record is one entry
+ * for the parts that came in, one for those that went out and one for each
+ * transfer. The account moves by the same total. A loan payment has nothing
+ * running against it, so it can be the one entry the bank's own line is, once
+ * somebody has said which account the loan is (`splitsHeldWhole`).
  */
 function splitRows(
   line: ReadLine,
@@ -440,62 +488,77 @@ function splitRows(
   amountOf: (raw: string) => string | null,
   categoryOf: (written: string) => string,
   problems: StatementProblem[],
-): InterpretedRow[] {
+): { entries: InterpretedRow[]; split?: StatementRow } {
   const parts = line.splits!.map(({ category, memo, amount, otherAccount }) => ({
-    other: otherAccount ?? null,
-    category: categoryOf(category),
-    note: memo,
+    ...(otherAccount ? { account: otherAccount } : { category: categoryOf(category) }),
     amount: amount ? amountOf(amount) : null,
+    note: memo,
   }));
-  const whole = (message: string): InterpretedRow[] => [
-    { row: common, problems: [...problems, { field: "legs", message }] },
-  ];
+  const flagged = (message: string) => ({
+    entries: [{ row: common, problems: [...problems, { field: "legs", message }] }],
+  });
   if (parts.some((part) => part.amount === null)) {
-    return whole("One part of this split has an amount that could not be read.");
+    return flagged("One part of this split has an amount that could not be read.");
   }
-  const read = parts.flatMap(({ amount, ...part }) =>
-    new Decimal(amount!).isZero() ? [] : [{ ...part, amount: amount! }],
+  const read: StatementPart[] = parts.flatMap(({ amount, note, ...filed }) =>
+    new Decimal(amount!).isZero() ? [] : [{ ...filed, amount: amount!, note }],
   );
-  const sumOf = (some: readonly { amount: string }[]) =>
-    some.reduce((sum, part) => sum.plus(part.amount), new Decimal(0));
-  if (!sumOf(read).equals(total)) {
-    return whole(
-      `The parts of this split add up to ${sumOf(read).toFixed()}, and the line says ${total}.`,
+  const sum = sumOf(read);
+  if (!sum.equals(total)) {
+    return flagged(
+      `The parts of this split add up to ${sum.toFixed()}, and the line says ${total}.`,
     );
   }
-  const entries: InterpretedRow[] = [];
-  for (const out of [false, true]) {
-    const group = read.filter((part) => !part.other && part.amount.startsWith("-") === out);
-    const [first] = group;
-    if (!first) continue;
-    const row = { ...common, amount: sumOf(group).toFixed() };
-    if (group.length === 1) {
-      row.category = first.category;
-      row.description = cutText(first.note, DESCRIPTION_LIMIT) || common.description;
-    } else {
-      row.split = JSON.stringify(
-        group.map(({ category, amount, note }) => ({ category, amount, note })),
-      );
-    }
-    const message = `This split has ${group.length} parts, and one here holds at most ${MAX_TRANSACTION_LEGS}.`;
-    entries.push({
+  const entries = readApart(common, read).map((row) => {
+    const { length } = statementParts(row);
+    const message = `This split has ${length} parts, and one here holds at most ${MAX_TRANSACTION_LEGS}.`;
+    return {
       row,
       problems:
-        group.length > MAX_TRANSACTION_LEGS ? [...problems, { field: "legs", message }] : problems,
-    });
-  }
-  for (const part of read) {
-    if (!part.other) continue;
-    const row = {
-      ...common,
-      amount: part.amount,
-      description: cutText(part.note, DESCRIPTION_LIMIT) || common.description,
-      other_account: part.other,
+        length > MAX_TRANSACTION_LEGS ? [...problems, { field: "legs", message }] : problems,
     };
-    entries.push({ row, problems });
-  }
-  return entries;
+  });
+  const own = normalizeHumanName(common.account ?? "");
+  const mayBeOne =
+    !sum.isZero() &&
+    read.length > 1 &&
+    read.length <= MAX_TRANSACTION_LEGS &&
+    read.some(({ account }) => account) &&
+    read.every(({ account, amount }) =>
+      account ? normalizeHumanName(account) !== own : amount.startsWith("-") === sum.isNegative(),
+    );
+  return {
+    entries,
+    ...(mayBeOne ? { split: { ...common, amount: total, split: JSON.stringify(read) } } : {}),
+  };
 }
+
+const sumOf = (parts: readonly StatementPart[]) =>
+  parts.reduce((sum, part) => sum.plus(part.amount), new Decimal(0));
+
+/** The rows of a split's parts where it is not one entry: one each way, and one for each transfer. */
+function readApart(common: StatementRow, parts: readonly StatementPart[]): StatementRow[] {
+  const noted = ({ note }: StatementPart) => cutText(note, DESCRIPTION_LIMIT) || common.description;
+  const filed = [false, true].flatMap((out): StatementRow[] => {
+    const group = parts.filter((part) => !part.account && part.amount.startsWith("-") === out);
+    const [first] = group;
+    if (!first) return [];
+    const row = { ...common, amount: sumOf(group).toFixed() };
+    return group.length === 1
+      ? [{ ...row, category: first.category, description: noted(first) }]
+      : [{ ...row, split: JSON.stringify(group) }];
+  });
+  const moved = parts.flatMap((part): StatementRow[] =>
+    part.account
+      ? [{ ...common, amount: part.amount, description: noted(part), other_account: part.account }]
+      : [],
+  );
+  return [...filed, ...moved];
+}
+
+/** Whether a transfer moved one amount, so that a part of a split can say all of it. */
+const arrivedAsItLeft = ({ row: { amount, other_amount: other } }: InterpretedRow) =>
+  !amount || !other || new Decimal(amount).abs().equals(new Decimal(other).abs());
 
 /** A row with the account whose statement it is on and the one at the other end. */
 type Half = { added: InterpretedRow; from: string; to: string };
@@ -506,10 +569,11 @@ type Half = { added: InterpretedRow; from: string; to: string };
  * Each half names the other's account on the same day with the money going the
  * other way. Where several do, the same reference settles it, then the same
  * amount, and a pair in two currencies is joined only when it is the one pair
- * left. The half the money left takes the other in, which is then dropped.
+ * left. The half the money left takes the other in, which is then dropped, and
+ * the answer says which took each.
  */
 function pairTransfers(halves: readonly Half[]) {
-  const dropped = new Set<InterpretedRow>();
+  const dropped = new Map<InterpretedRow, InterpretedRow>();
   const groups = new Map<string, { out: Half[]; into: Half[] }>();
   for (const half of halves) {
     const { row, problems } = half.added;
@@ -537,7 +601,7 @@ function pairTransfers(halves: readonly Half[]) {
       other_amount: arrived.amount,
       other_reference: arrived.bank_reference,
     });
-    dropped.add(into.added);
+    dropped.set(into.added, out.added);
   };
   for (const { out, into } of groups.values()) {
     let unpaired = out;

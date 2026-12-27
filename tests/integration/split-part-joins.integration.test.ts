@@ -223,6 +223,92 @@ integration("the other account's own line for a part of a split", () => {
     expect(other.id).toBeTruthy();
   });
 
+  it("knows a transfer between the same two accounts for the part that says the same", async () => {
+    const principal = (extra: Record<string, unknown> = {}) => ({
+      type: "transfer",
+      date: "2026-03-01",
+      payee: "Home Loan Servicing",
+      fromAccountId: checking,
+      toAccountId: mortgage,
+      sourceAmount: "271.20",
+      ...extra,
+    });
+    const entry = await enter(payment());
+    const alike = await stage(principal());
+    expect((await getStage(actor, alike.id)).duplicateOfId).toBe(entry.id);
+    await expect(commit(alike)).rejects.toMatchObject({ code: "DUPLICATE" });
+    const worded = await stage(principal({ date: "2026-03-03", payee: "Principal" }));
+    expect(await likely(worded.id)).toBe(entry.id);
+
+    // Paid from somewhere else, or another amount, it is money of its own.
+    const others = [
+      await stage(principal({ fromAccountId: retirement })),
+      await stage(principal({ sourceAmount: "300" })),
+      await stage(principal({ fromAccountId: mortgage, toAccountId: checking })),
+    ];
+    for (const { id } of others) expect(await likely(id)).toBeNull();
+    expect(await queued("duplicate")).toEqual([alike.id, worded.id].sort());
+    expect((await commit(...others)).committed).toHaveLength(3);
+  });
+
+  it("refuses a payment whose part went in first as a transfer, from either way about", async () => {
+    const out = await enter({
+      type: "transfer",
+      date: "2026-03-01",
+      payee: "Employer",
+      fromAccountId: checking,
+      toAccountId: retirement,
+      sourceAmount: "300",
+    });
+    const pay = {
+      type: "deposit",
+      date: "2026-03-01",
+      payee: "Employer",
+      toAccountId: checking,
+      amount: "2000",
+      legs: [
+        { categoryId: salary, amount: "2300" },
+        { accountId: retirement, amount: "-300" },
+      ],
+    };
+    await expect(enter(pay)).rejects.toMatchObject({
+      code: "DUPLICATE",
+      details: { duplicateOfId: out.id },
+    });
+    const waiting = await stage(pay);
+    expect(await queued("duplicate")).toEqual([waiting.id]);
+    // Money the pension paid out arrives as part of a deposit.
+    const drawn = {
+      ...pay,
+      date: "2026-04-01",
+      legs: [
+        { categoryId: salary, amount: "1700" },
+        { accountId: retirement, amount: "300" },
+      ],
+    };
+    const [both, part] = [
+      await stage(drawn),
+      await stage({
+        type: "transfer",
+        date: "2026-04-01",
+        payee: "Employer",
+        fromAccountId: retirement,
+        toAccountId: checking,
+        sourceAmount: "300",
+      }),
+    ];
+    expect(await queued("duplicate")).toEqual([waiting.id, both.id, part.id].sort());
+    await expect(commit(both, part)).rejects.toMatchObject({ code: "DUPLICATE" });
+    // An entry already here is asked again when an edit makes it that payment.
+    const plain = await enter({ ...pay, amount: "2300", legs: undefined, categoryId: salary });
+    await expect(
+      updateTransaction(actor, plain.id, {
+        expectedVersion: plain.version,
+        draft: { ...pay, amount: "2000" },
+      } as never),
+    ).rejects.toMatchObject({ code: "DUPLICATE" });
+  });
+
   it("offers the line as the part it is, and joining keeps the payment", async () => {
     const entry = await enter(payment());
     const line = await stage(received({ externalId: "LENDER-77" }));
