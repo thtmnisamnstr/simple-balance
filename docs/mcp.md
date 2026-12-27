@@ -281,6 +281,13 @@ Balance adjustments, which has a row of its own on `cash-flow` and
 `trial-balance` and is in no total on `income-expense`. File it under a category
 and it counts as that category says. `create_transaction` and
 `update_transaction` take the field, and an edit that leaves it out keeps it.
+Split with some of it in another account, the rest of it counts as any split's
+does. With every leg in an account none of it is unexplained, so the field is
+refused there, and an edit that leaves it out takes it off.
+
+An entry with a leg in an account is on that account's reconciliation too, for
+the amount of the leg, and is ticked there by itself. The sentence in `warnings`
+names that account where a change to the leg changes what was agreed.
 
 `update_account_balance` is the same without a statement: say what the account
 holds on a day and the difference is recorded, or nothing is where the books

@@ -184,6 +184,11 @@ If you import the lender's statement too, its line shows only the principal. At 
 top of **Staged**, press **Review 1 possible transfer**, then **Join to this part**,
 and it is not counted a second time.
 
+You can check the loan against the lender's statement as you would
+[any other account](#check-an-account-against-its-statement). Each payment is
+listed there for its principal, and ticking it says nothing about your bank's own
+statement.
+
 To save typing, keep the payment as a
 [recurring transaction](#set-up-recurring-transactions) and correct the two
 amounts each month, since the interest falls a little every time.

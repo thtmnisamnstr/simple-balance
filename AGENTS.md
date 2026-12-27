@@ -270,10 +270,12 @@
   category, or split, it is an entry like any other and `resolveEntrySide`
   answers, and with the category taken off it goes back. It is never
   "Uncategorized", and reports give adjustments a line of their own. A transfer
-  has no counter-account side and so is never one.
+  has no counter-account side and so is never one, and neither is a split with
+  every part in an account (`onlyMovesMoney` in `src/shared/domain.ts`).
 - A reconciliation says what somebody agreed an account held on a day, and
   changes no entry. A tick is a (transaction, account) pair, so a transfer is
-  ticked on each account by itself, and it writes no posting. What is cleared is
+  ticked on each account by itself, a loan payment on checking and on the loan,
+  and it writes no posting. What is cleared is
   the account's opening postings and every entry ticked by that statement, read
   from postings each time: a figure stored on a record says only what changed
   since, and no page shows it as a balance. The difference is posted only when
@@ -282,7 +284,8 @@
   agent with `ledger:stage` may start one and tick it, and finishing, reopening,
   setting a balance and correcting an adjustment need `ledger:write`. Nothing
   corrects itself: a write that changes what an account held on a day somebody
-  agreed says so (`agreedBalanceChanges`, in the browser before and in `warnings`
+  agreed, on its own account or on one a part of it is in (`movementsOf`), says
+  so (`agreedBalanceChanges`, in the browser before and in `warnings`
   after), never refuses for it, and the record shows as out until somebody
   reopens it or brings its adjustment into line. A balance set without a
   statement is a record of its own kind and never counts as reconciled.

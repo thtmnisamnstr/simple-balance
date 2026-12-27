@@ -273,8 +273,14 @@ adjustment**: an ordinary entry, dated the statement date, and only when you ask
 It is neither income nor spending, because nothing is known about it but its size.
 It posts against a counter-account of its own, as an opening balance does, and the
 cash flow and the trial balance show it on a line of its own. File it under a
-category when you learn what it was and it counts as that from then on. Nothing
+category when you learn what it was and it counts as that from then on. If some
+of it turns out to have gone to another of your accounts, split it and put that
+part there: the rest then counts as spending or income like any other. Nothing
 that was already in the books is ever edited to make a statement agree.
+
+An entry on two accounts is on two statements, and is ticked on each. A loan
+payment is the whole amount on your checking account's statement and only its
+principal on the lender's.
 
 **Update balance** does the same in one step without a statement, for cash or an
 account you only follow roughly.

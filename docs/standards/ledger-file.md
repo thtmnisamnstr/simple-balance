@@ -176,13 +176,15 @@ What the names alone do not say:
   account's `reconciliations` are the statements it was reconciled to and the
   balances somebody set, oldest first. An entry's `reconciled` says which
   statement it was ticked against, by date, for each account it was ticked on:
-  `{ "Checking": "2026-11-30" }`. A list of entries on the reconciliation would
-  not survive being cut into parts, since every part carries the accounts and
-  only one carries the entry. `adjustment` on a reconciliation is the `id` of the
-  entry that made up its difference, and on an entry it is `true` or absent, and
-  says the entry only makes a balance right. All three are new in 0.2.3 and are
-  written only where there are some. They travel with every entry on an account
-  or not at all: a file with a date range, or without entries, has none.
+  `{ "Checking": "2026-11-30" }`. That is the entry's own account, both of a
+  transfer's, and any a leg of it names. A list of entries on the reconciliation
+  would not survive being cut into parts, since every part carries the accounts
+  and only one carries the entry. `adjustment` on a reconciliation is the `id` of
+  the entry that made up its difference, and on an entry it is `true` or absent,
+  and says the entry only makes a balance right. It is refused on an entry whose
+  every leg names an account, as the API refuses it. All three are new in 0.2.3
+  and are written only where there are some. They travel with every entry on an
+  account or not at all: a file with a date range, or without entries, has none.
 - **The reminder is the API's `notification`, read-back fields and all**, under
   that name rather than a second word for one concept. The exporter writes the
   rule and `lastNotifiedDate` and never `repeats` or `nextNotificationDate`: one
