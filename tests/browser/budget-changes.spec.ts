@@ -240,6 +240,8 @@ test("a new amount from this month on leaves the months before it as they were",
     activeFrom: monthAway(-3),
   });
   await page.goto("/budgets");
+  // The report arriving moves the page down, and a menu closes when it scrolls.
+  await expect(reportRow("Gym")).toBeVisible();
   await page.getByRole("button", { name: /^Actions for Gym, USD every month/ }).click();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Budget for Gym" });
