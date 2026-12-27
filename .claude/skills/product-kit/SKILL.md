@@ -202,10 +202,13 @@ appears without being listed. What does *not* update itself is
 nobody will use, and a feature pointing at a screen that has gone fails the
 build. The test catches the second; the first is worth a thought.
 
-**Four screens are photographed that the navigation does not reach**, and the
+**Seven screens are photographed that the navigation does not reach**, and the
 script names them. The example month is offered on an empty Overview, which the
 demo ledger never shows. The year summary and the account statement are pages
-behind Reports, and are the two somebody hands to somebody else.
+behind Reports, and are the two somebody hands to somebody else. The year of
+budgets is behind Budgets. The loan's page and a reconciliation half done each
+belong to one account, so the script looks the account up: the demo ledger has
+one loan, and leaves its travel card's last statement unfinished for this.
 
 The plan tab is reached from Settings, so the route walk misses it, and for a
 long time the kit carried no picture of the only screen that says what the paid

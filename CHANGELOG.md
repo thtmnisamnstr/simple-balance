@@ -426,7 +426,8 @@ still does.
 
 **Budgets opens on the current month** once you have a budget, with the form for
 a new one below it. Setting one month's amount is in the menu at the end of the
-row, where it was a calendar button.
+row, where it was a calendar button. Your own currency comes first in each month, as
+it does everywhere else, where the currencies were in alphabetical order.
 
 **Agents sign in through better-auth 1.7's OAuth server.** 1.7 replaced the one
 this product was built on, with different endpoints, tables and rules. Every

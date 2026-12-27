@@ -38,6 +38,7 @@ import { stageCsv } from "../../src/server/services/import-export.js";
 import { createRecurrence } from "../../src/server/services/recurrences.js";
 import { getForecast } from "../../src/server/services/forecast.js";
 import { commitStages, listStages } from "../../src/server/services/staging.js";
+import { openBooks } from "./support/budget-books.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -1343,6 +1344,27 @@ integration("budgets", () => {
     expect(rows.sort((a, b) => a.currency.localeCompare(b.currency))).toEqual([
       { currency: "EUR", limit: "200", actual: "70" },
       { currency: "USD", limit: "100", actual: "40" },
+    ]);
+  });
+
+  /** As the Overview, the year and Reports list them, so a euro account kept for a trip is not above the dollars. */
+  it("lists each period's own currency first", async () => {
+    const books = await openBooks({ defaultCurrency: "USD" });
+    const food = await books.category("Food");
+    for (const currency of ["CAD", "EUR", "USD"]) {
+      await books.budget({ categoryId: food.id }, "100.00", { currency });
+    }
+    const { periods } = await getBudgetReport(books.actor, {
+      start: "2026-02-01",
+      end: "2026-03-31",
+    });
+    expect(periods.map(({ periodStart, currency }) => [periodStart, currency])).toEqual([
+      ["2026-02-01", "USD"],
+      ["2026-02-01", "CAD"],
+      ["2026-02-01", "EUR"],
+      ["2026-03-01", "USD"],
+      ["2026-03-01", "CAD"],
+      ["2026-03-01", "EUR"],
     ]);
   });
 

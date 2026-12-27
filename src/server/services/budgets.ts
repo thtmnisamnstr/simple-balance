@@ -1461,7 +1461,7 @@ export async function listBudgetEntries(actor: Actor) {
 export async function getBudgetReport(actor: Actor, input: unknown): Promise<BudgetReportView> {
   const parsed = budgetReportQuerySchema.parse(input);
   assertRangeInOrder(parsed);
-  const { timezone, monthStarts } = await getPreferences(actor);
+  const { timezone, defaultCurrency, monthStarts } = await getPreferences(actor);
   const today = todayIn(timezone);
   const requestedEnd = parsed.end ?? today;
   const asOf = requestedEnd < today ? requestedEnd : today;
@@ -1644,8 +1644,10 @@ export async function getBudgetReport(actor: Actor, input: unknown): Promise<Bud
     -- Ordered out here rather than inside, because PostgreSQL will only sort a
     -- set operation by its own output columns and refuses an expression over
     -- one. Sorting in the query rather than the page so an agent reading this
-    -- sees the same order somebody looking at the screen does.
-    order by period_start, currency, unfiled, category
+    -- sees the same order somebody looking at the screen does. The person's own
+    -- currency is first, which is the order compareCurrencies puts the rest of
+    -- the product in.
+    order by period_start, (currency <> ${defaultCurrency}), currency, unfiled, category
   `);
 
   const periods = new Map<string, BudgetPeriodView>();

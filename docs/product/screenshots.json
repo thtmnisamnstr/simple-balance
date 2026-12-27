@@ -1,13 +1,16 @@
 {
   "$comment": "Written by scripts/product-kit/build.mjs. Every screen in the application, in both themes, at 1600px.",
-  "capturedAt": "2026-12-26",
+  "capturedAt": "2026-12-27",
   "appVersion": "0.2.2",
   "appUrl": "http://localhost:5173",
   "viewport": "1440x900 at 2x, shipped at 1600px",
   "screens": [
     "accounts",
+    "accounts-loan",
+    "accounts-reconcile",
     "activity",
     "budgets",
+    "budgets-year",
     "categories",
     "dashboard",
     "example",
@@ -29,7 +32,7 @@
       "file": "accounts-dark.webp",
       "route": "/accounts",
       "theme": "dark",
-      "kb": 36
+      "kb": 37
     },
     {
       "file": "accounts-light.webp",
@@ -38,28 +41,64 @@
       "kb": 36
     },
     {
+      "file": "accounts-loan-dark.webp",
+      "route": "/accounts/e8317412-7f70-4625-b2fa-db144d88ab7f",
+      "theme": "dark",
+      "kb": 70
+    },
+    {
+      "file": "accounts-loan-light.webp",
+      "route": "/accounts/e8317412-7f70-4625-b2fa-db144d88ab7f",
+      "theme": "light",
+      "kb": 69
+    },
+    {
+      "file": "accounts-reconcile-dark.webp",
+      "route": "/accounts/ae8a9353-8814-458d-93a5-49e9cf8aa2b9/reconcile/d6eb7a45-3287-4c6f-9b7c-031caf0540e9",
+      "theme": "dark",
+      "kb": 57
+    },
+    {
+      "file": "accounts-reconcile-light.webp",
+      "route": "/accounts/ae8a9353-8814-458d-93a5-49e9cf8aa2b9/reconcile/d6eb7a45-3287-4c6f-9b7c-031caf0540e9",
+      "theme": "light",
+      "kb": 57
+    },
+    {
       "file": "activity-dark.webp",
       "route": "/activity",
       "theme": "dark",
-      "kb": 72
+      "kb": 70
     },
     {
       "file": "activity-light.webp",
       "route": "/activity",
       "theme": "light",
-      "kb": 72
+      "kb": 70
     },
     {
       "file": "budgets-dark.webp",
       "route": "/budgets",
       "theme": "dark",
-      "kb": 64
+      "kb": 83
     },
     {
       "file": "budgets-light.webp",
       "route": "/budgets",
       "theme": "light",
-      "kb": 64
+      "kb": 84
+    },
+    {
+      "file": "budgets-year-dark.webp",
+      "route": "/budgets/year",
+      "theme": "dark",
+      "kb": 86
+    },
+    {
+      "file": "budgets-year-light.webp",
+      "route": "/budgets/year",
+      "theme": "light",
+      "kb": 86
     },
     {
       "file": "categories-dark.webp",
@@ -107,7 +146,7 @@
       "file": "import-light.webp",
       "route": "/import",
       "theme": "light",
-      "kb": 65
+      "kb": 66
     },
     {
       "file": "payees-dark.webp",
@@ -173,13 +212,13 @@
       "file": "settings-dark.webp",
       "route": "/settings",
       "theme": "dark",
-      "kb": 71
+      "kb": 69
     },
     {
       "file": "settings-light.webp",
       "route": "/settings",
       "theme": "light",
-      "kb": 72
+      "kb": 71
     },
     {
       "file": "settings-plan-dark.webp",
@@ -227,19 +266,19 @@
       "file": "templates-light.webp",
       "route": "/templates",
       "theme": "light",
-      "kb": 59
+      "kb": 60
     },
     {
       "file": "transactions-dark.webp",
       "route": "/transactions",
       "theme": "dark",
-      "kb": 62
+      "kb": 64
     },
     {
       "file": "transactions-light.webp",
       "route": "/transactions",
       "theme": "light",
-      "kb": 62
+      "kb": 65
     }
   ]
 }

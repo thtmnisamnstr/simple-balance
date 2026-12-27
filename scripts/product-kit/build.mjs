@@ -179,10 +179,27 @@ async function main() {
     ["/reports/year-summary", "?preset=year-to-date"],
     ["/reports/account-statement", `?preset=last-month&accounts=${account.id}`],
   ]);
-  routes.push(...opens.keys());
+  routes.push(...opens.keys(), "/budgets/year");
+
+  // Two pages of one account, whose addresses have its id in them: the loan's,
+  // and the reconciliation the demo ledger leaves half done.
+  const loan = accounts.find((one) => one.type === "loan");
+  const card = accounts.find((one) => one.name === "Travel Card");
+  const reconciliations = await page.evaluate(
+    async (id) => (await fetch(`/api/v1/accounts/${id}/reconciliations`)).json(),
+    card.id,
+  );
+  const open = reconciliations.items.find((one) => !one.finishedAt);
+  const ofOneAccount = new Map([
+    ["accounts-loan", `/accounts/${loan.id}`],
+    ["accounts-reconcile", `/accounts/${card.id}/reconcile/${open.id}`],
+  ]);
+  routes.push(...ofOneAccount.values());
+  const named = new Map([...ofOneAccount].map(([name, route]) => [route, name]));
 
   const slug = (route) =>
-    route === "/" ? "dashboard" : route.replace(/^\//, "").replace(/\//g, "-");
+    named.get(route) ??
+    (route === "/" ? "dashboard" : route.replace(/^\//, "").replace(/\//g, "-"));
   const shots = [...kept];
 
   for (const theme of ["light", "dark"]) {

@@ -771,7 +771,7 @@ describe("when a loan ends, on its page", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /\$2,163\.60 came off this loan\. These figures expect \$818\.00\. If you pay extra/,
+        /\$2,163\.60 came off this loan\. These figures expect \$818\.00\. If that was one extra payment, it is counted already\./,
       ),
     ).toBeInTheDocument();
     cleanup();

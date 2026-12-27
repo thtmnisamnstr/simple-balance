@@ -212,7 +212,7 @@ export function LoanOutlook({ account }: { account: Account }) {
             {`Over the last ${recorded.months} months that had a payment, ${shownMoney(recorded.principal, currency)} came off this loan. These figures expect ${shownMoney(recorded.expectedPrincipal, currency)}. `}
             {recorded.difference === "less"
               ? "The payment may include taxes or insurance, or the rate may be wrong."
-              : "If you pay extra each month, add it to the payment. Otherwise the rate may be wrong."}
+              : "If that was one extra payment, it is counted already. If you pay extra every month, add it to the payment. Otherwise the rate may be wrong."}
           </Note>
         ) : null}
       </>
