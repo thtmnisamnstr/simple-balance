@@ -997,6 +997,8 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
   const summary = useRef<HTMLElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<CSSProperties | null>(null);
+  /** Where the trigger stood when the popover was placed from it. */
+  const placedFrom = useRef<DOMRect | null>(null);
 
   const close = (returnFocus = false) => {
     if (!details.current?.open) return;
@@ -1013,6 +1015,7 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
         return;
       }
       const rect = summary.current.getBoundingClientRect();
+      placedFrom.current = rect;
       // Open already, so the popover has been laid out and has a height.
       const height = popover.current?.offsetHeight ?? 0;
       // Under whatever is stuck over the list. One that is not displayed has
@@ -1058,9 +1061,22 @@ export function RowMenu({ label, children }: { label: string; children: ReactNod
       if (!details.current?.contains(event.target as Node)) close();
     };
     // Except a scroll inside the popover, which is how a menu taller than the
-    // room it was given is read to its end.
+    // room it was given is read to its end, and one that left the trigger where
+    // it was: a list above it arriving late makes the page longer, and the
+    // browser scrolls by as much to hold still what somebody is looking at.
     const onReflow = (event: Event) => {
       if (event.target instanceof Node && popover.current?.contains(event.target)) return;
+      const was = placedFrom.current;
+      const is = summary.current?.getBoundingClientRect();
+      if (
+        event.type === "scroll" &&
+        was &&
+        is &&
+        Math.abs(is.top - was.top) < 1 &&
+        Math.abs(is.left - was.left) < 1
+      ) {
+        return;
+      }
       close();
     };
     document.addEventListener("keydown", onKeyDown);

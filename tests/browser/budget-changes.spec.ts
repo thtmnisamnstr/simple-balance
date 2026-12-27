@@ -239,10 +239,19 @@ test("a new amount from this month on leaves the months before it as they were",
     periodUnit: "month",
     activeFrom: monthAway(-3),
   });
+  // Held back until the menu is open, as a slow connection holds it: it arrives
+  // above the row and scrolls the page under a button that does not move.
+  let answer = () => {};
+  const opened = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v1/budget-report?**", async (route) => {
+    await opened;
+    await route.continue();
+  });
   await page.goto("/budgets");
-  // The report arriving moves the page down, and a menu closes when it scrolls.
-  await expect(reportRow("Gym")).toBeVisible();
   await page.getByRole("button", { name: /^Actions for Gym, USD every month/ }).click();
+  answer();
+  await expect(reportRow("Gym")).toBeVisible();
+  await page.unroute("**/api/v1/budget-report?**");
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Budget for Gym" });
   await expect(dialog.getByLabel(/^Change it from/)).toHaveValue(thisMonth);

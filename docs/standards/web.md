@@ -2678,7 +2678,8 @@ happening.
 
 **The menu opens where its items can be pressed.** It is fixed rather than
 absolute so a scrolling table cannot clip it, and the price of fixed is that it
-closes when the page scrolls. So a menu that always opened downward put its last
+closes when a scroll moves its button. One that does not, because a list above
+arrived late and the browser held the row still, leaves it open. So a menu that always opened downward put its last
 items past the foot of the window on a row near it, and scrolling to them closed
 it: Restore and Delete on an archived account at the end of Accounts could not
 be reached. It opens upward when its items do not fit below, and when neither
