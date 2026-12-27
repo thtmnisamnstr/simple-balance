@@ -10,6 +10,7 @@ import {
   transactionDraftSchema,
 } from "../../shared/domain.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import {
   recurrences,
   stagedTransactions,
@@ -17,7 +18,10 @@ import {
   transactions,
 } from "../db/schema.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
+import { chunksOf } from "./batches.js";
 import { notFound, validationError } from "./errors.js";
+import { isPayee } from "./payee-sql.js";
+import { heldAccountIds, legsByTransaction } from "./transaction-legs.js";
 import { stagedDuplicateKey } from "./transactions.js";
 import {
   auditedRow,
@@ -27,9 +31,10 @@ import {
   serializeRow,
   setIdempotent,
   writeAudit,
+  writeAuditMany,
   type Executor,
 } from "./helpers.js";
-import { cleanHumanName, nameSearch, normalizeHumanName } from "../../shared/names.js";
+import { cleanHumanName, cutText, nameSearch, normalizeHumanName } from "../../shared/names.js";
 
 type PayeeCountRow = {
   name: unknown;
@@ -78,18 +83,12 @@ export async function payeeSummaries(executor: Executor, actor: Actor) {
  * already uses on the same column, so the two spellings are checked against
  * each other in tests rather than trusted.
  */
-export async function payeeSummariesMatching(
-  executor: Executor,
-  actor: Actor,
-  normalizedName: string,
-) {
-  const normalize = (column: SQL) =>
-    sql`lower(regexp_replace(trim(normalize(${column}, NFKC)), '\\s+', ' ', 'g')) = ${normalizedName}`;
+export async function payeeSummariesMatching(executor: Executor, actor: Actor, name: string) {
   const rows = await summariesWhere(
     executor,
     actor,
-    normalize(sql`payee`),
-    normalize(sql`draft ->> 'payee'`),
+    isPayee(sql`payee`, name),
+    isPayee(sql`draft ->> 'payee'`, name),
   );
   // Re-checked with the JavaScript rule before anything groups by it. The SQL
   // spelling exists for the expression indexes and matches it for every name
@@ -97,9 +96,8 @@ export async function payeeSummariesMatching(
   // character-for-character toLowerCase() and \s — Turkish İ and the NEL
   // control differ — and the dangerous direction is SQL matching MORE than
   // JavaScript would: a group would then hold a spelling the merge's own rule
-  // says is a different payee. The filter closes that direction; a spelling
-  // SQL misses stays missed, which costs a duplicate-group entry rather than
-  // a wrong merge.
+  // says is a different payee. The filter closes that direction.
+  const normalizedName = normalizeHumanName(name);
   return rows.filter((row) => normalizeHumanName(row.name) === normalizedName);
 }
 
@@ -269,11 +267,14 @@ export async function resolveCanonicalPayee(tx: DbTransaction, actor: Actor, inp
   // one name in hand is asked about directly: this runs on every single
   // transaction write, and grouping the tenant's whole ledger to answer for one
   // payee is a scan per saved entry.
-  const matches = cache.complete ? [] : await payeeSummariesMatching(tx, actor, normalizedName);
+  const matches = cache.complete ? [] : await payeeSummariesMatching(tx, actor, cleaned);
   const resolved = matches.length ? cleanHumanName(preferredPayee(matches)!.name) : cleaned;
   cache.names.set(normalizedName, resolved);
   return resolved;
 }
+
+/** PostgreSQL refuses an index entry over 2,704 bytes, and with it every row of the file. */
+const WAITING_PAYEE_LIMIT = 500;
 
 export async function canonicalizeStagedDraftPayee(
   tx: DbTransaction,
@@ -284,12 +285,21 @@ export async function canonicalizeStagedDraftPayee(
   const draft = input as Record<string, unknown>;
   if (typeof draft.payee !== "string") return input;
   const cleaned = cleanHumanName(draft.payee);
+  if (cleaned.length > WAITING_PAYEE_LIMIT) {
+    return { ...draft, payee: cutText(cleaned, WAITING_PAYEE_LIMIT) };
+  }
   if (!payeeNameSchema.safeParse(cleaned).success) return input;
   return {
     ...draft,
     payee: await resolveCanonicalPayee(tx, actor, cleaned),
   };
 }
+
+const waitingFor = (payees: string[]) =>
+  and(
+    sql`jsonb_typeof(${stagedTransactions.draft} -> 'payee') = 'string'`,
+    inArray(sql<string>`${stagedTransactions.draft} ->> 'payee'`, payees),
+  );
 
 export async function mergePayees(actor: Actor, input: unknown, transaction?: DbTransaction) {
   const parsed = payeeMergeSchema.parse(input);
@@ -305,6 +315,19 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     targetPayee: parsed.targetPayee,
   };
 
+  // A payee can be on every entry there is, and one transaction renames them all.
+  if (!transaction) {
+    expectRows(
+      (await getDb().$count(
+        transactions,
+        and(eq(transactions.userId, actor.userId), inArray(transactions.payee, sourcePayees)),
+      )) +
+        (await getDb().$count(
+          stagedTransactions,
+          and(eq(stagedTransactions.userId, actor.userId), waitingFor(sourcePayees)),
+        )),
+    );
+  }
   return withTransaction(transaction, async (tx) => {
     await lockIdempotencyKey(tx, actor, "payee.merge", parsed.idempotencyKey);
     const existing = await getIdempotent<PayeeMergeResult>(
@@ -330,13 +353,7 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     const stagedRows = await tx
       .select()
       .from(stagedTransactions)
-      .where(
-        and(
-          eq(stagedTransactions.userId, actor.userId),
-          sql`jsonb_typeof(${stagedTransactions.draft} -> 'payee') = 'string'`,
-          inArray(sql<string>`${stagedTransactions.draft} ->> 'payee'`, requestedPayees),
-        ),
-      )
+      .where(and(eq(stagedTransactions.userId, actor.userId), waitingFor(requestedPayees)))
       .orderBy(stagedTransactions.id)
       .for("update");
 
@@ -353,12 +370,16 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     // version, and a row on a frozen account is a row that may not change.
     // Refused whole rather than applied to the rest: a merge that left some
     // rows behind would leave two spellings of one payee and report that it
-    // had joined them.
+    // had joined them. A part of a split in a frozen account is on it as well.
+    const splitLegs = await legsByTransaction(
+      tx,
+      actor,
+      transactionRowsBefore.filter((row) => row.legCount > 0).map((row) => row.id),
+    );
     assertAccountsWritable(
       await accountFreeze(tx, actor),
-      transactionRowsBefore.flatMap((row) =>
-        [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-      ),
+      transactionRowsBefore.flatMap((row) => heldAccountIds(row, splitLegs.get(row.id))),
+      sourcePayees.length > 1 ? "payees" : undefined,
     );
     const stagedRowsBefore = stagedRows.filter((row) =>
       sourcePayees.includes(String((row.draft as Record<string, unknown>).payee)),
@@ -390,26 +411,41 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
             version: sql`${stagedTransactions.version} + 1`,
             updatedAt: now,
           })
-          .where(
-            and(
-              eq(stagedTransactions.userId, actor.userId),
-              sql`jsonb_typeof(${stagedTransactions.draft} -> 'payee') = 'string'`,
-              inArray(sql<string>`${stagedTransactions.draft} ->> 'payee'`, sourcePayees),
-            ),
-          )
+          .where(and(eq(stagedTransactions.userId, actor.userId), waitingFor(sourcePayees)))
           .returning()
       : [];
 
+    // What a joined entry said before is what undoing the join puts back, so a
+    // spelling left in it would bring the merged one back with it.
+    await tx
+      .update(stagedTransactions)
+      .set({
+        joinedDraft: sql`jsonb_set(
+          ${stagedTransactions.joinedDraft},
+          '{payee}',
+          to_jsonb(${parsed.targetPayee}::text)
+        )`,
+      })
+      .where(
+        and(
+          eq(stagedTransactions.userId, actor.userId),
+          eq(stagedTransactions.status, "joined"),
+          inArray(sql<string>`${stagedTransactions.joinedDraft} ->> 'payee'`, sourcePayees),
+        ),
+      );
+
     const transactionBeforeById = new Map(transactionRowsBefore.map((row) => [row.id, row]));
-    for (const updated of updatedTransactions) {
-      await writeAudit(tx, actor, {
+    await writeAuditMany(
+      tx,
+      actor,
+      updatedTransactions.map((updated) => ({
         entityType: "transaction",
         entityId: updated.id,
         operation: "payee_merge",
         before: auditedRow(transactionBeforeById.get(updated.id)),
         after: auditedRow(updated),
-      });
-    }
+      })),
+    );
     // The fingerprint the queue flags repeats by includes the payee, so renaming
     // one leaves it describing a payee the draft no longer has: two rows that
     // have just become identical stop being reported as repeating each other.
@@ -422,15 +458,15 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
         const key = stagedDuplicateKey(parsed.data);
         return key === row.duplicateKey ? null : { id: row.id, key };
       })
-      .filter((entry): entry is { id: string; key: string | null } => entry !== null);
-    if (rekeyed.length) {
-      // One statement over a values list rather than one per row: a merge can
-      // cover the whole queue.
+      .filter((entry): entry is { id: string; key: string } => entry !== null);
+    // One statement for each batch: a merge can cover every row ever imported,
+    // and a statement takes 65,535 values.
+    for (const chunk of chunksOf(rekeyed)) {
       await tx.execute(sql`
         update staged_transaction as s
         set duplicate_key = v.key
         from (values ${sql.join(
-          rekeyed.map((entry) => sql`(${entry.id}::uuid, ${entry.key}::text)`),
+          chunk.map((entry) => sql`(${entry.id}::uuid, ${entry.key}::text)`),
           sql`, `,
         )}) as v(id, key)
         where s.id = v.id and s.user_id = ${actor.userId}
@@ -438,15 +474,17 @@ export async function mergePayees(actor: Actor, input: unknown, transaction?: Db
     }
 
     const stagedBeforeById = new Map(stagedRowsBefore.map((row) => [row.id, row]));
-    for (const updated of updatedStages) {
-      await writeAudit(tx, actor, {
+    await writeAuditMany(
+      tx,
+      actor,
+      updatedStages.map((updated) => ({
         entityType: "staged_transaction",
         entityId: updated.id,
         operation: "payee_merge",
         before: auditedRow(stagedBeforeById.get(updated.id)),
         after: auditedRow(updated),
-      });
-    }
+      })),
+    );
 
     // The standing references. A recurrence's shape and a template's draft
     // both carry a payee spelling, and a payee is nothing but its spelling —

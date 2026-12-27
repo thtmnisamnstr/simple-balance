@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activitySentence } from "../src/client/pages/ActivityPage.js";
+import { activitySentence } from "../src/client/ActivityList.js";
 import { sourceFiles } from "./support/source.js";
 
 /**
@@ -21,12 +21,61 @@ describe("activitySentence", () => {
     expect(activitySentence({ operation: "payee_merge", entityType: "transaction" })).toBe(
       "transaction moved to another payee by a merge",
     );
+    expect(activitySentence({ operation: "repair", entityType: "transaction" })).toBe(
+      "transaction put right: an older version of the server had recorded part of it in the wrong place",
+    );
     expect(activitySentence({ operation: "budgetPlan.create", entityType: "budget_plan" })).toBe(
       "budget plan created",
     );
     expect(
       activitySentence({ operation: "categoryGroup.delete", entityType: "category_group" }),
     ).toBe("category group deleted");
+  });
+
+  it("names a budget by the category or group it is for", () => {
+    const names = new Map([
+      ["c1", "Groceries"],
+      ["g1", "Household"],
+    ]);
+    const line = (event: Parameters<typeof activitySentence>[0]) => activitySentence(event, names);
+    expect(
+      line({
+        operation: "budgetPlan.update",
+        entityType: "budget_plan",
+        before: { categoryId: "c1", groupId: null },
+        after: { categoryId: "c1", groupId: null },
+      }),
+    ).toBe("budget plan “Groceries” edited");
+    expect(
+      line({
+        operation: "budgetEntry.delete",
+        entityType: "budget_entry",
+        before: { categoryId: null, groupId: "g1" },
+      }),
+    ).toBe("budget entry “Household” deleted");
+    // Deleted since, and so in no list.
+    expect(
+      line({
+        operation: "budgetPlan.delete",
+        entityType: "budget_plan",
+        before: { categoryId: "gone" },
+      }),
+    ).toBe("budget plan deleted");
+  });
+
+  it("says which payees were merged, and into what", () => {
+    const merge = (sourcePayees: string[]) =>
+      activitySentence({
+        operation: "merge",
+        entityType: "payee",
+        before: { sourcePayees },
+        after: { targetPayee: "Amazon", mergedSourcePayees: sourcePayees },
+      });
+    expect(merge(["AMZN"])).toBe("payee “AMZN” merged into “Amazon”");
+    expect(merge(["AMZN", "Amzn Mktp"])).toBe("payees “AMZN” and “Amzn Mktp” merged into “Amazon”");
+    expect(merge(["a", "b", "c", "d", "e"])).toBe(
+      "payees “a”, “b”, “c” and 2 more merged into “Amazon”",
+    );
   });
 
   it("names the record, keeping the spelling it was given", () => {
@@ -78,6 +127,22 @@ describe("activitySentence", () => {
     ).toBe("transaction “Kiosk” brought in deleted from a Simple Balance file");
   });
 
+  it.each([
+    ["create", "created"],
+    ["finish", "finished"],
+    ["reopen", "reopened"],
+    ["delete", "deleted"],
+    ["align", "brought back into line"],
+    ["set_balance", "recorded by setting a balance"],
+  ])("names the account a reconciliation is of, on %s", (operation, said) => {
+    expect(
+      activitySentence(
+        { operation, entityType: "reconciliation", after: { accountId: "a1" } },
+        new Map([["a1", "Checking"]]),
+      ),
+    ).toBe(`reconciliation “Checking” ${said}`);
+  });
+
   it("says both halves of the choice of accounts in use", () => {
     expect(
       activitySentence({
@@ -110,6 +175,12 @@ describe("activitySentence", () => {
         "src/server/services/billing.ts: the state a billing operation's idempotency row finishes in.",
       failed:
         "src/server/services/billing.ts: the state a billing operation's idempotency row finishes in.",
+      "account.stated_balance":
+        "src/server/services/reconciliations.ts: what a balance somebody set is filed under for a retry. The record of it is audited as set_balance.",
+      "stage.bulkEdit":
+        "src/server/services/staging.ts: what a staged mass edit's idempotency record is filed under. Each row it changes is audited as an update.",
+      "budgetPlan.createMany":
+        "src/server/services/budgets.ts: what creating several budgets at once files its idempotency record under. Each budget is audited as created.",
     };
     const written = new Map<string, string>();
     for (const file of sourceFiles("src/server/services")) {
@@ -143,6 +214,44 @@ describe("activitySentence", () => {
       Object.keys(NOT_AN_AUDIT_OPERATION).filter((name) => !written.has(name)),
       "the register excuses something the scan no longer finds",
     ).toEqual([]);
+  });
+
+  it("says how much moved between which budgets, and for when", () => {
+    const after = {
+      periodUnit: "month",
+      periodStart: "2026-11-01",
+      currency: "USD",
+      amount: "50",
+      from: { categoryId: "dining", name: "Dining", before: "200", after: "150" },
+      to: { categoryId: "groceries", name: "Groceries", before: "400", after: "450" },
+    };
+    const about = { entityType: "budget_move", after };
+    expect(activitySentence({ operation: "budgetMove.create", ...about })).toBe(
+      "$50.00 moved from the “Dining” budget to the “Groceries” budget for November 2026",
+    );
+    expect(activitySentence({ operation: "budgetMove.undo", ...about })).toBe(
+      "$50.00 moved back from the “Groceries” budget to the “Dining” budget for November 2026",
+    );
+    expect(activitySentence({ operation: "budgetMove.create", entityType: "budget_move" })).toBe(
+      "budget move created",
+    );
+  });
+
+  it("says which month a budget was changed from", () => {
+    const names = new Map([["rent", "Rent"]]);
+    const plan = { categoryId: "rent", periodUnit: "month", activeFrom: "2026-12-01" };
+    expect(
+      activitySentence(
+        { operation: "budgetPlan.changeFrom", entityType: "budget_plan", after: plan },
+        names,
+      ),
+    ).toBe("budget plan “Rent” changed from December 2026 on");
+    expect(
+      activitySentence(
+        { operation: "budgetPlan.endForChange", entityType: "budget_plan", after: plan },
+        names,
+      ),
+    ).toBe("budget plan “Rent” ended where a change to it starts");
   });
 
   it("falls back to the words of an operation it does not know", () => {

@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, PaginatedPage, StagedTransaction } from "../src/client/api.js";
 import StagingPage from "../src/client/pages/StagingPage.js";
@@ -49,6 +49,7 @@ function staged(id: string, payee: string): StagedTransaction {
   };
 }
 
+const LISBON = "66666666-6666-4666-8666-666666666666";
 const pageOne = [
   staged("33333333-3333-4333-8333-333333333333", "Visible one"),
   staged("44444444-4444-4444-8444-444444444444", "Visible two"),
@@ -101,14 +102,17 @@ function stubStagedQueue(duplicates: string[] = []) {
       }
       if (url.pathname === "/api/v1/accounts") return json([checkingAccount]);
       if (url.pathname === "/api/v1/categories") return json([]);
+      if (url.pathname === "/api/v1/tags") {
+        return json({ items: [{ id: LISBON, name: "Lisbon", version: 1 }], nextCursor: null });
+      }
       return new Response("Not found", { status: 404 });
     }),
   );
   return stageCursors;
 }
 
-function renderStaging() {
-  window.history.replaceState(null, "", "/staged?start=2026-07-01&end=2026-07-31");
+function renderStaging(path = "/staged?start=2026-07-01&end=2026-07-31") {
+  window.history.replaceState(null, "", path);
   return render(
     <QueryClientProvider client={queryClient()}>
       <TimezoneProvider timezone="UTC">
@@ -124,7 +128,8 @@ const pageCheckbox = () =>
   screen.getByRole("checkbox", {
     name: "Select all staged transactions on this page",
   }) as HTMLInputElement;
-const rowCheckbox = (payee: string) => screen.getByRole("checkbox", { name: `Select ${payee}` });
+const rowCheckbox = (payee: string) =>
+  screen.getByRole("checkbox", { name: new RegExp(`^Select ${payee}`) });
 const selectAllMatching = () => screen.queryByRole("button", { name: "Select all 3 matching" });
 
 afterEach(() => {
@@ -146,8 +151,19 @@ describe("getting to the duplicate comparisons", () => {
     const start = await screen.findByRole("link", {
       name: /review 4 possible duplicates/i,
     });
-    // No row named, so the run starts at the first one that needs looking at.
-    expect(start).toHaveAttribute("href", "/staged/duplicates");
+    // No row named, so the run starts at the first one that needs looking at,
+    // and it carries the range the list was on.
+    expect(start).toHaveAttribute("href", "/staged/duplicates?start=2026-07-01&end=2026-07-31");
+  });
+
+  it("tells the run which list to come back to", async () => {
+    stubStagedQueue(["dup-1", "dup-2"]);
+    renderStaging("/staged?preset=last-month&importBatchId=batch-1");
+    await screen.findByText("Visible one");
+    expect(await screen.findByRole("link", { name: /review 2 possible/i })).toHaveAttribute(
+      "href",
+      "/staged/duplicates?preset=last-month&importBatchId=batch-1",
+    );
   });
 
   it("says one duplicate rather than one duplicates", async () => {
@@ -263,5 +279,186 @@ describe("staged transaction selection", () => {
     expect(screen.queryByText("2 staged transactions selected")).not.toBeInTheDocument();
     expect(pageCheckbox().checked).toBe(false);
     expect(pageCheckbox().indeterminate).toBe(false);
+  });
+
+  it("narrows by accounts and tags, as Transactions does", async () => {
+    stubStagedQueue();
+    renderStaging();
+    await screen.findByText("Visible one");
+    for (const [filter, name] of [
+      [/^Filter by account/, "Checking"],
+      [/^Filter by tag/, "Lisbon"],
+    ] as const) {
+      fireEvent.click(await screen.findByRole("button", { name: filter }));
+      fireEvent.click(await screen.findByRole("checkbox", { name }));
+    }
+    await waitFor(() => {
+      const [last] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+        .map(([input]) => new URL(String(input), window.location.origin).searchParams)
+        .filter((sent) => sent.has("tagIds"));
+      expect(last?.get("tagIds")).toBe(LISBON);
+      // One account goes under the name 0.2.2 reads as well.
+      expect(last?.get("accountId")).toBe(checkingAccount.id);
+    });
+  });
+});
+
+/**
+ * A queue that rows leave, as they do: a commit or a delete takes the rows it
+ * names, and one naming a row that has gone is refused, whatever else it names.
+ */
+function stubLeavingQueue(rows: StagedTransaction[]) {
+  let waiting = rows;
+  const asked: { stagedIds: string[]; allowDuplicates?: boolean }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (init?.method === "POST") {
+        const { stagedIds, dryRun, allowDuplicates } = JSON.parse(String(init.body)) as {
+          stagedIds: string[];
+          dryRun?: boolean;
+          allowDuplicates?: boolean;
+        };
+        // Whether a category is suggested for any of them, which writes nothing.
+        if (dryRun) return json({ items: [] });
+        asked.push({ stagedIds, allowDuplicates });
+        if (stagedIds.some((id) => !waiting.some((row) => row.id === id))) {
+          return json(
+            {
+              error: {
+                code: "NOT_FOUND",
+                message: "One or more of those staged rows were not found.",
+                details: { stagedIds },
+              },
+            },
+            404,
+          );
+        }
+        waiting = waiting.filter((row) => !stagedIds.includes(row.id));
+        return json({ deletedIds: stagedIds });
+      }
+      if (url.pathname === "/api/v1/staged-transactions") {
+        const of = url.searchParams.get("type");
+        const items =
+          url.searchParams.get("validity") === "duplicate"
+            ? []
+            : waiting.filter((row) => !of || row.draft.type === of);
+        return json({
+          items,
+          nextCursor: null,
+          page: 1,
+          pageSize: 200,
+          totalCount: items.length,
+          cursorAvailable: false,
+          totalPages: 1,
+        } satisfies PaginatedPage<StagedTransaction>);
+      }
+      if (url.pathname === "/api/v1/accounts") return json([checkingAccount]);
+      if (url.pathname === "/api/v1/categories") return json([]);
+      return json({ items: [], nextCursor: null });
+    }),
+  );
+  return asked;
+}
+
+describe("a selected row that leaves the queue by its own button", () => {
+  it.each([
+    ["Commit", async () => undefined],
+    [
+      "Delete",
+      async () => fireEvent.click(await screen.findByRole("button", { name: "Delete staged row" })),
+    ],
+  ])("is not in the selection after %s", async (press, confirm) => {
+    const asked = stubLeavingQueue(pageOne);
+    renderStaging();
+    await screen.findByText("Visible one");
+    fireEvent.click(pageCheckbox());
+
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${press} Visible one`) }));
+    await confirm();
+    await waitFor(() => expect(screen.queryByText("Visible one")).toBeNull());
+    expect(screen.getByText("1 staged transaction selected")).toBeInTheDocument();
+
+    // Every press after it named the row that had gone, and was refused.
+    fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]!.stagedIds).toEqual([pageOne[1]!.id]);
+  });
+});
+
+describe("a possible duplicate taken out of the selection", () => {
+  it("takes the answer given for it along", async () => {
+    const [copy, other] = pageOne as [StagedTransaction, StagedTransaction];
+    const asked = stubLeavingQueue([{ ...copy, repeatsStagedRow: true }, other]);
+    renderStaging();
+    await screen.findByText("Visible one");
+    fireEvent.click(pageCheckbox());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Commit possible duplicates" }));
+    fireEvent.click(rowCheckbox("Visible one"));
+    expect(screen.queryByRole("checkbox", { name: "Commit possible duplicates" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toEqual({ stagedIds: [other.id], allowDuplicates: false });
+  });
+});
+
+/**
+ * Taking every matching row walks the queue a page at a time, and there is time
+ * to do something else while it does.
+ */
+describe("selecting every matching row while something else is pressed", () => {
+  const walking = async () => {
+    stubStagedQueue();
+    const answer = globalThis.fetch;
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const { searchParams } = new URL(String(input), window.location.origin);
+        if (searchParams.get("page") === "2" && !searchParams.get("type")) await held;
+        return answer(input, init);
+      }),
+    );
+    renderStaging();
+    await screen.findByText("Visible one");
+    fireEvent.click(pageCheckbox());
+    fireEvent.click(selectAllMatching()!);
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("page=2"))).toBe(
+        true,
+      ),
+    );
+    return async () => {
+      letGo();
+      await held;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+  };
+
+  it("does not select the last filter's rows under the next one", async () => {
+    const finish = await walking();
+    fireEvent.change(screen.getByRole("combobox", { name: "Filter by type" }), {
+      target: { value: "withdrawal" },
+    });
+    await waitFor(() => expect(screen.queryByText(/transactions selected$/)).toBeNull());
+    await finish();
+    expect(screen.queryByText(/transactions selected$/)).toBeNull();
+  });
+
+  it("does not select what was cleared", async () => {
+    const finish = await walking();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    await finish();
+    expect(screen.queryByText(/transactions selected$/)).toBeNull();
   });
 });

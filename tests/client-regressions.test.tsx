@@ -161,6 +161,26 @@ describe("account opening balances", () => {
   });
 });
 
+describe("a new account's balance", () => {
+  it("keeps its sign and its question when the type changes under it", () => {
+    render(
+      <QueryClientProvider client={queryClient()}>
+        <TimezoneProvider timezone="UTC">
+          <AccountForm defaultCurrency="USD" onDone={() => undefined} />
+        </TimezoneProvider>
+      </QueryClientProvider>,
+    );
+    const typed = screen.getByLabelText(/^Opening balance/);
+    fireEvent.change(typed, { target: { value: "-1,234" } });
+    fireEvent.blur(typed);
+    fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "credit_card" } });
+    const amount = screen.getByLabelText(/^Starting amount/);
+    expect(amount).toHaveValue("-1,234");
+    expect(amount).toBeInvalid();
+    expect(screen.getByRole("button", { name: "Use -1234.00" })).toBeInTheDocument();
+  });
+});
+
 describe("an edit form's amounts", () => {
   it("open at the currency's decimals rather than the stored scale", () => {
     // The opening balance arrives at the column's full scale and a
@@ -196,12 +216,12 @@ describe("an edit form's amounts", () => {
   });
 });
 
-describe("import references survive an edit", () => {
+describe("what the form does not show survives an edit", () => {
   // The reference a row arrived with from a bank file is what stops a second
   // import of the same statement bringing it back in as a new transaction.
   // Nothing on the form shows it, so losing it here is invisible until the
   // duplicate appears months later.
-  it("sends the import reference back when a committed row is edited", async () => {
+  it("sends the import reference and the template back when a committed row is edited", async () => {
     let requestBody: { draft?: Record<string, unknown> } | undefined;
     vi.stubGlobal(
       "fetch",
@@ -228,7 +248,11 @@ describe("import references survive an edit", () => {
         <TransactionForm
           accounts={[checkingAccount]}
           categories={[groceriesCategory]}
-          transaction={{ ...groceryTransaction, externalId: "STMT-4021-88" }}
+          transaction={{
+            ...groceryTransaction,
+            externalId: "STMT-4021-88",
+            templateId: "77777777-7777-4777-8777-777777777777",
+          }}
           onDone={() => undefined}
         />
       </QueryClientProvider>,
@@ -240,7 +264,12 @@ describe("import references survive an edit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(requestBody).toBeDefined());
-    expect(requestBody?.draft).toMatchObject({ externalId: "STMT-4021-88" });
+    // Which template it was made from is not on the form either, and a save
+    // that left it out took it off.
+    expect(requestBody?.draft).toMatchObject({
+      externalId: "STMT-4021-88",
+      templateId: "77777777-7777-4777-8777-777777777777",
+    });
   });
 });
 
@@ -402,6 +431,17 @@ describe("editing a transfer between two accounts in one currency", () => {
     const received = screen.getByLabelText(/Amount received/);
     expect((received as HTMLInputElement).value).toBe("");
   });
+
+  it("forgets it as well where the amount sent was changed first", async () => {
+    renderTransfer(() => undefined);
+    fireEvent.change(screen.getByLabelText(/Amount sent|^Amount/), {
+      target: { value: "150.00" },
+    });
+    fireEvent.change(screen.getByLabelText("To account"), {
+      target: { value: eurAccount.id },
+    });
+    expect(screen.getByLabelText(/Amount received/)).toHaveValue("");
+  });
 });
 
 describe("configured timezone defaults", () => {
@@ -474,6 +514,11 @@ describe("transaction payee and category entry", () => {
       target: { value: "12.34" },
     });
 
+    // Left as typed until the field is left, so a name that goes on past a
+    // known one can be finished.
+    expect(payee).toHaveValue("acme market");
+    fireEvent.blur(payee);
+    fireEvent.blur(form.getByRole("combobox", { name: "Category" }));
     await waitFor(() => {
       expect(payee).toHaveValue("Acme Market");
       expect(form.getByRole("combobox", { name: "Category" })).toHaveValue("Groceries");
@@ -537,7 +582,9 @@ describe("transaction payee and category entry", () => {
     const category = form.getByRole("combobox", { name: "Category" });
 
     fireEvent.change(payee, { target: { value: "acme market" } });
+    fireEvent.blur(payee);
     fireEvent.change(category, { target: { value: "groceries" } });
+    fireEvent.blur(category);
     await waitFor(() => {
       expect(payee).toHaveValue("Acme Market");
       expect(category).toHaveValue("Groceries");
@@ -631,8 +678,9 @@ describe("transaction drill-down links", () => {
 });
 
 /**
- * The clone path: a copy lands on the QUEUE, prefilled, minus the two things
- * a copy must not carry. Leg ids belong to the source's legs, and the
+ * The clone path: a copy lands on the QUEUE, prefilled, minus the three things
+ * a copy must not carry. Leg ids belong to the source's legs, a link is the
+ * receipt for the one purchase, and the
  * externalId is a bank file's identity for one real row — a copy carrying it
  * would be swallowed by the next import as already-seen, which is why a
  * template refuses one too.
@@ -657,7 +705,14 @@ describe("cloning a transaction to the staged queue", () => {
         }
         if (url.pathname === "/api/v1/transactions") {
           return json({
-            items: [{ ...groceryTransaction, externalId: "STMT-4021-88" }],
+            items: [
+              {
+                ...groceryTransaction,
+                externalId: "STMT-4021-88",
+                links: ["https://files.example.com/receipt-88"],
+                tags: [{ id: "00000000-0000-4000-8000-0000000000a1", name: "Italy trip" }],
+              },
+            ],
             nextCursor: null,
             page: 1,
             pageSize: 50,
@@ -697,7 +752,7 @@ describe("cloning a transaction to the staged queue", () => {
       </QueryClientProvider>,
     );
 
-    const menu = await screen.findByRole("button", { name: "Actions for Acme Market" });
+    const menu = await screen.findByRole("button", { name: /^Actions for Acme Market,/ });
     fireEvent.click(menu);
     fireEvent.click(
       within(menu.closest("tr")!).getByRole("button", { name: /clone transaction/i }),
@@ -715,8 +770,10 @@ describe("cloning a transaction to the staged queue", () => {
       amount: "12.34",
       categoryId: groceriesCategory.id,
     });
-    // The one field a copy must not carry.
+    expect(staged!.draft).toMatchObject({ tagIds: ["00000000-0000-4000-8000-0000000000a1"] });
+    // What belongs to the one entry, and a copy must not carry.
     expect(staged!.draft).toMatchObject({ externalId: null });
+    expect(staged!.draft!["links"] ?? []).toEqual([]);
   });
 });
 
@@ -765,7 +822,9 @@ describe("browser mutation idempotency", () => {
       target: { value: "12.34" },
     });
     fireEvent.submit(container.querySelector("form")!);
-    expect(await form.findByText("Response was lost")).toBeInTheDocument();
+    expect(
+      await form.findByText(/could not be reached, so this may not have been saved/),
+    ).toBeVisible();
 
     fireEvent.submit(container.querySelector("form")!);
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -1055,7 +1114,10 @@ describe("staged queue pagination", () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), window.location.origin);
         if (url.pathname === "/api/v1/staged-transactions/commit" && init?.method === "POST") {
-          commitBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          // What the page asks first, about a row with no category.
+          if (body.dryRun) return Response.json({ valid: true, count: 1, items: [] });
+          commitBodies.push(body);
           commitAttempts += 1;
           if (commitAttempts === 1) throw new TypeError("Commit response lost");
           return new Response(
@@ -1113,7 +1175,11 @@ describe("staged queue pagination", () => {
     // The sentence alone, with nothing appended. A refusal earns "Nothing was
     // committed."; a connection that died does not, because the commit may well
     // have landed — which is the whole reason the key below is retained.
-    expect(await page.findByText("Commit response lost")).toBeInTheDocument();
+    expect(
+      await page.findByText(
+        "The server could not be reached, so this may not have been saved. Check your connection and try again.",
+      ),
+    ).toBeInTheDocument();
     fireEvent.click(commitButton);
 
     await waitFor(() => expect(commitBodies).toHaveLength(2));

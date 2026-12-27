@@ -158,17 +158,54 @@ async function main() {
     const res = await fetch("/api/auth/methods");
     return res.ok ? ((await res.json()).billingAvailable ?? false) : false;
   });
+  const kept = sells
+    ? []
+    : JSON.parse(readFileSync("docs/product/screenshots.json", "utf8")).shots.filter(
+        (shot) => shot.route === "/settings/plan",
+      );
   if (sells) routes.push("/settings/plan");
-  else console.log("no Stripe on this deployment, so no plan tab to photograph");
+  else
+    console.log(`no Stripe on this deployment, so ${kept.length} plan pictures stay as they were`);
+
+  // Reached from an Overview with nothing on it, and this ledger's is full.
+  routes.push("/example");
+
+  // Two pages behind Reports that are laid out for paper. A statement is of one
+  // account, so its address names the busiest there is; last month is the last
+  // one with nothing still to come.
+  const accounts = await page.evaluate(async () => (await fetch("/api/v1/accounts")).json());
+  const account = accounts.find((one) => one.name === "Everyday Checking") ?? accounts[0];
+  const opens = new Map([
+    ["/reports/year-summary", "?preset=year-to-date"],
+    ["/reports/account-statement", `?preset=last-month&accounts=${account.id}`],
+  ]);
+  routes.push(...opens.keys(), "/budgets/year");
+
+  // Two pages of one account, whose addresses have its id in them: the loan's,
+  // and the reconciliation the demo ledger leaves half done.
+  const loan = accounts.find((one) => one.type === "loan");
+  const card = accounts.find((one) => one.name === "Travel Card");
+  const reconciliations = await page.evaluate(
+    async (id) => (await fetch(`/api/v1/accounts/${id}/reconciliations`)).json(),
+    card.id,
+  );
+  const open = reconciliations.items.find((one) => !one.finishedAt);
+  const ofOneAccount = new Map([
+    ["accounts-loan", `/accounts/${loan.id}`],
+    ["accounts-reconcile", `/accounts/${card.id}/reconcile/${open.id}`],
+  ]);
+  routes.push(...ofOneAccount.values());
+  const named = new Map([...ofOneAccount].map(([name, route]) => [route, name]));
 
   const slug = (route) =>
-    route === "/" ? "dashboard" : route.replace(/^\//, "").replace(/\//g, "-");
-  const shots = [];
+    named.get(route) ??
+    (route === "/" ? "dashboard" : route.replace(/^\//, "").replace(/\//g, "-"));
+  const shots = [...kept];
 
   for (const theme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: theme });
     for (const route of routes) {
-      await page.goto(BASE + route);
+      await page.goto(BASE + route + (opens.get(route) ?? ""));
       await page.waitForLoadState("networkidle").catch(() => {});
       await page.waitForTimeout(900);
       const png = await page.screenshot();

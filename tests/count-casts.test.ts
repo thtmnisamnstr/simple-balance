@@ -80,10 +80,11 @@ const countsIn = (code: string, where: string): Count[] => {
     for (const count of fragment.matchAll(/\bcount\s*\(/gi)) {
       const after = endOfBracket(fragment, count.index + count[0].length - 1);
       if (after === -1) continue;
-      // A `filter (where …)` clause sits between the count and its cast, so the
-      // cast is looked for past it rather than immediately after the bracket.
+      // A `filter (where …)` clause or a window sits between the count and its
+      // cast, so the cast is looked for past it rather than immediately after
+      // the bracket.
       let rest = fragment.slice(after).trimStart();
-      const filter = /^filter\s*\(/i.exec(rest);
+      const filter = /^(?:filter|over)\s*\(/i.exec(rest);
       if (filter) {
         const filterEnd = endOfBracket(rest, filter[0].length - 1);
         if (filterEnd === -1) continue;
@@ -116,6 +117,8 @@ describe("reading counts out of SQL", () => {
       "// count(*) in a comment is prose",
       "const f = sql<string>`count(*)`;",
       "const g = db.select({ value: count() });",
+      "const h = sql`count(*) over ()::int as n`;",
+      "const i = sql`count(*) over () as n`;",
     ].join("\n");
     const read = countsIn(sample, "sample.ts");
     expect(read.map((count) => count.where)).toEqual([
@@ -123,9 +126,12 @@ describe("reading counts out of SQL", () => {
       "sample.ts:2",
       "sample.ts:3",
       "sample.ts:4",
+      "sample.ts:9",
+      "sample.ts:10",
     ]);
     expect(read.filter((count) => !count.cast).map((count) => count.where)).toEqual([
       "sample.ts:4",
+      "sample.ts:10",
     ]);
   });
 

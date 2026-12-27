@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Combine, UserRound } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { allTimeSearch } from "../date-range.js";
 import { Link, payeeDetailSearch, useLocation } from "../router.js";
 import {
   api,
@@ -18,6 +19,7 @@ import {
   DuplicateGroups,
   EmptyState,
   formatCount,
+  iconName,
   MergePanel,
   PageHeader,
   ReadFailures,
@@ -28,7 +30,7 @@ import {
   type SortState,
   useConfirm,
 } from "../components.js";
-import { newIdempotencyKey } from "../idempotency.js";
+import { retainedIdempotencyKey } from "../idempotency.js";
 import { emptyScreen, waysOut } from "../list-filters.js";
 import { nameSearch } from "../../shared/names.js";
 
@@ -42,6 +44,10 @@ type PayeeSortField = (typeof payeeSortFields)[number]["field"];
 
 export default function PayeesPage() {
   const location = useLocation();
+  // Each row counts every transaction under the name, and this page has no range
+  // of its own, so its links open all of them. Forwarded bare they opened this
+  // month, which for most payees is an empty list under "3 transactions".
+  const allTime = allTimeSearch(location.search);
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   // One control, and still asked through the shared function: a page that
@@ -55,7 +61,9 @@ export default function PayeesPage() {
   const [participants, setParticipants] = useState<Set<string>>(new Set());
   const [targetPayee, setTargetPayee] = useState("");
   const [mergeOutcome, setMergeOutcome] = useState<string | null>(null);
-  const mergeIdempotencyKey = useRef(newIdempotencyKey());
+  // By what was asked, so one whose answer was lost is asked again as itself, and
+  // one with a payee added or taken out since is another merge.
+  const mergeKeys = useRef(new Map<string, string>());
   const payees = useQuery({
     queryKey: ["payees", "list"],
     queryFn: () => api<PayeeSummary[]>("/api/v1/payees"),
@@ -72,15 +80,15 @@ export default function PayeesPage() {
       if (!selectedTarget || selectedPayees.length < 2) {
         throw new Error("Select at least two payees and choose the one to keep");
       }
+      const request = {
+        sourcePayees: selectedPayees
+          .filter((payee) => payee.name !== selectedTarget.name)
+          .map((payee) => payee.name),
+        targetPayee: selectedTarget.name,
+      };
       return api<PayeeMergeResult>(
         "/api/v1/payees/merge",
-        json({
-          sourcePayees: selectedPayees
-            .filter((payee) => payee.name !== selectedTarget.name)
-            .map((payee) => payee.name),
-          targetPayee: selectedTarget.name,
-          idempotencyKey: mergeIdempotencyKey.current,
-        }),
+        json({ ...request, idempotencyKey: retainedIdempotencyKey(mergeKeys.current, request) }),
       );
     },
     onMutate: () => setMergeOutcome(null),
@@ -108,15 +116,12 @@ export default function PayeesPage() {
           staged === 1 ? "row" : "rows"
         } now name it.`,
       );
-      mergeIdempotencyKey.current = newIdempotencyKey();
+      mergeKeys.current.clear();
       setParticipants(new Set());
       setTargetPayee("");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["payees"] }),
-        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
-        queryClient.invalidateQueries({ queryKey: ["staged"] }),
-        queryClient.invalidateQueries({ queryKey: ["audit-events"] }),
-      ]);
+      // All of it, because the templates and the recurring transactions that
+      // named one are rewritten as well as the entries.
+      await queryClient.invalidateQueries();
     },
   });
 
@@ -267,7 +272,7 @@ export default function PayeesPage() {
                     <Link
                       to={{
                         pathname: "/payees/transactions",
-                        search: payeeDetailSearch(location.search, payee.name),
+                        search: payeeDetailSearch(allTime, payee.name),
                       }}
                     >
                       {payee.name}
@@ -286,10 +291,10 @@ export default function PayeesPage() {
               </div>
               <div className="row-actions">
                 <Link
-                  aria-label={`View transactions for ${payee.name}`}
+                  {...iconName(`View transactions for ${payee.name}`)}
                   to={{
                     pathname: "/payees/transactions",
-                    search: payeeDetailSearch(location.search, payee.name),
+                    search: payeeDetailSearch(allTime, payee.name),
                   }}
                 >
                   <ArrowRight size={16} />
@@ -302,6 +307,7 @@ export default function PayeesPage() {
         <Skeleton height={120} label="Loading payees…" />
       ) : (
         <EmptyState
+          level={2}
           icon={UserRound}
           // Two screens, not one. `web.md` 12.1: a search that matches nothing
           // and a ledger with no payees in it are different situations whose
@@ -318,8 +324,9 @@ export default function PayeesPage() {
           body={
             payees.data?.length
               ? waysOut(ways)
-              : "Payees appear here when you commit or stage a transaction."
+              : "Everybody you pay or are paid by is listed here, with how many transactions name them. Add one on Transactions, or bring in a bank file."
           }
+          guide={payees.data?.length ? undefined : "find-your-subscriptions"}
         />
       )}
       <ConfirmDialog

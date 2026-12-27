@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { hardenAuthCookies } from "../src/server/http-security.js";
 
 /**
- * Better Auth marks its session cookie HttpOnly and Secure and leaves the OIDC
- * plugin's oidc_login_prompt with neither, so the flags are added on the way
- * out rather than trusted to arrive.
+ * Better Auth marks its session cookie HttpOnly and Secure and leaves a plugin's
+ * to the plugin. 1.6's OIDC plugin set oidc_login_prompt with neither, so the
+ * flags are added on the way out rather than trusted to arrive.
  */
 function appServing(cookies: string[], baseUrl: string) {
   const app = new Hono();

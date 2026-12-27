@@ -498,7 +498,9 @@ integration("atomic committed transaction bulk editing", () => {
       payee: "Updated FX transfer",
       description: "Common fields only",
       notes: "FX shape preserved",
-      categoryId: bothCategoryId,
+      // Named in the patch and not put on it: a transfer's own form shows no
+      // category, so this one could be neither seen nor taken off.
+      categoryId: null,
       sourceAccountId: checkingId,
       destinationAccountId: euroId,
       sourceAmount: "25",

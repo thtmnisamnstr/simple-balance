@@ -24,6 +24,15 @@ floating-point numbers. Use validated decimal strings and PostgreSQL
   processor to the screen; §**Money that is not a ledger amount** below is the
   whole of that carve-out, and a reviewer who applies this bullet to a
   subscription price without reading it files working code as a violation.
+- **What somebody typed is read by one function.** `readTypedAmount`
+  (`src/shared/amounts.ts`) takes a decimal comma, thousands separators and
+  stray spaces, in either order, and answers with the plain string. The
+  browser's money fields call it as somebody types and the schemas call it on
+  what arrives, so what a form accepts is what the server accepts. A single mark
+  with three digits after it, `1,234`, is a thousand and some to one person and
+  one and a bit to another: the form asks, everything else refuses it naming
+  both readings, and neither guesses. The published pattern is still the plain
+  form, because that is the one to send.
 - **Arithmetic goes through the one place that does it.** `decimal()` and
   `canonicalDecimal()` in `src/server/services/helpers.ts` on the server;
   `moneyUnits`, `sumMoney` and `compareMoney` in `src/client/money.ts` in the
@@ -36,7 +45,7 @@ floating-point numbers. Use validated decimal strings and PostgreSQL
 - **Pixels may be lossy, and nothing else may.** A bar width, a chart scale or a
   tick position may become a number at the very last step, because the answer is
   a coordinate. `src/client/charts.tsx` computes its ticks in `BigInt` and
-  converts only for geometry; `fillPercent` (`src/client/budget-display.ts:42`)
+  converts only for geometry; `fillPercent` (`src/client/budget-display.ts:88`)
   does the same for a budget bar, and says in the same breath why
   `moneyRatioPercent` is the wrong helper there.
 - **No figure spans currencies.** There is no exchange rate in this ledger that
@@ -85,15 +94,29 @@ where somebody lives is answered in one place."
   to be filed by somebody outside the ISO-reading world.
 - **A stored period start is the name of a period, not a boundary.** A budget
   window ending `2026-06-01` covers all of June. Rendering it raw says the
-  opposite, and did: see `periodName` (`src/client/budget-display.ts:21`).
+  opposite, and did: see `periodName` (`src/client/budget-display.ts:64`).
   Anywhere a date names a period rather than a day, it is rendered as the period.
   It was private to the budgets page until the overview grew a panel about
   budgets, and moving it out is the rule proving itself — two pages now name a
   period the same way instead of one of them saying "to June 1" about a window
-  covering all of June (`src/client/budget-display.ts:4-10`).
+  covering all of June (`src/client/budget-display.ts:35-41`). A
+  refusal about a period names it as well, in English like every refusal, with
+  `periodInWords` in `src/server/services/budgets.ts`: it said "2026-06-01" for
+  as long as only the browser had such a function.
+- **A month is said by its name only while it is the calendar's.** Somebody can
+  choose the day their months start on, and then "February 2027" is about other
+  days than the ones being counted. A period that is not a calendar one is said
+  by its first and last day, "Jan 25 – Feb 24, 2027", and one something starts
+  from by the day itself. `periodName`, `periodInSentence` and `startInSentence`
+  in the browser and `periodInWords` on the server decide which, so nothing else
+  turns a stored period into words. A range offered by name says its days beside
+  it, "This month (Jan 25 – Feb 10)". `src/shared/periods.ts` answers which days
+  a month has, and a filter kept as **This month** keeps the name.
 
-*Checked by:* `tests/recurrence-dates.test.ts`, `tests/locale-detection.test.ts`
-for the arithmetic, and `tests/raw-dates-on-screen.test.ts` for the fourth
+*Checked by:* `tests/recurrence-dates.test.ts`, `tests/periods.test.ts` and
+`tests/locale-detection.test.ts` for the arithmetic, `tests/month-start-labels.test.ts`
+and `tests/month-start-ui.test.tsx` for a month that is not the calendar's, and
+`tests/raw-dates-on-screen.test.ts` for the fourth
 bullet: a raw `YYYY-MM-DD` reaching a caption, an `aria-label` or any other
 string somebody reads, including the ones only a screen reader reaches. Which
 fields count as dates is derived from what the client already passes to a
@@ -221,7 +244,7 @@ is checked.
 | A path id that is not an id this API issues | Use an id returned by a list or a create |
 
 **Those five rows are one helper's output, not five sites.** `staleVersion`
-(`src/server/services/errors.ts:110-123`) picks by what the details carry:
+(`src/server/services/errors.ts:110-127`) picks by what the details carry:
 a `currentFingerprint` means the refusal is about a *set* rather than a row, so
 "read it again and retry with the version" is advice the caller cannot take;
 a `currentVersion` means the number is in the payload and the sentence may name
@@ -229,6 +252,13 @@ the field it is in; neither means it is not, and the sentence has to say so
 instead of sending somebody to a field that is absent. Call the helper. The
 table had one agent row for a while, and a row somebody copies into a throw site
 that sends no details is exactly the failure the helper was built to stop.
+
+**A form in the browser seldom shows the first of them.** "Reload" threw away
+everything typed into the form, and often nothing in it was in question. So a
+form reads the record again when its save is refused for the version, and speaks
+only when something it would replace has changed: "The notes and amount of this
+changed while you were editing it. Save again to use what is here, or close this
+to keep the change." ([`code/client.md`](code/client.md)).
 
 Three situations a reader will look for are deliberately not in that table,
 because the product has no sentence for them and should not:
@@ -294,21 +324,27 @@ table's sense, and whether the "Not" column is honest, stays review.
 | **Counter-account** | A server-owned account, one per kind and currency, holding the other side of an entry. | Anything a person can name, see in a picker, or transact with. |
 | **Transaction** | One movement of money, of three shapes: deposit, withdrawal, transfer. | A posting. |
 | **Posting** | One signed amount against one account on one date. The thing every figure is computed from. | A transaction. A transaction has at least two. |
-| **Leg** | One category's share of the counter-account side of a split. | A posting, although each leg has its own. |
-| **Split** | One entry whose counter-account side is cut into legs. | Two transactions. |
+| **Leg** | One share of the other side of a split: a category's, or what reached one of the person's own accounts. A *part* on every screen. | A posting, although each leg has its own. |
+| **Split** | One entry whose other side is cut into legs. | Two transactions. |
 | **Category** | What a movement was for. | An account. |
 | **Category group** | A named set of categories. A budget may be about one, directly or as the sum of its members, never both at once. | A category. Nothing posts against a group. |
 | **Payee** | Who the money went to or came from, derived from transaction text. | A stored record with an id. |
-| **Staged transaction** | A proposal in the review queue. Affects no balance. | A draft of a saved thing. Nothing about it is in the books. |
+| **Staged transaction** | A new entry waiting in the review queue. Affects no balance. | A draft of a saved thing. Nothing about it is in the books. Nor a proposed change, which is about an entry that is. |
+| **Proposed change** | An edit, a mass edit or delete, or a merge that an agent asked for and nobody has decided. `proposal` on the wire and in tool names. *Committed* or *discarded*, like a staged row. | A staged transaction, or a draft of an edit: nobody can change one, only make another. |
+| **Reconciliation** | An account agreed with its bank to a statement's day and balance, entry by entry. One is started, *finished*, and can be reopened. *Update balance* is the other way to agree one: a person says what the account holds, and no entry is gone through. | A lock. What a finished one counted can still be changed, and it says so. Nor the billing sweep the code calls by the same name. |
+| **Tick** | To say an entry is on the statement being reconciled. A bookkeeper's word, and the one on the page, in the tools and on the wire. | *Check*, which is what is done to a box anywhere else, and what a person does to an account when they reconcile it. |
+| **Balance adjustment** | The entry a reconciliation or a set balance records for what nobody could find. Neither income nor spending until it is filed under a category. `adjustment` on the wire. | An opening balance, or a correction to an entry. |
 | **Budget plan** | A standing amount for one category or one group, never both, per period, over a window of periods. | A posting. Nothing in budgeting writes one. |
 | **Budget entry** | An amount for one period, overriding the budget plan for that period alone. | A budget plan for one period. |
+| **Month start** | The day of the month a person's own months begin on, the 1st until they choose another. *When your month starts* in Settings, asked as the day they are paid; `monthStartDay` on the wire. | A payday that moves, or a pay cycle that is not a month. Nor the date a budget's period is kept under, which is always the first of a calendar month. |
 | **Forecast** | A projection of what the books would hold if the future arrived as scheduled. | A balance. Money dated in the future has not moved. |
 | **Recurring transaction** | A saved shape and a schedule that proposes a staged row on its due date. `recurrence` on the wire and in tool names, and the same two words on every screen, in every tool title and in the reminder mail. Like a staged transaction, it is named for what it makes rather than for being one. | Something that posts. A *recurrence* in a heading or a button: the Recurring page said that while every page pointing at it said this. |
 | **Template** | A saved shape with no schedule. | A recurring transaction. |
 | **Simple Balance file** | One JSON document holding a whole ledger, or some of its accounts, for moving it to another copy of this product. `simple-balance-ledger-1` on the wire and the *ledger file* in code; [`ledger-file.md`](ledger-file.md) is its format. Read back by *adding* it to a ledger: its records come in, matched or created, and its transactions go to Staged. Or, into a ledger holding nothing that did not come from one, by *moving* it: every transaction is written straight into the books, deleted ones deleted again and archived accounts archived as they were. | An archive, a backup or a CSV. Archiving retires an account, a backup is the operator's dump of the whole database, and a CSV is for a spreadsheet or another tool. What reads one back is never a *restore*, which already brings back an archived account or a deleted entry, and moving one is never a *sync*: a transaction already here is passed over, never brought up to date. |
+| **Statement file** | A QIF, OFX, QFX or camt.053 file, which states its own fields so nothing is mapped. A *bank file* on the page that imports one, and each called by its own name where one is exported; `statement_file` in paths and tool names. [`statement-files.md`](statement-files.md) says what is read from each. | A CSV, whose columns somebody maps, or a Simple Balance file. Nor a *statement* a bank prints: a PDF is refused. |
 | **Origin** | The id an entry was first written under, which it keeps in every Simple Balance file and every copy it moves to, so the same entry arriving twice is recognized and skipped. `import_origin` once it has arrived from a file. | A duplicate check, a primary key, or provenance anybody is shown. Two entries with different origins are never duplicates of each other; an entry without one is compared as it always was. |
 | **Plan** | What a sign-in is entitled to and billed for: free or paid. `plus` on the wire, **Premium** on screen. | A budget plan, which is always written out in full. |
-| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:3683`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
+| **Entitlement** | What a plan permits, worked out from the plan and the moment rather than stored (`resolveEntitlement`, `src/shared/domain.ts:5046`). | A plan. An entitlement follows from one and changes with nobody present, which is why no column holds it. |
 | **Frozen** | A live account a plan's limit leaves closed to every change to what it holds: fully readable, counted in every balance, summary and report, and still free to be archived, or deleted while nothing is on it. | Archived. An archived account already refuses writes, is outside the limit, and uses up no place. |
 | **Place** | One of the accounts a plan keeps usable; the product's word for the slot. | An account. A place opens up only when an account in use is archived or deleted. |
 
@@ -322,13 +358,13 @@ spelling guard was already having to reason about one of them from a comment
 **The one collision, recorded rather than resolved.** The Account row above gives
 the word two senses and asks that one sentence never use both. One screen uses
 both, a sentence apart: the deletion panel is titled "Delete this account"
-(`src/client/pages/SettingsPage.tsx:481`), meaning the sign-in, and its next
+(`src/client/pages/SettingsPage.tsx:592`), meaning the sign-in, and its next
 sentence is "Everything in it goes: accounts, transactions, categories…"
-(`src/client/pages/SettingsPage.tsx:482-484`), meaning the financial ones. The
-confirmation repeats it (`:611`, `:618`). `AGENTS.md` wins over this guide and
+(`src/client/pages/SettingsPage.tsx:594-596`), meaning the financial ones. The
+confirmation repeats it (`:726`, `:733`). `AGENTS.md` wins over this guide and
 calls a sign-in an account throughout, as do three places in the product
-(`src/client/App.tsx:432`, `src/client/pages/SettingsPage.tsx:175`,
-`src/client/pages/PlanPage.tsx:1196`), so the old row — "A user. A person has a
+(`src/client/App.tsx:519`, `src/client/pages/SettingsPage.tsx:222`,
+`src/client/pages/PlanPage.tsx:1232`), so the old row — "A user. A person has a
 sign-in, not an account." — was asserting a rule the repository has never
 followed, and the sharp case is the one screen where the ambiguity it was written
 to prevent actually bites. Rewriting the panel is a copy change this guide cannot
@@ -362,13 +398,13 @@ commit subject and a comment: plain, declarative, specific.
   a glyph rather than punctuation.
 - **Numbers a person reads are formatted.** Money through `formatMoney`, dates
   through `formatDate`, and a count shown as a figure through `formatCount`
-  (`src/client/components.tsx:1495`), which groups its thousands. It was the
+  (`src/client/components.tsx:1773`), which groups its thousands. It was the
   selection bars' helper and only they asked it, so the bar read "4,318" while
   the dialog it opened, the notice after it, the pages under the list and an
   import's result counts all read "4318". A count written as a literal in a
   sentence is spelled out below ten. A count that arrives as a *value* cannot be
   spelled out by writing the sentence differently, so it is spelled out by
-  `countInWords` (`src/client/components.tsx:1514`) where the sentence reads as
+  `countInWords` (`src/client/components.tsx:1792`) where the sentence reads as
   a sentence — it falls back to digits past the end of its list, which "reads
   worse and is still true" — and left as a digit where it reads as a figure
   beside others. The plan and freezing copy is all of the second kind and none
@@ -376,9 +412,9 @@ commit subject and a comment: plain, declarative, specific.
   was spelled out through the plan tab's own list and the account limit was
   not, so the same tab said "fifteen days" and "up to 3 accounts". The list
   moved beside `formatCount` as `countInWords`, and "up to three accounts"
-  (`src/client/pages/PlanPage.tsx:1700`) and "Your plan keeps three accounts
-  usable" (`src/client/pages/AccountsPage.tsx:678`) read it now, while "All 3
-  places are in use" (`src/client/pages/AccountsPage.tsx:719`) is a figure
+  (`src/client/pages/PlanPage.tsx:1744`) and "Your plan keeps three accounts
+  usable" (`src/client/pages/AccountsPage.tsx:820`) read it now, while "All 3
+  places are in use" (`src/client/pages/AccountsPage.tsx:869`) is a figure
   beside a figure and right as a digit. So is the Simple Balance file's "Your
   plan keeps 3 accounts in use, and 2 are in use here", which sets the limit
   beside three other counts. A sentence that shares its line with a digit
@@ -507,12 +543,12 @@ exception to.
 
 **House.** §Naming says a name is the same word on every surface, and names no
 exception. Six closed sets already read against that sentence:
-`accountTypeLabels` (`src/shared/domain.ts:53`), `PLAN_LABELS`
-(`src/shared/domain.ts:3597`), `categoryKindLabels`
-(`src/client/select-options.ts:113`, which both category pages read),
+`accountTypeLabels` (`src/shared/domain.ts:63`), `PLAN_LABELS`
+(`src/shared/domain.ts:4960`), `categoryKindLabels`
+(`src/client/select-options.ts:158`, which both category pages read),
 `transactionTypeLabels`
-(`src/client/pages/TemplatesPage.tsx:77`), and `ORDINAL_LABELS` and
-`FREQUENCY_LABELS` (`src/client/forms.tsx:2608`, `:2636`) for the two schedule
+(`src/client/pages/TemplatesPage.tsx:93`), and `ORDINAL_LABELS` and
+`FREQUENCY_LABELS` (`src/client/forms.tsx:3478`, `:3506`) for the two schedule
 pickers. In four of the six the label is a different *word* rather than the same
 word capitalized: `credit_card` reads "Credit card", `plus` reads Premium, `both`
 reads "Income or expense", and the ordinal `-1` reads Last.
@@ -546,8 +582,11 @@ route-by-route parity check: a field only an agent ever reads is invisible to a
 comparison of route lists, and `categoryKind` was exactly that for a release.
 The field now publishes the closed set as an enum and a description built from
 `PLAN_LABELS` — "a person reads free as Free and plus as Premium, so use that
-word with them" (`src/server/mcp-output-schemas.ts:807-813`) — with the reply
-itself unchanged.
+word with them" (`src/server/mcp-output-schemas.ts:1490-1501`). The reply
+carries the word as well, as `planLabel` beside `plan`: an output schema is
+something a client checks a reply against and seldom shows the model, so the
+sentence alone reached few of the agents it was written for. That is an addition
+beside the wire value and never instead of it.
 
 *Checked by:* `tests/plan-labels.test.ts`, which refuses the old capitalized
 wire value anywhere and a renamed label anywhere but its own entry in the map —

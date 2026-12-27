@@ -79,14 +79,14 @@ const filedUnderRetired: Transaction = {
   version: 2,
 };
 
-function mount(node: React.ReactNode) {
+function mount(node: React.ReactNode, suggestions: string[] = []) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
       mutations: { retry: false },
     },
   });
-  client.setQueryData(["payees", "suggestions", ""], []);
+  client.setQueryData(["payees", "suggestions", ""], suggestions);
   client.setQueryData(["transaction-templates"], []);
   return render(
     <QueryClientProvider client={client}>
@@ -190,6 +190,17 @@ describe("the name the category picker shows", () => {
     expect(field().value).toBe("Food");
   });
 
+  /** Filing under an archived category restores it, and the note called it "existing". */
+  it("says that a name typed is an archived category's, which filing restores", () => {
+    const archived = { ...groceries, archivedAt: "2026-01-01T00:00:00.000Z" };
+    mount(<TransactionForm accounts={[checking]} categories={[archived]} onDone={vi.fn()} />);
+    const field = screen.getByPlaceholderText("Type to search or add");
+    fireEvent.change(field, { target: { value: "groceries" } });
+    expect(field).toHaveAccessibleDescription(
+      /“Groceries” is archived\. Filing a transaction under it restores it\./,
+    );
+  });
+
   it("leaves a typed name that matches nothing alone", () => {
     mount(<TransactionForm accounts={[checking]} categories={[groceries]} onDone={vi.fn()} />);
     const field = screen.getByPlaceholderText("Type to search or add") as HTMLInputElement;
@@ -201,29 +212,61 @@ describe("the name the category picker shows", () => {
 });
 
 /**
- * The four effects that reset a stored choice, and the argument every one of
- * their disable comments rests on: the reset has to hold after the condition
- * that caused it lifts. A derived value would hand the old choice straight back,
+ * Two effects used to empty the category here, so a stored entry looked at as a
+ * transfer and put back was saved filed under nothing, while a split came through
+ * the same thing whole. A transfer still sends none.
+ */
+describe("a category while the type is Transfer", () => {
+  const picker = () => screen.getByPlaceholderText<HTMLInputElement>("Type to search or add");
+  const choose = (name: RegExp) => fireEvent.click(screen.getByRole("radio", { name }));
+
+  it("is there again when the type goes back", () => {
+    mount(
+      <TransactionForm
+        accounts={[checking, savings]}
+        categories={[groceries]}
+        transaction={{ ...filedUnderRetired, categoryId: groceries.id, category: groceries }}
+        onDone={vi.fn()}
+      />,
+    );
+    choose(/Transfer/);
+    expect(screen.queryByPlaceholderText("Type to search or add")).not.toBeInTheDocument();
+    choose(/Withdrawal/);
+    expect(picker()).toHaveValue("Groceries");
+  });
+
+  it("is in no transfer the form sends", async () => {
+    const sent: { draft: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_: string, init?: RequestInit) => {
+        if (init?.body) sent.push(JSON.parse(String(init.body)));
+        return Response.json([]);
+      }),
+    );
+    mount(
+      <TransactionForm accounts={[checking, savings]} categories={[groceries]} onDone={vi.fn()} />,
+    );
+    fireEvent.change(picker(), { target: { value: "Groceries" } });
+    choose(/Transfer/);
+    fireEvent.submit(document.querySelector("form")!);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.draft).toMatchObject({
+      type: "transfer",
+      categoryId: null,
+      categoryName: null,
+    });
+  });
+});
+
+/**
+ * The effects that reset a stored choice, and the argument every one of their
+ * disable comments rests on: the reset has to hold after the condition that
+ * caused it lifts. A derived value would hand the old choice straight back,
  * which is the fix the lint rule's own help text suggests and the one that would
  * be wrong here.
  */
 describe("a choice cleared by a condition that then lifts", () => {
-  it("does not hand back a category that switching to Transfer cleared", () => {
-    mount(
-      <TransactionForm accounts={[checking, savings]} categories={[groceries]} onDone={vi.fn()} />,
-    );
-    const field = () => screen.getByPlaceholderText("Type to search or add") as HTMLInputElement;
-    fireEvent.change(field(), { target: { value: "Groceries" } });
-    expect(field().value).toBe("Groceries");
-
-    // A transfer files under no category, so the picker goes away entirely.
-    fireEvent.click(screen.getByRole("radio", { name: /Transfer/i }));
-    expect(screen.queryByPlaceholderText("Type to search or add")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("radio", { name: /Withdrawal/i }));
-    expect(field().value).toBe("");
-  });
-
   it("leaves a weekend policy where the interval reset it, once the interval allows it again", () => {
     mount(<RecurrenceForm accounts={[checking]} categories={[groceries]} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Repeats"), { target: { value: "daily" } });
@@ -296,5 +339,80 @@ describe("the reminder preview", () => {
 
     fireEvent.change(screen.getByLabelText(/Every N months/), { target: { value: "0" } });
     expect(previewDates(container)).toBe(0);
+  });
+});
+
+/**
+ * Two names are one here once case and spacing are set aside, so "Gas " is the
+ * "Gas" already in the ledger. Putting that spelling in at the keystroke took
+ * the space away, and "Gas Station" could only be typed as "GasStation".
+ */
+describe("typing a name that starts with one already here", () => {
+  const typeOut = (field: HTMLElement, text: string) => {
+    for (let length = 1; length <= text.length; length += 1) {
+      const next = text.slice(0, length);
+      fireEvent.change(field, { target: { value: next } });
+      expect(field).toHaveValue(next);
+    }
+  };
+
+  it("lets a payee be typed to the end", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(["Gas"])),
+    );
+    mount(<TransactionForm accounts={[checking]} categories={[groceries]} onDone={vi.fn()} />, [
+      "Gas",
+    ]);
+    const payee = screen.getByLabelText("Payee");
+    typeOut(payee, "gas station");
+    fireEvent.blur(payee);
+    expect(payee).toHaveValue("gas station");
+  });
+
+  it("lets a category be typed to the end, and still settles on one that is here", () => {
+    const gas: Category = { ...groceries, name: "Gas" };
+    mount(<TransactionForm accounts={[checking]} categories={[gas]} onDone={vi.fn()} />);
+    const category = screen.getByRole("combobox", { name: /category/i });
+    typeOut(category, "gas station");
+    expect(screen.getByText(/Saving will add “gas station”/)).toBeInTheDocument();
+    fireEvent.change(category, { target: { value: "gas " } });
+    fireEvent.blur(category);
+    expect(category).toHaveValue("Gas");
+  });
+});
+
+/**
+ * A deposit and a withdrawal show one account each, and changing between them
+ * showed whichever the other field held: nothing here, and the first account in
+ * the list on an entry. The one on screen is the one somebody chose.
+ */
+describe("changing the type of something stored", () => {
+  const chosen = (label: RegExp) => screen.getByLabelText<HTMLSelectElement>(label).value;
+
+  it("keeps a template's account", () => {
+    mount(
+      <TemplateForm
+        accounts={[checking, savings]}
+        categories={[groceries]}
+        initialDraft={{ type: "withdrawal", payee: "Market", fromAccountId: savings.id }}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Deposit/ }));
+    expect(chosen(/^(Account|To account)/)).toBe(savings.id);
+  });
+
+  it("keeps a recurring transaction's account", () => {
+    mount(
+      <RecurrenceForm
+        accounts={[checking, savings]}
+        categories={[groceries]}
+        initialShape={{ type: "withdrawal", payee: "Market", fromAccountId: savings.id }}
+        onDone={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Deposit/ }));
+    expect(chosen(/^(Account|To account)/)).toBe(savings.id);
   });
 });

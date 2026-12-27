@@ -62,7 +62,21 @@ const TWINS: Readonly<Record<string, Twin>> = {
       "A posting's currency is taken from the account it is against. No request names it, and nothing but the ledger services writes a posting at all.",
   },
 
+  // The day somebody's months start on.
+  month_start_day_check: {
+    zod: "monthStartDaySchema",
+    why: "A day of the month, 1 to 31, and the shorter months are dealt with where one is worked out.",
+  },
+  month_start_first_month_check: {
+    zod: "monthStartsSchema",
+    why: "Worked out by `changeMonthStart` from a day, except in a Simple Balance file, whose history this schema holds to the first of a month.",
+  },
+
   // Versions.
+  ledger_account_loan_check: {
+    zod: "accountCreateSchema",
+    why: "A rate and what is collected beside the installment are zero or more, the installment is positive, and interest compounds one of the two ways `interestCompoundings` lists. That only a loan has any of them is the service's rule, which clears them when the type changes.",
+  },
   ledger_account_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   category_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   category_group_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
@@ -72,7 +86,10 @@ const TWINS: Readonly<Record<string, Twin>> = {
     zod: "expectedVersionSchema",
     why: SERVER_ASSIGNED_VERSION,
   },
+  tag_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   recurrence_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
+  saved_filter_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
+  reconciliation_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   budget_plan_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
   budget_entry_version_check: { zod: "expectedVersionSchema", why: SERVER_ASSIGNED_VERSION },
 
@@ -95,7 +112,15 @@ const TWINS: Readonly<Record<string, Twin>> = {
   },
   transaction_leg_amount_check: {
     zod: "transactionDraftSchema",
-    why: "A leg's amount is non-negative rather than positive, because a leg is zeroed rather than deleted.",
+    why: "`checkSplitPart` lets only a leg that names an account be negative, as this does. Zero passes here and not there, because a leg is zeroed rather than deleted.",
+  },
+  transaction_leg_one_name_check: {
+    zod: "transactionDraftSchema",
+    why: "A leg names a category or an account and never both. `checkSplitPart` says so of a category by name as well, which the row never holds.",
+  },
+  transaction_leg_reference_check: {
+    zod: "transactionDraftSchema",
+    why: "A bank reference is the other account's own, so a leg that names no account has none. `checkSplitPart` again.",
   },
   transaction_leg_note_check: {
     zod: "transactionDraftSchema",
@@ -104,6 +129,20 @@ const TWINS: Readonly<Record<string, Twin>> = {
   transaction_leg_ordinal_check: {
     serverWritten:
       "The ordinal is the leg's position in the array the request sent, numbered by the service. A caller sends an order, never an index.",
+  },
+
+  // Reconciliations, and what a bank's file said.
+  reconciliation_stated_check: {
+    serverWritten:
+      "A balance set without a statement is finished as it is written. The kind and the instant are both the service's, and no request names either.",
+  },
+  statement_balance_dated_check: {
+    serverWritten:
+      "A balance and the day it is for come out of a file together or not at all. The import writes the row, and no request reaches it.",
+  },
+  statement_balance_covers_check: {
+    serverWritten:
+      "The first and last day a file says it is for are taken together or not at all, from the file. The same import writes them, and no request reaches the row.",
   },
 
   // Postings, which no request ever reaches.
@@ -206,6 +245,10 @@ const TWINS: Readonly<Record<string, Twin>> = {
   budget_plan_target_pair_check: {
     zod: "budgetPlanCreateSchema",
     why: "An amount and a date, or neither. `0019` added the constraint and the schema pairs them in the same shape.",
+  },
+  budget_plan_target_repeat_check: {
+    zod: "budgetPlanCreateSchema",
+    why: "Beside a target, up to ten years, and longer than the budget's own period. The schema states the first two; the last needs the period length, which a patch does not carry, so `budgetPlanRefusal` states it for the service and the import preview alike.",
   },
   budget_plan_rule_check: {
     zod: "budgetPlanCreateSchema",

@@ -31,9 +31,20 @@ import {
   updateAccount,
 } from "../../src/server/services/accounts.js";
 import { mergePayees } from "../../src/server/services/payees.js";
+import {
+  discardReconciliation,
+  finishReconciliation,
+  listReconciliations,
+  setStatedBalance,
+  startReconciliation,
+  tickReconciliationEntries,
+  updateReconciliation,
+} from "../../src/server/services/reconciliations.js";
 import { getSummary } from "../../src/server/services/summary.js";
+import { deleteTag, listTags, mergeTags, updateTag } from "../../src/server/services/tags.js";
 import {
   createTransaction,
+  getTransaction,
   setTransactionDeleted,
   updateTransaction,
 } from "../../src/server/services/transactions.js";
@@ -237,6 +248,37 @@ integration("a frozen account", () => {
     );
   });
 
+  it("refuses to be reconciled or given a balance, and shows what was agreed", async () => {
+    await paidUntil(new Date("2099-01-01"));
+    const { id } = await startReconciliation(actor, ids.Fourth!, {
+      statementDate: "2026-01-31",
+      statementBalance: "480",
+    });
+    await paidUntil(null);
+    const [listed] = (await listReconciliations(actor, ids.Fourth!)).items;
+    expect(listed).toMatchObject({ id, difference: "-20" });
+    for (const attempt of [
+      () => tickReconciliationEntries(actor, id, { ticked: true, all: true }),
+      () => updateReconciliation(actor, id, { expectedVersion: 1, statementBalance: "500" }),
+      () =>
+        finishReconciliation(actor, id, {
+          expectedVersion: 1,
+          difference: "-20",
+          adjust: true,
+          idempotencyKey: nextKey(),
+        }),
+      () =>
+        startReconciliation(actor, ids.Fourth!, {
+          statementDate: "2026-02-28",
+          statementBalance: "480",
+        }),
+      () => setStatedBalance(actor, ids.Fourth!, { balance: "480", idempotencyKey: nextKey() }),
+      () => discardReconciliation(actor, id, 1),
+    ]) {
+      await expect(attempt()).rejects.toThrow(/"Fourth" is frozen/);
+    }
+  });
+
   it("refuses an edit that moves an entry off it", async () => {
     await paidUntil(new Date("2099-01-01"));
     const entry = await spend(ids.Fourth!, "30");
@@ -272,6 +314,41 @@ integration("a frozen account", () => {
         idempotencyKey: nextKey(),
       }),
     ).rejects.toThrow(/frozen/i);
+  });
+
+  it("refuses a tag being merged or deleted while one of its rows has it", async () => {
+    // Neither request names an account, as a payee merge does not.
+    await paidUntil(new Date("2099-01-01"));
+    const draft = {
+      type: "withdrawal" as const,
+      date: "2026-02-01",
+      payee: "Corner shop",
+      description: null,
+      amount: "3",
+    };
+    const tagged = (accountId: string, tagNames: string[]) =>
+      createTransaction(actor, { ...draft, fromAccountId: accountId, tagNames }, nextKey(), true);
+    const entry = await tagged(ids.Fourth!, ["Italy"]);
+    await tagged(ids.First!, ["Italia"]);
+    await paidUntil(null);
+    const [italia, italy] = (await listTags(actor)).items;
+    await expect(
+      mergeTags(actor, {
+        targetTagId: italia!.id,
+        targetExpectedVersion: italia!.version,
+        sourceTagIds: [italy!.id],
+        expectedVersions: { [italy!.id]: italy!.version },
+        idempotencyKey: nextKey(),
+      }),
+    ).rejects.toThrow(/"Fourth" is frozen/);
+    await expect(deleteTag(actor, italy!.id, italy!.version)).rejects.toThrow(/"Fourth" is frozen/);
+    // What it is called is written on the tag and not on the entry.
+    const renamed = await updateTag(actor, italy!.id, {
+      name: "Italy trip",
+      expectedVersion: italy!.version,
+    });
+    expect(renamed.name).toBe("Italy trip");
+    expect((await getTransaction(actor, entry.id)).version).toBe(entry.version);
   });
 
   it("takes the one choice, which may name any three", async () => {

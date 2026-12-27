@@ -89,23 +89,30 @@ describe("the order of the stylesheet", () => {
         .map((inner) => `${outer.selector} ${inner.selector}`),
     );
     expect(nested, "web.md 15 names each condition nested in a block").toEqual([
-      // A window narrow and short at once: the house ad stops being pinned,
-      // because there it stacked with the mobile header over the ledger.
+      // A window narrow and short at once: the house ad and the merge panel
+      // stop being pinned, because there each stacked with the mobile header
+      // over the ledger.
       "@media (max-width: 780px) @media (max-height: 480px)",
+      // A phone and not a sheet of paper, which is as narrow as one: a year of
+      // budgets puts its months behind a button that paper cannot press.
+      "@media (max-width: 780px) @media screen",
+      // Not a width at all: the sheet a report asks for, on its side.
+      "@media print @page figures",
     ]);
   });
 
-  it("names the two at-rules that sit above the responsive body", () => {
+  it("names the at-rules that sit above the responsive body", () => {
     // Otherwise "nothing follows the responsive body" says nothing about a
     // preference block scattered through the component rules, which is the
     // other half of what this is here to prevent. The color block belongs to
-    // the three the theme needs at the top; the other is four lines qualifying
+    // the three the theme needs at the top; the last is four lines qualifying
     // the rule six lines above it.
     const above = constructs
       .slice(0, firstBreakpoint)
       .filter((one) => one.selector.startsWith("@media"));
     expect(above.map((one) => one.selector)).toEqual([
-      "@media (prefers-color-scheme: dark)",
+      "@media screen and (prefers-color-scheme: dark)",
+      "@media screen",
       "@media (prefers-reduced-motion: reduce)",
     ]);
     // Two components, not one. Both are qualifications of the rule directly
@@ -113,7 +120,7 @@ describe("the order of the stylesheet", () => {
     // the button's spinner swaps its rotation for a pulse — it cannot simply
     // stop, because the blanket rule at the foot of the file would otherwise
     // freeze a busy indicator into a static icon.
-    expect(topLevel(above[1]!.body).map((one) => one.selector)).toEqual([
+    expect(topLevel(above[2]!.body).map((one) => one.selector)).toEqual([
       ".skeleton",
       ".animate-spin",
     ]);
@@ -146,8 +153,13 @@ describe("the stacking order", () => {
     // it, so a layer there and a layer in the app never meet and their values
     // are free to coincide.
     const AUTH = /^\.auth-/;
+    // The bar over a selection and the panel that merges one are the same
+    // thing on different pages: the payee, category and tag pages merge, and
+    // the three lists that edit in bulk do not.
+    const ONE_PER_PAGE = new Set([".merge-panel, .selection-bar"]);
     const shared = [...declared.entries()]
       .map(([value, selectors]) => [value, [...new Set(selectors)]] as const)
+      .filter(([, selectors]) => !ONE_PER_PAGE.has(selectors.join(", ")))
       .filter(([, selectors]) => selectors.filter((one) => !AUTH.test(one)).length > 1)
       .map(([value, selectors]) => `${value}: ${selectors.join(", ")}`);
     expect(shared, "two layers on one value, and DOM order deciding").toEqual([]);

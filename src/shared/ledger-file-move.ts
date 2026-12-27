@@ -27,6 +27,7 @@ import { z } from "zod";
 import {
   addDecimalText,
   canonicalDecimalText,
+  ledgerEntryAccounts,
   ledgerEntryDraft,
   ledgerEntryLabel,
   ledgerFileAddInputSchema,
@@ -48,9 +49,8 @@ import { uuid } from "./domain.js";
  * field, because the person decides exactly the same things — and described
  * for a move, because a field's description is what an agent reads.
  *
- * There is no `dryRun`. A part is atomic, so a move that would fail writes
- * nothing, which is everything a rehearsal could say; and the one thing only
- * writing can tell — whether the balances come out — is checked by the last
+ * There is no `dryRun`. A move that would fail writes nothing, which is
+ * everything a rehearsal could say; and the balances are checked by the last
  * part, which no rehearsal of it could check before the parts ahead of it are
  * in.
  */
@@ -59,7 +59,7 @@ export const ledgerFileMoveInputSchema = ledgerFileAddInputSchema.extend({
     "What the file was called. Recorded on the import batch the file's own staged rows go under, so somebody can tell one import from another later.",
   ),
   part: ledgerFileAddInputSchema.shape.part.describe(
-    "Which part of the file this is. Left out, the file is one part. Send the parts in order: each is written all at once, the last one carries the balances every account is held to, and the recurring transactions are created by the last one.",
+    "Which part of the file this is. Left out, the file is one part. Send the parts in order: the last one carries the balances every account is held to, and the recurring transactions are created by the last one.",
   ),
   decisions: ledgerFileAddInputSchema.shape.decisions.describe(
     "What to do with each record movePlan in `preview_ledger_file` says needs a decision. A move offers fewer choices than an add: an account or category the file's transactions name has to come in.",
@@ -135,7 +135,7 @@ export function planLedgerFileMove(input: Omit<LedgerFilePlanInput, "mode">): Le
  * entry whose template is not coming arrives the way one whose template was
  * deleted already reads.
  */
-type WrittenReference = Extract<LedgerReferenceKind, "account" | "category">;
+export type WrittenReference = Extract<LedgerReferenceKind, "account" | "category">;
 
 export type LedgerMoveDraft =
   | { ok: true; draft: Record<string, unknown> }
@@ -149,13 +149,7 @@ export function ledgerMoveEntryDraft(
     const target = ref(kind, key);
     return target !== null && "id" in target;
   };
-  const sides =
-    entry.type === "deposit"
-      ? [entry.to]
-      : entry.type === "withdrawal"
-        ? [entry.from]
-        : [entry.from, entry.to];
-  for (const key of sides) {
+  for (const key of ledgerEntryAccounts(entry)) {
     if (!resolved("account", key)) return { ok: false, kind: "account", key };
   }
   const categories = [
@@ -182,10 +176,15 @@ const PART_NOT_WRITTEN = "Nothing in this part was written.";
 export function ledgerMoveEntryRefusal(
   entry: LedgerFileEntry,
   reason: string,
-  shown?: { readonly figures: LedgerFigures; readonly currency: string | undefined },
+  options: {
+    readonly shown?: { readonly figures: LedgerFigures; readonly currency: string | undefined };
+    /** Whether others of the part are in the books already, which its refusal then counts. */
+    readonly partBegun?: boolean;
+  } = {},
 ): string {
-  const label = ledgerEntryLabel(entry, shown);
-  return `${label.charAt(0).toUpperCase()}${label.slice(1)} could not be written: ${reason.trim()} ${PART_NOT_WRITTEN}`;
+  const label = ledgerEntryLabel(entry, options.shown);
+  const refusal = `${label.charAt(0).toUpperCase()}${label.slice(1)} could not be written: ${reason.trim()}`;
+  return options.partBegun ? refusal : `${refusal} ${PART_NOT_WRITTEN}`;
 }
 
 /**

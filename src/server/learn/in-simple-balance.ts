@@ -41,14 +41,8 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Bring in a statement",
-      tools: ["preview_csv", "stage_csv"],
-      // The last sentence stands in for the site until it renames the page: the
-      // pack is never edited, and an agent passing the guide on would send the
-      // person looking for a page the navigation no longer has. It goes when a
-      // sync brings the site's own correction, and `tests/learn-pack.test.ts`
-      // holds both ends: a label the navigation lacks needs the sentence, and a
-      // sentence the guide no longer needs fails too.
-      how: "`preview_csv` reads the columns and returns a `suggestedMapping`. Send a `mapping` and `defaultAccountId` to `stage_csv`, first with `dryRun` (the browser's Dry run) and then without, which puts the rows in Staged where nothing counts yet; `dateFormat` MDY is a US bank that writes the month first. The page the guide calls Import CSV is Import/Export now.",
+      tools: ["preview_csv", "stage_csv", "preview_statement_file", "stage_statement_file"],
+      how: "`preview_csv` reads the columns and returns a `suggestedMapping`. Send a `mapping` and `defaultAccountId` to `stage_csv`, first with `dryRun` (the browser's Dry run) and then without, which puts the rows in Staged where nothing counts yet; `dateFormat` MDY is a US bank that writes the month first. A bank that offers OFX, QFX, QIF or camt.053 needs no mapping: `preview_statement_file`, then `stage_statement_file`.",
     },
     {
       step: "Sort the rows as you check them",
@@ -103,13 +97,13 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
   "make-a-budget": [
     {
       step: "Start with real spending",
-      tools: ["stage_csv", "create_transaction", "get_financial_summary"],
-      how: "Bring in or enter a month or two first, then set each amount from the spending by category `get_financial_summary` reports.",
+      tools: ["stage_csv", "create_transaction", "suggest_budgets"],
+      how: "Bring in or enter a month or two first. `suggest_budgets` then gives each category's `average`, its `highest` month and how many months had spending, from finished months alone.",
     },
     {
       step: "Set a budget",
-      tools: ["create_budget_plan"],
-      how: "One `create_budget_plan` per category, with `amount`, `periodUnit` month and `activeFrom`. It covers every period from then on until `activeTo` ends it.",
+      tools: ["create_budget_plan", "create_budget_plans", "set_preferences"],
+      how: "One `create_budget_plan` per category, with `amount`, `periodUnit` month and `activeFrom`. It covers every period from then on until `activeTo` ends it. `create_budget_plans` sets several together, or none of them. For somebody whose month runs from payday, `monthStartDay` in `set_preferences` starts every month on that day.",
     },
     {
       step: "Read your budget",
@@ -145,8 +139,8 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Move money between jobs",
-      tools: ["set_budget_entry"],
-      how: "Two `set_budget_entry` calls with the same `periodStart`, one lowering the category with money to spare and one raising the one that ran over.",
+      tools: ["move_budget_amount", "undo_budget_move"],
+      how: "`move_budget_amount` takes the amount out of the category with money to spare and puts it in the one that ran over, for one `periodStart`. `undo_budget_move` puts it back.",
     },
     {
       step: "Set a limit on an envelope",
@@ -185,17 +179,17 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     {
       step: "Set the goal",
       tools: ["create_budget_plan"],
-      how: '`targetAmount` is Saving up for and `targetDate` is Needed by, not `activeTo`. The budget needs `rollover` on and an `amount` of "0", because it works out its own.',
+      how: '`targetAmount` is Saving up for and `targetDate` is Needed by, not `activeTo`. The budget needs `rollover` on and an `amount` of "0", because it works out its own. `targetRepeatMonths` is Comes back every, 12 for a bill once a year.',
     },
     {
       step: "Let it work out the amount",
       tools: ["get_budget_report"],
-      how: "Each period's worked-out figure is the row's `limit` in `get_budget_report`; the standing budget's own amount stays 0.",
+      how: "Each period's worked-out figure is the row's `limit` in `get_budget_report`, and its `goal` says what is saved and how many periods are left; the standing budget's own amount stays 0.",
     },
     {
       step: "Pay the bill from the same category",
-      tools: ["create_transaction"],
-      how: "A withdrawal in the fund's category, which the money it carried covers.",
+      tools: ["create_transaction", "get_budget_report"],
+      how: "A withdrawal in the fund's category, which the money it carried covers. A fund for a bill that comes back then starts on the next one, and its `goal` in `get_budget_report` says which bill it was counted for.",
     },
     {
       step: "Know where the money is",
@@ -246,7 +240,7 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
         "delete_staged_transactions",
         "commit_staged_transactions",
       ],
-      how: "`stage_csv`, then `list_staged_transactions` with `validity` duplicate finds the flagged rows, and `get_staged_duplicate` shows each beside the entry it looks like. Drop the copy rather than the entry with `delete_staged_transactions`, which cannot be undone, so confirm it first; then `commit_staged_transactions` the rest. The page the guide calls Import CSV is Import/Export now.",
+      how: "`stage_csv`, then `list_staged_transactions` with `validity` duplicate finds the flagged rows, and `get_staged_duplicate` shows each beside the entry it looks like. Drop the copy rather than the entry with `delete_staged_transactions`, which cannot be undone, so confirm it first; then `commit_staged_transactions` the rest.",
     },
     {
       step: "Open the register",
@@ -255,13 +249,18 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
     },
     {
       step: "Compare the closing balance",
-      tools: ["get_account_register", "get_account_balances"],
-      how: "The balance after the last row on or before the statement's closing date, or `get_account_balances` with `end` on that date.",
+      tools: [
+        "list_reconciliations",
+        "start_reconciliation",
+        "tick_reconciliation_entries",
+        "finish_reconciliation",
+      ],
+      how: "`start_reconciliation` with the statement's `statementDate` and `statementBalance`, which `offer` from `list_reconciliations` may already know from the file; then `tick_reconciliation_entries` until `difference` is 0, and `finish_reconciliation`. This is Reconcile account on the account's page, and it keeps what the guide's comparison only looks at.",
     },
     {
       step: "Find where it went wrong",
-      tools: ["get_account_register"],
-      how: "Read down the rows until the running balance stops matching the bank's; that row is the one to fix.",
+      tools: ["get_reconciliation", "list_reconciliation_entries", "get_account_register"],
+      how: "`waiting` and `thrownOut` on `get_reconciliation` are what the bank's file has and the books do not, and `list_reconciliation_entries` with `inFile` false is the other way round. With no file, read down `get_account_register` until the running balance stops matching the bank's; that row is the one to fix.",
     },
     {
       step: "Fix it and keep the history",
@@ -350,7 +349,7 @@ export const IN_SIMPLE_BALANCE: Readonly<Record<string, readonly LearnStep[]>> =
       how: "Each currency comes back on its own. Never add across them: this ledger holds no exchange rate.",
     },
     {
-      step: "Things it can't put a price on",
+      step: "Investments, a home or a car",
       // Not `update_account`, though "the last value you entered" reads like an
       // edit: the only figure it changes is the opening balance, which is posted
       // on the opening date, so a new value there moves every month of the trend

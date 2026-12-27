@@ -1,3 +1,4 @@
+import { previewCsvFile } from "../src/server/csv-parse.js";
 import { describe, expect, it } from "vitest";
 import {
   APP_CSV_COLUMNS,
@@ -6,7 +7,6 @@ import {
   APP_CSV_LEGS_COLUMN,
   csvCell,
   isAppExportCsv,
-  previewCsv,
   rowsToCsv,
   suggestCsvMapping,
 } from "../src/shared/csv.js";
@@ -58,19 +58,19 @@ describe("a byte-order mark in front of a header", () => {
   const header = APP_CSV_COLUMNS.join(",");
   const row = APP_CSV_COLUMNS.map(() => "").join(",");
 
-  it("is stripped, so one of our own exports is still recognized", () => {
-    const withBom = previewCsv(`${BOM}${header}\r\n${row}\r\n`);
+  it("is stripped, so one of our own exports is still recognized", async () => {
+    const withBom = await previewCsvFile(`${BOM}${header}\r\n${row}\r\n`);
 
     expect(withBom.headers[0]).toBe("simple_balance_format");
     expect(isAppExportCsv(withBom.headers)).toBe(true);
     // Against the same file without one, so the claim is "the same" rather
     // than "recognized", which would also pass if the mark were renaming some
     // other column.
-    expect(withBom.headers).toEqual(previewCsv(`${header}\r\n${row}\r\n`).headers);
+    expect(withBom.headers).toEqual((await previewCsvFile(`${header}\r\n${row}\r\n`)).headers);
   });
 
-  it("is stripped from a cell the mark leads as well as from the header", () => {
-    expect(previewCsv(`payee\r\n${BOM}Shop\r\n`).rows[0]).toEqual({ payee: "Shop" });
+  it("is stripped from a cell the mark leads as well as from the header", async () => {
+    expect((await previewCsvFile(`payee\r\n${BOM}Shop\r\n`)).rows[0]).toEqual({ payee: "Shop" });
   });
 });
 
@@ -78,12 +78,12 @@ describe("a byte-order mark in front of a header", () => {
  * Departure 1 of four: we trim, and RFC 4180 rule 4 says not to.
  *
  * Rule 4 is a SHOULD — a leading or trailing space "is considered part of a
- * field and should not be ignored" — and `previewCsv` hands Papa Parse a
+ * field and should not be ignored" — and `previewCsvFile` hands Papa Parse a
  * `transform` and a `transformHeader` that call `trim()` anyway. A trailing
  * space in a bank's header row is common and never meaningful, and a payee cell
  * padded to a column width is the same.
  *
- * The padded cell was already reaching `previewCsv`, in the formula test in
+ * The padded cell was already reaching `previewCsvFile`, in the formula test in
  * `tests/domain.test.ts`: `"  +SUM(1,2)"` goes in and `"'  +SUM(1,2)"` comes
  * back. That proves nothing about the trim. The apostrophe the neutralizer
  * prefixes makes the two spaces interior, so the assertion holds whether the
@@ -97,15 +97,19 @@ describe("a byte-order mark in front of a header", () => {
  * including a note.
  */
 describe("whitespace around a cell", () => {
-  it("is trimmed off the header and off the value", () => {
-    const preview = previewCsv("  Date  ,\tPayee,Amount \r\n 2026-01-01 ,  Shop  ,\t12.34 \r\n");
+  it("is trimmed off the header and off the value", async () => {
+    const preview = await previewCsvFile(
+      "  Date  ,\tPayee,Amount \r\n 2026-01-01 ,  Shop  ,\t12.34 \r\n",
+    );
 
     expect(preview.headers).toEqual(["Date", "Payee", "Amount"]);
     expect(preview.rows[0]).toEqual({ Date: "2026-01-01", Payee: "Shop", Amount: "12.34" });
   });
 
-  it("is left alone inside the field, including a newline in a quoted note", () => {
-    const preview = previewCsv(rowsToCsv([{ payee: "ACME  Co", notes: "line 1\nline 2" }]));
+  it("is left alone inside the field, including a newline in a quoted note", async () => {
+    const preview = await previewCsvFile(
+      rowsToCsv([{ payee: "ACME  Co", notes: "line 1\nline 2" }]),
+    );
 
     expect(preview.rows[0]).toEqual({ payee: "ACME  Co", notes: "line 1\nline 2" });
   });
@@ -139,9 +143,9 @@ describe("the columns of one of our own exports", () => {
   const fileOf = (columns: readonly string[]) =>
     `${columns.join(",")}\r\n${columns.map((column) => values[column] ?? "").join(",")}\r\n`;
 
-  it("are recognized in any order, and read by name", () => {
-    const written = previewCsv(fileOf(APP_CSV_COLUMNS));
-    const dragged = previewCsv(fileOf(reversed));
+  it("are recognized in any order, and read by name", async () => {
+    const written = await previewCsvFile(fileOf(APP_CSV_COLUMNS));
+    const dragged = await previewCsvFile(fileOf(reversed));
 
     expect(isAppExportCsv(written.headers)).toBe(true);
     expect(isAppExportCsv(dragged.headers)).toBe(true);
@@ -236,8 +240,8 @@ describe("the columns a file must carry to be read as one of ours", () => {
  * reply.
  */
 describe("the preview's reading of the headings", () => {
-  it("guesses each field from the headings a bank writes, ignoring case", () => {
-    const preview = previewCsv("Posted Date,Merchant,Debit,Credit,Memo,Reference\n");
+  it("guesses each field from the headings a bank writes, ignoring case", async () => {
+    const preview = await previewCsvFile("Posted Date,Merchant,Debit,Credit,Memo,Reference\n");
     expect(preview.simpleBalanceExport).toBe(false);
     expect(preview.suggestedMapping).toEqual({
       date: "Posted Date",
@@ -252,13 +256,13 @@ describe("the preview's reading of the headings", () => {
     expect(suggestCsvMapping(preview.headers)).toEqual(preview.suggestedMapping);
   });
 
-  it("leaves out a field it cannot place rather than guessing one", () => {
-    const { suggestedMapping } = previewCsv("When,Who,How much\n2026-01-01,Shop,1\n");
+  it("leaves out a field it cannot place rather than guessing one", async () => {
+    const { suggestedMapping } = await previewCsvFile("When,Who,How much\n2026-01-01,Shop,1\n");
     expect(suggestedMapping).toEqual({});
   });
 
-  it("recognizes one of our own exports and offers it no mapping, which its stage ignores", () => {
-    const preview = previewCsv(`${APP_CSV_COLUMNS.join(",")}\n`);
+  it("recognizes one of our own exports and offers it no mapping, which its stage ignores", async () => {
+    const preview = await previewCsvFile(`${APP_CSV_COLUMNS.join(",")}\n`);
     expect(preview.simpleBalanceExport).toBe(true);
     expect(preview.suggestedMapping).toEqual({});
     // The export's `transaction_id` is the primary key of the ledger it came

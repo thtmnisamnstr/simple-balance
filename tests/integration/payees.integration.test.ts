@@ -27,10 +27,19 @@ import {
   payeeSummariesMatching,
 } from "../../src/server/services/payees.js";
 import { cleanHumanName, normalizeHumanName } from "../../src/shared/names.js";
-import { createStage, getStage, updateStage } from "../../src/server/services/staging.js";
+import {
+  createStage,
+  getStage,
+  listStages,
+  updateStage,
+} from "../../src/server/services/staging.js";
 import { createRecurrence } from "../../src/server/services/recurrences.js";
 import { createTransactionTemplate } from "../../src/server/services/transaction-templates.js";
-import { createTransaction, getTransaction } from "../../src/server/services/transactions.js";
+import {
+  createTransaction,
+  getTransaction,
+  listTransactions,
+} from "../../src/server/services/transactions.js";
 
 const connection = process.env.TEST_DATABASE_URL;
 const integration = describe.skipIf(!connection);
@@ -542,6 +551,43 @@ integration("derived payee management", () => {
         inJs.reduce((total, summary) => total + summary.totalCount, 0),
       );
     });
+  });
+
+  /**
+   * JavaScript lowercases a dotted capital I to two characters and PostgreSQL to
+   * one, so a name holding one matched nothing here: its own page was empty and
+   * the same purchase twice was not a duplicate.
+   */
+  it("finds a payee whose capital letters the database lowercases differently", async () => {
+    const account = await createAccount(primary, {
+      name: "Dotted capital",
+      type: "checking",
+      currency: "USD",
+      openingDate: "2029-01-01",
+      openingBalance: "0",
+    });
+    const kebab = (payee: string) => ({
+      type: "withdrawal" as const,
+      date: "2029-02-02",
+      payee,
+      description: null,
+      fromAccountId: account.id,
+      amount: "7.00",
+    });
+    const name = "\u0130stanbul Kebap";
+    const written = await createTransaction(primary, kebab(name), "dotted-capital");
+    const page = await listTransactions(primary, { payee: name, limit: 10 });
+    expect(page.items.map(({ id }) => id)).toEqual([written.id]);
+    await expect(createTransaction(primary, kebab(name), "dotted-again")).rejects.toThrow(
+      /duplicate/i,
+    );
+    const staged = await createStage(primary, {
+      idempotencyKey: "dotted-staged",
+      draft: kebab(` ${name}`),
+    });
+    const queue = await listStages(primary, { payee: name, limit: 10 });
+    expect(queue.items.map(({ id }) => id)).toEqual([staged.id]);
+    expect(queue.items[0]!.draft).toMatchObject({ payee: name });
   });
 
   it("keeps a staged row's fingerprint describing the payee it now has", async () => {

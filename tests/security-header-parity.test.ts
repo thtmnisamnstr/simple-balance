@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { getSessionCookie } from "better-auth/cookies";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import {
@@ -69,15 +70,17 @@ const armFor = (name: string, ...values: string[]) => {
 /**
  * The settings nginx reads at container start, and the one it reads per request.
  *
- * `sb_plan_raw` is the raw-path gate rather than an environment variable, and it
- * is supplied here rather than evaluated because its map is a regex over the
- * request line, which the path test further down models on its own.
+ * `sb_plan_raw` is the raw-path gate and `sb_session_cookie` the cookie one
+ * rather than environment variables, and they are supplied here rather than
+ * evaluated because each map is a regex over the request, which the path and
+ * cookie tests further down model on their own.
  */
 type NginxSettings = {
   readonly SB_ADS_CONFIGURED: string;
   readonly SB_BILLING_CONFIGURED: string;
   readonly SB_CSP_REPORT_ONLY: string;
   readonly sb_plan_raw: "true" | "false";
+  readonly sb_session_cookie: "true" | "false";
 };
 
 /**
@@ -94,7 +97,7 @@ const resolveNginx = (value: string, settings: NginxSettings): string =>
   value.replaceAll(/\$(\w+)/g, (_, name: string) => resolveVariable(name, settings));
 
 const resolveVariable = (name: string, settings: NginxSettings): string => {
-  if (name === "sb_plan_raw") return settings.sb_plan_raw;
+  if (name === "sb_plan_raw" || name === "sb_session_cookie") return settings[name];
   const template = readFileSync(
     new URL("../deploy/docker/nginx.conf.template", import.meta.url),
     "utf8",
@@ -134,8 +137,9 @@ const planPolicies = () => ({
 
 /** The policy every page but the plan tab carries, in each ads state. */
 const appPolicies = () => ({
-  withAds: armFor("sb_app_csp", "true"),
-  without: armFor("sb_app_csp", "false"),
+  withAds: armFor("sb_app_csp", "true", "true"),
+  signedOut: armFor("sb_app_csp", "true", "false"),
+  without: armFor("sb_app_csp", "false", "true"),
 });
 
 /**
@@ -176,6 +180,7 @@ describe("the security headers nginx repeats", () => {
       SB_BILLING_CONFIGURED: "false",
       SB_CSP_REPORT_ONLY: "false",
       sb_plan_raw: "false",
+      sb_session_cookie: "true",
     });
     for (const [name, value] of api) {
       expect(resolved.get(name), `${name} differs`).toBe(value);
@@ -231,6 +236,7 @@ describe("the plan page's wider policy, in both places it is written", () => {
       SB_BILLING_CONFIGURED: "true",
       SB_CSP_REPORT_ONLY: "false",
       sb_plan_raw: "true",
+      sb_session_cookie: "true",
     });
     for (const [name, value] of api) {
       expect(resolved.get(name), `${name} differs`).toBe(value);
@@ -445,6 +451,8 @@ describe("the question each side asks before choosing a policy", () => {
       "sb_referrer_policy",
       "sb_plan_referrer_policy",
       "sb_plan_opener_policy",
+      "sb_plan_permissions_policy",
+      "sb_page_vary",
     ]) {
       expect(sourceOf(name), name).toMatch(/^".*"$/);
     }
@@ -466,6 +474,58 @@ describe("the policy when a deployment serves advertising", () => {
   it("widens the ordinary policy the same way on both transports", async () => {
     const api = await apiHeaders("app", false, true);
     expect(appPolicies().withAds).toBe(api.get("content-security-policy"));
+  });
+
+  /**
+   * The page with no session is the form a password is typed into, and no ad can
+   * render on it. `appPolicies().signedOut` is asked for with ads configured.
+   */
+  it("keeps the strict policy for a request with no session cookie", async () => {
+    const strict = await apiHeaders("app");
+    expect(appPolicies().signedOut).toBe(strict.get("content-security-policy"));
+    expect(armFor("sb_referrer_policy", "true", "false")).toBe("same-origin");
+  });
+
+  /** `http.md`: nothing cacheable depends on a request header it does not name. */
+  it("says the page depends on the cookie, wherever nginx serves the page", () => {
+    const template = readFileSync(
+      new URL("../deploy/docker/nginx.conf.template", import.meta.url),
+      "utf8",
+    );
+    const pages = template
+      .split(/\n  location /)
+      .slice(1)
+      .filter((block) => block.includes('"no-cache"'));
+    expect(pages).toHaveLength(2);
+    for (const page of pages) expect(page).toContain("add_header Vary $sb_page_vary");
+    expect(armFor("sb_page_vary", "true")).toBe("Cookie");
+    expect(armFor("sb_page_vary", "false")).toBe("");
+  });
+
+  /**
+   * And both sides find the session in the same cookies. nginx reads the header
+   * with a pattern and the API with better-auth's own parser, so each spelling
+   * is put to the two of them.
+   */
+  it.each([
+    ["__Secure-better-auth.session_token=abc.def", true],
+    ["better-auth.session_token=abc.def", true],
+    ["theme=dark; __Secure-better-auth.session_token=abc.def; other=1", true],
+    ["better-auth.session_token=", false],
+    ["better-auth.session_data=abc", false],
+    ["not-better-auth.session_token=abc", false],
+    ["theme=better-auth.session_token", false],
+    ["", false],
+  ])("reads %j the same way on both sides", (cookie, found) => {
+    const template = readFileSync(
+      new URL("../deploy/docker/nginx.conf.template", import.meta.url),
+      "utf8",
+    );
+    const pattern = /map \$http_cookie \$sb_session_cookie \{\s*"~(.*?)" "true";/.exec(
+      template,
+    )![1]!;
+    expect(new RegExp(pattern).test(cookie), "nginx").toBe(found);
+    expect(Boolean(getSessionCookie(new Headers({ cookie }))), "API").toBe(found);
   });
 
   it("leaves the ordinary policy untouched when no ads are configured", async () => {
@@ -533,27 +593,32 @@ describe("the policy when a deployment serves advertising", () => {
  *
  * The API side is built exactly as `api.ts` builds it: the Stripe surface only
  * where Stripe is configured and the path is the plan tab, and ads only on the
- * ordinary surface.
+ * ordinary surface, for a request that carried a session cookie.
  */
 describe("every header, in every configuration, on both transports", () => {
   const settingsSpace = [];
   for (const ads of ["true", "false", ""]) {
     for (const billing of ["true", "false"]) {
       for (const reportOnly of ["true", "false"]) {
-        for (const plan of [true, false]) settingsSpace.push({ ads, billing, reportOnly, plan });
+        for (const plan of [true, false]) {
+          for (const cookie of [true, false]) {
+            settingsSpace.push({ ads, billing, reportOnly, plan, cookie });
+          }
+        }
       }
     }
   }
 
   it.each(settingsSpace)(
-    "ads=$ads, Stripe=$billing, rehearsing=$reportOnly, plan tab=$plan",
-    async ({ ads, billing, reportOnly, plan }) => {
+    "ads=$ads, Stripe=$billing, rehearsing=$reportOnly, plan tab=$plan, session cookie=$cookie",
+    async ({ ads, billing, reportOnly, plan, cookie }) => {
       const stripeSurface = billing === "true" && plan;
       const api = await apiHeaders(
         stripeSurface ? "stripe" : "app",
         reportOnly === "true",
-        // `api.ts` hands the ads flag to the ordinary surface alone.
-        !stripeSurface && ads === "true",
+        // `api.ts` hands the ads flag to the ordinary surface alone, and only
+        // for a browser that sent a session cookie.
+        !stripeSurface && ads === "true" && cookie,
       );
       api.delete("content-type");
 
@@ -564,6 +629,7 @@ describe("every header, in every configuration, on both transports", () => {
           SB_BILLING_CONFIGURED: billing,
           SB_CSP_REPORT_ONLY: reportOnly,
           sb_plan_raw: plan ? "true" : "false",
+          sb_session_cookie: cookie ? "true" : "false",
         },
       );
       expect(Object.fromEntries(nginx)).toEqual(Object.fromEntries(api));
@@ -581,6 +647,22 @@ describe("every header, in every configuration, on both transports", () => {
       "strict-origin-when-cross-origin",
     );
     expect((await apiHeaders("stripe")).get("referrer-policy")).toBe("same-origin");
+  });
+
+  /**
+   * Read off the plan tab's own header and an ordinary page's, because a policy
+   * that named this origin for `payment` would look like a grant and would refuse
+   * the frame the card is typed into.
+   */
+  it("asks nobody for a camera or a location, and leaves payment to the plan tab", async () => {
+    const ordinary = (await apiHeaders("app", false, true)).get("permissions-policy")!.split(", ");
+    const plan = (await apiHeaders("stripe")).get("permissions-policy")!.split(", ");
+    for (const denied of ["camera=()", "microphone=()", "geolocation=()", "usb=()"]) {
+      expect(ordinary).toContain(denied);
+      expect(plan).toContain(denied);
+    }
+    expect(ordinary).toContain("payment=()");
+    expect(plan.filter((feature) => feature.startsWith("payment"))).toEqual([]);
   });
 
   it("lets a payment popup report back on the plan tab alone", async () => {

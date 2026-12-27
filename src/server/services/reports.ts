@@ -1,19 +1,49 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { Actor, ReportAccumulation, ReportBucket, ReportName } from "../../shared/domain.js";
+import type {
+  Actor,
+  FlowReportName,
+  PostingAdjustment,
+  ReportAccumulation,
+  ReportBucket,
+  ReportName,
+} from "../../shared/domain.js";
 import {
+  NO_WEEKLY_COMPARISON,
   MAX_REGISTER_ENTRIES,
   MAX_REPORT_BUCKETS,
   cashAccountTypes,
   compareCurrencies,
   dateRangeSchema,
+  isFlowReport,
   reportQuerySchema,
 } from "../../shared/domain.js";
-import { todayIn } from "../../shared/recurrence-dates.js";
+import { ADJUSTMENTS_LABEL } from "../../shared/adjustment.js";
+import {
+  addPeriods,
+  CALENDAR_MONTHS,
+  type MonthStarts,
+  type Period,
+  periodAt,
+  periodOf,
+  periodsFrom,
+} from "../../shared/periods.js";
+import { daysInMonth, todayIn } from "../../shared/recurrence-dates.js";
 import { getDb } from "../db/client.js";
 import { notFound, validationError } from "./errors.js";
-import { canonicalDecimal, decimal } from "./helpers.js";
+import { assertRangeInOrder, canonicalDecimal, decimal } from "./helpers.js";
+import { assertHere } from "./narrowing.js";
 import { getPreferences } from "./preferences.js";
-import { archivedExclusion, gridQuery, PERIOD_UNITS, withClause } from "./report-sql.js";
+import {
+  flowPostings,
+  flowRow,
+  type FlowScope,
+  idList,
+  isUnfiledRow,
+  type PeriodBuckets,
+  periodBuckets,
+  withClause,
+} from "./report-sql.js";
+import { arrivedInPart } from "./transaction-legs.js";
 
 type ReportRow = {
   key: string;
@@ -30,24 +60,29 @@ type ReportRow = {
   archived: boolean;
   values: string[];
   total: string;
+  /** The same columns a year before, where that was asked for. */
+  previousValues?: string[];
+  previousTotal?: string;
 };
 
 type CurrencyReport = {
   currency: string;
   rows: ReportRow[];
+  /** Empty on the report by tag, where a column adds up to nothing true. */
   totals: string[];
+  previousTotals?: string[];
 };
 
 type Bucket = { start: string; end: string };
 
 /**
- * A column keeps the period start it is keyed on as well as the edges it is
- * reported with. A range opening mid-period reports the day it was asked for,
- * while the postings inside it are still grouped under `date_trunc`, so the two
- * have to be carried separately or every cell in the first column is dropped
- * for failing to match its own bucket.
+ * A column keeps the key of its period as well as the edges it is reported
+ * with. A range opening mid-period reports the day it was asked for, while the
+ * postings inside it are still grouped under the period, so the two have to be
+ * carried separately or every cell in the first column is dropped for failing
+ * to match its own bucket.
  */
-type BucketWindow = Bucket & { periodStart: string };
+type BucketWindow = Bucket & { key: string };
 
 export type Cell = {
   bucketStart: string;
@@ -66,6 +101,7 @@ const PRESETS: Record<
   "net-worth": { accumulation: "historical", defaultBucket: "month" },
   "income-expense": { accumulation: "change", defaultBucket: "month" },
   categories: { accumulation: "change", defaultBucket: "none" },
+  tags: { accumulation: "change", defaultBucket: "none" },
   "cash-flow": { accumulation: "change", defaultBucket: "month" },
   "balance-sheet": { accumulation: "historical", defaultBucket: "none" },
   "trial-balance": { accumulation: "historical", defaultBucket: "none" },
@@ -78,6 +114,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   internal: "Between your own accounts",
   exchange: "Currency exchange",
   opening: "Opening balances",
+  adjustment: ADJUSTMENTS_LABEL,
   other: "Other",
 };
 
@@ -97,7 +134,7 @@ const cashTypeList = () =>
  * postings rather than two.
  */
 function bucketExpression(
-  bucket: ReportBucket,
+  { keyOf }: PeriodBuckets,
   start: string,
   // The two table aliases this is called with, spelled out rather than typed
   // `string`. It is the one `sql.raw` in the product that is not a compile-time
@@ -105,10 +142,7 @@ function bucketExpression(
   alias: "p" | "m",
 ): SQL {
   const column = sql.raw(`${alias}.date`);
-  if (bucket === "none") {
-    return sql`case when ${column} < ${start}::date then null else ${start}::date end`;
-  }
-  return sql`case when ${column} < ${start}::date then null else date_trunc(${PERIOD_UNITS[bucket]}, ${column})::date end`;
+  return sql`case when ${column} < ${start}::date then null else ${keyOf(column)} end`;
 }
 
 /**
@@ -116,25 +150,29 @@ function bucketExpression(
  * August opens on the 16th rather than on July 1st, so a partial period reads
  * as the part of it that was asked for instead of as a full quarter that fell.
  */
-function clip(
-  rows: { bucket_start: unknown; period_end: unknown }[],
-  start: string,
-  asOf: string,
-): BucketWindow[] {
-  return rows.map((row) => {
-    const periodStart = String(row.bucket_start);
-    const periodEnd = String(row.period_end);
-    return {
-      periodStart,
-      start: periodStart < start ? start : periodStart,
-      end: periodEnd > asOf ? asOf : periodEnd,
-    };
-  });
-}
+const clip = (periods: readonly Period[], start: string, asOf: string): BucketWindow[] =>
+  periods.map((period) => ({
+    key: period.key,
+    start: period.start < start ? start : period.start,
+    end: period.end > asOf ? asOf : period.end,
+  }));
 
-async function earliestPostingDate(userId: string, fallback: string) {
+/**
+ * The first day anything in these books still stands on.
+ *
+ * Read from what the postings came from rather than from the postings. Those are
+ * append-only, so an entry dated 0201 by mistake leaves its pair in the year 201
+ * for good, netting to zero, and every report over all time then needed eighteen
+ * hundred years of columns and was refused.
+ */
+async function earliestActivityDate(userId: string, fallback: string) {
   const result = await getDb().execute(sql`
-    select min(p.date)::text as first from posting p where p.user_id = ${userId}
+    select least(
+      (select min(t.date) from ledger_transaction t
+        where t.user_id = ${userId} and t.deleted_at is null),
+      (select min(a.opening_date) from ledger_account a
+        where a.user_id = ${userId} and a.opening_balance <> 0)
+    )::text as first
   `);
   const first = result.rows[0]?.first;
   return first ? String(first) : fallback;
@@ -157,94 +195,193 @@ async function earliestPostingDate(userId: string, fallback: string) {
  * net to nothing — and neither does the dashboard summary, which does still
  * leave an archived account's activity out.
  */
-function accountScope(report: ReportName): SQL {
+function accountScope(report: ReportName, accountIds?: readonly string[]): SQL {
+  if (accountIds) return sql`and a.system_kind is null and a.id in (${idList(accountIds)})`;
   if (report === "trial-balance") return sql``;
   return sql`and a.system_kind is null`;
 }
 
-export async function getReport(actor: Actor, input: unknown, includeArchived = false) {
-  const query = reportQuerySchema.parse(input);
-  if (query.start && query.end && query.start > query.end) {
-    throw validationError("Start date must be on or before end date");
-  }
+/** A report's own arguments, settled: which days, and whose money. */
+type Asked = Omit<FlowScope, "start" | "asOf"> & {
+  report: ReportName;
+  bucket: ReportBucket;
+  monthStarts: MonthStarts;
+};
+type Window = { start: string; asOf: string; buckets: BucketWindow[] };
 
-  const preset = PRESETS[query.report];
-  const bucket = query.bucket ?? preset.defaultBucket;
-  const { timezone, defaultCurrency } = await getPreferences(actor);
-  const today = todayIn(timezone);
-  const requestedEnd = query.end ?? "9999-12-31";
-  const asOf = requestedEnd < today ? requestedEnd : today;
-
-  // An unbounded start is the beginning of this ledger, not the beginning of
-  // the calendar. Left at 0001-01-01 a monthly series would run to twenty-four
-  // thousand columns before reaching anything anybody posted.
-  const start = query.start ?? (await earliestPostingDate(actor.userId, asOf));
-
-  // A range that begins after today has not happened. Clamping its start down
-  // to today instead would report today's figures under next month's heading.
-  if (start > asOf) {
-    return {
-      report: query.report,
-      range: { start: query.start ?? null, end: query.end ?? null },
-      asOf,
-      bucket,
-      accumulation: preset.accumulation,
-      includesArchived: includeArchived,
-      buckets: [],
-      currencies: [],
-    };
-  }
-
-  const gridRows = await getDb().execute(
-    sql`${gridQuery(bucket, start, asOf)} limit ${MAX_REPORT_BUCKETS + 1}`,
-  );
-  if (gridRows.rows.length > MAX_REPORT_BUCKETS) {
+/** The columns of a range, or a refusal where there are more than a report draws. */
+async function windowOf(
+  { bucket, monthStarts }: Pick<Asked, "bucket" | "monthStarts">,
+  start: string,
+  asOf: string,
+): Promise<Window> {
+  const periods = await columnsOf(bucket, monthStarts, start, asOf);
+  if (periods.length > MAX_REPORT_BUCKETS) {
     throw validationError(
-      `That range needs more than ${MAX_REPORT_BUCKETS} ${bucket} columns, which is the most a report will draw. Ask for a coarser bucket or a shorter range.`,
+      `That range needs more than ${MAX_REPORT_BUCKETS} ${bucket} columns, which is the most a report will draw. Ask for a coarser bucket, one column for the whole range, or a shorter range.`,
       { limit: MAX_REPORT_BUCKETS },
     );
   }
-  const buckets = clip(
-    gridRows.rows as { bucket_start: unknown; period_end: unknown }[],
-    start,
-    asOf,
-  );
+  return { start, asOf, buckets: clip(periods, start, asOf) };
+}
 
-  const currencies =
-    query.report === "cash-flow"
-      ? assemble(
-          await cashFlowCells(actor, bucket, start, asOf, includeArchived),
-          buckets,
-          preset.accumulation,
-        )
-      : preset.accumulation === "historical"
-        ? assemble(
-            await balanceCells(actor, query.report, bucket, start, asOf),
-            buckets,
-            preset.accumulation,
-            !includeArchived && query.report !== "trial-balance",
-          )
-        : assemble(
-            await flowCells(actor, query.report, bucket, start, asOf, includeArchived),
-            buckets,
-            preset.accumulation,
-          );
+/** The periods a range touches, and one more than a report draws where there are too many. */
+async function columnsOf(
+  bucket: ReportBucket,
+  monthStarts: MonthStarts,
+  start: string,
+  asOf: string,
+): Promise<Period[]> {
+  if (bucket !== "none" && bucket !== "week" && monthStarts.length > 0) {
+    const first = periodOf(monthStarts, bucket, start).key;
+    const last = periodOf(monthStarts, bucket, asOf).key;
+    const furthest = addPeriods(bucket, first, MAX_REPORT_BUCKETS);
+    return periodsFrom(monthStarts, bucket, first, last < furthest ? last : furthest);
+  }
+  const { grid } = periodBuckets(monthStarts, bucket, start, asOf);
+  const { rows } = await getDb().execute(sql`${grid} limit ${MAX_REPORT_BUCKETS + 1}`);
+  return rows.map((row) => ({
+    key: String(row.bucket_start),
+    start: String(row.bucket_start),
+    end: String(row.period_end),
+  }));
+}
 
-  return {
+/**
+ * The same day a year before. One that ends its month stays the end of it, or
+ * February in a leap year would be set beside twenty-eight of its days.
+ */
+export function yearBefore(day: string, closes = false): string {
+  const [year, month, date] = day.split("-").map(Number) as [number, number, number];
+  const before = Math.max(1, year - 1);
+  const last = daysInMonth(before, month);
+  const atEnd = closes && date === daysInMonth(year, month);
+  const same = atEnd ? last : Math.min(date, last);
+  return `${String(before).padStart(4, "0")}${day.slice(4, 8)}${String(same).padStart(2, "0")}`;
+}
+
+/**
+ * The same day a year before, for somebody whose months start on a day of their
+ * own: in the month of the year before that has the same name.
+ *
+ * Columns are set side by side in order, so the first and last of them have to
+ * be the same months in both years. In the year after somebody chose a day they
+ * are not the same dates, and a month that began on 25 January is set beside
+ * one that began on 1 February.
+ */
+function monthsYearBefore(monthStarts: MonthStarts, day: string, closes = false): string {
+  const month = periodOf(monthStarts, "month", day);
+  const before = periodAt(monthStarts, "month", addPeriods("month", month.key, -12));
+  if (day === (closes ? month.end : month.start)) return closes ? before.end : before.start;
+  const same = yearBefore(day, closes);
+  if (same < before.start) return before.start;
+  return same > before.end ? before.end : same;
+}
+
+/**
+ * The days a report covers: what was asked for, never past today where the
+ * person is, and from the first entry where no start was given.
+ *
+ * An unbounded start is the beginning of this ledger, not the beginning of the
+ * calendar. Left at 0001-01-01 a monthly series would run to twenty-four
+ * thousand columns before reaching anything anybody posted.
+ */
+export async function daysAsked(actor: Actor, range: { start?: string; end?: string }) {
+  assertRangeInOrder(range);
+  const { timezone, defaultCurrency, monthStarts } = await getPreferences(actor);
+  const today = todayIn(timezone);
+  const requestedEnd = range.end ?? "9999-12-31";
+  const asOf = requestedEnd < today ? requestedEnd : today;
+  const start = range.start ?? (await earliestActivityDate(actor.userId, asOf));
+  return { start, asOf, defaultCurrency, monthStarts };
+}
+
+export async function getReport(actor: Actor, input: unknown, includeArchived = false) {
+  const query = reportQuerySchema.parse(input);
+  const preset = PRESETS[query.report];
+  const bucket = query.bucket ?? preset.defaultBucket;
+  if (query.tagIds && !isFlowReport(query.report)) {
+    throw validationError(
+      "This report is about what accounts hold, and a tag is on an entry. Choose income and expenses, categories or tags to narrow by one.",
+      { report: query.report },
+    );
+  }
+  if (query.compare && bucket === "week") {
+    throw validationError(NO_WEEKLY_COMPARISON, { bucket });
+  }
+  const { start, asOf, defaultCurrency, monthStarts } = await daysAsked(actor, query);
+  await assertHere(getDb(), actor, query);
+
+  const described = {
     report: query.report,
     range: { start: query.start ?? null, end: query.end ?? null },
     asOf,
     bucket,
     accumulation: preset.accumulation,
     includesArchived: includeArchived,
-    buckets: buckets.map(({ start: from, end }) => ({ start: from, end })),
+  };
+  // A range that begins after today has not happened. Clamping its start down
+  // to today instead would report today's figures under next month's heading.
+  if (start > asOf) return { ...described, buckets: [], currencies: [] };
+
+  const asked: Asked = {
+    userId: actor.userId,
+    report: query.report,
+    bucket,
+    monthStarts,
+    includeArchived,
+    ...(query.accountIds ? { accountIds: query.accountIds } : {}),
+    ...(query.tagIds ? { tagIds: query.tagIds } : {}),
+  };
+  const window = await windowOf(asked, start, asOf);
+  const cells = await cellsOf(asked, window);
+  // A column for the whole range is two dates whichever day a month starts on.
+  const before = (day: string, closes = false) =>
+    bucket === "none" || monthStarts.length === 0
+      ? yearBefore(day, closes)
+      : monthsYearBefore(monthStarts, day, closes);
+  const earlier = query.compare ? await windowOf(asked, before(start), before(asOf, true)) : null;
+  const earlierCells = earlier ? await cellsOf(asked, earlier) : [];
+  // Named apart over both years at once, or a category that was refunded in one
+  // of them would be two differently named rows that are one.
+  const named = isBreakdown(query.report)
+    ? qualifyRepeatedLabels([...cells, ...earlierCells])
+    : [...cells, ...earlierCells];
+  const currencies = assemble(
+    { cells: named.slice(0, cells.length), buckets: window.buckets },
+    earlier && { cells: named.slice(cells.length), buckets: earlier.buckets },
+    {
+      accumulation: preset.accumulation,
+      hideClosedRows:
+        !includeArchived &&
+        preset.accumulation === "historical" &&
+        query.report !== "trial-balance",
+      totaled: query.report !== "tags",
+    },
+  );
+
+  const edges = ({ buckets }: Window) =>
+    buckets.map(({ start: from, end }) => ({ start: from, end }));
+  return {
+    ...described,
+    buckets: edges(window),
+    ...(earlier ? { previousBuckets: edges(earlier) } : {}),
     // `assemble` sorts by code so its output does not depend on who asked.
     // The person's own currency leading is presentation, decided here and by
     // the same rule the Overview uses.
-    currencies: (query.report === "categories" ? currencies.map(rankCategories) : currencies)
+    currencies: (isBreakdown(query.report) ? currencies.map(rankRows) : currencies)
       .slice()
       .sort((left, right) => compareCurrencies(defaultCurrency)(left.currency, right.currency)),
   };
+}
+
+const isBreakdown = (report: ReportName) => report === "categories" || report === "tags";
+
+function cellsOf(asked: Asked, window: Window): Promise<Cell[]> {
+  if (asked.report === "cash-flow") return cashFlowCells(asked, window);
+  return isFlowReport(asked.report)
+    ? flowCells(asked, asked.report, window)
+    : balanceCells(asked, window);
 }
 
 /**
@@ -253,14 +390,19 @@ export async function getReport(actor: Actor, input: unknown, includeArchived = 
  * so ranking it against the ones they did puts work-still-to-do at the top of a
  * list meant to answer where the money went.
  */
-function rankCategories(currency: CurrencyReport): CurrencyReport {
-  const unfiled = (row: ReportRow) => row.key.endsWith(":uncategorized");
+function rankRows(currency: CurrencyReport): CurrencyReport {
+  const larger = (left = ZERO, right = ZERO) =>
+    decimal(right).abs().comparedTo(decimal(left).abs());
   return {
     ...currency,
     rows: [...currency.rows].sort((left, right) => {
-      if (unfiled(left) !== unfiled(right)) return unfiled(left) ? 1 : -1;
-      const size = decimal(right.total).abs().comparedTo(decimal(left.total).abs());
-      return size !== 0 ? size : left.label.localeCompare(right.label);
+      const unfiled = isUnfiledRow(left.key);
+      if (unfiled !== isUnfiledRow(right.key)) return unfiled ? 1 : -1;
+      return (
+        larger(left.total, right.total) ||
+        larger(left.previousTotal, right.previousTotal) ||
+        left.label.localeCompare(right.label)
+      );
     }),
   };
 }
@@ -280,7 +422,10 @@ export function balanceStatement(
   bucket: ReportBucket,
   start: string,
   asOf: string,
+  accountIds?: readonly string[],
+  monthStarts: MonthStarts = CALENDAR_MONTHS,
 ): SQL {
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
   return sql`
     with accounts as (
       select
@@ -292,11 +437,11 @@ export function balanceStatement(
         a.archived_at is not null as archived
       from ledger_account a
       where a.user_id = ${userId}
-        ${accountScope(report)}
+        ${accountScope(report, accountIds)}
     ),
     changes as (
       select
-        ${bucketExpression(bucket, start, "p")} as bucket,
+        ${bucketExpression(buckets, start, "p")} as bucket,
         p.account_id,
         sum(p.amount) as amount
       from posting p
@@ -305,7 +450,7 @@ export function balanceStatement(
         and p.date <= ${asOf}::date
       group by 1, 2
     ),
-    grid as (${gridQuery(bucket, start, asOf)})
+    grid as (${buckets.grid})
     select
       g.bucket_start,
       acc.id,
@@ -326,6 +471,118 @@ export function balanceStatement(
   `;
 }
 
+const ELSEWHERE = { key: "transfers", label: "Transfers with other accounts" };
+
+/**
+ * The trial balance of some of the accounts.
+ *
+ * A counter-account belongs to nobody's account in particular, so each of its
+ * postings is counted with the account on the other side of it: in the same
+ * entry and currency for one made by an entry, and by the account it names for
+ * the pair that opens or closes one. That leaves a transfer to an account that
+ * was not chosen, whose other half is a real account rather than a counter one.
+ * It is a row of its own, so what is chosen still totals zero, and one that
+ * comes to nothing once every account is counted, because each side of the
+ * transfer sees the other.
+ *
+ * A split's other sides are its parts, and all of them are counted with the
+ * account it is on. An account that only a part reached is on the other side of
+ * that part and of nothing else, so what is elsewhere is the same money again
+ * and the interest beside it is not this account's.
+ */
+function chosenTrialBalanceStatement(
+  userId: string,
+  bucket: ReportBucket,
+  start: string,
+  asOf: string,
+  accountIds: readonly string[],
+  monthStarts: MonthStarts,
+): SQL {
+  const chosen = idList(accountIds);
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
+  return sql`
+    with sides as (
+      select distinct held.transaction_id, held.currency
+      from (
+        select p.transaction_id, p.currency, p.account_id
+        from posting p
+        where p.user_id = ${userId}
+          and p.transaction_id is not null
+          and p.leg_id is null
+          and p.account_id in (${chosen})
+        group by 1, 2, 3
+        having sum(p.amount) <> 0
+      ) held
+    ),
+    moved as (
+      select
+        ${bucketExpression(buckets, start, "p")} as bucket,
+        case when a.system_kind is not null or a.id in (${chosen}) then a.id end as account_id,
+        p.currency,
+        sum(p.amount) as amount
+      from posting p
+      join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
+      left join sides s on s.transaction_id = p.transaction_id and s.currency = p.currency
+      where p.user_id = ${userId}
+        and p.date <= ${asOf}::date
+        and (
+          a.id in (${chosen})
+          or s.transaction_id is not null
+          or p.opening_account_id in (${chosen})
+          or p.closing_account_id in (${chosen})
+        )
+      group by 1, 2, 3
+      union all
+      select ${bucketExpression(buckets, start, "p")}, null, p.currency, -sum(p.amount)
+      from posting p
+      left join sides s on s.transaction_id = p.transaction_id and s.currency = p.currency
+      where p.user_id = ${userId}
+        and p.date <= ${asOf}::date
+        and p.leg_id is not null
+        and p.account_id in (${chosen})
+        and s.transaction_id is null
+      group by 1, 3
+    ),
+    changes as (
+      select m.bucket, m.account_id, m.currency, sum(m.amount) as amount
+      from moved m
+      group by 1, 2, 3
+    ),
+    listed as (
+      select a.id, a.currency
+      from ledger_account a
+      where a.user_id = ${userId} and a.id in (${chosen})
+      union
+      select ch.account_id, ch.currency from changes ch
+    ),
+    grid as (${buckets.grid})
+    select
+      g.bucket_start,
+      l.id,
+      a.name,
+      a.type::text as type,
+      l.currency,
+      a.system_kind::text as system_kind,
+      a.archived_at is not null as archived,
+      (coalesce(o.amount, 0) + sum(coalesce(ch.amount, 0)) over (
+        partition by l.id, l.currency order by g.bucket_start
+        rows between unbounded preceding and current row
+      ))::text as value
+    from grid g
+    cross join listed l
+    left join ledger_account a on a.user_id = ${userId} and a.id = l.id
+    left join changes ch
+      on ch.bucket = g.bucket_start
+      and ch.account_id is not distinct from l.id
+      and ch.currency = l.currency
+    left join changes o
+      on o.bucket is null
+      and o.account_id is not distinct from l.id
+      and o.currency = l.currency
+    order by l.currency, lower(a.name) nulls last, g.bucket_start
+  `;
+}
+
 /**
  * Balances at the end of each bucket, accumulated with a window function over a
  * single pass of the postings.
@@ -335,102 +592,63 @@ export function balanceStatement(
  * fifty times slower and gets worse as the series lengthens.
  */
 async function balanceCells(
-  actor: Actor,
-  report: ReportName,
-  bucket: ReportBucket,
-  start: string,
-  asOf: string,
+  { userId, report, bucket, accountIds, monthStarts }: Asked,
+  { start, asOf }: Window,
 ): Promise<Cell[]> {
-  const result = await getDb().execute(balanceStatement(actor.userId, report, bucket, start, asOf));
+  const chosen = report === "trial-balance" ? accountIds : undefined;
+  const result = await getDb().execute(
+    chosen
+      ? chosenTrialBalanceStatement(userId, bucket, start, asOf, chosen, monthStarts)
+      : balanceStatement(userId, report, bucket, start, asOf, accountIds, monthStarts),
+  );
 
   return result.rows.map((row) => ({
     bucketStart: String(row.bucket_start),
     currency: String(row.currency),
-    key: String(row.id),
-    label: String(row.name),
-    kind: row.system_kind ? `system:${String(row.system_kind)}` : String(row.type),
+    key: row.id ? String(row.id) : ELSEWHERE.key,
+    label: row.id ? String(row.name) : ELSEWHERE.label,
+    kind: row.id
+      ? row.system_kind
+        ? `system:${String(row.system_kind)}`
+        : String(row.type)
+      : ELSEWHERE.key,
     value: String(row.value),
     archived: row.archived === true,
   }));
 }
 
 async function flowCells(
-  actor: Actor,
-  report: ReportName,
-  bucket: ReportBucket,
-  start: string,
-  asOf: string,
-  includeArchived: boolean,
+  { bucket, monthStarts, ...scope }: Asked,
+  report: FlowReportName,
+  { start, asOf }: Window,
 ): Promise<Cell[]> {
-  const archived = archivedExclusion(actor.userId, includeArchived);
-  const byCategory = report === "categories";
-
-  // An income statement is signed, so its column total is a net: income
-  // postings are stored negative and expense postings positive, and negating
-  // both puts what came in above the line and what went out below it. The
-  // category report is a breakdown rather than a statement, so it reports
-  // magnitudes and agrees with the spending figures on the dashboard.
-  const signed = byCategory
-    ? sql`(case when a.system_kind = 'income' then -sum(p.amount) else sum(p.amount) end)`
-    : sql`(-sum(p.amount))`;
-
+  const flow = flowPostings(report, { ...scope, start, asOf });
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
   const result = await getDb().execute(sql`
-    ${withClause(archived.cte)}
+    ${withClause(...flow.ctes)}
     select
-      ${bucketExpression(bucket, start, "p")} as bucket,
+      ${bucketExpression(buckets, start, "p")} as bucket,
       p.currency,
-      a.system_kind::text as kind,
-      ${byCategory ? sql`c.id as category_id, coalesce(c.name, 'Uncategorized') as label,` : sql``}
-      ${signed}::text as value
-    from posting p
-    join ledger_account a
-      on a.user_id = p.user_id
-      and a.id = p.account_id
-      and a.system_kind in ('income', 'expense')
-    ${
-      byCategory
-        ? sql`
-    left join transaction_leg l
-      on l.user_id = p.user_id
-      and l.id = p.leg_id
-    left join ledger_transaction t
-      on p.leg_id is null
-      and t.user_id = p.user_id
-      and t.id = p.transaction_id
-    left join category c
-      on c.user_id = p.user_id
-      -- A case rather than a coalesce: a leg with no category is a share the
-      -- person left unfiled on purpose, and coalesce would quietly fall
-      -- through to the transaction's own label instead of honoring it.
-      and c.id = case
-        when p.leg_id is not null then l.category_id
-        else t.category_id
-      end`
-        : sql``
-    }
-    ${archived.join}
-    where p.user_id = ${actor.userId}
-      and p.date between ${start}::date and ${asOf}::date
-      ${archived.filter}
-    group by 1, p.currency, a.system_kind${byCategory ? sql`, c.id, c.name` : sql``}
+      ${flow.kind} as kind,
+      ${flow.subject.id} as subject_id,
+      ${flow.subject.name} as subject_name,
+      ${flow.value}::text as value
+    ${flow.from}
+    group by 1, 2, a.system_kind, 4, 5
     having sum(p.amount) <> 0
     order by p.currency, 1
   `);
 
-  const cells = result.rows.map((row) => {
+  return result.rows.map((row) => {
     const kind = String(row.kind);
-    const categoryId = byCategory && row.category_id ? String(row.category_id) : null;
     return {
       bucketStart: String(row.bucket),
       currency: String(row.currency),
-      key: byCategory ? `${kind}:${categoryId ?? "uncategorized"}` : kind,
-      label: byCategory ? String(row.label) : kind === "income" ? "Income" : "Expenses",
+      ...flowRow(report, kind, { id: row.subject_id, name: row.subject_name }),
       kind,
       value: String(row.value),
     };
   });
-
-  return byCategory ? qualifyRepeatedLabels(cells) : cells;
 }
 
 /**
@@ -463,7 +681,10 @@ export function cashFlowStatement(
   start: string,
   asOf: string,
   includeArchived: boolean,
+  accountIds?: readonly string[],
+  monthStarts: MonthStarts = CALENDAR_MONTHS,
 ): SQL {
+  const buckets = periodBuckets(monthStarts, bucket, start, asOf);
   return sql`
     with cash as (
       select a.id
@@ -472,6 +693,7 @@ export function cashFlowStatement(
         and a.system_kind is null
         and a.type in (${cashTypeList()})
         and (${includeArchived} or a.archived_at is null)
+        ${accountIds ? sql`and a.id in (${idList(accountIds)})` : sql.empty()}
     ),
     moves as (
       select
@@ -480,13 +702,14 @@ export function cashFlowStatement(
         p.date,
         p.currency,
         p.account_id,
+        p.leg_id is not null as is_part,
         sum(p.amount) as amount
       from posting p
       join cash on cash.id = p.account_id
       where p.user_id = ${userId}
         and p.closing_account_id is null
         and p.date between ${start}::date and ${asOf}::date
-      group by p.transaction_id, p.date, p.currency, p.account_id
+      group by p.transaction_id, p.date, p.currency, p.account_id, p.leg_id is not null
       having sum(p.amount) <> 0
     ),
     -- Declared after the movements so it can be bounded by them: a one-month
@@ -498,18 +721,25 @@ export function cashFlowStatement(
     -- see every posting of a transaction to tell a corrected one from a real
     -- movement, and a correction can be posted in a later month than the
     -- original, so narrowing this by date would start double-counting.
+    --
+    -- The parts of a split are the exception, because each is worth its own
+    -- amount and not the movement's. What an entry holds on one day settles to
+    -- zero on that day, so its parts there come to what its account moved then.
     sides as (
-      select p.transaction_id, p.currency, p.account_id, a.system_kind, a.type
+      select p.transaction_id, p.currency, p.account_id, a.system_kind, a.type,
+        p.leg_id is not null as is_part,
+        case when p.leg_id is not null then p.date end as date,
+        sum(p.amount) as amount
       from posting p
       join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
       where p.user_id = ${userId}
         and p.transaction_id is not null
         and p.transaction_id in (select m.transaction_id from moves m)
-      group by 1, 2, 3, a.system_kind, a.type
+      group by 1, 2, 3, a.system_kind, a.type, 6, 7
       having sum(p.amount) <> 0
     )
     select
-      ${bucketExpression(bucket, start, "m")} as bucket,
+      ${bucketExpression(buckets, start, "m")} as bucket,
       m.currency,
       case
         -- The equity half of an opening pair is joined by the account it opens
@@ -518,17 +748,19 @@ export function cashFlowStatement(
         when s.system_kind in ('income', 'expense') then 'operating'
         when s.system_kind = 'exchange' then 'exchange'
         when s.system_kind = 'equity' then 'opening'
+        when s.system_kind = 'adjustment' then 'adjustment'
         when s.type in ('investment', 'crypto_wallet', 'other_asset') then 'investing'
         when s.type in ('loan', 'credit_card', 'other_liability') then 'financing'
         when s.type in (${cashTypeList()}) then 'internal'
         else 'other'
       end as segment,
-      sum(m.amount)::text as value
+      sum(case when s.is_part then -s.amount else m.amount end)::text as value
     from moves m
     left join sides s
       on s.transaction_id = m.transaction_id
       and s.currency = m.currency
       and s.account_id <> m.account_id
+      and (not s.is_part or (not m.is_part and s.date = m.date))
     group by 1, 2, 3
     order by m.currency, 1
   `;
@@ -538,9 +770,11 @@ export function cashFlowStatement(
  * Where the money in the spendable accounts came from and went to, by the class
  * of the account on the far side of each transaction.
  *
- * `sides` reduces a transaction to its distinct accounts per currency, so a
- * receipt split three ways presents one counter-account rather than three rows
- * that would triple the cash side. Matching on currency is what makes a
+ * `sides` reduces a transaction to its distinct accounts per currency. The far
+ * side of a split is each account its parts reached, for what they put there: a
+ * receipt split three ways presents one counter-account, and a loan payment
+ * presents the loan for the principal and expense for the interest. The far side
+ * of a part is the account the split is on. Matching on currency is what makes a
  * conversion resolve to the exchange account in the moving side's own currency
  * instead of to all three of its other legs.
  *
@@ -549,14 +783,11 @@ export function cashFlowStatement(
  * the day it was closed.
  */
 async function cashFlowCells(
-  actor: Actor,
-  bucket: ReportBucket,
-  start: string,
-  asOf: string,
-  includeArchived: boolean,
+  { userId, bucket, includeArchived, accountIds, monthStarts }: Asked,
+  { start, asOf }: Window,
 ): Promise<Cell[]> {
   const result = await getDb().execute(
-    cashFlowStatement(actor.userId, bucket, start, asOf, includeArchived),
+    cashFlowStatement(userId, bucket, start, asOf, includeArchived, accountIds, monthStarts),
   );
 
   return result.rows.map((row) => ({
@@ -570,14 +801,130 @@ async function cashFlowCells(
 }
 
 /**
+ * What each later posting did to the thing it is about, by that thing and when
+ * it was written. What an entry, an opening or a closing put on this account
+ * the first time has no key here.
+ *
+ * Postings are never edited, so an entry put right is two or three rows, and
+ * under one label a row that is on no statement could not be told from one that
+ * is. Nothing stores which is which. It is worked out from what the entry held
+ * before and after each write, on every account the write touched: this account
+ * alone would call an entry moved to another account a deleted one.
+ *
+ * Writes are told apart by `created_at`, which is one instant for every posting
+ * of one insert. Up to 0.2.2 it was the transaction's own clock, and an entry a
+ * Simple Balance file brought in deleted was written and voided in one of them,
+ * so that is told by itself, in `bornVoid`: which of its postings undoes the
+ * other is for whoever reads the postings to say.
+ */
+async function registerAdjustments(
+  actor: Actor,
+  id: string,
+  { start, asOf }: { readonly start: string; readonly asOf: string },
+): Promise<{ adjustments: Map<string, PostingAdjustment>; bornVoid: Set<string> }> {
+  const written = await getDb().execute(sql`
+    select w.about, w.account_id, w.written, w.amount::text as amount
+    from (
+      select
+        p.transaction_id::text as about,
+        p.account_id,
+        p.created_at::text as written,
+        p.created_at,
+        sum(p.amount) as amount,
+        min(p.created_at) over (partition by p.transaction_id) as first_written,
+        max(p.created_at) over (partition by p.transaction_id) as last_written
+      from posting p
+      where p.user_id = ${actor.userId}
+        and p.transaction_id in (
+          select here.transaction_id from posting here
+          where here.user_id = ${actor.userId}
+            and here.account_id = ${id}::uuid
+            and here.transaction_id is not null
+            and here.date between ${start}::date and ${asOf}::date
+        )
+      group by p.transaction_id, p.account_id, p.created_at
+      union all
+      select
+        case when p.opening_account_id is null then 'closing' else 'opening' end as about,
+        p.account_id,
+        p.created_at::text as written,
+        p.created_at,
+        sum(p.amount) as amount,
+        null as first_written,
+        null as last_written
+      from posting p
+      where p.user_id = ${actor.userId}
+        and p.account_id = ${id}::uuid
+        and p.transaction_id is null
+      group by 1, p.account_id, p.created_at
+    ) w
+    -- Most entries were written once and have nothing to say.
+    where w.first_written is distinct from w.last_written or w.first_written is null
+      or w.amount = 0
+    order by w.about, w.created_at
+  `);
+
+  const writes = new Map<string, Map<string, { account: string; amount: string }[]>>();
+  for (const row of written.rows) {
+    const about = String(row.about);
+    const byTime = writes.get(about) ?? new Map<string, { account: string; amount: string }[]>();
+    writes.set(about, byTime);
+    const at = String(row.written);
+    byTime.set(at, [
+      ...(byTime.get(at) ?? []),
+      { account: String(row.account_id), amount: String(row.amount) },
+    ]);
+  }
+
+  const adjustments = new Map<string, PostingAdjustment>();
+  const bornVoid = new Set<string>();
+  for (const [about, byTime] of writes) {
+    const held = new Map<string, ReturnType<typeof decimal>>();
+    for (const [at, moved] of byTime) {
+      const first = !held.has(id);
+      const fromNothing = moved.every(({ account }) => held.get(account)?.isZero() ?? true);
+      for (const { account, amount } of moved) {
+        held.set(account, (held.get(account) ?? decimal(ZERO)).plus(amount));
+      }
+      const toNothing = moved.every(({ account }) => held.get(account)!.isZero());
+      if (first) {
+        const here = moved.find(({ account }) => account === id);
+        if (here && decimal(here.amount).isZero()) bornVoid.add(`${about} ${at}`);
+        continue;
+      }
+      const adjustment =
+        about === "opening"
+          ? "correction"
+          : toNothing
+            ? "reversal"
+            : !fromNothing
+              ? "correction"
+              : // Archived again, which is a closing like the first one.
+                about === "closing"
+                ? null
+                : "restore";
+      if (adjustment) adjustments.set(`${about} ${at}`, adjustment);
+    }
+  }
+  return { adjustments, bornVoid };
+}
+
+/**
  * One account's postings with the balance before and after each of them.
  *
  * The running total is ordered by `(date, created_at, id)` rather than by date
  * alone. Two postings can share a day, and `id` is a random uuid, so ordering
  * on it alone is a coin flip: a correction's reversal could be listed before
  * the posting it reverses, walking the balance through a figure the account
- * never held. Writing order settles it, and the uuid only breaks a remaining
- * tie so the answer stays stable between two calls.
+ * never held. Writing order settles it. An entry 0.2.2 brought in deleted was
+ * written and reversed at one instant, so the posting going the entry's own way
+ * comes first, and the uuid only breaks a remaining tie so the answer stays
+ * stable between two calls.
+ *
+ * Opening postings come before the rest of their day, in writing order among
+ * themselves. One written when somebody put the opening balance right a year on
+ * is still where the account began, and left where writing order puts it, it
+ * made every balance above it on that day wrong by the correction.
  *
  * Closing postings stay in. They are what an archived account's register ends
  * on, and leaving them out would show it still holding money it has already
@@ -595,9 +942,7 @@ export async function getAccountRegister(
   maxEntries: number = MAX_REGISTER_ENTRIES,
 ) {
   const range = dateRangeSchema.parse(input);
-  if (range.start && range.end && range.start > range.end) {
-    throw validationError("Start date must be on or before end date");
-  }
+  assertRangeInOrder(range);
 
   const { timezone } = await getPreferences(actor);
   const today = todayIn(timezone);
@@ -647,6 +992,15 @@ export async function getAccountRegister(
     );
   }
 
+  const undoes = sql`(
+    case
+      when e.source_account_id = p.account_id then p.amount > 0
+      when e.destination_account_id = p.account_id then p.amount < 0
+      when part.id is not null then p.amount * ${arrivedInPart(sql`e`, sql`part`)} < 0
+      else false
+    end
+  )`;
+  const inOrder = sql`p.date, p.opening_account_id is null, p.created_at, ${undoes}, p.id`;
   const entries = await getDb().execute(sql`
     select
       p.id,
@@ -654,34 +1008,50 @@ export async function getAccountRegister(
       p.transaction_id,
       p.opening_account_id,
       p.closing_account_id,
+      p.created_at::text as written,
+      ${undoes} as undoes,
+      e.payee,
       p.amount::text as amount,
       (sum(p.amount) over (
-        order by p.date, p.created_at, p.id
+        order by ${inOrder}
         rows between unbounded preceding and current row
       ))::text as running
     from posting p
+    left join ledger_transaction e
+      on e.user_id = p.user_id and e.id = p.transaction_id
+    left join transaction_leg part
+      on part.user_id = p.user_id and part.id = p.leg_id
     where p.user_id = ${actor.userId}
       and p.account_id = ${id}::uuid
       and p.date <= ${asOf}::date
       and (${!hasStart} or p.date >= ${start}::date)
-    order by p.date, p.created_at, p.id
+    order by ${inOrder}
   `);
+  const { adjustments, bornVoid } = await registerAdjustments(actor, id, { start, asOf });
 
   const rows = entries.rows.map((row) => {
     const after = canonicalDecimal(decimal(openingBalance).plus(String(row.running)));
     const amount = canonicalDecimal(String(row.amount));
+    const origin = row.opening_account_id
+      ? "opening"
+      : row.closing_account_id
+        ? "closing"
+        : "transaction";
+    const write = `${row.transaction_id ?? origin} ${row.written}`;
+    const adjustment =
+      bornVoid.has(write) && row.undoes === true ? "reversal" : adjustments.get(write);
     return {
       postingId: String(row.id),
       transactionId: row.transaction_id ? String(row.transaction_id) : null,
       date: String(row.date),
+      payee: row.payee === null ? null : String(row.payee),
       amount,
       balanceBefore: canonicalDecimal(decimal(after).minus(amount)),
       balanceAfter: after,
-      origin: row.opening_account_id
-        ? "opening"
-        : row.closing_account_id
-          ? "closing"
-          : "transaction",
+      origin,
+      // Left out rather than null on the postings that are not one, which is
+      // nearly all of them: a tool reply carries two hundred.
+      ...(adjustment ? { adjustment } : {}),
     };
   });
 
@@ -699,6 +1069,8 @@ export async function getAccountRegister(
   };
 }
 
+type Series = { cells: readonly Cell[]; buckets: readonly BucketWindow[] };
+
 /**
  * Cells into a dense matrix. A bucket a row has no cell for is a zero rather
  * than a gap, so a quiet month keeps its column and the series does not
@@ -707,36 +1079,56 @@ export async function getAccountRegister(
  * A row's total depends on what its values are. Movements add up; balances do
  * not, and adding six months of them reports six times the money. So a
  * historical row totals the balance it closes on.
+ *
+ * The year before fills the same rows, so what was spent on only one side is
+ * still a row, at zero on the other.
  */
 function assemble(
-  cells: Cell[],
-  buckets: BucketWindow[],
-  accumulation: ReportAccumulation,
-  hideClosedRows = false,
+  series: Series,
+  before: Series | null,
+  {
+    accumulation,
+    hideClosedRows,
+    totaled,
+  }: { accumulation: ReportAccumulation; hideClosedRows: boolean; totaled: boolean },
 ): CurrencyReport[] {
-  const index = new Map(buckets.map((bucket, position) => [bucket.periodStart, position]));
-  const byCurrency = new Map<string, Map<string, ReportRow>>();
-  const closed = new Set<string>();
+  type Filled = Omit<ReportRow, "total" | "previousTotal"> & { previousValues: string[] };
+  const byCurrency = new Map<string, Map<string, Filled>>();
 
-  for (const cell of cells) {
-    const position = index.get(cell.bucketStart);
-    if (position === undefined) continue;
-    if (cell.archived) closed.add(`${cell.currency}|${cell.key}`);
-    if (!byCurrency.has(cell.currency)) byCurrency.set(cell.currency, new Map());
-    const rows = byCurrency.get(cell.currency)!;
-    if (!rows.has(cell.key)) {
-      rows.set(cell.key, {
-        key: cell.key,
-        label: cell.label,
-        kind: cell.kind,
-        archived: cell.archived === true,
-        values: buckets.map(() => ZERO),
-        total: ZERO,
-      });
+  const fill = (side: "values" | "previousValues", { cells, buckets }: Series) => {
+    const index = new Map(buckets.map((bucket, position) => [bucket.key, position]));
+    for (const cell of cells) {
+      const position = index.get(cell.bucketStart);
+      if (position === undefined) continue;
+      if (!byCurrency.has(cell.currency)) byCurrency.set(cell.currency, new Map());
+      const rows = byCurrency.get(cell.currency)!;
+      if (!rows.has(cell.key)) {
+        rows.set(cell.key, {
+          key: cell.key,
+          label: cell.label,
+          kind: cell.kind,
+          archived: cell.archived === true,
+          values: series.buckets.map(() => ZERO),
+          previousValues: (before?.buckets ?? []).map(() => ZERO),
+        });
+      }
+      const values = rows.get(cell.key)![side];
+      values[position] = canonicalDecimal(decimal(values[position] ?? ZERO).plus(cell.value));
     }
-    const row = rows.get(cell.key)!;
-    row.values[position] = canonicalDecimal(decimal(row.values[position] ?? ZERO).plus(cell.value));
-  }
+  };
+  fill("values", series);
+  if (before) fill("previousValues", before);
+
+  const sum = (values: readonly string[]) =>
+    canonicalDecimal(values.reduce((total, value) => total.plus(value), decimal(ZERO)));
+  const totalOf = (values: readonly string[]) =>
+    accumulation === "historical" ? canonicalDecimal(values.at(-1) ?? ZERO) : sum(values);
+  const columns = (list: readonly (readonly string[])[], count: number) =>
+    totaled
+      ? Array.from({ length: count }, (_, position) =>
+          sum(list.map((values) => values[position] ?? ZERO)),
+        )
+      : [];
 
   return (
     [...byCurrency.entries()]
@@ -748,24 +1140,29 @@ function assemble(
           .filter(
             (row) =>
               !hideClosedRows ||
-              !closed.has(`${currency}|${row.key}`) ||
-              row.values.some((value) => !decimal(value).isZero()),
-          )
-          .map((row) => ({
+              !row.archived ||
+              [...row.values, ...row.previousValues].some((value) => !decimal(value).isZero()),
+          );
+        return {
+          currency,
+          rows: list.map(({ previousValues, ...row }) => ({
             ...row,
-            total:
-              accumulation === "historical"
-                ? canonicalDecimal(row.values[row.values.length - 1] ?? ZERO)
-                : canonicalDecimal(
-                    row.values.reduce((sum, value) => sum.plus(value), decimal(ZERO)),
-                  ),
-          }));
-        const totals = buckets.map((_, position) =>
-          canonicalDecimal(
-            list.reduce((sum, row) => sum.plus(row.values[position] ?? ZERO), decimal(ZERO)),
+            total: totalOf(row.values),
+            ...(before ? { previousValues, previousTotal: totalOf(previousValues) } : {}),
+          })),
+          totals: columns(
+            list.map((row) => row.values),
+            series.buckets.length,
           ),
-        );
-        return { currency, rows: list, totals };
+          ...(before
+            ? {
+                previousTotals: columns(
+                  list.map((row) => row.previousValues),
+                  before.buckets.length,
+                ),
+              }
+            : {}),
+        };
       })
       // A currency whose only accounts are closed contributes nothing to show, and
       // an entry with no rows is worse than no entry: the page draws its heading,

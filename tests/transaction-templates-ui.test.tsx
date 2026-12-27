@@ -124,7 +124,7 @@ function renderBrowser() {
 }
 
 async function openTemplateEditor() {
-  fireEvent.click(await screen.findByRole("button", { name: "Actions for Market" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Actions for Market,/ }));
   fireEvent.click(screen.getByRole("button", { name: /Save as template/ }));
   return screen.getByRole("dialog", { name: "Save as template" });
 }
@@ -139,7 +139,7 @@ describe("saving a row as a template", () => {
     stubBrowser();
     renderBrowser();
     const trigger = await screen.findByRole("button", {
-      name: "Actions for Market",
+      name: /^Actions for Market,/,
     });
     // The action lives inside the menu rather than as a fourth bare icon in the
     // row. Opening and closing is the browser's own disclosure behavior, which

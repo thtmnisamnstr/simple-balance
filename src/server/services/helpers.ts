@@ -4,7 +4,7 @@ import { MAX_BULK_SELECTION_ENTRIES, type Actor } from "../../shared/domain.js";
 import { getDb, type Database, type DbTransaction } from "../db/client.js";
 import { auditEvents, idempotencyRecords } from "../db/schema.js";
 import { and, eq, lt, or, sql } from "drizzle-orm";
-import { conflict } from "./errors.js";
+import { conflict, validationError, walkingWhatWasSent } from "./errors.js";
 import { idempotencyReplays } from "../metrics.js";
 import { IDEMPOTENCY_SWEEP_BATCH, configuredIdempotencyRetentionHours } from "../config-limits.js";
 
@@ -38,7 +38,7 @@ export function sameStoredValue(left: unknown, right: unknown, numeric = false):
     return new Date(left as string).getTime() === new Date(right as string).getTime();
   }
   if (typeof left === "object" || typeof right === "object") {
-    return stableJson(left) === stableJson(right);
+    return walkingWhatWasSent(() => stableJson(left) === stableJson(right));
   }
   return left === right;
 }
@@ -76,12 +76,58 @@ export function patchChangesNothing(
   );
 }
 
+const DRAFT_AMOUNT = /^-?\d{1,44}(?:\.\d{1,18})?$/;
+const DRAFT_AMOUNT_FIELDS = new Set(["amount", "sourceAmount", "destinationAmount"]);
+
+/**
+ * A draft in the form two of them are compared in, for `patchChangesNothing`.
+ *
+ * A draft is JSON kept the way whoever wrote it sent it. A form sends every
+ * field, the blank ones as null, and a file or an agent leaves those out, so the
+ * two said the same thing and a save nobody had typed into still wrote a version.
+ * Null, blank and an empty list are dropped as absent, an amount is one number
+ * however many places it has, and a transfer that received what was sent says so
+ * by saying nothing. Between two currencies that last one is a real difference,
+ * and the row's own issues change with it.
+ */
+export const comparableDraft = (draft: unknown): unknown =>
+  walkingWhatWasSent(() => withoutBlanks(draft));
+
+function withoutBlanks(draft: unknown): unknown {
+  if (Array.isArray(draft)) return draft.map(withoutBlanks);
+  if (!draft || typeof draft !== "object") return draft;
+  const said: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(draft)) {
+    if (value === null || value === undefined || value === "") continue;
+    if (Array.isArray(value) && !value.length) continue;
+    said[field] =
+      DRAFT_AMOUNT_FIELDS.has(field) && typeof value === "string" && DRAFT_AMOUNT.test(value)
+        ? canonicalDecimal(value)
+        : withoutBlanks(value);
+  }
+  if (said.sourceAmount === said.destinationAmount) delete said.destinationAmount;
+  return said;
+}
+
 export function canonicalDecimal(value: string | Decimal): string {
   const result = decimal(value)
     .toFixed(18)
     .replace(/\.?0+$/, "");
   return result === "-0" ? "0" : result;
 }
+
+const currenciesKnown = new Set(Intl.supportedValuesOf("currency"));
+
+/**
+ * How many decimals a currency is spent in. A code `Intl` does not know is a
+ * crypto asset, where two would round a real amount to nothing, and three
+ * letters do not make BTC one it knows.
+ */
+export const currencyPlaces = (currency: string) =>
+  currenciesKnown.has(currency)
+    ? (new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
+        .maximumFractionDigits ?? 2)
+    : 8;
 
 /**
  * What says, in somebody's history, where a record came from. A form and a
@@ -228,6 +274,12 @@ export function flushDeferredCounts(transaction: DbTransaction) {
   deferredCounts.delete(transaction);
 }
 
+/** What was earned inside a savepoint, once it holds: the transaction around it answers for it. */
+export function handUpDeferredCounts(savepoint: DbTransaction, around: DbTransaction) {
+  for (const count of deferredCounts.get(savepoint) ?? []) countAfterCommit(around, count);
+  deferredCounts.delete(savepoint);
+}
+
 function canonicalizeRequestPayload(value: unknown): unknown {
   if (value === undefined) return undefined;
   if (value === null || typeof value === "string" || typeof value === "boolean") {
@@ -255,7 +307,9 @@ function canonicalizeRequestPayload(value: unknown): unknown {
 }
 
 export function idempotencyRequestHash(requestPayload: unknown): string {
-  const canonicalPayload = JSON.stringify(canonicalizeRequestPayload(requestPayload));
+  const canonicalPayload = walkingWhatWasSent(() =>
+    JSON.stringify(canonicalizeRequestPayload(requestPayload)),
+  );
   if (canonicalPayload === undefined) {
     throw new TypeError("Idempotency payload must be JSON serializable");
   }
@@ -341,6 +395,22 @@ export function likePattern(search: string) {
 }
 
 /**
+ * Refuses a range that ends before it starts.
+ *
+ * Every read over a range asks this. The transaction list, the queue and the
+ * summary did not, and answered with an empty list or with zeros, which reads
+ * as a fact about the ledger rather than as two dates the wrong way round.
+ */
+export function assertRangeInOrder(range: {
+  readonly start?: string | undefined;
+  readonly end?: string | undefined;
+}) {
+  if (range.start && range.end && range.start > range.end) {
+    throw validationError("Start date must be on or before end date");
+  }
+}
+
+/**
  * The one sentence every path that refuses an oversized set says.
  *
  * The cap is the same everywhere on purpose. A person who has met it on a mass
@@ -406,6 +476,7 @@ export async function lockAccountNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `accounts:${actor.userId}`);
 }
 
+/** Serialize changes to the tenant's category names, and to its tags' names as well. */
 export async function lockCategoryNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `categories:${actor.userId}`);
 }
@@ -433,6 +504,15 @@ export async function lockTransactionTemplateNamespace(tx: DbTransaction, actor:
  */
 export async function lockRecurrenceNamespace(tx: DbTransaction, actor: Actor) {
   await takeTransactionLock(tx, `recurrences:${actor.userId}`);
+}
+
+/**
+ * Serialize changes to the tenant's saved filters: their names, how many there
+ * are, and the tags they name. Taken last, by saving a filter and by whatever
+ * merges or deletes a tag.
+ */
+export async function lockSavedFilters(tx: DbTransaction, actor: Actor) {
+  await takeTransactionLock(tx, `saved-filters:${actor.userId}`);
 }
 
 /**
@@ -484,6 +564,11 @@ export async function lockTransactionDuplicates(tx: DbTransaction, actor: Actor)
   await takeTransactionLock(tx, `transaction-duplicates:${actor.userId}`);
 }
 
+/** Held while one is added, so the cap is the cap. Taken before every other lock but a key's. */
+export async function lockProposals(tx: DbTransaction, actor: Actor) {
+  await takeTransactionLock(tx, `proposals:${actor.userId}`);
+}
+
 export async function setIdempotent(
   tx: DbTransaction,
   actor: Actor,
@@ -502,9 +587,10 @@ export async function setIdempotent(
 }
 
 export function serializeRow<T>(row: T): T {
-  return JSON.parse(
+  const written = walkingWhatWasSent(() =>
     JSON.stringify(row, (_key, value) => (value instanceof Date ? value.toISOString() : value)),
-  ) as T;
+  );
+  return JSON.parse(written) as T;
 }
 
 /**

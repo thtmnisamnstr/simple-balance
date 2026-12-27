@@ -1,6 +1,12 @@
+import { previewCsvFile } from "../src/server/csv-parse.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { APP_CSV_EXTERNAL_ID_COLUMN, previewCsv, rowsToCsv } from "../src/shared/csv.js";
+import {
+  APP_CSV_ACCOUNT_COLUMN,
+  APP_CSV_EXTERNAL_ID_COLUMN,
+  APP_CSV_TAGS_COLUMN,
+  rowsToCsv,
+} from "../src/shared/csv.js";
 
 /**
  * Four rules `csv.md` states, marks unchecked, and depends on.
@@ -25,8 +31,8 @@ import { APP_CSV_EXTERNAL_ID_COLUMN, previewCsv, rowsToCsv } from "../src/shared
  * and plain `true` would not.
  */
 describe("a blank line in a CSV file", () => {
-  it("is dropped, trailing and interior alike", () => {
-    const preview = previewCsv("payee,amount\nShop,10\n\n , \nCafe,20\n\n");
+  it("is dropped, trailing and interior alike", async () => {
+    const preview = await previewCsvFile("payee,amount\nShop,10\n\n , \nCafe,20\n\n");
 
     expect(preview.rows).toEqual([
       { payee: "Shop", amount: "10" },
@@ -49,8 +55,8 @@ describe("a blank line in a CSV file", () => {
  * two columns a bank file calls `Amount` twice are usually debit and credit.
  */
 describe("two columns with the same header", () => {
-  it("arrive under distinct names rather than overwriting each other", () => {
-    const preview = previewCsv("Date,Amount,Amount\n2026-03-14,10,20\n");
+  it("arrive under distinct names rather than overwriting each other", async () => {
+    const preview = await previewCsvFile("Date,Amount,Amount\n2026-03-14,10,20\n");
 
     expect(preview.headers).toEqual(["Date", "Amount", "Amount_1"]);
     expect(preview.rows[0]).toEqual({ Date: "2026-03-14", Amount: "10", Amount_1: "20" });
@@ -79,8 +85,8 @@ describe("an empty value and a zero", () => {
     expect(csv).not.toContain("null");
   });
 
-  it("survive the round trip without becoming each other", () => {
-    const rows = previewCsv("category_name,amount\n,0\n").rows;
+  it("survive the round trip without becoming each other", async () => {
+    const rows = (await previewCsvFile("category_name,amount\n,0\n")).rows;
 
     expect(rows[0]!.amount, "a zero is a value").toBe("0");
     // Empty rather than missing: Papa fills every declared column, and the
@@ -105,6 +111,12 @@ describe("an empty value and a zero", () => {
  * added to the export and to the table without the neutralizer fails here.
  */
 describe("the formula-neutralized columns", () => {
+  const CONSTANTS: Record<string, string> = {
+    APP_CSV_ACCOUNT_COLUMN,
+    APP_CSV_EXTERNAL_ID_COLUMN,
+    APP_CSV_TAGS_COLUMN,
+  };
+
   /** The list the exporter actually passes, read off the call site. */
   const neutralizedAtCallSite = (): string[] => {
     const source = readFileSync("src/server/services/import-export.ts", "utf8");
@@ -120,12 +132,15 @@ describe("the formula-neutralized columns", () => {
       .filter(Boolean)
       .map((token) => {
         if (token.startsWith('"')) return token.slice(1, -1);
-        // One entry is a constant rather than a literal, because the importer
-        // reads the same column by the same name. Resolved rather than
+        // Some entries are constants rather than literals, because the importer
+        // reads the same columns by the same names. Resolved rather than
         // skipped, and an unknown identifier fails loudly: a silent skip would
         // quietly shrink the list this whole check compares.
-        if (token === "APP_CSV_EXTERNAL_ID_COLUMN") return APP_CSV_EXTERNAL_ID_COLUMN;
-        throw new Error(`Unresolved column in the neutralized list: ${token}`);
+        const column = CONSTANTS[token];
+        if (column === undefined) {
+          throw new Error(`Unresolved column in the neutralized list: ${token}`);
+        }
+        return column;
       });
   };
 
@@ -142,15 +157,22 @@ describe("the formula-neutralized columns", () => {
 
   /** Every column the reader strips a leading apostrophe back off. */
   const restoredByReader = (): Set<string> => {
-    const source = readFileSync("src/server/services/import-export.ts", "utf8");
+    // The account columns are read beside the matching they are read for.
+    const source = ["import-export.ts", "csv-accounts.ts"]
+      .map((file) => readFileSync(`src/server/services/${file}`, "utf8"))
+      .join("\n");
     return new Set(
-      [...source.matchAll(/restoreNeutralizedCell\(\s*row(?:\.|\[)([A-Za-z_]+)/g)].map((match) =>
-        match[1] === "APP_CSV_EXTERNAL_ID_COLUMN" ? APP_CSV_EXTERNAL_ID_COLUMN : match[1]!,
-      ),
+      [
+        ...source.matchAll(
+          // A tag cell is split into its names by the function that takes the
+          // apostrophe off, which another program's file goes through as well.
+          /(?:restoreNeutralizedCell\(\s*row(?:\.|\[)|readCsvTags\(csvCell\(row, )([A-Za-z_]+)/g,
+        ),
+      ].map((match) => CONSTANTS[match[1]!] ?? match[1]!),
     );
   };
 
-  it("are the same seven at the call site and in the column table", () => {
+  it("are the same nine at the call site and in the column table", () => {
     const rows = columnTable();
     expect(rows.length, "the column table parsed").toBeGreaterThan(15);
 
@@ -162,13 +184,13 @@ describe("the formula-neutralized columns", () => {
     );
   });
 
-  it("are the same seven in the prose that names them", () => {
+  it("are the same nine in the prose that names them", () => {
     const guide = readFileSync("docs/standards/csv.md", "utf8");
-    const bullet = guide.slice(guide.indexOf("It is applied to exactly seven columns"));
+    const bullet = guide.slice(guide.indexOf("It is applied to exactly nine columns"));
     const named = [...bullet.slice(0, 400).matchAll(/`([a-z_]+)`/g)].map((match) => match[1]!);
     // The prose is the sentence a reader meets first and the only one of the
     // three that states a number, so a column added to the code and the table
-    // and not here leaves the guide saying seven of eight.
+    // and not here leaves the guide a column short.
     expect([...new Set(named)].sort(), "one list, three places").toEqual(
       [...neutralizedAtCallSite()].sort(),
     );

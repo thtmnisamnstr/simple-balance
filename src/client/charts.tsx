@@ -1,16 +1,29 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { ReportBucket } from "../shared/domain.js";
 import {
+  CALENDAR_MONTHS,
+  isCalendarPeriod,
+  type MonthStarts,
+  periodOf,
+} from "../shared/periods.js";
+import { formatCount } from "./components.js";
+import {
   formatDate,
-  formatMoney,
+  formatDay,
+  roundedMoney,
   formatMonth,
+  formatQuarter,
+  formatYear,
   isNegativeMoney,
   isPositiveMoney,
   moneyExtent,
   moneyFromUnits,
   moneyScalePercent,
   moneyUnits,
+  sumMoney,
 } from "./money.js";
+import { useMonthStarts } from "./month-starts.js";
 
 type Series = {
   key: string;
@@ -44,7 +57,7 @@ type ChartProps = {
  */
 const VIEW = { width: 1000, height: 320 };
 
-const bounds = (series: Series[]) => {
+const bounds = (series: { values: string[] }[]) => {
   const every = series.flatMap((entry) => entry.values);
   const extent = moneyExtent(every) ?? { low: "0", high: "0" };
   // A flat line at a non-zero value would otherwise plot on the top edge, and a
@@ -65,7 +78,41 @@ const PADDING = 8;
  */
 export const SERIES_COLORS = 10;
 
-const seriesClass = (index: number) => `chart-series-${index % SERIES_COLORS}`;
+/** A series on the chart, with the color class it is drawn in. */
+type Drawn = Omit<Series, "paint"> & { color: string };
+
+/**
+ * The series a chart draws: ten at most, and one more for all the rest.
+ *
+ * The colors were dealt round again, so on a chart of thirty-seven categories
+ * three or four shared each one, and a period's bars were a pixel wide apiece.
+ * The rest are added up instead, period by period and exactly. The table under
+ * the chart lists every one of them, so nothing is left off the page.
+ *
+ * By place in the full set and not among what is drawn (`web.md` 11.6), so
+ * leaving a category out of the view moves nothing into or out of the sum.
+ */
+function drawnSeries(series: Series[]): Drawn[] {
+  const placed = series.map(({ paint, ...entry }, index) => ({ entry, place: paint ?? index }));
+  const own = placed
+    .filter(({ place }) => place < SERIES_COLORS)
+    .map(({ entry, place }) => ({ ...entry, color: `chart-series-${place}` }));
+  const rest = placed.filter(({ place }) => place >= SERIES_COLORS).map(({ entry }) => entry);
+  if (!rest.length) return own;
+  // One left over is itself: "Other (1 added together)" would hide its name.
+  if (rest.length === 1) return [...own, { ...rest[0]!, color: "chart-series-other" }];
+  return [
+    ...own,
+    {
+      key: "other",
+      label: `Other (${formatCount(rest.length)} added together)`,
+      values: rest[0]!.values.map((_, at) =>
+        sumMoney(rest.map((entry) => entry.values[at] ?? "0")),
+      ),
+      color: "chart-series-other",
+    },
+  ];
+}
 
 const y = (value: string, low: string, high: string) => {
   const plot = VIEW.height - PADDING * 2;
@@ -92,7 +139,14 @@ const columnCenter = (index: number, count: number) => {
  */
 const NICE_MULTIPLES = [1n, 2n, 5n, 10n];
 
-export function niceTicks(low: string, high: string, count = 4): string[] {
+/** How many steps an axis is cut into, or near it. */
+const AXIS_STEPS = 4n;
+
+/** Half as many on a phone, where the drawing is hardly taller than six labels. */
+const axisSteps = (width: number) =>
+  width > 0 && (width * VIEW.height) / VIEW.width < 120 ? AXIS_STEPS / 2n : AXIS_STEPS;
+
+export function niceTicks(low: string, high: string, steps = AXIS_STEPS): string[] {
   const lowUnits = moneyUnits(low);
   const highUnits = moneyUnits(high);
   if (lowUnits === null || highUnits === null) return [];
@@ -101,7 +155,7 @@ export function niceTicks(low: string, high: string, count = 4): string[] {
   if (highUnits === lowUnits) return [moneyFromUnits(lowUnits)];
 
   const span = highUnits - lowUnits;
-  const rough = span / BigInt(count);
+  const rough = span / steps;
   if (rough <= 0n) return [moneyFromUnits(lowUnits), moneyFromUnits(highUnits)];
   // floor(log10(rough)) by digit count, which is exact for a positive BigInt
   // and needs no logarithm.
@@ -109,10 +163,10 @@ export function niceTicks(low: string, high: string, count = 4): string[] {
   // The candidate closest to the ideal step, not the first one above it.
   // Rounding up always overshoots — a range of 4,991 wants a step of 1,000 and
   // rounding up gives 2,000, which is three gridlines for a chart that asked
-  // for five. Compared as `|span - count * candidate|`, which is the same
-  // ordering as `|span / count - candidate|` and needs no division.
+  // for five. Compared as `|span - steps * candidate|`, which is the same
+  // ordering as `|span / steps - candidate|` and needs no division.
   const distance = (candidate: bigint) => {
-    const difference = span - BigInt(count) * candidate;
+    const difference = span - steps * candidate;
     return difference < 0n ? -difference : difference;
   };
   const step = NICE_MULTIPLES.map((multiple) => multiple * magnitude).reduce((best, candidate) =>
@@ -146,9 +200,20 @@ export function niceTicks(low: string, high: string, count = 4): string[] {
  */
 const MAX_TIME_LABELS = 12;
 
-export function labeledBuckets(count: number, budget = MAX_TIME_LABELS): number[] {
+/**
+ * The first date starts at the edge of the drawing and the next is centered on
+ * its own column, so the two need a label and a half between them.
+ */
+const FIRST_LABEL_ROOM = 100;
+
+export function labeledBuckets(
+  count: number,
+  budget = MAX_TIME_LABELS,
+  columnWidth = Infinity,
+): number[] {
   if (count <= 0) return [];
-  const stride = Math.ceil(count / Math.max(budget, 1));
+  let stride = Math.ceil(count / Math.max(budget, 1));
+  while (stride < count / 2 && (stride + 0.5) * columnWidth < FIRST_LABEL_ROOM) stride += 1;
   const labeled: number[] = [];
   for (let index = 0; index < count; index += stride) labeled.push(index);
   return labeled;
@@ -162,7 +227,7 @@ export function labeledBuckets(count: number, budget = MAX_TIME_LABELS): number[
  * label needs with a gap either side; two is the floor, because an axis naming
  * one date says less than no axis at all.
  */
-const MIN_LABEL_WIDTH = 84;
+const MIN_LABEL_WIDTH = 78;
 
 export function labelBudget(width: number): number {
   if (!Number.isFinite(width) || width <= 0) return MAX_TIME_LABELS;
@@ -177,10 +242,29 @@ export function labelBudget(width: number): number {
  * a report page and narrow inside a phone's card, at the same breakpoint. Falls
  * back to the full budget where there is nothing to measure with, which is how
  * it behaves under jsdom.
+ *
+ * Printing is the one time the drawing changes width and nothing is told. The
+ * page is laid out for the paper after the last script has run, so a chart on a
+ * wide screen took its twelve dates onto a plot half as wide, one over the
+ * next. The browser does say that it is about to, so the budget is worked out
+ * for the paper then, and drawn before that call returns or it is not printed.
  */
+const PAPER_PLOT_WIDTH = 500;
+
 function useMeasuredWidth() {
   const ref = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+    };
+  }, []);
   useEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
@@ -191,7 +275,7 @@ function useMeasuredWidth() {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  return { ref, width };
+  return { ref, width: printing ? Math.min(width || PAPER_PLOT_WIDTH, PAPER_PLOT_WIDTH) : width };
 }
 
 /**
@@ -202,25 +286,22 @@ function useMeasuredWidth() {
  * axis only has to say which period this is. A quarter is named as one rather
  * than by the day it starts, which is a date nobody picked.
  */
-export function bucketLabel(start: string, bucket: ReportBucket): string {
-  const [year, month] = start.split("-");
-  if (bucket === "year") return year ?? start;
-  if (bucket === "quarter") {
-    const quarter = Math.floor((Number(month) - 1) / 3) + 1;
-    return Number.isFinite(quarter) ? `Q${quarter} ${year}` : formatDate(start);
-  }
-  if (bucket === "month") {
-    return formatMonth(start);
-  }
+export function bucketLabel(
+  day: string,
+  bucket: ReportBucket,
+  monthStarts: MonthStarts = CALENDAR_MONTHS,
+): string {
   // A week, or an ungrouped range: the day is the thing that identifies it, and
   // the year is already on the caption under the chart.
-  const day = new Date(`${start.slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(day.getTime())) return formatDate(start);
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(day);
+  if (bucket === "week" || bucket === "none") return formatDay(day);
+  // So is a month that is not the calendar's, whose name would be about other
+  // days. Quarters and years are few enough that the caption's two dates do not
+  // say which year a day is in.
+  if (!isCalendarPeriod(bucket, periodOf(monthStarts, bucket, day))) {
+    return bucket === "month" ? formatDay(day) : formatDate(day);
+  }
+  if (bucket === "year") return formatYear(day);
+  return bucket === "quarter" ? formatQuarter(day) : formatMonth(day);
 }
 
 /**
@@ -257,7 +338,7 @@ function ChartFrame({
     // Hidden from assistive technology as a whole: read linearly, an axis is a
     // run of bare numbers with nothing to attach them to. The chart carries its
     // own accessible name, and the table beside it holds every figure as text.
-    <div className="chart-plot" ref={plotRef}>
+    <div className="chart-plot">
       <div className="chart-axis-y" aria-hidden="true">
         {/* An absolutely positioned child contributes nothing to an `auto`
             grid column, so without this the column collapsed to nothing and
@@ -265,13 +346,13 @@ function ChartFrame({
             hidden, is what reserves exactly the width the widest one needs. */}
         <span className="chart-axis-sizer">
           {ticks.reduce((widest, tick) => {
-            const label = formatMoney(tick.value, currency);
+            const label = roundedMoney(tick.value, currency);
             return label.length > widest.length ? label : widest;
           }, "")}
         </span>
         {ticks.map((tick) => (
           <span key={tick.value} className="chart-axis-value" style={{ top: `${tick.at}%` }}>
-            {formatMoney(tick.value, currency)}
+            {roundedMoney(tick.value, currency)}
           </span>
         ))}
       </div>
@@ -312,7 +393,9 @@ function ChartFrame({
         ) : null}
         {children}
       </svg>
-      <div className="chart-axis-x" aria-hidden="true">
+      {/* Measured here, because this is as wide as the drawing and the plot is
+          as wide as the drawing and the amounts beside it. */}
+      <div className="chart-axis-x" aria-hidden="true" ref={plotRef}>
         {timeLabels.map((label) => (
           <span
             key={label.key}
@@ -335,6 +418,10 @@ function ChartFrame({
   );
 }
 
+/** The buckets with a date under them, on a drawing this wide. */
+const datedBuckets = (count: number, width: number) =>
+  labeledBuckets(count, labelBudget(width), width > 0 ? width / count : undefined);
+
 /** Where each gridline sits, as a percentage down the drawing's own box. */
 const tickPositions = (values: string[], low: string, high: string) =>
   values.map((value) => ({
@@ -342,18 +429,22 @@ const tickPositions = (values: string[], low: string, high: string) =>
     at: (y(value, low, high) / VIEW.height) * 100,
   }));
 
-export function LineChart({ buckets, series, currency, title, bucket }: ChartProps) {
+export function LineChart({ buckets, series: every, currency, title, bucket }: ChartProps) {
   const plot = useMeasuredWidth();
+  const monthStarts = useMonthStarts();
+  const series = drawnSeries(every);
   const { low, high } = bounds(series);
   const zeroAt = !isPositiveMoney(low) && !isNegativeMoney(high) ? y("0", low, high) : null;
-  const ticks = tickPositions(niceTicks(low, high), low, high);
+  const ticks = tickPositions(niceTicks(low, high, axisSteps(plot.width)), low, high);
   // A point sits at the center of its column, so its label goes there too.
   // `edge` marks the labels that really sit at the ends of the axis: pinning
   // "the last label in the list" to the right edge misplaced it by up to a
   // whole stride whenever thinning stopped short of the final bucket.
-  const timeLabels = labeledBuckets(buckets.length, labelBudget(plot.width)).map((index) => ({
+  const timeLabels = datedBuckets(buckets.length, plot.width).map((index) => ({
     key: buckets[index]!.start,
-    text: bucketLabel(buckets[index]!.start, bucket),
+    // The day the point is the balance on. A period with a name is named the same
+    // from either end; one said by its day is not.
+    text: bucketLabel(buckets[index]!.end, bucket, monthStarts),
     at: (columnCenter(index, buckets.length) / VIEW.width) * 100,
     edge: index === 0 ? ("start" as const) : index === buckets.length - 1 ? ("end" as const) : null,
   }));
@@ -368,10 +459,10 @@ export function LineChart({ buckets, series, currency, title, bucket }: ChartPro
         timeLabels={timeLabels}
         plotRef={plot.ref}
       >
-        {series.map((entry, index) => (
+        {series.map((entry) => (
           <polyline
             key={entry.key}
-            className={`chart-line ${seriesClass(entry.paint ?? index)}`}
+            className={`chart-line ${entry.color}`}
             vectorEffect="non-scaling-stroke"
             points={entry.values
               .map(
@@ -383,7 +474,7 @@ export function LineChart({ buckets, series, currency, title, bucket }: ChartPro
         ))}
       </ChartFrame>
       <figcaption>
-        {formatMoney(low, currency)} to {formatMoney(high, currency)}, from{" "}
+        {roundedMoney(low, currency)} to {roundedMoney(high, currency)}, from{" "}
         {formatDate(buckets[0]?.start ?? "")} to{" "}
         {formatDate(buckets[buckets.length - 1]?.end ?? "")}
       </figcaption>
@@ -391,19 +482,21 @@ export function LineChart({ buckets, series, currency, title, bucket }: ChartPro
   );
 }
 
-export function BarChart({ buckets, series, currency, title, bucket }: ChartProps) {
+export function BarChart({ buckets, series: every, currency, title, bucket }: ChartProps) {
   const plot = useMeasuredWidth();
+  const monthStarts = useMonthStarts();
+  const series = drawnSeries(every);
   const { low, high } = bounds(series);
   const baseline = y("0", low, high);
   const groupWidth = VIEW.width / Math.max(buckets.length, 1);
   const barWidth = (groupWidth * 0.7) / Math.max(series.length, 1);
-  const ticks = tickPositions(niceTicks(low, high), low, high);
+  const ticks = tickPositions(niceTicks(low, high, axisSteps(plot.width)), low, high);
   // A group of bars fills its own slice of the width rather than sitting on a
   // point, so the label goes under the middle of the slice. `edge` as above:
   // only a label whose bucket really is first or last sits on the frame edge.
-  const timeLabels = labeledBuckets(buckets.length, labelBudget(plot.width)).map((index) => ({
+  const timeLabels = datedBuckets(buckets.length, plot.width).map((index) => ({
     key: buckets[index]!.start,
-    text: bucketLabel(buckets[index]!.start, bucket),
+    text: bucketLabel(buckets[index]!.start, bucket, monthStarts),
     at: ((index * groupWidth + groupWidth / 2) / VIEW.width) * 100,
     edge: index === 0 ? ("start" as const) : index === buckets.length - 1 ? ("end" as const) : null,
   }));
@@ -426,7 +519,7 @@ export function BarChart({ buckets, series, currency, title, bucket }: ChartProp
             return (
               <rect
                 key={`${bucket.start}-${entry.key}`}
-                className={`chart-bar ${seriesClass(entry.paint ?? index)}`}
+                className={`chart-bar ${entry.color}`}
                 x={position * groupWidth + groupWidth * 0.15 + index * barWidth}
                 y={Math.min(top, baseline)}
                 width={barWidth}
@@ -437,7 +530,7 @@ export function BarChart({ buckets, series, currency, title, bucket }: ChartProp
         )}
       </ChartFrame>
       <figcaption>
-        {formatMoney(low, currency)} to {formatMoney(high, currency)}, from{" "}
+        {roundedMoney(low, currency)} to {roundedMoney(high, currency)}, from{" "}
         {formatDate(buckets[0]?.start ?? "")} to{" "}
         {formatDate(buckets[buckets.length - 1]?.end ?? "")}
       </figcaption>
@@ -448,12 +541,9 @@ export function BarChart({ buckets, series, currency, title, bucket }: ChartProp
 export function ChartLegend({ series }: { series: Series[] }) {
   return (
     <ul className="chart-legend">
-      {series.map((entry, index) => (
+      {drawnSeries(series).map((entry) => (
         <li key={entry.key}>
-          <span
-            className={`chart-swatch ${seriesClass(entry.paint ?? index)}`}
-            aria-hidden="true"
-          />
+          <span className={`chart-swatch ${entry.color}`} aria-hidden="true" />
           {entry.label}
         </li>
       ))}

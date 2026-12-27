@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { plainAmount, readTypedAmount } from "./amounts.js";
+import { MAX_TARGET_REPEAT_MONTHS, repeatRefusal } from "./budget-funds.js";
+import { datePresets } from "./date-presets.js";
+import { cleanHumanName, listed } from "./names.js";
 
 /**
  * A UUID, published as a format and not also as a 166-character regex.
@@ -14,13 +18,13 @@ import { z } from "zod";
  * the check itself alone: the value is still refused if it is not a UUID. Here
  * rather than at sixty declaration sites, so a sixty-first cannot forget.
  */
-export const uuid = (): z.ZodString =>
+export const uuid = (message?: string): z.ZodString =>
   // `pattern: undefined` is metadata the registry's own type does not declare,
   // and that is exactly what it is for: it lands in the JSON Schema output,
   // where an undefined value removes the key Zod would otherwise have written.
   z
     .string()
-    .uuid()
+    .uuid(message)
     .meta({ pattern: undefined } as unknown as Record<string, string>);
 
 /** Types a person can pick when creating an account. */
@@ -47,7 +51,13 @@ export type UserAccountType = (typeof userAccountTypes)[number];
 export type AccountType = (typeof accountTypes)[number];
 
 /** Which side of the books a server-owned counter-account represents. */
-export const systemAccountKinds = ["income", "expense", "exchange", "equity"] as const;
+export const systemAccountKinds = [
+  "income",
+  "expense",
+  "exchange",
+  "equity",
+  "adjustment",
+] as const;
 export type SystemAccountKind = (typeof systemAccountKinds)[number];
 
 export const accountTypeLabels: Record<UserAccountType, string> = {
@@ -111,11 +121,53 @@ export function groupAccountsByType<T extends { type: string }>(
     }));
 }
 
+/**
+ * How often a loan's interest is worked out over the year. Monthly nearly
+ * everywhere; twice a year for most Canadian fixed-rate mortgages.
+ */
+export const interestCompoundings = ["monthly", "twice_yearly"] as const;
+export type InterestCompounding = (typeof interestCompoundings)[number];
+
+export const loanEndings = ["paid_off", "payment_too_small", "too_long", "projected"] as const;
+export type LoanEndingStatus = (typeof loanEndings)[number];
+
+/** What the last few payments took off a loan, beside what its terms expect. */
+export const loanDifferences = ["as_expected", "less", "more"] as const;
+export type LoanDifference = (typeof loanDifferences)[number];
+
 export const liabilityAccountTypes = new Set<UserAccountType>([
   "credit_card",
   "loan",
   "other_liability",
 ]);
+
+/**
+ * What an account's balance is called, and the figure that goes with the word.
+ *
+ * A card with $713.60 on it is a balance of -713.60 in the books and "Amount
+ * owed $713.60" to the person who has it. The service answers it for an
+ * account, and the pages that hold only a type and a signed balance ask here:
+ * two copies of this rule was one debt reading as an amount owed on Accounts
+ * and as a red minus on the Overview.
+ *
+ * A liability at zero owes nothing, and "Amount owed: $0.00" says so. It was
+ * labeled a credit balance, which a card paid off to the cent is not:
+ * `common.md`, "Zero is a value", and the word for it is the plain one.
+ *
+ * `balance` is a canonical decimal, so its sign is its first character and it is
+ * zero when it holds no other digit.
+ */
+export function presentBalance(
+  type: string,
+  balance: string,
+): { label: "Balance" | "Amount owed" | "Credit balance"; amount: string } {
+  if (!liabilityAccountTypes.has(type as UserAccountType)) {
+    return { label: "Balance", amount: balance };
+  }
+  return balance.startsWith("-") || !/[1-9]/.test(balance)
+    ? { label: "Amount owed", amount: balance.replace(/^-/, "") }
+    : { label: "Credit balance", amount: balance };
+}
 
 export const categoryKinds = ["income", "expense", "both"] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
@@ -123,7 +175,7 @@ export type CategoryKind = (typeof categoryKinds)[number];
 export const transactionTypes = ["deposit", "withdrawal", "transfer"] as const;
 
 /** The two types that file under a category: a transfer has no category side. */
-const entryTypes = ["deposit", "withdrawal"] as const;
+export const entryTypes = ["deposit", "withdrawal"] as const;
 export type EntryType = (typeof entryTypes)[number];
 
 /** The two fields a draft names an account in, one per side of the movement. */
@@ -143,7 +195,7 @@ export type DuplicateSideKind = (typeof duplicateSideKinds)[number];
  * array literal, so a fourth value added to the other two compiles and the
  * database refuses it at run time.
  */
-export const stagedStatuses = ["staged", "committed", "deleted"] as const;
+export const stagedStatuses = ["staged", "committed", "deleted", "joined"] as const;
 export type StagedStatus = (typeof stagedStatuses)[number];
 export type TransactionType = (typeof transactionTypes)[number];
 
@@ -189,6 +241,16 @@ export function resolveEntrySide(type: EntryType, namedKinds: Iterable<CategoryK
 }
 
 /**
+ * What an entry's other half is, in the words the reports total it under, by the
+ * direction it was entered in. Said without the direction, a refund reads as
+ * "spending", the opposite of what it did.
+ */
+export const countsAsWords: Record<EntryType, Record<CounterKind, string>> = {
+  deposit: { income: "income", expense: "a refund of spending" },
+  withdrawal: { expense: "spending", income: "income coming back" },
+};
+
+/**
  * Whether one category on one entry reverses it, which is the question a form
  * asks about the field somebody just changed. A transfer files under no
  * category at all, so nothing about it reverses.
@@ -225,13 +287,14 @@ export type Theme = (typeof themes)[number];
  */
 export const authModes = ["local", "google", "both"] as const;
 
-/**
- * Who did it. A scheduler write is not a person at a screen, and saying it was
- * would be a false statement in an audit trail.
- */
 export type AuthMode = (typeof authModes)[number];
 
-export const actorSources = ["web", "mcp", "schedule"] as const;
+/**
+ * Who did it. A scheduler write is not a person at a screen, and saying it was
+ * would be a false statement in an audit trail. `mcp` and `http` are the same
+ * token at two doors: an agent calling a tool, and a program calling a route.
+ */
+export const actorSources = ["web", "mcp", "schedule", "http"] as const;
 export type ActorSource = (typeof actorSources)[number];
 
 export const isoDateSchema = z
@@ -285,9 +348,30 @@ const DECIMAL_DIGITS_MESSAGE =
 const DECIMAL_DESCRIPTION =
   'Money as a decimal STRING, for example "1234.56". Never a JSON number: binary floating point cannot hold these values exactly. Up to 26 digits before the point and 18 after.';
 
-export const decimalStringSchema = z
-  .string()
-  .regex(new RegExp(`^-?${DECIMAL_DIGITS}$`), DECIMAL_DIGITS_MESSAGE)
+/**
+ * What is wrong with an amount, said about the amount.
+ *
+ * One that reads two ways gets both readings rather than a rule about digits,
+ * because the only way on is for whoever wrote it to say which they meant.
+ */
+const decimalDigitsMessage = ({ input }: { input?: unknown }) => {
+  const read = typeof input === "string" ? readTypedAmount(input) : undefined;
+  return read?.kind === "ambiguous"
+    ? `"${input}" can be read as ${read.readings[0]} or as ${read.readings[1]}. Send the one that is meant, with a point for the decimal and no thousands separator.`
+    : DECIMAL_DIGITS_MESSAGE;
+};
+
+/**
+ * A decimal comma, thousands separators and stray spaces are put into the plain
+ * form before the digits are checked, by the function the browser's amount
+ * fields use, so what a form accepts is what this accepts. An overwrite rather
+ * than a transform, which `z.toJSONSchema` cannot publish: `tools/list` goes on
+ * stating the plain form, and that is the one to write.
+ */
+const decimalText = () => z.string().overwrite(plainAmount);
+
+export const decimalStringSchema = decimalText()
+  .regex(new RegExp(`^-?${DECIMAL_DIGITS}$`), { error: decimalDigitsMessage })
   .describe(DECIMAL_DESCRIPTION);
 
 /**
@@ -303,10 +387,9 @@ export const decimalStringSchema = z
  * and a complaint about its digits.
  */
 const unsignedDecimalString = (signMessage: string) =>
-  z
-    .string()
+  decimalText()
     .refine((value) => !value.startsWith("-"), { message: signMessage, abort: true })
-    .regex(new RegExp(`^${DECIMAL_DIGITS}$`), DECIMAL_DIGITS_MESSAGE);
+    .regex(new RegExp(`^${DECIMAL_DIGITS}$`), { error: decimalDigitsMessage });
 
 export const positiveDecimalStringSchema = unsignedDecimalString("Amount must be greater than zero")
   .refine((value) => value !== "0" && !/^0\.0+$/.test(value), "Amount must be greater than zero")
@@ -375,6 +458,148 @@ export const atMost = (what: string, max: number) => ({
   error: () => `${what} must be ${max.toLocaleString("en-US")} characters or fewer`,
 });
 
+/** The most accounts, or tags, one filter may name. */
+export const MAX_FILTER_IDS = 100;
+
+/**
+ * Sets of accounts and of tags, to narrow a list or a report by. Any one of
+ * them is enough for a row to match, and the set is never empty: no accounts at
+ * all is what leaving it out says.
+ */
+const accountSetSchema = z
+  .array(uuid())
+  .min(1)
+  .max(MAX_FILTER_IDS, `At most ${MAX_FILTER_IDS} accounts`)
+  .optional();
+const tagSetSchema = z
+  .array(uuid())
+  .min(1)
+  .max(MAX_FILTER_IDS, `At most ${MAX_FILTER_IDS} tags`)
+  .optional();
+
+/** The most tags one entry, or one share of a split, may carry. */
+export const MAX_ENTRY_TAGS = 20;
+
+/**
+ * A tag's name. No comma, because a comma is what goes between two of them: in
+ * the field they are typed in, and in the one cell a CSV has for them.
+ */
+export const tagNameSchema = oneLine(
+  z.string().trim().min(1, enter("a tag")).max(120, atMost("A tag", 120)),
+)
+  // Asked of the name as it is kept: a full-width comma is written as this one.
+  .refine((name) => !cleanHumanName(name).includes(","), "A tag cannot have a comma in it")
+  .refine((name) => cleanHumanName(name).length <= 120, atMost("A tag", 120));
+
+/**
+ * The tags on an entry or on one share of it: the ones here by id and new ones
+ * by name, which are one list between them.
+ *
+ * Leaving both out says nothing about its tags, so a client from before there
+ * were any does not take them off by saving. An empty list takes them off.
+ */
+const tagFields = {
+  tagIds: z
+    .array(uuid())
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .nullable()
+    .describe(
+      "Its tags, by id, together with any in tagNames: the two are one list and it is the whole of it. Leave both out of an edit to keep the tags it has; send an empty list to take them all off.",
+    ),
+  tagNames: z
+    .array(tagNameSchema)
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .nullable()
+    .describe(
+      'Tags by name, matched to the ones here ignoring case and spacing, and made where none matches, for example ["Italy trip"]. A tag moves no money and is not a category: use it for a trip, a client, or money somebody owes.',
+    ),
+};
+
+/**
+ * Ids and names are one list, so it is the two together that are held to the
+ * most an entry may carry. Each part of a split is asked as well.
+ */
+function checkTagCount(
+  shape: {
+    tagIds?: readonly string[] | null;
+    tagNames?: readonly string[] | null;
+    legs?: readonly unknown[];
+  },
+  context: z.RefinementCtx,
+) {
+  type Tagged = Pick<typeof shape, "tagIds" | "tagNames">;
+  const check = (tagged: Tagged, path: (string | number)[]) => {
+    if ((tagged.tagIds?.length ?? 0) + (tagged.tagNames?.length ?? 0) <= MAX_ENTRY_TAGS) return;
+    context.addIssue({
+      code: "custom",
+      path: [...path, "tagNames"],
+      message: `At most ${MAX_ENTRY_TAGS} tags`,
+    });
+  };
+  check(shape, []);
+  shape.legs?.forEach((leg, index) => check((leg ?? {}) as Tagged, ["legs", index]));
+}
+
+/**
+ * What a mass edit may do to tags. Unlike its other fields these do not set the
+ * whole of it: a selection holds entries with different tags, and one answer for
+ * all of them would take off tags nobody was looking at.
+ */
+const bulkTagFields = {
+  addTagIds: z
+    .array(uuid())
+    .min(1)
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .describe("Puts these tags on every selected row, beside the ones it has."),
+  addTagNames: z
+    .array(tagNameSchema)
+    .min(1)
+    .max(MAX_ENTRY_TAGS, `At most ${MAX_ENTRY_TAGS} tags`)
+    .optional()
+    .describe("The same by name, making a tag where none here has that name."),
+  removeTagIds: z
+    .array(uuid())
+    .min(1)
+    .max(MAX_FILTER_IDS)
+    .optional()
+    .describe("Takes these tags off every selected row, and off each part of one that is split."),
+};
+
+/** The most links one entry may hold, and how long one may be. */
+export const MAX_ENTRY_LINKS = 5;
+const MAX_LINK_LENGTH = 2_000;
+
+/**
+ * The address of something kept elsewhere: a receipt, a document.
+ *
+ * `http` and `https` alone, because it is rendered as a link and `javascript:`
+ * is an address too. One with a name or password in it is refused: it would put
+ * a password in the books, and `https://bank.example@elsewhere.example` reads as
+ * a bank and is not one. Kept as the parser writes it, so the host shown is the
+ * host it opens.
+ */
+export const entryLinkSchema = z
+  .string()
+  .trim()
+  .max(MAX_LINK_LENGTH, atMost("A link", MAX_LINK_LENGTH))
+  .transform((value, context) => {
+    const url = URL.canParse(value) ? new URL(value) : undefined;
+    const refusal =
+      !url?.hostname || !["http:", "https:"].includes(url.protocol)
+        ? "A link starts with http:// or https://"
+        : url.username || url.password
+          ? "A link cannot have a user name or a password in it"
+          : url.href.length > MAX_LINK_LENGTH
+            ? `A link must be ${MAX_LINK_LENGTH.toLocaleString("en-US")} characters or fewer`
+            : undefined;
+    if (refusal === undefined) return url!.href;
+    context.addIssue({ code: "custom", message: refusal });
+    return z.NEVER;
+  });
+
 /**
  * How long a sign-in password may be, written once.
  *
@@ -421,7 +646,69 @@ const clearWithNull = {
 export const MAX_TRANSACTION_LEGS = 50;
 
 /**
- * One category's share of a split entry.
+ * What a part of a split may name, whichever of the shapes below it is in: a
+ * category, one of the person's own accounts, or neither, and never both.
+ *
+ * `amount` has a sign only where the part names an account. Direction belongs
+ * to the entry, so a category's share is on its other side and a sign there
+ * could only contradict it. Money moved to an account can run either way in one
+ * entry: $2,300 of salary and $300 to a pension reach checking as $2,000, and
+ * the 300 has to be taken off for the parts to add up to what the bank shows.
+ */
+type SplitPart = {
+  accountId?: string | null | undefined;
+  categoryId?: string | null | undefined;
+  categoryName?: string | null | undefined;
+  externalId?: string | null | undefined;
+  amount?: string | undefined;
+};
+
+export function checkSplitPart(
+  part: SplitPart,
+  context: z.RefinementCtx,
+  /** What the shape being read calls its account, which a file calls `account`. */
+  accountField = "accountId",
+) {
+  // An empty one too: it is a part in an account nobody has chosen yet, so its
+  // sign and its reference are right and only the account is missing.
+  if (typeof part.accountId === "string") {
+    if (part.categoryId || part.categoryName) {
+      context.addIssue({
+        code: "custom",
+        path: [accountField],
+        message: "Name a category or an account for each part of a split, not both",
+      });
+    }
+    return;
+  }
+  if (part.amount?.startsWith("-")) {
+    context.addIssue({
+      code: "custom",
+      path: ["amount"],
+      message: "Amount must be greater than zero",
+    });
+  }
+  if (part.externalId) {
+    context.addIssue({
+      code: "custom",
+      path: ["externalId"],
+      message: "Only a part that names an account keeps a bank reference of its own",
+    });
+  }
+}
+
+/** A part's amount: signed text, never zero, whose sign `checkSplitPart` reads. */
+const splitAmountSchema = decimalStringSchema
+  .refine((value) => /[1-9]/.test(value), "Amount must be greater than zero")
+  .describe(
+    "This part's share of the entry's amount, as a decimal string, for example \"271.20\". The parts add up to the entry's amount. A part naming a category is always positive. One naming an account is positive for money that moved the entry's own way — to that account in a withdrawal, from it in a deposit — and negative for the other way, such as \"-300\" on a deposit of pay for the 300 that went to a pension account.",
+  );
+
+const SPLIT_ACCOUNT_DESCRIPTION =
+  "One of this person's own accounts, for a part that went to it or came from it rather than being spent or earned: the principal of a mortgage installment, cash back at a store, a pension contribution out of pay. Never beside a category, never the account the entry itself is on, and in the same currency as the entry. Such a part counts as neither spending nor income.";
+
+/**
+ * One part of a split entry.
  *
  * The list a request carries is the list the entry should end with, so identity
  * matters: a leg sent **without** an `id` is a new one, a leg sent **with** one
@@ -429,11 +716,8 @@ export const MAX_TRANSACTION_LEGS = 50;
  * position or by value instead would make an edit that reorders two rows look
  * like an edit that rewrote both, which is the silent destruction Firefly III's
  * API documentation warns about.
- *
- * `amount` is unsigned. Direction belongs to the entry — every leg of a
- * withdrawal is money out — so a signed leg could only ever contradict it.
  */
-export const transactionLegSchema = z
+const legObject = z
   .object({
     id: uuid()
       .optional()
@@ -461,26 +745,58 @@ export const transactionLegSchema = z
       .describe(
         "Which kind to create this leg's category as when its categoryName names one that does not exist yet, on the same terms as the entry-level categoryKind. Each leg carries its own answer because one split can name two new categories whose kinds differ — a CSV import decides each from every row in the file. Ignored when the category already exists or this leg's categoryId is set.",
       ),
-    amount: positiveDecimalStringSchema,
+    // An empty one is a part known to be in an account and not in which: what a
+    // file that names one nothing here answers to leaves in the queue. It has
+    // to refuse, because a part with neither is spending filed under nothing.
+    accountId: uuid("Choose the account this part went to or came from")
+      .optional()
+      .nullable()
+      .describe(
+        `${SPLIT_ACCOUNT_DESCRIPTION} Left out of an edit that names no category either, a leg sent with its id keeps the account it has; send null to take it off.`,
+      ),
+    externalId: oneLine(z.string().trim().max(200, atMost("A bank reference", 200)))
+      .optional()
+      .nullable()
+      .describe(
+        "The reference that account's own bank gave this part, where its statement brought one. It finds the part again when that statement is imported a second time. Only for a leg that names an account.",
+      ),
+    amount: splitAmountSchema,
     note: freeText(z.string().trim().max(240, atMost("A note", 240)))
       .optional()
       .nullable()
       .describe(
-        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category.",
+        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category or a tag.",
       ),
+    ...tagFields,
   })
   .strict();
+export const transactionLegSchema = legObject.superRefine((part, context) =>
+  checkSplitPart(part, context),
+);
+/**
+ * A leg of an edit. One sent with its id and neither an account nor a category
+ * keeps the account it has, so what only a part in an account may say — a minus
+ * sign, a reference — waits for `withWhatItKeeps` to give that back, and the
+ * draft that makes is read by the schema above.
+ */
+const editedLegSchema = legObject.superRefine((part, context) => {
+  const filed = part.categoryId || part.categoryName;
+  if (part.id !== undefined && part.accountId === undefined && !filed) return;
+  checkSplitPart(part, context);
+});
 
 type TransactionLegInput = z.infer<typeof transactionLegSchema>;
 
-const legsField = z
-  .array(transactionLegSchema)
-  .min(2, "A split needs at least two legs")
-  .max(MAX_TRANSACTION_LEGS)
-  .optional()
-  .describe(
-    "Splits this entry across several categories. Each leg carries its own amount, and the legs must add up to the entry's amount. Omit it, or send a single categoryId, for an entry that belongs to one category.",
-  );
+const legsOf = (leg: typeof transactionLegSchema) =>
+  z
+    .array(leg)
+    .min(2, "A split needs at least two legs")
+    .max(MAX_TRANSACTION_LEGS)
+    .optional()
+    .describe(
+      "Splits this entry into parts. Each leg names a category or one of the person's own accounts and carries its own amount, and the legs must add up to the entry's amount: a mortgage installment is its principal on the loan's account and its interest in a category. Omit it, or send a single categoryId, for an entry that belongs to one category.",
+    );
+const legsField = legsOf(transactionLegSchema);
 
 /**
  * Legs and a single category are two ways of saying the same thing, so a
@@ -524,6 +840,70 @@ function checkLegs(
 }
 
 /**
+ * A part in an account, in words and a positive amount: "To Mortgage" and 271.20.
+ *
+ * Nobody is asked to read a minus sign against an account, because which way it
+ * points depends on the entry around it: "-300" of a deposit is money that went
+ * to a pension account.
+ */
+export const partWentTo = (type: string | undefined, amount: string | undefined) =>
+  (type !== "deposit") !== Boolean(amount?.startsWith("-"));
+export const partInWords = (wentTo: boolean, account: string) =>
+  `${wentTo ? "To" : "From"} ${account}`;
+export const withoutSign = (amount: string) => amount.replace(/^-/, "");
+
+/**
+ * Whether an entry only moves money between the person's own accounts: a
+ * transfer, or a split with every part in one. It has no other half to post, so
+ * it is neither income nor spending, and there is nothing on it to file.
+ */
+export const onlyMovesMoney = (entry: { type?: unknown; legs?: unknown }) =>
+  entry.type === "transfer" ||
+  (Array.isArray(entry.legs) &&
+    entry.legs.length > 0 &&
+    entry.legs.every((leg: SplitPart | null) => typeof leg?.accountId === "string"));
+
+export const MOVED_IS_NO_ADJUSTMENT =
+  "Every part of this split is in an account, so none of it is unexplained and it cannot be a balance adjustment";
+
+/**
+ * A part cannot name the account the entry is on: the money would leave it and
+ * arrive in it again, and the entry would be for less than it says. Said in one
+ * place for every shape that has both, because a form can see it as well.
+ */
+export const PART_NAMES_OWN_ACCOUNT =
+  "This part names the account the transaction is already on. Choose another account.";
+
+/** Said about the part, because changing the entry's own account is what usually meets it. */
+export const partInAnotherCurrency = (
+  name: string | undefined,
+  currency: string,
+  entryCurrency: string,
+) =>
+  `The part for ${name ? `"${name}"` : "that account"} is in ${currency} and this transaction is in ${entryCurrency}. A split has one currency, so choose another account for that part or record it as a transfer.`;
+
+function checkPartAccounts(
+  draft: {
+    type?: string | undefined;
+    fromAccountId?: string | undefined;
+    toAccountId?: string | undefined;
+    legs?: readonly unknown[] | undefined;
+  },
+  context: z.RefinementCtx,
+) {
+  const own = draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId;
+  if (own === undefined) return;
+  draft.legs?.forEach((leg, index) => {
+    if ((leg as SplitPart | null)?.accountId !== own) return;
+    context.addIssue({
+      code: "custom",
+      path: ["legs", index, "accountId"],
+      message: PART_NAMES_OWN_ACCOUNT,
+    });
+  });
+}
+
+/**
  * Naming one existing leg twice is refused for the same reason the identity
  * rule exists at all: the two entries disagree about what that leg should
  * become, and either answer silently discards the other. Templates are exempt
@@ -532,13 +912,27 @@ function checkLegs(
 function checkTransactionLegs(
   draft: {
     type: string;
+    fromAccountId?: string;
+    toAccountId?: string;
     legs?: TransactionLegInput[];
     categoryId?: string | null;
     categoryName?: string | null;
+    tagIds?: string[] | null;
+    tagNames?: string[] | null;
+    adjustment?: boolean;
   },
   context: z.RefinementCtx,
 ) {
   checkLegs(draft, context);
+  checkPartAccounts(draft, context);
+  if (draft.adjustment && onlyMovesMoney(draft)) {
+    context.addIssue({
+      code: "custom",
+      path: ["adjustment"],
+      message: MOVED_IS_NO_ADJUSTMENT,
+    });
+  }
+  checkTagCount(draft, context);
   const named = draft.legs?.map((leg) => leg.id).filter((id) => id !== undefined);
   if (named && new Set(named).size !== named.length) {
     context.addIssue({
@@ -608,6 +1002,7 @@ const transactionShapeCommon = {
       'Which kind to create the category as when categoryName names one that does not exist yet. Left out, a deposit creates an income category and a withdrawal an expense one. Set it to "expense" on a deposit to record a refund into a spending category that is new, which is otherwise impossible to express. Ignored when the category already exists or when categoryId is set.',
     ),
   legs: legsField,
+  ...tagFields,
   notes: freeText(z.string().trim().max(4_000, atMost("Notes", 4_000)))
     .optional()
     .nullable()
@@ -620,11 +1015,21 @@ const transactionCommon = {
   date: isoDateSchema.describe(
     "The day the money moved, in this person's own timezone. Dated after today, it counts toward no balance until the day arrives.",
   ),
-  externalId: oneLine(z.string().trim().max(200, atMost("An external reference", 200)))
+  externalId: oneLine(z.string().trim().max(200, atMost("A bank reference", 200)))
     .optional()
     .nullable()
     .describe(
       "The reference this row carried in the file it was imported from, if any. It is what keeps the same bank statement from being imported twice, so treat it as bank-supplied text rather than as anything a person wrote — it arrives from outside this ledger and nothing here validates its meaning.",
+    ),
+  // On an entry and not on the shape a recurrence holds: a receipt is for one
+  // purchase, and one carried onto the next would be the wrong receipt.
+  links: z
+    .array(entryLinkSchema)
+    .max(MAX_ENTRY_LINKS, `At most ${MAX_ENTRY_LINKS} links`)
+    .optional()
+    .nullable()
+    .describe(
+      "Up to five http or https addresses of something kept elsewhere, such as a receipt. They are stored and shown and never fetched. Leave the field out of an edit to keep the ones it has; send an empty list to remove them.",
     ),
   // Which template this was made from, kept so a template can report what came
   // of it. Provenance only: nothing reads it back into the entry.
@@ -636,6 +1041,21 @@ const transactionCommon = {
     ),
   ...transactionShapeCommon,
 };
+
+/**
+ * Whether an entry is there to make a balance right.
+ *
+ * On a deposit and a withdrawal only: a transfer's other half is an account
+ * somebody owns, so there is nothing left to say about it, and the same is true
+ * of a split with every part in one. `resolveOtherHalf` in `adjustment.ts` is
+ * what it does.
+ */
+const adjustmentField = z
+  .boolean()
+  .optional()
+  .describe(
+    "true for an entry that only makes a balance right, such as the difference left when an account was reconciled. With no category and no legs it counts as neither income nor spending: its other half goes to Balance adjustments. Filed under a category, or split, it counts as that category says, and taking the category off puts it back. Refused where every leg names an account, because none of that entry is unexplained. Leave the field out of an edit to keep what the entry says.",
+  );
 
 const depositDraftSchema = z
   .object({
@@ -649,6 +1069,7 @@ const depositDraftSchema = z
       "Where the money landed: a deposit's account, or a transfer's destination. Its currency is the currency the money arrived in, so a transfer whose two accounts differ in currency is refused without destinationAmount.",
     ),
     amount: positiveDecimalStringSchema,
+    adjustment: adjustmentField,
   })
   .superRefine(checkTransactionLegs);
 
@@ -664,6 +1085,7 @@ const withdrawalDraftSchema = z
       "Where the money came from: a withdrawal's account, or a transfer's source, whose currency sourceAmount is in. A transfer's two accounts must differ.",
     ),
     amount: positiveDecimalStringSchema,
+    adjustment: adjustmentField,
   })
   .superRefine(checkTransactionLegs);
 
@@ -689,6 +1111,12 @@ const transferDraftSchema = z
       .describe(
         "What arrived in toAccountId, in that account's currency, so a conversion records both real amounts rather than a rate. Required when the accounts differ in currency; on a same-currency transfer, omit it or match sourceAmount.",
       ),
+    // A transfer is on two statements, and each bank numbers its own line. One
+    // of its own type rather than a list, because a deposit and a withdrawal
+    // are on one statement each and have one reference to hold.
+    destinationExternalId: transactionCommon.externalId.describe(
+      "The reference the receiving account's bank gave this transfer, where that bank's own file brought one; externalId is then the sending bank's. Either one finds the transfer again when its statement is imported a second time. Bank-supplied text, like externalId.",
+    ),
   })
   .superRefine(checkTransactionLegs);
 
@@ -699,6 +1127,13 @@ export const transactionDraftSchema = z.discriminatedUnion("type", [
 ]);
 
 export type TransactionDraft = z.infer<typeof transactionDraftSchema>;
+
+const editedLegs = { legs: legsOf(editedLegSchema) };
+const editedDraftSchema = z.discriminatedUnion("type", [
+  depositDraftSchema.safeExtend(editedLegs),
+  withdrawalDraftSchema.safeExtend(editedLegs),
+  transferDraftSchema,
+]);
 
 // Staging deliberately accepts incomplete normalized drafts so imported rows and
 // agents can preserve/correct validation errors without affecting the ledger.
@@ -752,14 +1187,34 @@ const stagedDraftSchema = z
       .unknown()
       .optional()
       .describe(
-        'Which kind to create the category as when categoryName names one that does not exist yet: "income", "expense" or "both". Left out, a deposit creates an income category and a withdrawal an expense one, which is the case direction alone gets wrong — set it to "expense" on a deposit to stage a refund into a new spending category. Ignored when the category already exists or categoryId is set. A split carries its own answer on each leg instead.',
+        'Which kind to create the category as when categoryName names one that does not exist yet: "income", "expense" or "both". Left out, the category takes what another waiting row naming it says, or else the way most of them run: income for deposits, expense for withdrawals. Set it to "expense" on a deposit to stage a refund into a new spending category. Ignored when the category already exists or categoryId is set. A split carries its own answer on each leg instead.',
       ),
+    tagIds: z
+      .unknown()
+      .optional()
+      .describe("Its tags, by id, together with any in tagNames, as on a committed entry."),
+    tagNames: z
+      .unknown()
+      .optional()
+      .describe(
+        "Tags by name, for a proposal naming one this ledger may not have yet. Matched when the row commits, and made then where none matches.",
+      ),
+    links: z
+      .unknown()
+      .optional()
+      .describe("Up to five http or https addresses, as on a committed entry."),
     notes: z.unknown().optional().describe("Anything longer that should stay with the entry."),
     externalId: z
       .unknown()
       .optional()
       .describe(
         "The reference the row carried in the file it came from. It is what keeps a second import of the same statement from staging the same rows twice.",
+      ),
+    destinationExternalId: z
+      .unknown()
+      .optional()
+      .describe(
+        "On a transfer, the reference the receiving account's bank gave it, where each bank's file brought one of its own.",
       ),
     templateId: z
       .unknown()
@@ -791,11 +1246,17 @@ const stagedDraftSchema = z
       .describe(
         "What arrived in the destination account, in that account's currency. A cross-currency transfer cannot commit without it, which is the most common reason a row waits here.",
       ),
+    adjustment: z
+      .unknown()
+      .optional()
+      .describe(
+        "true for a row that only makes a balance right, as on a committed deposit or withdrawal. With no category it commits as neither income nor spending.",
+      ),
     legs: z
       .unknown()
       .optional()
       .describe(
-        "The split, if the proposal came with one: an array shaped like `create_transaction`'s legs — amount, and categoryId or categoryName with its own categoryKind, plus an optional note. The legs have to add up to the amount before the row can commit, and a transfer may not carry any. Leaving it out of an update clears the split, because an update replaces the draft whole.",
+        "The split, if the proposal came with one: an array shaped like `create_transaction`'s legs — amount, and categoryId or categoryName with its own categoryKind, or accountId for a part that went to or came from another of the person's accounts, plus an optional note and tags. The legs have to add up to the amount before the row can commit, and a transfer may not carry any. Leaving it out of an update clears the split, because an update replaces the draft whole.",
       ),
   })
   .catchall(z.unknown());
@@ -853,14 +1314,19 @@ export const transactionTemplateLegSchema = z
     ).describe(
       "Names this leg's category rather than picking one, matched ignoring case when somebody uses the template and created then if nothing matches. Ignored when this leg's categoryId is set.",
     ),
-    amount: blankToAbsent(positiveDecimalStringSchema).describe(
-      "This leg's share of the total, always positive. It may be left out, which a transaction's leg may not: a template can remember how the money is usually divided and leave the figures to the person, and the shares need only add up on submit.",
+    accountId: blankToAbsent(uuid()).describe(
+      `${SPLIT_ACCOUNT_DESCRIPTION} One archived or deleted since is dropped with a notice when the template is used.`,
+    ),
+    amount: blankToAbsent(splitAmountSchema).describe(
+      "This leg's share of the total, positive for a category and signed for an account as a transaction's leg is. It may be left out, which a transaction's leg may not: a template can remember how the money is usually divided and leave the figures to the person, and the shares need only add up on submit.",
     ),
     note: blankToAbsent(freeText(z.string().trim().max(240, atMost("A note", 240)))).describe(
       "A word about this share alone, distinct from the entry's own description and notes, which cover the whole transaction. Left out, the leg is prefilled without one.",
     ),
+    ...tagFields,
   })
-  .strict();
+  .strict()
+  .superRefine((part, context) => checkSplitPart(part, context));
 
 const templateLegsField = z
   .array(transactionTemplateLegSchema)
@@ -913,7 +1379,7 @@ export const transactionTemplateDraftSchema = z
       "Names the category rather than picking one, so a template can point at a category this ledger does not have yet: it is matched, ignoring case, only when somebody uses the template, and created then if nothing matches. Ignored when categoryId is set, and refused alongside legs.",
     ),
     legs: emptyListToAbsent(templateLegsField).describe(
-      "Divides the counter-account side across several categories instead of a single categoryId or categoryName, which are refused alongside it, as is a split on a transfer. Unlike a transaction's legs these need not add up: amounts may be blank, and the division is checked only on submit.",
+      "Divides the entry into parts, each a category or one of the person's own accounts, instead of a single categoryId or categoryName, which are refused alongside it, as is a split on a transfer. Unlike a transaction's legs these need not add up: amounts may be blank, and the division is checked only on submit.",
     ),
     description: blankToAbsent(
       freeText(z.string().trim().max(240, atMost("A description", 240))),
@@ -923,9 +1389,14 @@ export const transactionTemplateDraftSchema = z
     notes: blankToAbsent(freeText(z.string().trim().max(4_000, atMost("Notes", 4_000)))).describe(
       "The longer note to prefill, for something every entry made from this carries. Left out, the field keeps whatever the form already had, which is what you want when the note differs every time.",
     ),
+    ...tagFields,
   })
   .strict()
-  .superRefine(checkLegs);
+  .superRefine((draft, context) => {
+    checkLegs(draft, context);
+    checkPartAccounts(draft, context);
+    checkTagCount(draft, context);
+  });
 
 export type TransactionTemplateDraft = z.infer<typeof transactionTemplateDraftSchema>;
 
@@ -982,7 +1453,7 @@ export const transactionTemplateBulkPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "The type every selected template opens the form as, or null to leave the choice to whoever uses it. Setting it drops the account side the new type never reads, and anything but a transfer drops destinationAmount; transfer is refused on a template already split.",
+        "The type every selected template opens the form as, or null to leave the choice to whoever uses it. Setting it drops the account side the new type never reads, anything but a transfer drops destinationAmount, and transfer drops the category; transfer is refused on a template already split.",
       ),
     date: isoDateSchema
       .nullable()
@@ -1024,7 +1495,7 @@ export const transactionTemplateBulkPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "The category every selected template files under, or null to leave the choice to whoever uses it. Sent alongside legs it is dropped silently rather than refused, and it is refused outright when a selected template is already split.",
+        "The category every selected template files under, or null to leave the choice to whoever uses it. A transfer has no category, so a selected transfer is left as it is and not counted for this. Sent alongside legs it is dropped silently rather than refused, and it is refused outright when a selected template is already split.",
       ),
     categoryName: oneLine(
       z.string().trim().min(1, clearWithNull).max(120, atMost("A category name", 120)),
@@ -1032,7 +1503,7 @@ export const transactionTemplateBulkPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "A category named rather than picked, stored as typed and matched only when the template is used, so nothing is created now and a template may name a category this ledger does not have. Dropped when legs is sent, and ignored where a categoryId is stored.",
+        "A category named rather than picked, stored as typed and matched only when the template is used, so nothing is created now and a template may name a category this ledger does not have. Selected transfers are left as they are. Dropped when legs is sent, and ignored where a categoryId is stored.",
       ),
     // Legs move as a whole list or not at all. "Add a leg to thirty templates"
     // has no meaning when each of the thirty splits a different total.
@@ -1056,6 +1527,7 @@ export const transactionTemplateBulkPatchSchema = z
       .describe(
         "The notes every selected template fills into the form, or null to leave them blank. They are copied into every entry made from it, so anything true of one occasion only belongs on the entry.",
       ),
+    ...bulkTagFields,
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -1075,7 +1547,7 @@ export const transactionTemplateBulkEditSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -1090,7 +1562,7 @@ export const transactionTemplateBulkDeleteSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -1139,6 +1611,49 @@ export const activeAccountsSchema = z.object({
     ),
 });
 
+/** A yearly rate in percent, in the digits `ledger_account.interest_rate` has room for. */
+const interestRateSchema = unsignedDecimalString(
+  "An interest rate cannot be less than zero",
+).refine(
+  (value) => /^\d{1,3}(?:\.\d{1,6})?$/.test(value),
+  "Enter the yearly rate as a percentage under 1,000, with at most 6 decimal places",
+);
+
+/** Said of terms on any other account, by the service and by the reader of a file. */
+export const LOAN_TERMS_REFUSAL = "Only an account of type Loan has a rate and an installment.";
+
+/**
+ * What a lender says a loan costs. Kept for one projection, of when it ends,
+ * and read by no balance, report or budget. Only an account of type `loan` has
+ * any: the service refuses them on another and clears them when the type changes.
+ */
+export const loanTermsShape = {
+  interestRate: interestRateSchema
+    .optional()
+    .nullable()
+    .describe(
+      'Only on a loan. The yearly interest rate in percent, for example "6.5": the rate on the loan\'s own papers and not the APR, which has fees in it. It works out when the loan ends and changes no balance.',
+    ),
+  loanPayment: positiveDecimalStringSchema
+    .optional()
+    .nullable()
+    .describe(
+      "Only on a loan. What is due each month in principal and interest, as a decimal string, without the tax, insurance or fees collected with it, which pay off none of the loan.",
+    ),
+  loanPaymentExtras: unsignedDecimalString("Enter what else is in it as zero or more")
+    .optional()
+    .nullable()
+    .describe(
+      "Only on a loan. What else is collected each month with loanPayment, such as property tax and insurance, so that the two add up to what the bank shows. It works out nothing.",
+    ),
+  interestCompounding: z
+    .enum(interestCompoundings)
+    .optional()
+    .describe(
+      "Only on a loan. twice_yearly for most Canadian fixed-rate mortgages, and otherwise monthly, which is what it is until somebody says.",
+    ),
+};
+
 export const accountCreateSchema = z.object({
   name: oneLine(
     z.string().trim().min(1, enter("an account name")).max(120, atMost("An account name", 120)),
@@ -1150,7 +1665,7 @@ export const accountCreateSchema = z.object({
     ),
   currency: currencyCodeSchema,
   openingDate: isoDateSchema.describe(
-    "The day this account's history starts. The opening balance is recorded on this date, and transactions before it are not counted in a balance as of a later day.",
+    "The day this account's history starts. It dates the opening balance and nothing else: an entry dated before it is kept and still counts toward every balance.",
   ),
   openingBalance: decimalStringSchema.describe(
     'What the account held on its opening date, as a signed decimal string. Positive for money you hold. NEGATIVE for money you owe, so a credit card with 500 outstanding opens at "-500". Use "0" to start from nothing.',
@@ -1173,6 +1688,7 @@ export const accountCreateSchema = z.object({
     .describe(
       "Whether the money in this account is money the budget is about. On by default, including for credit cards: spending on a card empties an envelope, so leaving cards out would say there is more money to assign than there is. Turn it off for an account the budget should not see, such as a mortgage or a retirement account. It changes no balance and no report — only the figure for what is left to assign.",
     ),
+  ...loanTermsShape,
 });
 
 export const accountUpdateSchema = accountCreateSchema
@@ -1240,6 +1756,31 @@ export const categoryMergeSchema = z.object({
       "Optional. A key you choose to make this merge safe to retry: sending the same key again returns the original result instead of merging twice. Leave it out and the merge behaves as it always has.",
     ),
 });
+
+export const tagUpdateSchema = z
+  .object({
+    name: tagNameSchema.describe(
+      "What the tag is called from now on, on everything that carries it. Refused where another tag here has the name, ignoring case and spacing: merge the two instead.",
+    ),
+    expectedVersion: expectedVersionSchema,
+  })
+  .strict();
+
+export const tagMergeSchema = z
+  .object({
+    sourceTagIds: z
+      .array(uuid())
+      .min(1)
+      .max(100)
+      .describe("The tags to merge away. What carries one of them carries the target instead."),
+    targetTagId: uuid().describe("The tag to keep."),
+    expectedVersions: z
+      .record(z.string(), z.number().int().positive())
+      .describe("The `version` you last read for each source tag, keyed by its id."),
+    targetExpectedVersion: expectedVersionSchema,
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict();
 
 // Payees are intentionally derived from transaction text rather than stored in
 // a separate table. Source names preserve their exact spelling so variants
@@ -1316,7 +1857,7 @@ export const directTransactionCreateSchema = z.object({
 });
 
 export const transactionUpdateSchema = z.object({
-  draft: transactionDraftSchema.describe(
+  draft: editedDraftSchema.describe(
     "The entry itself: what moved, when, between which accounts, and under which category. Amounts are always positive — which way the money went is the draft's `type`.",
   ),
   expectedVersion: expectedVersionSchema,
@@ -1403,7 +1944,7 @@ export const commitStageSchema = z.object({
     .min(1)
     .max(MAX_BULK_SELECTION_ENTRIES)
     .describe(
-      "The staged rows to act on, named explicitly. There is no filter form here: this is all-or-nothing, so the caller says exactly which rows.",
+      "The staged rows to act on, named explicitly. There is no filter form here, so the caller says exactly which rows.",
     ),
   expectedVersions: z
     .record(z.string(), z.number().int().positive())
@@ -1417,13 +1958,27 @@ export const commitStageSchema = z.object({
     .describe(
       "Write rows that look like entries already in the ledger. Leave it false and read the refusal first: the duplicate check is what keeps the same statement from landing twice.",
     ),
+  suggestedCategories: z
+    .record(z.string(), uuid())
+    .optional()
+    .describe(
+      "Categories to file rows under as they are committed, by staged id: the `suggestedCategory.id` each was listed with. Send them only once the person has said to use the suggestions. A row that has one and is not named here is committed with no category.",
+    ),
   dryRun: z
     .boolean()
     .default(false)
     .describe(
-      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
     ),
 });
+
+/** The category a waiting row's payee was last filed under, where nobody has given it one. */
+export type SuggestedCategory = {
+  id: string;
+  name: string;
+  /** How many of the payee's latest entries are filed there: all of those looked at. */
+  entryCount: number;
+};
 
 /**
  * Open, like every other shared schema, and strict only at the tool boundary.
@@ -1442,7 +1997,7 @@ export const bulkDeleteStageSchema = z.object({
     .min(1)
     .max(MAX_BULK_SELECTION_ENTRIES)
     .describe(
-      "The staged rows to act on, named explicitly. There is no filter form here: this is all-or-nothing, so the caller says exactly which rows.",
+      "The staged rows to act on, named explicitly. There is no filter form here, so the caller says exactly which rows.",
     ),
   expectedVersions: z
     .record(z.string(), z.number().int().positive())
@@ -1456,7 +2011,7 @@ export const bulkDeleteStageSchema = z.object({
     .boolean()
     .default(false)
     .describe(
-      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+      "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
     ),
 });
 
@@ -1471,6 +2026,22 @@ export const dateRangeSchema = z.object({
     ),
 });
 
+/** What the figures for a loan are asked about, beside the loan itself. */
+export const loanQuerySchema = z
+  .object({
+    date: isoDateSchema
+      .optional()
+      .describe(
+        "The day to work out one month's interest for, on what is owed that day. Today when left out. When the loan ends is always worked out from today.",
+      ),
+    exceptTransactionId: uuid()
+      .optional()
+      .describe(
+        "A transaction to leave out of what is owed on that day: the one being changed, whose own principal is already in the books.",
+      ),
+  })
+  .strict();
+
 /**
  * How far apart two dates can be and still describe the same money moving.
  *
@@ -1481,15 +2052,39 @@ export const dateRangeSchema = z.object({
  */
 export const LIKELY_DUPLICATE_DAYS = 3;
 
+/**
+ * How far apart the two halves of one transfer may be.
+ *
+ * Wider than the window above, because it is two banks rather than one bank and
+ * a person: a card payment leaves on a Friday, and the card posts it after the
+ * weekend and whatever days it takes to clear.
+ */
+export const TRANSFER_MATCH_DAYS = 10;
+
+/** The pages a set of filters can be saved from. */
+export const savedFilterPages = ["transactions", "reports"] as const;
+export type SavedFilterPage = (typeof savedFilterPages)[number];
+
 export const reportNames = [
   "net-worth",
   "income-expense",
   "categories",
+  "tags",
   "cash-flow",
   "balance-sheet",
   "trial-balance",
 ] as const;
 export type ReportName = (typeof reportNames)[number];
+
+/**
+ * The reports made of income and spending rather than of what accounts hold.
+ * A tag says something about an entry, so it narrows these and no others, and
+ * these are the ones with entries behind each figure.
+ */
+export const flowReportNames = ["income-expense", "categories", "tags"] as const;
+export type FlowReportName = (typeof flowReportNames)[number];
+export const isFlowReport = (name: string): name is FlowReportName =>
+  flowReportNames.includes(name as FlowReportName);
 
 export const reportBuckets = ["none", "week", "month", "quarter", "year"] as const;
 export type ReportBucket = (typeof reportBuckets)[number];
@@ -1515,6 +2110,14 @@ export const budgetPeriodUnits = [
   "year",
 ] as const satisfies readonly ReportBucket[];
 export type BudgetPeriodUnit = (typeof budgetPeriodUnits)[number];
+
+/** What a budget is about, which is one of the two and never both. */
+export const budgetSubjectKinds = ["category", "group"] as const;
+export type BudgetSubjectKind = (typeof budgetSubjectKinds)[number];
+
+/** Where a budget period stands against today, in its owner's timezone. */
+export const budgetPeriodStates = ["finished", "running", "later"] as const;
+export type BudgetPeriodState = (typeof budgetPeriodStates)[number];
 
 /**
  * Whether a group's budget stands on its own or is what its members add up to.
@@ -1600,6 +2203,14 @@ const budgetAmountSchema = unsignedDecimalString(
   "A budget cannot be negative. Use zero to budget nothing.",
 ).describe(DECIMAL_DESCRIPTION);
 
+/**
+ * How a date somebody sends names a period. Said wherever one is taken, because
+ * the answers hold two dates for each and only one of them is safe to send back
+ * for a person whose months start on another day.
+ */
+const PERIOD_NAMED_BY =
+  "The first of a calendar month names that month, which is the periodStart every answer gives. Any other day names the period it falls in, by the days this person's months start on.";
+
 const budgetTarget = {
   categoryId: uuid()
     .optional()
@@ -1643,6 +2254,17 @@ const queryBoolean = (whenAbsent: boolean) =>
     .default(whenAbsent);
 
 export const queryBooleanSchema = queryBoolean(false);
+
+/**
+ * One added after a release has shipped, to something that is hashed whole.
+ *
+ * A list's cursor and a request sent again under its key are both recognized by
+ * a hash of the parsed filter, so a field that is `false` where the last release
+ * had no such field makes every one of them a different filter: a walk begun on
+ * the last release was refused on its next page, and so was the retry of a mass
+ * edit that had gone through. Absent says the same thing and hashes as it did.
+ */
+const laterQueryBoolean = queryBooleanSchema.transform((on) => on || undefined);
 
 /**
  * What a budget does with the difference at the end of a period.
@@ -1719,7 +2341,17 @@ const budgetCarry = {
     .nullable()
     .optional()
     .describe(
-      "The date the target amount is needed by. Requires targetAmount. Once the fund is full, or the date has passed, the amount for each period is nothing.",
+      "The day the target amount is needed by, and with targetRepeatMonths one of the days it is needed by, which the others are counted from and which may be past. Always a day, the first of a month as well. Requires targetAmount. Once the fund is full, or its only date has passed, the amount for each period is nothing.",
+    ),
+  targetRepeatMonths: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_TARGET_REPEAT_MONTHS)
+    .nullable()
+    .optional()
+    .describe(
+      "How many months lie between one bill and the next, for a fund whose bill comes back: 12 for a yearly insurance bill, 6 for one twice a year. Requires targetAmount and targetDate, which is then a date it is due. It has to be longer than the budget's own period: 2 or more for a monthly budget, 6 for a quarterly one, 24 for a yearly one, 1 for a weekly one. Later dates are worked out when they are read. What is left after a bill counts toward the next, a shortfall is added to it, and a bill that comes early or late is settled against the date it is nearest. Null, or left out on a create, saves up once and stops.",
     ),
 };
 
@@ -1741,6 +2373,7 @@ type BudgetCarryFields = {
   rolloverCap?: string | null | undefined;
   targetAmount?: string | null | undefined;
   targetDate?: string | null | undefined;
+  targetRepeatMonths?: number | null | undefined;
 };
 
 /** Zero or below, read off the text rather than by parsing to a float. */
@@ -1771,6 +2404,16 @@ const targetIsPositive = (value: BudgetCarryFields) =>
 const targetIsPositiveMessage = {
   message: "A sinking fund's target has to be more than nothing.",
   path: ["targetAmount"],
+};
+
+// Read on a create alone. A patch may name the repeat by itself, about a fund
+// that is already there, and the service checks the two together.
+const repeatHasTarget = (value: BudgetCarryFields) =>
+  value.targetRepeatMonths == null || value.targetAmount != null;
+const repeatHasTargetMessage = {
+  message:
+    "How often it comes round is about something being saved for. Send targetAmount and targetDate with it.",
+  path: ["targetRepeatMonths"],
 };
 
 const capIsNotNegative = (value: BudgetCarryFields) =>
@@ -1852,14 +2495,12 @@ export const budgetPlanCreateSchema = z
   .object({
     ...budgetTarget,
     amount: budgetAmountSchema,
-    activeFrom: isoDateSchema.describe(
-      "The first period the budget covers: any day in it, and the period it falls in is the one that starts the budget.",
-    ),
+    activeFrom: isoDateSchema.describe(`The first period the budget covers. ${PERIOD_NAMED_BY}`),
     activeTo: isoDateSchema
       .nullable()
       .optional()
       .describe(
-        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Present and null ends an open-ended budget; absent leaves whatever is there alone.",
+        "The last period this budget applies to, named as activeFrom is, and the budget covers the whole of it. Null or left out, the budget keeps running.",
       ),
     ...budgetCarry,
     ...budgetRule,
@@ -1872,6 +2513,7 @@ export const budgetPlanCreateSchema = z
   .refine(carryHalves, carryHalvesMessage)
   .refine(sinkingFundRolls, sinkingFundRollsMessage)
   .refine(targetIsPositive, targetIsPositiveMessage)
+  .refine(repeatHasTarget, repeatHasTargetMessage)
   .refine(capIsNotNegative, capIsNotNegativeMessage)
   .refine(oneRuleAtMost, oneRuleAtMostMessage)
   .refine(percentagesAreNumbers, percentagesAreNumbersMessage)
@@ -1904,18 +2546,22 @@ function decimalLessThan(left: string, right: string) {
  * none of these rules, and a rule the preview did not know is a part the
  * server refuses after the page said it was ready (`AGENTS.md`: a rule the
  * browser previews and the server enforces has to be one function). The rule
- * left to the service alone is a fund's target date, which is snapped to a
- * period by the database before it is compared.
+ * left to the service alone is a fund's target date, which is compared with the
+ * start of the window as a period.
  */
 export function budgetPlanRefusal(input: {
+  periodUnit: BudgetPeriodUnit;
   amount: string;
   rollover: boolean;
   rolloverCap: string | null;
   targetAmount: string | null;
+  targetRepeatMonths: number | null;
   priority: number;
   isGroup: boolean;
 }): { message: string; field?: string } | null {
   const isFund = input.targetAmount !== null;
+  const repeat = repeatRefusal(input);
+  if (repeat !== null) return { message: repeat, field: "targetRepeatMonths" };
   // Refused rather than ignored. A fund works out each period's figure from
   // what is left to save, so an amount beside it is a number nothing reads —
   // and a number nothing reads on a budget page is a number somebody will
@@ -1963,20 +2609,33 @@ export const budgetPlanUpdateSchema = z
     amount: budgetAmountSchema.optional(),
     activeFrom: isoDateSchema
       .optional()
-      .describe("Moves the first period the budget covers. Left out, the start stays where it is."),
-    // Present and null ends the plan, absent leaves it alone. The distinction
-    // is the one the templates already draw, so it reads the same way here.
+      .describe(
+        `Moves the first period the budget covers. Left out, the start stays where it is. ${PERIOD_NAMED_BY}`,
+      ),
+    // Present and null takes the end off the plan, absent leaves it alone. The
+    // distinction is the one the templates already draw, so it reads the same
+    // way here.
     activeTo: isoDateSchema
       .nullable()
       .optional()
       .describe(
-        "The last period this budget applies to, named by any date inside it: the value is snapped back to that period's first day, and the budget covers the whole of it. Present and null ends an open-ended budget; absent leaves whatever is there alone.",
+        "The last period this budget applies to, named as activeFrom is, and the budget covers the whole of it. Null removes the end, so the budget keeps running; left out, whatever is there stays.",
       ),
     ...budgetCarry,
     ...budgetRule,
+    appliesFrom: isoDateSchema
+      .optional()
+      .describe(
+        "Make the change from this period on, named as activeFrom is, and leave the periods before it, and what they carry, as they were. The period under way or a later one. The budget ends at the period before, and another takes over with the change made and everything else kept, its end date included; the answer is that one, which has an id of its own. Left out, the change is to every period the budget covers, finished ones too.",
+      ),
     expectedVersion: expectedVersionSchema,
   })
   .strict()
+  .refine((value) => value.appliesFrom === undefined || value.activeFrom === undefined, {
+    message:
+      "appliesFrom says which periods the change is about, and activeFrom moves where the whole budget starts. Send one of them.",
+    path: ["appliesFrom"],
+  })
   // The same four rules as a create, and they read the patch rather than the
   // row: a field left out keeps what the row already had, so the service fills
   // the gaps from the stored plan and re-checks the pair. What is caught here
@@ -1995,9 +2654,7 @@ export const budgetPlanUpdateSchema = z
 export const budgetEntrySetSchema = z
   .object({
     ...budgetTarget,
-    periodStart: isoDateSchema.describe(
-      "Any day in the period this amount is for; it is stored as that period's first day.",
-    ),
+    periodStart: isoDateSchema.describe(`The period this amount is for. ${PERIOD_NAMED_BY}`),
     amount: budgetAmountSchema,
     // Absent on the first set, required to change one that is already there.
     expectedVersion: expectedVersionSchema.optional(),
@@ -2036,6 +2693,137 @@ export const budgetReportQuerySchema = z
     includeUnbudgeted: queryBoolean(true).describe(
       "Include categories with no budget set, so spending that nobody planned for is visible rather than quietly absent. Their limit comes back null.",
     ),
+  })
+  .strict();
+
+/** The most budgets one request sets up, which is what one transaction may write. */
+export const MAX_BUDGETS_AT_ONCE = 500;
+
+/** Several standing budgets made together or not at all. */
+export const budgetPlanBulkCreateSchema = z
+  .object({
+    budgets: z
+      .array(budgetPlanCreateSchema)
+      .min(1, "Name at least one budget to create.")
+      .max(MAX_BUDGETS_AT_ONCE, `At most ${MAX_BUDGETS_AT_ONCE} budgets are created at once.`)
+      .describe(
+        "The budgets to create, each as `create_budget_plan` takes one. All of them are created or none is, and a refusal names the one it is about.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict();
+
+/**
+ * Planned money moved from one budget to another for one period.
+ *
+ * It says what moves and not what each side is to be, so nothing a page read a
+ * minute ago is written over: both sides are worked out from what they are when
+ * it arrives. That is what an expected version would have been for.
+ */
+export const budgetMoveCreateSchema = z
+  .object({
+    fromCategoryId: uuid()
+      .optional()
+      .describe("The category whose budget the amount comes out of. Send this or fromGroupId."),
+    fromGroupId: uuid()
+      .optional()
+      .describe(
+        "The group whose own budget the amount comes out of. Send this or fromCategoryId. A group budgeted as whatever its categories add up to has nothing of its own to move.",
+      ),
+    toCategoryId: uuid()
+      .optional()
+      .describe("The category whose budget the amount goes to. Send this or toGroupId."),
+    toGroupId: uuid()
+      .optional()
+      .describe("The group whose own budget the amount goes to. Send this or toCategoryId."),
+    currency: currencyCodeSchema.describe("The one currency both budgets are in."),
+    periodUnit: z
+      .enum(budgetPeriodUnits)
+      .default("month")
+      .describe("The one period length both budgets are set by."),
+    periodStart: isoDateSchema.describe(
+      `The period to move it in. ${PERIOD_NAMED_BY} Only that period changes: each side gets an amount of its own for it, and the standing budgets are left as they are.`,
+    ),
+    amount: unsignedDecimalString("Amount must be greater than zero")
+      .refine((value) => !/^0+(\.0*)?$/.test(value), "Amount must be greater than zero")
+      .describe(
+        "How much moves, as a decimal string greater than zero. At most what the budget it comes from plans for the period: a budget cannot plan less than nothing, and what an earlier period left over is not part of the plan.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict()
+  .refine((value) => (value.fromCategoryId == null) !== (value.fromGroupId == null), {
+    message: "Name the budget the amount comes from: one of fromCategoryId and fromGroupId.",
+    path: ["fromCategoryId"],
+  })
+  .refine((value) => (value.toCategoryId == null) !== (value.toGroupId == null), {
+    message: "Name the budget the amount goes to: one of toCategoryId and toGroupId.",
+    path: ["toCategoryId"],
+  })
+  .refine(
+    (value) =>
+      (value.fromCategoryId ?? value.fromGroupId) !== (value.toCategoryId ?? value.toGroupId),
+    { message: "Choose two different budgets to move an amount between.", path: ["toCategoryId"] },
+  );
+
+export const budgetMovesQuerySchema = z
+  .object({
+    periodUnit: z
+      .enum(budgetPeriodUnits)
+      .default("month")
+      .describe("Moves between budgets of this period length."),
+    start: isoDateSchema
+      .optional()
+      .describe("Any day in the first period to list. Left out, the list starts at this period."),
+    end: isoDateSchema
+      .optional()
+      .describe("Any day in the last period to list. Left out, it has no end."),
+    cursor: z
+      .string()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe("Resume token from a previous page, taken from `nextCursor`."),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .default(50)
+      .describe("Moves per page, 1 to 200. Defaults to 50."),
+  })
+  .strict();
+
+/**
+ * The years a year of budgets is laid out for. A date before or after them is a
+ * typo, and laying one out would ask for the hundred and twenty years before it
+ * or for the day after the last there is.
+ */
+export const BUDGET_YEARS = { first: 1000, last: 9998 } as const;
+
+export const budgetYearQuerySchema = z
+  .object({
+    year: z.coerce
+      .number()
+      .int()
+      .min(BUDGET_YEARS.first)
+      .max(BUDGET_YEARS.last)
+      .optional()
+      .describe(
+        "The year to lay out, for example 2026: its twelve months, January to December, by the days this person's months start on. Left out, it is the one under way.",
+      ),
+    includeUnbudgeted: queryBoolean(true).describe(
+      "Include categories with no budget that were spent on, with nothing planned beside what they cost. Turn it off to see the budgets alone.",
+    ),
+  })
+  .strict();
+
+export const scheduledSpendingQuerySchema = z
+  .object({
+    periodUnit: z
+      .enum(budgetPeriodUnits)
+      .default("month")
+      .describe("The length of the period under way to look at the rest of."),
   })
   .strict();
 
@@ -2099,8 +2887,13 @@ const MAX_FORECAST_LOOKBACK = 12;
  * A recurrence is a dated intention with an amount, so it projects directly. A
  * budget is what a period intends to spend, which overlaps whatever recurrences
  * already cover it — projecting both would spend the rent twice. So the default
- * is the recurrences alone, and the other basis adds only the part of each
- * category's budget its recurrences do not already account for.
+ * is the recurrences, and the other bases add only the part of a budget or of an
+ * average that nothing dated already accounts for.
+ *
+ * Entries already in the books and dated after today are counted under every
+ * one of these rather than being a basis of their own: they are commitments
+ * somebody has written down, and there is no reading of "what the balances do
+ * next" in which they do not happen.
  */
 export const forecastBases = [
   "recurring",
@@ -2130,7 +2923,7 @@ export const forecastQuerySchema = z
       .enum(forecastBases)
       .default("recurring")
       .describe(
-        'What the projected balance is worked out from. "recurring" uses the dated recurrences alone. "recurring_and_budgets" also adds the part of each category\'s budget that its recurrences do not already cover, which is the pessimistic reading and the more useful one for a month with a lot of discretionary spending. "recurring_and_history" instead adds what this ledger typically does — the average of recent finished periods, per category for spending and in total for income, less whatever a recurrence already accounts for — which is the only basis that says anything at all about a ledger with no recurrences and no budgets. Budgeted figures are reported either way.',
+        'What the projected balance is worked out from. Every basis counts the entries already in the books and dated after today. "recurring" adds the dated recurrences and nothing else. "recurring_and_budgets" also adds the part of each budget, a category\'s or a group\'s, that neither of those already covers, which is the pessimistic reading and the more useful one for a month with a lot of discretionary spending. "recurring_and_history" instead adds what this ledger typically does — the average of recent finished periods, per category for spending and in total for income, less whatever the period already holds — which is the only basis that says anything at all about a ledger with nothing dated ahead and no budgets. Budgeted figures are reported either way.',
       ),
     lookback: z.coerce
       .number()
@@ -2139,7 +2932,7 @@ export const forecastQuerySchema = z
       .max(MAX_FORECAST_LOOKBACK)
       .default(3)
       .describe(
-        'How many finished periods "recurring_and_history" averages over. The current period is never one of them: a period is not part of its own average, or the figure would chase the spending it is meant to be predicting. Ignored by the other two bases.',
+        'How many finished periods "recurring_and_history" averages over, or as many as this ledger has existed for when that is fewer. A period in which nothing was spent counts as one. The current period is never one of them: a period is not part of its own average, or the figure would chase the spending it is meant to be predicting. Ignored by the other two bases.',
       ),
   })
   .strict();
@@ -2153,14 +2946,51 @@ export const MAX_REGISTER_ENTRIES = 10_000;
 
 export const reportNameSchema = z.enum(reportNames).describe("Which report to run.");
 
+/** What a report can be set beside. One value today, named so there can be another. */
+const reportComparisons = ["previous-year"] as const;
+
+const reportAccountsSchema = accountSetSchema.describe(
+  "Only these accounts. Income and spending count on the account the money moved through, so reports of several sets of accounts add up to the report of them all. Left out, every account.",
+);
+const reportTagsSchema = tagSetSchema.describe(
+  "Only entries carrying any of these tags, on the entry or on that part of a split. Only for income-expense, categories and tags: a balance is not made of tagged entries.",
+);
+
 export const reportQuerySchema = dateRangeSchema.extend({
   report: reportNameSchema,
+  accountIds: reportAccountsSchema,
+  tagIds: reportTagsSchema,
+  compare: z
+    .enum(reportComparisons)
+    .optional()
+    .describe(
+      "Sets each column beside the same days a year before, as previousValues, previousTotal and previousTotals. Refused with weekly columns, which fall on different days from one year to the next.",
+    ),
   bucket: z
     .enum(reportBuckets)
     .optional()
     .describe(
-      "Group the report into one column per week, month, quarter or year, or into a single column with none. Left out, each report has its own default: by month for net-worth, income-expense and cash-flow, and one column for categories, balance-sheet and trial-balance. A range needing more than 600 columns is refused; ask for a coarser bucket.",
+      "Group the report into one column per week, month, quarter or year, or into a single column with none. Left out, each report has its own default: by month for net-worth, income-expense and cash-flow, and one column for categories, tags, balance-sheet and trial-balance. Months, quarters and years are the person's own, from the day their months start on. A range needing more than 600 columns is refused; ask for a coarser bucket.",
     ),
+});
+
+export const reportEntriesQuerySchema = dateRangeSchema.extend({
+  report: z
+    .enum(flowReportNames)
+    .describe("Which report the figure is on: income-expense, categories or tags."),
+  row: z
+    .string()
+    .regex(
+      /^(?:income|expense)(?::(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|uncategorized|untagged))?$/,
+      "A row is named by its key, as the report returns it",
+    )
+    .optional()
+    .describe(
+      'One row of the report, by the `key` it came with, such as "expense" or "expense:" and a category\'s id. Left out, the entries behind every row.',
+    ),
+  currency: currencyCodeSchema.optional().describe("Only figures in this currency."),
+  accountIds: reportAccountsSchema,
+  tagIds: tagSetSchema.describe("Only entries carrying any of these tags, as on the report."),
 });
 
 export const sortDirections = ["asc", "desc"] as const;
@@ -2173,6 +3003,8 @@ export type TransactionSortField = (typeof transactionSortFields)[number];
 /** Same rule for the staged queue. */
 const stageSortFields = ["date", "payee", "account", "category", "status", "amount"] as const;
 export type StageSortField = (typeof stageSortFields)[number];
+
+const clientIdSchema = z.string().trim().min(1).max(200);
 
 /**
  * The audit log's own two parameters, which were the one list contract this
@@ -2208,6 +3040,12 @@ export const auditListQuerySchema = z.object({
     .max(200)
     .default(50)
     .describe("Rows per page, 1 to 200. Defaults to 50."),
+  clientId: clientIdSchema
+    .optional()
+    .describe("Only what one connected agent did, by its clientId in `list_connected_agents`."),
+  transactionId: uuid()
+    .optional()
+    .describe("Only one transaction's history, with that of the staged row it was committed from."),
 });
 
 export const listQuerySchema = dateRangeSchema.extend({
@@ -2251,7 +3089,16 @@ export const listQuerySchema = dateRangeSchema.extend({
     .default(50)
     .describe("Rows per page, 1 to 200. Defaults to 50."),
   accountId: uuid().optional().describe("Only rows touching this account."),
+  accountIds: accountSetSchema.describe(
+    "Only rows touching any of these accounts. Beside categoryId or uncategorized, only the account an entry is on and not one a part of its split is in, which is how the reports count it.",
+  ),
   categoryId: uuid().optional().describe("Only rows filed under this category."),
+  uncategorized: laterQueryBoolean.describe(
+    "Only rows nobody has filed: a deposit or withdrawal with no category, or a split with a part that has none. A transfer is never one, because it is filed under nothing, and neither is a balance adjustment, which is waiting for no category. False, or left out, narrows nothing.",
+  ),
+  tagIds: tagSetSchema.describe(
+    "Only rows carrying any of these tags, on the entry or on one part of a split. Beside categoryId or uncategorized, on the part that is filed so.",
+  ),
   templateId: uuid()
     .optional()
     .describe(
@@ -2277,6 +3124,143 @@ export const listQuerySchema = dateRangeSchema.extend({
   includeDeleted: queryBooleanSchema.describe(
     "Show entries that have been deleted. A deleted entry is not erased — its reversal is posted, so it already nets to zero — and it stays visible here so it can be restored.",
   ),
+});
+
+/** The most filters one person may save. */
+export const MAX_SAVED_FILTERS = 100;
+
+/**
+ * What a saved filter can open on Reports: each report, and the two pages made
+ * from more than one of them.
+ */
+export const savedReportViews = [...reportNames, "year-summary", "account-statement"] as const;
+export type SavedReportView = (typeof savedReportViews)[number];
+
+const savedRange = {
+  preset: z
+    .enum(datePresets)
+    .exclude(["custom"])
+    .optional()
+    .describe(
+      "A range by name, kept as the name: a filter saved with this-month shows whichever month it is opened in. Send this or start and end, not both. None of the three is all time.",
+    ),
+  start: isoDateSchema.optional().describe("The first day, for a range that stays where it is."),
+  end: isoDateSchema.optional().describe("The last day, for a range that stays where it is."),
+  accountIds: accountSetSchema.describe("Only these accounts. Left out, every account."),
+  tagIds: tagSetSchema.describe(
+    "Only entries carrying any of these tags. On reports, only income-expense, categories, tags and year-summary take them.",
+  ),
+};
+const savedTransactionFields = {
+  search: listQuerySchema.shape.search,
+  type: listQuerySchema.shape.type,
+  uncategorized: z
+    .boolean()
+    .optional()
+    .describe("Only entries with no category, or with a part of a split that has none."),
+  includeDeleted: z.boolean().optional().describe("Show deleted entries too."),
+  sort: z.enum(transactionSortFields).optional().describe("Which column to order by."),
+  direction: z.enum(sortDirections).optional().describe("Ascending or descending."),
+};
+const savedReport = z
+  .enum(savedReportViews)
+  .describe(
+    "Which report it opens, and required on reports. year-summary is the categories report in one column with the entries behind it, and account-statement is one account's, named in accountIds.",
+  );
+const savedReportFields = {
+  bucket: reportQuerySchema.shape.bucket,
+  compare: reportQuerySchema.shape.compare,
+  includeArchived: z.boolean().optional().describe("Count or list archived accounts too."),
+};
+
+const oneRange = (filters: { preset?: unknown; start?: string; end?: string }) =>
+  filters.preset === undefined || (filters.start === undefined && filters.end === undefined);
+const oneRangeOnly = {
+  message: "Name a range or give its days, not both",
+  path: ["preset"],
+};
+/** Why weekly columns take no year before, said where a report is run and where one is saved. */
+export const NO_WEEKLY_COMPARISON =
+  "Weeks fall on different days from one year to the next. Group by month, quarter or year to compare with the year before.";
+const inOrder = (filters: { start?: string; end?: string }) =>
+  !(filters.start && filters.end && filters.start > filters.end);
+const inOrderOnly = {
+  message: "Start date must be on or before end date",
+  path: ["start"],
+};
+const takesTags = (report: SavedReportView) => report === "year-summary" || isFlowReport(report);
+
+/**
+ * What each page can be narrowed by, which is what a filter on it may hold. A
+ * field the page has no control for is refused here, or a filter an agent saved
+ * would open as something wider than its name.
+ */
+export const savedFilterSchemas = {
+  transactions: z
+    .object({ ...savedRange, ...savedTransactionFields })
+    .strict()
+    .refine(oneRange, oneRangeOnly)
+    .refine(inOrder, inOrderOnly),
+  reports: z
+    .object({ ...savedRange, report: savedReport, ...savedReportFields })
+    .strict()
+    .refine(oneRange, oneRangeOnly)
+    .refine(inOrder, inOrderOnly)
+    .refine((filters) => !filters.compare || filters.bucket !== "week", {
+      message: NO_WEEKLY_COMPARISON,
+      path: ["compare"],
+    })
+    .refine((filters) => !filters.tagIds || takesTags(filters.report), {
+      message: "This report is about what accounts hold, and a tag is on an entry",
+      path: ["tagIds"],
+    }),
+} as const;
+
+/**
+ * Both pages' fields in one object, for the shape a client is told. Which of
+ * them the named page takes is settled by the schema above.
+ */
+export const savedFilterFieldsSchema = z
+  .object({
+    ...savedRange,
+    ...savedTransactionFields,
+    report: savedReport.optional(),
+    ...savedReportFields,
+  })
+  .strict();
+export type SavedFilterFields = z.infer<typeof savedFilterFieldsSchema>;
+
+const savedFilterName = oneLine(
+  z.string().trim().min(1, enter("a name")).max(80, atMost("A name", 80)),
+);
+const savedFilterFields = savedFilterFieldsSchema.describe(
+  "What it narrows by. On transactions: search, type, uncategorized, includeDeleted, sort and direction. On reports: report, bucket, compare and includeArchived. On either: a range, accountIds and tagIds.",
+);
+
+export const savedFilterCreateSchema = z
+  .object({
+    page: z.enum(savedFilterPages).describe("The page it opens: transactions or reports."),
+    name: savedFilterName.describe(
+      "What it is called, for example Business this quarter. Two on one page cannot share a name, ignoring case and spacing.",
+    ),
+    filters: savedFilterFields,
+  })
+  .strict();
+
+export const savedFilterUpdateSchema = z
+  .object({
+    name: savedFilterName.optional().describe("A new name. Left alone if absent."),
+    filters: savedFilterFields
+      .optional()
+      .describe(
+        "What it narrows by from now on, whole: a field left out is one it no longer has. Left alone if absent.",
+      ),
+    expectedVersion: expectedVersionSchema,
+  })
+  .strict();
+
+export const savedFilterListQuerySchema = z.object({
+  page: z.enum(savedFilterPages).optional().describe("Only filters on this page."),
 });
 
 // Bulk filter selections deliberately omit pagination. They describe the
@@ -2397,6 +3381,49 @@ export const bulkTransactionFilterSelectionRequestSchema = z
     }
   });
 
+const countedIn = {
+  statement: z
+    .boolean()
+    .optional()
+    .describe("Whether a finished reconciliation of this account has it ticked, whatever its day."),
+  stated: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether it was in the books when the balance last set without a statement was set. That balance counts everything dated before its day, and of its own day only what was there then.",
+    ),
+};
+
+export const countedInSchema = z.object(countedIn).strict();
+export const entryCountedInSchema = z.object({ accountId: uuid(), ...countedIn });
+
+export const accountDatesSchema = z
+  .object({
+    accountId: uuid(),
+    earliest: isoDateSchema,
+    latest: isoDateSchema,
+    part: z
+      .literal(true)
+      .optional()
+      .describe(
+        "These are parts of splits on another account. Giving the entries another account leaves the parts where they are.",
+      ),
+    countedIn: countedInSchema
+      .optional()
+      .describe(
+        "What the balances last agreed on this account had of these entries. Ones that differ in it are listed apart.",
+      ),
+  })
+  .strict();
+
+/** What a write did that somebody may not have meant. Never a refusal: it is written all the same. */
+export const warningsSchema = z
+  .array(z.string())
+  .optional()
+  .describe(
+    "Said only where this changed what an account held on a day somebody had reconciled it to, or set its balance for. The change is made: tell the person, in these words.",
+  );
+
 export const bulkTransactionSelectionSnapshotSchema = z
   .object({
     count: z.number().int().nonnegative(),
@@ -2406,6 +3433,21 @@ export const bulkTransactionSelectionSnapshotSchema = z
     transferCount: z.number().int().nonnegative(),
     splitCount: z.number().int().nonnegative(),
     currencies: z.array(currencyCodeSchema),
+    frozenCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .describe(
+        "How many of them are on an account the plan has frozen. A bulk edit or delete is refused whole while this is above zero.",
+      ),
+    frozenAccounts: z
+      .array(z.object({ id: uuid(), name: z.string() }).strict())
+      .describe("The frozen accounts those are on."),
+    accountDates: z
+      .array(accountDatesSchema)
+      .describe(
+        "The accounts they are on, with the first and last day on each. An edit or a delete reaching back to a day an account was reconciled to changes what it held then.",
+      ),
   })
   .strict();
 
@@ -2425,7 +3467,7 @@ const bulkTransactionPatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "Files every selected entry under this category, or under none when null. A selection holding a split is refused, and so is a category whose kind runs against an entry's direction: that would make those entries refunds for rows nobody looked at.",
+        "Files every selected entry under this category, or under none when null. A transfer is filed under nothing and is left as it is. A selection holding a split is refused, and so is a category whose kind runs against an entry's direction: that would make those entries refunds for rows nobody looked at.",
       ),
     accountId: uuid()
       .optional()
@@ -2452,6 +3494,7 @@ const bulkTransactionPatchSchema = z
       .describe(
         "Flips every selected entry between deposit and withdrawal, keeping its amount and carrying its account to the side the new type reads. A selection holding a transfer or a split is refused: flipping direction under several legs would make every one a refund.",
       ),
+    ...bulkTagFields,
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -2464,7 +3507,7 @@ export const bulkTransactionEditSchema = z
       "Which rows to act on: either an explicit list with the version you read for each, or a filter plus the count and fingerprint a preview handed back. The filter form is refused if the matching set changed since the preview, so a row somebody added in between is never swept up silently.",
     ),
     patch: bulkTransactionPatchSchema.describe(
-      "The fields to set on every row in the selection. A key left out is left alone; a key set to null clears it. An empty string is refused rather than read as a clear, because the two mean different things and only one of them is ever what somebody meant.",
+      "The fields to set on every row in the selection. A key left out is left alone, and null clears one. In description and notes an empty string clears as well, on every row, so leave the key out to keep what is there. Anywhere else an empty string is refused.",
     ),
     idempotencyKey: idempotencyKeySchema,
     allowDuplicates: z
@@ -2477,7 +3520,7 @@ export const bulkTransactionEditSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -2493,7 +3536,7 @@ export const bulkTransactionDeleteSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -2526,6 +3569,7 @@ export const bulkTransactionEditResultSchema = z
     currencies: z.array(currencyCodeSchema),
     itemsTruncated: z.boolean(),
     items: z.array(bulkTransactionEditItemSchema),
+    warnings: warningsSchema,
   })
   .strict();
 
@@ -2536,6 +3580,312 @@ export type BulkTransactionSelectionSnapshot = z.infer<
 export type BulkTransactionPatch = z.infer<typeof bulkTransactionPatchSchema>;
 export type BulkTransactionEditInput = z.infer<typeof bulkTransactionEditSchema>;
 export type BulkTransactionEditResult = z.infer<typeof bulkTransactionEditResultSchema>;
+
+/**
+ * A change to what is already in the books, written down for a person to decide.
+ *
+ * A staged row is a new entry waiting; this is everything else `ledger:stage`
+ * may suggest. Each kind is one of the direct writes and holds that write's own
+ * request, so committing one is making the same call. It is never edited, which
+ * is why it has no version: a different change is a different proposal.
+ */
+export const proposalKinds = [
+  "update_transaction",
+  "bulk_edit_transactions",
+  "bulk_delete_transactions",
+  "merge_categories",
+  "merge_payees",
+  "join_transfer",
+] as const;
+type ProposalKind = (typeof proposalKinds)[number];
+
+/** How many may wait at once, as templates and recurring transactions are capped. */
+export const MAX_PROPOSALS = 200;
+/**
+ * As many as one transaction may write, so that a proposal is committed whole or
+ * not at all. A larger change is several proposals.
+ */
+export const MAX_PROPOSAL_ROWS = 500;
+
+const proposalCommon = {
+  note: freeText(z.string().trim().max(1_000, atMost("A note", 1_000)))
+    .optional()
+    .nullable()
+    .transform((value) => value || null)
+    .describe(
+      "Why, for whoever decides: what you noticed and what you are unsure of. They see it beside the change, and it is the only thing they have if they were not part of this conversation.",
+    ),
+  idempotencyKey: idempotencyKeySchema,
+};
+
+export const proposeTransactionUpdateSchema = z
+  .object({
+    transactionId: uuid().describe("The committed transaction to change, by its `id`."),
+    expectedVersion: expectedVersionSchema,
+    draft: editedDraftSchema.describe(
+      "The entry as it should end up, whole: a field left out is cleared rather than kept, but for its tags, links, adjustment and destinationExternalId, so start from what you read. To take one of those off, send an empty list for the first two, false, or null. Amounts are always positive — which way the money went is the draft's `type`.",
+    ),
+    ...proposalCommon,
+  })
+  .strict();
+
+const proposalSelectionSchema = bulkTransactionSelectionSchema.describe(
+  `Which rows the change is about, at most ${MAX_PROPOSAL_ROWS}: either an explicit list with the version you read for each, or a filter plus the count and fingerprint a preview handed back. A filter is resolved now, so a row that comes to match it later is not part of the proposal.`,
+);
+
+export const proposeBulkEditSchema = z
+  .object({
+    selection: proposalSelectionSchema,
+    patch: bulkTransactionPatchSchema.describe(
+      "The fields to set on every row in the selection. A key left out is left alone; a key set to null clears it.",
+    ),
+    ...proposalCommon,
+  })
+  .strict();
+
+export const proposeBulkDeleteSchema = z
+  .object({ selection: proposalSelectionSchema, ...proposalCommon })
+  .strict();
+
+export const proposeCategoryMergeSchema = categoryMergeSchema
+  .omit({ idempotencyKey: true })
+  .extend(proposalCommon)
+  .strict();
+
+export const proposePayeeMergeSchema = z
+  .object({
+    sourcePayees: payeeMergeSchema.shape.sourcePayees,
+    targetPayee: payeeMergeSchema.shape.targetPayee,
+    ...proposalCommon,
+  })
+  .strict();
+
+/** One of the two records a transfer is made of, as it was last read. */
+const transferHalfFields = {
+  kind: z
+    .enum(duplicateSideKinds)
+    .describe(
+      "Whether the other half is still waiting in the queue (staged) or already in the books (committed).",
+    ),
+  id: uuid().describe("The other half: a staged row's id or a transaction's, as `kind` says."),
+};
+
+const joinTransferFields = {
+  stagedId: uuid().describe(
+    "One half: a deposit or a withdrawal waiting in the queue. Or a waiting split with a part in another account, where the other record is that account's own line for the part.",
+  ),
+  expectedVersion: expectedVersionSchema,
+  other: z
+    .object({ ...transferHalfFields, expectedVersion: expectedVersionSchema })
+    .strict()
+    .describe(
+      "The other half, on another account and the other way around. Or, for a line that is one part of a split, the split: it is kept as it is and the line goes into that part.",
+    ),
+};
+
+/** Two records of one transfer made into that transfer. */
+export const joinTransferSchema = z.object({
+  ...joinTransferFields,
+  allowDuplicate: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Join them even though the transfer they make looks like another entry in the books. Leave it false and read the refusal first.",
+    ),
+  idempotencyKey: idempotencyKeySchema,
+});
+
+export type JoinTransferInput = z.infer<typeof joinTransferSchema>;
+
+/** Two records somebody has said are not one transfer. */
+export const declineTransferSchema = z.object({
+  stagedId: uuid().describe("The waiting row the pair was offered on."),
+  other: z.object(transferHalfFields).strict().describe("The record it is not the other half of."),
+});
+
+export const transferMatchQuerySchema = z.object({
+  wider: queryBooleanSchema.describe(
+    "Also list records in another currency, whose amounts cannot say whether they match, and pairs somebody has already said are not a transfer. Both are left out unless asked for.",
+  ),
+});
+
+/** As many possible halves as one answer lists. */
+export const MAX_TRANSFER_MATCHES = 50;
+
+export const proposeTransferJoinSchema = z
+  .object({ ...joinTransferFields, ...proposalCommon })
+  .strict();
+
+/** The route's body: one kind, and that kind's own fields beside it. */
+export const proposalCreateSchema = z.discriminatedUnion("kind", [
+  proposeTransactionUpdateSchema.extend({ kind: z.literal("update_transaction") }),
+  proposeBulkEditSchema.extend({ kind: z.literal("bulk_edit_transactions") }),
+  proposeBulkDeleteSchema.extend({ kind: z.literal("bulk_delete_transactions") }),
+  proposeCategoryMergeSchema.extend({ kind: z.literal("merge_categories") }),
+  proposePayeeMergeSchema.extend({ kind: z.literal("merge_payees") }),
+  proposeTransferJoinSchema.extend({ kind: z.literal("join_transfer") }),
+]);
+export type ProposalCreateInput = z.infer<typeof proposalCreateSchema>;
+
+export const proposalCommitSchema = z
+  .object({
+    id: uuid().describe("The proposal to commit, by its `id`."),
+    allowDuplicate: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Commit it even though what it leaves looks like another entry in the ledger. Leave it false and read the refusal first.",
+      ),
+    idempotencyKey: idempotencyKeySchema,
+  })
+  .strict();
+
+/** What a proposal can change about an entry, in the order a form shows them. */
+export const proposalChangeFields = [
+  "type",
+  "date",
+  "payee",
+  "account",
+  "fromAccount",
+  "toAccount",
+  "amount",
+  "sourceAmount",
+  "destinationAmount",
+  "category",
+  "tags",
+  "split",
+  "countsAs",
+  "description",
+  "notes",
+  "links",
+  "reference",
+  "destinationReference",
+  "template",
+] as const;
+export type ProposalChangeField = (typeof proposalChangeFields)[number];
+
+/** A name, or money, or for one share of a split both. */
+export type ProposalValue = {
+  text?: string;
+  amount?: string;
+  currency?: string;
+  /** Nothing here has this name yet, so committing makes it. */
+  isNew?: true;
+};
+/** A blank is an empty list, and only a split has more than one value. */
+export type ProposalFieldChange = {
+  field: ProposalChangeField;
+  before: ProposalValue[];
+  after: ProposalValue[];
+};
+
+export type ProposalSummary = {
+  id: string;
+  kind: ProposalKind;
+  note: string | null;
+  createdAt: string;
+  /** Whose name says which one it is: the payee, or what a merge merges into. */
+  subject: string | null;
+  /**
+   * How many it changes that are in the books already. Null for a merge, which
+   * takes whatever names its sources when it is committed.
+   */
+  transactionCount: number | null;
+  /** The agent that asked for it, and the name it goes by. */
+  clientId: string | null;
+  clientName: string | null;
+};
+
+export type ProposedTransaction = {
+  id: string;
+  date: string;
+  type: TransactionType;
+  payee: string;
+  amount: string;
+  currency: string;
+  /** Edited, deleted or restored since the proposal was made, so it cannot be committed. */
+  stale: boolean;
+  /** What would be different about it. Empty for a delete, and where it is stale. */
+  changes: ProposalFieldChange[];
+};
+
+export type ProposalDetail = ProposalSummary & {
+  stale: boolean;
+  transactions: ProposedTransaction[];
+  transactionsTruncated: boolean;
+  merge: { sources: { name: string; transactionCount: number }[]; target: string } | null;
+  /** The two records a proposed transfer would be made of, as they are now. */
+  join: { from: TransferHalf | null; to: TransferHalf | null } | null;
+  warnings?: string[];
+};
+
+/** One of two records that may be one transfer, in the names a person reads. */
+export type TransferHalf = {
+  kind: DuplicateSideKind;
+  id: string;
+  version: number;
+  type: EntryType;
+  date: string;
+  payee: string;
+  description: string | null;
+  notes: string | null;
+  accountId: string;
+  accountName: string;
+  /** Of one part, where this is a split and the other goes into that part of it. */
+  amount: string;
+  currency: string;
+  categoryName: string | null;
+  /** What the whole of a split comes to, and null for a record that is not one. */
+  splitTotal: string | null;
+};
+
+/** A record that may be the other half, and what stands against it. */
+export type TransferMatch = TransferHalf & {
+  daysApart: number;
+  /** In another currency, so nothing but somebody's word says the amounts agree. */
+  otherCurrency: boolean;
+  /** Somebody has said already that these two are not one transfer. */
+  declined: boolean;
+  /** How many other waiting rows this record could as well be the other half of. */
+  alsoFitsCount: number;
+};
+
+export type TransferMatches = {
+  half: TransferHalf;
+  matches: TransferMatch[];
+  matchesTruncated: boolean;
+};
+
+/** One of the two records a transfer was made of, as it was before. */
+export type JoinedHalf = Omit<
+  TransferHalf,
+  "kind" | "id" | "version" | "date" | "accountId" | "accountName" | "currency"
+> & {
+  /** Null where a waiting split has lost its own since a line was joined to it. */
+  date: string | null;
+  /** Null where the account is no longer here. */
+  accountName: string | null;
+  currency: string | null;
+};
+
+/** A transfer made of two records, and what each of them said before. */
+export type TransferJoin = {
+  /** The row that went, which is what the join is known by. */
+  id: string;
+  /** What the two became: a transfer still waiting, or one in the books. */
+  transfer: { kind: DuplicateSideKind; id: string; version: number };
+  from: JoinedHalf;
+  to: JoinedHalf;
+  warnings?: string[];
+};
+
+export type ProposalCommitResult = {
+  id: string;
+  kind: ProposalKind;
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
+  warnings?: string[];
+};
 
 /**
  * `currency` and `includeDeleted` are dropped rather than inherited. A draft
@@ -2553,11 +3903,14 @@ export const stageListQuerySchema = listQuerySchema
       ),
     importBatchId: uuid().optional().describe("Only rows from this CSV or Simple Balance file."),
     recurrenceId: uuid().optional().describe("Only rows proposed by this recurrence."),
+    clientId: clientIdSchema
+      .optional()
+      .describe("Only rows this connected agent staged, by its clientId."),
     validity: z
-      .enum(["valid", "invalid", "duplicate"])
+      .enum(["valid", "invalid", "duplicate", "transfer"])
       .optional()
       .describe(
-        "Only rows that would commit cleanly, only rows with an issue, or only rows that look like something already in the ledger.",
+        "Only rows that would commit cleanly, only rows with an issue, only rows that look like something already in the ledger or the queue, or only rows that may be one half of a transfer whose other half is here too.",
       ),
   });
 
@@ -2719,12 +4072,12 @@ const bulkStagePatchSchema = z
       .nullable()
       .optional()
       .describe(
-        "Files every selected draft under this category, or under none when null. A selection holding a split is refused, and with ledger:write, moving the last row off a category also removes that category when nothing else refers to it.",
+        "Files every selected draft under this category, or under none when null. A transfer is filed under nothing and is left as it is. A selection holding a split is refused, and so is a category whose kind runs against a draft's direction: that would make those rows refunds nobody looked at. With ledger:write, moving the last row off a category also removes that category when nothing else refers to it.",
       ),
     accountId: uuid()
       .optional()
       .describe(
-        "Sets the account on every selected draft, on the side its type reads. A selection holding a transfer is refused, and so is a row that does not yet say which way the money went unless you set type in the same patch.",
+        "Sets the account on every selected draft, on the side its type reads. A selection holding a transfer is refused, and so is an account in another currency, and a row that does not yet say which way the money went unless you set type in the same patch.",
       ),
     description: freeText(z.string().trim().max(240, atMost("A description", 240)))
       .nullable()
@@ -2746,6 +4099,7 @@ const bulkStagePatchSchema = z
       .describe(
         "Flips every selected draft between deposit and withdrawal, carrying whatever account it had to the side the new type reads. A selection holding a transfer or a split is refused. Set it with accountId to finish a row that never said which way the money went.",
       ),
+    ...bulkTagFields,
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -2768,14 +4122,14 @@ export const bulkStageEditSchema = z
       "Which rows to act on: either an explicit list with the version you read for each, or a filter plus the count and fingerprint a preview handed back. The filter form is refused if the matching set changed since the preview, so a row somebody added in between is never swept up silently.",
     ),
     patch: bulkStagePatchSchema.describe(
-      "The fields to set on every row in the selection. A key left out is left alone; a key set to null clears it. An empty string is refused rather than read as a clear, because the two mean different things and only one of them is ever what somebody meant.",
+      "The fields to set on every row in the selection. A key left out is left alone, and null clears one. In description and notes an empty string clears as well, on every row, so leave the key out to keep what is there. Anywhere else an empty string is refused.",
     ),
     idempotencyKey: idempotencyKeySchema,
     dryRun: z
       .boolean()
       .default(false)
       .describe(
-        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure; a bulk write is all-or-nothing and there is no per-row report afterward.",
+        "Validate the whole request and report what would happen without writing anything. Ask first when you are unsure: one row that cannot be written refuses the whole request.",
       ),
   })
   .strict();
@@ -2931,7 +4285,7 @@ export const MAX_RECURRENCES = 200;
 export const MAX_RECURRENCE_INTERVAL = 366;
 
 /**
- * One category's share of a recurring split. Unlike a template's leg the amount
+ * One part of a recurring split. Unlike a template's leg the amount
  * is required: legs are how the total is divided, and a division with a part
  * missing is not something a person can complete from the queue.
  */
@@ -2949,16 +4303,19 @@ export const recurrenceLegSchema = z
       .describe(
         'A category by name rather than by id for this leg, for example "Groceries", matched and created on the same terms as the entry-level categoryName. Ignored when this leg\'s categoryId is set.',
       ),
-    amount: positiveDecimalStringSchema.describe(
-      "This leg's share of the total. Every occurrence proposes the same division, so the legs have to add up to the amount rather than being adjusted per row.",
+    accountId: uuid().optional().describe(SPLIT_ACCOUNT_DESCRIPTION),
+    amount: splitAmountSchema.describe(
+      "This leg's share of the total, positive for a category and signed for an account as a transaction's leg is. Every occurrence proposes the same division, so the legs have to add up to the amount rather than being adjusted per row.",
     ),
     note: freeText(z.string().trim().max(240, atMost("A note", 240)))
       .optional()
       .describe(
-        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category.",
+        "What this share of the entry was for, when the category alone does not say it. Nothing reads it back: search does not match it and nothing groups by it, so a distinction you want to report on belongs in a category or a tag.",
       ),
+    ...tagFields,
   })
-  .strict();
+  .strict()
+  .superRefine((part, context) => checkSplitPart(part, context));
 
 /**
  * A recurring transfer has two different accounts, said when it is created.
@@ -2985,14 +4342,20 @@ function checkRecurrenceTransferSides(
 function checkRecurrenceShape(
   shape: {
     type?: string;
+    fromAccountId?: string;
+    toAccountId?: string;
     legs?: readonly unknown[];
     amount?: string;
     categoryId?: string | null;
     categoryName?: string | null;
+    tagIds?: string[] | null;
+    tagNames?: string[] | null;
   },
   context: z.RefinementCtx,
 ) {
   checkLegs(shape, context);
+  checkPartAccounts(shape, context);
+  checkTagCount(shape, context);
   if (!shape.legs?.length) return;
   if (shape.amount === undefined) {
     context.addIssue({
@@ -3739,12 +5102,17 @@ export function resolveEntitlement(input: {
  * it must, and the sentence must be the same one.
  *
  * The message names three moves because all three work. Archiving frees a
- * place, since an archived account refuses every write already and so uses
+ * place, since an archived account takes no new entry already and so uses
  * none; deleting frees one for an account nothing has been posted to, which is
  * the only kind that may be deleted at all; and upgrading lifts the limit.
  * Under the old counting policy archiving freed nothing and only upgrading was
  * worth naming — the cap counts the accounts in use now, which is what changed
  * it.
+ *
+ * It counts places rather than accounts, and says "an account that is in use".
+ * "This ledger has 3" stood beside five cards, and "archive one" sent somebody
+ * to the frozen one, which holds no place: its balance left the totals and
+ * nothing was freed.
  */
 export function accountAllowance(
   entitlement: Entitlement,
@@ -3765,8 +5133,8 @@ export function accountAllowance(
     limit,
     current,
     message:
-      `A free plan keeps ${limit} accounts active, and this ledger has ${current}. ` +
-      "Archive or delete one to free a place, or upgrade under Settings.",
+      `All ${limit} places on the free plan are in use. ` +
+      "Archive or delete an account that is in use to free one, or upgrade under Settings.",
   };
 }
 
@@ -3812,7 +5180,7 @@ export type FreezableAccount = {
  * costing no write at all. Choosing overwrites it, and the rule then never
  * reaches for the ordering again because the count already fits.
  *
- * **Archived accounts are outside this.** They already refuse every write, so
+ * **Archived accounts are outside this.** They already take no new entry, so
  * freezing one would change nothing, and letting one hold a slot would mean
  * somebody with three archived accounts could not use the one they still have.
  */
@@ -4096,12 +5464,88 @@ export const ARCHIVED_ACCOUNT_DELETE_REFUSAL =
   "An archived account cannot be deleted. Restore it first.";
 
 /**
+ * Why an account cannot be deleted, and what to do instead.
+ *
+ * "In use" alone sent somebody looking through an account with no entries on
+ * it, when what named it was a template. So the sentence counts what does. The
+ * way out differs with what that is: entries stay in the books for good and
+ * leave only the archive, while a template can be pointed somewhere else. And
+ * a waiting row stops an archive too, so it is never offered over one.
+ *
+ * Here rather than in the service so that its cases can be tested without a
+ * database.
+ */
+export function accountInUseRefusal(used: {
+  readonly transactionCount: number;
+  readonly stagedTransactionCount: number;
+  readonly postingCount: number;
+  readonly recurrenceCount: number;
+  readonly templateCount: number;
+}): string {
+  const counted = (count: number, one: string, many: string) =>
+    count ? [`${count} ${count === 1 ? one : many}`] : [];
+  const changeable = used.stagedTransactionCount + used.recurrenceCount + used.templateCount;
+  const parts = [
+    ...counted(used.transactionCount, "transaction", "transactions"),
+    // An entry moved to another account leaves the postings that corrected it
+    // behind, so history can be all there is and no transaction names it.
+    ...(used.postingCount && !used.transactionCount
+      ? ["the history of transactions that have moved to another account"]
+      : []),
+    ...counted(used.stagedTransactionCount, "staged row", "staged rows"),
+    ...counted(used.recurrenceCount, "recurring transaction", "recurring transactions"),
+    ...counted(used.templateCount, "template", "templates"),
+  ];
+  const kept = used.transactionCount > 0 || used.postingCount > 0;
+  const waiting = used.stagedTransactionCount > 0;
+  const those = changeable === 1 ? "that" : "those";
+  return `This account is used by ${listed(parts)}. ${
+    kept
+      ? waiting
+        ? "Commit or discard what is staged, then archive the account instead of deleting it."
+        : "Archive it instead of deleting it."
+      : waiting
+        ? `Change ${those} first.`
+        : `Change ${those} first, or archive the account instead of deleting it.`
+  }`;
+}
+
+/**
+ * How a frozen account can come back into use, which depends on whether the
+ * one-time choice has been made and on whether a place is free.
+ */
+export type FrozenWayBack = "choose" | "place" | "full";
+
+/**
+ * Which of the three it is, from the live accounts and the limit in force.
+ *
+ * One sentence did for all of them and was wrong in two. Right after a
+ * downgrade, and again once a place had opened, it said to archive or delete an
+ * account in use, which moves that account's balance out of the totals and
+ * still brings nothing back; choosing the frozen one is what works there.
+ *
+ * `full` wherever the accounts fit or the list has not arrived: nothing is
+ * known to be open, so nothing is offered.
+ */
+export function frozenWayBack(
+  limit: number,
+  accounts: readonly {
+    readonly active?: boolean;
+    readonly archivedAt?: string | Date | null;
+  }[] = [],
+): FrozenWayBack {
+  const live = accounts.filter((account) => !account.archivedAt);
+  if (live.length <= limit) return "full";
+  if (activeChoicePending(limit, live)) return "choose";
+  return live.filter((account) => account.active !== false).length < limit ? "place" : "full";
+}
+
+/**
  * What a frozen account says when somebody tries to change it.
  *
  * One sentence, shared, because `docs/standards/code/errors.md` 4 asks that a
- * disabled control and a refusal say the same thing. It names both ways out —
- * a person can activate it, and that is a move an agent can make too, which
- * `accountAllowance`'s message deliberately cannot say.
+ * disabled control and a refusal say the same thing. It ends on what works now
+ * — `frozenWayBack` — and names the page that does it.
  *
  * `name` is the account the refusal is about, and it is what closes the last
  * divergence that section named. "This account" is unanswerable on a transfer,
@@ -4114,17 +5558,54 @@ export const ARCHIVED_ACCOUNT_DELETE_REFUSAL =
  * Optional, because one caller genuinely has no account to name: the Add button
  * that is dead because *every* account is frozen is about all of them, and a
  * sentence naming one of them would be worse than the general one.
+ *
+ * A write over many rows can meet several, so it names each, and `leaveOut` is
+ * what such a write may go ahead without.
  */
-export function frozenAccountRefusal(limit: number, name?: string) {
+export function frozenAccountRefusal(
+  limit: number,
+  names: string | readonly string[] = [],
+  wayBack: FrozenWayBack = "full",
+  leaveOut?: FrozenLeaveOut,
+) {
   // Straight quotes, not typographic ones: this string is composed on the
   // server as well as in the browser, and `src/server` and `src/shared` carry
   // no curly quotes anywhere — a refusal is JSON before it is prose.
-  const subject = name ? `"${name}" is frozen.` : "This account is frozen.";
+  const named = [names].flat();
+  const several = named.length > 1;
+  const subject = several
+    ? `${frozenNames(named)} are frozen.`
+    : named.length
+      ? `${frozenNames(named)} is frozen.`
+      : "This account is frozen.";
+  const next = {
+    choose: `You have not chosen which ${limit} to keep yet. Choose them on Accounts, or upgrade.`,
+    place: `A place is free, so you can bring ${several ? "one" : "it"} back into use on Accounts.`,
+    full: `${several ? "One" : "It"} can take the place of an account in use once that one is archived or deleted, or you can upgrade.`,
+  }[wayBack];
   return (
     `${subject} A free plan keeps ${limit} accounts active and the rest readable, ` +
-    "so its entries and details cannot change. It comes back into use when an account in use is archived or deleted, or if you upgrade."
+    `so ${several ? "their" : "its"} entries and details cannot change. ${next}` +
+    (leaveOut
+      ? ` ${FROZEN_LEFT_OUT[leaveOut](several ? "them" : "it")}, and the rest can go through.`
+      : "")
   );
 }
+
+export type FrozenLeaveOut = "transactions" | "payees" | "categories" | "tags";
+
+const FROZEN_LEFT_OUT: Record<FrozenLeaveOut, (them: "it" | "them") => string> = {
+  transactions: (them) => `Take the transactions on ${them} out of the selection`,
+  payees: (them) => `Leave the payees used on ${them} out of the merge`,
+  categories: (them) => `Leave the categories used on ${them} out of the merge`,
+  tags: (them) => `Leave the tags used on ${them} out of the merge`,
+};
+
+export const frozenNames = (names: readonly string[]) =>
+  new Intl.ListFormat("en", { type: "conjunction" }).format([
+    ...names.slice(0, 3).map((name) => `"${name}"`),
+    ...(names.length > 3 ? [`${names.length - 3} more`] : []),
+  ]);
 
 /**
  * Where a billing operation got to, so an ambiguous answer is recoverable.
@@ -4578,10 +6059,19 @@ export const preferencesSchema = z.object({
     .describe(
       "system, light or dark. `system` follows the person's own machine and is the only one that keeps following it when they change it. Set it only when asked to: it is what their screen looks like and you cannot see it.",
     ),
+  // Optional, unlike the rest, because a Simple Balance file is read with this
+  // schema and one written before 0.2.3 says nothing of it.
+  suggestCategories: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether a waiting row with no category is offered the one its payee was last filed under. On until turned off.",
+    ),
 });
 
 /**
- * What an import batch was read from: a CSV, or a Simple Balance file.
+ * What an import batch was read from: a CSV, a Simple Balance file, or a bank's
+ * own statement file (`src/shared/statement-file.ts`).
  *
  * A batch records the file it came from, and three of its columns — the
  * delimiter, the column mapping and the hash — say what a CSV was. A batch of
@@ -4593,5 +6083,15 @@ export const preferencesSchema = z.object({
  * Down here, like the two blocks above, so that adding it moved none of the
  * lines the guides cite in this file.
  */
-export const importBatchKinds = ["csv", "ledger_file"] as const;
+export const importBatchKinds = ["csv", "ledger_file", "statement"] as const;
 export type ImportBatchKind = (typeof importBatchKinds)[number];
+
+/**
+ * What a later posting did to what an entry, an opening or a closing had
+ * already put on an account. A posting with none of these is the first one.
+ *
+ * Beside `origin` and never in it: every value `origin` has is one a client
+ * already reads, and a fourth would reach a program that knows three.
+ */
+export const postingAdjustments = ["correction", "reversal", "restore"] as const;
+export type PostingAdjustment = (typeof postingAdjustments)[number];

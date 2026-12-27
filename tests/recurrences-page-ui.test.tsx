@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, Category, Recurrence } from "../src/client/api.js";
 import { BrowserRouter } from "../src/client/router.js";
+import { scheduleSentence } from "../src/client/forms.js";
 import RecurrencesPage from "../src/client/pages/RecurrencesPage.js";
 import { nextOccurrenceAfter } from "../src/shared/recurrence-dates.js";
 
@@ -23,6 +24,8 @@ const checking: Account = {
 
 /** Flipped by the one test about a deployment that cannot send mail. */
 let mailAvailable = true;
+/** The accounts the page reads, for the tests about one that is frozen or missing. */
+let accountsHere: Account[] = [checking];
 
 const groceries: Category = {
   id: "33333333-3333-4333-8333-333333333333",
@@ -134,7 +137,7 @@ function stubApi(items: Recurrence[]) {
       if (url.pathname === "/api/v1/recurrences") {
         return Response.json({ today, items });
       }
-      if (url.pathname === "/api/v1/accounts") return Response.json([checking]);
+      if (url.pathname === "/api/v1/accounts") return Response.json(accountsHere);
       if (url.pathname === "/api/v1/categories") return Response.json([groceries]);
       if (url.pathname === "/api/v1/payees/suggestions") return Response.json([]);
       if (url.pathname === "/api/auth/methods") {
@@ -167,6 +170,8 @@ const rowFor = (name: string) => screen.getByRole("row", { name: new RegExp(name
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  mailAvailable = true;
+  accountsHere = [checking];
 });
 
 describe("the recurrences list", () => {
@@ -196,8 +201,11 @@ describe("the recurrences list", () => {
     await renderPage([rent]);
 
     const link = within(rowFor("Rent")).getByRole("link", {
-      name: /Rows waiting from Rent/,
+      // The visible number starts the name, so somebody saying "click 2" to a
+      // speech program reaches it.
+      name: "2 rows waiting from Rent",
     });
+    expect(link).toHaveTextContent("2");
     // all-time, because the rows this count counts are exactly the ones
     // likely to be overdue from an earlier month, and the queue's default
     // this-month range hid them: the link said three, the page showed none.
@@ -233,6 +241,70 @@ describe("the recurrences list", () => {
     });
   });
 
+  it("offers a new one only once there is an account to put it on", async () => {
+    accountsHere = [];
+    await renderPage([]);
+    const create = screen.getByRole("button", { name: /New recurring transaction/ });
+    await vi.waitFor(() => expect(create).toHaveAccessibleDescription("Create an account first."));
+    expect(create).toBeDisabled();
+  });
+
+  it("says Never for a schedule whose every date is skipped, and lists it last", async () => {
+    const never: Recurrence = {
+      ...rent,
+      id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      name: "Saturdays",
+      frequency: "weekly",
+      anchorDate: "2026-08-01",
+      weekendPolicy: "skip",
+      nextOccurrence: { occurrenceDate: "2026-08-15", postedDate: null },
+    };
+    await renderPage([never, rent]);
+    expect(within(rowFor("Saturdays")).getByText("Never")).toBeInTheDocument();
+    expect(within(rowFor("Saturdays")).queryByText(/Aug 15, 2026/)).toBeNull();
+    // Rent is next on September 1, after the date this one will not keep.
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Rent");
+  });
+
+  it("names a frozen account whose rows could not be committed", async () => {
+    accountsHere = [{ ...checking, frozen: true }];
+    await renderPage([rent]);
+    expect(rowFor("Rent")).toHaveTextContent(
+      "“Checking” is frozen, so what this proposes cannot be committed.",
+    );
+  });
+
+  it("says once that nothing is emailed when there is no mail server", async () => {
+    mailAvailable = false;
+    await renderPage([
+      { ...rent, notifyOnCreate: true },
+      { ...payroll, notifyOnCreate: true },
+    ]);
+    expect(await screen.findAllByText(/no mail server configured/)).toHaveLength(1);
+    cleanup();
+
+    await renderPage([rent]);
+    expect(screen.queryByText(/no mail server configured/)).toBeNull();
+  });
+
+  it("counts and pages the list the way Templates does", async () => {
+    const many = Array.from({ length: 30 }, (_, index) => ({
+      ...rent,
+      id: `ffffffff-ffff-4fff-8fff-${String(index).padStart(12, "0")}`,
+      name: `Bill ${String(index).padStart(2, "0")}`,
+    }));
+    await renderPage(many);
+    expect(screen.getByText("Bill 24")).toBeInTheDocument();
+    expect(screen.queryByText("Bill 25")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(await screen.findByText("Bill 25")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search recurring transactions"), {
+      target: { value: "Bill 03" },
+    });
+    expect(await screen.findByText("Bill 03")).toBeInTheDocument();
+  });
+
   it("says an amount is filled in each time when the recurrence holds none", async () => {
     await renderPage([payroll]);
 
@@ -255,9 +327,59 @@ const addDays = (iso: string, days: number) => {
   return moved.toISOString().slice(0, 10);
 };
 
+describe("a schedule read back as a sentence", () => {
+  const every = (changes: Partial<Recurrence>) => scheduleSentence({ ...rent, ...changes });
+
+  it("names the month of a yearly one", () => {
+    expect(every({ frequency: "yearly", anchorDate: "2026-03-06" })).toBe("Every year, on March 6");
+    expect(
+      every({
+        frequency: "yearly",
+        anchorDate: "2026-03-06",
+        positionOrdinal: 1,
+        positionWeekday: 1,
+      }),
+    ).toBe("Every year, on the first Monday of March");
+  });
+
+  it("says what it does about a weekend, where it can land on one", () => {
+    const saturdays = { frequency: "weekly" as const, interval: 2, anchorDate: "2026-08-01" };
+    expect(every({ ...saturdays, weekendPolicy: "allow" })).toBe("Every 2 weeks, on Saturday");
+    expect(every({ ...saturdays, weekendPolicy: "skip" })).toBe(
+      "Every 2 weeks, on Saturday, skipping weekends",
+    );
+    expect(every({ ...saturdays, weekendPolicy: "previous_business_day" })).toBe(
+      "Every 2 weeks, on Saturday, moved off a weekend to Friday",
+    );
+    expect(every({ ...saturdays, weekendPolicy: "next_business_day" })).toBe(
+      "Every 2 weeks, on Saturday, moved off a weekend to Monday",
+    );
+    expect(every({ ...saturdays, anchorDate: "2026-08-04", weekendPolicy: "skip" })).toBe(
+      "Every 2 weeks, on Tuesday",
+    );
+  });
+
+  it("says what it does about a month too short for it, where one can be", () => {
+    expect(every({ anchorDate: "2026-08-31" })).toBe(
+      "Every month, on day 31 or the last day of a shorter month",
+    );
+    expect(every({ anchorDate: "2026-08-31", monthPolicy: "skip" })).toBe(
+      "Every month, on day 31, skipping shorter months",
+    );
+    expect(every({ frequency: "yearly", anchorDate: "2028-02-29", monthPolicy: "skip" })).toBe(
+      "Every year, on February 29, in leap years only",
+    );
+    expect(every({ frequency: "yearly", anchorDate: "2026-08-31", monthPolicy: "skip" })).toBe(
+      "Every year, on August 31",
+    );
+  });
+});
+
 describe("the recurrence form", () => {
   const openForm = async () => {
-    fireEvent.click(screen.getByRole("button", { name: /New recurring transaction/ }));
+    const create = screen.getByRole("button", { name: /New recurring transaction/ });
+    await vi.waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
     await screen.findByRole("heading", { name: "New recurring transaction" });
   };
 
@@ -440,6 +562,53 @@ describe("the recurrence form", () => {
     });
   });
 
+  /**
+   * The kind was read back only to answer the question about a new name, and
+   * dropped where the category is here already. Nothing showed it had gone until
+   * the category was renamed, when the next refund was made as income.
+   */
+  it("saves a stored shape back as it was when nothing was changed", async () => {
+    const shape = {
+      type: "withdrawal" as const,
+      payee: "Landlord",
+      fromAccountId: checking.id,
+      amount: "1450.00",
+      categoryName: groceries.name,
+      categoryKind: "income" as const,
+    };
+    const writes = await renderPage([{ ...rent, shape: { ...rent.shape, ...shape } }]);
+    fireEvent.click(screen.getByRole("button", { name: /Actions for Rent/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save recurring transaction" }));
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect((writes[0]!.body as { shape: unknown }).shape).toEqual(shape);
+  });
+
+  it("warns that a schedule whose every date is skipped will never propose anything", async () => {
+    await renderPage([]);
+    await openForm();
+    fireEvent.change(screen.getByLabelText(/^Repeats/), { target: { value: "weekly" } });
+    fireEvent.change(screen.getByLabelText(/^Starting/), { target: { value: "2027-01-02" } });
+    expect(screen.queryByText(/will never propose anything/)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/When it lands on a weekend/), {
+      target: { value: "skip" },
+    });
+    expect(screen.getByText(/will never propose anything/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^Starting/), { target: { value: "2027-01-04" } });
+    expect(screen.queryByText(/will never propose anything/)).toBeNull();
+  });
+
+  it("says beside the account that it is frozen", async () => {
+    accountsHere = [{ ...checking, frozen: true }];
+    await renderPage([rent]);
+    fireEvent.click(screen.getByRole("button", { name: /Actions for Rent/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByLabelText("Account")).toHaveAccessibleDescription(
+      "“Checking” is frozen, so what this proposes cannot be committed. Choose another account.",
+    );
+  });
+
   it("sends a relative day of the month when one is chosen", async () => {
     const writes = await renderPage([]);
     await openForm();
@@ -492,7 +661,7 @@ describe("the recurrence form", () => {
    */
   it("is laid out like the schedule section above it", async () => {
     await renderPage([]);
-    fireEvent.click(screen.getByRole("button", { name: /New recurring transaction/ }));
+    await openForm();
     const dialog = within(await screen.findByRole("dialog"));
 
     for (const name of ["Schedule", "Notifications"]) {
@@ -528,14 +697,10 @@ describe("the recurrence form", () => {
 
   it("says so when the deployment cannot send the email it is offering", async () => {
     mailAvailable = false;
-    try {
-      await renderPage([]);
-      await openForm();
-      fireEvent.click(screen.getByLabelText(/Email me when this proposes/));
-      expect(await screen.findByText(/no mail server configured/)).toBeInTheDocument();
-    } finally {
-      mailAvailable = true;
-    }
+    await renderPage([]);
+    await openForm();
+    fireEvent.click(screen.getByLabelText(/Email me when this proposes/));
+    expect(await screen.findByText(/no mail server configured/)).toBeInTheDocument();
   });
 });
 
@@ -568,6 +733,40 @@ describe("narrowing the list by type", () => {
     // the same change, and nothing has asked for that.
     expect(writes).toHaveLength(0);
     expect(await screen.findByText(/clear the type filter/i)).toBeInTheDocument();
+  });
+});
+
+/**
+ * The page asked for live categories only, so the form could not tell that the
+ * one a schedule names had been archived: Category opened blank with nothing
+ * said, and saving put the archived one back for every proposal to be refused.
+ */
+describe("a recurring transaction filed under an archived category", () => {
+  it("says so, and stops naming it once saved", async () => {
+    const archived = { ...groceries, archivedAt: "2026-08-02T00:00:00.000Z" };
+    const filed = { ...rent, shape: { ...rent.shape, categoryId: groceries.id } } as Recurrence;
+    const writes = stubApi([filed]);
+    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), window.location.origin);
+        if (url.pathname !== "/api/v1/categories") return answer(input, init);
+        return Response.json(url.searchParams.get("includeArchived") === "true" ? [archived] : []);
+      }),
+    );
+    await renderPage([filed], writes);
+    fireEvent.click(screen.getByRole("button", { name: `Actions for ${filed.name}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const category = dialog.getByRole("group", { name: /^Category/ });
+    expect(within(category).getByRole("combobox")).toHaveValue("");
+    expect(category).toHaveAccessibleDescription(
+      `Optional. “${groceries.name}” is archived. Choose another category, or type its name to bring it back.`,
+    );
+    fireEvent.click(dialog.getByRole("button", { name: /^Save/ }));
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).not.toMatchObject({ shape: { categoryId: groceries.id } });
   });
 });
 

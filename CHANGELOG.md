@@ -2,6 +2,895 @@
 
 Notable changes, newest first.
 
+## Unreleased
+
+### Added
+
+**An account can be checked against its statement.** Staged shows what arrived
+and cannot show what never did. On an account's page, **Reconcile** asks for the
+date and the balance on a statement and lists what is in your books. Tick what
+is on the statement, and what is left to find goes down to nothing. If you
+imported your bank's file, its entries start ticked, and the balance in the file
+is offered with the day the file gives for it. What the file has and your books
+do not is listed, and so is what your books have that no file mentions.
+
+If the last of a difference cannot be found, one entry records it. It counts as
+neither income nor spending until you file it under a category, and reports show
+it on a line of its own, **Balance adjustments**. **Update balance** does the
+same on any account without a statement: say what your pension or your cash
+holds today, and the difference is recorded. What you spend later that day comes
+after it. Set it again the same day and the last one counts.
+
+Each account then says the day it was last reconciled to and how many entries
+since are not. Changing an entry that alters a balance you agreed says so before
+you save. Nothing is locked, and nothing changes by itself: the reconciliation
+says how far out it is and what changed, and offers to bring its adjustment into
+line, or sends you to the earlier reconciliation where that is what changed.
+
+An agent with `ledger:stage` can prepare a reconciliation. Finishing one takes
+`ledger:write`. There are eleven tools for it: three at `ledger:read`, seven at
+`ledger:stage`, all eleven at `ledger:write`. They add about 4,700, 8,800 and
+13,400 tokens to an agent's tool list.
+
+**A loan payment is one transaction.** Your bank shows a mortgage payment as one
+line, and here it was two entries that matched neither. A part of a split can
+now go to another of your accounts, so the principal comes off the loan and only
+the interest and the rest count as spending. Cash back at a till, and a
+retirement contribution taken out of your pay, work the same way. When the
+lender's own statement brings the principal as a line, you are offered to join
+it to that part, so it is counted once. Where a payment has two parts in one
+account, such as the principal and something extra, each can take its own line
+or one line can cover both.
+
+A loan can hold its rate and its monthly payment. Its page then says about when
+it will be paid off, how much interest is still to come, and what paying a
+little more would do. When you enter a payment, the form offers the month's
+interest and works out the principal, for you to correct from your statement.
+
+**A budget can save for a bill that comes back.** $600 every six months for car
+insurance used to be a new budget each time. Say how often it comes round, and
+when it has been paid the budget starts on the next one, counting what was left
+over or adding what it went over by. Every budget that is saving up says how far
+it has got: "$860.00 of $3,000.00. 14 months to go."
+
+**Budgets do more of the working out.** **Set up from what you spent** offers a
+first set from your finished months, with each category's average and highest
+month beside the amount, and you change any of them before anything is saved.
+**Whole year** shows every month of a year side by side, planned and spent, with
+a table for each currency and a file to download. An amount can be moved from
+one budget to another for one month, and moved back.
+
+Each budget also says what is still to come this month, from your recurring
+transactions and what you have dated ahead. It has not happened yet, so it is in
+no other figure. And where money went to an account outside your budget, such as
+a loan or a pension, a line says how much, because that lowers what is left to
+assign without being spending.
+
+Agents can do all of this too. Seven new tools for budgets and `get_loan` for a
+loan add about 8,300 tokens to an agent's tool list at `ledger:read` and
+`ledger:stage`, and 14,500 at `ledger:write`.
+
+**Your month can start on the day you are paid.** Choose the day once in
+Settings, and budgets, the forecast, reports by month and ranges such as **This
+month** all go by it. A day some months do not have is their last one. Before
+you save, the page says how long this month will run and which day the new ones
+start. Months that are over stay as they were, and the year summary stays on the
+calendar.
+
+**An agent can propose a change to what is already in your books.** One allowed
+only to propose could add entries for you to check and nothing else, so asking
+it to recategorize six months of groceries meant granting it everything,
+deleting included. It can now ask for an edit, a mass edit or delete of up to
+500 transactions, or a merge of categories or payees. Nothing moves until you
+say so.
+
+What it asked for waits under **Proposed changes** on the Staged page, with the
+note it left. Opening one shows what would be different about each transaction,
+before and after, or what a merge would fold in. Commit makes exactly that
+change, all of it or none, through the same checks as making it yourself. Where
+it alters a balance you agreed with your bank, it says so before you commit it.
+If something it names has changed since, it says so and cannot be committed,
+only discarded. Both are in Activity.
+
+An agent with `ledger:write` does everything it did, and can commit or discard a
+proposal too. There are nine tools: two at `ledger:read`, eight at
+`ledger:stage`, all nine at `ledger:write`. They add about 2,000 tokens to an
+agent's tool list at `ledger:read` and 15,000 above it.
+
+**The two halves of a transfer can be made one.** A card payment is on the
+checking account's statement and on the card's. Import both and it counted as
+spending and as income, every month, with nothing to say the two were one
+payment. Staged now marks a row **Possible transfer** where another record, on
+another of your accounts and within ten days, moved the same amount the other
+way. The other record may be waiting too, or in your books already.
+
+**Review N rows for transfers** at the top of Staged goes through them.
+Each row is shown beside every record that fits, with none picked, and nothing
+is joined until you say which. Joining leaves one transfer that remembers both
+banks' references, so importing either statement again adds nothing. Say two are
+separate and they are not offered again. Any row's menu can look for its other
+half, and there you can ask for records in another currency, which keep both
+amounts. A joined transfer can be taken apart from its menu, in Staged or in
+your books, and both records go back to what they were. If a statement brings
+one of them in again, it is refused as already here.
+
+An agent with `ledger:write` can do all of this, and one with `ledger:stage` can
+propose a join for you to commit. It is six more tools, about 3,900 tokens on an
+agent's tool list at `ledger:read`, 5,500 at `ledger:stage` and 8,800 at
+`ledger:write`.
+
+**More files come in right the first time.** A CSV from Venmo, Revolut, Stripe
+or Coinbase was mostly refused: they put a time beside the date, a currency sign
+or a plus in the amount, or a few lines of text above the headings. All of that
+is read now, and what was above the headings is shown to you. The date format is
+worked out from the whole column instead of starting at year-month-day, and you
+are asked only when the file leaves it open.
+
+You can also tell it more about a file. A **Status** column says which rows are
+money that has moved: pending and declined ones start out unticked, and the page
+counts what it left out. A **Fee** column holds fees the amounts do not include,
+and each becomes an entry of its own under a category you choose. **Direction**
+is for a file that says debit or credit in a column, and **An amount without a
+minus is** for a card that writes spending without one. A row in another
+currency than its account waits for you in Staged. It used to go in as though
+the two were the same.
+
+The columns you settle on for an account are used for its next file with the
+same headings.
+
+**Exports from Firefly III, Actual Budget, YNAB, Monarch and Sure are
+recognized**, with their columns matched for you. Firefly III's names two
+accounts on every row, and each entry goes to whichever is yours. An account
+created from a Firefly III, Actual or YNAB file opens at the balance the file
+gives it.
+[The how-to](docs/how-to.md#come-from-another-finance-program) says which file
+to ask each for and what does not come across.
+
+**A waiting row is offered the category you last used for its payee.** Files
+rarely say what a purchase was for, so the same shops had to be filed by hand
+every month. A row in Staged with no category now says **Use Groceries**, or
+whatever the last transactions you categorized for that payee are filed under,
+up to three of them, when they agree. Nothing is filed until you say so. Commit
+rows that still have a suggestion and you are asked once, for all of them. It
+never replaces a category, and never suggests an archived one or one that would
+turn a purchase into a refund. There is no list of rules to keep, and Settings
+turns it off.
+
+Agents see it too, as `suggestedCategory` on a waiting row, and say which to use
+when they commit.
+
+**A new account opens on somewhere to go.** It used to open on an Overview that
+said there were no accounts and offered one button. It now offers three ways to
+start: bring in a file from your bank, add an account by hand, or look at an
+example first. The example is a month of a made-up household's books. It is a
+page to look at and nothing on it is in yours.
+
+A bank file can now be the first thing you do. Import it with no account here
+and the page asks what to call the account it came from, what kind it is and
+which currency, then opens it with the import. **Create a new account** is also
+in the list whenever a file asks where its rows go.
+
+Once there is an account, the Overview and Categories offer a short list of
+categories to begin with. Nothing is ticked, it is asked once, and **No thanks**
+is an answer. Every page with nothing on it yet says what will be there and how
+to put it there, and links the guide that explains it.
+
+The Overview's Budget panel shows only for people who have set a budget, and the
+sign-in page says there is no bank login. An agent opens an account the same way
+with `newAccount` on `stage_csv` and `stage_statement_file`, which needs
+`ledger:write`.
+
+**You decide how far an agent may go, and Settings says how to connect one.** An
+agent asked for a level and you could take it or leave it, so one that asked to
+write was allowed to write. The screen that lets it in now offers every level up
+to what it asked for: read only, read and propose, or read, propose and write.
+It starts at read and propose, where everything the agent does waits for you.
+Choose less for one you let in before, and it loses the rest at once.
+
+Settings had no address to give an agent. It now shows one, with a button to
+copy it and what each level allows. Each agent has a page of its own: what it is
+waiting on, everything it did, and the button that ends its access. Activity and
+**View history** on a transaction say which agent did a thing, where they said
+"Agent".
+
+An agent stays signed in until ninety days go by without it being used. It was
+seven, so one you asked something every other week had to be let in again each
+time.
+
+[The how-to](docs/how-to.md#connect-an-assistant) has the steps for an
+assistant, for a receipt from a photo, and for n8n.
+
+**A program of your own can use the HTTP API.** `/api/v1` answered a signed-in
+browser and nothing else. It now also takes the token an agent gets, so a script
+or another application signs in the same way, is approved on the same screen,
+and is held to the scopes you allow it. [The HTTP API](docs/http-api.md) has the
+steps. A request without the scope it needs says which one that is, and one with
+a misspelled field or parameter, in an entry as well, is refused rather than
+half understood. Deleting your account, setting a password and anything about a
+plan still take you, signed in.
+
+Activity marks what one did as **Program**, and Settings lists it with your
+agents. Disconnecting it there stops it on both.
+
+**One CSV can fill several accounts.** Every CSV import went into one account,
+so a file covering several had to be split up first, and a whole-ledger export
+could only come back one account at a time. If a column says which account each
+row belongs to, the import now files each row there. Every account the file
+names is listed with what it matched here, by name, and nothing is staged until
+each has an answer: an account you have, a new one, or decide later in Staged.
+Actual Budget, Quicken, Monarch and YNAB write such a column, and it is found by
+its heading.
+
+The CSV that **Export CSV** writes has a new column, `account_name`, with each
+row's account in one place whichever way the money moved, so a spreadsheet can
+be filtered by account. Importing one brings transfers in with both of their
+accounts, where they used to wait in Staged asking for the other. A transfer
+that is in two accounts' exports comes in once. Files exported before this
+import as they did.
+
+A ledger with no account yet can import a CSV that names some. Agents have all
+of it, through `accountColumn` and `accountDecisions` on `stage_csv`, and
+`preview_csv` lists the accounts. A request that sends neither does what it did.
+
+**Import OFX, QFX, QIF and camt.053 files.** These are the other files banks
+offer, and what most finance programs export. Each says which of its fields is
+the date, the amount and the payee, so there are no columns to match. Choose one
+where you choose a CSV: which it is comes from what it holds, not from its name.
+Rows wait in Staged as a CSV's do.
+
+Most name their account, usually by its number. You are asked where that goes
+once, and the next file from that bank remembers. A new account opens with the
+balance the file says it had. A line you already imported from an earlier
+statement is left out and counted, so statements may overlap. A transfer that
+both accounts in a file show comes in as one. A loan payment that a QIF splits
+between interest and the loan comes in as one transaction too, with its
+principal in the loan. A file that was cut short says so and what it holds still
+comes in, so download it again if anything is missing.
+
+A QIF does not say which way round its dates are. Where nothing in the file
+settles it, you are asked. Investment lines are left out, because this ledger
+does not keep them, and a file of nothing else is refused.
+
+**Reports can cover some of your accounts, and leave the page.** Choose the
+accounts on any report: the business ones alone, or the joint one. However you
+divide them, the parts add up to the whole. Any report can be downloaded as a
+CSV of what is on screen, and any but a weekly one can stand beside the year
+before.
+
+There are three new ones. **Tags** shows what was earned and spent under each
+tag. **Year summary** is income and spending by category between any two dates,
+6 April to 5 April if that is your year, with the entries behind every figure.
+It is not tax advice, and says so. **Account statement** is one account between
+two dates as a bank would write it. The last two are laid out for printing.
+
+Accounts, tags, dates and the rest can be saved under a name on Reports and on
+Transactions, and opened from there or from an address you keep. A range such as
+**This month** is saved as the name, so it moves on with the calendar.
+
+Agents have six new tools: `get_account_statement`, `get_report_entries`, and
+four for saved filters. They and the new choices on `get_report` add about 3,800
+tokens to an agent's tool list at `ledger:read` and `ledger:stage`, and 8,000 at
+`ledger:write`.
+
+**Entries can have tags.** A category says what money was for, and an entry has
+one. A tag says anything else: a trip, a client, "owed to me", "for the tax
+return". An entry can have up to 20, and so can each part of a split. Type a
+name in the transaction form and it is made when you save, as a payee is.
+
+Press a tag to see every entry that has it, or narrow Transactions, Staged or a
+report to any number of them. The new **Tags** page renames, merges and deletes
+them, and the entries stay as they are. A mass edit can add
+tags to thousands of rows at once or take them off. A tag moves no money,
+changes no total and has no budget.
+
+They go with your data: in a CSV, in a Simple Balance file, on templates and
+recurring transactions, and they now come across from Firefly III, Monarch and
+Sure. Any other CSV can say which of its columns holds them.
+
+Agents have four new tools, `list_tags`, `update_tag`, `merge_tags` and
+`delete_tag`, and can put tags and links on what they add. One with
+`ledger:stage` can propose them on new entries and on ones already in your
+books. That is about 2,300 tokens at `ledger:read`, 4,400 at `ledger:stage` and
+13,700 at `ledger:write`.
+
+**An entry can keep up to five links**, to a receipt or anything else on the
+web. Each opens in a new tab that is not told where it came from, and this
+server never opens one. They travel in a CSV and in a Simple Balance file.
+
+**See what nobody has categorized, and file it.** Transactions and Staged have
+an **Uncategorized only** checkbox. A split with one part left blank is found by
+it. A transfer never is, because a transfer has no category, and neither is a
+balance adjustment, which is waiting for none. Tick everything it finds and one
+edit files the lot. "Uncategorized" on the Overview, in Reports and on Budgets
+was a figure with nothing behind it. It is now a link to the entries it counts.
+
+It goes with everything else a list can be narrowed by: a saved filter, the CSV
+you export, a mass edit, and the address, so a link to your uncategorized
+spending this month is one you can keep. Agents have it as `uncategorized` on
+every tool that lists, exports or changes a filtered set.
+
+**More of a record can be changed where you see it.** A running budget can be
+retuned whatever it is worked out from: a target and its date, how far back an
+average looks, the step of one that grows, a share of income. The edit form
+shows an entry's bank reference, and both of a transfer's, which are how a line
+is recognized when a statement is imported again. A split that names categories
+you do not have yet asks what kind each is. A mass edit of templates can set
+what a transfer received, name a new category, and clear the type. An agent
+could do each of these and a person could not.
+
+**Every table sorts and pages the same way.** Standing budgets, single-period
+amounts and category groups sort by any column, Categories sorts by group, and
+Recurring has pages and a count. The way Budgets is grouped is in its address,
+so a link or a reload keeps it. An account left out of the budget is marked on
+Accounts and on its own page.
+
+**Saving from a form says what was added**, with a link that shows it where the
+dates or the filters on screen would hide it. A button that is only a picture
+says what it does when you rest on it. A list or a balance that is being read
+again is dimmed and says **Updating…**, so an old figure is not taken for a new
+one.
+
+**An account's page shows its notes and when it opened**, and its register shows
+who each entry was with and marks a row that corrected, deleted or restored one.
+Agents get both as `payee` and `adjustment`.
+
+**Export to another finance program.** Import/Export writes the ledger, or the
+accounts and dates you choose, in any of the same four formats. Each leaves
+something out, and the form says what: only QIF carries categories and splits,
+only the other three carry currencies, and none carries notes. A Simple Balance
+file is still the one to keep or to move with. No file written here has been
+tried yet in Quicken, GnuCash or Money.
+
+Agents have both, through `preview_statement_file`, `stage_statement_file` and
+`export_statement_file`. They add about 2,100 tokens to an agent's tool list at
+`ledger:read` and 5,000 above it.
+
+### Security
+
+**A crafted CSV can no longer hold the server up.** `papaparse` moves to 5.7.2.
+Before 5.7.1 it searched the rest of the file again after every quoted field, so
+a file of quoted fields with few delimiters or line breaks took time that grew
+with the square of its size: 1.5 MiB took five and a half seconds, and the
+10 MiB an import accepts works out at about four minutes, during which the one
+process answered nobody else. Sending one took an account here or an agent's
+token, on the import and its preview alike. The same 1.5 MiB now takes a tenth
+of a second.
+
+**A burst of sign-in attempts stops at the limit.** Attempts are counted in
+PostgreSQL so every replica shares the count, and the count was read before it
+was written, so attempts sent at the same moment could pass it by about the
+number of database connections. Twenty-five sent at once are now stopped at
+three, which is the limit.
+
+**A session cannot be used to guess its own password.** The address that checks
+one took a hundred guesses in ten seconds from somebody signed in, or holding
+their cookie. It takes three now, as changing a password does.
+
+**Attempts from one IPv6 network are counted together.** Each address was
+counted on its own, and a home connection has more of them than anybody could
+try. The limit is now for the network, which is the first half of the address.
+
+**An agent's tokens are stored as hashes, in tables of their own.** The old
+tables still hold them as they were, and are kept up to date for this release so
+that a server running 0.2.2 can go on serving agents during a rolling update. So
+a copy of the database holds nothing an agent could use only once a later
+release has removed those.
+
+**A refresh token used twice signs its agent out.** Within thirty seconds a
+second use is an agent whose reply was lost, and it gets the same reply again.
+After that it means two programs hold one token, so every token that agent holds
+for that person is revoked and it has to be signed in again. 0.2.2 refused the
+second use and left the rest alone.
+
+**Revoking an agent also stops a sign-in it had not finished.** An agent you
+have just let in holds a code, good for ten minutes, that it trades for access.
+Revoking it, or letting it in again to do less, now makes that code worthless
+too.
+
+**An agent's name can no longer turn the words around it back to front** on the
+screen that lets it in. A name can hold characters that reverse a line, and one
+could make that sentence say something else.
+
+**The pages that sign you in, reset a password or let an agent in load no script
+from anywhere else**, on a deployment that shows ads as well. The ad network's
+were allowed there and are now allowed only where an ad can be. Every page also
+turns off the camera, the microphone, location and the other browser features
+nothing here uses.
+
+**Forty-five dependency advisories are closed — three critical, twenty-nine
+high, ten moderate and three low.** Five are in `better-auth`, which moves from
+1.6 to 1.7. One of the five reached this product, the sign-in limit above; the
+others need a feature it does not turn on. Seven more are in packages the
+application's image carries, and four of those are loaded. `papaparse` is the
+one above. `@hono/node-server` moves to 2.2.0 for two: it read a backslash in a
+path as a slash, so a proxy in front and the server behind could disagree about
+which page was asked for, and it now answers 400 to a backslash or an encoded
+dot segment. 0.2.2 had already closed the one way that mattered here,
+`/metrics`, from its own side. The other is in WebSocket upgrades, which nothing
+here offers, and `hono`, which moves from 4 to 5, closes one in an AWS Lambda
+adapter nothing here uses. `cross-spawn` 7.1.2 closes three about starting
+programs on Windows, one of them critical, and arrives under the MCP SDK, whose
+client half is never loaded.
+
+The rest are in no image. Thirty-one, twenty-three of them in `tar`, were under
+the Pulumi programs, and `npm ci` in `deploy/pulumi` installs the packages
+without them. `vite` 8.4.5 closes a critical one in a development server opened
+to a network, which this repository's configuration never does, and `parse5`
+closes one under the test tools. `npm audit` reports nothing in any of the three
+lockfiles.
+
+### Changed
+
+**Changing a budget starts in the current month** unless you choose another, and
+the months before it stay as they were. It used to change every month the budget
+had ever covered. Over the API and to an agent, an update that names no month
+still does.
+
+**Budgets opens on the current month** once you have a budget, with the form for
+a new one below it. Setting one month's amount is in the menu at the end of the
+row, where it was a calendar button. Your own currency comes first in each
+month, as it does everywhere else, where they were in alphabetical order.
+
+**Agents sign in through better-auth 1.7's OAuth server.** 1.7 replaced the one
+this product was built on, with different endpoints, tables and rules. Every
+address an agent already uses still answers, every agent connected to 0.2.2
+stays connected, and what each may do is unchanged.
+
+Seven things look different to a client. A token request that is refused for its
+code or its refresh token answers 400, as the specification has it, where it was
+401, and a wrong `code_verifier` or `redirect_uri` is named `invalid_grant`. A
+code sent twice ends the access its first use gave, where only the second
+request was refused. The address an agent is sent back to carries `iss`, naming
+this deployment, and discovery says so. An authorization link naming an address
+the agent never registered opens a page that says so, where it answered with
+JSON. And an agent that registered an address on `127.0.0.1`, `localhost` or
+`[::1]` may come back on another port, which a program that picks a free one
+each time needs. The code an approval ends in has to be traded while the person
+who gave it is still signed in to that browser; once it has been, signing out
+disconnects nothing. And an address registered with a `#` in it, or a username,
+can no longer be signed in to.
+
+**The log says when an agent signs in with something a later release will
+refuse.** Two things are still taken, as they were in 0.2.2: an address to come
+back to that is plain `http` on another machine or is no URL at all, and a
+request for access to a server that is not this one. Neither lets an agent reach
+more than it was allowed. Whoever runs the server now gets a warning naming the
+host, once for each, with time to change it.
+
+**Bulk writes go in 500 rows at a time.** A commit, a CSV or bank file import, a
+mass edit or delete, and adding or moving a Simple Balance file were each one
+database transaction over up to 10,000 rows, which held a database everybody
+shares for as long as they took. Up to 500 rows they still are. Beyond that the
+whole request is checked first, so one that has to be refused still writes
+nothing, and then it is written 500 rows at a time. The limit is still 10,000.
+At that size every one of them finishes sooner than it did, from 47.7 seconds to
+45.6 for a commit and from 40.1 to 19.5 for a mass edit, and no transaction
+lasts longer than 2.6 seconds.
+
+One that stops part-way, because the database restarted, say, now says how many
+rows are in, and the same button finishes the rest without writing any of them
+twice. A row somebody changed while it ran is left as it is and named. An agent
+or a script sends the same request again with the same `idempotencyKey`;
+`details.written` in the refusal is what says there is something to finish.
+
+**An amount can be typed with a decimal comma.** `8,40`, `1.234,56` and
+`1,234.56` are each read as what they say, in every amount field and by the
+tools and the HTTP API. A comma used to be refused, or in the Staged list saved
+as a problem. One that reads two ways, such as `1,234`, is asked about in the
+browser and refused with both readings elsewhere. It is never guessed. A CSV
+import still asks once for the whole file.
+
+**A mass edit of staged rows is held to the rules a mass edit of transactions
+is.** It would move a row to an account in another currency, turning 200 euros
+into 200 dollars, or give a category that made refunds of rows nobody had looked
+at. Both are refused now, before anything is written.
+
+**A date range that ends before it starts is refused.** Some reads answered one
+with zeros or an empty list, which looks like an account with nothing in it, and
+others refused. Every read refuses now, over the HTTP API and to an agent, with
+**Start date must be on or before end date**. On a page the dates say so before
+anything is sent.
+
+**An import is checked against your books before you bring it in.** The preview
+counted a row as ready when it could be read. It now also looks for the row in
+your books and in the rest of the file, and at whether its account can take it,
+so what it says will arrive is what arrives. It names the spellings of a payee
+it will file under one name, and uses the spelling most of the rows have.
+
+**Deleting an import's rows from Staged also removes the categories only that
+import made**, if nothing else uses them and nobody has changed them.
+
+**Lists sort by what their rows show.** By amount, on an account's or a
+category's page, that is the account's own side of a transfer or the category's
+share of a split. By category, a split goes under its largest. This is the API's
+order and an agent's too.
+
+**The bar that acts on what you selected stays on screen** while you scroll the
+list, on a phone as well.
+
+**Figures say what they count.** The Overview's tiles are Income, Expenses and
+Net, and say how a refund is counted. Money owed on a card or a loan reads
+**Amount owed** and is no longer red. The categories report adds income and
+spending up apart. A chart of more than ten categories draws ten and adds up the
+rest, with every one still in the table under it. A report over days that have
+not come says so, where it said there was nothing there. The forecast's choices
+are **Recurring and typical**, **Recurring only** and **Recurring and budgets**,
+and each counts what it did before.
+
+**A plan that limits accounts says more before it does anything.** Choosing
+which accounts stay usable names the ones you keep and says how many will
+freeze. The Overview says when that choice is waiting. A frozen account says
+what brings it back, whichever of the three that is now, and a mass edit stopped
+by one names the accounts and says that leaving those rows out lets the rest
+through.
+
+**What an agent is allowed is spelled out.** The screen that lets one in says
+that writing includes merging, deleting, changing budgets and settings, and
+reading the history of every change. `whoami` has the plan's name as people see
+it, `planLabel`.
+
+**The demo ledger runs from January 2025 into the middle of 2027.** All seven
+accounts are in use every month, and what is written down for later is in it
+too: committed entries and waiting rows in each of the six months after its last
+finished one, which stay ahead of today whenever it is loaded. Thirteen more
+recurring transactions cover weekly schedules, weekdays of the month and moves
+off a weekend.
+
+### Fixed
+
+**What happens next counts an amount you set for a single month.** It used the
+standing budget instead, so the projection and the budget disagreed about that
+month.
+
+**A form opens at its top, with the first field ready to type in.** The larger
+ones opened scrolled part of the way down, with the first fields out of sight
+above, and the page behind moved when you scrolled inside one. A form also stays
+open while it is saving, so a refusal is always seen.
+
+**Pressing Save again after the connection drops does not enter the money
+twice.** The second press was a new entry, or a question about a duplicate that
+was your own first try. Losing the connection, a slow server and a refusal now
+each have their own message. A page that could not load something says what it
+was and offers to try again.
+When a session ends, signing in brings you back to the page you were on.
+
+**Saving an entry no longer changes what you did not touch.** Opening a staged
+row that had no account filled in the first one in the list, and saving put the
+row there. Changing an entry's type swapped the account you had chosen for
+another. Both now leave the account alone. An edit keeps the template an entry
+was made from, which it used to take off. Correcting the notes of a transaction
+you kept beside one like it no longer asks whether it is a duplicate.
+
+**A row with a fraction of a cent shows all of it.** Three of $0.005 were drawn
+as $0.01 each over a balance of $0.02. Amounts like that are still taken. An
+average, or a share of your income, is rounded as before.
+
+**An empty CSV, a sign-up with no address and an agent's odd spelling each get
+the right answer.** A file with headings and no rows left an empty import; it is
+refused now. A sign-up sent without an email address was told registration is
+closed, and is told what is missing. An agent that wrote a tool call's method
+with an escaped slash was told the tool does not exist rather than that it was
+not allowed to use it. And a refusal from signing in or out over the API has the
+same `error` in it as every other.
+
+**A form can be saved after something else has changed what it is editing.**
+Every press of Save was refused, and the way out was to reload and lose what you
+had typed. The form now looks at the record again. If nothing you were changing
+has moved, it saves. If something has, it says what, and pressing Save again
+uses yours.
+
+**A date typed into a page's date range is the date it uses.** The end date
+filled itself with today after the first key, so the rest of 01/15/2027 made it
+November 5.
+
+**An import can be changed and sent again when its answer was lost.** With
+another account chosen it was refused on every press, and the page said nothing
+had been staged when the rows were waiting. Only choosing the file again got
+past it.
+
+**A form keeps more of what you typed.** Choosing a template and then **No
+template** puts back what was there before, a split included. Taking a split
+down to one part keeps that part's note. Making an entry a transfer and then not
+one keeps its category. A new category you go on to rename is asked about again,
+where the last answer was sent for it. A template that says only where money
+comes from no longer leaves a transfer going to the same account.
+
+**A day in an account's register opens that account's transactions.** Its link
+opened everybody's from that day, whichever account they were on.
+
+**Commit anyway is about the entry you were asked about.** Change the entry
+after it, and one that now looks like something already here is asked about too,
+where it went in without a word.
+
+**An entry on an archived account can be corrected where it is.** The form
+opened with no account chosen, so the only way to save a payee you had put right
+was to move the entry to another account.
+
+**Select all matching in Staged stops when you change what is shown.** It went
+on ticking the last filter's rows under the new one, and the next Commit or
+Delete was about rows you were no longer looking at.
+
+**A refund stays a refund.** Letting a category hold income as well as spending,
+and then correcting the notes on a refund filed under it, turned the refund into
+income. So did deleting one and restoring it. An entry's side now changes only
+when its category or its type does.
+
+**A new category is the kind you meant.** A category named in Staged that did
+not exist yet was made for income or for spending by whichever row happened to
+commit first, so a refund could settle it for every purchase beside it. The
+Staged list now asks, as the full form did, and where nobody answered it goes by
+what most of the waiting rows are. On a split that came from a file or an agent
+the question now shows what its parts say, and your answer changes them.
+
+**A transfer is never given a category by a mass edit.** It was given one that
+nothing on screen showed. Transfers in the selection are left as they are.
+
+**Importing a statement again recognizes a line you have made into a transfer.**
+The line came back as a new transaction, because a withdrawal and a transfer
+were never compared. They are now, from either account's statement, and it is
+marked as a possible duplicate.
+
+**Finding duplicates in a long queue takes seconds.** With 13,800 rows waiting
+beside 200,000 transactions, 0.2.2 had not listed the possible duplicates after
+five minutes, and this release takes three seconds. Two rows for one line are
+marked when only one of them has the bank's reference, and so is a card payment
+beside its transfer when both are waiting.
+
+**Duplicate review says which row is the new one**, and when each was added. The
+two were laid out alike with nothing to tell them apart.
+
+**A payee or category can be typed to the end.** With "Gas" in the ledger,
+typing "Gas Station" lost its space, because the field replaced what you had
+typed with the match as soon as there was one. It now waits until you leave the
+field.
+
+**The forecast counts what you have already entered.** Transactions dated ahead
+were left out of it, and so were budgets set on a category group. Both count,
+each period says how many dated transactions are in it, and one that a recurring
+transaction also expects is counted once. "Typical" spending and income are
+never more than the total they are part of, and a month with nothing in it
+counts toward the average. Whatever cannot be projected now says why.
+
+**Overview compares your budgets with what you budgeted.** It set all of your
+spending against them, so a month could read as over when every budget was
+under. Budgets set on a group are in the comparison too.
+
+**"All time" on Budgets starts at your first budget.** It showed the current
+period and nothing before it.
+
+**A budget that grows by a step says one amount everywhere.** Past 120 periods,
+a little over two years by the week, a report over one week and a report over
+twenty gave the same week different amounts, and the forecast a third.
+
+**A funding order on one budget no longer changes the next one.** An average or
+a share of income that followed a ranked budget started its first month from
+the wrong figure.
+
+**A category's page keeps income and spending apart**, says which day its
+figures go up to, and follows a change made on the same page. One total held
+both, so a refund and a purchase canceled out in it. It counts what you filed on
+an account you have since archived, as the list under it does.
+
+**Reports over all time open again after a mistyped year.** An entry dated 0201
+and then corrected or deleted left every such report trying to draw eighteen
+hundred years, and refused, with nothing left to fix.
+
+**A reminder that has fallen behind sends one message, however far behind it
+is.** It caught up fifty days at a time and sent a message for each fifty. The
+form's list of dates now starts at the next one that will really be sent.
+
+**A waiting row says what stops it before you try to commit it.** One on a
+frozen account looked ready and was refused. One made from a template that has
+since been deleted could not be committed at all, and can be. A row on an
+account nobody has chosen yet keeps its amount on screen.
+
+**A schedule says when it will really run.** One whose every date is skipped by
+its own rules said nothing, and says it never will. A new reminder starts at the
+next 9:00 AM rather than one that has passed. Templates and Recurring say when
+no mail server is set up, so nothing will be sent. **Save as template** keeps
+what a transfer received and a category that does not exist yet, and **Save as
+recurring** keeps a refund a refund.
+
+**Settings saved on one device no longer undo another's.** Saving put back the
+timezone or currency the page had opened with.
+
+**On a phone, a row shows its name, its amount and its buttons together.** The
+amount was past the right edge of every list, and scrolling to it took the name
+away. Lists now stack each row, on a tablet as well. Reports and budgets keep
+their columns and hold the names at the left as the figures scroll.
+
+**The menu scrolls.** On a phone on its side, a short window or a screen zoomed
+in, Settings and Sign out were past the bottom with no way to reach them.
+
+**A page's buttons stay on the page.** With three of them at the top of Staged,
+the last ran off the right edge of a window about 900px wide.
+
+**Amounts, dates and counts are written the way your browser's language writes
+them**, everywhere. A withdrawal's minus was on the other side from a balance's
+in some languages, a Hebrew date had its day on the wrong end, and counts were
+always in Western digits.
+
+**Every page reads in a high-contrast theme.** The page you are on, the tab you
+chose and how full a budget is were told apart by color alone, which such a
+theme replaces.
+
+**A report prints whole.** It was cut off at the edge of the page, so a year
+ended in the spring. It now prints on its side, without the menu, the buttons
+and the forms, and says what it was narrowed to. Any page printed from the dark
+theme now prints in the light one's colors, where its headings came out pale
+gray.
+
+**A file can be dropped where it says to drop one.** On Import/Export the
+browser opened the file instead.
+
+**On a deployment that shows ads, nothing moves when one arrives**, and with an
+ad blocker a screen reader no longer finds an empty region.
+
+**A report over millions of entries no longer runs out of shared memory** on a
+`medium` or `large` database. The upgrade notes say what a `single` machine
+needs for it.
+
+**Smaller ones.** Clearing the category of several templates also clears one a
+template only names. A recurring transaction filed under an archived category
+says so when you edit it. A payee whose capitals a database lowercases in its
+own way, such as İstanbul, is found by its own page and by the duplicate check.
+Amounts in a four-letter currency such as USDT are written like any other. The
+Staged list lets go of a selection that has changed since it was made, where it
+refused every further attempt. A button that says why it cannot be used keeps
+its own size. On Windows and Linux a row's menu opens under its button, not a
+scrollbar's width to the left of it, and a page zoomed to 400% no longer scrolls
+sideways by that width. On a phone, a row's menu opens inside the screen, and
+the panel that merges payees or categories no longer covers the way to the menu
+or the row you are on. A net worth column is headed with the day its balance is
+from. The import preview shows the amount and the status without scrolling. An
+opening balance comes first on its day in the register. An account that cannot
+be archived or deleted counts what still uses it and links to it. An error on
+one page leaves the menu where it is. A name that is taken says so on its field
+and keeps what you typed, and says when the one that has it is archived. A
+mistyped second password on the reset page is said beside the field. **Continue
+with Google** works from an address with a `#` in it. A payee with a very long
+name no longer widens the page, and a long balance breaks at a separator and
+never inside a number. The last few pixels of an item in a row's menu no longer
+press the item under it. The currency list has the Sierra Leonean leone,
+Zimbabwe Gold, the Caribbean guilder and the digital bolívar in every browser.
+Time zones are listed by place and offset, with today's names for the places. On
+a phone, tapping a field no longer zooms the page. A link inside a sentence is
+underlined. Correcting a bank reference is no longer refused because the entry
+looks like one you had already decided to keep. The app works when your computer
+says it is offline and the server is in reach. A chart's dates and amounts no
+longer run together on a phone. The column pickers on Import no longer lie over
+one another on a small laptop. A budget for a group is no longer refused for a
+funding order typed before the group was chosen. The forecast puts the currency
+you chose in Settings first. Adding or removing a part of a split leaves the
+keyboard where it was. A row's menu stays open when the page moves under it and
+its button does not. What Budgets leaves out is still left out after a reload.
+Merging payees or categories, and committing from Staged, updates the counts on
+every other page at once. A transfer changed to two currencies no longer offers
+the amount sent as the amount that arrived. A long category or account name no
+longer widens a phone's page. An agent is told that an empty string clears the
+notes in a mass edit, where it was told one is refused. A row's menu stands
+level with the buttons beside it.
+
+**An address with a doubled slash in the API, such as `//api/v1/accounts`, is a
+404.** It was answered with the app's own page and a 200, which a program read
+as success.
+
+**A CSV whose rows end one way and headings another is read.** Its rows came in
+as one, or not at all.
+
+**A character the database cannot hold no longer stops an import.** Half an
+emoji in a bank's file, or the null characters of one saved as UTF-16 without
+its mark, was answered with an internal error and took the whole file with it.
+The half is written as � and the nulls are left out. A waiting row an agent
+sends with either is refused, with that as the reason. A long name from a bank
+file is never cut through an emoji, and one an agent cut that way is found again
+by its name.
+
+**A CSV with no headings brings in its first transaction.** Some banks write a
+file that starts with one, and it was taken for the headings, so every import
+was one short and nothing said so. The columns are now called Column 1, Column 2
+and so on.
+
+**A thousands separator with no quotes around the amount is asked about.**
+`Rent,-1,200.00` was read as a withdrawal of 1. The row now waits for its amount
+and says why.
+
+**A stray quote mark no longer costs you the whole file.** One in a bank's CSV
+runs every line up to the next quote together into a single enormous payee, and
+the import failed on it. The other rows come in now, and that one waits, asking
+for its payee.
+
+**A Simple Balance file that another program saved again keeps its accents.**
+"Café" came in with a mark where the é was, or the file was refused. A ledger
+with an account named `constructor` can be moved too.
+
+**A page left open across an upgrade no longer keeps a wrong copy of a file.**
+A script or style of the last version was answered with the app's own page, and
+marked to be kept for a year. It is answered as missing now, and nothing keeps
+it.
+
+**Merging two categories works on an `ha` cluster.** It failed there with an
+internal error, every time, in every release that has had the profile. Nothing
+was changed by a merge that failed. Other profiles were not affected.
+
+**Reminders are sent on an `ha` cluster.** None ever was: the sweep failed on
+each one that came due, wrote a line to the log and went on. The first sweep
+after upgrading sends one message for each reminder that was missed, about the
+most recent day it missed. A recurring transaction's own rows and mail were not
+affected.
+
+**An agent is no longer told to sign in again because the database was down.**
+While it could not be reached, `/mcp` answered that the token was no good, and
+an agent that believes that gives up its sign-in. It is a server error now, and
+the agent tries again.
+
+**An agent that is slowed down is told so in words its client reads.** The
+refusal had this product's shape and not OAuth's, so a client took it for a
+server that had failed and sent the person back to the screen that lets an agent
+in.
+
+**An agent's request is still there after you sign in from another tab.**
+Confirming your address or resetting a password on the way opens a tab of its
+own, and the first one then went to the Overview and left the agent waiting.
+
+**The screens for signing in, resetting a password and letting an agent in say
+why they failed.** Asking for a reset link said one was on its way when the
+server had refused to send it. Signing out said nothing when it had not worked,
+which matters most on a computer you share. After a Google account that is not
+connected to the one here, the page says that and no longer says to try again.
+The keyboard stays on the form when you ask for a reset link, go back to sign in
+or delete your account.
+
+**A large CSV no longer holds everybody up while it is read.** Ten megabytes of
+very short rows took over a second to parse, and the server answered nobody else
+until it was done. Anything over 256 KB is now read on a thread of its own, one
+file at a time.
+
+**Merging two payees no longer fails when a recurring transaction comes due at
+the same moment.** Each could hold what the other was waiting for, and the
+database ended one of the two: usually the recurring transaction, which waited
+for the next check, and sometimes the merge, which answered with an error.
+
+**Merging a payee or a category works after years of imports.** Once tens of
+thousands of imported rows named it, the merge asked for more than the database
+takes in one statement and failed with an error every time. Merging categories
+while payees were being merged, or while transactions were being deleted, could
+fail with an error too, and no longer does.
+
+**A database connection that drops in the middle of a write no longer stops the
+server.** One dropped between two statements of a transaction, as a database
+restart does, raised an error nothing was listening for, and the process exited.
+The write that lost its connection now fails and the server carries on.
+
+**A database error no longer writes your data to the server's log.** PostgreSQL
+explains a write it refuses by repeating the row, which could be an email
+address, or a payee, an amount and a note. The log now names the table and the
+rule, and never the row.
+
+**One person's work no longer holds everybody else up.** Large requests sent
+together took every database connection a server has, and everybody else waited
+for one to come back: 9.6 seconds behind one person's ten exports, and ten
+behind ten people importing at once, by which time some requests had failed. One
+person's requests now hold at most a third of the connections, and writes of
+more than five hundred rows at most half between everybody, so the longest of
+those waits is under a third of a second. What is over waits its turn and none
+is refused. On a `ha` cluster, deleting a large
+account also made everybody's sign-in wait until it was done; the ledger is now
+removed before anything other people need is touched.
+
+**Agents connecting to an `ha` cluster at the same moment no longer fail.** Two
+approvals written together could each hold what the other was waiting for, and
+the database canceled one with a 500. With twelve agents connecting at once to a
+three-node cluster, 0.2.2 failed 32 of 48 and this release none.
+
+**The Citus image starts again when it is built today.** Its PostgreSQL base is
+pinned and the headers it compiled the extension against were not, so once 18.7
+was out the build put 18.7's headers under an 18.6 server, finished cleanly, and
+made a database that stopped at `undefined symbol: heap_datum_check`. The
+published `14.2.0-pg18` image was built before that and is not affected. The
+headers are now held to the version of the server they are built for, and the
+base moves to PostgreSQL 18.7.
+
 ## 0.2.2 - 2026-11-04
 
 ### Added

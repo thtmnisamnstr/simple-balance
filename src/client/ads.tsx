@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AdPlacement } from "./api.js";
 
 /**
@@ -47,7 +47,7 @@ function loadAdScript(clientId: string): Promise<void> {
     script.addEventListener("load", () => resolve());
     // Rejecting rather than hanging, so a blocked script — an ad blocker, a
     // content security policy that was never widened, a network that cannot
-    // reach Google — leaves the slot empty instead of leaving a box reserved
+    // reach Google — takes the slot away instead of leaving one on the page
     // for something that will never arrive.
     script.addEventListener("error", () => reject(new Error("The ad script did not load")));
     document.head.append(script);
@@ -77,6 +77,7 @@ export function AdSlot({
   label: string;
 }) {
   const filled = useRef(false);
+  const [blocked, setBlocked] = useState(false);
 
   useEffect(() => {
     // Nothing to fill. Cleared rather than left set, because the `<ins>` this
@@ -118,15 +119,14 @@ export function AdSlot({
         queue.push({});
       },
       () => {
-        // Nothing to say to the person. An ad that did not load is not an
-        // error they can act on, and this product does not put a message in
-        // front of somebody about a failure that costs them nothing.
-        filled.current = false;
+        // Nothing to say to the person: a failure that costs them nothing. The
+        // slot goes, because a screen reader lists a landmark with nothing in it.
+        setBlocked(true);
       },
     );
   }, [placement, slotId]);
 
-  if (!placement || !slotId) return null;
+  if (!placement || !slotId || blocked) return null;
 
   return (
     // `aria-hidden` is deliberately absent. An ad is content, and hiding it

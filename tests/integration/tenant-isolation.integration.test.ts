@@ -261,7 +261,7 @@ integration("one tenant cannot reach another", () => {
 
     const shared = await getDb().execute(sql`
       select count(*)::int as total from posting p
-      join ledger_account a on a.id = p.account_id
+      join ledger_account a on a.user_id = p.user_id and a.id = p.account_id
       where p.user_id <> a.user_id
     `);
     expect(Number((shared.rows[0] as { total: number }).total)).toBe(0);

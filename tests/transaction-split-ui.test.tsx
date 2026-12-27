@@ -99,6 +99,9 @@ function captureRequests(bodies: Record<string, unknown>[]) {
       if (init?.body) {
         bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       }
+      if (url.pathname === "/api/v1/tags") {
+        return Response.json({ items: [], nextCursor: null });
+      }
       if (url.pathname === "/api/v1/payees/suggestions") {
         return new Response("[]", {
           status: 200,
@@ -145,6 +148,15 @@ describe("splitting a transaction in the form", () => {
     expect(legAmount(2).value).toBe("");
     const pickers = screen.getAllByPlaceholderText("Type to search or add");
     expect((pickers[0] as HTMLInputElement).value).toBe("Food");
+  });
+
+  it("leaves a total nobody has settled out of the first leg", () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText("Amount (USD)"), { target: { value: "1,234" } });
+    fireEvent.click(screen.getByText("Split across categories"));
+    // The total is where the question is, and a leg would not have asked it.
+    expect(screen.getByLabelText("Amount (USD)")).toHaveValue("1,234");
+    expect(legAmount(1).value).toBe("");
   });
 
   it("refuses to submit until the legs add up, then allows it", async () => {
@@ -200,6 +212,15 @@ describe("splitting a transaction in the form", () => {
     expect((screen.getByPlaceholderText("Type to search or add") as HTMLInputElement).value).toBe(
       "Food",
     );
+  });
+
+  it.each([
+    [null, "Groceries"],
+    ["Card ending 41", "Card ending 41\nGroceries"],
+  ])("keeps the note of the part that is left, beside notes of %j", (notes, kept) => {
+    renderForm({ transaction: { ...split, notes } });
+    fireEvent.click(screen.getByLabelText("Remove category 2"));
+    expect(screen.getByLabelText(/^Notes/)).toHaveValue(kept);
   });
 
   it("sends the legs and no single category", async () => {

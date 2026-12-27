@@ -128,7 +128,7 @@ const PROBES: Readonly<Record<string, RegExp>> = {
  * permission behind for whatever is written next.
  */
 const NEAR_MISS: Readonly<Record<string, string>> = {
-  "Enter an amount for the transaction and for each category.":
+  "Enter an amount for the transaction and for each part.":
     "The split editor's remainder readout, reading alongside 'The split adds up.' and 'N left to assign.' in the same `<small>`. It is a running status rather than a refusal of a field, and it answers a question the table's row does not have: a split needs an amount on the entry *and* on every leg. Worth knowing when this is read: it is also the only site containing the row's own 'Enter an amount', so the forward check in `tests/ui-copy.test.ts` anchors that row on a substring of this sentence. The row has no message of its own in the product.",
   "Destination amount is required when transfer currencies differ":
     "A different field and a conditional one. `destinationAmount` is absent by design on a same-currency transfer and required the moment the two sides differ, so this says which of the two amounts is missing and when — 'Enter an amount' on a form with two of them would name neither.",
@@ -136,6 +136,8 @@ const NEAR_MISS: Readonly<Record<string, string>> = {
     "A disabled-submit blocked reason, not a field error, and `web.md` 12.3 wants the first blocked reason rather than all of them. It sits in one conditional chain with 'Select at least one row.', 'Change at least one field above.' and 'Give the payee a name.', and is written in their grammar; dropping the table's bare 'Use YYYY-MM-DD' in here would read as a label beside four instructions.",
   "This cursor was issued for a different set of filters. Start again from the first page.":
     "A different situation, split out deliberately and argued where it is thrown: the caller changed a filter rather than the ordering, and the move that works is the same either way, but a message naming the sort when the sort is unchanged sends somebody looking in the wrong place. It is a candidate for a sixteenth row rather than a duplicate of the thirteenth.",
+  "The difference has changed since you read it, and details.difference is what it is now. Read the reconciliation again and tell the person what is unexplained before sending it.":
+    "Not a version conflict. A tick leaves the version alone, so what went stale is a figure the caller sent, which is not something to read again and resend: somebody agreed to post one amount and it is now another. The refusal carries the figure rather than a version, and says to go back to the person.",
 };
 
 /** The table, as `common.md` publishes it. */

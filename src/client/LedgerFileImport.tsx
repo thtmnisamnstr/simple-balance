@@ -3,9 +3,9 @@ import { FileUp, RotateCcw } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useId, useMemo, useState } from "react";
 import {
   budgetPeriodUnits,
+  countsAsWords,
   PROGRESS_STREAM_MIN_ROWS,
   type BudgetPeriodUnit,
-  type CounterKind,
   type ValidationIssue,
 } from "../shared/domain.js";
 import {
@@ -25,7 +25,6 @@ import {
   planLedgerFileAdd,
   suggestLedgerRename,
   type LedgerDecisionAction,
-  type LedgerFigures,
   type LedgerFileDecision,
   type LedgerFileDrift,
   type LedgerFileFacts,
@@ -44,14 +43,17 @@ import {
   ledgerMoveEntryRefusal,
   planLedgerFileMove,
 } from "../shared/ledger-file-move.js";
-import { normalizeHumanName } from "../shared/names.js";
+import { listed, normalizeHumanName } from "../shared/names.js";
+import { CALENDAR_MONTHS, type MonthStarts, periodAt, sameMonthStarts } from "../shared/periods.js";
 import { progressFraction, type ProgressEvent } from "../shared/progress.js";
+import { decodeStatementBytes } from "../shared/statement-file.js";
 import {
   api,
   ApiClientError,
   apiStreamed,
   json,
   queryString,
+  wroteInPart,
   writeDidNotHappen,
   type LedgerFileAddResult,
   type LedgerFileMoveResult,
@@ -72,7 +74,7 @@ import {
   Skeleton,
 } from "./components.js";
 import { newIdempotencyKey } from "./idempotency.js";
-import { formatDate, formatMoney } from "./money.js";
+import { FIGURES, formatDate, formatMoney, formatOrdinal } from "./money.js";
 import { THEME_CHOICES } from "./pages/SettingsPage.js";
 import { Link } from "./router.js";
 
@@ -247,33 +249,8 @@ const MODE_CHOICES: Record<LedgerFileImportMode, { title: string; description: s
   },
 };
 
-/**
- * What a transaction's other half is, in the words the reports total it under,
- * by the direction it was entered in: a deposit on the spending side is a
- * refund of spending, and a withdrawal on the income side is income coming
- * back. Said without the direction, a refund read as "counted as spending",
- * the opposite of what it did. Keyed on the shared pair of counter-sides, so a
- * third would fail to typecheck here rather than render as a blank.
- */
-const COUNTER_SIDE: Record<LedgerFileDrift["type"], Record<CounterKind, string>> = {
-  deposit: { income: "income", expense: "a refund of spending" },
-  withdrawal: { expense: "spending", income: "income coming back" },
-};
-
-/**
- * Money and days as this page writes them everywhere else, for the sentences
- * the shared planner and the move's refusals build (common.md: formatted,
- * never raw). The server writes the same sentences canonically.
- */
-const FIGURES: LedgerFigures = { money: formatMoney, date: formatDate };
-
 /** Names in quotes, the way a sentence here lists a few: "a", "b" and "c". */
-function quotedList(names: readonly string[]): string {
-  const quoted = names.map((name) => `"${name}"`);
-  return quoted.length <= 1
-    ? quoted.join("")
-    : `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
-}
+const quotedList = (names: readonly string[]) => listed(names.map((name) => `"${name}"`));
 
 /** The words Settings gives each theme, so the two screens say one thing. */
 const themeLabel = (theme: string) =>
@@ -313,15 +290,21 @@ function fingerprint(text: string): string {
 function recordName(record: LedgerFilePlannedRecord): string {
   if (record.kind !== "budget_plan") return record.name;
   const [unit, activeFrom] = record.key.split("|").slice(-2);
-  const suffix = ` from ${activeFrom}`;
+  const [, budget, start] = /^(.*) from (\d{4}-\d{2}-\d{2})$/s.exec(record.name) ?? [];
   if (
     activeFrom === undefined ||
-    !record.name.endsWith(suffix) ||
+    start === undefined ||
     !budgetPeriodUnits.includes(unit as BudgetPeriodUnit)
   ) {
     return record.name;
   }
-  return `${record.name.slice(0, -suffix.length)} from ${periodName(unit as BudgetPeriodUnit, activeFrom)}`;
+  // The planner has worked out the day by the months this ledger will have. It
+  // is the first of a period that has a name, or a day and nothing more.
+  const from =
+    start === activeFrom
+      ? periodName(CALENDAR_MONTHS, unit as BudgetPeriodUnit, activeFrom)
+      : formatDate(start);
+  return `${budget} from ${from}`;
 }
 
 /**
@@ -449,6 +432,9 @@ function rowSentences(plan: LedgerFilePlan, parts: number, file: LedgerFile): st
     rows.deleted > 0
       ? `${counted(rows.deleted, "deleted transaction")} in the file ${rows.deleted === 1 ? "is" : "are"} not added, because a row in Staged cannot be a deleted transaction.`
       : null,
+    rows.reconciliations > 0
+      ? `${counted(rows.reconciliations, "balance")} reconciled or set where the file came from ${rows.reconciliations === 1 ? "is" : "are"} not added, because the transactions ${rows.reconciliations === 1 ? "it was" : "they were"} made of wait in Staged.`
+      : null,
     // `postedAs` in the file: a refund written before its category was
     // widened. Reported rather than reproduced, because overriding the side
     // would be a second rule beside the one that decides it.
@@ -468,7 +454,7 @@ function driftSentence(drift: LedgerFileDrift, done = false): string {
   const one = drift.entries === 1;
   const amount = formatMoney(drift.amount, drift.currency);
   const counts = done ? (one ? "counts" : "count") : "will count";
-  const side = COUNTER_SIDE[drift.type];
+  const side = countsAsWords[drift.type];
   return `${counted(drift.entries, drift.type)} filed under ${quotedList(drift.categories)}, ${one ? amount : `${amount} in all`}, ${counts} as ${side[drift.to]} here, where ${one ? "it was" : "they were"} ${side[drift.from]}.`;
 }
 
@@ -535,6 +521,9 @@ function moveSentences(plan: LedgerFilePlan, parts: number, file: LedgerFile): s
     // The page plans the whole file, which is the last part as far as the
     // planner is concerned, so its own count of recurring transactions held
     // back is always none; across parts, every one waits for the last.
+    rows.reconciliations > 0
+      ? `${counted(rows.reconciliations, "balance")} reconciled or set where the file came from ${rows.reconciliations === 1 ? "comes" : "come"} too, with what was ticked.`
+      : null,
     parts > 1 && recurring
       ? "Recurring transactions are created by the last part, so nothing they propose reaches Staged while the move is under way."
       : null,
@@ -733,7 +722,7 @@ export function LedgerFileImport({ partLimits }: { partLimits?: LedgerFilePartLi
         ({ name, identity, file, parts } = source.again);
       } else {
         name = source.file.name;
-        const text = await source.file.text();
+        const text = decodeStatementBytes(new Uint8Array(await source.file.arrayBuffer()));
         identity = fingerprint(text);
         const parsed = parseLedgerFileText(text);
         if (!parsed.ok) throw new FileRefusal(parsed.issues);
@@ -1035,11 +1024,10 @@ export function LedgerFileImport({ partLimits }: { partLimits?: LedgerFilePartLi
   };
 
   const parts = checked?.parts.length ?? 1;
-  // A move's bar is the phase in flight, written and then staged, each from
-  // nothing to all of it. The commit's weights would start a move at a
-  // quarter: they count a validating and a comparing pass a move does not
-  // make, and while it writes, how many staged rows come after is not known,
-  // so there is nothing to weigh the two by that is not a guess.
+  // A move's bar is the phase in flight, checked, written and then staged, each
+  // from nothing to all of it. The commit's weights count a comparing pass a
+  // move does not make, and while it writes, how many staged rows come after is
+  // not known, so there is nothing to weigh them by that is not a guess.
   const moving = (attempt?.mode ?? planned?.mode) === "move";
   const fraction = (event: ProgressEvent) =>
     moving
@@ -1140,7 +1128,6 @@ export function LedgerFileImport({ partLimits }: { partLimits?: LedgerFilePartLi
                     moving && progress.phase === "posting" ? "written" : undefined,
                   )}
                   value={fraction(progress)}
-                  max={1}
                 />
               ) : null}
             </div>
@@ -1258,12 +1245,13 @@ function RunActions({
 /**
  * Where an import stopped, what is in, and what pressing the button will do.
  *
- * "Nothing was written" only where the server answered: a part is one
- * transaction, so a refusal wrote none of it, but a connection that went away
- * says nothing about whether the part finished (web.md 12.6), and the notice
- * says that in its own words, since retrying with the part's key is how to
- * find out. A move's own refusals already end by saying nothing in the part
- * was written, and are not told it twice.
+ * "Nothing was written" only where the server answered and counted nothing: a
+ * part is refused before any of it is written, and one that stops later says
+ * how much of it is in. A connection that went away says nothing about whether
+ * the part finished (web.md 12.6), and the notice says that in its own words,
+ * since retrying with the part's key is how to find out. A move's own refusals
+ * already end by saying nothing in the part was written, and are not told it
+ * twice.
  *
  * A balance that did not come out names the first account in its sentence and
  * every account in its details; where there are several, each is listed under
@@ -1283,6 +1271,7 @@ function StoppedNotice({
   file: LedgerFile;
 }) {
   const refused = writeDidNotHappen(stopped.failure);
+  const partly = wroteInPart(stopped.failure);
   const balance = refused ? balanceStopOf(stopped) : null;
   const issues = refused && balance === null ? refusalIssues(stopped.failure) : [];
   const before =
@@ -1305,16 +1294,18 @@ function StoppedNotice({
         ).message
       : (entryRefusalShown(stopped, file) ?? stopped.message);
   const said = balance !== null || told.includes("Nothing in this part was written.");
-  // A connection that went away is not a refusal (web.md 12.6): the part is
-  // one transaction the server finishes whether or not anybody is still
-  // listening, so its outcome is unknown, and the browser's own "Failed to
-  // fetch" says none of that. Trying again finds out, because the part's key
-  // replays one that finished.
-  const lead = refused
-    ? said
-      ? told
-      : `${told} ${count > 1 ? `Nothing from part ${formatCount(stopped.index)} was written.` : "Nothing was written."}`
-    : `The connection was lost before ${which} answered, so whether it was ${mode === "move" ? "moved" : "added"} is not known.`;
+  // A part that stopped with some of it in says how much itself. A connection
+  // that went away is not a refusal (web.md 12.6): the server goes on writing
+  // the part whether or not anybody is still listening, so its outcome is
+  // unknown, and the browser's own "Failed to fetch" says none of that. Trying
+  // again finds out, because the part's key replays one that finished.
+  const lead = partly
+    ? stopped.message
+    : refused
+      ? said
+        ? told
+        : `${told} ${count > 1 ? `Nothing from part ${formatCount(stopped.index)} was written.` : "Nothing was written."}`
+      : `The connection was lost before ${which} answered, so whether it was ${mode === "move" ? "moved" : "added"} is not known.`;
   return (
     <>
       <Alert takeFocus={balance !== null}>
@@ -1367,7 +1358,7 @@ function entryRefusalShown(stopped: PartStopped, file: LedgerFile): string | nul
   if (reason === null) return null;
   const side = entry.type === "deposit" ? entry.to : entry.from;
   const currency = file.accounts.find((account) => account.key === side)?.currency;
-  return ledgerMoveEntryRefusal(entry, reason, { figures: FIGURES, currency });
+  return ledgerMoveEntryRefusal(entry, reason, { shown: { figures: FIGURES, currency } });
 }
 
 /**
@@ -2130,6 +2121,14 @@ function ArriveArchived({
   );
 }
 
+/** The day months start on and since when, because two copies can agree on the day alone. */
+function monthStartSaid(starts: MonthStarts) {
+  const last = starts.at(-1);
+  return last
+    ? `Months start on day ${formatOrdinal(last.day)} from ${formatDate(periodAt(starts, "month", last.firstMonth).start)}`
+    : `Months start on day ${formatOrdinal(1)}`;
+}
+
 /**
  * What happens to the file's regional defaults and appearance.
  *
@@ -2165,8 +2164,21 @@ function PreferencesChoice({
   // Three values rather than a sentence, joined the way a composed label
   // joins values elsewhere (the staged queue's batch filter): "Europe/Berlin,
   // EUR, Follow my system" read as a sentence with a command at its end.
-  const describe = (one: { timezone: string; defaultCurrency: string; theme: string }) =>
-    `${one.timezone} · ${one.defaultCurrency} · ${themeLabel(one.theme)}`;
+  const suggests = (one: { suggestCategories?: boolean | undefined }) =>
+    one.suggestCategories ?? ours.suggestCategories ?? true;
+  // Said only where it is what differs, or both answers would read the same.
+  const describe = (one: Omit<typeof ours, "chosen">) =>
+    [
+      one.timezone,
+      one.defaultCurrency,
+      themeLabel(one.theme),
+      ...(suggests(theirs) === suggests(ours)
+        ? []
+        : [suggests(one) ? "Suggested categories on" : "Suggested categories off"]),
+      ...(theirs.monthStarts && !sameMonthStarts(theirs.monthStarts, ours.monthStarts ?? [])
+        ? [monthStartSaid(one.monthStarts ?? [])]
+        : []),
+    ].join(" · ");
   if (!plan.preferences.chosenHere) {
     return (
       <Note>
@@ -2486,7 +2498,7 @@ function MoveResult({
         ) : null}
         {skippedParts.length ? (
           <li>
-            {`${skippedParts.length === 1 ? `Part ${skippedParts[0]}` : `Parts ${skippedParts.slice(0, -1).join(", ")} and ${skippedParts.at(-1)}`} of ${formatCount(parts)} ${skippedParts.length === 1 ? "was" : "were"} in already, so ${skippedParts.length === 1 ? "it was" : "they were"} not sent again.`}
+            {`${skippedParts.length === 1 ? "Part" : "Parts"} ${listed(skippedParts.map(String))} of ${formatCount(parts)} ${skippedParts.length === 1 ? "was" : "were"} in already, so ${skippedParts.length === 1 ? "it was" : "they were"} not sent again.`}
           </li>
         ) : null}
         {kindSentences(records).map((sentence) => (

@@ -129,7 +129,7 @@ export function encodeCursor(value: CursorValue) {
 
 export function decodeCursor(
   value: string,
-  expected: { key: string; direction: string; filters?: string },
+  expected: { key: string | readonly string[]; direction: string; filters?: string },
 ): CursorValue {
   // Unsigned cursors are still read, for this release only.
   //
@@ -173,7 +173,7 @@ export function decodeCursor(
   } catch {
     throw validationError("This page marker cannot be read. Start again from the first page.");
   }
-  if (parsed.key !== expected.key || parsed.direction !== expected.direction) {
+  if (![expected.key].flat().includes(parsed.key) || parsed.direction !== expected.direction) {
     throw validationError(
       "This cursor belongs to a different sort order. Start again from the first page.",
       { cursorSort: parsed.key, cursorDirection: parsed.direction },

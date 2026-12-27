@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DbTransaction } from "../src/server/db/client.js";
 import { assertAccountsWritable, setActiveAccounts } from "../src/server/services/accounts.js";
+import type { AppError } from "../src/server/services/errors.js";
 import {
   accountAllowance,
   accountsToMarkActive,
@@ -11,6 +12,8 @@ import {
   freezeOnPlanEnd,
   frozenAccountIds,
   frozenAccountRefusal,
+  frozenWayBack,
+  type FrozenWayBack,
   MAX_FREE_ACCOUNTS,
   type Plan,
   resolveEntitlement,
@@ -209,15 +212,72 @@ describe("what a frozen account says", () => {
         ["acct_2", "Savings"],
       ]),
       limit: MAX_FREE_ACCOUNTS,
-    };
+      wayBack: "full",
+    } as const;
     expect(() => assertAccountsWritable(freeze, ["acct_3", "acct_2"])).toThrow(
       frozenAccountRefusal(MAX_FREE_ACCOUNTS, "Savings"),
     );
     expect(() => assertAccountsWritable(freeze, ["acct_3"])).not.toThrow();
     // Nothing frozen at all, which is every deployment that sells nothing.
     expect(() =>
-      assertAccountsWritable({ frozen: new Map(), limit: null }, ["acct_1"]),
+      assertAccountsWritable({ frozen: new Map(), limit: null, wayBack: "full" }, ["acct_1"]),
     ).not.toThrow();
+  });
+});
+
+/**
+ * One sentence told everybody to archive or delete an account in use. That
+ * moves its balance out of the totals and brings nothing back, right after a
+ * downgrade and again once a place is free: choosing the account is what works.
+ */
+describe("what would bring a frozen account back", () => {
+  const live = (...active: boolean[]) => active.map((one) => ({ active: one, archivedAt: null }));
+  const archived = { active: true, archivedAt: "2026-02-01T00:00:00.000Z" };
+
+  it("is the choice while nobody has made it", () => {
+    expect(frozenWayBack(3, live(true, true, true, true, true))).toBe("choose");
+  });
+
+  it("is a free place once there is one, and an archived account holds none", () => {
+    expect(frozenWayBack(3, [...live(true, true, false, false), archived])).toBe("place");
+    expect(frozenWayBack(3, live(false, false, false, false))).toBe("place");
+  });
+
+  it("is archiving or deleting one only while every place is taken", () => {
+    expect(frozenWayBack(3, live(true, true, true, false))).toBe("full");
+  });
+
+  it("offers nothing where the accounts fit, or before they have loaded", () => {
+    expect(frozenWayBack(3, live(true, false))).toBe("full");
+    expect(frozenWayBack(3)).toBe("full");
+  });
+
+  it("ends the sentence on that, and says archiving in only one of the three", () => {
+    const said = (wayBack: FrozenWayBack) => frozenAccountRefusal(3, "Checking", wayBack);
+    expect(said("choose")).toMatch(
+      /You have not chosen which 3 to keep yet\. Choose them on Accounts/,
+    );
+    expect(said("place")).toMatch(/A place is free, so you can bring it back into use on Accounts/);
+    expect(said("full")).toMatch(/archived or deleted/);
+    expect(said("choose") + said("place")).not.toMatch(/archive|delete/);
+    // What a caller from before the third argument goes on getting.
+    expect(frozenAccountRefusal(3, "Checking")).toBe(said("full"));
+  });
+
+  it("sends an agent to the call that works, and to the person first", () => {
+    const told = (wayBack: FrozenWayBack) => {
+      try {
+        assertAccountsWritable({ frozen: new Map([["a", "Checking"]]), limit: 3, wayBack }, ["a"]);
+      } catch (error) {
+        return (error as AppError).agentMessage ?? "";
+      }
+      return "";
+    };
+    expect(told("choose")).toMatch(/ask the person which 3 they want/);
+    expect(told("choose")).toMatch(/set_active_accounts/);
+    expect(told("place")).toMatch(/set_active_accounts/);
+    expect(told("full")).toMatch(/No argument you can change gets past this/);
+    expect(told("choose") + told("place")).not.toMatch(/No argument you can change/);
   });
 });
 
@@ -695,7 +755,7 @@ describe("the refusal on a deployment that sells nothing", () => {
     ).rejects.toMatchObject({
       code: "CONFLICT",
       message: expect.stringMatching(/nothing is frozen/i),
-      details: { plan: null, limit: null, current: 1 },
+      details: { plan: null, limit: null, current: 4, named: 1 },
     });
   });
 });

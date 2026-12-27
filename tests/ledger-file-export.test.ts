@@ -40,6 +40,10 @@ const account = (n: number, name: string, extra: Record<string, unknown> = {}) =
     notes: null,
     openingDate: "2025-01-01",
     openingBalance: "100.000000000000000000",
+    interestRate: null,
+    loanPayment: null,
+    loanPaymentExtras: null,
+    interestCompounding: "monthly",
     archivedAt: null,
     active: true,
     version: 1,
@@ -164,6 +168,7 @@ function snapshot(fields: Partial<Snapshot> = {}): LedgerSnapshot {
     frozen: new Set(),
     groups: [home],
     categories: [groceries, salary],
+    tags: new Map(),
     templates: [],
     notifications: new Map(),
     recurrences: [],
@@ -173,6 +178,9 @@ function snapshot(fields: Partial<Snapshot> = {}): LedgerSnapshot {
     committedFrom: new Map(),
     legs: new Map(),
     postedSides: new Map(),
+    reconciliations: new Map(),
+    ticks: new Map(),
+    enteredAfter: new Map(),
     staged: [],
     history: [],
     ...fields,
@@ -201,6 +209,97 @@ const transfer = entry(2, {
   destinationAccountId: savings.id,
   sourceAmount: "50",
   destinationAmount: "50",
+});
+
+describe("what an entry was reconciled to", () => {
+  const tickedOn = (accountId: string) =>
+    exported(
+      { kinds: ["accounts", "entries"] },
+      {
+        entries: [deposit],
+        reconciliations: new Map(
+          [checking, savings].map(({ id }, n) => [
+            id,
+            (["statement", "stated"] as const).map((kind) => ({
+              id: origin(kind === "stated" ? 710 + n : 700 + n),
+              userId: USER,
+              accountId: id,
+              kind,
+              statementDate: kind === "stated" ? deposit.date : "2026-03-31",
+              statementBalance: "100",
+              finishedAt: at(1),
+              adjustmentId: null,
+              version: 1,
+              ...stamps(n),
+            })),
+          ]),
+        ) as unknown as Snapshot["reconciliations"],
+        ticks: new Map([[deposit.id, new Map([[accountId, "2026-03-31"]])]]),
+        enteredAfter: new Map([[deposit.id, [accountId]]]),
+      },
+    ).entries[0]!;
+
+  it("travels with it on an account it is on", () => {
+    expect(tickedOn(checking.id)).toMatchObject({
+      reconciled: { Checking: "2026-03-31" },
+      afterBalanceSet: ["Checking"],
+    });
+  });
+
+  it("stays behind on one it has been moved off, and the file is still one a copy reads", () => {
+    expect(tickedOn(savings.id)).not.toHaveProperty("reconciled");
+    expect(tickedOn(savings.id)).not.toHaveProperty("afterBalanceSet");
+  });
+});
+
+describe("what a lender says about a loan", () => {
+  const rateOf = (type: string) =>
+    exported(
+      { kinds: ["accounts"] },
+      { accounts: [account(1, "Home loan", { type, interestRate: "6.250000" })] },
+    ).accounts[0];
+
+  it("travels with a loan, and not with one a 0.2.2 server has made another kind of account", () => {
+    expect(rateOf("loan")).toMatchObject({ interestRate: "6.25" });
+    expect(rateOf("savings")).not.toHaveProperty("interestRate");
+  });
+});
+
+describe("a split that 0.2.2 left with every part in an account", () => {
+  it("is written without the mark of a balance adjustment, which says nothing there", () => {
+    const adjusted = entry(3, {
+      type: "withdrawal",
+      sourceAccountId: checking.id,
+      sourceAmount: "90",
+      sourceCurrency: "EUR",
+      adjustment: true,
+      legCount: 2,
+    });
+    const part = (n: number, amount: string) => ({
+      id: origin(800 + n),
+      userId: USER,
+      transactionId: adjusted.id,
+      ordinal: n,
+      categoryId: null,
+      accountId: savings.id,
+      externalId: null,
+      amount,
+      note: null,
+      tagIds: null,
+      ...stamps(n),
+    });
+    const [written] = exported(
+      { kinds: ["entries"] },
+      {
+        entries: [adjusted],
+        legs: new Map([
+          [adjusted.id, [part(0, "60"), part(1, "30")]],
+        ]) as unknown as Snapshot["legs"],
+      },
+    ).entries;
+    expect(written).not.toHaveProperty("adjustment");
+    expect(written).toMatchObject({ legs: [{ account: "Savings" }, { account: "Savings" }] });
+  });
 });
 
 describe("what travels whole and what travels as a reference", () => {
@@ -272,6 +371,7 @@ describe("budgets", () => {
         rolloverCap: null,
         targetAmount: null,
         targetDate: null,
+        targetRepeatMonths: null,
         ruleLookback: null,
         rulePercent: null,
         priority: 0,
@@ -286,6 +386,14 @@ describe("budgets", () => {
         plans: [
           plan(1, { categoryId: groceries.id }),
           plan(2, { groupId: home.id, amountRule: "incremental", rulePercent: "3.5000" }),
+          plan(3, {
+            categoryId: groceries.id,
+            currency: "USD",
+            amountRule: "sinking_fund",
+            targetAmount: "600.000000000000000000",
+            targetDate: "2026-06-20",
+            targetRepeatMonths: 6,
+          }),
         ],
         budgetEntries: [
           {
@@ -306,7 +414,16 @@ describe("budgets", () => {
     expect(file.budgets.plans.map((it) => [it.category, it.group, it.amount])).toEqual([
       ["Groceries", undefined, "400"],
       [undefined, "Home", "400"],
+      ["Groceries", undefined, "400"],
     ]);
+    // Said only of a fund that comes back: 0.2.2 refuses a field it does not
+    // know, and has to go on reading the file of somebody with no such fund.
+    expect(file.budgets.plans.map((it) => it.targetRepeatMonths)).toEqual([
+      undefined,
+      undefined,
+      6,
+    ]);
+    expect(file.budgets.plans[0]).not.toHaveProperty("targetRepeatMonths");
     // One stored percentage, answering to the name its rule gives it.
     expect(file.budgets.plans[1]).toMatchObject({
       percentOfPrevious: "3.5",
@@ -475,7 +592,15 @@ describe("the check fields", () => {
     const legs = [
       { id: origin(701), categoryId: groceries.id, amount: "4", note: null, ordinal: 0 },
       { id: origin(702), categoryId: salary.id, amount: "6", note: "most", ordinal: 1 },
-    ].map((leg) => ({ ...leg, userId: USER, transactionId: split.id, ...stamps(1) }));
+    ].map((leg) => ({
+      ...leg,
+      accountId: null,
+      externalId: null,
+      tagIds: null,
+      userId: USER,
+      transactionId: split.id,
+      ...stamps(1),
+    }));
     const file = exported(
       { kinds: ["categories", "entries"] },
       {

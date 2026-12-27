@@ -28,8 +28,8 @@ import { sourceFiles } from "./support/source.js";
  */
 
 /**
- * The four, with the argument for each. A fifth entry is a decision somebody
- * has to defend in review; `web.md` 12.2 is where it gets defended.
+ * The one, with the argument for it. A second entry is a decision somebody has
+ * to defend in review; `web.md` 12.2 is where it gets defended.
  */
 const STANDS_IN_FOR_A_RECORD = [
   {
@@ -39,21 +39,6 @@ const STANDS_IN_FOR_A_RECORD = [
     // field, or a Google button, or both, or a setup code beside them. There is
     // no shape to draw until the answer arrives.
     why: "the sign-in form's shape is the answer to the query",
-  },
-  {
-    file: "src/client/pages/AccountDetailPage.tsx",
-    sentence: "Loading account…",
-    why: "a whole-page swap for a record that may not exist",
-  },
-  {
-    file: "src/client/pages/CategoryDetailPage.tsx",
-    sentence: "Loading category…",
-    why: "a whole-page swap for a record that may not exist",
-  },
-  {
-    file: "src/client/pages/TemplateDetailPage.tsx",
-    sentence: "Loading template…",
-    why: "a whole-page swap for a record that may not exist",
   },
 ];
 

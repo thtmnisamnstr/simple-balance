@@ -1,3 +1,4 @@
+import { getIP } from "better-auth/api";
 import type { Context, MiddlewareHandler } from "hono";
 import type { TransportErrorCode } from "../shared/domain.js";
 import { secureHeaders } from "hono/secure-headers";
@@ -10,6 +11,7 @@ import {
 import { configuredCsvMaxBytes } from "./config-limits.js";
 import { log } from "./log.js";
 import { rateLimitStoreFailures } from "./metrics.js";
+import { INTERNAL_ERROR_MESSAGE } from "./services/errors.js";
 
 /**
  * What every response from this process carries, and the one place it is
@@ -184,6 +186,29 @@ const ADS_CONNECT_SOURCES = ["https:"];
 const ADS_STYLE_SOURCES = ["'unsafe-inline'", "https:"];
 const ADS_FONT_SOURCES = ["'self'", "https:", "data:"];
 
+/**
+ * Browser features no page here uses, turned off for the page and for every
+ * frame in it. Without this a script the ad policy lets in could ask somebody
+ * for their camera or location with this application's own address in the
+ * question.
+ *
+ * Only what reaches a device or asks a person. The features Google's ad frames
+ * are given — attribution reporting, topics, the auction ones, autoplay,
+ * fullscreen, storage access — are left alone, because one turned off here
+ * fails as an ad that does not fill, with nothing on screen to say why.
+ */
+const DENIED_FEATURES = {
+  bluetooth: false,
+  camera: false,
+  displayCapture: false,
+  geolocation: false,
+  hid: false,
+  microphone: false,
+  midi: false,
+  serial: false,
+  usb: false,
+} as const;
+
 const STRIPE_CONNECT_HOSTS = [
   "https://api.stripe.com",
   "https://m.stripe.com",
@@ -327,6 +352,12 @@ export const securityHeaderOptions = (
     // the files it serves, and the two have to agree or the shell and the API
     // answer differently about the same application.
     xFrameOptions: "DENY",
+    // `payment` is off everywhere but the plan tab, and there it is left out
+    // rather than granted: Stripe's frame is given the feature by its own
+    // `allow` attribute, and `payment=(self)` would name this origin and so
+    // refuse Stripe's.
+    permissionsPolicy:
+      surface === "stripe" ? DENIED_FEATURES : { ...DENIED_FEATURES, payment: false },
     strictTransportSecurity: isProduction ? "max-age=31536000; includeSubDomains" : false,
   };
 };
@@ -388,11 +419,12 @@ export const API_REQUEST_BODY_LIMIT_BYTES = 256 * 1024;
 const JSON_STRING_WORST_CASE_EXPANSION = 6;
 const CSV_REQUEST_ENVELOPE_BYTES = 64 * 1024;
 /**
- * A selected row costs a quoted UUID in an id array (39 bytes) plus an
- * `"id": version` entry in the expected-version map (50 bytes). 96 leaves room
- * for a longer version integer and for another id-bearing field being added.
+ * A selected row costs a quoted UUID in an id array (39 bytes), an
+ * `"id": version` entry in the expected-version map (50 bytes), and on a commit
+ * an `"id": "category"` entry in the suggestions somebody said to use (78). 176
+ * leaves room for a longer version integer.
  */
-const BULK_SELECTION_ENTRY_BYTES = 96;
+const BULK_SELECTION_ENTRY_BYTES = 176;
 const BULK_REQUEST_ENVELOPE_BYTES = 64 * 1024;
 /**
  * Bulk routes legitimately send one entry per selected row, so their limit is
@@ -472,6 +504,11 @@ type MutationProtectionOptions = {
   allowedContentTypes: ReadonlySet<string>;
   requireContentType?: boolean;
   exempt?: (context: Context) => boolean;
+  /**
+   * Whether the request proved who it is with something no other site can make a
+   * browser send. The origin is not asked for then; the content type still is.
+   */
+  carriesToken?: (context: Context) => boolean;
 };
 
 function errorResponse(
@@ -533,7 +570,7 @@ export function protectBrowserMutation(options: MutationProtectionOptions): Midd
       return;
     }
 
-    if (requestOrigin(context.req.raw) !== allowedOrigin) {
+    if (!options.carriesToken?.(context) && requestOrigin(context.req.raw) !== allowedOrigin) {
       await rejectRequestBody(context);
       return errorResponse(
         context,
@@ -675,14 +712,18 @@ export function withCountableClientAddress(
  * The same rule, so a limiter built on it cannot be talked out of counting by
  * a header the caller wrote. An address that cannot be established at all
  * shares one bucket, which is the strict reading rather than a free pass.
+ *
+ * Better Auth's own reading of an address, so its limiter and ours count alike.
+ * An IPv6 one is counted by its network: one household holds more of those than
+ * there are attempts to count.
  */
 export function countableClientAddress(request: Request, context: Context, trustProxy: boolean) {
-  if (trustProxy) {
-    const forwarded = request.headers.get("x-forwarded-for");
-    return forwarded?.split(",", 1)[0]?.trim() || "unknown";
-  }
   const bindings = context.env as NodeTransportBindings | undefined;
-  return bindings?.incoming?.socket?.remoteAddress ?? "unknown";
+  const address = trustProxy
+    ? request.headers.get("x-forwarded-for")?.split(",", 1)[0]?.trim()
+    : bindings?.incoming?.socket?.remoteAddress;
+  if (!address) return "unknown";
+  return getIP(new Headers({ "x-forwarded-for": address }), {}) ?? address;
 }
 
 /**
@@ -819,13 +860,14 @@ export const postgresAttemptStore: AttemptStore = {
  * Give every cookie leaving the auth routes the flags the session cookie gets.
  *
  * Better Auth marks its own session cookie `HttpOnly`, `Secure`, and with the
- * `__Secure-` prefix, but the OIDC plugin's `oidc_login_prompt` gets none of
- * them. That cookie holds the pending authorization: the client, the redirect,
- * the scope, the state, and the PKCE challenge. It is signed, so nobody can
- * forge one, and it is the reading that matters. Without `Secure` a browser
- * will send it over plaintext to a deployment that is otherwise entirely
- * HTTPS, and without `HttpOnly` any script on the page can read an
- * authorization in flight.
+ * `__Secure-` prefix, and leaves a plugin's cookies to the plugin. Through 1.6
+ * the OIDC one set `oidc_login_prompt` with none of them, and it held a whole
+ * pending authorization: the client, the redirect, the scope, the state, and
+ * the PKCE challenge. Signed, so nobody could forge one, and it was the reading
+ * that mattered. Without `Secure` a browser will send a cookie over plaintext
+ * to a deployment that is otherwise entirely HTTPS, and without `HttpOnly` any
+ * script on the page can read it. 1.7 sets no such cookie, and this is what
+ * the next one meets.
  *
  * Nothing in the browser app reads a cookie, so there is nothing to break by
  * closing both. `Secure` is added only when this deployment is actually served
@@ -909,6 +951,106 @@ export function withholdSessionTokens(): MiddlewareHandler {
     // body. Clearing it first leaves only the headers carried over above.
     context.res = undefined;
     context.res = new Response(JSON.stringify(body), { status, statusText, headers });
+  };
+}
+
+/** What a refusal says when the library gave it no code or no words of its own. */
+const AUTH_REFUSALS: Record<number, readonly [code: string, message: string]> = {
+  400: ["BAD_REQUEST", "This request could not be read."],
+  401: ["UNAUTHORIZED", "Sign in is required"],
+  403: ["FORBIDDEN", "This is not allowed."],
+  404: ["NOT_FOUND", "No such endpoint"],
+  405: ["METHOD_NOT_ALLOWED", "This address does not take that method."],
+  415: ["UNSUPPORTED_MEDIA_TYPE", "Send this request as JSON."],
+  // The `Retry-After` beside it is the library's, mirrored in `api.ts`.
+  429: ["TOO_MANY_REQUESTS", "Too many requests. Wait a moment and try again."],
+};
+
+async function saidBy(response: Response): Promise<Record<string, unknown>> {
+  let said: unknown;
+  try {
+    said = JSON.parse(await response.clone().text());
+  } catch {
+    // Empty, or the few the library answers in words: the status is all of it.
+    return {};
+  }
+  return said && typeof said === "object" && !Array.isArray(said)
+    ? (said as Record<string, unknown>)
+    : {};
+}
+
+function sayInstead(context: Context, body: object) {
+  const { status, statusText } = context.res;
+  const headers = new Headers(context.res.headers);
+  headers.delete("content-length");
+  headers.set("content-type", "application/json");
+  // Cleared first for the reason `withholdSessionTokens` gives.
+  context.res = undefined;
+  context.res = new Response(JSON.stringify(body), { status, statusText, headers });
+}
+
+const wordsFor = (status: number, statusText: string): readonly [code: string, message: string] =>
+  AUTH_REFUSALS[status] ??
+  (status >= 500 ? ["INTERNAL_ERROR", INTERNAL_ERROR_MESSAGE] : ["REFUSED", statusText]);
+
+/**
+ * Gives a refusal Better Auth wrote the envelope every other refusal has.
+ *
+ * Added beside what the library said and never in place of it: its own client
+ * reads the flat `code` and `message`, in every browser with this product open.
+ * An `error` that is already there is left alone, because an object is an
+ * envelope and a string is OAuth's own shape, whose reader is an OAuth client.
+ * The `/mcp` endpoints are `oauthRefusals`' to answer.
+ */
+export function envelopeAuthRefusals(): MiddlewareHandler {
+  return async (context, next) => {
+    await next();
+    const { status, statusText } = context.res;
+    if (status < 400 || context.req.path.startsWith("/api/auth/mcp/")) return;
+    const flat = await saidBy(context.res);
+    if (flat.error !== undefined) return;
+    const [code, message] = wordsFor(status, statusText);
+    const refusal = {
+      code: typeof flat.code === "string" && flat.code ? flat.code : code,
+      message: typeof flat.message === "string" && flat.message ? flat.message : message,
+    };
+    sayInstead(context, { ...flat, ...refusal, error: refusal });
+  };
+}
+
+/**
+ * Says a refusal of the endpoints an agent signs in through the way OAuth does,
+ * whoever wrote it: the library, a guard ahead of it, or a failure here.
+ *
+ * An agent's client reads `error` as a string and takes anything else for a
+ * server that failed. During a refresh it answers that by starting over, which
+ * sends the person of one that only came too fast to the consent screen.
+ * `too_many_requests` is in no RFC and is what the MCP SDK calls a limit.
+ */
+export function oauthRefusals(): MiddlewareHandler {
+  return async (context, next) => {
+    await next();
+    const { status, statusText } = context.res;
+    // A path that is not one of them has no client of theirs to answer.
+    if (status < 400 || status === 404) return;
+    const said = await saidBy(context.res);
+    if (typeof said.error === "string") return;
+    const { error, ...flat } = said;
+    const inner = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
+    const message = inner.message ?? flat.message ?? wordsFor(status, statusText)[1];
+    const registering = context.req.path.endsWith("/register") && status === 400;
+    const code =
+      status === 429
+        ? "too_many_requests"
+        : status >= 500
+          ? "server_error"
+          : !registering
+            ? "invalid_request"
+            : /redirect_uri/.test(String(message))
+              ? "invalid_redirect_uri"
+              : "invalid_client_metadata";
+    // Beside what was said, because a client from before this read that.
+    sayInstead(context, { ...inner, ...flat, error: code, error_description: message });
   };
 }
 
@@ -1094,6 +1236,14 @@ export function boundRequestBody(options: BodyLimitOptions): MiddlewareHandler {
   };
 }
 
+/** The routes a whole CSV or statement file is sent to, as one JSON string. */
+const CSV_SIZED_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/csv/preview",
+  "/api/v1/csv/stage",
+  "/api/v1/statement-file:preview",
+  "/api/v1/statement-file:stage",
+]);
+
 export function apiRequestBodyLimit(path: string) {
   // `/mcp/` is the same endpoint as `/mcp` and is routed as such, so it has to
   // be sized as such too. Missing it left a client configured with the trailing
@@ -1111,7 +1261,7 @@ export function apiRequestBodyLimit(path: string) {
   // deployment lowering `CSV_MAX_BYTES` to keep CSV uploads small cannot
   // shrink an agent's import below one part of a Simple Balance file.
   if (mcp) return Math.max(csv, LEDGER_FILE_REQUEST_BODY_LIMIT_BYTES);
-  if (path === "/api/v1/csv/preview" || path === "/api/v1/csv/stage") return csv;
+  if (CSV_SIZED_PATHS.has(path)) return csv;
   if (LEDGER_FILE_PATHS.has(path)) return LEDGER_FILE_REQUEST_BODY_LIMIT_BYTES;
   if (isBulkRequestPath(path)) return BULK_REQUEST_BODY_LIMIT_BYTES;
   return API_REQUEST_BODY_LIMIT_BYTES;

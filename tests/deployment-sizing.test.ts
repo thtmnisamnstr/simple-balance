@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -246,6 +246,41 @@ describe("the PostgreSQL settings the database machine actually runs on", () => 
     expect(SOURCE).toContain(
       'const databaseMaxConnections = cfg.getNumber("databaseMaxConnections") ?? 50;',
     );
+  });
+
+  /**
+   * A parallel hash join keeps its table in `/dev/shm`, and a container's own is
+   * 64 MB. At `medium`'s work_mem one large report filled that and failed, so a
+   * file that runs PostgreSQL and says nothing about it carries the defect back.
+   * Found by what each file runs, because the next one to define a database is
+   * the one nobody would remember to add to a list here. Patroni and not the
+   * chart's database image, which two Jobs also run without a server in them.
+   */
+  it("gives every PostgreSQL container more shared memory than a container's 64 MB", () => {
+    const directory = path.join(root, "deploy");
+    const defining = readdirSync(directory, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.ya?ml$/.test(file) && !file.includes("node_modules"))
+      .filter((file) =>
+        /^\s*image: (?:\$\{POSTGRES_IMAGE:-)?postgres:|\/usr\/local\/bin\/patroni"/m.test(
+          read(path.join("deploy", file)),
+        ),
+      )
+      .sort();
+    expect(defining).toEqual([
+      "compose/compose.distributed.yml",
+      "compose/single/compose.postgres.yml",
+      "helm/simple-balance/templates/database-statefulset.yaml",
+    ]);
+
+    expect(COMPOSE).toMatch(/^ {4}shm_size: 2gb$/m);
+    expect(read("scripts/capacity/compose.capacity.yml")).toMatch(/^ {4}shm_size: 2gb$/m);
+    expect(read("deploy/compose/compose.distributed.yml")).toMatch(/^ {4}shm_size: 256mb$/m);
+
+    const chart = read("deploy/helm/simple-balance/templates/database-statefulset.yaml");
+    expect(chart).toMatch(/- name: shm\n\s+mountPath: \/dev\/shm\n/);
+    expect(chart).toMatch(/- name: shm\n\s+emptyDir:\n\s+medium: Memory\n\s+sizeLimit: 2Gi\n/);
+
+    expect(DOC).toContain("`shm_size: 2gb`");
   });
 
   it("sizes the database machine from the same table, by a setting of its own", () => {

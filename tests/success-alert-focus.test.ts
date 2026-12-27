@@ -42,8 +42,12 @@ describe("every sentence that reports a finished action", () => {
       "Rendered inside the entry form, directly above the actions that produced it, and the form stays open for the next entry. The control comes back and the sentence is the next thing in reading order, so moving focus would take somebody out of a form they are still filling in.",
     "src/client/pages/SettingsPage.tsx#Preferences saved.":
       "The same shape: the alert is inside the preferences form, one element above its own submit, and the form is still there to be submitted again. Nothing was removed, so there is nothing for focus to have lost.",
+    "src/client/MonthStartPreference.tsx#Month start saved.":
+      "The same shape again, in a form of its own on the same page: it stays, the day chosen is still in it, and the sentence is directly above the button that produced it.",
     "src/client/pages/SettingsPage.tsx#Password updated. Any connected agents have been disconnected.":
       "The same again, in the password form. The sentence matters enough that it carries the consequence rather than only the outcome, and it sits where the person who pressed the button is already reading.",
+    "src/client/pages/SettingsPage.tsx#Password set. You can sign in with it and your email address from now on.":
+      "The same form, where the account had no password. The form stays, now asking for the current password as well, and the sentence is directly above the button that produced it.",
     "src/client/pages/BudgetsPage.tsx#{notice}":
       "Reports the standing budget that was just created, immediately above the form that created it. The form clears and stays open because the next budget is the next thing somebody does, so the control is neither gone nor still disabled.",
   };
@@ -159,6 +163,29 @@ describe("every delete a row confirms", () => {
       "Deleting the account signs the person out and leaves the app; the sentence it would need has nowhere to render.",
   };
 
+  /**
+   * Deletes confirmed in something more than one page opens, a dialog or a
+   * menu. It closes as it succeeds, so the page says it, and each page that
+   * opens one is held to that below: it hands over a setter one of its own
+   * alerts renders.
+   */
+  const SAID_BY_THE_PAGE: Record<string, { component: string; callback: string }> = {
+    "src/client/TransferJoin.tsx#/api/v1/transfer-joins/": {
+      component: "UndoJoin",
+      callback: "onUndone",
+    },
+    "src/client/SavedFilters.tsx#/api/v1/saved-filters/": {
+      component: "SavedFilters",
+      callback: "notify",
+    },
+    // It opens a finished reconciliation again rather than removing one, and
+    // only the page of that one draws the button.
+    "src/client/Reconciliations.tsx#/api/v1/reconciliations/": {
+      component: "ReopenButton",
+      callback: "onReopened",
+    },
+  };
+
   const deletes = sourceFiles("src/client").flatMap((file) =>
     [...file.code.matchAll(/useMutation\b[^(]*\(/g)].flatMap((hit) => {
       const body = balanced(file.code, hit.index + hit[0].length - 1);
@@ -173,21 +200,27 @@ describe("every delete a row confirms", () => {
     }),
   );
 
-  /** Every identifier a focus-taking `Alert` in this file reads in its words. */
+  /**
+   * Every identifier a focus-taking `Alert` in this file reads in its words, or
+   * a `NoticeAlert`, which is one: held to that by the first check below.
+   */
   const focusedWords = (code: string) =>
     new Set(
-      [...code.matchAll(/<Alert\b[^>]*\btakeFocus\b[^>]*>([\s\S]*?)<\/Alert>/g)].flatMap((alert) =>
-        [...alert[1]!.matchAll(/[A-Za-z_$][\w$]*/g)].map((word) => word[0]),
-      ),
+      [
+        ...code.matchAll(/<Alert\b[^>]*\btakeFocus\b[^>]*>([\s\S]*?)<\/Alert>/g),
+        ...code.matchAll(/<NoticeAlert notice=\{(\w+)\}/g),
+      ].flatMap((alert) => [...alert[1]!.matchAll(/[A-Za-z_$][\w$]*/g)].map((word) => word[0])),
     );
 
   it("finds them", () => {
     expect(deletes.length).toBeGreaterThanOrEqual(8);
+    const notice = sourceFiles("src/client").find((file) => file.path.endsWith("/notice.tsx"));
+    expect(notice?.code).toContain("<Alert kind={notice.kind} takeFocus>");
   });
 
   it("says, where focus lands, that the row has gone", () => {
     const silent = deletes
-      .filter((one) => !(one.key in NO_PAGE_LEFT))
+      .filter((one) => !(one.key in NO_PAGE_LEFT) && !(one.key in SAID_BY_THE_PAGE))
       .filter((one) => {
         const words = focusedWords(one.file.code);
         return !one.setters.some((state) => words.has(state));
@@ -196,6 +229,24 @@ describe("every delete a row confirms", () => {
     expect(silent, "set a notice an Alert with takeFocus renders").toEqual([]);
     const keys = new Set(deletes.map((one) => one.key));
     expect(Object.keys(NO_PAGE_LEFT).filter((key) => !keys.has(key))).toEqual([]);
+    expect(Object.keys(SAID_BY_THE_PAGE).filter((key) => !keys.has(key))).toEqual([]);
+  });
+
+  it("says so on every page that opens a shared dialog for one", () => {
+    for (const [key, { component, callback }] of Object.entries(SAID_BY_THE_PAGE)) {
+      const opened = sourceFiles("src/client").flatMap((file) =>
+        [...file.code.matchAll(new RegExp(`<${component}\\b`, "g"))].map((hit) => {
+          const at = file.code.indexOf(`${callback}=`, hit.index);
+          const setter = /\bset([A-Z]\w*)\b/.exec(
+            at < 0 ? "" : balanced(file.code, at + callback.length + 1),
+          )?.[1];
+          const state = setter && setter.charAt(0).toLowerCase() + setter.slice(1);
+          return { file: file.path, said: Boolean(state && focusedWords(file.code).has(state)) };
+        }),
+      );
+      expect(opened.length, `nothing opens ${component} for ${key}`).toBeGreaterThan(0);
+      expect(opened.filter((one) => !one.said).map((one) => one.file)).toEqual([]);
+    }
   });
 });
 
@@ -220,8 +271,6 @@ describe("every notice a press leaves", () => {
   const CLEARED_BEFORE: Record<string, string> = {
     "src/client/pages/BudgetsPage.tsx#createPlan#setNotice":
       "The form's submit handler calls `startAttempt`, which clears the notice and the error, before every `createPlan.mutate`.",
-    "src/client/pages/StagingPage.tsx#bulkEditMutation#setBulkEditNotice":
-      "Only the bulk editor submits it, and `openBulkEditor` clears the notice as the editor opens, which it has to before every edit because a successful one closes it.",
   };
 
   const presses = sourceFiles("src/client").flatMap((file) => {
@@ -243,9 +292,9 @@ describe("every notice a press leaves", () => {
         ),
       );
       const onMutate = part("onMutate").split(/\n    on(?:Error|Settled|Success):/)[0]!;
-      const helper = /^onMutate:\s*(\w+),/.exec(onMutate)?.[1];
+      const helper = /^onMutate:\s*(?:\(\)(?:: void)? => )?(\w+)[,(]/.exec(onMutate)?.[1];
       const helperBody = helper
-        ? (new RegExp(`const ${helper} = [^;]*;`).exec(file.code)?.[0] ?? "")
+        ? (new RegExp(`\n  const ${helper} = [\\s\\S]*?;\n(?=  };|\n)`).exec(file.code)?.[0] ?? "")
         : "";
       const mutationFn = part("mutationFn").slice(0, 300);
       for (const setter of setters) {

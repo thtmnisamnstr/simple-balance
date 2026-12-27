@@ -214,6 +214,18 @@ describe("the transaction and staged bulk patches", () => {
     expect(nullable).toBeGreaterThanOrEqual(4);
   });
 
+  it("say in the patch's own description which fields an empty string clears", () => {
+    for (const { shape } of [bulkTransactionEditSchema, bulkStageEditSchema]) {
+      const clears = fields(shape.patch).filter((field) =>
+        answer(shape.patch, field, "").startsWith("ok"),
+      );
+      expect(clears).toEqual(["description", "notes"]);
+      const said = shape.patch.description!;
+      for (const field of clears) expect(said).toContain(field);
+      expect(said).toMatch(/an empty string clears/i);
+    }
+  });
+
   /**
    * And the battery discriminates. Every assertion above reports an empty list
    * when the two schemas agree, which is also what it reports if `answer` had

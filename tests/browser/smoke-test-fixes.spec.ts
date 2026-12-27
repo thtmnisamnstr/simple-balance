@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * What the 0.2.0 sandbox smoke test found, held in the tier that can see it.
@@ -96,7 +97,7 @@ test("a single delete says what it did and takes focus", async () => {
   await withdrawal("Focus Delete", "3.00");
   await page.goto("/transactions");
   const row = page.getByRole("row", { name: /Focus Delete/ });
-  await row.getByRole("button", { name: "Delete Focus Delete", exact: true }).click();
+  await row.getByRole("button", { name: "Delete Focus Delete," }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Delete transaction", exact: true })
@@ -163,23 +164,22 @@ test("a very long balance wraps rather than pushing the page sideways", async ()
   for (const path of ["/", "/accounts"]) {
     await page.goto(path);
     await expect(page.getByText("Focus Enormous").first()).toBeVisible();
-    const { overflow, offenders } = await page.evaluate(() => ({
-      overflow: document.scrollingElement!.scrollWidth - window.innerWidth,
+    const overflow = await sidewaysBy(page);
+    const offenders = await page.evaluate(() => {
+      const edge = document.documentElement.getBoundingClientRect().right + 0.5;
       // What sticks out, deepest first, so a failure names the element to fix.
-      offenders: [...document.querySelectorAll("main *")]
-        .filter((element) => element.getBoundingClientRect().right > window.innerWidth + 0.5)
+      return [...document.querySelectorAll("main *")]
+        .filter((element) => element.getBoundingClientRect().right > edge)
         .filter(
           (element) =>
-            ![...element.children].some(
-              (child) => child.getBoundingClientRect().right > window.innerWidth + 0.5,
-            ),
+            ![...element.children].some((child) => child.getBoundingClientRect().right > edge),
         )
         .slice(0, 5)
         .map(
           (element) =>
             `${element.tagName.toLowerCase()}.${String(element.className).trim().replaceAll(" ", ".")} "${(element.textContent ?? "").trim().slice(0, 40)}"`,
-        ),
-    }));
+        );
+    });
     expect(
       overflow,
       `${path} scrolls sideways by ${overflow}px: ${offenders.join("; ")}`,
@@ -269,9 +269,7 @@ test("a page's header actions wrap rather than push the page sideways", async ()
     await page.setViewportSize({ width, height: 860 });
     await page.goto("/staged");
     await expect(page.getByRole("link", { name: /possible duplicate/ })).toBeVisible();
-    const overflow = await page.evaluate(
-      () => document.scrollingElement!.scrollWidth - window.innerWidth,
-    );
+    const overflow = await sidewaysBy(page);
     expect(overflow, `${width}px scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(0);
     for (const item of await linesOf(".page-heading h1, .page-heading .page-actions .button")) {
       expect(item.lines, `${width}px: "${item.text}" breaks across lines`).toBe(1);
@@ -337,4 +335,66 @@ test("a badge's icon keeps its distance from its words", async () => {
     return range.getBoundingClientRect().left - icon.right;
   });
   expect(gap).toBeGreaterThanOrEqual(3);
+});
+
+/**
+ * The queue's amount cell, left with a question in it by pressing something else.
+ *
+ * The question is a line taller than the amount, so asked in the middle of the
+ * press it moved the thing being pressed and the browser made no click of it.
+ * And what was pressed next was Commit, over an amount still only on screen.
+ */
+test("an amount still in question holds its row, whatever is pressed next", async () => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  for (const [payee, amount] of [
+    ["Held above", "70.00"],
+    ["Held below", "60.00"],
+  ]) {
+    await post("/api/v1/staged-transactions", {
+      idempotencyKey: randomUUID(),
+      draft: { type: "withdrawal", date: today, payee, amount, fromAccountId: accountId },
+    });
+  }
+  await page.goto("/staged");
+  const row = page.getByRole("row", { name: /Held below/ });
+  const cell = page.getByLabel(/^Amount of Held below/);
+  const type = async (text: string) => {
+    await row.getByRole("button", { name: /edit the amount of/ }).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(text);
+  };
+  const held = async () => {
+    await expect(cell).toBeFocused();
+    await expect(cell).toHaveValue("1,250");
+    await expect(row.getByRole("button", { name: "Use 1250.00" })).toBeVisible();
+  };
+  const refused = alertSaying("Settle the amount of Held below first. Nothing was committed.");
+
+  // Pressed with a pointer, which is where the first press was lost.
+  await type("1,250");
+  await row.getByRole("button", { name: "Commit Held below" }).click();
+  await expect(refused).toBeVisible();
+  await held();
+  // Another cell, in the row above and so clear of what the question moves.
+  await page.getByRole("button", { name: /edit the payee of Held above/ }).click();
+  await held();
+  await page.keyboard.press("Escape");
+  await expect(refused).toHaveCount(0);
+
+  // By the keyboard, where Commit is the next stop after the amount.
+  await type("1,250");
+  await page.keyboard.press("Tab");
+  await row.getByRole("button", { name: "Commit Held below" }).press("Enter");
+  await expect(refused).toBeVisible();
+  await held();
+
+  await row.getByRole("button", { name: "Use 1250.00" }).click();
+  await page.keyboard.press("Enter");
+  await expect(row.getByRole("button", { name: /1,250\.00, edit the amount of/ })).toBeVisible();
+  await row.getByRole("button", { name: "Commit Held below" }).click();
+  await expect(alertSaying("Held below committed.")).toBeVisible();
+  const { items } = (await (
+    await page.request.get("/api/v1/transactions?search=Held%20below")
+  ).json()) as { items: { sourceAmount: string }[] };
+  expect(items.map((item) => item.sourceAmount)).toEqual(["1250"]);
 });

@@ -581,6 +581,13 @@ describe("counting attempts against a caller", () => {
     expect(countableClientAddress(request(), withPeer(undefined), false)).toBe("unknown");
   });
 
+  it("counts an IPv6 caller by its network, and an IPv4 one however it is written", () => {
+    const counted = (peer: string) => countableClientAddress(request(), withPeer(peer), false);
+    expect(counted("2001:db8:1:2:aaaa::1")).toBe(counted("2001:DB8:1:2::ffff"));
+    expect(counted("2001:db8:1:2::1")).not.toBe(counted("2001:db8:1:3::1"));
+    expect(counted("::ffff:203.0.113.4")).toBe("203.0.113.4");
+  });
+
   /**
    * A store standing in for the table, so these stay unit tests. It counts the
    * way the upsert does: one window per key, restarted once it has run out.

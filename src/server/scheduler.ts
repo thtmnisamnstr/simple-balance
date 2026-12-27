@@ -45,6 +45,8 @@ startDefaultMetrics();
  * repair of somebody's postings rather than anything the schedule needs, the
  * API image runs in every split deployment that runs this one, and running it
  * from every scheduler replica would multiply a write none of them is about.
+ * `repairMispostedEntries()` is not called as this starts for another reason:
+ * the first tick, seconds later, calls it.
  * The `TRUST_PROXY` notice and the first-run setup code are the sign-in
  * process's, and this one serves no sign-in: it answers two health routes and
  * nothing else, so it counts no rate limit, sets no cookie, and has no sign-up

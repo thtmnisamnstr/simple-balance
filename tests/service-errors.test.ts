@@ -20,6 +20,12 @@ import { sourceFiles } from "./support/source.js";
  */
 const IMPOSSIBLE = [
   {
+    where: "src/server/services/batches.ts",
+    message: "A write in batches cannot join a transaction",
+    because:
+      "The one caller that passes a transaction is a proposal being committed, and a proposal names no more rows than one batch holds (`MAX_PROPOSAL_ROWS`).",
+  },
+  {
     where: "src/server/services/helpers.ts",
     message: "Idempotency payload numbers must be finite",
     because: "The canonicalizer has already refused anything that is not a JSON number.",
@@ -54,6 +60,11 @@ const IMPOSSIBLE = [
     where: "src/server/services/budgets.ts",
     message: "Budget entry insert returned no row",
     because: "The same impossibility one table over.",
+  },
+  {
+    where: "src/server/services/saved-filters.ts",
+    message: "Saved filter insert returned no row",
+    because: "And one over from that.",
   },
   {
     where: "src/server/services/category-groups.ts",

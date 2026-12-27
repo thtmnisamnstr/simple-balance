@@ -217,6 +217,12 @@ services:
     # the recipe may stop working.
     image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     restart: unless-stopped
+    # Docker's own 64 MB is what parallel joins share, and past it a report
+    # fails with `could not resize shared memory segment`. This database runs on
+    # PostgreSQL's default work_mem of 4 MB, so a quarter of a gigabyte is room
+    # for a trial's reports. It is a ceiling and reserves nothing;
+    # single/compose.postgres.yml has the measurements.
+    shm_size: 256mb
     environment:
       POSTGRES_DB: simple_balance
       POSTGRES_USER: simple_balance

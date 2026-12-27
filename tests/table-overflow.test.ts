@@ -5,7 +5,8 @@ import { ruleFor } from "./support/css.js";
 /**
  * Every wide table sits in something that scrolls.
  *
- * `.data-table` carries a 760px `min-width`, so on a narrow panel it is wider
+ * `.data-table` carries a 760px `min-width` above 1050px, and below it a report
+ * or a budget is still as wide as its columns, so on a narrow panel it is wider
  * than the space it has. Wrapped in a container that scrolls, the far columns
  * stay reachable; wrapped in one that does not, they spill past the panel's
  * edge and cannot be reached at all. That is what `.table-wrap` was for on the
@@ -121,7 +122,8 @@ describe("wide tables", () => {
         const table = body.lastIndexOf("</table>");
         const closes = body.indexOf("</div>", table);
         const pager = body.indexOf("<Pagination", table);
-        if (pager >= 0 && pager < closes) misshapen.push(`${at} pages inside the scroller`);
+        if (pager < 0) misshapen.push(`${at} has no pager under its table`);
+        else if (pager < closes) misshapen.push(`${at} pages inside the scroller`);
       }
     }
     expect(cards).toBe(4);

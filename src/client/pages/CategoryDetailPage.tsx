@@ -1,33 +1,48 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarCheck, History, Tags } from "lucide-react";
 import { api, queryString, type Category, type Report } from "../api.js";
-import { Alert, Badge, DateRangeBar, MetricTile, PageHeader } from "../components.js";
-import { formatMoney, isNegativeMoney, isZeroMoney, sumMoney } from "../money.js";
+import {
+  Badge,
+  DateRangeBar,
+  MetricTile,
+  Note,
+  PageHeader,
+  ReadFailures,
+  Skeleton,
+} from "../components.js";
+import { formatDate, formatMoney, isNegativeMoney, isZeroMoney } from "../money.js";
 import { useDateRange } from "../date-range.js";
-import { Link, useLocation, useParams } from "../router.js";
+import { namesRecord, recordFailure } from "../record-address.js";
+import { betweenPages, Link, useLocation, useParams } from "../router.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 import { categoryKindLabels } from "../select-options.js";
 
 const kindLabels = categoryKindLabels;
 
+/** The two sides of the books a category can hold money on, in the order shown. */
+const sides = ["expense", "income"] as const;
+type Side = (typeof sides)[number];
+const sideNoun: Record<Side, string> = { expense: "Spending", income: "Income" };
+
+type Total = { currency: string; side: Side; total: string };
+
 /**
- * What this category holds, per currency, out of a report.
+ * What this category holds, per currency and per side, out of a report.
  *
- * The categories report keys a row `"<kind>:<categoryId>"` and a category whose
- * kind is `both` can carry a row under each, so every matching row is summed
- * rather than the first one taken.
+ * The categories report keys a row `"<kind>:<categoryId>"`, and a category that
+ * covers both directions, or that did once, carries a row under each. They are
+ * two figures and not two parts of one: both arrive as magnitudes, so adding
+ * them reported $100 spent and $100 received as $200 of nothing in particular.
  */
-function totalsByCurrency(report: Report | undefined, categoryId: string) {
-  return (report?.currencies ?? [])
-    .map((currency) => ({
-      currency: currency.currency,
-      total: sumMoney(
-        currency.rows
-          .filter((row) => row.key.slice(row.key.indexOf(":") + 1) === categoryId)
-          .map((row) => row.total),
-      ),
-    }))
-    .filter((entry) => !isZeroMoney(entry.total));
+function totalsOf(report: Report | undefined, categoryId: string): Total[] {
+  return (report?.currencies ?? []).flatMap((currency) =>
+    sides.flatMap((side) => {
+      const row = currency.rows.find((one) => one.key === `${side}:${categoryId}`);
+      return row && !isZeroMoney(row.total)
+        ? [{ currency: currency.currency, side, total: row.total }]
+        : [];
+    }),
+  );
 }
 
 export default function CategoryDetailPage() {
@@ -37,7 +52,7 @@ export default function CategoryDetailPage() {
   const category = useQuery({
     queryKey: ["categories", categoryId],
     queryFn: () => api<Category>(`/api/v1/categories/${categoryId}`),
-    enabled: Boolean(categoryId),
+    enabled: namesRecord(categoryId),
   });
 
   /**
@@ -53,26 +68,32 @@ export default function CategoryDetailPage() {
    *
    * Two calls, because the second is deliberately unbounded: `start` and `end`
    * are optional on the report and `queryString` drops what is falsy, so an
-   * empty range is every transaction there has ever been.
+   * empty range is everything up to today.
    *
-   * `staleTime: 0` and `refetchOnMount` for the reason `ReportsPage` gives:
-   * every figure here is derived from transactions edited elsewhere, and none
-   * of those mutations knows to invalidate a report.
+   * Keyed under "summary", which is what every action that moves money
+   * refreshes, and the register below is one of the places money is moved from.
+   * Under "report" nothing named them, so recategorizing an entry took it off
+   * the list and left it in the two figures above the list until the page was
+   * opened again.
+   *
+   * Archived accounts are counted, because the list holds what was filed on
+   * them. Left out, a category last used on one had entries and no figures.
    */
   const inRange = useQuery({
-    queryKey: ["report", "categories", start, end, "detail"],
+    queryKey: ["summary", "category", start, end],
     queryFn: () =>
-      api<Report>(`/api/v1/reports/categories?${queryString({ start, end, bucket: "none" })}`),
-    enabled: Boolean(categoryId),
-    staleTime: 0,
-    refetchOnMount: "always",
+      api<Report>(
+        `/api/v1/reports/categories?${queryString({ start, end, bucket: "none", includeArchived: "true" })}`,
+      ),
+    enabled: namesRecord(categoryId),
   });
   const allTime = useQuery({
-    queryKey: ["report", "categories", "all-time", "detail"],
-    queryFn: () => api<Report>(`/api/v1/reports/categories?${queryString({ bucket: "none" })}`),
-    enabled: Boolean(categoryId),
-    staleTime: 0,
-    refetchOnMount: "always",
+    queryKey: ["summary", "category", "all-time"],
+    queryFn: () =>
+      api<Report>(
+        `/api/v1/reports/categories?${queryString({ bucket: "none", includeArchived: "true" })}`,
+      ),
+    enabled: namesRecord(categoryId),
   });
 
   /**
@@ -92,7 +113,10 @@ export default function CategoryDetailPage() {
    */
   const header = (
     <>
-      <Link className="back-link" to={{ pathname: "/categories", search: location.search }}>
+      <Link
+        className="back-link"
+        to={{ pathname: "/categories", search: betweenPages(location.search) }}
+      >
         <ArrowLeft size={16} /> All categories
       </Link>
       <PageHeader
@@ -113,95 +137,131 @@ export default function CategoryDetailPage() {
     </>
   );
 
-  if (category.error)
+  const known = category.data;
+  const failure = known
+    ? null
+    : recordFailure({
+        id: categoryId,
+        error: category.error,
+        what: "category",
+        list: { to: "/categories", label: "Categories" },
+      });
+  if (failure)
     return (
       <>
         {header}
-        <Alert>{category.error.message}</Alert>
-      </>
-    );
-  if (!category.data)
-    return (
-      <>
-        {header}
-        <p role="status">Loading category…</p>
+        {failure}
       </>
     );
 
-  const ranged = totalsByCurrency(inRange.data, categoryId);
-  const ever = totalsByCurrency(allTime.data, categoryId);
+  const ranged = totalsOf(inRange.data, categoryId);
+  const ever = totalsOf(allTime.data, categoryId);
+  const held = [...ranged, ...ever];
+  // One tile of each per currency and side the category has ever held money on.
+  const tiles = [...new Set(held.map((entry) => entry.currency))].flatMap((currency) =>
+    sides
+      .filter((side) => held.some((entry) => entry.currency === currency && entry.side === side))
+      .map((side) => ({ currency, side })),
+  );
   /* One currency is the ordinary case and reads best with a bare label; a
      category that spans two needs the code or the two tiles are a riddle. */
-  const currencies = [...new Set([...ranged, ...ever].map((entry) => entry.currency))];
-  const suffix = (currency: string) => (currencies.length > 1 ? ` (${currency})` : "");
+  const spans = new Set(tiles.map((tile) => tile.currency)).size > 1;
+  const suffix = (currency: string) => (spans ? ` (${currency})` : "");
+  // The side is named where it could be either. The badge beside the title
+  // already says it for a category that only runs one way.
+  const named = known?.kind === "both" || new Set(tiles.map((tile) => tile.side)).size > 1;
+  const label = (side: Side, when: string, currency: string) =>
+    `${named ? `${sideNoun[side]}, ${when.toLowerCase()}` : when}${suffix(currency)}`;
   // A figure that did not load is not zero (`common.md`, "Zero is a value"):
   // a failed read rendered $0.00 here, which is a claim about the ledger the
   // page had no grounds for. A dash, beside the alert saying why — the same
   // "—" the tiles show while loading, rather than a second placeholder.
-  const figure = (
-    entries: readonly { currency: string; total: string }[],
-    currency: string,
-    unknown: boolean,
-  ) => {
-    const found = entries.find((entry) => entry.currency === currency);
-    if (!found) return unknown ? "—" : formatMoney("0", currency);
-    return formatMoney(found.total, currency);
-  };
+  const totalIn = (entries: readonly Total[], tile: Omit<Total, "total">) =>
+    entries.find((entry) => entry.currency === tile.currency && entry.side === tile.side)?.total;
+  const figure = (total: string | undefined, currency: string, unknown: boolean) =>
+    total === undefined && unknown ? "—" : formatMoney(total ?? "0", currency);
+  // Both figures stop at today, like every total in the product, and the list
+  // under them does not: it holds what is already entered for next month. So
+  // each says the day it goes up to, and where the list can run past that day
+  // the page says what the difference is.
+  const upTo = (report: Report | undefined) =>
+    report ? `Dated up to ${formatDate(report.asOf)}` : undefined;
+  const listRunsPast = inRange.data && (end === "" || end > inRange.data.asOf);
 
   return (
     <>
       {header}
-      {inRange.error ? <Alert>{inRange.error.message}</Alert> : null}
       {/* The all-time read can fail on its own, and its tile showed $0.00 with
           nothing saying so. */}
-      {allTime.error ? <Alert>{allTime.error.message}</Alert> : null}
+      <ReadFailures
+        reads={[
+          ["total for this range", inRange.error],
+          ["all-time total", allTime.error],
+        ]}
+      />
       <DateRangeBar />
-      {currencies.length ? (
-        <section className="metric-grid" aria-label="What this category holds">
-          {currencies.map((currency) => (
-            <MetricTile
-              key={`range-${currency}`}
-              icon={CalendarCheck}
-              label={`In this range${suffix(currency)}`}
-              figure={figure(ranged, currency, inRange.isPending || inRange.isError)}
-              negative={isNegativeMoney(
-                ranged.find((entry) => entry.currency === currency)?.total ?? "0",
-              )}
-              note="Filed under this category between the two dates above"
-            />
-          ))}
-          {currencies.map((currency) => (
-            <MetricTile
-              key={`ever-${currency}`}
-              icon={History}
-              label={`All time${suffix(currency)}`}
-              figure={figure(ever, currency, allTime.isPending || allTime.isError)}
-              negative={isNegativeMoney(
-                ever.find((entry) => entry.currency === currency)?.total ?? "0",
-              )}
-              note="Every transaction ever filed under it"
-            />
-          ))}
+      {known ? null : <Skeleton height={112} label="Loading category…" />}
+      {known && tiles.length ? (
+        <section
+          className="metric-grid"
+          aria-label="What this category holds"
+          aria-busy={inRange.isFetching || allTime.isFetching}
+        >
+          {tiles.map((tile) => {
+            const total = totalIn(ranged, tile);
+            return (
+              <MetricTile
+                key={`range-${tile.currency}-${tile.side}`}
+                icon={CalendarCheck}
+                label={label(tile.side, "In this range", tile.currency)}
+                figure={figure(total, tile.currency, inRange.isPending || inRange.isError)}
+                negative={isNegativeMoney(total ?? "0")}
+                note={upTo(inRange.data)}
+              />
+            );
+          })}
+          {tiles.map((tile) => {
+            const total = totalIn(ever, tile);
+            return (
+              <MetricTile
+                key={`ever-${tile.currency}-${tile.side}`}
+                icon={History}
+                label={label(tile.side, "All time", tile.currency)}
+                figure={figure(total, tile.currency, allTime.isPending || allTime.isError)}
+                negative={isNegativeMoney(total ?? "0")}
+                note={upTo(allTime.data)}
+              />
+            );
+          })}
         </section>
       ) : null}
+      {listRunsPast ? (
+        <Note>
+          Any entry dated after {formatDate(inRange.data!.asOf)} is listed below and not counted
+          yet, because that money has not moved.
+        </Note>
+      ) : null}
+      {/* Before the category has arrived as well as after, as on an account's
+          page: its list needs only the id in the address. */}
       <section className="account-transactions">
         <TransactionBrowser
           heading={{
             kind: "section",
             title: "Transactions",
             // "Or add" only where adding is offered, as on an account's page.
-            description: category.data.archivedAt
-              ? "Filter, search, or export activity in this category."
-              : "Filter, search, export, or add activity in this category.",
+            description:
+              known && !known.archivedAt
+                ? "Filter, search, export, or add activity in this category."
+                : "Filter, search, or export activity in this category.",
           }}
           includeStaged
           fixedCategoryId={categoryId}
-          initialType={category.data.kind === "income" ? "deposit" : "withdrawal"}
-          allowCreate={!category.data.archivedAt}
+          initialType={known?.kind === "income" ? "deposit" : "withdrawal"}
+          allowCreate={Boolean(known) && !known?.archivedAt}
           // The empty register's way out, where it would otherwise offer the
           // add this page withholds. Restore is on the list in the sidebar.
           createRefusal={
-            category.data.archivedAt
+            known?.archivedAt
               ? "This category is archived. Restore it from Categories to file entries under it."
               : undefined
           }

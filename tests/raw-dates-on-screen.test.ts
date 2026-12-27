@@ -34,7 +34,22 @@ import { describe, expect, it } from "vitest";
  */
 const CLIENT = new URL("../src/client/", import.meta.url);
 
-const FORMATTERS = ["formatDate", "formatTimestamp", "formatTime", "periodName", "bucketLabel"];
+const FORMATTERS = [
+  "formatDate",
+  "formatDay",
+  "formatMonth",
+  "formatQuarter",
+  "formatYear",
+  "formatTimestamp",
+  "formatTime",
+  "periodName",
+  "periodInSentence",
+  "bucketLabel",
+  // Formats the date it is given (`notice.tsx`).
+  "rowName",
+  // Formats the day it is given (`Reconciliations.tsx`).
+  "adjustingEntry",
+];
 /** An identifier path: `period.start`, `forecast.data?.from`. */
 const ACCESS = /[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+/g;
 /** A name that reads as a date: `date`, `start`, `activeFrom`, `createdAt`. */
@@ -111,8 +126,9 @@ describe("a date on screen", () => {
       const at = (offset: number) => `${path}:${code.slice(0, offset).split("\n").length}`;
       // A JSX text child: the run between an element's `>` and the next `<`.
       // `=>` is excluded by the lookbehind, or every arrow body would read as
-      // text.
-      for (const region of code.matchAll(/(?<![=!<>-])>([^<>]*)</gs)) {
+      // text, and a `.ts` file has none, only type arguments that look like it.
+      const markup = path.endsWith(".tsx") ? code : "";
+      for (const region of markup.matchAll(/(?<![=!<>-])>([^<>]*)</gs)) {
         for (const hole of region[1]!.matchAll(/\{([^{}]+)\}/g)) {
           if (formatted(hole[1]!) || !named(hole[1]!)) continue;
           raw.push(`${at(region.index + 1 + hole.index)} — ${hole[1]!.trim()}`);
@@ -145,8 +161,9 @@ describe("a date on screen", () => {
  * scans a ledger by.
  *
  * Asked of the markup rather than the stylesheet: a cell is in scope when it
- * hands `formatDate` its own content, and it passes when the cell, or the
- * element holding the date, carries `nowrap`. A header cell is a cell: the
+ * hands `formatDate` or `periodName` its own content, and it passes when the
+ * cell, or the element holding the date, carries `nowrap`. A period is a date
+ * too, and "September 2026" broke in half on the budgets page. A header cell is a cell: the
  * account register's date is its row header, and the first version of this
  * read `<td>` alone and passed with that one wrapping.
  */
@@ -192,16 +209,25 @@ describe("a date in a table cell", () => {
       const name = file.pathname.split("/src/client/")[1];
       for (const cell of code.matchAll(/<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/g)) {
         const [, , attributes, markup] = cell;
-        // A date read aloud by a label is not drawn, so it cannot wrap.
-        const body = markup!.replace(/(?:aria-label|title)=\{`[\s\S]*?`\}/g, "");
+        // A date read aloud by a label is not drawn, so it cannot wrap, and a
+        // badge is one line whatever is in it.
+        const body = markup!
+          .replace(/(?:aria-label|title)=\{(?:[^{}]|\{[^{}]*\})*\}/g, "")
+          .replace(/\{\.\.\.iconName\((?:[^{}]|\{[^{}]*\})*\)\}/g, "")
+          .replace(/<Badge\b[\s\S]*?<\/Badge>/g, "");
         // A date the cell shows, rather than one inside a sentence it says:
         // "Proposed by Rent for Oct 5, 2026" is prose and may wrap like prose.
-        if (!outsideTemplates(body).includes("formatDate(")) continue;
+        const shown = [...outsideTemplates(body).matchAll(/\b(?:formatDate|periodName)\(/g)];
+        if (!shown.length) continue;
         cells += 1;
-        const kept =
-          /\bnowrap\b/.test(attributes!) ||
-          /className="[^"]*\bnowrap\b[^"]*"[^>]*>(?:(?!<\/)[\s\S])*?formatDate\(/.test(body);
-        if (!kept) {
+        const held = [
+          ...body.matchAll(
+            /className="[^"]*\bnowrap\b[^"]*"[^>]*>(?:(?!<\/)[\s\S])*?(?:formatDate|periodName)\(/g,
+          ),
+        ];
+        // Every one the cell shows, because a cell that names two periods with
+        // the first held together still breaks in the second.
+        if (!/\bnowrap\b/.test(attributes!) && held.length < shown.length) {
           const line = code.slice(0, cell.index).split("\n").length;
           loose.push(`${name}:${line}`);
         }

@@ -175,6 +175,7 @@ describe("a hint that is not a Field's", () => {
           categories={[]}
           categoryId=""
           categoryName="Gifts"
+          addedBy="save"
           ariaLabel="Category"
           onChange={() => {}}
         />
@@ -255,7 +256,7 @@ describe("a field around a composite", () => {
  * entry here is a tag's whole text with its whitespace run together.
  */
 const NOT_A_FIELD = new Set([
-  'src/client/pages/ImportPage.tsx:<input type="file" accept=".csv,text/csv" aria-disabled={fileBusy || undefined} onClick={(event) => { if (fileBusy) event.preventDefault(); }} onChange={chooseFile} />',
+  'src/client/pages/ImportPage.tsx:<input type="file" accept={`.csv,text/csv,${STATEMENT_FILE_ACCEPT}`} aria-disabled={fileBusy || undefined} onClick={(event) => { if (fileBusy) event.preventDefault(); }} onChange={chooseFile} />',
   'src/client/LedgerFileImport.tsx:<input type="file" accept=".json,application/json" aria-disabled={busy || undefined} onClick={(event) => { if (busy) event.preventDefault(); }} onChange={chooseFile} />',
 ]);
 
@@ -455,13 +456,20 @@ describe("a disabled button", () => {
    * archive and delete, and are held while a row's request runs. The row that
    * was changed is what is working, so nothing beside the held button has a
    * question to answer.
+   *
+   * The page of possible transfers is the sixth: joining or turning down one
+   * match holds the buttons on every other, and the pressed one spins.
    */
   const WORKING_NOT_BLOCKED = new Set([
     "src/client/App.tsx",
+    "src/client/ProposedChanges.tsx",
+    "src/client/Reconciliations.tsx",
+    "src/client/StarterCategories.tsx",
     "src/client/TransactionBrowser.tsx",
     "src/client/pages/StagingPage.tsx",
     "src/client/pages/PlanPage.tsx",
     "src/client/pages/CategoriesPage.tsx",
+    "src/client/pages/TransferMatchesPage.tsx",
   ]);
 
   /**
@@ -515,7 +523,7 @@ describe("a disabled button", () => {
       // braces, so a compound predicate that merely ends in one is not excused.
       if (
         WORKING_NOT_BLOCKED.has(file) &&
-        /(?:^|\s)disabled=\{[^|&}]*(?:[Pp]ending|deciding)[^|&}]*\}/.test(tag)
+        /(?:^|\s)disabled=\{[^|&}]*(?:[Pp]ending|deciding|busy)[^|&}]*\}/.test(tag)
       )
         return false;
       return true;

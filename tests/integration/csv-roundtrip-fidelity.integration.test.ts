@@ -239,6 +239,47 @@ integration("what a CSV round trip preserves", () => {
     expect(isAppExportCsv(shipped)).toBe(true);
     expect(APP_CSV_COLUMNS).not.toContain("external_id");
     expect(APP_CSV_COLUMNS).not.toContain("legs_json");
+    expect(APP_CSV_COLUMNS).not.toContain("balance_adjustment");
+  });
+
+  // Read back as spending, it would be money somebody is said to have spent and
+  // never did.
+  it("brings a balance adjustment back as one, in the queue and in the books", async () => {
+    for (const [payee, adjustment] of [
+      ["Balance correction", true],
+      ["Plain purchase", false],
+    ] as const) {
+      await createTransaction(
+        actor,
+        {
+          type: "withdrawal",
+          date: "2026-06-03",
+          payee,
+          description: null,
+          fromAccountId: sourceAccount,
+          amount: "12.00",
+          adjustment,
+        },
+        nextKey(),
+      );
+    }
+    const { csv } = await exportTransactionsCsv(actor, { start: "2026-06-03", end: "2026-06-03" });
+    await restore(csv);
+    const rows = (await stagedRows(stranger)).filter(({ draft }) =>
+      ["Balance correction", "Plain purchase"].includes(String(draft.payee)),
+    );
+    const { committed } = (await commitStages(stranger, {
+      stagedIds: rows.map(({ id }) => id),
+      expectedVersions: Object.fromEntries(rows.map(({ id, version }) => [id, version])),
+      idempotencyKey: nextKey(),
+    })) as { committed: { transactionId: string }[] };
+    const back = await Promise.all(
+      committed.map(({ transactionId }) => getTransaction(stranger, transactionId)),
+    );
+    expect(Object.fromEntries(back.map(({ payee, adjustment }) => [payee, adjustment]))).toEqual({
+      "Balance correction": true,
+      "Plain purchase": false,
+    });
   });
 
   it("commits a restored transfer once both accounts are chosen", async () => {

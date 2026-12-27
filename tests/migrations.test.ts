@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -403,6 +403,215 @@ describe("migration baseline", () => {
   });
 
   /**
+   * A 0.2.2 replica goes on reading and writing the old three OAuth tables
+   * while a rollout moves, so 0028 may add to them and take nothing away: no
+   * column, no row, no rename. And a table it creates has to be handed to Citus
+   * by it, because 0023 will never run again.
+   */
+  it("adds the new OAuth tables beside the ones the last release reads", async () => {
+    const sql = await readFile(
+      path.join(migrationDirectory, "0028_oauth_provider_tables.sql"),
+      "utf8",
+    );
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    const created = [...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1]);
+
+    expect(created.sort()).toEqual([
+      "auth_agent_access",
+      "auth_agent_client",
+      "auth_agent_consent",
+      "auth_agent_refresh",
+    ]);
+    expect(statements).not.toMatch(/\bDROP\b|\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b/i);
+    expect(statements.match(/ADD COLUMN[^;]*/gi)).toEqual([
+      `ADD COLUMN "adopted_at" timestamp with time zone`,
+      `ADD COLUMN "adopted_at" timestamp with time zone`,
+    ]);
+    const replicated = [...statements.matchAll(/create_reference_table\('([a-z_]+)'/g)];
+    expect(replicated.map((match) => match[1]).sort()).toEqual(created);
+  });
+
+  /**
+   * PostgreSQL refuses to use an enum's new value in the transaction that adds
+   * it, and every pending file runs in one. So a statement here, or in a later
+   * file, that writes the value would stop an upgrade that starts below it. The
+   * values another enum is created with are not that one's.
+   */
+  it.each([
+    ["statement", "0029_statement_import_kind.sql", "import_batch_kind"],
+    ["http", "0031_http_actor_source.sql", "actor_source"],
+  ])("adds the value %s and writes nothing with it", async (value, file, type) => {
+    const files = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql"));
+    const using = [];
+    for (const name of files) {
+      const statements = (await readFile(path.join(migrationDirectory, name), "utf8"))
+        .split("\n")
+        .filter((line) => !/^\s*(--|CREATE TYPE )/.test(line))
+        .join("\n");
+      if (statements.includes(`'${value}'`)) using.push([name, statements.trim()]);
+    }
+    expect(using).toEqual([[file, `ALTER TYPE "public"."${type}" ADD VALUE '${value}';`]]);
+  });
+
+  /**
+   * A 0.2.2 replica runs beside this while a rollout moves, so 0030 may only
+   * add. It has to distribute its own table, for 0028's reason, and before the
+   * foreign key: a plain table holding one cannot be distributed at all.
+   */
+  it("adds proposed changes as one new table, and distributes it itself", async () => {
+    const sql = await readFile(path.join(migrationDirectory, "0030_change_proposals.sql"), "utf8");
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    expect([...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1])).toEqual([
+      "change_proposal",
+    ]);
+    const altered = [...statements.matchAll(/ALTER TABLE "?([a-z_]+)"?/gi)].map(
+      (match) => match[1],
+    );
+    expect(new Set(altered)).toEqual(new Set(["change_proposal"]));
+    expect(statements).not.toMatch(/\bDROP (?!constraint change_proposal_pkey)\b/i);
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+    expect(
+      statements.indexOf("create_distributed_table('change_proposal', 'user_id'"),
+    ).toBeLessThan(statements.indexOf(`ADD CONSTRAINT "change_proposal_user_id_auth_user_id_fk"`));
+    expect(statements).toContain("ON DELETE cascade");
+  });
+
+  /**
+   * Links, tags, saved filters and reconciliations only add: columns with no
+   * default or a constant one, which rewrite no row and which a 0.2.2 replica
+   * writes entries without, and new tables, each distributed in its own file as
+   * `0030`'s is.
+   */
+  it.each([
+    ["0036_entry_links.sql", [], [`"ledger_transaction" ADD COLUMN "links" text[]`]],
+    [
+      "0037_tags.sql",
+      ["tag"],
+      [
+        `"transaction_leg" ADD COLUMN "tag_ids" uuid[]`,
+        `"ledger_transaction" ADD COLUMN "tag_ids" uuid[]`,
+      ],
+    ],
+    ["0038_saved_filters.sql", ["saved_filter"], []],
+    [
+      "0039_reconciliation.sql",
+      ["reconciliation_entry", "reconciliation", "statement_balance"],
+      [`"ledger_transaction" ADD COLUMN "adjustment" boolean DEFAULT false NOT NULL`],
+    ],
+    ["0040_repeating_funds.sql", [], [`"budget_plan" ADD COLUMN "target_repeat_months" smallint`]],
+    ["0042_month_start.sql", ["month_start"], []],
+  ])("adds what %s adds and rewrites nothing", async (file, tables, columns) => {
+    const statements = (await readFile(path.join(migrationDirectory, file), "utf8"))
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    expect([...statements.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1])).toEqual(
+      tables,
+    );
+    expect(
+      [...statements.matchAll(/ALTER TABLE ("[a-z_]+" ADD COLUMN [^;]*);/g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual(columns);
+    expect(statements).not.toMatch(/\bDROP\b(?! constraint (tag|saved_filter)_pkey)/i);
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+    for (const table of tables) {
+      expect(statements).toContain(
+        `create_distributed_table('${table}', 'user_id', colocate_with => 'user_preferences')`,
+      );
+      expect(statements.indexOf(`create_distributed_table('${table}'`)).toBeLessThan(
+        statements.indexOf(`ADD CONSTRAINT "${table}_user_id_auth_user_id_fk"`),
+      );
+      expect(statements).toContain("ON DELETE cascade");
+    }
+    // On a table that has rows already, only one that is partial on a column
+    // empty when it runs, or building it would read the ledger.
+    for (const [index, table] of statements.matchAll(
+      /CREATE (?:UNIQUE )?INDEX "\w+" ON "(\w+)"[^;]*/g,
+    )) {
+      if (!tables.includes(table!)) expect(index).toMatch(/WHERE "\w+"\."tag_ids" is not null$/);
+    }
+  });
+
+  /**
+   * A 0.2.2 replica deletes an account, or a person, without having heard of the
+   * three tables `0039` adds, so a key of theirs that does not cascade would
+   * refuse it. And nothing in the file may name the enum value it adds:
+   * PostgreSQL will not use one in the transaction that added it.
+   */
+  it("lets a server that has not heard of reconciliations delete what they name", async () => {
+    const statements = (
+      await readFile(path.join(migrationDirectory, "0039_reconciliation.sql"), "utf8")
+    )
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"));
+
+    const keys = statements.filter((line) => line.includes("FOREIGN KEY"));
+    expect(keys).toHaveLength(8);
+    for (const key of keys) expect(key).toContain("ON DELETE cascade");
+    expect(statements.filter((line) => line.includes("'adjustment'"))).toEqual([
+      expect.stringContaining(`ALTER TYPE "public"."system_account_kind" ADD VALUE 'adjustment';`),
+    ]);
+  });
+
+  /**
+   * `0041` replaces a check on the legs and adds two, over every split anybody
+   * has. Added whole they would read all of them with reads and writes held back,
+   * so they are not. And each names its columns bare, because Citus adds a check
+   * to every shard, where no table has this one's name.
+   */
+  it("lets a part of a split name an account without reading the parts there are", async () => {
+    const statements = (
+      await readFile(path.join(migrationDirectory, "0041_split_parts_in_accounts.sql"), "utf8")
+    )
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    const added = [...statements.matchAll(/ALTER TABLE "(\w+)" ADD COLUMN ("\w+" [^;]*);/g)];
+    expect(added.map(([, table, column]) => [table, column])).toEqual([
+      ["ledger_account", `"interest_rate" numeric(9, 6)`],
+      ["ledger_account", `"loan_payment" numeric(44, 18)`],
+      ["ledger_account", `"loan_payment_extras" numeric(44, 18)`],
+      ["ledger_account", `"interest_compounding" text DEFAULT 'monthly' NOT NULL`],
+      ["transaction_leg", `"account_id" uuid`],
+      ["transaction_leg", `"external_id" text`],
+    ]);
+    const checks = [
+      ...statements.matchAll(/ALTER TABLE "(\w+)" ADD CONSTRAINT "\w+" CHECK ([^;]*);/g),
+    ];
+    expect(checks.map(([, table]) => table).sort()).toEqual([
+      "ledger_account",
+      "transaction_leg",
+      "transaction_leg",
+      "transaction_leg",
+    ]);
+    for (const [, table, check] of checks) {
+      expect(check).not.toMatch(/"(ledger_account|transaction_leg)"\./);
+      if (table === "transaction_leg") expect(check).toMatch(/ NOT VALID$/);
+    }
+    expect(statements.match(/\bDROP\b[^;]*/gi)).toEqual([
+      `DROP CONSTRAINT "transaction_leg_amount_check"`,
+    ]);
+    // Every index is over rows that cannot be there yet: columns this adds, and
+    // a marker `0039` added in the same upgrade.
+    for (const [index] of statements.matchAll(/CREATE (?:UNIQUE )?INDEX[^;]*/g)) {
+      expect(index).toMatch(
+        /WHERE "\w+"\.("(account_id|external_id)" is not null$|"adjustment" and )/,
+      );
+    }
+    expect(statements).not.toMatch(/\bRENAME\b|\bDELETE FROM\b|\bTRUNCATE\b|\bUPDATE "/i);
+  });
+
+  /**
    * 0026 is written and unreleased, so it can still be regenerated, and a
    * regeneration is where its two promises break without anybody meaning
    * them to. The columns are metadata-only: two nullable origins and a kind
@@ -609,5 +818,50 @@ describe("the Citus migration decides whether to run", () => {
     expect(firstChange).toBeGreaterThan(-1);
     expect(sql.indexOf("pg_extension")).toBeLessThan(firstChange);
     expect(sql.indexOf("pg_dist_partition")).toBeLessThan(firstChange);
+  });
+});
+
+/**
+ * The runbook's way onto a cluster feeds `0023` to a database that has every
+ * migration since. `0023` drops keys that later foreign keys lean on, and stops
+ * at the first one something still does, so the page has to take each of those
+ * off first and put it back last. CI has no cluster to try it on.
+ */
+describe("moving an existing database onto a cluster", () => {
+  const drizzle = new URL("../drizzle/", import.meta.url);
+  const distribution = readFileSync(new URL("0023_citus_distribution.sql", drizzle), "utf8");
+  const replaced = new Set(
+    [...distribution.matchAll(/alter table (\w+) drop constraint \w+_(?:pkey|unique)'/g)].map(
+      (match) => match[1]!,
+    ),
+  );
+  const leaning = readdirSync(drizzle)
+    .filter((file) => /^\d{4}_.*\.sql$/.test(file) && file > "0024")
+    .flatMap((file) =>
+      [
+        ...readFileSync(new URL(file, drizzle), "utf8").matchAll(
+          /ALTER TABLE "(\w+)" ADD CONSTRAINT "(\w+)" FOREIGN KEY .*?REFERENCES "public"\."(\w+)"/g,
+        ),
+      ].map((match) => ({ file, table: match[1]!, key: match[2]!, onto: match[3]! })),
+    )
+    .filter(({ onto }) => replaced.has(onto));
+  const page = readFileSync(new URL("../docs/citus-runbook.md", import.meta.url), "utf8");
+  const byHand = page.slice(page.indexOf("## Moving an existing database onto a cluster"));
+  const [before, after] = [
+    byHand.slice(0, byHand.indexOf("-f drizzle/0023_citus_distribution.sql")),
+    byHand.slice(byHand.indexOf("-f drizzle/0023_citus_distribution.sql")),
+  ];
+
+  it("takes off every key a later migration leaned on one of its tables with", () => {
+    expect(leaning.length).toBeGreaterThan(4);
+    const left = leaning.filter(
+      ({ table, key }) => !before.includes(`'${table}'::regclass`) && !before.includes(`'${key}'`),
+    );
+    expect(left).toEqual([]);
+  });
+
+  it("and puts each back from the migration that wrote it", () => {
+    const restored = after.slice(after.indexOf("grep -h 'FOREIGN KEY'")).split("|")[0]!;
+    expect(leaning.filter(({ file }) => !restored.includes(`drizzle/${file}`))).toEqual([]);
   });
 });

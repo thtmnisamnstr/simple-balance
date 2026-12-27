@@ -359,8 +359,8 @@ force: nothing is cached and no session has to be ended.
 ### Why this writes no `audit_event`
 
 Because it would have to lie. `audit_event.actor_source` is a closed set of the
-three ways this application acts — `web`, `mcp`, `schedule` — and an operator at
-a `psql` prompt is none of them. Recording one as `web` would put a false row in
+four ways this application acts — `web`, `mcp`, `http`, `schedule` — and an
+operator at a `psql` prompt is none of them. Recording one as `web` would put a false row in
 the one table whose whole value is that its rows are not false.
 
 The `billing_override` row is the record instead, which is what `reason` and

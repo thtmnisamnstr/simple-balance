@@ -112,18 +112,27 @@ export const staleVersion = (details?: unknown) =>
     "STALE_VERSION",
     carries(details, "currentFingerprint")
       ? "The rows this was about have changed. Preview the selection again and retry with the count and fingerprint it returns."
-      : "This changed while you were editing it. Reload to see the current version.",
+      : carries(details, "proposalId")
+        ? "What this proposal would change has changed since it was made, so nothing was written. Discard it, and ask for it again if you still want it."
+        : "This changed while you were editing it. Reload to see the current version.",
     409,
     details,
     carries(details, "currentFingerprint")
       ? "The selected set has changed since it was previewed. Preview the selection again and send the count and fingerprint it returns."
-      : carries(details, "currentVersion")
-        ? "This changed since you read it. Read it again and retry with the version in details.currentVersion."
-        : "This changed since you read it. Read it again and retry with the version it reports.",
+      : carries(details, "proposalId")
+        ? "What this proposal would change has changed since it was made, so nothing was written. Discard it, read the records again, and propose the change from what they say now if it is still wanted."
+        : carries(details, "currentVersion")
+          ? "This changed since you read it. Read it again and retry with the version in details.currentVersion."
+          : "This changed since you read it. Read it again and retry with the version it reports.",
   );
 
-export const duplicate = (message: string, details?: unknown) =>
-  new AppError("DUPLICATE", message, 409, details);
+/**
+ * `agentMessage` is here as it is on `conflict`: what is in the way of a name can
+ * be an archived record, which a person brings back on a page and an agent with
+ * a call.
+ */
+export const duplicate = (message: string, details?: unknown, agentMessage?: string) =>
+  new AppError("DUPLICATE", message, 409, details, agentMessage);
 
 /**
  * What a person or an agent is told when the server failed and nothing about
@@ -171,6 +180,67 @@ export function retold(
   );
 }
 
+const nestedTooDeeply = () =>
+  validationError(
+    "Something in this request is nested too deeply to be stored. Send it with fewer levels.",
+  );
+
+const outOfStack = (error: unknown): error is RangeError =>
+  error instanceof RangeError && /call stack/i.test(error.message);
+
+/**
+ * Walks something a request sent, one call a level, and says so when there are
+ * more levels than calls.
+ */
+export function walkingWhatWasSent<T>(walk: () => T): T {
+  try {
+    return walk();
+  } catch (error) {
+    throw outOfStack(error) ? nestedTooDeeply() : error;
+  }
+}
+
+/**
+ * What a failed write says about the request rather than about the server.
+ *
+ * PostgreSQL has no NUL in its text and no half of a character in its JSON. A
+ * string holding either passes every check here and is refused at the far end,
+ * a NUL with 22021 as a parameter and 22P05 inside JSON. Neither has it a year
+ * before the first, which a report on the first year's opening month asks for,
+ * nor room for JSON nested tens of thousands deep. Each would be the server's
+ * failure to anybody watching, and anyone at all can send one.
+ *
+ * Node 22 and 24 run out of room for that JSON before the database is asked,
+ * while Drizzle writes it out as a parameter, and Node 26 never does. Only an
+ * overflow inside `JSON.stringify` is read as one: that calls itself for data
+ * and for nothing else, and an overflow anywhere else is a loop of ours.
+ */
+export function asRefusal(error: unknown): unknown {
+  for (let each = error; each; each = (each as { cause?: unknown }).cause) {
+    if (outOfStack(each) && /^\s*at JSON\.stringify\b/.test(each.stack?.split("\n")[1] ?? "")) {
+      return nestedTooDeeply();
+    }
+    const { code, detail } = each as { code?: unknown; detail?: unknown };
+    if (code === "22021" || code === "22P05") {
+      return validationError(
+        "Something in this request holds a NUL character, which cannot be stored. Take it out and try again.",
+      );
+    }
+    if (code === "22P02" && /surrogate/.test(String(detail))) {
+      return validationError(
+        "Something in this request holds half of an emoji, which cannot be stored. Take it out and try again.",
+      );
+    }
+    if (code === "22008") {
+      return validationError(
+        "A date in this request, or a period it falls in, is outside the years 0001 to 9999. Choose another date.",
+      );
+    }
+    if (code === "54001") return nestedTooDeeply();
+  }
+  return error;
+}
+
 /**
  * What to say about a field a draft left out, by the name it has in every
  * draft shape.
@@ -201,7 +271,8 @@ const MISSING_FIELD: Record<string, string> = {
  * the path is walked to see whether anything is there.
  */
 function missingFieldMessage(issue: ZodError["issues"][number], input: unknown) {
-  if (issue.code !== "invalid_type") return undefined;
+  // The second is a draft with no type, which is what its fields are chosen by.
+  if (issue.code !== "invalid_type" && issue.code !== "invalid_union") return undefined;
   let value = input;
   for (const key of issue.path) {
     if (value === null || typeof value !== "object") return undefined;

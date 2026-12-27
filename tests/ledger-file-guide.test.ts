@@ -81,6 +81,9 @@ function records(): Record<string, Shape> {
     "Category, whole": shapeOf(optionOf(record("categories"), "detail", "full")),
     "Category, reference": shapeOf(optionOf(record("categories"), "detail", "reference")),
     "Account, whole": shapeOf(optionOf(record("accounts"), "detail", "full")),
+    Reconciliation: shapeOf(
+      elementOf(shapeOf(optionOf(record("accounts"), "detail", "full")).reconciliations!),
+    ),
     "Account, reference": shapeOf(optionOf(record("accounts"), "detail", "reference")),
     "Template, whole": wholeTemplate,
     "Template, reference": shapeOf(optionOf(record("templates"), "detail", "reference")),

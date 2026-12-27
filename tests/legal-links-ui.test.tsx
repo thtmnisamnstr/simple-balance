@@ -129,6 +129,28 @@ afterEach(() => {
 });
 
 describe("the sign-in screen", () => {
+  it("says there is no bank login, and says who advertises only where that is settled", async () => {
+    for (const [over, said] of [
+      // A copy somebody runs for themselves: nobody is wondering how it is paid
+      // for, and there is nothing to promise.
+      [{}, false],
+      // The hosted service, whose own bar about its own plan is not another
+      // company's.
+      [{ billingAvailable: true }, true],
+      // A deployment that sells a plan and serves ads may not say it does not.
+      [{ billingAvailable: true, adsAvailable: true }, false],
+    ] as const) {
+      const page = renderApp(methods(over));
+      await screen.findByRole("heading", { name: "Sign in with your email" });
+      expect(screen.getByText(/^No bank login/)).toHaveTextContent(
+        `No bank login, ever.${said ? " No advertising from other companies." : ""}`,
+        { normalizeWhitespace: true },
+      );
+      expect(screen.queryAllByText(/No advertising from other/)).toHaveLength(said ? 1 : 0);
+      page.unmount();
+    }
+  });
+
   it("links both documents under the sign-in form", async () => {
     renderApp(methods({ privacyPolicyUrl: PRIVACY, termsOfUseUrl: TERMS }));
     await screen.findByRole("heading", { name: "Sign in with your email" });

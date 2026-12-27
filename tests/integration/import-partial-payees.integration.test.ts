@@ -112,7 +112,12 @@ integration("what an import reports about a payee on a row that is not a draft",
     const reportedPayee = (row!.partial as { payee?: unknown } | undefined)?.payee;
     expect(reportedPayee).toBe("Acme Co");
     expect(preview.referenceResolution.payees).toEqual([
-      { inputPayee: "ACME Co", resolvedPayee: "Acme Co", resolution: "existing" },
+      {
+        inputPayee: "ACME Co",
+        resolvedPayee: "Acme Co",
+        resolution: "existing",
+        renamedFrom: ["ACME Co"],
+      },
     ]);
   }, 60_000);
 

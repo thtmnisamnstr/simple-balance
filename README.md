@@ -4,7 +4,7 @@ Simple Balance is a free budget app and spending tracker. Every account is on
 one page, and any figure you doubt opens into the entries that produced it. Use
 it in your browser at [app.smpl.money](https://app.smpl.money), or run your own
 copy. Its website and docs are at [smpl.money](https://smpl.money). There is no
-bank connection today: you download a CSV from your bank and import it.
+bank connection today: you download a file from your bank and import it.
 
 - **Numbers you can follow back.** Every account has a register: each posting
   with the balance before and after it, so a total that looks wrong has a row
@@ -13,38 +13,41 @@ bank connection today: you download a CSV from your bank and import it.
 - **Every account, one page.** Checking, savings, credit cards, cash, loans,
   investments and crypto wallets, each in its own currency, with balances as of
   any date you ask for.
-- **Statements, without retyping them.** Point it at a bank CSV and it works out
-  the format, maps the columns, and sorts the categories and payees. It flags
-  anything that looks like a transaction you already have, and nothing counts
-  until you say so. Nothing arrives from your bank on its own — there is no
-  connection to one, and the import is a file you downloaded.
+- **Statements, without retyping them.** Point it at a CSV, OFX, QFX, QIF or
+  camt.053 file from your bank and it works out the format and sorts the
+  categories and payees. It flags anything that looks like a transaction you
+  already have, and nothing counts until you say so. Nothing arrives from your
+  bank on its own: the import is a file you downloaded.
 - **Nothing to remember.** Rent, a salary, a subscription: set it up once and it
   proposes itself when it is due, with an email if you want one.
 - **Reports that add up.** Net worth, income against expense, spending by
-  category, cash flow, a balance sheet and a trial balance — over any range, and
-  never added across currencies, because there are no exchange rates here to add
-  them with.
+  category or by tag, cash flow, a balance sheet and a trial balance, for every
+  account or the ones you choose, over any range. A year summary and account
+  statements to print, and a CSV of any of them. Nothing is ever added across
+  currencies, because there are no exchange rates here to add them with.
 
 Underneath it is real double-entry bookkeeping, which is what lets every figure
 on every page trace back to the entries that made it. It also ships a full MCP
 server, so an AI agent can do the filing and the cleanup as far as you allowed
 it to; one allowed only to propose leaves every entry for you to check. That is
-a capability rather than a reason to choose this — the market caught up during
-0.2.0, and [the roadmap](docs/roadmap.md) says so in the same words it used
-before it was true.
+a capability rather than a reason to choose this: most of the market has a
+connector now, and [the roadmap](docs/roadmap.md) says what is still different
+about this one.
 
 Run it yourself and there is no plan, no limit and no advertising, because there
 is nobody to bill you. Where an operator configures billing, a free plan keeps
 three accounts in use and carries ads, and the paid plan lifts both;
 [monetization](docs/monetization.md) is the whole of it.
 
-![The Simple Balance overview: balance, deposits, withdrawals and net cash flow for a month, then accounts and spending by category, reported separately for each currency the ledger holds](docs/images/dashboard.png)
+![The Simple Balance overview: balance, income, expenses and what is left between them for a month, then accounts and spending by category, reported separately for each currency the ledger holds](docs/images/dashboard.png)
 
 ## Everything else it does
 
 - Deposits, withdrawals, and transfers, including conversions between currencies
   that keep the sent and received amounts apart
 - One receipt split across several categories, each attributed on its own
+- Tags for what a category does not say, such as a trip or a client, and a link
+  to the receipt
 - A duplicate opened beside the entry it resembles, so you can fix either side
   and drop the spare
 - Templates for the transactions you enter over and over, with a reminder on any
@@ -53,12 +56,16 @@ three accounts in use and carries ads, and the paid plan lifts both;
   it will touch
 - A register for any account: every posting with the balance before and after it,
   for when a figure is wrong and you need the row it went wrong on
+- An account ticked off against its bank statement, with the difference still to
+  find beside it, and told to you if an older entry changes afterward
 - A budget per category, per group, or per period — standing or set for one
   month, compared against what was actually spent, including what a refund gave
   back. It carries what a period did not spend into the next one if you want it
-  to, saves up for something with a date, works its own amount out from what you
-  usually spend or what came in, says what a short month funds first, and
-  projects the balances forward from what is already scheduled
+  to, saves up for something with a date, once or every time it comes back, works
+  its own amount out from what you usually spend or what came in, says what a
+  short month funds first, and projects the balances forward from what is already
+  scheduled. A first set of them can come from what you spent, an amount can move
+  between two of them, and a year of them is one page
 - Categories and payees that match case-insensitively, flag near-duplicates, and
   merge
 - An audit log of everything you or an agent did
@@ -205,14 +212,14 @@ With Google enabled, register the callback as
 
 ## Connect an agent
 
-The MCP endpoint is `/mcp`, protected by OAuth. Point a client at your origin and
-it discovers the rest. The client asks for its scopes and the consent screen
-lists them before you allow it: `ledger:read` lets an agent look, `ledger:stage`
-lets it queue work for your review, and `ledger:write` lets it commit. Allow
-`ledger:write` only if you want it to commit, and deny a client that asks for
-more than you want it to have. Settings lists what you have approved, and
-revoking an agent there cuts it off on its next call rather than whenever its
-token happens to expire.
+The MCP endpoint is `/mcp`, protected by OAuth. **Settings > Connected agents**
+has the address to give an agent, and it discovers the rest. You choose how far
+it may go when you let it in, up to what it asked for: `ledger:read` lets an
+agent look, `ledger:stage` lets it queue work for your review, and
+`ledger:write` lets it commit. The screen starts at `ledger:stage`. Settings
+lists what you have approved and what each agent did, and revoking one there
+cuts it off on its next call rather than whenever its token happens to expire.
+[How to use it](docs/how-to.md#connect-an-assistant) has the steps.
 
 An agent can do everything you can: the whole ledger, imports, templates,
 recurrences, mass edits, and your own settings. Three things stay yours alone:
@@ -297,10 +304,9 @@ Do not cut a version. Releases are the owner's.
 
 ## Not built yet
 
-Bank sync, account sharing, attachments, and reconciliation. What is planned, in
-what order, and the evidence behind each is in the
-[roadmap](docs/roadmap.md), which also says what is deliberately not planned and
-why, market prices among it. Tags are neither built nor planned.
+Bank sync, account sharing, and attachments. What is planned, in what order, and
+the evidence behind each is in the [roadmap](docs/roadmap.md), which also says what is
+deliberately not planned and why, market prices among it.
 
 ## More
 
@@ -312,7 +318,9 @@ why, market prices among it. Tags are neither built nor planned.
   guarantees
 - [Deployment](docs/deployment.md): every setting, reverse proxies, backups
 - [Upgrades](docs/upgrades.md): moving between versions
-- [MCP](docs/mcp.md): scopes, tools, and what an agent can do
+- [MCP](docs/mcp.md) for agents, [the HTTP API](docs/http-api.md) for programs
+- [Agent directories](docs/agent-directories.md): what listing the hosted
+  service with Claude and ChatGPT takes
 - [Roadmap](docs/roadmap.md): what is planned, in order, and the evidence for it
 - [Changelog](CHANGELOG.md)
 - [Security](SECURITY.md): reporting a vulnerability

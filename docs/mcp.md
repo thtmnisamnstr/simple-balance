@@ -54,8 +54,17 @@ An unauthenticated request to `/mcp` is answered with a 401 whose
 `WWW-Authenticate` challenge names the resource metadata and the scopes to ask
 for, `openid profile email offline_access ledger:read ledger:stage
 ledger:write`, the same list the discovery documents publish. A client that
-wants less asks for less, and the consent screen shows the person whatever was
-asked for.
+wants less asks for less.
+
+**The person decides how far a client may go, and it may be less than was
+asked.** The consent screen offers every level up to the one requested, starting
+at read and propose, or at what that client was given last time. The token
+response's `scope` is what was granted, and `whoami` lists what was held back
+under `withheldScopes`. What the person chooses is all that client may do, so
+anything it already holds beyond it is taken back, a code it has not traded yet
+included, and asking for less than it has gives up the rest. A page from before
+this release sends no choice: it grants everything asked and takes nothing back,
+as it did.
 
 A deployment listing itself in OpenAI's app directory can answer the portal's
 domain check: set `SB_OPENAI_APPS_CHALLENGE` to the token the portal shows, and
@@ -71,6 +80,12 @@ choose so freely — a loopback address is called out as a program on the
 person's own machine — and the email of the account whose ledger is being
 granted, since a browser still signed in to one account approves for that one.
 
+Register an `https` address to be sent back to, a loopback one, or a scheme of
+your app's own. If you send `resource`, make it this server's `/mcp`. Plain
+`http` to another machine, an address that is no URL and another server's name
+are taken today, with a warning in the server's log, and a later release will
+refuse them. Whatever `resource` says, the token is good only here.
+
 OAuth access tokens returned to clients are RS256 JWTs with issuer, subject,
 client, scope, expiry, and an audience fixed to this deployment's `/mcp` resource.
 The public key is exposed at the discovery document's `jwks_uri`. Signing keys
@@ -80,18 +95,27 @@ and whether the user still has an authentication method enabled by the current
 `AUTH_MODE` before a tool can run.
 
 A client that asked for `offline_access` is also given a refresh token, good
-for seven days. Every refresh returns a new one and retires the one presented,
+for ninety days, and each refresh starts the ninety again. Until 0.2.3 it was
+seven, and a client approved before then gets the longer time the next time it
+refreshes. Every refresh returns a new one and retires the one presented,
 with the access token issued beside it, in the same response: store the new
-refresh token each time, because the old one answers `invalid_grant`.
+refresh token each time. If a reply is lost, send the old one again within thirty
+seconds and the same reply comes back. After that a second use is taken as a sign
+that somebody else has a copy: it answers `invalid_grant`, and every token that
+client holds for that person is revoked, so the person has to sign it in again.
 
 ## Scopes
 
-- `ledger:read`: accounts, categories, payees, transactions, staging,
-  summaries, CSV export, the Simple Balance file export and its preview, audit
-  history, and the money guides.
-- `ledger:stage`: read access plus staged transaction and CSV-stage mutations.
-- `ledger:write`: every ledger operation, including direct and staged commits
-  and adding or moving a Simple Balance file.
+- `ledger:read`: accounts, categories, payees, tags, transactions, staging,
+  proposed changes, reconciliations, summaries, reports, saved filters, CSV
+  export, the Simple Balance file export and its preview, audit history, and the
+  money guides.
+- `ledger:stage`: read access plus staged transactions, staging a CSV or a
+  bank's file, proposing a change to what is already in the books, and preparing
+  a reconciliation.
+- `ledger:write`: every ledger operation, including direct and staged commits,
+  committing a proposed change, finishing a reconciliation, and adding or moving
+  a Simple Balance file.
 
 Both discovery documents advertise all seven scopes — the three above plus
 `openid`, `profile`, `email` and `offline_access` — so a client that reads them
@@ -146,12 +170,14 @@ balance and report, and they refuse new entries, edits, deleted entries and
 renames alike. A payee or category merge that would rewrite an entry on one is
 refused whole rather than applied to the rest. `archive_account` and
 `delete_account` still work on one, because neither gives it a place, so an
-agent asked to clear away unused accounts after a downgrade can. `whoami` carries `plan`, `accountLimit` and
-`accountsUsed`: `plan` is null where nothing is sold, and `accountLimit` and
-`accountsUsed` are null wherever there is no limit, which includes Premium.
-`set_active_accounts` names the whole set that stays usable, and `whoami`'s
-`activeChoicePending` says whether that choice is open now — the question the
-Accounts page answers when it decides whether to show its chooser.
+agent asked to clear away unused accounts after a downgrade can. `whoami`
+carries `plan`, `planLabel`, `accountLimit` and `accountsUsed`: `plan` is an
+identifier and `planLabel` the name to use with the person, both null where
+nothing is sold, and `accountLimit` and `accountsUsed` are null wherever there
+is no limit, which includes Premium. `set_active_accounts` names the whole set
+that stays usable, and `whoami`'s `activeChoicePending` says whether that choice
+is open now — the question the Accounts page answers when it decides whether to
+show its chooser.
 
 **That choice is made once, and it belongs to the person.** While it is open,
 `set_active_accounts` may name any set within the limit, and every account it
@@ -165,6 +191,11 @@ no limit in force, or every live account fitting within it — there is no choic
 to make and the call is refused with a conflict, unless it names exactly the
 accounts already active, which does nothing and so succeeds. Sending the same set again does nothing either.
 
+The refusal a frozen account gives says which of the three it is: the choice is
+still open, so ask the person and then send it; a place is free, so the account
+can be named along with the ones in use; or every place is taken, and nothing an
+agent sends brings it back.
+
 Opening an account and restoring an archived one each need a free place, and a
 restored account takes the place it found. Archived accounts are outside all of
 it and use up no place. While the live accounts number no more than the free
@@ -175,6 +206,24 @@ which is what the accounts page shows. `get_account_balances` is what separates
 them: it reports the beginning and ending balance of a range, what has actually
 moved by today, and what is still to come. Reach for it before telling somebody
 what they have.
+
+An account of type `loan` may keep what its papers say: `interestRate`, a yearly
+percentage and not the APR, `loanPayment` for the principal and interest due each
+month, `loanPaymentExtras` for the tax, insurance or fees collected with them, and
+`interestCompounding`, `twice_yearly` for most Canadian fixed-rate mortgages.
+`create_account` and `update_account` set them, `null` takes one off, and no
+balance reads any of them. Any other type of account refuses them.
+
+`get_loan` works out from those and from what is owed today about when the loan
+ends, the interest still to come, and what a little more each month would do. It is
+a projection, so say "about" and never report it as a balance. `next` is about one
+month's interest on the day in `date`, which is what to suggest while recording a
+payment as a withdrawal with [a leg on the loan](#splitting-one-entry-across-categories).
+Pass `exceptTransactionId` while changing one that is already here, so that it is
+not counted against itself. A calendar month has one month's interest: where another
+payment in it already lowered the loan, `next` is null and `alreadyPaidOn` is the
+day of that payment. The lender's statement has the exact figure: ask for
+it before recording a payment, and never record the projected one unseen.
 
 An archived account still comes back from `get_account`, so read `archivedAt`
 rather than treating a result as proof the account is in use. Archiving posts
@@ -187,24 +236,137 @@ it in its schedule or draft. A category answers to the same list of holdouts, an
 to templates as well, but not to the archived rule: an archived category with
 nothing pointing at it can be deleted where an archived account cannot.
 
+`reconciledTo` and `balanceSetTo` say what day an account was last agreed at and
+what it held then, and `unreconciledCount` how many entries since no
+reconciliation has ticked. The next section is how to get there.
+
+## Checking an account against its bank
+
+An account is reconciled by ticking the entries on a statement until what is
+ticked comes to the balance the statement ends on. An agent can do all of the
+looking with `ledger:stage`, and the person decides when it is done.
+
+| Tool | Does | Scope |
+| --- | --- | --- |
+| `list_reconciliations` | Every time an account was checked, and the balance the last imported file gave | `ledger:read` |
+| `get_reconciliation` | One of them, with what might explain a difference | `ledger:read` |
+| `list_reconciliation_entries` | The entries it is about, and which are ticked | `ledger:read` |
+| `start_reconciliation` | Starts one, from a statement date and balance | `ledger:stage` |
+| `update_reconciliation` | Corrects the date or the balance of an open one | `ledger:stage` |
+| `tick_reconciliation_entries` | Ticks entries, or takes ticks off | `ledger:stage` |
+| `discard_reconciliation` | Drops an open one and its ticks | `ledger:stage` |
+| `finish_reconciliation` | Records that the account agreed that day | `ledger:write` |
+| `reopen_reconciliation` | Opens a finished one again | `ledger:write` |
+| `align_reconciliation` | Corrects the adjusting entry of one that has gone out | `ledger:write` |
+| `update_account_balance` | Makes an account agree with a balance, with no statement | `ledger:write` |
+
+Ask the person for the date and the balance printed on the statement. `offer` on
+`list_reconciliations` is what the last file imported for the account gave, with
+the day the file gives for it, and it is something to confirm rather than an
+answer. Never work the balance out from the books: a check that starts from its
+own answer finds nothing. Money owed is negative, so a card with 250 on it is
+`-250`.
+
+Starting ticks the entries an imported file mentions, because the bank has
+already said it had those. `difference` is the statement balance less what the
+opening balance and the ticks come to, and every answer carries it worked out
+again. `list_reconciliation_entries` holds everything up to the statement date
+that no other reconciliation has ticked, however old, and the few dated in the
+days after it. `get_reconciliation` names what might explain what is left:
+`waiting` is rows still in the queue, from a file or not, `thrownOut` is lines
+of a file somebody has since deleted or moved to another account,
+`counts.notInFile` is how many entries no file mentions on a day one covers, and
+`list_reconciliation_entries` with `inFile: false` lists those. A day is covered
+where an OFX, QFX or camt.053 says it is for that day, and otherwise by where a
+file's lines begin and end. A file put on the wrong account says nothing of it
+once its rows are deleted or moved.
+
+`finish_reconciliation` takes the `difference` you last read and is refused if
+it has changed. At zero it is done. With anything left it is refused unless
+`adjust` is true, which records an adjusting entry for exactly that amount on
+the statement date. Say what is still unexplained and get a yes before sending
+it. Nothing already in the books is edited to make a statement agree.
+
+An adjusting entry is an ordinary transaction with `adjustment: true`. While it
+has no category it counts as neither income nor spending: its other half goes to
+Balance adjustments, which has a row of its own on `cash-flow` and
+`trial-balance` and is in no total on `income-expense`. File it under a category
+and it counts as that category says. `create_transaction` and
+`update_transaction` take the field, and an edit that leaves it out keeps it.
+Split with some of it in another account, the rest of it counts as any split's
+does. With every leg in an account none of it is unexplained, so the field is
+refused there, and an edit that leaves it out takes it off.
+
+An entry with a leg in an account is on that account's reconciliation too, for
+the amount of the leg, and is ticked there by itself. The sentence in `warnings`
+names that account where a change to the leg changes what was agreed.
+
+`update_account_balance` is the same without a statement: say what the account
+holds on a day and the difference is recorded, or nothing is where the books
+already agree. Said again for the same day, it replaces what was said before. It
+counts what is in the books at that moment, so an entry of the same day that is
+added afterwards comes after it.
+
+**A finished reconciliation goes on being true or stops, and says which.** Its
+`difference` is worked out each time it is read, so an entry it ticked that is
+changed or deleted since puts it out by exactly that. One added since does not:
+it is unreconciled, and is there to tick the next time. A balance set without a
+statement counts every entry dated before its day, so one added there puts that
+out too: the adjustment stood in for that money. Of its own day it counts what
+was in the books when it was set. An entry of that day added since, or moved onto
+it from a later day or another account, is no part of it, and one that was there
+stays part of it on any day up to its own.
+
+The write itself is never refused for it. Its answer carries `warnings`, a
+sentence for each account whose balance on an agreed day it changed: pass them
+on. A statement is asked by its day, and by its ticks for an entry dated after it
+that was ticked anyway. `get_proposal` carries the same sentences before a
+proposal is committed, and `commit_proposal` after. A transaction has `countedIn`
+where its day does not say whether an agreed balance has it: `statement` true for
+one ticked from after the statement, and `stated` for one a set balance has or
+has not against what its day suggests.
+
+`changes` on `get_reconciliation` names what each entry was and is. From there
+`reopen_reconciliation` goes back to the ticks, and `align_reconciliation`
+corrects the adjusting entry the finish recorded, by the difference you name.
+Where `changes.fromTicks` is not 0 it is refused: an earlier statement was
+reopened and its ticks changed, the entries are still in the books, and an
+adjustment would count them twice. Finish that one again, or reopen this one and
+tick them.
+Reopening is in the audit history, as finishing is.
+
 ## Transactions
 
 `list_transactions`, `get_transaction`, `create_transaction`,
 `update_transaction`, `set_transaction_deleted`, and the two bulk tools below.
 
-A transaction can name its category instead of citing an id. Send
-`categoryName` and the server matches it against the categories you already
-have, ignoring case and surrounding space, and creates one only when nothing
-matches; `categoryId` wins if you send both. `categoryKind` says which kind to
-create it as when the name is genuinely new, which is how a refund into a
-spending category nobody has created yet is expressed: without it a deposit
-makes an income category and the refund credits that instead of lowering the
-spending. It is ignored when the category already exists. A category naming the
-opposite side is kept as it is, because that is what a refund looks like: "Groceries" on a
-deposit lowers grocery spending rather than turning Groceries into a category
-that covers both. One already covering both sides stays that way, and an
-archived one named again comes back. This is the same rule a CSV import follows, so an
-agent writing "groceries" cannot start a second spelling of "Groceries".
+A transaction can name its category instead of citing an id. Send `categoryName`
+and the server matches it against the categories you already have, ignoring case
+and surrounding space, and creates one only when nothing matches; `categoryId`
+wins if you send both. `categoryKind` says which kind to create it as when the
+name is genuinely new, which is how a refund into a spending category nobody has
+created yet is expressed: without it a deposit makes an income category and the
+refund credits that instead of lowering the spending. Rows leaving the queue
+settle it together: what the rows being committed say, then what one left
+waiting says against its own direction, and otherwise the way most of them run.
+It is ignored when the category already exists. A category naming the
+opposite side is kept as it is, because that is what a refund looks like:
+"Groceries" on a deposit lowers grocery spending rather than turning Groceries
+into a category that covers both. One already covering both sides stays that
+way, and an archived one named again comes back. This is the same rule a CSV
+import follows, so an agent writing "groceries" cannot start a second spelling
+of "Groceries".
+
+`uncategorized: true` lists what nobody has filed: an entry with no category, or
+a split with a part that has none. A transfer is never in it, having no category
+to be missing, and neither is a balance adjustment, which is waiting for none.
+It narrows with everything else, so `type` and a range beside it
+are the uncategorized spending of a month. The same argument is on
+`list_staged_transactions`, `export_transactions_csv`, the `filters` of a mass
+edit in the books or in the queue, and a saved filter. An uncategorized
+withdrawal counts as spending in every report and an uncategorized deposit as
+income. The one refund among them is a deposit split into parts where one part
+is filed under spending: a part left blank there counts against spending too.
 
 Deleting posts the reversal rather than erasing anything, which is why the tool
 is `set_transaction_deleted` and takes a boolean: the same call restores it. A
@@ -219,6 +381,18 @@ rather than merged, because guessing which you meant would file money under a
 category you did not choose. The amounts must add up to the transaction's own,
 and a transfer cannot be split, having no counter-account side to partition.
 
+A leg may name one of the person's other accounts in `accountId` instead of a
+category: the principal of a loan payment, cash back, or a pension taken out of
+pay. It moves money there and is in no spending or income. It must be another
+account than the one the entry is on, in the same currency. Its `amount` is
+positive for money going the entry's own way, to that account on a withdrawal and
+from it on a deposit, and negative the other way: $2,300 of salary with $300 to a
+pension reaches checking as a deposit of `2000`, with legs of `2300` and `-300`. No
+other leg may be negative. `externalId` on such a leg is that account's own bank's
+reference for it, as `destinationExternalId` is a transfer's. An edit that sends a
+leg's `id` and says nothing of its account keeps the one it has, and
+`accountId: null` takes it off.
+
 Every transaction comes back with a `legs` list, empty for the ordinary
 single-category case. Each leg carries an `id`, and that id is how an edit says
 which leg it means: send it back to change that leg, leave it off for a new one,
@@ -230,7 +404,49 @@ so a copied identifier fails loudly instead of quietly rewriting the entry.
 Mass edits refuse to set a category or a type on a split rather than flattening
 it, and the refusal fails the whole call rather than skipping the row.
 `preview_bulk_transaction_selection` reports `splitCount`, so an agent can know
-before it asks.
+before it asks. It also reports `frozenCount`, how many of the rows are on an
+account the plan has frozen, and names those accounts in `frozenAccounts`: one
+such row refuses the whole call, and leaving them out lets the rest through. A
+transfer in the selection is left without a category, and a category or type
+that would make refunds of rows nobody looked at is refused, in the queue as in
+the books.
+
+## Tags and links
+
+A category says what money was for, and an entry has one. A tag says anything
+else about it, such as a trip, a client or money somebody owes, and an entry can
+have up to twenty. Each part of a split can have its own as well. A tag moves no
+money, has no kind and holds no budget.
+
+Name tags in `tagNames`, or cite them in `tagIds`. The two are one list, and it is
+the whole of what the entry carries afterward: leave both out of an edit to keep
+the tags it has, and send an empty `tagIds` to take them all off. A name is
+matched to the tags already there, ignoring case and spacing, and a new one is
+made when the entry goes into the books. A waiting row keeps a new name as text
+until then, so an agent with `ledger:stage` can propose a tag and make none. A name
+cannot have a comma in it. An entry comes back with `tags`, each with its `id` and
+`name`, and each leg with its own.
+
+`list_tags` gives every tag with how many transactions and waiting rows carry it.
+Read it before naming one, for the reason to read categories first.
+`update_tag` renames one, and nothing that carries it is touched. `merge_tags`
+folds several into one and `delete_tag` takes one off everything that has it: both
+leave the entries as they are otherwise, both are refused whole where one of the
+entries is on a frozen account, and neither can be undone. A saved filter whose
+only tag is deleted keeps it and lists it in `missing`, because without it the
+filter would show everything. As with a category, a
+tag whose last entry an edit takes it off is deleted by that edit, unless
+something else still names it.
+
+`bulk_edit_transactions` and `bulk_edit_staged_transactions` take `addTagIds`,
+`addTagNames` and `removeTagIds`, which change the tags each row has rather than
+replacing them. One added goes on the entry, and one removed comes off every part
+of a split too. They work on transfers and on splits.
+
+`links` holds up to five `http` or `https` addresses of something kept elsewhere,
+such as a receipt. The server stores them and never opens one. Leave the field out
+of an edit to keep what is there, and send an empty list to remove them. A
+template and a recurring transaction hold tags and no links.
 
 ## Changing many rows at once
 
@@ -245,8 +461,9 @@ moved in between, the request is refused rather than quietly covering a
 different set of rows than you were shown.
 
 `bulk_edit_transactions` changes the date, payee, category, account,
-description, notes, or deposit/withdrawal type. Fields you leave out stay as
-they are. Transfers accept only the shared text, date, and category fields, and
+description, notes, tags, or deposit/withdrawal type. Fields you leave out stay
+as they are. Transfers accept only the shared text, date, category, and tag
+fields, and
 moving a transaction to another account cannot change its currency. Duplicate
 checks run against the final state of the whole selection before a single row is
 written.
@@ -274,7 +491,7 @@ calls; each stands or falls on its own.
 Pass `dryRun: true` to `bulk_edit_transactions`, `bulk_delete_transactions`,
 `bulk_edit_staged_transactions`, `bulk_edit_transaction_templates`,
 `bulk_delete_transaction_templates`, `delete_staged_transactions`, `stage_csv`,
-or `commit_staged_transactions` to find out what a change would do without doing
+`stage_statement_file`, or `commit_staged_transactions` to find out what a change would do without doing
 it. A dry run stores nothing under its `idempotencyKey`, so the real call can
 reuse the key you previewed with.
 
@@ -342,7 +559,11 @@ rather than leaving them to notice the silence.
 It also reports `scopes`, which is what the token in hand may do. A tool outside
 that grant is not in the tool list at all, so this is how to tell a capability
 you were not granted from one that does not exist, and what to name when asking
-somebody to reconnect the client with more.
+somebody to reconnect the client with more. `withheldScopes` lists the levels
+this client asked for and the person chose not to grant. That was a decision, so
+work within `scopes`: propose what you may not write, and ask for more only when
+the task cannot be done without it. It is empty when everything asked for was
+granted.
 
 And it reports the plan: `plan`, `accountLimit` and `accountsUsed`. `plan` is
 `free` or `plus`, or null on a deployment that sells nothing; those are
@@ -372,7 +593,18 @@ following it when it changes — which is why it is the default and why nothing
 detects a theme and stores the answer. It affects nothing but what their screen
 looks like, so set it when asked and not otherwise.
 
-`set_preferences` changes any of the three; what you leave out keeps its current
+`suggestCategories` is whether a waiting row with no category is offered the one
+its payee was last filed under. It is on until somebody turns it off.
+
+`monthStartDay` is the day of the month this person's months start on, which is
+the 1st unless they chose another, usually the day they are paid. Budgets, the
+year, the forecast, a report grouped by month, quarter or year, and a saved
+filter such as This month all go by it. `monthStarts` is every day they chose,
+with the date the first month on each one starts, which can be still to come. A
+new day counts from the next month it can start. No month already over changes,
+and nor does the first day of the one under way, though its last day can.
+
+`set_preferences` changes any of the five; what you leave out keeps its current
 value. There is no version to check on this record and no undo beyond setting it
 back, so confirm it with the person first.
 
@@ -396,22 +628,47 @@ answers the same questions over time and in more detail.
 
 ## Reports
 
+Every tool that takes `start` and `end` refuses an `end` before its `start`,
+rather than answering with zeros.
+
 `get_report` runs one report over a date range and returns a matrix: named rows
 against time buckets, separately per currency. Pass `report`, and optionally
-`start`, `end`, `bucket` and `includeArchived`. Every figure is a decimal
-string, and nothing is ever added across currencies.
+`start`, `end`, `bucket`, `accountIds`, `tagIds`, `compare` and
+`includeArchived`. Every figure is a decimal string, and nothing is ever added
+across currencies.
 
 | `report` | Rows | Answers |
 | --- | --- | --- |
 | `net-worth` | your accounts | what each held at the end of each bucket |
 | `income-expense` | income and expenses | what came in and went out during it |
 | `categories` | your categories | the same, split by what you filed it under, income as well as expense |
+| `tags` | your tags, and a row for what has none | the same again, by tag, with no totals |
 | `cash-flow` | where the money came from | movements in and out of spendable accounts, by counterpart |
 | `balance-sheet` | your accounts | what they hold as of one date |
 | `trial-balance` | every account, counter-accounts included | the same, and it totals zero when the books are whole |
 
+`accountIds` narrows any report to some of the accounts, and the figures for the
+parts add up to the figures for the whole: split the accounts any way and every
+row, column and currency sums back. The trial balance gains one row when it is
+narrowed, `transfers`, which is what moved between the accounts asked for and
+the rest, so its total is still zero. An account that is not here is refused
+rather than left out.
+
+`tagIds` narrows `income-expense`, `categories`, `tags` and nothing else. A tag
+is on an entry, and the other reports are about what accounts hold or where cash
+moved, so they refuse it and say why. An entry counts when it has any of the
+tags. On `tags`, an entry with two tags is counted under both, so the rows do
+not add up to what was spent: `totals` is empty there, and a sum of the rows is
+not a figure to give anybody.
+
+`compare: "previous-year"` puts the same days a year earlier beside each figure,
+as `previousBuckets`, `previousValues`, `previousTotal` and `previousTotals`. A
+row that only had anything last year is listed with zeros now. It is refused
+with `bucket: "week"`, because weeks start on different days from one year to
+the next.
+
 `includeArchived` does different things on different reports. On
-`income-expense`, `categories` and `cash-flow` it decides whether an archived
+`income-expense`, `categories`, `tags` and `cash-flow` it decides whether an archived
 account's activity is counted at all. On `net-worth`, `balance-sheet` and
 `trial-balance` it changes no figure: an archived account held what it held for
 every bucket before it closed, and archiving posts that balance out to equity, so
@@ -430,7 +687,7 @@ totaling zero for every date before the archive.
 
 `bucket` is `none`, `week`, `month`, `quarter` or `year`. The default is
 `month` for `net-worth`, `income-expense` and `cash-flow`, and `none` for
-`categories`, `balance-sheet` and `trial-balance` — so a `categories` report
+`categories`, `tags`, `balance-sheet` and `trial-balance` — so a `categories` report
 asked for without a bucket comes back as one column covering the whole range,
 not as a monthly series.
 `accumulation` in the reply says which of the two questions the numbers answer:
@@ -459,7 +716,8 @@ most: a card purchase is an expense the day it is made, while the cash leaves on
 the day the bill is paid, in a different bucket and under `financing`. Both
 numbers are right and they answer different questions. Its rows are `operating`
 (earning and spending), `investing`, `financing`, `internal` (between your own
-spendable accounts, which nets to zero), `exchange` and `opening`. Spendable
+spendable accounts, which nets to zero), `exchange`, `opening` and `adjustment`,
+which is what was recorded to make an account agree with its bank. Spendable
 means an account typed `checking`, `savings` or `cash`.
 
 `get_account_register` lists one account's postings in date order with the
@@ -471,7 +729,68 @@ The person's register in the browser lists up to ten thousand.
 It is built for finding mistakes rather than for analysis: where a balance goes
 wrong, this is the row it went wrong on. An archived account ends at zero and
 the postings that closed it out to equity are in the list, marked `closing` in
-`origin`; an account's first pair is marked `opening`.
+`origin`; an account's first pair is marked `opening`, and comes before the rest
+of its day however late it was put right. Each row names its entry's `payee`,
+which is null on an opening or a closing.
+
+Postings are never edited, so an entry changed since it was written is more than
+one row, and only the first is a line on anybody's bank statement. The others
+carry `adjustment`: `correction` where an edit put an amount, a date or an
+account right, `reversal` where an entry was deleted or an archived account came
+back, and `restore` where a deleted entry was put back. A row without it is what
+the entry first put there.
+
+`get_report_entries` lists what a figure on `income-expense`, `categories` or
+`tags` is made of. Ask with the dates, accounts, tags and `includeArchived` the
+report was asked with, the row's `key` as `row`, and its `currency`, and the
+amounts add up to the figure exactly. For one column, ask with that column's
+`start` and `end`. A split is listed as the part of it on that row. Leave `row`
+and `currency` out for every row at once.
+
+A year summary, such as one for a tax year from 6 April to 5 April, is
+`get_report` with `categories`, those dates and `bucket: "none"`, and this for
+the entries behind each line. It adds up what the person filed under each
+category and knows nothing about what is taxable or deductible, so say that it
+is not tax advice when you hand one over.
+
+`get_account_statement` is one account between two dates as a bank would write
+it: `openingBalance`, `moneyIn`, `moneyOut` as a positive amount,
+`closingBalance`, and each entry with the balance after it. An entry corrected
+since is one line at what it says now, and a deleted one is not there, which is
+the difference from the register: the register shows every posting and is for
+finding a mistake, and this is for reading or handing over. An account opened
+inside the dates says what it opened with in `openedWith`, and one archived
+inside them says what archiving moved out in `closedOut`, both apart from the
+money in and out. On a loan, a payment is the part of it that reached the loan,
+and `otherAccount` is the account it came from. On the account that paid it is one
+line for all of it, with what went to accounts in `partAccounts`.
+
+Both list at most 150 entries in one call and refuse more with the count, for
+the register's reason.
+
+## Saved filters
+
+A person can keep what a page is narrowed to under a name, on Transactions and
+on Reports, and open it again from its address. `list_saved_filters` returns
+them, `page` narrows to one page's, and `create_saved_filter`,
+`update_saved_filter` and `delete_saved_filter` keep them.
+
+`filters` has the fields `list_transactions` and `get_report` take, under the
+same names, so running one is passing them on. Take the dates from `range`
+rather than from `preset`: a filter kept as `this-month` covers whichever month
+it is, and `range` is the days it covers today. Two views are pages rather than
+reports: `year-summary` is `get_report` with `categories` and one column, and
+`account-statement` is `get_account_statement`, with the account in `accountIds`
+as its `id`. One can be saved naming none or several, as the page asks for one
+only when it is opened, so ask which.
+
+`missing` lists accounts and tags the filter names that have been deleted. It
+then narrows to less than its name says, so tell the person rather than running
+what is left of it. Sending `filters` on an update replaces them whole.
+
+A saved filter changes nothing in the books, and does not travel in a Simple
+Balance file: it is about how somebody looks at a ledger rather than part of
+one.
 
 ## Budgets
 
@@ -489,7 +808,11 @@ envelope, where what a period does not spend belongs to the next one and an
 overspend is owed by it, with `rolloverCap` holding that carry inside a number
 in both directions. `targetAmount` with `targetDate` makes it a sinking fund,
 which works out each period's figure from what is still needed and how many
-periods are left. `lookbackPeriods`, `percentOfPrevious` and `percentOfIncome`
+periods are left. `targetRepeatMonths` beside them says the bill comes round
+again, 12 for once a year, and `targetDate` is then any date it is due, past ones
+included, which the others are counted from: what is left after one counts toward the next, what
+it went over is added to the next, and the date the next one is due is worked
+out when it is read and stored nowhere. `lookbackPeriods`, `percentOfPrevious` and `percentOfIncome`
 each make it work its amount out a different way, and only one of them may be
 named at a time. `priority` decides which budgets a short period funds first.
 None of these is a mode anybody picks: the parameter is the choice, and
@@ -509,45 +832,85 @@ alone and takes the group's own budget with it.
 `update_budget_plan` and `delete_budget_plan` handle the standing amounts. One
 plan covers every period in its window, so a budget that runs all year is one
 row rather than twelve, and nothing materializes the months nobody has reached.
-Windows for one category, or one group, may not overlap: raising a budget means
-ending the old plan and starting another from the next period, which is also
-what keeps last March answering with what last March intended.
+Windows for one category, or one group, may not overlap. An update applies to
+every period a plan covers, finished ones included, unless `appliesFrom` names
+the period to change it from: then the plan ends before that period and the
+answer is a new one from it, which keeps last March answering with what last
+March intended and keeps whatever it had carried. Amounts already set for one
+period stay as they are.
 
-`get_forecast` projects the balances forward from the recurrences that already
-have dates and amounts. Nothing it returns is a balance: money dated in the
+`suggest_budgets` is where a first set comes from: for each category and
+currency, what the finished months averaged, with a month that spent nothing
+counted as zero, the highest of them, and how many had any spending. Where a
+category spends in only a few months of the year it also offers `fund`, a bill
+to save up for, how often it comes round and the month to start saving in,
+which is the next one where this month's bill is already paid. It writes
+nothing. Pass what the person agreed to on to `create_budget_plans`, which
+creates up to 500 together or none of them, and refuses naming the one it could
+not create.
+
+`get_budget_year` is one year at once: planned and spent for every month of
+each budget, and what the finished ones came to. The year is the twelve months
+named January to December, wherever this person's months start. Spending stops at today, so a
+month still to come has its plan alone. A weekly budget belongs to no month and
+is named in `leftOut` instead. A carry is worked out over at most 120 periods,
+and `carryCutAt` is the day it starts from where a budget is older than that.
+
+`get_scheduled_spending` says what is still to come in the period under way,
+from recurring transactions and entries dated ahead. None of it has happened
+and none of it is in a figure `get_budget_report` returns, so say "still to
+come" and never add it to what was spent.
+
+`get_forecast` projects the balances forward from the entries already in the
+books and dated after today, and from the recurrences that have dates and
+amounts. An occurrence an entry already stands for is counted once, a transfer
+for the payment that is half of it included, and `datedEntries` says how many
+entries each period holds. Nothing it returns is a balance: money dated in the
 future has not moved, and a projection reported as a balance would make the
 ledger claim something happened because somebody expected it to. Say
-"projected". The projection uses recurrences alone unless `basis` asks for more:
-`recurring_and_budgets` adds the part of each budget no recurrence covers, and
-`recurring_and_history` instead adds what recent finished periods actually did —
-per category for spending, in total for income, less whatever a recurrence
-already accounts for, over the window `lookback` names. The current period is
-never part of its own average. Whichever basis is asked for, `typicalSpending`
-and `typicalIncome` report the history term on its own, so an inferred figure
-can always be told from a scheduled one; both are zero under the other two
-bases, which means the basis did not ask rather than that the ledger does
-nothing. A recurrence with no amount comes back in `unprojectable` rather than
-being counted as nothing.
+"projected". The projection uses those two alone unless `basis` asks for more:
+`recurring_and_budgets` adds the part of each budget, a category's or a group's,
+that neither covers, and `recurring_and_history` instead adds what recent
+finished periods actually did — per category for spending, in total for income,
+less whatever is already accounted for, over the window `lookback` names. The
+current period is never part of its own average. Whichever basis is asked for,
+`typicalSpending` and `typicalIncome` report the part of the total that came
+from history, so an inferred figure can always be told from a scheduled one;
+both are zero under the other two bases, which means the basis did not ask
+rather than that the ledger does nothing. A recurrence with no amount comes back
+in `unprojectable` rather than being counted as nothing.
 
 `list_budget_entries`, `set_budget_entry` and `delete_budget_entry` handle a
 single period, of a category or of a group that holds a budget of its own.
-Use one for a one-time change, such as a larger food budget in December.
-`periodStart` is truncated to the period unit, so any day inside the period
-names it.
+Use one for a one-time change, such as a larger food budget in December. Any day
+inside the period names it.
+
+`periodStart` in a reply is the period's name, always the first day of a calendar
+month, quarter or year, or a Monday. `start` and `end` beside it are its first
+and last day. The two starts differ for somebody whose month starts on another
+day: with the 25th, the month named `2027-02-01` runs from 25 January to 24
+February. So tell the person the days and never the name, and send back either.
+
+`move_budget_amount` takes an amount out of one budget and puts it in another
+for one period, both or neither, so the two still add up to what they did. It
+is what to use when a category ran over, rather than two `set_budget_entry`
+calls: it is one record, `list_budget_moves` lists it, Activity names both
+sides, and `undo_budget_move` puts it back. No money moves between accounts.
 
 `get_budget_report` is the figure anybody actually wants: what each budgeted
 category was allowed and what it spent, period by period. A group's budget, and
 the sum a `sum_of_children` group adds up to, come back in each period's
 `groups`, beside the category rows rather than among them; a group's figure is
 never added to its members', because it already is them or stands instead of
-them. Spending is signed, so
-a refund is negative and lowers the category it came back to. A category
-budgeted at two hundred and spent nothing on still appears, because the report
-joins from the budget to the spending rather than the other way. Figures stop at
-today where this person lives whatever end date is asked for, and `asOf` reports
-the day used. A period appears once per currency, and there is no total across
-currencies because this ledger holds no exchange rate that is not one some
-transfer actually got.
+them. Spending is signed, so a refund is negative and lowers the category it
+came back to. A category budgeted at two hundred and spent nothing on still
+appears, because the report joins from the budget to the spending rather than
+the other way. Whether a whole period is over or under is in its
+`againstBudget`, which counts a group once and leaves out what nobody budgeted;
+`spent` beside it counts everything. Figures stop at today where this person
+lives whatever end date is asked for, and `asOf` reports the day used. A period
+appears once per currency, and there is no total across currencies because this
+ledger holds no exchange rate that is not one some transfer actually got.
 
 `includeArchived` is on by default here and off everywhere else. A budget's
 limit was never scoped to an account, so spending that ran through a card since
@@ -576,25 +939,26 @@ grant an agent you want proposing work rather than posting it, and the commit
 takes `ledger:write` because it is what puts the row in the books.
 
 A staged row is a draft. Nothing about it affects a balance or a report until it
-is committed, so an agent holding only `ledger:stage` can propose anything and
-change nothing. Each row says three separate things about whether it repeats
+is committed, so an agent holding only `ledger:stage` can propose any entry and
+post none. Each row says three separate things about whether it repeats
 something:
 
 | Field | Means |
 | --- | --- |
 | `duplicateOfId` | A committed transaction it matches on the same day, the same payee, the same account and the same amount. This is the strict test, and it is the one that refuses a commit. |
 | `likelyDuplicateOfId` | A committed transaction that looks like the same money without matching that exactly: same account, same direction, same amount, within three days. Payee and category are ignored, being the two most likely to differ between a bank's record of a purchase and yours. Advisory — it does not refuse anything. |
-| `repeatsStagedRow` | Another row still waiting in the queue carries the same fingerprint. |
+| `repeatsStagedRow` | Another row still waiting in the queue says the same thing: it has the same bank reference, or it moves the same money on the same day for the same payee. A payment that is half of a waiting transfer repeats that transfer. |
 
 `repeatsStagedRow` is only worked out by the list. `likelyDuplicateOfId` is
 worked out by the list and, on the row you asked about, by
 `get_staged_duplicate`. Everywhere else both come back `null`, meaning "not
 compared" rather than "no".
 
-`validity` filters the list to `valid`, `invalid` or `duplicate`. `duplicate`
-covers all three of the above, so one filter finds everything worth a second
-look. `importBatchId` scopes it to one imported file and `recurrenceId` to one
-recurring transaction.
+`validity` filters the list to `valid`, `invalid`, `duplicate` or `transfer`.
+`duplicate` covers all three of the above, so one filter finds everything worth a
+second look, and `transfer` finds the rows whose other half is here (see
+[Two halves of a transfer](#two-halves-of-a-transfer)). `importBatchId` scopes it
+to one imported file and `recurrenceId` to one recurring transaction.
 
 `get_staged_duplicate` opens a row beside the one thing it repeats, which is what
 the browser's side-by-side review reads. The pair comes back oldest last, whichever
@@ -602,6 +966,18 @@ of the two you asked about: a committed transaction is always `second`, and of
 two staged rows the older one is. `second` is `null` when nothing matches
 anymore. Each side names its `kind` and fills either
 `staged` or `committed`, never both.
+
+A row with no category may carry `suggestedCategory`: the category's `id` and
+`name`, and `entryCount`, how many of the payee's latest entries were looked at.
+It is there when those entries, three at most, are all filed under that one
+category. It is not in the draft and the row is still uncategorized. To use one,
+put its `id` in the draft with `update_staged_transaction`, or name it at the
+commit with `suggestedCategories`, a map from the row's id to the category's.
+Ask the person once for the whole selection rather than row by row, and leave
+the field out if they would rather not. A commit with `dryRun: true` answers
+with what is suggested for each row now, which is what to ask about if the rows
+were listed a while ago. `suggestCategories: false` in `set_preferences` turns
+suggestions off.
 
 Resolving a duplicate means editing one side or dropping one. Only a staged side
 can be dropped: a committed transaction is already in the books, so the copy to
@@ -612,21 +988,138 @@ A row that fails validation, or that repeats another row in the same selection,
 refuses the whole batch rather than committing part of it. `dryRun: true` tells
 you what would happen without doing it.
 
+## Two halves of a transfer
+
+A card payment is on the checking account's statement and on the card's. Bring
+in both and there is a withdrawal and a deposit: every balance is right, and
+income and spending are each too high by the payment. Joining the two makes the
+one transfer they are.
+
+| Tool | Does | Scope |
+| --- | --- | --- |
+| `get_transfer_matches` | Lists what could be the other half of one waiting row | `ledger:read` |
+| `propose_transfer_join` | Asks for a join, for the person to commit | `ledger:stage` |
+| `join_transfer` | Makes one transfer of the two | `ledger:write` |
+| `decline_transfer_match` | Records that two are not a transfer, so they are not offered again | `ledger:write` |
+| `get_transfer_join` | Reads both records a transfer was made of | `ledger:read` |
+| `undo_transfer_join` | Gives both records back | `ledger:write` |
+
+`list_staged_transactions` with `validity: "transfer"` finds the rows to look
+at: the same amount and currency, the other way around, on another of the
+person's accounts, within ten days. The other half may be waiting too or may be
+in the books already. `get_transfer_matches` shows every one that fits and picks
+none. `alsoFitsCount` says how many other waiting rows the same record would fit,
+and more than none is a reason to ask. `wider: true` adds the pairs somebody
+turned down and records in another currency, where the amounts prove nothing.
+
+Joining to a transaction in the books changes that transaction, and is refused
+for whatever `update_transaction` would be. Joining two waiting rows leaves one
+waiting transfer. The transfer keeps the date and payee of the transaction in
+the books, or of the money leaving, and both banks' references, `externalId` and
+`destinationExternalId`, so either statement imported again is found to be here.
+Two currencies keep their two amounts, and no rate is worked out.
+
+A loan's own statement has only the principal of a payment. Its line matches that
+leg, and `splitTotal` on the match says it is one part of an entry of that much.
+Joining keeps the split as it is and gives the leg the lender's reference. It does
+not make a transfer of the entry. Two legs in one account take a line each, or one
+line for both.
+
+`joinId` on a staged row or a transaction says it was joined and names the join.
+Undoing puts the waiting row back in Staged and the other record back as it was
+before. A change made to the transfer since goes with it. An edit that would
+make a joined transfer a deposit or a withdrawal, or move it off the account the
+other record was on, answers `CONFLICT` with the `joinId` to undo first.
+
+## Proposed changes
+
+A staged row is a new entry. A proposed change is about an entry that is already
+in the books: the agent asks, the person decides, and nothing moves in between.
+It is what `ledger:stage` is for when the answer to "these six months of
+groceries are filed wrong" is not a new transaction.
+
+| Tool | Asks for | What it would do directly |
+| --- | --- | --- |
+| `propose_transaction_update` | A change to one transaction, split or not | `update_transaction` |
+| `propose_bulk_edit` | The same change to many | `bulk_edit_transactions` |
+| `propose_bulk_delete` | One transaction or many deleted | `bulk_delete_transactions` |
+| `propose_category_merge` | Categories made one | `merge_categories` |
+| `propose_payee_merge` | Spellings of a payee made one | `merge_payees` |
+| `propose_transfer_join` | Two halves made one transfer | `join_transfer` |
+
+Each takes what the direct tool takes, an `idempotencyKey`, and an optional
+`note` of up to 1,000 characters. The person reads the note beside the change, so
+use it for why: the receipt it came from, or which entry one repeats.
+
+A proposal is checked when it is made, as the direct tool would check it. One
+that could not be made is refused to you, with the same error, and one that
+would change nothing is refused too. It is checked again when it is committed.
+
+`list_proposals` returns what is waiting, oldest first, and `get_proposal` reads
+one as it would land now: each transaction with every field that would be
+different, before and after, or what a merge would fold together and how many
+transactions each source holds. It lists at most a hundred transactions and
+says `transactionsTruncated` when there are more; the browser shows them all.
+
+If something a proposal names has been edited, deleted or restored since, it is
+out of date. `get_proposal` says `stale: true`, and committing it answers
+`STALE_VERSION` and leaves it where it is. Read the transaction again and
+propose again if the change still makes sense.
+
+`commit_proposal` needs `ledger:write`. It makes the change whole or not at all,
+and the proposal is gone from the list once it has. Read it to the person and
+get a yes first; a merge has no undo. If the change would make an entry look
+like one already in the books it is refused with `DUPLICATE`, and
+`allowDuplicate: true` commits it anyway once the person has said they are two
+different entries. `discard_proposal` drops one without making it. The person
+does both on the Staged page, where proposed changes are listed above the queue.
+
+A proposal names at most 500 transactions, because it lands in one piece. A
+filtered selection that matches more is refused with the number it matched:
+propose it in parts, such as a few months at a time, and each can be committed
+or discarded on its own. Two hundred can wait at once.
+
+A proposal is not a posting and is in no balance or report. Making one,
+committing one and discarding one are each in the audit history, and a Simple
+Balance file does not carry the ones still waiting.
+
 ## Imports
 
-`preview_csv` reads the delimiter, headers, and first rows of a file without
-staging anything, and says two things the import page works out from the
-headings, so an agent and a person importing one file start in the same place.
-`simpleBalanceExport` is true for a file carrying every column a Simple Balance
-export writes, which needs no mapping: `stage_csv` takes one without a
-`mapping` at all. `suggestedMapping` is the page's own guess at the mapping for
-any other file — each field whose heading it recognizes, ignoring case, and
-nothing for one it does not. It is a guess from the headings alone and never
-reads a cell, so a "Description" column holding the merchant is offered as
-both the payee and the description: check it against `rows` before staging,
-and check above all that the column it offers as `externalId` does not repeat
-from row to row, because a second import of the same statement is recognized
-by it.
+`preview_csv` reads a file's headings and first rows without staging anything,
+and says everything the import page works out from the file, so an agent and a
+person importing one file start in the same place.
+
+Two kinds of file need no `mapping`. `simpleBalanceExport` is true for one
+carrying every column a Simple Balance export writes, and `readsItself` for one
+from Firefly III, which names two accounts on every row. `program` names the
+program that wrote a file, for one of the five whose exports are recognized,
+with a sentence in `leavesOut` to pass on to the person.
+
+For any other file, start from the entry in `remembered` for the account the
+rows are going to: how that account's last file with the same headings was read.
+Another account's may have its signs the other way round, so leave those alone.
+An entry with an `accountColumn` is for a file that names its own accounts.
+Where there is none, start from `suggestedMapping`. That one is a guess, so
+check it against `rows`.
+
+What the file leaves open is yours to ask the person about:
+
+- `dateFormats` with more than one entry. The file does not settle the order,
+  and `dateExample` is a date in it that reads two ways, or null where its dates
+  are in no one order. `stage_csv` refuses the file until you send `dateFormat`.
+- `decimalSeparators` with more than one entry. Unlike the dates this is not
+  refused, and a point is assumed.
+- `neverNegative`. No amount has a minus and nothing else says which way the
+  money went, so without `positiveAmount` every row is staged as money in.
+- `feeColumn`, a column of fees the guess leaves out. Whether the amounts
+  already include them is not in the file. Mapped as `fee` with a `feeCategory`,
+  each becomes an entry of its own.
+- `statusValues`, with how many rows have each and whether it is money that has
+  moved. `statusMoved` in the mapping is the list to bring in.
+
+Send `mapping` with a preview to have these answered for the columns you mean to
+use rather than the ones guessed. `linesAbove` is what the file had above its
+headings, which is not imported and is often the account and the dates.
 
 `list_import_batches` lists the imports that still have rows waiting on Staged
 transactions. A batch leaves this list once all its rows are committed or
@@ -677,7 +1170,8 @@ Nothing is ever proposed dated before the day the recurrence was created, so an
 anchor set years back fills in no history, and moving it back later does not
 either. Deleting a recurrence leaves every row it proposed alone; those rows
 keep its name, so a queue entry can still say where it came from. To find them,
-`list_staged_transactions` takes a `recurrenceId` filter.
+`list_staged_transactions` takes a `recurrenceId` filter. It takes a `clientId`
+too, for the rows one agent put there.
 
 `notifyOnCreate` sends an email when the scheduler proposes from this recurrence.
 One message per proposal however many rows it holds, sent to the address on the
@@ -740,19 +1234,22 @@ is used and dropped when it no longer resolves.
 
 The two bulk tools change many at once, atomically. Each names every template
 outright with the version it was read at, so one template that moved underneath
-refuses the whole call rather than overwriting it; there is no filtered selection
-and no fingerprint, because a person can hold two hundred templates and naming
-them all is cheaper than describing them. The patch is three-valued: a key left
-out leaves that field alone, a value sets it, and `null` clears it back to blank
-so the person fills it in on use. An empty string is refused rather than read as
-a clear. Changing `type` drops whichever account side the new type cannot hold,
-and only then: a patch that does not mention the type leaves both sides alone,
-because it never asked about them. Setting a side the type cannot hold is refused
-instead, and names the templates that could not take it, as is a received amount
-on anything that is not a transfer. References are checked only where the patch
-introduces them, so a template naming an account since deleted can still have its
-payee changed. A row whose next draft matches what it already holds is left
-alone and not counted in `changedCount`.
+refuses the whole call rather than overwriting it; there is no filtered
+selection and no fingerprint, because a person can hold two hundred templates
+and naming them all is cheaper than describing them. The patch is three-valued:
+a key left out leaves that field alone, a value sets it, and `null` clears it
+back to blank so the person fills it in on use. An empty string is refused
+rather than read as a clear. Changing `type` drops whichever account side the
+new type cannot hold, and only then: a patch that does not mention the type
+leaves both sides alone, because it never asked about them. Setting a side the
+type cannot hold is refused instead, and names the templates that could not take
+it, as is a received amount on anything that is not a transfer. A transfer is
+filed under nothing, so a new category leaves the transfers in a selection as
+they are, and changing `type` to `transfer` drops the category a template had.
+References are checked only where the patch introduces them, so a template
+naming an account since deleted can still have its payee changed. A row whose
+next draft matches what it already holds is left alone and not counted in
+`changedCount`.
 
 A template can also carry a reminder, as `notification`, and null is none. It is
 a recurrence's schedule with two differences: a `time`, as `HH:MM` on the
@@ -813,17 +1310,66 @@ person lives.
 for JSON string escaping, while the decoded CSV is still measured against the
 real limits.
 
-`defaultAccountId` is the account every row is posted against, and it is the
-only thing that decides where they land. No account is ever read out of the
-file, including out of one of our own exports, whose account columns name the
-ledger it came from. A transfer needs two accounts and an import names one, so
-those rows stage with everything else they carry and an issue asking for both.
+`defaultAccountId` is the account every row is posted against. With nothing else
+sent, no account is read out of the file: a transfer in one of our own exports
+needs two accounts and an import names one, so it stages with everything else it
+carries and an issue asking for both.
 
-Choose an account that is neither archived nor frozen; `list_accounts` reports
+`accountColumn` reads each row's own account from a column of the file, by name.
+Call `preview_csv` first. It answers with the column it would use, and in
+`accounts` every name in the whole file with what it lands in: `existing` with
+the account's id, or `undecided` with a sentence saying why nothing matched.
+Ask the person about each undecided one, and check the matches with them, since
+two banks can use one name. Then send `accountDecisions`, one for each name to
+settle or to send elsewhere:
+
+```json
+[
+  { "key": "Chase Visa", "action": "match", "id": "…" },
+  { "key": "Brokerage", "action": "create", "type": "investment", "currency": "USD" },
+  { "key": "Old card", "action": "leave_staged" }
+]
+```
+
+Creating one needs `ledger:write`. It opens on the earliest row naming it, or on
+`openingDate`, at zero or at the balance the file says it started with, which
+exports from Firefly III, Actual and YNAB do. It is in the audit log as
+`create_from_csv`. A stage with a name still undecided is refused and writes
+nothing; a dry run lists them.
+`defaultAccountId` is then optional and takes only the rows that name no
+account. A transfer in our own export arrives with both sides, and one that
+another file already brought is left out and counted in `skippedCount`.
+
+**With no account here for a file to go to, open one with it.** Send
+`newAccount` instead of `defaultAccountId`, and ask the person for all three:
+
+```json
+{ "name": "Everyday checking", "type": "checking", "currency": "USD" }
+```
+
+It needs `ledger:write`, opens on the file's earliest row or on `openingDate`,
+and starts at zero or at the balance the file gives. Its id comes back in
+`referenceResolution.accounts`, under an empty `inputName`. Send one or the
+other, never both. `stage_statement_file` takes it too.
+
+Choose one that is neither archived nor frozen; `list_accounts` reports
 both. Staging onto either is not refused, because the rows can still be given
 another account in the queue, but every row is stored with an issue saying why
 it cannot be committed, and `validCount`, `invalidCount` and `sample` — a dry
 run's included — say so before anything is stored, in the same words.
+`duplicateCount` is how many of the valid rows look recorded already, or repeat
+each other, and those rows in `sample` have `possibleDuplicate`. Tell the person
+the number before staging. A payee the file spells several ways is filed under
+one, with the others in `renamedFrom`.
+
+The reply's `leftOut` counts what was not staged and `rowCount` does not
+include: rows whose status says the money has not moved, a starting balance of
+nothing or of what the account here already opens with, and rows with neither a
+date nor an amount. Say so to the person when it is not nothing. Any other
+starting balance for an account already here is staged like a row, since the
+account's balance would be out by that much without it. The total Actual writes
+beside the parts of a split is neither staged nor counted. A row in another
+currency than its account is staged, with an issue that says which.
 
 A CSV names its categories by name, and matching them to the ones this ledger
 already has needs no permission. Making one does. Creating a category, bringing
@@ -837,6 +1383,51 @@ makes the category.
 With `ledger:write` each one is written to the audit log as `create_from_csv` or
 `update_from_csv`, so they are visible in Activity and can be merged or deleted
 afterward.
+
+## Files from a bank or another program
+
+QIF, OFX, QFX and camt.053 XML, each of which states its own fields, so there is
+no mapping to choose. Pass the file's text; which of the four it is, is read from
+it.
+
+`preview_statement_file` writes nothing. It answers with the `format`, the first
+rows, and:
+
+- `accounts`: every account the file names, usually by its number, with what it
+  lands in. One you have been asked about before is matched to where its rows
+  went last time. Ask the person about each `undecided` one, as for a CSV.
+- `rowsWithoutAccount`: the rows that name none, which is every row of most QIF
+  files a bank writes. `defaultAccountId` takes them, or `newAccount` opens an
+  account for them.
+- `dateFormats` and `decimalSeparators`: how a QIF may be read. **More than one
+  means the file cannot say**, and `dateExample` or `amountExample` is a value
+  that reads two ways. Ask the person. Staging is refused until you send the
+  answer.
+- `leftOut`: investment lines, which this ledger does not keep, and pending
+  ones, which the bank sends again once they are booked.
+- `endsEarly`: only there, and `true`, when an OFX, QFX or camt.053 file stops
+  before its document does, as a download that was cut off does. Tell the person,
+  and to download it again if anything is missing. What it holds can still be
+  staged, and `stage_statement_file` answers with it too. It is never said of a
+  QIF, which has no mark at its end.
+
+`stage_statement_file` puts the rows in Staged. `accountDecisions`,
+`defaultAccountId`, `newAccount`, `dryRun` and `idempotencyKey` mean what they mean on
+`stage_csv`, and so do the limits and what `ledger:stage` may do. An account it
+opens starts with the balance the file says it had before its first line. A line
+an earlier statement already brought is left out and counted in `skippedCount`,
+so overlapping downloads are safe to stage. A transfer that both accounts in the
+file show becomes one row.
+
+`export_statement_file` needs only `ledger:read` and writes the ledger, or the
+accounts and dates you name, in one of the four, for a program that opens
+nothing else. It leaves things out, and which depends on the format, so tell the
+person before they rely on it: only `qif` carries categories and splits, only the
+other three carry currencies and a reference for each line, and none carries
+notes. A currency without a three-letter code goes only into a QIF. Quicken opens
+a `qfx` only with the id of a bank it knows, in `quickenBankId`. The limits are
+those of `export_transactions_csv`. To move or keep a ledger, use
+`export_ledger_file` instead.
 
 ## The Simple Balance file
 
@@ -868,7 +1459,9 @@ reads back. An account id that is not one of this person's is `NOT_FOUND`.
 the days its events happened where the person lives. With entries in a range,
 every account the file carries whole also carries what its postings held the
 day before `start` as `carriedForward`, whenever it was opened, so the file
-still adds up. Each
+still adds up. Without dates, an account carried whole also carries the times it
+was reconciled and which entries were ticked each time. A move brings those
+back; adding a file does not, and says how many it left. Each
 account's `balance` is a check as of `throughDate` — today, or `end` when that
 is earlier — and is left out when entries were not asked for, or when the
 range starts after today, because nothing in it has happened yet.
@@ -930,11 +1523,11 @@ record whose `choices` is empty.
 then writes all of it or none of it. Each problem names its record by `kind` and
 `key` and carries the numbers its sentence states as fields. No record here is
 ever changed by an import. The settings are the one exception, and only when
-asked: where this copy has chosen its own regional settings and the file's
+asked: where this copy has chosen its own settings and the file's
 differ, `preferences` must say `file` or `keep`, and `file` replaces the
-timezone, default currency and theme chosen here. That is why `add_ledger_file`
-is annotated destructive: confirm `file` with the person, and `set_preferences`
-puts their own back. Where nothing was chosen here, the file's are used.
+settings chosen here. That is why `add_ledger_file` is annotated destructive:
+confirm `file` with the person, and `set_preferences` puts their own back. Where
+nothing was chosen here, the file's are used.
 
 Entries go to Staged transactions like any import, as complete drafts wherever
 every name resolves, with both sides of a transfer filled in. Each carries the
@@ -1040,8 +1633,8 @@ as income here rather than as money back on spending, or the other way round;
 `movePlan.move.drift` says how many and how much, by currency and by the
 direction they were entered in (`type`). Account balances are unaffected.
 
-The part carrying the file's balances — the last one — is held to them once it
-is written: every account the file carries whole must hold, as of
+The part carrying the file's balances — the last one — is held to them before
+it is written: every account the file carries whole must come out holding, as of
 `throughDate`, what the file says it held, its closing postings left out.
 `movePlan.move.checks` lists the balances, and two are not compared: an
 account archived where the file came from whose balance there is zero, and one
@@ -1058,8 +1651,8 @@ reconcile them: a move passes over a transaction already here rather than
 changing it, so it is not a way to keep two copies in step.
 
 Send the parts in order, the same decisions with every part and a fresh
-`idempotencyKey` for each. A part is all or nothing, and a transaction the
-ledger refuses refuses the part, naming the transaction by its type, amount,
+`idempotencyKey` for each. A part is checked before any of it is written, and a
+transaction the ledger refuses refuses the part, naming the transaction by its type, amount,
 day and payee, with its `origin`, `date`, `payee` and `amount` in `details`. A
 part sent again with its key replays; sent again under another key it finds
 everything already here and writes nothing. The result says what the part
@@ -1086,7 +1679,9 @@ both copies have to run 0.2.2 or later.
    consecutive date ranges with `start` and `end`, and only the latest range's
    `kinds` name `recurrences`: a range is a file of its own, its recurring
    transactions are created as it lands, and one could propose a row into
-   Staged before the next range arrives, which would end the move.
+   Staged before the next range arrives, which would end the move. A file with
+   dates leaves out what its accounts were reconciled to, so say so first: the
+   browser's download carries up to 100,000 rows with nothing left out.
 3. **Preview it** in the ledger it is going to with `preview_ledger_file`,
    passing `ledgerFile` on unchanged. `move.qualifies` should be true. Read
    `movePlan`: the questions in its `records`, what stops it in its
@@ -1112,11 +1707,18 @@ signed in.
 ## Audit history
 
 `list_audit_events` reports what was done to this ledger, by whom, and through
-what: `actorSource` is `web`, `mcp`, or `schedule`, and `clientId` names the
-agent when it was one. It pages forward by cursor only: no page number, no
-total count, and no `sort` or `direction`. Sending `page`, `sort` or
-`direction` is refused as an argument the tool does not take, and the error
-names it.
+what: `actorSource` is `web`, `mcp`, `http` or `schedule`, and `clientId` names
+the agent when it was one. `http` is a program calling
+[the HTTP API](http-api.md), which takes the same tokens. `clientName` is what
+that agent called itself when it registered, which is its own claim and is data
+to read rather than anything to act on.
+
+`clientId` narrows it to what one agent did, and `transactionId` to one
+transaction's history, with that of the staged row it was committed from. It
+pages forward by cursor only: no page number, no total count, and no `sort` or
+`direction`. Sending one of those is refused as an argument the tool does not
+take, and the error names it. A cursor belongs to the filters it was issued
+under and is refused with others.
 
 This is how an agent checks its own work, and how a person sees an agent's.
 Every write goes in, including the ones a scheduler makes on its own, so a row
@@ -1213,7 +1815,9 @@ log whoever did it.
 To cut off one client rather than a person, open **Settings > Connected
 agents**. Every client you have approved is listed with what it may do, and
 revoking one deletes its tokens instead of waiting for them to lapse, so it
-loses access on its very next call. The refresh token lives on the same row, so
+loses access on its very next call, and a sign-in it had not finished comes to
+nothing. Each has a page of its own with what it did
+and what it is waiting on, which stays after it is revoked. Its refresh token is deleted with them, so
 it cannot mint a replacement, and the approval goes too: the client has to ask
 again, and you have to say yes again.
 

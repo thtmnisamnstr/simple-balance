@@ -206,7 +206,9 @@ function renderAt(path: string, page: "transactions" | "staged") {
 }
 
 async function openRecurrenceEditor(payee: string) {
-  fireEvent.click(await screen.findByRole("button", { name: `Actions for ${payee}` }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: new RegExp(`^Actions for ${payee},`) }),
+  );
   fireEvent.click(screen.getByRole("button", { name: /Save as recurring transaction/ }));
   return within(screen.getByRole("dialog", { name: "Save as recurring transaction" }));
 }
@@ -226,7 +228,7 @@ describe("saving a transaction as a recurring transaction", () => {
     stubLedger();
     renderAt("/transactions?start=2026-01-01&end=2026-12-31&preset=custom", "transactions");
     const trigger = await screen.findByRole("button", {
-      name: "Actions for Market",
+      name: /^Actions for Market,/,
     });
     const menu = trigger.closest("details");
     expect(menu).toContainElement(screen.getByRole("button", { name: /Save as template/ }));

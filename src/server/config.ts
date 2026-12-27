@@ -13,7 +13,7 @@ import { assertConfiguredLimits } from "./config-limits.js";
 export const logLevels = ["debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof logLevels)[number];
 
-function isLoopbackHostname(hostname: string) {
+export function isLoopbackHostname(hostname: string) {
   if (hostname === "localhost" || hostname === "[::1]") return true;
   const octets = hostname.split(".");
   return (
@@ -701,7 +701,7 @@ const stripeInputs = [
 ] as const;
 
 /** Which Stripe environment a key belongs to, read from its prefix. */
-export const stripeKeyModes = ["live", "test"] as const;
+const stripeKeyModes = ["live", "test"] as const;
 
 /**
  * Which half of Stripe a key belongs to, when the key says so.

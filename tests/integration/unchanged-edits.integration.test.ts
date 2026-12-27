@@ -25,8 +25,9 @@ import {
   updateCategoryGroup,
 } from "../../src/server/services/category-groups.js";
 import { createRecurrence, updateRecurrence } from "../../src/server/services/recurrences.js";
-import { createStage, updateStage } from "../../src/server/services/staging.js";
+import { bulkEditStages, createStage, updateStage } from "../../src/server/services/staging.js";
 import {
+  bulkEditTransactionTemplates,
   createTransactionTemplate,
   updateTransactionTemplate,
 } from "../../src/server/services/transaction-templates.js";
@@ -327,6 +328,173 @@ integration("edits and names", () => {
         expectedVersion: recurrence.version,
       });
       expect(saved.version).toBe(recurrence.version);
+    });
+
+    /**
+     * A form sends every field, the blank ones as null, and a file or an agent
+     * leaves those out, so the same draft came back in other words and wrote a
+     * version, an activity entry and a stale form somewhere else.
+     */
+    describe("a draft said another way", () => {
+      const blanks = {
+        description: null,
+        categoryId: null,
+        categoryName: null,
+        notes: "",
+        externalId: null,
+        templateId: null,
+      };
+
+      it("leaves a waiting row alone, one at a time and in bulk", async () => {
+        const draft = {
+          type: "withdrawal",
+          date: "2026-03-09",
+          fromAccountId: checkingId,
+          amount: "12",
+          payee: "Depot",
+          legs: [
+            { categoryName: "Tools", amount: "7" },
+            { categoryName: "Paint", amount: "5" },
+          ],
+        };
+        const row = await createStage(actor, { draft, idempotencyKey: key() });
+        const audits = await auditCount();
+        const saved = await updateStage(actor, row.id, {
+          draft: {
+            ...draft,
+            ...blanks,
+            amount: "12.00",
+            legs: draft.legs.map((leg) => ({
+              ...leg,
+              amount: `${leg.amount}.00`,
+              categoryId: null,
+              note: null,
+            })),
+          },
+          expectedVersion: row.version,
+        });
+        expect(saved.version).toBe(row.version);
+        const edited = await bulkEditStages(actor, {
+          selection: { mode: "ids", items: [{ id: row.id, expectedVersion: row.version }] },
+          patch: { notes: null },
+          idempotencyKey: key(),
+        });
+        expect(edited.updatedCount).toBe(0);
+        expect(await auditCount()).toBe(audits);
+      });
+
+      it("leaves a waiting transfer alone that says what arrived, or does not", async () => {
+        const draft = {
+          type: "transfer",
+          date: "2026-03-10",
+          fromAccountId: checkingId,
+          toAccountId: savingsId,
+          sourceAmount: "80.00",
+          payee: "To savings",
+        };
+        const row = await createStage(actor, {
+          draft: { ...draft, destinationAmount: "80" },
+          idempotencyKey: key(),
+        });
+        const saved = await updateStage(actor, row.id, { draft, expectedVersion: row.version });
+        expect(saved.version).toBe(row.version);
+      });
+
+      it("still writes a waiting row whose amount, category or link changed", async () => {
+        const draft = {
+          type: "withdrawal",
+          date: "2026-03-11",
+          fromAccountId: checkingId,
+          amount: "3.00",
+          payee: "Stand",
+          categoryName: "Snacks",
+          links: ["https://example.com/receipt"],
+        };
+        let row = await createStage(actor, { draft, idempotencyKey: key() });
+        for (const change of [{ amount: "3.01" }, { categoryName: null }, { links: [] }]) {
+          const saved = await updateStage(actor, row.id, {
+            draft: { ...draft, ...change },
+            expectedVersion: row.version,
+          });
+          expect(saved.version).toBe(row.version + 1);
+          row = await updateStage(actor, row.id, { draft, expectedVersion: saved.version });
+        }
+      });
+
+      it("leaves a template alone, one at a time and in bulk", async () => {
+        const template = await createTransactionTemplate(actor, {
+          name: "Said another way",
+          draft: { type: "withdrawal", payee: "Water", amount: "30" },
+        });
+        const saved = await updateTransactionTemplate(actor, template.id, {
+          draft: { type: "withdrawal", payee: "Water", amount: "30.00", notes: "" },
+          expectedVersion: template.version,
+        });
+        expect(saved.version).toBe(template.version);
+        const edited = await bulkEditTransactionTemplates(actor, {
+          selection: { items: [{ id: template.id, expectedVersion: template.version }] },
+          patch: { amount: "30.00" },
+          idempotencyKey: key(),
+        });
+        expect(edited.changedCount).toBe(0);
+      });
+
+      it("leaves one alone that names a tag made since", async () => {
+        const draft = {
+          type: "withdrawal" as const,
+          payee: "Pharmacy",
+          fromAccountId: checkingId,
+          amount: "9",
+          tagNames: ["Made since"],
+        };
+        const dated = { ...draft, date: "2026-03-12" };
+        const template = await createTransactionTemplate(actor, { name: "Pharmacy", draft });
+        const recurrence = await createRecurrence(actor, {
+          name: "Pharmacy",
+          shape: draft,
+          schedule: { frequency: "monthly", anchorDate: "2026-04-17" },
+        });
+        const row = await createStage(actor, { draft: dated, idempotencyKey: key() });
+        const { tags } = await createTransaction(
+          actor,
+          { ...dated, payee: "Clinic" } as TransactionDraft,
+          key(),
+        );
+        const tagIds = [tags[0]!.id];
+        const byId = { tagNames: undefined, tagIds };
+
+        const savedTemplate = await updateTransactionTemplate(actor, template.id, {
+          draft: { ...draft, ...byId },
+          expectedVersion: template.version,
+        });
+        expect(savedTemplate.version).toBe(template.version);
+        const savedRecurrence = await updateRecurrence(actor, recurrence.id, {
+          shape: { ...draft, ...byId },
+          expectedVersion: recurrence.version,
+        });
+        expect(savedRecurrence.version).toBe(recurrence.version);
+        const savedRow = await updateStage(actor, row.id, {
+          draft: { ...dated, ...byId },
+          expectedVersion: row.version,
+        });
+        expect(savedRow.version).toBe(row.version);
+      });
+
+      it("leaves a recurrence alone", async () => {
+        const shape = {
+          type: "withdrawal" as const,
+          payee: "Phone",
+          fromAccountId: checkingId,
+          amount: "20",
+        };
+        const schedule = { frequency: "monthly" as const, anchorDate: "2026-04-16" };
+        const recurrence = await createRecurrence(actor, { name: "Phone", shape, schedule });
+        const saved = await updateRecurrence(actor, recurrence.id, {
+          shape: { ...shape, amount: "20.00", description: null, notes: null },
+          expectedVersion: recurrence.version,
+        });
+        expect(saved.version).toBe(recurrence.version);
+      });
     });
 
     it("leaves a record alone when asked for the state it is already in", async () => {

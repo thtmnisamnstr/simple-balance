@@ -160,6 +160,14 @@ describe("staged rows on category and payee detail", () => {
     expect(stagedQueries[0]?.searchParams.get("payee")).toBe("Staged Only Payee");
   });
 
+  it("scopes the staged lookup to the tag being viewed", async () => {
+    const stagedQueries = stub({ committed: [] });
+    renderBrowser({ includeStaged: true, fixedTagId: CATEGORY_ID });
+
+    expect(await screen.findByText("Staged Only Payee")).toBeInTheDocument();
+    expect(stagedQueries[0]?.searchParams.getAll("tagIds")).toEqual([CATEGORY_ID]);
+  });
+
   /**
    * The staged strip and the committed list read as one list, so a narrowing
    * the page applies to one has to reach the other. Choosing a type moved the

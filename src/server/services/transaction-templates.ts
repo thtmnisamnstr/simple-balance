@@ -38,12 +38,25 @@ import {
   lockCategoryNamespace,
   lockIdempotencyKey,
   lockTransactionTemplateNamespace,
+  comparableDraft,
   patchChangesNothing,
+  sameStoredValue,
   serializeRow,
   setIdempotent,
   writeAudit,
 } from "./helpers.js";
 import { normalizeHumanName } from "../../shared/names.js";
+import {
+  keptTags,
+  knownTagPatch,
+  loadTags,
+  namesATag,
+  patchesTags,
+  patchTags,
+  withStoredTagsFound,
+} from "./tags.js";
+import { withWhatItKeeps } from "./transactions.js";
+import { partAccountIds } from "./transaction-legs.js";
 
 /**
  * A template is a saved starting point for the transaction form. Nothing here
@@ -75,10 +88,11 @@ async function assertNameAvailable(
 }
 
 /** The accounts a draft names, for the reference lock that comes before the rest. */
-function draftAccountIds(draft: Pick<TransactionTemplateDraft, DraftAccountField>) {
-  return draftAccountFields
-    .map((field) => draft[field])
-    .filter((value): value is string => Boolean(value));
+function draftAccountIds(draft: Pick<TransactionTemplateDraft, DraftAccountField | "legs">) {
+  return [
+    ...draftAccountFields.map((field) => draft[field]).filter((id): id is string => Boolean(id)),
+    ...partAccountIds(draft.legs),
+  ];
 }
 
 /**
@@ -91,9 +105,7 @@ async function assertReferencesAreOwned(
   actor: Actor,
   draft: Pick<TransactionTemplateDraft, "fromAccountId" | "toAccountId" | "categoryId" | "legs">,
 ) {
-  const accountIds = [draft.fromAccountId, draft.toAccountId].filter((value): value is string =>
-    Boolean(value),
-  );
+  const accountIds = draftAccountIds(draft);
   if (accountIds.length) {
     const owned = await tx
       .select({ id: ledgerAccounts.id })
@@ -340,14 +352,17 @@ const accountSides = {
  * A key the patch leaves out is left alone, a value sets it, and `null` removes
  * it. Changing the type drops whichever side the new type will never read,
  * because a template holding an account nothing looks at is worse than a blank
- * the person fills in on use.
+ * the person fills in on use. A transfer is filed under nothing, so a category
+ * leaves one as it is and becoming one drops the category it had: kept, it was
+ * listed on Templates and thrown away by the form every time it was used.
  */
 function applyTemplateBulkPatch(
   draft: TransactionTemplateDraft,
   patch: TransactionTemplateBulkPatch,
 ): TransactionTemplateDraft {
+  const { addTagIds, addTagNames, removeTagIds, ...fields } = patch;
   const next: Record<string, unknown> = { ...draft };
-  for (const [field, value] of Object.entries(patch)) {
+  for (const [field, value] of Object.entries(fields)) {
     if (value === null) delete next[field];
     else if (value !== undefined) next[field] = value;
   }
@@ -356,6 +371,20 @@ function applyTemplateBulkPatch(
     if (drop) delete next[drop];
     if (patch.type !== "transfer") delete next.destinationAmount;
   }
+  // A category is named by id or by name, and either one in the patch replaces
+  // both: clearing the id of a template that says "Groceries" cleared nothing
+  // and reported nothing changed.
+  if (patch.categoryId !== undefined || patch.categoryName !== undefined) {
+    if (patch.categoryId === undefined) delete next.categoryId;
+    if (patch.categoryName === undefined) delete next.categoryName;
+  }
+  if (next.type === "transfer" && draft.type !== "transfer") {
+    delete next.categoryId;
+    delete next.categoryName;
+  } else if (next.type === "transfer" && (patch.categoryId ?? patch.categoryName)) {
+    next.categoryId = draft.categoryId;
+    next.categoryName = draft.categoryName;
+  }
   // Legs and a single category cannot both be stored, so asking for legs is
   // also asking for the single category to go. Nothing is lost the other way
   // round: a split is only ever taken away by naming it, with `legs: null`.
@@ -363,7 +392,9 @@ function applyTemplateBulkPatch(
     delete next.categoryId;
     delete next.categoryName;
   }
-  return transactionTemplateDraftSchema.parse(next);
+  return transactionTemplateDraftSchema.parse(
+    patchTags(next, { addTagIds, addTagNames, removeTagIds }),
+  );
 }
 
 /**
@@ -384,6 +415,28 @@ function assertPatchKeepsSplits(
       ? "A split template already files its money by leg, so a single category cannot be set here"
       : "A transfer cannot be split by category",
     { templateIds: split.map((row) => row.id) },
+  );
+}
+
+/**
+ * No part may be on the account its template would then be on, said with the
+ * templates named for the reason above.
+ */
+function assertPartsKeepOffOwnAccount(
+  rows: { id: string; draft: TransactionTemplateDraft }[],
+  patch: TransactionTemplateBulkPatch,
+) {
+  const after = (row: { draft: TransactionTemplateDraft }, field: "type" | DraftAccountField) =>
+    patch[field] === undefined ? row.draft[field] : patch[field];
+  const crossed = rows.filter((row) => {
+    const own = after(row, after(row, "type") === "deposit" ? "toAccountId" : "fromAccountId");
+    const legs = patch.legs === undefined ? row.draft.legs : patch.legs;
+    return Boolean(own) && partAccountIds(legs).includes(own!);
+  });
+  if (!crossed.length) return;
+  throw validationError(
+    "A split template has a part on that account, and a part cannot be on the account the template is already on",
+    { templateIds: crossed.map((row) => row.id) },
   );
 }
 
@@ -494,14 +547,19 @@ export async function bulkEditTransactionTemplates(
     // could be left naming a category that had just gone (`services.md` 2.4).
     // Only what the patch introduces, which is all `assertReferencesAreOwned`
     // checks below.
-    await lockAccountReferences(
-      tx,
-      actor,
-      [parsed.patch.fromAccountId, parsed.patch.toAccountId].filter((id): id is string =>
-        Boolean(id),
-      ),
-    );
-    if (parsed.patch.categoryId || parsed.patch.legs?.some((leg) => leg.categoryId)) {
+    const introduced = {
+      fromAccountId: parsed.patch.fromAccountId ?? undefined,
+      toAccountId: parsed.patch.toAccountId ?? undefined,
+      categoryId: parsed.patch.categoryId ?? undefined,
+      legs: parsed.patch.legs ?? undefined,
+    };
+    await lockAccountReferences(tx, actor, draftAccountIds(introduced));
+    if (
+      parsed.patch.categoryId ||
+      parsed.patch.legs?.some((leg) => leg.categoryId) ||
+      patchesTags(parsed.patch) ||
+      namesATag(parsed.patch)
+    ) {
       await lockCategoryNamespace(tx, actor);
     }
     await lockTransactionTemplateNamespace(tx, actor);
@@ -512,27 +570,20 @@ export async function bulkEditTransactionTemplates(
     }));
     assertPatchFitsType(selected, parsed.patch);
     assertPatchKeepsSplits(selected, parsed.patch);
+    assertPartsKeepOffOwnAccount(selected, parsed.patch);
 
-    // Both sides go through the schema before they are compared. Postgres
-    // orders jsonb keys by length and Zod returns them in the order the schema
-    // declares, so comparing a stored draft against a parsed one reports every
-    // row changed however little was asked for.
+    const patch = knownTagPatch(await keptTags(tx, actor, parsed.patch), await loadTags(tx, actor));
     const planned = rows.map((row) => {
       const before = transactionTemplateDraftSchema.parse(row.draft);
-      return { row, before, draft: applyTemplateBulkPatch(before, parsed.patch) };
+      return { row, before, draft: applyTemplateBulkPatch(before, patch) };
     });
     // Only what the patch introduces. A template outlives the account it names,
     // so checking the whole draft would make every old template refuse an edit
     // to its payee over an account nobody was touching.
-    await assertReferencesAreOwned(tx, actor, {
-      fromAccountId: parsed.patch.fromAccountId ?? undefined,
-      toAccountId: parsed.patch.toAccountId ?? undefined,
-      categoryId: parsed.patch.categoryId ?? undefined,
-      legs: parsed.patch.legs ?? undefined,
-    });
+    await assertReferencesAreOwned(tx, actor, introduced);
 
     const changed = planned.filter(
-      ({ before, draft }) => JSON.stringify(before) !== JSON.stringify(draft),
+      ({ before, draft }) => !sameStoredValue(comparableDraft(before), comparableDraft(draft)),
     );
     if (parsed.dryRun) {
       return {
@@ -798,12 +849,11 @@ export async function createTransactionTemplate(
     // under: without it an account deleted while this was being created left a
     // template naming an account that is gone.
     await lockAccountReferences(tx, actor, draftAccountIds(parsed.draft));
-    if (parsed.draft.categoryId || parsed.draft.legs?.some((leg) => leg.categoryId)) {
-      await lockCategoryNamespace(tx, actor);
-    }
+    await lockCategoryNamespace(tx, actor);
     await lockTransactionTemplateNamespace(tx, actor);
     await assertNameAvailable(tx, actor, parsed.name);
     await assertReferencesAreOwned(tx, actor, parsed.draft);
+    const draft = await keptTags(tx, actor, parsed.draft);
     const [{ count }] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(transactionTemplates)
@@ -816,7 +866,7 @@ export async function createTransactionTemplate(
     }
     const [created] = await tx
       .insert(transactionTemplates)
-      .values({ userId: actor.userId, name: parsed.name, draft: parsed.draft })
+      .values({ userId: actor.userId, name: parsed.name, draft })
       .returning();
     const notification = await writeNotification(
       tx,
@@ -842,11 +892,11 @@ export async function updateTransactionTemplate(
   transaction?: DbTransaction,
 ) {
   const parsed = transactionTemplateUpdateSchema.parse(input);
-  const { expectedVersion, ...changes } = parsed;
+  const { expectedVersion, draft: said, ...changes } = parsed;
   return withTransaction(transaction, async (tx) => {
     // Same order as the create, for the same race.
-    if (changes.draft) await lockAccountReferences(tx, actor, draftAccountIds(changes.draft));
-    if (changes.draft?.categoryId || changes.draft?.legs?.some((leg) => leg.categoryId)) {
+    if (said) {
+      await lockAccountReferences(tx, actor, draftAccountIds(said));
       await lockCategoryNamespace(tx, actor);
     }
     await lockTransactionTemplateNamespace(tx, actor);
@@ -860,8 +910,15 @@ export async function updateTransactionTemplate(
       throw staleVersion({ currentVersion: before.version });
     }
     const beforeNotification = (await readNotifications(tx, actor, [id])).get(id) ?? null;
+    const draft = said && (await keptTags(tx, actor, withWhatItKeeps(before.draft, said)));
     if (
-      patchChangesNothing(before, { name: changes.name, draft: changes.draft }) &&
+      patchChangesNothing(
+        {
+          ...before,
+          draft: comparableDraft(await withStoredTagsFound(tx, actor, before.draft)),
+        },
+        { name: changes.name, draft: comparableDraft(draft) },
+      ) &&
       notificationChangesNothing(beforeNotification, changes.notification)
     ) {
       return templateView(before, beforeNotification);
@@ -869,15 +926,13 @@ export async function updateTransactionTemplate(
     if (changes.name !== undefined) {
       await assertNameAvailable(tx, actor, changes.name, id);
     }
-    if (changes.draft !== undefined) {
-      await assertReferencesAreOwned(tx, actor, changes.draft);
-    }
+    if (draft) await assertReferencesAreOwned(tx, actor, draft);
     const notification = await writeNotification(tx, actor, id, changes.notification);
     const [updated] = await tx
       .update(transactionTemplates)
       .set({
         ...(changes.name !== undefined ? { name: changes.name } : {}),
-        ...(changes.draft !== undefined ? { draft: changes.draft } : {}),
+        ...(draft ? { draft } : {}),
         version: before.version + 1,
         updatedAt: new Date(),
       })

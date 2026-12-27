@@ -59,14 +59,16 @@ const NEVER_READ: Record<string, string> = {
   "src/shared/csv.ts date min(1)":
     "A CSV mapping's column heading, which the page picks from the file's header line.",
   "src/shared/csv.ts payee min(1)": "The same, for the payee column.",
-  "src/shared/csv.ts csv min(1)":
-    "The file's whole text, which the page reads from the file somebody picks.",
   "src/shared/csv.ts categoryName min(1) max(120)":
     "A leg read back from a CSV's legs column by `parseExportedLegs`, which answers null on any failure and shows no message.",
+  "src/shared/csv.ts accountName min(1) max(120)": "The same leg, where it is in an account.",
+  "src/shared/csv.ts externalId max(200)": "The same.",
   "src/server/mcp.ts slug min(1) max(80)":
     "A guide's slug, which an agent copies from `list_learn_articles` and nobody types.",
   "src/server/mcp.ts clientId min(1)":
     "A connected agent's id, copied from `list_connected_agents`; the browser sends it from the list.",
+  "src/shared/domain.ts clientIdSchema min(1) max(200)":
+    "The same id, as a filter: the browser takes it from the link it drew for that agent.",
   "src/server/services/cursor.ts key min(1)":
     "Decoded from a signed cursor the server issued; a failure is caught and refused with its own sentence.",
   "src/server/services/import-export.ts payee min(1) max(160)":

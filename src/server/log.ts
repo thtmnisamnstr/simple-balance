@@ -95,10 +95,13 @@ export const log = {
       // The cause where there is one, and the class name where there is not:
       // both say what went wrong without repeating the statement's arguments.
       const cause = (error as { cause?: unknown }).cause;
-      log.error(`${context}: ${query}`, cause ?? (error as { name?: unknown })?.name);
+      log.error(
+        `${context}: ${query}`,
+        withoutTheRow(cause) ?? (error as { name?: unknown })?.name,
+      );
       return;
     }
-    log.error(context, error);
+    log.error(context, withoutTheRow(error));
   },
   debug(...parts: unknown[]) {
     if (enabled("debug")) console.debug(...parts);
@@ -166,6 +169,25 @@ export const log = {
     log[level](...line);
   },
 };
+
+/**
+ * PostgreSQL explains errors of two classes, 22 and 23, by repeating what it was
+ * sent: a constraint's `detail` is the whole row, payee and amount and all. Any
+ * other is left as it is, because a deadlock's `detail` names processes and is
+ * what explains it.
+ */
+function withoutTheRow(error: unknown): unknown {
+  const { code } = (error ?? {}) as { code?: unknown };
+  if (!(error instanceof Error) || !/^2[23]...$/.test(String(code))) return error;
+  const { detail: _row, where: _value, ...rest } = error as Error & Record<string, unknown>;
+  // Only a value is quoted by the first class, and only a name by the second.
+  const said = String(code).startsWith("22")
+    ? error.message.replace(/".*"/s, "[a value]")
+    : error.message;
+  const copy = Object.assign(new Error(said), rest);
+  copy.stack = error.stack?.replace(error.message, () => said);
+  return copy;
+}
 
 /**
  * Anything shaped like an email address: a run with no space or `@` in it, an

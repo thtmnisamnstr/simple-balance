@@ -52,6 +52,12 @@ sold anything, and not on one that has stopped while its subscribers go on being
 charged at Stripe. Configuring AdSense on a deployment that sells no plan
 therefore shows no ads to anyone, which is worth knowing before setting it.
 
+**The hosted service names no AdSense account, and its sign-in page says so.**
+Above the form it reads "No bank login, ever. No advertising from other
+companies." The second sentence is there only where a deployment sells a plan
+and has none of the `ADSENSE_*` settings, so it goes by itself the day they are
+set. The house ad is this product's own and is not what the sentence is about.
+
 The fifth row is the one to read twice, because it is the state an operator
 reaches by winding a deployment down: Stripe still configured, subscriptions
 still being charged, nothing new for sale. Nobody is held to a limit there, and
@@ -112,7 +118,8 @@ having them in turn is having them all and the limit would mean nothing.
 Choosing is one operation over the whole set (`PUT /api/v1/accounts/active`, or
 `set_active_accounts` for an agent), and `activeAccountChange` in
 `src/shared/domain.ts` is the rule the server enforces. The page mirrors it
-through `activeChoicePending` and each account's `frozen`.
+through `activeChoicePending` and each account's `frozen`, and asks before it
+saves, because the server takes any set within the limit, none at all included.
 
 **There is no choice at all while nothing is frozen** — on a plan with no limit,
 and while the live accounts fit within the one there is — so the call is refused
@@ -188,8 +195,8 @@ that opened or restored accounts, they are the oldest of the earlier choice and
 those accounts. That costs no write at all, which is what makes a subscription
 lapsing at three in the morning correct rather than merely handled.
 
-Archiving is a different thing and stays one: an archived account already
-refuses every write, so it is never frozen and uses up none of the three.
+Archiving is a different thing and stays one: an archived account already takes
+no new entry, so it is never frozen and uses up none of the three.
 
 ## The prices, and what they actually net
 
@@ -352,8 +359,9 @@ nothing to put an ad in.
 
 **What does reach Google.** The publisher id, and the address of the page the ad
 is on. That address is not nothing: this app's paths carry record ids —
-`/accounts/<uuid>`, `/categories/<uuid>` — so a page's URL identifies a row,
-though not a person, a name or an amount. The one address that would carry
+`/accounts/<uuid>`, `/categories/<uuid>` — and a query can carry those of the
+accounts and tags a page is narrowed to or of a saved filter, so a page's URL
+identifies a row, though not a person, a name or an amount. The one address that would carry
 text from the ledger is the payee view, `/payees/transactions?name=…`, and it
 never carries an ad: no slot mounts while the page's address, or the one it
 was opened from, holds a payee name, and no link leaving that view forwards the
@@ -659,6 +667,12 @@ it either way, and it has not been watched against a live account either.
 The widened policy is broad because it has to be: Google publishes no list of
 the hosts AdSense loads from, so there is nothing to narrow it to. Scripts,
 frames, styles, fonts and connections to any HTTPS origin, plus `unsafe-eval`.
+
+It is sent only to a browser that is signed in. No ad renders on the sign-in
+page, and that is where a password is typed, so without a session cookie every
+page keeps the policy of a deployment with no ads. A browser whose session has
+run out may still send the cookie, and gets the wide policy until it signs in
+again.
 
 It is also the one content security policy in this product that was not derived
 from a list a vendor publishes, because no such list exists. It is derived from

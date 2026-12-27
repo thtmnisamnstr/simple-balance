@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   billingSweeps,
   idempotencySweeps,
+  postingRepairs,
   SCHEDULER_SWEEPS,
   schedulerEnabled,
   schedulerLastSuccess,
@@ -26,6 +27,10 @@ const nothing: TickSummary = {
   capped: false,
 };
 
+const failing = async (): Promise<never> => {
+  throw new Error("the database is having a bad minute");
+};
+
 function schedulerHarness(options: Partial<RecurrenceSchedulerOptions> = {}) {
   const armed: { delay: number; fire: () => void; timer: ReturnType<typeof timerFor> }[] = [];
   const timerFor = () => ({ clear: vi.fn(), unref: vi.fn() });
@@ -44,6 +49,8 @@ function schedulerHarness(options: Partial<RecurrenceSchedulerOptions> = {}) {
   // real database, the loop's own guard would swallow the failure, and these
   // tests would pass while proving nothing about the third thing on the tick.
   const runIdempotencySweep = vi.fn(async () => ({ swept: 0, capped: false }));
+  // And this one writes into the books.
+  const runRepairs = vi.fn(async () => ({ repaired: 0, failed: 0, capped: false }));
   // Stubbed for a fourth reason on top of the other two: the real sweep talks
   // to Stripe. A test that reached it would be a test that needs an account.
   const runBillingSweep = vi.fn(async () => ({
@@ -59,6 +66,7 @@ function schedulerHarness(options: Partial<RecurrenceSchedulerOptions> = {}) {
     runTick,
     runReminders,
     runIdempotencySweep,
+    runRepairs,
     runBillingSweep,
     schedule,
     jitter: () => 0,
@@ -76,6 +84,7 @@ function schedulerHarness(options: Partial<RecurrenceSchedulerOptions> = {}) {
     runTick,
     runReminders,
     runIdempotencySweep,
+    runRepairs,
     runBillingSweep,
     schedule,
     scheduler,
@@ -248,6 +257,10 @@ describe("the recurrence scheduler loop", () => {
         order.push("prune");
         return { swept: 0, capped: false };
       }),
+      runRepairs: vi.fn(async () => {
+        order.push("repair");
+        return { repaired: 0, failed: 0, capped: false };
+      }),
       runBillingSweep: vi.fn(async () => {
         order.push("reconcile");
         return { examined: 0, written: 0, failed: 0, capped: false, skipped: true };
@@ -256,12 +269,13 @@ describe("the recurrence scheduler loop", () => {
 
     await harness.fireLast();
 
-    // Proposals, then reminders, then the prune, then the billing sweep. The
-    // order is the order somebody is waiting on: a recurrence that proposes and
-    // a template that reminds on one day arrive in that order, nobody is
-    // waiting on the retention sweep, and the billing sweep goes last because
-    // it is the only one that depends on somebody else's server being up.
-    expect(order).toEqual(["propose", "remind", "prune", "reconcile"]);
+    // Proposals, then reminders, then the prune, then the repairs, then the
+    // billing sweep. The order is the order somebody is waiting on: a
+    // recurrence that proposes and a template that reminds on one day arrive in
+    // that order, nobody is waiting on the retention sweep, and the billing
+    // sweep goes last because it is the only one that depends on somebody
+    // else's server being up.
+    expect(order).toEqual(["propose", "remind", "prune", "repair", "reconcile"]);
   });
 
   /**
@@ -307,10 +321,39 @@ describe("the recurrence scheduler loop", () => {
     expect(String(busy.logger.info.mock.calls.at(-1))).toContain("pruned 12 idempotency records");
   });
 
+  it("keeps ticking when looking for misposted entries throws", async () => {
+    const harness = schedulerHarness({ runRepairs: failing });
+
+    await harness.fireLast();
+
+    expect(harness.logger.failure).toHaveBeenCalledWith(
+      "Looking for wrongly posted entries failed",
+      expect.any(Error),
+    );
+    expect(harness.runBillingSweep).toHaveBeenCalledOnce();
+    expect(harness.armed.at(-1)!.delay).toBe(60_000);
+  });
+
+  it("comes straight back after a full pass of repairs, and says what it did", async () => {
+    const quiet = schedulerHarness();
+    await quiet.fireLast();
+    expect(String(quiet.logger.debug.mock.calls.at(-1))).not.toContain("wrongly posted");
+
+    const busy = schedulerHarness({
+      runRepairs: vi.fn(async () => ({ repaired: 199, failed: 1, capped: true })),
+    });
+    await busy.fireLast();
+
+    const line = String(busy.logger.info.mock.calls.at(-1));
+    expect(line).toContain("put right 199 wrongly posted entries, 1 failed");
+    expect(line).toContain("capped, so the next tick follows immediately");
+    expect(busy.armed.at(-1)!.delay).toBe(0);
+  });
+
   /**
-   * And the fourth cannot stop the other three.
+   * And the last cannot stop the other four.
    *
-   * This one is the likeliest of the four to fail, because it is the only one
+   * This one is the likeliest of the five to fail, because it is the only one
    * that depends on a server nobody here operates. A Stripe outage must cost
    * the proposals, the reminders and the prune nothing at all.
    */
@@ -353,9 +396,9 @@ describe("the recurrence scheduler loop", () => {
   });
 
   /**
-   * And the predicate the fourth job is handed is the live one, not `() => false`.
+   * And the predicate the last job is handed is the live one, not `() => false`.
    *
-   * `stopped` is passed separately to three of the four jobs on a tick, and
+   * `stopped` is passed separately to four of the five jobs on a tick, and
    * only the recurrence tick's copy was ever asserted — the billing one could
    * be replaced with a literal `false` and the whole file stayed green. It is
    * the job that most needs it: `stop()` gives up after STOP_GRACE_MS and
@@ -380,10 +423,10 @@ describe("the recurrence scheduler loop", () => {
     const harness = schedulerHarness({ runBillingSweep: sweeping });
 
     harness.armed[0]!.fire();
-    // Fourth on the tick, so the three jobs in front of it have to resolve
+    // Last on the tick, so the four jobs in front of it have to resolve
     // before the sweep is the thing `stop()` is interrupting. Waiting on the
     // call rather than on a microtask or two, because how many of those the
-    // three ahead of it take is not this test's business.
+    // four ahead of it take is not this test's business.
     await vi.waitFor(() => expect(sweeping).toHaveBeenCalled());
     const stopping = harness.scheduler.stop();
 
@@ -509,10 +552,6 @@ const NOON_SECONDS = 1_792_843_200;
  */
 const atNoon = (seconds = 0) => expect.closeTo(NOON_SECONDS + seconds, 0);
 
-const failing = async (): Promise<never> => {
-  throw new Error("the database is having a bad minute");
-};
-
 /**
  * Whether anything is proposing, answerable on every profile.
  *
@@ -530,6 +569,7 @@ describe("what the scheduler publishes about itself", () => {
       schedulerTickInterval,
       schedulerLastSuccess,
       idempotencySweeps,
+      postingRepairs,
       billingSweeps,
     ]) {
       metric.reset();
@@ -587,6 +627,7 @@ describe("what the scheduler publishes about itself", () => {
       recurrences: atNoon(),
       reminders: atNoon(),
       idempotency: atNoon(),
+      repairs: atNoon(),
       billing: atNoon(),
     });
   });
@@ -595,7 +636,7 @@ describe("what the scheduler publishes about itself", () => {
    * The alert this exists for is the time since a sweep's last success against
    * a multiple of the interval, and it must never fire for a sweep nobody
    * turned on. Retention is off unless a deployment asks for it and billing is
-   * off wherever nothing is sold, so on most deployments two of the four return
+   * off wherever nothing is sold, so on most deployments two of the five return
    * at once on every tick — and left unstamped, both would read as stopped
    * since the day the process started.
    */
@@ -622,13 +663,22 @@ describe("what the scheduler publishes about itself", () => {
   /**
    * A sweep that threw keeps the stamp it had, which is what lets the gap
    * since its last success grow until an alert notices. The recurrence tick is
-   * the one the other three run behind, so when it throws none of them runs.
+   * the one the other four run behind, so when it throws none of them runs.
    */
   it.each<[SchedulerSweep, Partial<RecurrenceSchedulerOptions>, SchedulerSweep[]]>([
     ["recurrences", { runTick: failing }, []],
-    ["reminders", { runReminders: failing }, ["billing", "idempotency", "recurrences"]],
-    ["idempotency", { runIdempotencySweep: failing }, ["billing", "recurrences", "reminders"]],
-    ["billing", { runBillingSweep: failing }, ["idempotency", "recurrences", "reminders"]],
+    ["reminders", { runReminders: failing }, ["billing", "idempotency", "recurrences", "repairs"]],
+    [
+      "idempotency",
+      { runIdempotencySweep: failing },
+      ["billing", "recurrences", "reminders", "repairs"],
+    ],
+    ["repairs", { runRepairs: failing }, ["billing", "idempotency", "recurrences", "reminders"]],
+    [
+      "billing",
+      { runBillingSweep: failing },
+      ["idempotency", "recurrences", "reminders", "repairs"],
+    ],
   ])(
     "leaves %s unstamped when it throws, and stamps what ran beside it",
     async (_sweep, options, ran) => {

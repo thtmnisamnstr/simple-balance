@@ -1,3 +1,6 @@
+import { stagedRowTags } from "../staged-draft.js";
+import { shownDraftTags } from "../tag-choice.js";
+import { EntryMarks, useTags } from "../tags.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -19,6 +22,7 @@ import {
   formatCount,
   Modal,
   PageHeader,
+  Pagination,
   RowMenu,
   SearchBox,
   Select,
@@ -27,13 +31,30 @@ import {
   type SortState,
   useConfirm,
 } from "../components.js";
-import { compareMoney, formatDate, movementSign, shownMoney } from "../money.js";
-import { RecurrenceForm, scheduleSentence } from "../forms.js";
+import { compareMoney, formatDate, movementSign, signedMoney } from "../money.js";
+import {
+  neverProposes,
+  RecurrenceForm,
+  scheduleSentence,
+  useNotificationsAvailable,
+} from "../forms.js";
 import { Link } from "../router.js";
-import { transactionTypeLabels } from "./TemplatesPage.js";
-import { emptyScreen, waysOut } from "../list-filters.js";
+import { frozenAccountNamed, transactionTypeLabels } from "./TemplatesPage.js";
+import { emptyScreen, noAccountReason, waysOut } from "../list-filters.js";
+import { type Notice, NoticeAlert, type SavedAs, tellSaved } from "../notice.js";
+
+const PAGE_SIZE = 25;
 
 type RecurrenceSortField = "name" | "schedule" | "amount" | "next" | "proposed" | "notifies";
+
+/** Whether the search and the type filter leave a recurring transaction in the list. */
+const found = ({ name, shape }: Recurrence, search: string, type: string) => {
+  const term = search.trim().toLowerCase();
+  return (
+    (!type || shape.type === type) &&
+    [name, shape.payee].some((value) => value.toLowerCase().includes(term))
+  );
+};
 
 export default function RecurrencesPage() {
   const queryClient = useQueryClient();
@@ -47,11 +68,12 @@ export default function RecurrencesPage() {
     field: "next",
     direction: "asc",
   });
+  const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   // What the last row action did. A delete takes its own row and the menu that
   // started it, so focus fell to `<body>` and nothing said it had worked
   // (`web.md` 13.3); this is the sentence focus lands on instead.
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [editing, setEditing] = useState<Recurrence | null>(null);
   const removal = useConfirm<Recurrence>();
 
@@ -64,9 +86,15 @@ export default function RecurrencesPage() {
     queryFn: () => api<Account[]>("/api/v1/accounts"),
   });
   const categories = useQuery({
-    queryKey: ["categories"],
-    queryFn: () => api<Category[]>("/api/v1/categories"),
+    // Archived ones included, so a recurring transaction filed under one says
+    // so when it is opened. Without them its form opened on a blank category
+    // with nothing to fix, and saved the archived one again.
+    queryKey: ["categories", true],
+    queryFn: () => api<Category[]>("/api/v1/categories?includeArchived=true"),
   });
+
+  const { tags } = useTags();
+  const notificationsAvailable = useNotificationsAvailable();
 
   const deletion = useMutation({
     mutationFn: (recurrence: Recurrence) =>
@@ -77,15 +105,28 @@ export default function RecurrencesPage() {
     // The last notice is about the last press, as on Accounts: left up, it sat
     // beside the next delete's refusal and the page read as reporting on one
     // recurring transaction twice.
-    onMutate: () => setNotice(""),
+    onMutate: () => setNotice(null),
     onSuccess: async (_result, recurrence) => {
-      setNotice(
-        `Recurring transaction “${recurrence.name}” deleted. Rows it already proposed are left as they are.`,
-      );
+      setNotice({
+        kind: "success",
+        message: `Recurring transaction “${recurrence.name}” deleted. Rows it already proposed are left as they are.`,
+      });
       await queryClient.invalidateQueries({ queryKey: ["recurrences"] });
       await queryClient.invalidateQueries({ queryKey: ["staged"] });
+      await queryClient.invalidateQueries({ queryKey: ["forecast"] });
     },
   });
+
+  const recurrenceSaved = (saved: Recurrence, verb: SavedAs) => {
+    deletion.reset();
+    tellSaved(setNotice, `Recurring transaction “${saved.name}”`, verb, {
+      shown: found(saved, search, typeFilter),
+      show: () => {
+        setSearch("");
+        setTypeFilter("");
+      },
+    });
+  };
 
   const currencyFor = (recurrence: Recurrence) => {
     const shape = recurrence.shape;
@@ -93,21 +134,15 @@ export default function RecurrencesPage() {
     return accounts.data?.find((account) => account.id === accountId)?.currency;
   };
 
-  const visible = useMemo(() => {
-    const term = search.trim().toLowerCase();
+  const filtered = useMemo(() => {
     // Both filters here rather than on the request: the endpoint takes no
     // query, the list is capped at two hundred, and the browser already holds
     // all of it — the same reason Templates filters where it does. A server
     // parameter would also have to appear on `list_recurrences` in the same
     // change, for a filter nothing outside this page is asking for.
-    const matching = (recurrences.data?.items ?? []).filter((recurrence) => {
-      if (typeFilter && recurrence.shape.type !== typeFilter) return false;
-      return (
-        !term ||
-        recurrence.name.toLowerCase().includes(term) ||
-        recurrence.shape.payee.toLowerCase().includes(term)
-      );
-    });
+    const matching = (recurrences.data?.items ?? []).filter((recurrence) =>
+      found(recurrence, search, typeFilter),
+    );
     const key = (recurrence: Recurrence) => {
       switch (sort.field) {
         case "name":
@@ -124,7 +159,7 @@ export default function RecurrencesPage() {
         case "notifies":
           return recurrence.notifyOnCreate ? 1 : 0;
         default:
-          return recurrence.nextOccurrence.occurrenceDate;
+          return neverProposes(recurrence) ? null : recurrence.nextOccurrence.occurrenceDate;
       }
     };
     return [...matching].sort((left, right) => {
@@ -139,7 +174,11 @@ export default function RecurrencesPage() {
     });
   }, [recurrences.data, search, typeFilter, sort]);
 
-  const overdue = visible.filter((recurrence) => recurrence.overdue).length;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const overdue = filtered.filter((recurrence) => recurrence.overdue).length;
   /** Split for the reason `TemplatesPage` gives: a read failure belongs where
    *  the list would have been, a refusal belongs beside the control, and
    *  folding them made a refused delete blank the list. The categories are a
@@ -155,7 +194,12 @@ export default function RecurrencesPage() {
         title="Recurring"
         description="Rules that add a row to Staged transactions on a schedule. Nothing is posted until you commit it."
         actions={
-          <Button type="button" onClick={() => setCreating(true)}>
+          <Button
+            type="button"
+            onClick={() => setCreating(true)}
+            disabled={!accounts.data?.length}
+            disabledReason={noAccountReason(accounts)}
+          >
             <Plus size={16} /> New recurring transaction
           </Button>
         }
@@ -169,11 +213,7 @@ export default function RecurrencesPage() {
           {`“${deletion.variables.name}” was not deleted. ${actionError.message}`}
         </Alert>
       ) : null}
-      {notice ? (
-        <Alert kind="success" takeFocus>
-          {notice}
-        </Alert>
-      ) : null}
+      {notice ? <NoticeAlert notice={notice} /> : null}
       {/* A standing condition, not something that just happened, so a status
           rather than an `alert` that interrupted a screen reader on every visit
           (`web.md` 12.4) — and one icon, the Alert's own, where a second
@@ -183,18 +223,31 @@ export default function RecurrencesPage() {
           {`${formatCount(overdue)} recurring transaction${overdue === 1 ? " is" : "s are"} past due with nothing proposed. Whatever runs the schedule has not run recently.`}
         </Alert>
       ) : null}
+      {notificationsAvailable === false &&
+      recurrences.data?.items.some((recurrence) => recurrence.notifyOnCreate) ? (
+        <Alert kind="info">
+          This deployment has no mail server configured, so nothing below sends an email until one
+          is.
+        </Alert>
+      ) : null}
 
       <div className="filter-bar">
         <SearchBox
           label="Search recurring transactions"
           placeholder="Search name or payee"
           value={search}
-          onChange={setSearch}
+          onChange={(next) => {
+            setSearch(next);
+            setPage(1);
+          }}
         />
         <Select
           aria-label="Filter by type"
           value={typeFilter}
-          onChange={(event) => setTypeFilter(event.target.value)}
+          onChange={(event) => {
+            setTypeFilter(event.target.value);
+            setPage(1);
+          }}
         >
           <option value="">All types</option>
           <option value="deposit">Deposits</option>
@@ -210,8 +263,9 @@ export default function RecurrencesPage() {
         <Alert>{readError.message}</Alert>
       ) : recurrences.isPending || accounts.isPending ? (
         <Skeleton height={120} label="Loading recurring transactions…" />
-      ) : visible.length === 0 ? (
+      ) : filtered.length === 0 ? (
         <EmptyState
+          level={2}
           icon={Repeat}
           title={
             recurrences.data?.items.length
@@ -225,6 +279,7 @@ export default function RecurrencesPage() {
                 waysOut(ways)
               : "Set one up for anything that arrives on a schedule: rent, a salary, a subscription. Make one here, or open the menu on any transaction and choose “Save as recurring transaction”. Each due date puts a row on Staged transactions for you to check."
           }
+          guide={recurrences.data?.items.length ? undefined : "find-your-subscriptions"}
         />
       ) : (
         <div className="table-card">
@@ -270,103 +325,135 @@ export default function RecurrencesPage() {
                 </tr>
               </thead>
               <tbody>
-                {visible.map((recurrence) => (
-                  <tr key={recurrence.id}>
-                    <th scope="row">
-                      <strong>{recurrence.name}</strong>
-                      <span className="table-subtitle">
-                        {transactionTypeLabels[recurrence.shape.type]} · {recurrence.shape.payee}
-                      </span>
-                    </th>
-                    <td>{scheduleSentence(recurrence)}</td>
-                    <td
-                      className={`align-right money ${movementSign(recurrence.shape.type).className}`}
-                    >
-                      {recurrence.shape.amount ? (
-                        <>
-                          {movementSign(recurrence.shape.type).sign}
-                          {shownMoney(recurrence.shape.amount, currencyFor(recurrence))}
-                        </>
-                      ) : (
-                        <span className="template-blank">each time</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="cell-with-badge">
-                        <span className="nowrap">
-                          {formatDate(recurrence.nextOccurrence.occurrenceDate)}
-                        </span>
-                        {recurrence.overdue ? (
-                          <Badge tone="amber">Past due</Badge>
-                        ) : recurrence.nextOccurrence.postedDate === null ? (
-                          <Badge>Skipped</Badge>
-                        ) : recurrence.nextOccurrence.postedDate !==
-                          recurrence.nextOccurrence.occurrenceDate ? (
-                          <Badge tone="blue">
-                            Posts {formatDate(recurrence.nextOccurrence.postedDate)}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="align-right">
-                      {recurrence.proposedCount ? (
-                        <Link
-                          to={{
-                            pathname: "/staged",
-                            // all-time, because the queue's default range is
-                            // this month and the rows this count counts are
-                            // exactly the ones likely to be overdue from an
-                            // earlier one — the link said three and the page
-                            // showed none.
-                            search: `recurrenceId=${recurrence.id}&preset=all-time`,
-                          }}
-                          aria-label={`Rows waiting from ${recurrence.name}`}
-                        >
-                          {formatCount(recurrence.proposedCount)}
-                        </Link>
-                      ) : (
-                        0
-                      )}
-                      {recurrence.committedCount ? (
+                {visible.map((recurrence) => {
+                  const frozen = frozenAccountNamed(accounts.data, recurrence.shape);
+                  return (
+                    <tr key={recurrence.id}>
+                      <th scope="row">
+                        <strong>{recurrence.name}</strong>
                         <span className="table-subtitle">
-                          {`${formatCount(recurrence.committedCount)} committed`}
+                          {transactionTypeLabels[recurrence.shape.type]} · {recurrence.shape.payee}
                         </span>
-                      ) : null}
-                      {/* Thrown-away proposals are the difference between "it
+                        {/* This list has no account column, so a frozen one is
+                          named, with what it does to every row proposed. */}
+                        {frozen ? (
+                          <span className="table-subtitle">
+                            {`“${frozen.name}” is frozen, so what this proposes cannot be committed.`}
+                          </span>
+                        ) : null}
+                        <EntryMarks
+                          payee={recurrence.name}
+                          tags={shownDraftTags(stagedRowTags(recurrence.shape), tags)}
+                        />
+                      </th>
+                      <td>{scheduleSentence(recurrence)}</td>
+                      <td
+                        className={`align-right money ${movementSign(recurrence.shape.type).className}`}
+                      >
+                        {recurrence.shape.amount ? (
+                          signedMoney(
+                            movementSign(recurrence.shape.type).sign,
+                            recurrence.shape.amount,
+                            currencyFor(recurrence),
+                          )
+                        ) : (
+                          <span className="template-blank">each time</span>
+                        )}
+                      </td>
+                      <td data-label="Next">
+                        {neverProposes(recurrence) ? (
+                          <>
+                            Never
+                            <span className="table-subtitle">every date is skipped</span>
+                          </>
+                        ) : (
+                          <div className="cell-with-badge">
+                            <span className="nowrap">
+                              {formatDate(recurrence.nextOccurrence.occurrenceDate)}
+                            </span>
+                            {recurrence.overdue ? (
+                              <Badge tone="amber">Past due</Badge>
+                            ) : recurrence.nextOccurrence.postedDate === null ? (
+                              <Badge>Skipped</Badge>
+                            ) : recurrence.nextOccurrence.postedDate !==
+                              recurrence.nextOccurrence.occurrenceDate ? (
+                              <Badge tone="blue">
+                                Posts {formatDate(recurrence.nextOccurrence.postedDate)}
+                              </Badge>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+                      <td className="align-right" data-label="Proposed">
+                        {recurrence.proposedCount ? (
+                          <Link
+                            to={{
+                              pathname: "/staged",
+                              // all-time, because the queue's default range is
+                              // this month and the rows this count counts are
+                              // exactly the ones likely to be overdue from an
+                              // earlier one — the link said three and the page
+                              // showed none.
+                              search: `recurrenceId=${recurrence.id}&preset=all-time`,
+                            }}
+                            aria-label={`${formatCount(recurrence.proposedCount)} row${recurrence.proposedCount === 1 ? "" : "s"} waiting from ${recurrence.name}`}
+                          >
+                            {formatCount(recurrence.proposedCount)}
+                          </Link>
+                        ) : (
+                          0
+                        )}
+                        {recurrence.committedCount ? (
+                          <span className="table-subtitle">
+                            {`${formatCount(recurrence.committedCount)} committed`}
+                          </span>
+                        ) : null}
+                        {/* Thrown-away proposals are the difference between "it
                           proposes and nobody wants it" and "it never fires",
                           and without this count the two were the same row. */}
-                      {recurrence.discardedCount ? (
-                        <span className="table-subtitle">
-                          {`${formatCount(recurrence.discardedCount)} discarded`}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td>
-                      {recurrence.notifyOnCreate ? (
-                        <Badge tone="blue">Email</Badge>
-                      ) : (
-                        <span className="template-blank">No</span>
-                      )}
-                    </td>
-                    <td className="row-actions">
-                      <RowMenu label={`Actions for ${recurrence.name}`}>
-                        <button type="button" onClick={() => setEditing(recurrence)}>
-                          <Pencil size={15} /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="danger"
-                          onClick={() => removal.ask(recurrence, () => deletion.mutate(recurrence))}
-                        >
-                          <Trash2 size={15} /> Delete
-                        </button>
-                      </RowMenu>
-                    </td>
-                  </tr>
-                ))}
+                        {recurrence.discardedCount ? (
+                          <span className="table-subtitle">
+                            {`${formatCount(recurrence.discardedCount)} discarded`}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td data-label="Notifies">
+                        {recurrence.notifyOnCreate ? (
+                          <Badge tone="blue">Email</Badge>
+                        ) : (
+                          <span className="template-blank">No</span>
+                        )}
+                      </td>
+                      <td className="row-actions">
+                        <RowMenu label={`Actions for ${recurrence.name}`}>
+                          <button type="button" onClick={() => setEditing(recurrence)}>
+                            <Pencil size={15} /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() =>
+                              removal.ask(recurrence, () => deletion.mutate(recurrence))
+                            }
+                          >
+                            <Trash2 size={15} /> Delete
+                          </button>
+                        </RowMenu>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+          <Pagination
+            page={currentPage}
+            pageSize={PAGE_SIZE}
+            totalCount={filtered.length}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            itemLabel={{ one: "recurring transaction", many: "recurring transactions" }}
+          />
         </div>
       )}
 
@@ -380,6 +467,7 @@ export default function RecurrencesPage() {
           <RecurrenceForm
             accounts={accounts.data ?? []}
             categories={categories.data ?? []}
+            onSaved={(saved) => recurrenceSaved(saved, "added")}
             onDone={() => setCreating(false)}
           />
         ) : null}
@@ -396,6 +484,7 @@ export default function RecurrencesPage() {
             accounts={accounts.data ?? []}
             categories={categories.data ?? []}
             recurrence={editing}
+            onSaved={(saved) => recurrenceSaved(saved, "saved")}
             onDone={() => setEditing(null)}
           />
         ) : null}

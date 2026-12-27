@@ -17,7 +17,13 @@ import {
   listTransactionTemplates,
   updateTransactionTemplate,
 } from "../../src/server/services/transaction-templates.js";
-import { createStage, listStages } from "../../src/server/services/staging.js";
+import {
+  bulkEditStages,
+  commitStages,
+  createStage,
+  listStages,
+  updateStage,
+} from "../../src/server/services/staging.js";
 import {
   bulkEditTransactions,
   createTransaction,
@@ -401,6 +407,87 @@ integration("saving a transaction as a template", () => {
     ).rejects.toThrow(/template this entry was made from was not found/);
   });
 
+  /**
+   * The same reference one step earlier. A row waiting in the queue named the
+   * template it was made from, somebody deleted the template, and the row still
+   * read as ready while every commit of it was refused, with nothing in the form
+   * to clear the id with.
+   */
+  it("leaves a waiting row from a deleted template editable and ready to commit", async () => {
+    const template = await createTransactionTemplate(owner, {
+      name: "Retired while waiting",
+      draft: withdrawal({ payee: "Florist", fromAccountId: checkingId }),
+    });
+    const draft = {
+      type: "withdrawal",
+      date: "2026-03-04",
+      payee: "Florist",
+      fromAccountId: checkingId,
+      amount: "31.00",
+      templateId: template.id,
+    };
+    const row = await createStage(owner, { draft, idempotencyKey: "retired-while-waiting" });
+    await deleteTransactionTemplate(owner, template.id, template.version);
+
+    const edited = await updateStage(owner, row.id, {
+      draft: { ...draft, amount: "32.00" },
+      expectedVersion: row.version,
+    });
+    expect(edited.validationIssues).toEqual([]);
+
+    const moved = await bulkEditStages(owner, {
+      selection: { mode: "ids", items: [{ id: row.id, expectedVersion: edited.version }] },
+      patch: { date: "2026-03-05" },
+      idempotencyKey: "retired-while-waiting-bulk",
+      dryRun: false,
+    });
+    expect(moved).toMatchObject({ updatedCount: 1, validCount: 1 });
+
+    const { committed } = (await commitStages(owner, {
+      stagedIds: [row.id],
+      expectedVersions: { [row.id]: moved.items[0]!.version },
+      idempotencyKey: "retired-while-waiting-commit",
+    })) as { committed: { transactionId: string }[] };
+    const entry = await getTransaction(owner, committed[0]!.transactionId);
+    expect(entry).toMatchObject({ templateId: template.id, sourceAmount: "32" });
+
+    // The entry it became is held to the same rule.
+    const voided = await setTransactionDeleted(owner, entry.id, entry.version, true);
+    const restored = await setTransactionDeleted(owner, entry.id, voided.version, false);
+    expect(restored.deletedAt).toBeNull();
+  });
+
+  it("never lets a waiting row keep a template that was never this person's", async () => {
+    const theirs = await createTransactionTemplate(stranger, {
+      name: "Never yours",
+      draft: withdrawal({ payee: "Theirs" }),
+    });
+    // Staged without an amount, so what was wrong first says nothing about the
+    // template, and the edit that fixes it is where the question is asked.
+    const draft = {
+      type: "withdrawal",
+      date: "2026-03-06",
+      payee: "Trespass",
+      fromAccountId: checkingId,
+      templateId: theirs.id,
+    };
+    const row = await createStage(owner, { draft, idempotencyKey: "never-yours-staged" });
+    const edited = await updateStage(owner, row.id, {
+      draft: { ...draft, amount: "3.00" },
+      expectedVersion: row.version,
+    });
+    expect(edited.validationIssues).toMatchObject([
+      { message: "The template this entry was made from was not found." },
+    ]);
+    await expect(
+      commitStages(owner, {
+        stagedIds: [row.id],
+        expectedVersions: { [row.id]: edited.version },
+        idempotencyKey: "never-yours-commit",
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
   it("cannot see, edit, or delete another tenant's template", async () => {
     const theirs = await createTransactionTemplate(stranger, {
       name: "Theirs alone",
@@ -713,6 +800,59 @@ integration("saving a transaction as a template", () => {
           template.version + 1,
         );
       }
+    });
+
+    /**
+     * A draft names its category by id or by name. Clearing one left the other,
+     * and the template went on proposing the category somebody had just removed.
+     */
+    it("clears a category a template only names", async () => {
+      const named = await make("Bulk named category", {
+        type: "withdrawal",
+        payee: "Market",
+        fromAccountId: checkingId,
+        categoryName: "Not made yet",
+      });
+      const result = await bulkEditTransactionTemplates(owner, {
+        selection: { items: [{ id: named.id, expectedVersion: named.version }] },
+        patch: { categoryId: null },
+        idempotencyKey: nextKey(),
+      });
+      expect(result).toMatchObject({ changedCount: 1 });
+      const draft = await storedDraft(named.id);
+      expect(draft).not.toHaveProperty("categoryName");
+      expect(draft).not.toHaveProperty("categoryId");
+    });
+
+    /**
+     * A transfer is filed under nothing. A category set on one was listed on
+     * Templates, and the form threw it away each time the template was used.
+     */
+    it("leaves transfers out of a new category, and drops one on becoming a transfer", async () => {
+      const spending = await make("Bulk filed", { type: "withdrawal", categoryName: "Old" });
+      const transfer = await make("Bulk transfer", {
+        type: "transfer",
+        fromAccountId: checkingId,
+        toAccountId: savingsId,
+      });
+      const items = (...templates: { id: string; version: number }[]) => ({
+        items: templates.map(({ id, version }) => ({ id, expectedVersion: version })),
+      });
+      const filed = await bulkEditTransactionTemplates(owner, {
+        selection: items(spending, transfer),
+        patch: { categoryName: "New" },
+        idempotencyKey: nextKey(),
+      });
+      expect(filed.items.map(({ id }) => id)).toEqual([spending.id]);
+      expect(await storedDraft(spending.id)).toMatchObject({ categoryName: "New" });
+      expect(await storedDraft(transfer.id)).not.toHaveProperty("categoryName");
+
+      await bulkEditTransactionTemplates(owner, {
+        selection: items(filed.items[0]!),
+        patch: { type: "transfer" },
+        idempotencyKey: nextKey(),
+      });
+      expect(await storedDraft(spending.id)).toEqual({ type: "transfer" });
     });
 
     it("refuses the whole edit when one expected version is stale", async () => {

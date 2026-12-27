@@ -18,6 +18,8 @@ import { sourceFiles } from "./support/source.js";
  * posting.
  */
 const FORECAST = "src/server/services/forecast.ts";
+/** When a loan ends, which is the same kind of figure and is held to the same rule. */
+const LOANS = "src/server/services/loans.ts";
 
 /**
  * Who may read the forecast: the two transports that answer a request for one,
@@ -30,14 +32,18 @@ const FORECAST = "src/server/services/forecast.ts";
  */
 const MAY_IMPORT = ["src/server/api.ts", "src/server/mcp.ts"];
 
-describe("the forecast", () => {
+describe.each([FORECAST, LOANS])("%s", (service) => {
+  const named = service.split("/").at(-1)!.replace(".ts", "");
+
   it("is imported by the transports that answer for it and by nothing else", () => {
     const importers = sourceFiles("src")
-      .filter((file) => file.path !== FORECAST)
+      .filter((file) => file.path !== service)
       // A static import and a dynamic one both: `await import("./forecast.js")`
       // reaches the module as surely, and the first version of this read only
       // the `from` spelling.
-      .filter((file) => /(?:from\s+|import\s*\(\s*)"[^"]*\/forecast\.js"/.test(file.code))
+      .filter((file) =>
+        new RegExp(`(?:from\\s+|import\\s*\\(\\s*)"[^"]*services/${named}\\.js"`).test(file.code),
+      )
       .map((file) => file.path);
     expect(
       importers.filter((path) => !MAY_IMPORT.includes(path)),
@@ -49,8 +55,8 @@ describe("the forecast", () => {
   });
 
   it("writes nothing at all", () => {
-    const source = sourceFiles("src").find((file) => file.path === FORECAST);
-    expect(source, "the forecast service moved").toBeDefined();
+    const source = sourceFiles("src").find((file) => file.path === service);
+    expect(source, "the service moved").toBeDefined();
     // Comments blanked, because the file argues about postings at length and a
     // grep that read the prose would fail on the explanation of the rule.
     const writes = [
@@ -74,7 +80,7 @@ describe("the forecast", () => {
    * are named outright.
    */
   it("calls nothing in another service that writes", () => {
-    const source = sourceFiles("src").find((file) => file.path === FORECAST)!;
+    const source = sourceFiles("src").find((file) => file.path === service)!;
     const imported = [
       ...source.code.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/[\w-]+\.js"/g),
     ].flatMap((match) =>
@@ -98,7 +104,7 @@ describe("the forecast", () => {
    * hold today — is the only one allowed to say `openingBalance`.
    */
   it("names a projected figure as a projection", () => {
-    const source = sourceFiles("src").find((file) => file.path === FORECAST);
+    const source = sourceFiles("src").find((file) => file.path === service);
     const fields = [...source!.code.matchAll(/^\s{2}(\w+):/gm)].map((match) => match[1]!);
     const balanceish = fields.filter(
       (name) => /balance/i.test(name) && !["openingBalance", "projectedBalance"].includes(name),

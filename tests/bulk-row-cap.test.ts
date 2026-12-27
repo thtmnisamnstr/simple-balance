@@ -6,7 +6,11 @@ import {
   MAX_CSV_CONFIGURATION_ROWS,
   configuredCsvMaxRows,
 } from "../src/server/config-limits.js";
-import { getCsvPreview } from "../src/server/services/import-export.js";
+import { previewCsvFile } from "../src/server/csv-parse.js";
+import {
+  assertCsvWithinSizeLimit,
+  previewCsvAccounts,
+} from "../src/server/services/import-export.js";
 import { AppError } from "../src/server/services/errors.js";
 import { exceedsBulkSelectionCap } from "../src/server/services/helpers.js";
 import {
@@ -96,24 +100,31 @@ describe("the row cap every bulk path shares", () => {
 });
 
 describe("the CSV preview", () => {
-  it("refuses a file larger than the import would accept", () => {
+  const nobody = { userId: "00000000-0000-4000-8000-000000000000", source: "web" } as const;
+  const preview = (csv: string) => previewCsvAccounts(nobody, { csv });
+
+  it("refuses a file larger than the import would accept", async () => {
     process.env.CSV_MAX_BYTES = "64";
     const csv = `date,payee,amount\n${"2026-01-01,Someone,1.00\n".repeat(50)}`;
-    expect(() => getCsvPreview(csv)).toThrow(AppError);
-    expect(() => getCsvPreview(csv)).toThrow(/64-byte limit/);
-    // And says what to do about it, as the row cap's refusal does.
-    expect(() => getCsvPreview(csv)).toThrow(/imported one range at a time/);
-    // And as a field, so a client never parses the sentence for the number.
-    expect(() => getCsvPreview(csv)).toThrow(
-      expect.objectContaining({ details: { field: "csv", limit: 64 } }),
-    );
+    const refused = await preview(csv).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(AppError);
+    expect(refused).toMatchObject({
+      // What to do about it, as the row cap's refusal says.
+      message: expect.stringMatching(/64-byte limit.*imported one range at a time/),
+      // And as a field, so a client never parses the sentence for the number.
+      details: { field: "csv", limit: 64 },
+    });
   });
 
-  it("still previews a file within the limit", () => {
+  // By the two steps the preview takes with a file, because the whole of it
+  // goes on to look the account names up in the ledger.
+  it("still previews a file within the limit", async () => {
     process.env.CSV_MAX_BYTES = String(1024 * 1024);
-    const preview = getCsvPreview("date,payee,amount\n2026-01-01,Someone,1.00\n");
-    expect(preview.headers).toEqual(["date", "payee", "amount"]);
-    expect(preview.rows).toHaveLength(1);
+    const csv = "date,payee,amount\n2026-01-01,Someone,1.00\n";
+    expect(() => assertCsvWithinSizeLimit(csv)).not.toThrow();
+    const { headers, rows } = await previewCsvFile(csv);
+    expect(headers).toEqual(["date", "payee", "amount"]);
+    expect(rows).toHaveLength(1);
   });
 });
 

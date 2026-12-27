@@ -63,7 +63,7 @@ const guide = readFileSync("docs/standards/mcp.md", "utf8");
 
 /** The number the guide claims, pulled from the sentence that claims it. */
 const claimed = (pattern: RegExp): number => {
-  const match = pattern.exec(guide);
+  const match = pattern.exec(guide.replaceAll(/\s+/g, " "));
   expect(match, `no sentence in mcp.md matched ${pattern}`).not.toBeNull();
   return Number(match![1]!.replaceAll(",", ""));
 };
@@ -105,6 +105,9 @@ describe("what mcp.md says it measured", () => {
     expect(Number(min)).toBe(lengths[0]);
     expect(Number(max!.replaceAll(",", ""))).toBe(lengths.at(-1));
     expect(Number(under)).toBe(lengths.filter((length) => length < 100).length);
+    // The length Claude Code cut a description at before 2.1.296, and what goes
+    // is the end of it, where the newest sentence tends to be.
+    expect(lengths.at(-1), "the longest description").toBeLessThanOrEqual(2048);
   });
 
   /**
@@ -415,7 +418,9 @@ describe("what mcp.md says it measured", () => {
     );
     const read = new Set(reach[0]!.map((tool) => tool.name));
     const stage = new Set(reach[1]!.map((tool) => tool.name));
-    const gated = /all (\d+) gated tools \((\d+) write-only, (\d+) stage-tier\)/.exec(guide);
+    const gated = /all (\d+) gated\s+tools\s+\((\d+) write-only,\s+(\d+)\s+stage-tier\)/.exec(
+      guide,
+    );
     expect(gated, "the gated-tools sentence is still in mcp.md").not.toBeNull();
     expect(tools.filter((tool) => !read.has(tool.name)).length).toBe(Number(gated![1]));
     expect(tools.filter((tool) => !stage.has(tool.name)).length).toBe(Number(gated![2]));

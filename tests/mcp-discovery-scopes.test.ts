@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import app from "../src/server/api.js";
+import { getAuth } from "../src/server/auth.js";
 import { getConfig } from "../src/server/config.js";
+import { OAUTH_SCOPES } from "../src/server/oauth-limits.js";
 
 /**
  * The two discovery documents answer two different questions, so they publish
@@ -29,9 +31,8 @@ const document = async (path: string) => {
 /**
  * Every path a client can arrive at the protected-resource document by.
  *
- * The last one is Better Auth's own, and it is the one that matters most:
- * `withMcpAuth`'s 401 challenge names it as `resource_metadata`, so it is what
- * a first contact reads. Narrowing only the RFC 9728 paths would have corrected
+ * The last one matters most: the 401 from `/mcp` names it as
+ * `resource_metadata`, so it is what a first contact reads. Narrowing only the RFC 9728 paths would have corrected
  * the document nobody follows.
  */
 const resourcePaths = [
@@ -109,23 +110,22 @@ describe("what the authorization server says it supports", () => {
   });
 
   /**
-   * The accept-list at `/authorize`, which no document reports.
+   * The accept-list at `/authorize`, read off the library that enforces it.
    *
-   * Better Auth checks the session before it checks the scope, so an
-   * unauthenticated authorization redirects to the sign-in page whether or not
-   * `ledger:write` is still accepted — the obvious end-to-end assertion passes
-   * with the tier struck out, which is the regression it was meant to catch.
-   * The source is the only place the answer is visible. If that array ever
-   * loses a tier, an authorization naming it comes back `invalid_scope`, and
-   * the `insufficient_scope` challenge that makes the narrowing above safe
-   * would be pointing a client somewhere it cannot go.
+   * It checks the session before it checks the scope, so an unauthenticated
+   * authorization redirects to the sign-in page whether or not `ledger:write`
+   * is still accepted: the obvious end-to-end assertion passes with the tier
+   * struck out, which is the regression it was meant to catch. If that list
+   * ever loses a tier, an authorization naming it comes back `invalid_scope`,
+   * and the `insufficient_scope` challenge would be pointing a client somewhere
+   * it cannot go.
    */
   it("still accepts the tiers the step-up challenge asks a client to request", () => {
-    const source = readFileSync(new URL("../src/server/auth.ts", import.meta.url), "utf8");
-    const declared = /const supportedScopes = \[([^\]]*)\]/.exec(source)?.[1] ?? "";
-    expect(declared).toContain('"ledger:stage"');
-    expect(declared).toContain('"ledger:write"');
-    expect(source).toContain("scopes: supportedScopes,");
+    const provider = getAuth().options.plugins.find((plugin) => plugin.id === "oauth-provider");
+    const { scopes } = (provider as unknown as { options: { scopes: string[] } }).options;
+    expect(scopes).toContain("ledger:stage");
+    expect(scopes).toContain("ledger:write");
+    expect(scopes).toEqual(OAUTH_SCOPES);
   });
 
   // The resource document is a smaller first ask, not a different vocabulary: a
@@ -147,8 +147,8 @@ describe("what the authorization server says it supports", () => {
  * `token_endpoint_auth_method` to `none` whatever was asked — so discovery says
  * that and nothing else. It advertised the two secret-based methods as well,
  * inviting a client to register as confidential and be told it was not, and
- * whether ChatGPT accepts that override is unconfirmed. Better Auth's own copy
- * under `/api/auth` is held too, because it answered with the library's three.
+ * whether ChatGPT accepts that override is unconfirmed. The copy under
+ * `/api/auth` is held too, because it once answered with the library's three.
  */
 describe("how a client may authenticate at the token endpoint", () => {
   it("is public, and only public, in every authorization-server document", async () => {

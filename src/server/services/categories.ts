@@ -1,15 +1,22 @@
 import { and, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Actor, CategoryKind, TransactionDraft } from "../../shared/domain.js";
 import {
+  categoryKinds,
   categoryCreateSchema,
   categoryMergeSchema,
   categoryUpdateSchema,
 } from "../../shared/domain.js";
 import { getDb, type DbTransaction, withTransaction } from "../db/client.js";
+import { expectRows } from "../db/fair-share.js";
 import {
+  auditEvents,
   categories,
   budgetEntries,
   budgetPlans,
+  changeProposals,
+  ledgerAccounts,
+  postings,
   recurrences,
   stagedTransactions,
   transactionLegs,
@@ -18,6 +25,7 @@ import {
   type CategoryRow,
 } from "../db/schema.js";
 import { accountFreeze, assertAccountsWritable } from "./accounts.js";
+import { chunksOf } from "./batches.js";
 import { conflict, duplicate, notFound, staleVersion, validationError } from "./errors.js";
 import {
   auditedRow,
@@ -33,6 +41,7 @@ import {
 } from "./helpers.js";
 import { cleanHumanName, normalizeHumanName } from "../../shared/names.js";
 import { resolveCategoryGroup } from "./category-groups.js";
+import { auditedTransaction, heldAccountIds, legsByTransaction } from "./transaction-legs.js";
 
 async function findNormalizedNameConflict(
   tx: DbTransaction,
@@ -41,13 +50,15 @@ async function findNormalizedNameConflict(
   excludeId?: string,
 ) {
   const rows = await tx
-    .select({ id: categories.id, name: categories.name })
+    .select({ id: categories.id, name: categories.name, archivedAt: categories.archivedAt })
     .from(categories)
     .where(eq(categories.userId, actor.userId));
   const normalizedName = normalizeHumanName(name);
-  return rows.find(
-    (row) => row.id !== excludeId && normalizeHumanName(row.name) === normalizedName,
-  );
+  // The live one first, where a ledger from before this rule holds two: it is
+  // the one on the page, so it is the one to be told about.
+  return rows
+    .filter((row) => row.id !== excludeId && normalizeHumanName(row.name) === normalizedName)
+    .sort(preferredCategory)[0];
 }
 
 async function assertNormalizedNameAvailable(
@@ -57,12 +68,23 @@ async function assertNormalizedNameAvailable(
   excludeId?: string,
 ) {
   const existing = await findNormalizedNameConflict(tx, actor, name, excludeId);
-  if (existing) {
-    throw duplicate("A category with this name already exists", {
-      duplicateCategoryId: existing.id,
-      normalizedName: normalizeHumanName(name),
-    });
+  if (!existing) return;
+  const details = {
+    duplicateCategoryId: existing.id,
+    normalizedName: normalizeHumanName(name),
+    archived: existing.archivedAt !== null,
+  };
+  // By the name it has, which is not always the one that was typed, and said to
+  // be archived where it is: Categories leaves those out, so a person was told
+  // of a category they could not find.
+  if (existing.archivedAt === null) {
+    throw duplicate(`A category called ${existing.name} already exists.`, details);
   }
+  throw duplicate(
+    `A category called ${existing.name} already exists and is archived. Turn on Show archived on Categories to restore it, or choose another name.`,
+    details,
+    `A category called ${existing.name} already exists and is archived. Restore it with archive_category and archived set to false, or choose another name.`,
+  );
 }
 
 /** The kind an entry of this type needs a category to cover. */
@@ -70,6 +92,22 @@ function categoryKindForDraft(draft: TransactionDraft): CategoryKind {
   if (draft.type === "deposit") return "income";
   if (draft.type === "withdrawal") return "expense";
   return "both";
+}
+
+/**
+ * Which kind a new category is, from how many entries naming it run each way.
+ *
+ * Whichever most of them do, because a refund is the smaller number by its
+ * nature, and spending on a tie. Counted over every row in hand rather than
+ * read off one, so the answer is a fact about the entries and not about which
+ * of them came first. Undefined when none of them has a direction.
+ */
+export function kindOfMost(counted: {
+  deposits: number;
+  withdrawals: number;
+}): CategoryKind | undefined {
+  if (!counted.deposits && !counted.withdrawals) return undefined;
+  return counted.withdrawals >= counted.deposits ? "expense" : "income";
 }
 
 /** Live categories first, then a stable order, so a match never depends on row order. */
@@ -221,6 +259,179 @@ export async function resolveDraftCategory<T extends TransactionDraft>(
   return { ...resolved, categoryId: category.id };
 }
 
+/** Every category's kind, by its id and by the name a draft would find it under. */
+export async function categoryKindsHere(tx: DbTransaction, actor: Actor) {
+  const owned = await tx.select().from(categories).where(eq(categories.userId, actor.userId));
+  const byName = new Map<string, CategoryKind>();
+  for (const row of [...owned].sort(preferredCategory)) {
+    const name = normalizeHumanName(row.name);
+    if (!byName.has(name)) byName.set(name, row.kind);
+  }
+  return { byId: new Map(owned.map((row) => [row.id, row.kind])), byName };
+}
+
+/**
+ * The kind of every category a run of drafts names, by id or by a name that
+ * nothing here has yet, as `resolveDraftCategory` would settle them one after
+ * another. Nothing is made: this answers for drafts whose posting comes later.
+ */
+export async function categoryKindsNamed(tx: DbTransaction, actor: Actor) {
+  const { byId, byName } = await categoryKindsHere(tx, actor);
+  return (draft: TransactionDraft): CategoryKind[] => {
+    const fallback = draft.categoryKind ?? categoryKindForDraft(draft);
+    const kinds: CategoryKind[] = [];
+    for (const named of [...(draft.legs ?? []), draft]) {
+      if (named.categoryId) {
+        const kind = byId.get(named.categoryId);
+        if (kind) kinds.push(kind);
+      } else if (named.categoryName) {
+        const name = normalizeHumanName(cleanHumanName(named.categoryName));
+        const kind = byName.get(name) ?? named.categoryKind ?? fallback;
+        byName.set(name, kind);
+        kinds.push(kind);
+      }
+    }
+    return kinds;
+  };
+}
+
+type NamedDraft = {
+  type?: unknown;
+  categoryId?: unknown;
+  categoryName?: unknown;
+  categoryKind?: unknown;
+  legs?: unknown;
+};
+
+/**
+ * Every new category a draft names, with what the draft says about its kind.
+ * A queued draft holds whatever a file or an agent put there, so nothing in it
+ * is taken to be the shape it should be.
+ */
+function newNamesIn(draft: NamedDraft) {
+  const legs = Array.isArray(draft.legs) ? (draft.legs as (NamedDraft | null)[]) : [];
+  return [...legs, draft].flatMap((named) => {
+    if (!named || named.categoryId || typeof named.categoryName !== "string") return [];
+    const name = normalizeHumanName(cleanHumanName(named.categoryName));
+    // A word that is no kind is an issue on the row holding it, and nobody's
+    // answer about the rows that are being committed.
+    const stated = [named.categoryKind, draft.categoryKind]
+      .map((said) => categoryKinds.find((kind) => kind === said))
+      .find((kind) => kind !== undefined);
+    return name ? [{ name, stated }] : [];
+  });
+}
+
+type NewCategoryVotes = {
+  committing: Map<CategoryKind, number>;
+  waiting: Map<CategoryKind, number>;
+  deposits: number;
+  withdrawals: number;
+};
+
+/** The kind a row's direction implies, which is what a form offers first. */
+const forwardKind = (type: unknown) =>
+  type === "deposit" ? "income" : type === "withdrawal" ? "expense" : undefined;
+
+/**
+ * The kind most of these rows gave a category. Two of them can say different
+ * things and one has to win, which may not be whichever id is lower; spending
+ * on a tie, for the reason `kindOfMost` gives.
+ */
+function mostSaid(said: ReadonlyMap<CategoryKind, number>): CategoryKind | undefined {
+  const [first] = [...said].sort(
+    ([left, times], [right, others]) =>
+      others - times || Number(right === "expense") - Number(left === "expense"),
+  );
+  return first?.[0];
+}
+
+/**
+ * What to create each new category as when rows leave the queue, settled from
+ * everything waiting rather than from the row that happens to be first.
+ *
+ * Rows commit one at a time in the order of their ids, which are random. A
+ * refund and four purchases naming one new category used to make it a spending
+ * category or an income one depending on which id sorted first, and every entry
+ * after that was filed against the answer. So the queue is asked as a whole:
+ * what the rows being committed say about the category, then what the rows
+ * staying behind say, and where nobody said, the way most of them all run.
+ *
+ * A row staying behind has said something only where it goes against its own
+ * direction. A form sends the kind a row's direction implies when nobody
+ * touched the question, so one waiting deposit filed under a new name said
+ * "income" for every purchase committed beside it.
+ *
+ * `selected` is the whole commit and not one batch of it. A batch asking about
+ * its own rows would let the first five hundred ids answer for the rest, which
+ * is the same defect with a larger row.
+ *
+ * Returns the draft with the answer on it, for each name nothing here has yet.
+ */
+export async function settleNewCategoryKinds(
+  tx: DbTransaction,
+  actor: Actor,
+  drafts: readonly TransactionDraft[],
+  selected: ReadonlySet<string>,
+): Promise<(draft: TransactionDraft) => TransactionDraft> {
+  const asked = new Set(drafts.flatMap(newNamesIn).map(({ name }) => name));
+  if (!asked.size) return (draft) => draft;
+  for (const name of (await categoryKindsHere(tx, actor)).byName.keys()) asked.delete(name);
+  if (!asked.size) return (draft) => draft;
+
+  const waiting = await tx
+    .select({ id: stagedTransactions.id, draft: stagedTransactions.draft })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "staged"),
+        or(
+          sql`jsonb_typeof(${stagedTransactions.draft} -> 'categoryName') = 'string'`,
+          sql`jsonb_typeof(${stagedTransactions.draft} -> 'legs') = 'array'`,
+        )!,
+      ),
+    );
+  const votes = new Map<string, NewCategoryVotes>();
+  for (const { id, draft } of waiting) {
+    const row = draft as NamedDraft;
+    for (const { name, stated } of newNamesIn(row)) {
+      if (!asked.has(name)) continue;
+      const vote: NewCategoryVotes = votes.get(name) ?? {
+        committing: new Map(),
+        waiting: new Map(),
+        deposits: 0,
+        withdrawals: 0,
+      };
+      votes.set(name, vote);
+      const chosen = selected.has(id)
+        ? vote.committing
+        : stated !== forwardKind(row.type) && vote.waiting;
+      if (stated && chosen) chosen.set(stated, (chosen.get(stated) ?? 0) + 1);
+      if (row.type === "deposit") vote.deposits += 1;
+      if (row.type === "withdrawal") vote.withdrawals += 1;
+    }
+  }
+  const settled = new Map<string, CategoryKind>();
+  for (const [name, vote] of votes) {
+    const kind = mostSaid(vote.committing) ?? mostSaid(vote.waiting) ?? kindOfMost(vote);
+    if (kind) settled.set(name, kind);
+  }
+  const answered = <T extends { categoryId?: string | null; categoryName?: string | null }>(
+    named: T,
+  ): T => {
+    const kind =
+      named.categoryId || !named.categoryName
+        ? undefined
+        : settled.get(normalizeHumanName(cleanHumanName(named.categoryName)));
+    return kind ? { ...named, categoryKind: kind } : named;
+  };
+  return (draft) => {
+    const whole = answered(draft);
+    return whole.legs ? { ...whole, legs: whole.legs.map(answered) } : whole;
+  };
+}
+
 async function activeStagedCategoryReferenceCount(
   tx: DbTransaction,
   actor: Actor,
@@ -261,13 +472,35 @@ async function assertCategoryKindCompatible(
   if (kind === "both") return;
 
   const incompatibleType = kind === "income" ? "withdrawal" : "deposit";
-  // A leg names this category as squarely as the column does, and every leg
-  // answers to the direction of the entry it belongs to, so narrowing a
-  // category's kind has to see both. Otherwise the narrowing is allowed and the
-  // next edit of that transaction is refused for something nobody did.
-  const [{ count: transactionCount }] = await tx
-    .select({ count: sql<number>`count(*)::int` })
+  // Counted by the side an entry is posted on and not by its direction. A refund
+  // runs against its category's direction and is on the right side already, so
+  // counting directions refused to put back a spending category that had been
+  // widened for a moment while a refund sat in it. And counted only where its
+  // direction runs against the kind as well: purchases filed under a category
+  // made for income by mistake are on the income side, and correcting the
+  // category is how that is put right. What this is here to stop is income under
+  // a spending category, which its next edit would turn into a refund.
+  // A deleted entry nets to nothing on any side, so one that was ever on the
+  // wrong one counts: restoring it would file it by the kind it finds.
+  //
+  // A leg names this category as squarely as the column does, and an entry's
+  // legs are all on its one side.
+  const otherSide = kind === "income" ? "expense" : "income";
+  const held = tx
+    .select({ id: transactions.id })
     .from(transactions)
+    .innerJoin(
+      postings,
+      and(eq(postings.userId, transactions.userId), eq(postings.transactionId, transactions.id)),
+    )
+    .innerJoin(
+      ledgerAccounts,
+      and(
+        eq(ledgerAccounts.userId, postings.userId),
+        eq(ledgerAccounts.id, postings.accountId),
+        eq(ledgerAccounts.systemKind, otherSide),
+      ),
+    )
     .where(
       and(
         eq(transactions.userId, actor.userId),
@@ -282,7 +515,13 @@ async function assertCategoryKindCompatible(
           )`,
         )!,
       ),
-    );
+    )
+    .groupBy(transactions.userId, transactions.id, transactions.deletedAt)
+    .having(sql`sum(${postings.amount}) <> 0 or ${transactions.deletedAt} is not null`)
+    .as("held");
+  const [{ count: transactionCount }] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(held);
   const [{ count: stagedCount }] = await tx
     .select({ count: sql<number>`count(*)::int` })
     .from(stagedTransactions)
@@ -307,10 +546,30 @@ async function assertCategoryKindCompatible(
         sql`${stagedTransactions.draft} ->> 'type' = ${incompatibleType}`,
       ),
     );
+  // What two records said before somebody made one transfer of them, which files
+  // under nothing. Undoing that gives both back as they were, so this counts
+  // them as it counts a deleted entry.
+  const saidIn = (half: AnyPgColumn) =>
+    and(
+      sql`${half} ->> 'categoryId' = ${categoryId}`,
+      sql`${half} ->> 'type' = ${incompatibleType}`,
+    );
+  const [{ count: joinedCount }] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        or(saidIn(stagedTransactions.draft), saidIn(stagedTransactions.joinedDraft)),
+      ),
+    );
 
-  if (transactionCount || stagedCount) {
+  if (transactionCount || stagedCount || joinedCount) {
     throw conflict(
-      "This category's applicability conflicts with transactions that use it. Use Both or recategorize them first.",
+      transactionCount || stagedCount
+        ? "This category's applicability conflicts with transactions that use it. Use Both or recategorize them first."
+        : "This category's applicability conflicts with a transaction that used it before you joined it into a transfer. Use Both, or undo the join first.",
       {
         incompatibleType,
         transactionCount,
@@ -665,13 +924,14 @@ export async function setCategoryArchived(
 }
 
 /**
- * Everything that would still point at a category if it went.
+ * Everything that would still point at a category if it went, counted for the
+ * sentence that refuses to delete it.
  *
- * Shared so that deleting on request and cleaning up after an edit cannot come
- * to different answers about what "unused" means. A recurrence and a template
- * both count: neither holds a foreign key, so nothing in the database would
- * stop the delete, and what is left is a standing instruction or a saved form
- * naming a category that no longer exists.
+ * `categoriesInUse` asks the same of many at once, for cleaning up after an
+ * edit, and what counts here has to count there. A recurrence and a template
+ * both do: neither holds a foreign key, so nothing in the database would stop
+ * the delete, and what is left is a standing instruction or a saved form naming
+ * a category that no longer exists.
  */
 async function countCategoryUses(tx: DbTransaction, actor: Actor, id: string) {
   // Legs count whatever they are worth, including the zeroed ones. A retired
@@ -774,25 +1034,11 @@ async function countCategoryUses(tx: DbTransaction, actor: Actor, id: string) {
         )!,
       ),
     );
-  // A budget is a standing instruction too, and the docstring above already
-  // promised it would count: a category held only by one is held all the
-  // same. Without this an ordinary edit that moved the last transaction off a
-  // category pruned it, and the composite foreign key took the budget with
-  // it, silently and with nothing in the audit log naming a budget.
-  const [{ count: budgetCount }] = await tx
-    .select({ count: sql<number>`count(*)::int` })
-    .from(budgetPlans)
-    .where(and(eq(budgetPlans.userId, actor.userId), eq(budgetPlans.categoryId, id)));
-  const [{ count: budgetEntryCount }] = await tx
-    .select({ count: sql<number>`count(*)::int` })
-    .from(budgetEntries)
-    .where(and(eq(budgetEntries.userId, actor.userId), eq(budgetEntries.categoryId, id)));
   return {
     transactionCount,
     stagedCount,
     recurrenceCount,
     templateCount,
-    budgetCount: budgetCount + budgetEntryCount,
   };
 }
 
@@ -849,6 +1095,67 @@ export async function deleteCategory(
   });
 }
 
+const categoriesNamedIn = (column: AnyPgColumn) =>
+  sql`jsonb_array_elements_text(
+    jsonb_path_query_array(${column}, '$.**.categoryId ? (@.type() == "string")')
+  )`;
+
+/**
+ * Which of these something still points at, each kind of record asked once.
+ *
+ * Once for all of them, because a file whose category column was the memo
+ * brings a category a row, and `countCategoryUses` for each of a thousand read
+ * a whole ledger a thousand times.
+ *
+ * Two things hold a category here that do not hold it against an explicit
+ * delete, because there somebody asked for it to go. A budget is a figure that
+ * would disappear from a page nobody was looking at. A proposed change is one
+ * nobody can edit, so without the category it names it could never be
+ * committed, only turned down.
+ */
+async function categoriesInUse(tx: DbTransaction, actor: Actor, ids: readonly string[]) {
+  const isOne = sql`in (${sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  )})`;
+  const used = await tx.execute<{ id: string }>(sql`
+    select category_id::text as id from ${transactions}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select category_id::text from ${transactionLegs}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select category_id::text from ${budgetPlans}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select category_id::text from ${budgetEntries}
+    where user_id = ${actor.userId} and category_id ${isOne}
+    union
+    select named.id
+    from ${stagedTransactions}
+    cross join lateral ${categoriesNamedIn(stagedTransactions.draft)} as named (id)
+    where user_id = ${actor.userId} and status = 'staged' and named.id ${isOne}
+    union
+    select named.id
+    from ${recurrences}
+    cross join lateral ${categoriesNamedIn(recurrences.shape)} as named (id)
+    where user_id = ${actor.userId} and named.id ${isOne}
+    union
+    select named.id
+    from ${transactionTemplates}
+    cross join lateral ${categoriesNamedIn(transactionTemplates.draft)} as named (id)
+    where user_id = ${actor.userId} and named.id ${isOne}
+    union
+    select named.id
+    from ${changeProposals}
+    cross join lateral jsonb_array_elements_text(
+      jsonb_path_query_array(${changeProposals.request}, '$.** ? (@.type() == "string")')
+    ) as named (id)
+    where user_id = ${actor.userId} and named.id ${isOne}
+  `);
+  return new Set(used.rows.map((row) => row.id));
+}
+
 /**
  * Removes a category an edit has just left with nothing pointing at it.
  *
@@ -859,9 +1166,8 @@ export async function deleteCategory(
  *
  * Anything still in use survives, templates and recurrences included: the
  * question asked here is nearly the one `deleteCategory` asks, and a category
- * held only by a standing instruction is held all the same. A budget is the one
- * difference: it holds a category here, where nobody asked for anything, and it
- * does not hold one against an explicit delete, where somebody did.
+ * held only by a standing instruction is held all the same. `categoriesInUse`
+ * says where the two part.
  */
 export async function pruneOrphanedCategories(
   tx: DbTransaction,
@@ -872,49 +1178,85 @@ export async function pruneOrphanedCategories(
   if (!unique.length) return [];
 
   await lockCategoryNamespace(tx, actor);
-  const removed: string[] = [];
-  for (const id of unique) {
-    const [before] = await tx
-      .select()
-      .from(categories)
-      .where(and(eq(categories.id, id), eq(categories.userId, actor.userId)))
-      .limit(1);
-    if (!before) continue;
-    const uses = await countCategoryUses(tx, actor, id);
-    if (
-      uses.transactionCount ||
-      uses.stagedCount ||
-      uses.recurrenceCount ||
-      uses.templateCount ||
-      // A budget counts here and deliberately not in `deleteCategory`. Asking
-      // to delete a category is a decision, and the story says plainly that a
-      // budget is never a reason to refuse one: the cascade takes it and that
-      // is the answer. Moving the last transaction off a category is not that
-      // decision, and clearing the category away underneath a budget somebody
-      // set is a figure disappearing from a page nobody was looking at.
-      uses.budgetCount
-    ) {
-      continue;
-    }
-    const deleted = await tx
-      .delete(categories)
-      .where(and(eq(categories.id, id), eq(categories.userId, actor.userId)))
-      .returning({ id: categories.id });
-    if (!deleted.length) continue;
-    await writeAudit(tx, actor, {
+  const used = await categoriesInUse(tx, actor, unique);
+  const orphaned = unique.filter((id) => !used.has(id));
+  if (!orphaned.length) return [];
+  const removed = await tx
+    .delete(categories)
+    .where(and(eq(categories.userId, actor.userId), inArray(categories.id, orphaned)))
+    .returning();
+  await writeAuditMany(
+    tx,
+    actor,
+    removed.map((before) => ({
       entityType: "category",
-      entityId: id,
+      entityId: before.id,
       operation: "delete",
       before: serializeRow(before),
-    });
-    removed.push(id);
-  }
-  return removed;
+    })),
+  );
+  return removed.map((row) => row.id);
+}
+
+/**
+ * Removes the categories a file brought with it, once the last of its rows has
+ * been dropped from the queue.
+ *
+ * Narrower than what an edit clears, because dropping a row files nothing
+ * anywhere else and so says nothing about a category somebody made by hand. Only
+ * one an import created goes, and only while nobody has changed it since.
+ */
+export async function pruneImportedCategories(
+  tx: DbTransaction,
+  actor: Actor,
+  candidateIds: readonly string[],
+) {
+  const unique = [...new Set(candidateIds)];
+  if (!unique.length) return [];
+  await lockCategoryNamespace(tx, actor);
+  const imported = await tx
+    .select({ id: categories.id })
+    .from(categories)
+    .where(
+      and(
+        eq(categories.userId, actor.userId),
+        inArray(categories.id, unique),
+        eq(categories.version, 1),
+        sql`exists (
+          select 1 from ${auditEvents}
+          where ${auditEvents.userId} = ${categories.userId}
+            and ${auditEvents.entityType} = 'category'
+            and ${auditEvents.entityId} = ${categories.id}::text
+            and ${auditEvents.operation} in ('create_from_csv', 'create_from_statement')
+        )`,
+      ),
+    );
+  return pruneOrphanedCategories(
+    tx,
+    actor,
+    imported.map((row) => row.id),
+  );
 }
 
 function mergedCategoryKind(rows: CategoryRow[]) {
   const kinds = new Set(rows.map((row) => row.kind));
   return kinds.size === 1 ? rows[0]!.kind : "both";
+}
+
+/**
+ * A stored draft or shape with every source category in it renamed to the
+ * target, on the entry itself and on each of its legs.
+ *
+ * It rewrites the text because Citus refuses the other way: taking `legs` apart
+ * and putting it back needs `jsonb_agg`, which is not immutable, and inside a
+ * CASE that is an error. The text of a jsonb value is written one way only, and
+ * a quote inside one of its strings is escaped, so a note that spells this out
+ * is not matched. A `categoryId` of null or none is not either, which keeps a
+ * split from gaining a category of its own.
+ */
+function recategorized(column: AnyPgColumn, sourceIds: string[], targetId: string) {
+  const named = `"categoryId": "(${sourceIds.join("|")})"`;
+  return sql`regexp_replace(${column}::text, ${named}, ${`"categoryId": "${targetId}"`}, 'g')::jsonb`;
 }
 
 /**
@@ -929,6 +1271,55 @@ export type CategoryMergeResult = {
   mergedSourceCategoryIds: string[];
   updatedTransactionCount: number;
   updatedStagedTransactionCount: number;
+};
+
+const listOf = (ids: readonly string[]) =>
+  sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+
+const filedUnder = (actor: Actor, ids: readonly string[]) => ({
+  entries: and(
+    eq(transactions.userId, actor.userId),
+    or(
+      inArray(transactions.categoryId, [...ids]),
+      // The person said again and not the entry's own column, which a cluster
+      // does not see as one shard's inside an `or`.
+      sql`exists (
+        select 1 from transaction_leg l
+        where l.user_id = ${actor.userId}
+          and l.transaction_id = ${transactions.id}
+          and l.category_id in (${listOf(ids)})
+      )`,
+    ),
+  ),
+  waiting: and(
+    eq(stagedTransactions.userId, actor.userId),
+    or(
+      inArray(sql<string>`${stagedTransactions.draft} ->> 'categoryId'`, [...ids]),
+      sql`exists (
+        select 1
+        from jsonb_array_elements(
+          case
+            when jsonb_typeof(${stagedTransactions.draft} -> 'legs') = 'array'
+              then ${stagedTransactions.draft} -> 'legs'
+            else '[]'::jsonb
+          end
+        ) as leg
+        where leg ->> 'categoryId' in (${listOf(ids)})
+      )`,
+    ),
+  ),
+});
+
+/** A category can be on every entry there is, and one transaction refiles them all. */
+export const expectFiled = async (actor: Actor, ids: readonly string[]) => {
+  const { entries, waiting } = filedUnder(actor, ids);
+  expectRows(
+    (await getDb().$count(transactions, entries)) +
+      (await getDb().$count(stagedTransactions, waiting)),
+  );
 };
 
 export async function mergeCategories(
@@ -962,6 +1353,8 @@ export async function mergeCategories(
     sourceCategoryIds,
     targetCategoryId: parsed.targetCategoryId,
   };
+
+  if (!transaction) await expectFiled(actor, sourceCategoryIds);
 
   return withTransaction(transaction, async (tx) => {
     if (parsed.idempotencyKey !== undefined) {
@@ -1009,74 +1402,47 @@ export async function mergeCategories(
       return source;
     });
 
-    const transactionRowsBefore = await tx
-      .select()
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, actor.userId),
-          inArray(transactions.categoryId, sourceCategoryIds),
-        ),
-      )
-      .orderBy(transactions.id)
-      .for("update");
+    const sourceIdList = listOf(sourceCategoryIds);
     // A split files its money by leg, so the rows answering to a merged
     // category are found through the legs as well as through the column. A leg
     // still pointing at a source when the delete below runs breaks its foreign
     // key, taking the whole merge with it.
-    const sourceIdList = sql.join(
-      sourceCategoryIds.map((id) => sql`${id}`),
-      sql`, `,
-    );
-    const legTransactionRowsBefore = await tx
+    //
+    // Both at once and in id order, as a mass delete and a payee merge take the
+    // same rows, or each could hold one the other is waiting for.
+    const { entries, waiting } = filedUnder(actor, sourceCategoryIds);
+    const rowsBefore = await tx
       .select()
       .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, actor.userId),
-          sql`exists (
-            select 1 from transaction_leg l
-            where l.user_id = ${transactions.userId}
-              and l.transaction_id = ${transactions.id}
-              and l.category_id in (${sourceIdList})
-          )`,
-        ),
-      )
+      .where(entries)
       .orderBy(transactions.id)
       .for("update");
+    // A split never has a category of its own, so a row is in one of these.
+    const [transactionRowsBefore, legTransactionRowsBefore] = [
+      rowsBefore.filter((row) => row.categoryId !== null),
+      rowsBefore.filter((row) => row.categoryId === null),
+    ];
+    // Read before the rewrite, for the audit entries below: the label on a leg
+    // is all a merge changes about most splits, and no column of the row says so.
+    const legsBefore = await legsByTransaction(
+      tx,
+      actor,
+      legTransactionRowsBefore.map((row) => row.id),
+    );
     // Both sets, because a merge rewrites the column on one and the legs on the
     // other, and both bump the parent transaction's version. A row on a frozen
-    // account may not change, and the merge is refused whole rather than
-    // applied to the rest: half a merge leaves two categories where it reports
-    // one.
+    // account, or with a part in one, may not change, and the merge is refused
+    // whole rather than applied to the rest: half a merge leaves two categories
+    // where it reports one.
     assertAccountsWritable(
       await accountFreeze(tx, actor),
-      [...transactionRowsBefore, ...legTransactionRowsBefore].flatMap((row) =>
-        [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-      ),
+      rowsBefore.flatMap((row) => heldAccountIds(row, legsBefore.get(row.id))),
+      sourceCategoryIds.length > 1 ? "categories" : undefined,
     );
     const stagedRowsBefore = await tx
       .select()
       .from(stagedTransactions)
-      .where(
-        and(
-          eq(stagedTransactions.userId, actor.userId),
-          or(
-            inArray(sql<string>`${stagedTransactions.draft} ->> 'categoryId'`, sourceCategoryIds),
-            sql`exists (
-              select 1
-              from jsonb_array_elements(
-                case
-                  when jsonb_typeof(${stagedTransactions.draft} -> 'legs') = 'array'
-                    then ${stagedTransactions.draft} -> 'legs'
-                  else '[]'::jsonb
-                end
-              ) as leg
-              where leg ->> 'categoryId' in (${sourceIdList})
-            )`,
-          )!,
-        ),
-      )
+      .where(waiting)
       .orderBy(stagedTransactions.id)
       .for("update");
 
@@ -1113,7 +1479,7 @@ export async function mergeCategories(
           )
           .returning()
       : [];
-    let updatedLegTransactions: typeof legTransactionRowsBefore = [];
+    const updatedLegTransactions: typeof legTransactionRowsBefore = [];
     if (legTransactionRowsBefore.length) {
       await tx
         .update(transactionLegs)
@@ -1127,62 +1493,36 @@ export async function mergeCategories(
       // The version has to move with the label. A mass edit describes the set
       // it is about to change by id and version, so a leg relabeled underneath
       // one would leave that description agreeing about a row that changed.
-      updatedLegTransactions = await tx
-        .update(transactions)
-        .set({
-          version: sql`${transactions.version} + 1`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(transactions.userId, actor.userId),
-            inArray(
-              transactions.id,
-              legTransactionRowsBefore.map((row) => row.id),
-            ),
-          ),
-        )
-        .returning();
+      // A batch of rows to a statement, here and for the queue below, because a
+      // category can be on every row ever imported and one takes 65,535 values.
+      for (const chunk of chunksOf(legTransactionRowsBefore)) {
+        updatedLegTransactions.push(
+          ...(await tx
+            .update(transactions)
+            .set({
+              version: sql`${transactions.version} + 1`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(transactions.userId, actor.userId),
+                inArray(
+                  transactions.id,
+                  chunk.map((row) => row.id),
+                ),
+              ),
+            )
+            .returning()),
+        );
+      }
     }
-    const updatedStages = stagedRowsBefore.length
-      ? await tx
+    const updatedStages: typeof stagedRowsBefore = [];
+    for (const chunk of chunksOf(stagedRowsBefore)) {
+      updatedStages.push(
+        ...(await tx
           .update(stagedTransactions)
           .set({
-            // The column is rewritten only when it actually names a source.
-            // Keying that off key-presence instead would rewrite a split, whose
-            // categoryId the form posts as an explicit null: jsonb_set's
-            // create_missing only skips a key that is ABSENT, not one that is
-            // null, and a draft carrying both a category and legs can never be
-            // committed.
-            draft: sql`
-              case
-                when ${stagedTransactions.draft} ->> 'categoryId' in (${sourceIdList})
-                  then jsonb_set(
-                    ${stagedTransactions.draft},
-                    '{categoryId}',
-                    to_jsonb(${target.id}::text),
-                    true
-                  )
-                when jsonb_typeof(${stagedTransactions.draft} -> 'legs') = 'array'
-                  then jsonb_set(
-                    ${stagedTransactions.draft},
-                    '{legs}',
-                    (
-                      select coalesce(jsonb_agg(
-                        case
-                          when leg ->> 'categoryId' in (${sourceIdList})
-                            then jsonb_set(leg, '{categoryId}', to_jsonb(${target.id}::text), true)
-                          else leg
-                        end
-                        order by position
-                      ), '[]'::jsonb)
-                      from jsonb_array_elements(${stagedTransactions.draft} -> 'legs')
-                        with ordinality as elements(leg, position)
-                    ),
-                    true
-                  )
-                else ${stagedTransactions.draft}
-              end`,
+            draft: recategorized(stagedTransactions.draft, sourceCategoryIds, target.id),
             version: sql`${stagedTransactions.version} + 1`,
             updatedAt: new Date(),
           })
@@ -1191,12 +1531,31 @@ export async function mergeCategories(
               eq(stagedTransactions.userId, actor.userId),
               inArray(
                 stagedTransactions.id,
-                stagedRowsBefore.map((row) => row.id),
+                chunk.map((row) => row.id),
               ),
             ),
           )
-          .returning()
-      : [];
+          .returning()),
+      );
+    }
+
+    // And what an entry said before it was joined into a transfer, which is
+    // where undoing the join looks. It is never a split.
+    await tx
+      .update(stagedTransactions)
+      .set({
+        joinedDraft: recategorized(stagedTransactions.joinedDraft, sourceCategoryIds, target.id),
+      })
+      .where(
+        and(
+          eq(stagedTransactions.userId, actor.userId),
+          eq(stagedTransactions.status, "joined"),
+          inArray(
+            sql<string>`${stagedTransactions.joinedDraft} ->> 'categoryId'`,
+            sourceCategoryIds,
+          ),
+        ),
+      );
 
     // A standing instruction is a reference too, and one that keeps producing
     // rows after the merge. Left naming a hard-deleted id it would propose a
@@ -1235,35 +1594,7 @@ export async function mergeCategories(
     const updatedRecurrences = await tx
       .update(recurrences)
       .set({
-        shape: sql`
-          case
-            when ${recurrences.shape} ->> 'categoryId' in (${sourceIdList})
-              then jsonb_set(
-                ${recurrences.shape},
-                '{categoryId}',
-                to_jsonb(${target.id}::text),
-                true
-              )
-            when jsonb_typeof(${recurrences.shape} -> 'legs') = 'array'
-              then jsonb_set(
-                ${recurrences.shape},
-                '{legs}',
-                (
-                  select coalesce(jsonb_agg(
-                    case
-                      when leg ->> 'categoryId' in (${sourceIdList})
-                        then jsonb_set(leg, '{categoryId}', to_jsonb(${target.id}::text), true)
-                      else leg
-                    end
-                    order by position
-                  ), '[]'::jsonb)
-                  from jsonb_array_elements(${recurrences.shape} -> 'legs')
-                    with ordinality as elements(leg, position)
-                ),
-                true
-              )
-            else ${recurrences.shape}
-          end`,
+        shape: recategorized(recurrences.shape, sourceCategoryIds, target.id),
         updatedAt: new Date(),
       })
       .where(
@@ -1312,35 +1643,7 @@ export async function mergeCategories(
       ? await tx
           .update(transactionTemplates)
           .set({
-            draft: sql`
-              case
-                when ${transactionTemplates.draft} ->> 'categoryId' in (${sourceIdList})
-                  then jsonb_set(
-                    ${transactionTemplates.draft},
-                    '{categoryId}',
-                    to_jsonb(${target.id}::text),
-                    true
-                  )
-                when jsonb_typeof(${transactionTemplates.draft} -> 'legs') = 'array'
-                  then jsonb_set(
-                    ${transactionTemplates.draft},
-                    '{legs}',
-                    (
-                      select coalesce(jsonb_agg(
-                        case
-                          when leg ->> 'categoryId' in (${sourceIdList})
-                            then jsonb_set(leg, '{categoryId}', to_jsonb(${target.id}::text), true)
-                          else leg
-                        end
-                        order by position
-                      ), '[]'::jsonb)
-                      from jsonb_array_elements(${transactionTemplates.draft} -> 'legs')
-                        with ordinality as elements(leg, position)
-                    ),
-                    true
-                  )
-                else ${transactionTemplates.draft}
-              end`,
+            draft: recategorized(transactionTemplates.draft, sourceCategoryIds, target.id),
             updatedAt: new Date(),
           })
           .where(
@@ -1512,11 +1815,17 @@ export async function mergeCategories(
       [...updatedTransactions, ...updatedLegTransactions].map((row) => row.id),
     ).size;
 
+    const legsAfter = (id: string) =>
+      (legsBefore.get(id) ?? []).map((leg) =>
+        leg.categoryId && sourceCategoryIds.includes(leg.categoryId)
+          ? { ...leg, categoryId: target.id }
+          : leg,
+      );
     const transactionBeforeById = new Map(
       [...transactionRowsBefore, ...legTransactionRowsBefore].map((row) => [row.id, row]),
     );
     const stagedBeforeById = new Map(stagedRowsBefore.map((row) => [row.id, row]));
-    // The merge itself is set-based: every update above is one statement. The
+    // The merge itself is set-based: a statement a batch at the most. The
     // audit trail it leaves has one row per affected transaction, and writing
     // those one insert at a time made a merge of a well-used category cost
     // tens of thousands of sequential round trips more than the merge did.
@@ -1525,8 +1834,11 @@ export async function mergeCategories(
         entityType: "transaction",
         entityId: updated.id,
         operation: "category_merge",
-        before: auditedRow(transactionBeforeById.get(updated.id)),
-        after: auditedRow(updated),
+        before: auditedTransaction(
+          transactionBeforeById.get(updated.id)!,
+          legsBefore.get(updated.id) ?? [],
+        ),
+        after: auditedTransaction(updated, legsAfter(updated.id)),
       })),
       ...updatedStages.map((updated) => ({
         entityType: "staged_transaction",

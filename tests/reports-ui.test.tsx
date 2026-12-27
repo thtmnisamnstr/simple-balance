@@ -230,6 +230,12 @@ describe("the axis a chart is read against", () => {
 // with `new Set` collapses a duplicated dark palette back to ten and passes while
 // two definitions of the palette exist, which is the drift that mattered.
 
+/** What was asked for a report, beside the accounts and filters its bar reads. */
+const reportRequests = () =>
+  (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+    .map((call) => String(call[0]))
+    .filter((url) => url.startsWith("/api/v1/reports/"));
+
 describe("the reports page", () => {
   it("draws every figure as text as well as in the chart", async () => {
     stub();
@@ -262,6 +268,29 @@ describe("the reports page", () => {
       "Feb 2026",
       "Mar 2026",
     ]);
+  });
+
+  /**
+   * The figure under "Jan 1" was the balance on the 31st, so somebody checking a
+   * statement read the wrong day.
+   */
+  it("dates a balance by the day it is the balance on", async () => {
+    stub({
+      ...report,
+      bucket: "week",
+      buckets: [
+        { start: "2026-01-05", end: "2026-01-11" },
+        { start: "2026-01-12", end: "2026-01-18" },
+        { start: "2026-01-19", end: "2026-01-22" },
+      ],
+    });
+    renderReports();
+    await screen.findByRole("rowheader", { name: "Checking" });
+    const headed = screen.getAllByRole("columnheader").map((cell) => cell.textContent);
+    expect(headed).toEqual(["Account", "Jan 11, 2026", "Jan 18, 2026", "Jan 22, 2026", "Closing"]);
+    expect(
+      [...document.querySelectorAll(".chart-axis-x span")].map((node) => node.textContent),
+    ).toEqual(["Jan 11", "Jan 18", "Jan 22"]);
   });
 
   /**
@@ -311,7 +340,7 @@ describe("the reports page", () => {
     stub();
     renderReports("/reports/net-worth?preset=custom&start=2026-01-01&end=2026-03-31");
     await screen.findByRole("rowheader", { name: "Checking" });
-    const called = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    const called = reportRequests()[0]!;
     expect(called).toContain("/api/v1/reports/net-worth");
     expect(called).toContain("start=2026-01-01");
     expect(called).toContain("end=2026-03-31");
@@ -360,8 +389,7 @@ describe("the reports page", () => {
     stub();
     renderReports("/reports/not-a-report");
     await screen.findByRole("rowheader", { name: "Checking" });
-    const called = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
-    expect(called).toContain("/api/v1/reports/net-worth");
+    expect(reportRequests()[0]).toContain("/api/v1/reports/net-worth");
   });
 
   it("shows a single-column report as a table with no chart", async () => {
@@ -433,10 +461,101 @@ describe("the reports page", () => {
     });
     renderReports("/reports/categories");
     // An exact name: the exclude menu is a cell of its own after Total, so
-    // nothing joins the row header's name any more.
-    await screen.findByRole("rowheader", { name: "Salary" });
-    expect(screen.getByRole("rowheader", { name: "Total filed" })).toBeInTheDocument();
+    // nothing joins the row header's name but the side the row is on. Both
+    // sides are amounts, and nothing else on the page told them apart.
+    await screen.findByRole("rowheader", { name: "Salary (income)" });
+    expect(screen.getByRole("rowheader", { name: "Rent (expense)" })).toBeInTheDocument();
+    const sum = (name: string) =>
+      within(screen.getByRole("rowheader", { name }).closest("tr")!)
+        .getAllByRole("cell")
+        .slice(0, -1)
+        .map((cell) => cell.textContent);
+    expect(sum("Total income")).toEqual(["$3,000.00", "$3,000.00", "$3,000.00", "$9,000.00"]);
+    expect(sum("Total spending")).toEqual(["$1,200.00", "$1,200.00", "$1,200.00", "$3,600.00"]);
     expect(screen.queryByRole("rowheader", { name: "Net" })).toBeNull();
+  });
+
+  it("does not mark a debt as an overdraft, and still marks an overdraft", async () => {
+    const line = (key: string, label: string, kind: string, value: string) => ({
+      key,
+      label,
+      kind,
+      archived: false,
+      values: [value],
+      total: value,
+    });
+    stub({
+      ...report,
+      report: "trial-balance",
+      buckets: [report.buckets[0]!],
+      currencies: [
+        {
+          currency: "USD",
+          rows: [
+            line("a1", "Checking", "checking", "-20.00"),
+            line("a2", "Visa", "credit_card", "-713.60"),
+            line("a3", "Income USD", "system:income", "-500.00"),
+          ],
+          totals: ["-1233.60"],
+        },
+      ],
+    });
+    renderReports("/reports/trial-balance");
+    const figure = async (name: string) =>
+      within((await screen.findByRole("rowheader", { name })).closest("tr")!).getAllByRole(
+        "cell",
+      )[0]!;
+    expect(await figure("Checking")).toHaveClass("money-negative");
+    // The sign stays. What goes is the color that says something is wrong.
+    expect(await figure("Visa")).toHaveTextContent("-$713.60");
+    expect(await figure("Visa")).not.toHaveClass("money-negative");
+    expect(await figure("Income USD")).not.toHaveClass("money-negative");
+    // The ledger's own accounts have no page, so nothing offers one.
+    expect(screen.queryByRole("link", { name: "Income USD" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Visa" })).toBeInTheDocument();
+  });
+
+  it("says the trial balance lists every account, and what its total is for", async () => {
+    stub({ ...report, report: "trial-balance" });
+    renderReports("/reports/trial-balance");
+    expect(
+      await screen.findByRole("rowheader", { name: "Total, zero when the books are whole" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Archived accounts are always listed here/)).toBeInTheDocument();
+    expect(screen.queryByText(/are left out of the list/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Total held")).not.toBeInTheDocument();
+  });
+
+  /**
+   * A range after today is empty whatever is chosen, and the page offered the
+   * archived accounts box as the way out of it.
+   */
+  it("says a report stops at today where every day asked for is after it", async () => {
+    stub({
+      ...report,
+      range: { start: "2027-01-01", end: "2027-03-31" },
+      asOf: "2026-12-26",
+      buckets: [],
+      currencies: [],
+    });
+    const dates = "?preset=custom&start=2027-01-01&end=2027-03-31";
+    for (const view of ["net-worth", "year-summary"]) {
+      renderReports(`/reports/${view}${dates}`);
+      expect(
+        await screen.findByRole("heading", { name: "These dates are still to come" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/stops at today, Dec 26, 2026/)).toBeInTheDocument();
+      expect(screen.queryByText(/turn on Include archived/i)).not.toBeInTheDocument();
+      if (view === "year-summary") break;
+      cleanup();
+      stub({
+        ...report,
+        range: { start: "2027-01-01", end: "2027-03-31" },
+        asOf: "2026-12-26",
+        buckets: [],
+        currencies: [],
+      });
+    }
   });
 
   it("asks for archived accounts through the URL, and says what that changed", async () => {
@@ -483,7 +602,9 @@ describe("the reports page", () => {
       }),
     );
     renderReports();
-    expect(await screen.findByText("Bucket is not valid")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Your report did not load. Bucket is not valid"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Nothing to report yet")).toBeNull();
   });
 
@@ -572,7 +693,7 @@ describe("excluding categories from the categories report", () => {
     // what is on screen.
     expect(screen.queryByRole("rowheader", { name: /Rent/ })).not.toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: /Food/ })).toBeInTheDocument();
-    const footer = screen.getByRole("rowheader", { name: "Total filed" }).closest("tr")!;
+    const footer = screen.getByRole("rowheader", { name: "Total spending" }).closest("tr")!;
     expect(footer).toHaveTextContent("$100.00");
     expect(footer).not.toHaveTextContent("$1,000.00");
     // The bold Total column has its sum in the footer too, of the rows on
@@ -582,7 +703,7 @@ describe("excluding categories from the categories report", () => {
     const totalColumn = cells.at(-2)!;
     expect(totalColumn).toHaveTextContent(/^\$300\.00$/);
     // And the menu is the row's last cell, as on every other table (9.8).
-    const food = screen.getByRole("rowheader", { name: "Food" }).closest("tr")!;
+    const food = screen.getByRole("rowheader", { name: "Food (expense)" }).closest("tr")!;
     expect(within(food).getAllByRole("cell").at(-1)).toContainElement(
       within(food).getByRole("button", { name: "Actions for Food" }),
     );
@@ -590,7 +711,7 @@ describe("excluding categories from the categories report", () => {
     // Named where it can be undone, and undone.
     fireEvent.click(screen.getByRole("button", { name: "Put Rent back" }));
     expect(await screen.findByRole("rowheader", { name: /Rent/ })).toBeInTheDocument();
-    const restored = screen.getByRole("rowheader", { name: "Total filed" }).closest("tr")!;
+    const restored = screen.getByRole("rowheader", { name: "Total spending" }).closest("tr")!;
     expect(restored).toHaveTextContent("$1,000.00");
   });
 

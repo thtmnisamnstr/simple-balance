@@ -2,16 +2,17 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Report } from "../src/client/api.js";
+import { BarChart, ChartLegend, LineChart } from "../src/client/charts.js";
 import ReportsPage from "../src/client/pages/ReportsPage.js";
 import { BrowserRouter, Route, Routes } from "../src/client/router.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 import { sourceFiles } from "./support/source.js";
 
 /**
- * The two things `web.md` section 11 says about charts and does not check.
+ * What `web.md` section 11 says about charts and a program can check.
  *
  * 11.4, every chart ships its table: "*Not checked mechanically.* A test
  * asserting a table alongside every chart component is structural and worth
@@ -244,5 +245,93 @@ describe("a series keeps its color when the visible set shrinks", () => {
       "chart-series-2",
       "chart-series-3",
     ]);
+  });
+});
+
+/**
+ * The colors ran out at ten and were dealt round again, so a categories chart of
+ * thirty-seven drew three or four categories in each, every bar a sliver.
+ */
+describe("a chart of more series than there are colors", () => {
+  const many = Array.from({ length: 37 }, (_, at) => ({
+    key: `c${at}`,
+    label: `Category ${at + 1}`,
+    values: ["1.10", "0.000000000000000001"],
+  }));
+  const buckets = [
+    { start: "2025-01-01", end: "2025-12-31" },
+    { start: "2026-01-01", end: "2026-12-31" },
+  ];
+  const chart = { buckets, currency: "USD", title: "Categories", bucket: "year" as const };
+  const legend = () =>
+    [...document.querySelectorAll(".chart-legend li")].map((item) => item.textContent);
+  const classes = (selector: string) =>
+    new Set([...document.querySelectorAll(selector)].map((mark) => mark.classList[1]));
+
+  it("draws ten of them and the rest as one, and gives no two a color", () => {
+    render(
+      <>
+        <BarChart {...chart} series={many} />
+        <ChartLegend series={many} />
+      </>,
+    );
+    expect(legend()).toEqual([
+      ...many.slice(0, 10).map((entry) => entry.label),
+      "Other (27 added together)",
+    ]);
+    expect(classes(".chart-swatch").size).toBe(11);
+    expect(document.querySelectorAll("rect.chart-bar")).toHaveLength(22);
+    expect(classes("rect.chart-bar")).toEqual(classes(".chart-swatch"));
+    // Twenty-seven lots of 1.10, which is what the axis has to make room for.
+    expect(document.querySelector("figcaption")).toHaveTextContent("$0.00 to $29.70");
+  });
+
+  it("adds up the same ones when one of the ten is left out of the view", () => {
+    const series = many
+      .map((entry, paint) => ({ ...entry, paint }))
+      .filter((entry) => entry.key !== "c2");
+    render(<LineChart {...chart} series={series} />);
+    expect(classes("polyline.chart-line").size).toBe(10);
+    expect(classes("polyline.chart-line")).not.toContain("chart-series-2");
+    expect(document.querySelector("figcaption")).toHaveTextContent("$0.00 to $29.70");
+  });
+
+  it("names an eleventh on its own, because there is nothing to add it to", () => {
+    render(<ChartLegend series={many.slice(0, 11)} />);
+    expect(legend().at(-1)).toBe("Category 11");
+  });
+});
+
+/**
+ * The paper is half as wide as the screen, and the page is laid out for it after
+ * the last script has run, so twelve dates measured for one ran into each other
+ * on the other. This is as far as jsdom goes: it lays nothing out.
+ */
+describe("a chart on paper", () => {
+  const buckets = Array.from({ length: 12 }, (_, at) => {
+    const month = String(at + 1).padStart(2, "0");
+    return { start: `2025-${month}-01`, end: `2025-${month}-28` };
+  });
+  const dates = () => document.querySelectorAll(".chart-axis-x span").length;
+
+  it("names fewer periods before the browser lays the page out, and all of them after", () => {
+    render(
+      <BarChart
+        buckets={buckets}
+        bucket="month"
+        currency="USD"
+        title="Net worth"
+        series={[{ key: "a", label: "Checking", values: buckets.map(() => "1") }]}
+      />,
+    );
+    expect(dates()).toBe(12);
+    // Not wrapped in `act`: the browser takes the page as it is when the
+    // listener returns, so a change React would make later is not on it.
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(dates()).toBe(6);
+    act(() => {
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    expect(dates()).toBe(12);
   });
 });

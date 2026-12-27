@@ -16,7 +16,12 @@ import { renamedRoutes } from "./support/routes.js";
 describe("ids taken out of the URL", () => {
   it("never reaches a query straight from the path", async () => {
     const source = await readFile(new URL("../src/server/api.ts", import.meta.url), "utf8");
-    const raw = [...source.matchAll(/c\.req\.param\("(\w+)"\)/g)].map((match) => match[1]!);
+    // The one place an id is read, which is what checks it.
+    const reader = /const pathId = [^;]*uuidPathSchema\.parse\([^;]*;/;
+    expect(source).toMatch(reader);
+    const raw = [...source.replace(reader, "").matchAll(/c\.req\.param\("(\w+)"\)/g)].map(
+      (match) => match[1]!,
+    );
     // clientId is an OAuth client identifier rather than a uuid, and the route
     // that takes it compares it as text. report names one of a closed set and
     // is parsed against that set at the boundary, so neither reaches a cast.
@@ -35,7 +40,6 @@ describe("ids taken out of the URL", () => {
       (match) => !renamed.has(`${match[1]!.toUpperCase()} ${match[2]}`),
     );
     expect(idRoutes.length).toBeGreaterThan(10);
-    expect(source).toContain("uuidPathSchema");
     expect(source.match(/pathId\(c/g)?.length).toBeGreaterThanOrEqual(idRoutes.length);
   });
 });

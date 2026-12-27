@@ -140,7 +140,9 @@ const subscribe = async (
       scheduledPriceId: null,
       scheduledAt: null,
       pastDueSince: null,
-      syncedAt: new Date(),
+      // A second ago. A read of Stripe has to be newer than the one stored, and
+      // on a fast machine the one a test makes next lands in this millisecond.
+      syncedAt: new Date(Date.now() - 1000),
       ...over,
     });
 };

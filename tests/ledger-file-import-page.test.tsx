@@ -146,12 +146,15 @@ function renderImport(partLimits?: LedgerFilePartLimits) {
 const NAME = "simple-balance-2026-10-25.json";
 
 /** Choose a file the way the drop zone's input would be given one. */
-function choose(contents: Json | string, name = NAME) {
+function choose(contents: Json | string | Uint8Array<ArrayBuffer>, name = NAME) {
   const input = document.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error("no file input");
-  const text = typeof contents === "string" ? contents : JSON.stringify(contents);
+  const written =
+    typeof contents === "string" || contents instanceof Uint8Array
+      ? contents
+      : JSON.stringify(contents);
   fireEvent.change(input, {
-    target: { files: [new File([text], name, { type: "application/json" })] },
+    target: { files: [new File([written], name, { type: "application/json" })] },
   });
 }
 
@@ -180,11 +183,11 @@ describe("the section", () => {
     render(
       <QueryClientProvider client={client}>
         <BrowserRouter>
-          <ImportPage />
+          <ImportPage defaultCurrency="USD" />
         </BrowserRouter>
       </QueryClientProvider>,
     );
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     const file = screen.getByRole("region", { name: "Import a Simple Balance file" });
     const exported = screen.getByRole("region", { name: "Export a Simple Balance file" });
     expect(csv.compareDocumentPosition(file)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -231,6 +234,19 @@ describe("a file the browser refuses", () => {
 });
 
 describe("checking the file", () => {
+  it.each([
+    ["Windows-1252", (text: string) => Buffer.from(text.replaceAll("€", "\x80"), "latin1")],
+    ["UTF-16", (text: string) => Buffer.from(`\ufeff${text}`, "utf16le")],
+  ])("keeps the accents of one an editor saved again as %s", async (_name, written) => {
+    const { previews } = stubServer({ facts: factsOf() });
+    renderImport();
+    const file = wholeLedger();
+    (file.entries as Json[])[0]!.payee = "Café Müller";
+    choose(new Uint8Array(written(JSON.stringify(file))));
+    await checked();
+    expect(previews).toEqual(partsOf(file));
+  });
+
   it("previews every part in order, says which part it is on, and plans the whole file", async () => {
     let release: () => void = () => {};
     const { previews } = stubServer({
@@ -311,6 +327,35 @@ describe("checking the file", () => {
     );
     // Nothing needs deciding, so the button is ready.
     expect(addButton()).toBeEnabled();
+  });
+
+  it("says what becomes of the balances an account was reconciled to, either way in", async () => {
+    stubServer({ facts: qualifying(factsOf()) });
+    renderImport();
+    const file = wholeLedger() as { accounts: Json[] };
+    const stated = {
+      kind: "stated",
+      statementBalance: "1000",
+      finishedAt: "2026-02-01T09:00:00.000Z",
+    };
+    file.accounts[0]!.reconciliations = [
+      { ...stated, statementDate: "2026-01-31" },
+      { ...stated, statementDate: "2026-02-28" },
+    ];
+    choose(file);
+    await screen.findByRole("button", { name: "Import this file" });
+    fireEvent.click(screen.getByRole("radio", { name: "Add it to this ledger" }));
+    expect(
+      screen.getByText(
+        "2 balances reconciled or set where the file came from are not added, because the transactions they were made of wait in Staged.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Move it into this ledger" }));
+    expect(
+      screen.getByText(
+        "2 balances reconciled or set where the file came from come too, with what was ticked.",
+      ),
+    ).toBeVisible();
   });
 
   it("says how many transactions are already here, and skips them", async () => {
@@ -761,6 +806,76 @@ describe("settings", () => {
     expect(adds[0]!.body.preferences).toBe("keep");
   });
 
+  it("say so where all that differs is whether categories are suggested", async () => {
+    stubServer({
+      facts: factsOf(
+        {},
+        {
+          preferences: {
+            chosen: true,
+            timezone: "Europe/Berlin",
+            defaultCurrency: "EUR",
+            theme: "system",
+          },
+        },
+      ),
+    });
+    renderImport();
+    const file = wholeLedger();
+    choose({ ...file, preferences: { ...file.preferences!, suggestCategories: false } });
+    await checked();
+    const radios = within(
+      screen.getByRole("radiogroup", { name: "Regional defaults and appearance" }),
+    ).getAllByRole("radio");
+    expect(radios.map((radio) => radio.closest("label")!.textContent)).toEqual([
+      "Use the file's: Europe/Berlin · EUR · Follow my system · Suggested categories off",
+      "Keep this copy's: Europe/Berlin · EUR · Follow my system · Suggested categories on",
+    ]);
+  });
+
+  it("say the day months start on in both, and from when, where the two are not the same", async () => {
+    const days = [
+      { firstMonth: "2026-02-01", day: 10 },
+      { firstMonth: "2026-06-01", day: 25 },
+    ];
+    const radios = async (monthStarts?: typeof days, defaultCurrency = "EUR") => {
+      const here = {
+        chosen: true,
+        timezone: "Europe/Berlin",
+        defaultCurrency,
+        theme: "system" as const,
+        ...(monthStarts ? { monthStarts } : {}),
+      };
+      stubServer({ facts: factsOf({}, { preferences: here }) });
+      renderImport();
+      const file = wholeLedger();
+      choose({
+        ...file,
+        preferences: {
+          ...file.preferences!,
+          monthStarts: days,
+        },
+      });
+      await checked();
+      return within(screen.getByRole("radiogroup", { name: "Regional defaults and appearance" }))
+        .getAllByRole("radio")
+        .map((radio) => radio.closest("label")!.textContent!.split(" · ").at(-1));
+    };
+    expect(await radios()).toEqual([
+      "Months start on day 25 from May 25, 2026",
+      "Months start on day 1",
+    ]);
+    cleanup();
+    // The same day and not the same months, so the day alone would read alike.
+    expect(await radios([{ firstMonth: "2026-03-01", day: 25 }])).toEqual([
+      "Months start on day 25 from May 25, 2026",
+      "Months start on day 25 from Feb 25, 2026",
+    ]);
+    cleanup();
+    // Where it is the currency that differs, the months are left out of it.
+    for (const said of await radios(days, "JPY")) expect(said).not.toContain("Months start");
+  });
+
   it("are taken from the file where this copy never chose, and the page says so", async () => {
     const { adds } = stubServer({ facts: factsOf() });
     renderImport();
@@ -969,6 +1084,37 @@ describe("an add that stops", () => {
     expect(adds.map(({ body }) => body.part.index)).toEqual([1, 2, 2, 3]);
     expect(adds[2]!.body.idempotencyKey).toBe(adds[1]!.body.idempotencyKey);
     expect(adds[2]!.raw).toEqual(adds[1]!.raw);
+  });
+
+  it("says how much of a part is in where it stopped part-way, in the server's own words", async () => {
+    const facts = factsOf();
+    const message =
+      "Something went wrong here. 500 of 900 rows of this part are in Staged. Try again to finish it.";
+    stubServer({
+      facts,
+      answer: (body) =>
+        body.part.index === 2
+          ? Response.json(
+              {
+                error: {
+                  code: "INTERNAL_ERROR",
+                  message,
+                  details: { written: 500, unwritten: 400 },
+                },
+              },
+              { status: 500 },
+            )
+          : Response.json(resultFor(body, facts)),
+    });
+    renderImport(SMALL);
+    choose(wholeLedger());
+    await checked();
+    fireEvent.click(addButton());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`${message} Part 1 of 3 is in.`);
+    expect(alert).not.toHaveTextContent("was written");
+    expect(alert).not.toHaveTextContent("connection");
+    expect(screen.getByRole("button", { name: "Try part 2 of 3 again" })).toBeEnabled();
   });
 
   it("claims nothing about a part whose answer never came", async () => {

@@ -1,5 +1,7 @@
 import { createContext, type ReactNode, useContext, useSyncExternalStore } from "react";
+import type { MonthStarts } from "../shared/periods.js";
 import { calendarDayIn } from "../shared/recurrence-dates.js";
+import { MonthStartsProvider } from "./month-starts.js";
 
 const TimezoneContext = createContext<string | null>(null);
 
@@ -7,14 +9,24 @@ function browserTimezone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
+/**
+ * Where somebody lives and the days their months start on, given together
+ * because it takes both to say which month it is.
+ */
 export function TimezoneProvider({
   timezone,
+  monthStarts,
   children,
 }: {
   timezone: string;
+  monthStarts?: MonthStarts | undefined;
   children: ReactNode;
 }) {
-  return <TimezoneContext.Provider value={timezone}>{children}</TimezoneContext.Provider>;
+  return (
+    <TimezoneContext.Provider value={timezone}>
+      <MonthStartsProvider monthStarts={monthStarts}>{children}</MonthStartsProvider>
+    </TimezoneContext.Provider>
+  );
 }
 
 export function useTimezone() {

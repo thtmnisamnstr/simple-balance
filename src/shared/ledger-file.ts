@@ -36,13 +36,18 @@ import {
   budgetPlanCreateSchema,
   categoryCreateSchema,
   categoryGroupCreateSchema,
+  checkSplitPart,
   counterKinds,
   currencyCodeSchema,
   decimalStringSchema,
   isoDateSchema,
+  LOAN_TERMS_REFUSAL,
+  loanTermsShape,
   MAX_BULK_SELECTION_ENTRIES,
   MAX_TRANSACTION_LEGS,
+  MOVED_IS_NO_ADJUSTMENT,
   oneLine,
+  PART_NAMES_OWN_ACCOUNT,
   preferencesSchema,
   recurrenceCreateSchema,
   recurrenceLegSchema,
@@ -60,7 +65,9 @@ import {
   uuid,
   type ValidationIssue,
 } from "./domain.js";
+import { monthStartsSchema } from "./month-start.js";
 import { normalizeHumanName } from "./names.js";
+import { reconciliationKinds } from "./reconciliation.js";
 import { APP_VERSION } from "./version.js";
 
 export const LEDGER_FILE_FORMAT = "simple-balance-ledger-1";
@@ -204,6 +211,9 @@ const keySchema = oneLine(
     .max(160, atMost("A key", 160)),
 );
 
+/** In small letters, as PostgreSQL gives back every id a file's are compared with. */
+const originSchema = uuid().overwrite((id) => id.toLowerCase());
+
 /** An instant, RFC 3339 with its offset, which is what `common.md` makes every instant. */
 const instantSchema = z.iso.datetime({
   offset: true,
@@ -248,6 +258,28 @@ const categorySchema = z.discriminatedUnion("detail", [
 ]);
 
 const accountFields = accountCreateSchema.shape;
+
+/** What only a loan has, by the names an account's own fields go by. */
+export const LOAN_TERMS = Object.keys(loanTermsShape) as (keyof typeof loanTermsShape)[];
+
+/**
+ * A statement an account was reconciled to, or a balance somebody set.
+ *
+ * Which entries were ticked is on the entries, because a file is sent in parts
+ * and each part carries every account: a list here would name entries that are
+ * in another part. `adjustment` is the id of the entry that made up the
+ * difference, and may name one the file does not hold, since that entry may
+ * have been deleted.
+ */
+const accountReconciliation = z
+  .object({
+    kind: z.enum(reconciliationKinds),
+    statementDate: isoDateSchema,
+    statementBalance: exactAmount(decimalStringSchema),
+    finishedAt: instantSchema.nullable(),
+    adjustment: originSchema.optional(),
+  })
+  .strict();
 
 /**
  * An account, whole or as a reference.
@@ -298,6 +330,14 @@ const accountSchema = z.discriminatedUnion("detail", [
         .nullable()
         .optional(),
       balance: exactAmount(decimalStringSchema).optional(),
+      // Since 0.2.3, on a loan that has any. Said only then, so that a file
+      // from somebody with no loan is still one an earlier release can read.
+      interestRate: exactAmount(accountFields.interestRate).optional(),
+      loanPayment: exactAmount(accountFields.loanPayment).optional(),
+      loanPaymentExtras: exactAmount(accountFields.loanPaymentExtras).optional(),
+      interestCompounding: accountFields.interestCompounding,
+      // Since 0.2.3, and only where there are some, as the tags are.
+      reconciliations: z.array(accountReconciliation).optional(),
     })
     .strict(),
   z
@@ -310,6 +350,37 @@ const accountSchema = z.discriminatedUnion("detail", [
     })
     .strict(),
 ]);
+
+/**
+ * The tags on a record, by name and nowhere listed on their own: a name is the
+ * whole of a tag, so one here under the same name is the same tag and there is
+ * nothing to ask. Since 0.2.3, and only where there are some, so that a file
+ * from somebody who uses none is still one an earlier release can read.
+ */
+const tagNames = transactionLegSchema.shape.tagNames;
+
+/**
+ * What a part of a split may name, by the names a file has for them: a category
+ * or an account, and never both. The account is since 0.2.3. An earlier release
+ * refuses a split that has one, which is right: read without it, money that
+ * went to a loan would be spending.
+ */
+const checkFilePart = (
+  part: {
+    account?: string | null | undefined;
+    category?: string | null | undefined;
+    categoryName?: string | null | undefined;
+    amount?: string | undefined;
+    externalId?: string | null | undefined;
+  },
+  context: z.RefinementCtx,
+) => {
+  checkSplitPart(
+    { ...part, accountId: part.account, categoryId: part.category },
+    context,
+    "account",
+  );
+};
 
 const templateDraftFields = transactionTemplateDraftSchema.shape;
 const templateLegFields = transactionTemplateLegSchema.shape;
@@ -338,15 +409,19 @@ const templateDraftSchema = z
           .object({
             category: keySchema.optional(),
             categoryName: templateLegFields.categoryName,
+            account: keySchema.optional(),
             amount: exactAmount(templateLegFields.amount).optional(),
             note: templateLegFields.note,
+            tagNames,
           })
-          .strict(),
+          .strict()
+          .superRefine(checkFilePart),
       )
       .min(2, "A split needs at least two legs")
       .max(MAX_TRANSACTION_LEGS, SPLIT_TOO_LONG)
       .optional(),
     notes: templateDraftFields.notes,
+    tagNames,
   })
   .strict();
 
@@ -389,10 +464,13 @@ const recurrenceLeg = z
   .object({
     category: keySchema.optional(),
     categoryName: recurrenceLegFields.categoryName,
+    account: keySchema.optional(),
     amount: exactAmount(recurrenceLegFields.amount),
     note: recurrenceLegFields.note,
+    tagNames,
   })
-  .strict();
+  .strict()
+  .superRefine(checkFilePart);
 
 /**
  * What a recurrence proposes, with keys for its uuids.
@@ -415,6 +493,7 @@ const recurrenceShapeCommon = {
     .max(MAX_TRANSACTION_LEGS, SPLIT_TOO_LONG)
     .optional(),
   notes: shapeFields.notes,
+  tagNames,
 };
 
 const recurrenceShape = z.discriminatedUnion("type", [
@@ -491,6 +570,7 @@ const budgetPlanSchema = z
     rolloverCap: exactAmount(planFields.rolloverCap).optional(),
     targetAmount: exactAmount(planFields.targetAmount).optional(),
     targetDate: planFields.targetDate,
+    targetRepeatMonths: planFields.targetRepeatMonths,
     lookbackPeriods: planFields.lookbackPeriods,
     percentOfPrevious: exactAmount(planFields.percentOfPrevious).optional(),
     percentOfIncome: exactAmount(planFields.percentOfIncome).optional(),
@@ -509,14 +589,27 @@ const budgetEntrySchema = z
 const depositFields = transactionDraftSchema.options[0].shape;
 const transferFields = transactionDraftSchema.options[2].shape;
 
-/** One category's share of a split entry. A null category is a share filed nowhere. */
+/**
+ * One part of a split entry: a category's share, or money that went to an
+ * account or came from it, with that bank's reference for it. A null category is
+ * a share filed nowhere, and it has to be said, because a part with nothing on
+ * it could as well be one whose account was lost.
+ */
 const entryLeg = z
   .object({
-    category: keySchema.nullable(),
+    category: keySchema.nullable().optional(),
+    account: keySchema.optional(),
     amount: exactAmount(transactionLegSchema.shape.amount),
+    externalId: transactionLegSchema.shape.externalId,
     note: transactionLegSchema.shape.note,
+    tagNames,
   })
-  .strict();
+  .strict()
+  .superRefine((leg, context) => {
+    checkFilePart(leg, context);
+    if (leg.account !== undefined || leg.category !== undefined) return;
+    context.addIssue({ code: "custom", path: ["category"], message: "This is missing." });
+  });
 
 const entryLegs = z
   .array(entryLeg)
@@ -545,15 +638,28 @@ const entryLegs = z
  * being deleted.
  */
 const entryCommon = {
-  id: uuid(),
+  id: originSchema,
   date: isoDateSchema,
   payee: depositFields.payee,
   description: templateDraftFields.description,
   notes: depositFields.notes,
   externalId: depositFields.externalId,
+  tagNames,
+  // Since 0.2.3, as the tags are.
+  links: depositFields.links,
+  // Since 0.2.3, as the tags are: the date of the statement the entry was
+  // ticked against, by the key of the account whose statement it was.
+  reconciled: z.record(keySchema, isoDateSchema).optional(),
+  // Since 0.2.3, as the tags are: the accounts whose balance was set for this
+  // very day before the entry was there, so is without it. Every entry a move
+  // writes is new at once, and nothing else in the file says which came first.
+  afterBalanceSet: z.array(keySchema).min(1).optional(),
   template: keySchema.optional(),
   deleted: z.literal(true).optional(),
 };
+
+/** Only ever `true`, as `deleted` is, on an entry that makes a balance right. */
+const adjustment = z.literal(true).optional();
 
 /**
  * `postedAs` is which counter-account the entry's postings actually hit, and it
@@ -581,6 +687,11 @@ const entrySchema = z.discriminatedUnion("type", [
       legs: entryLegs.optional(),
       notes: entryCommon.notes,
       externalId: entryCommon.externalId,
+      tagNames: entryCommon.tagNames,
+      links: entryCommon.links,
+      adjustment,
+      reconciled: entryCommon.reconciled,
+      afterBalanceSet: entryCommon.afterBalanceSet,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -599,6 +710,11 @@ const entrySchema = z.discriminatedUnion("type", [
       legs: entryLegs.optional(),
       notes: entryCommon.notes,
       externalId: entryCommon.externalId,
+      tagNames: entryCommon.tagNames,
+      links: entryCommon.links,
+      adjustment,
+      reconciled: entryCommon.reconciled,
+      afterBalanceSet: entryCommon.afterBalanceSet,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
       postedAs,
@@ -622,6 +738,13 @@ const entrySchema = z.discriminatedUnion("type", [
       category: keySchema.optional(),
       notes: entryCommon.notes,
       externalId: entryCommon.externalId,
+      tagNames: entryCommon.tagNames,
+      links: entryCommon.links,
+      // Since 0.2.3. A file without it says only that no second bank's
+      // reference is known, which is all an earlier release could say.
+      destinationExternalId: transferFields.destinationExternalId,
+      reconciled: entryCommon.reconciled,
+      afterBalanceSet: entryCommon.afterBalanceSet,
       template: entryCommon.template,
       deleted: entryCommon.deleted,
     })
@@ -673,8 +796,12 @@ const stagedDraftFileSchema = z
             category: keySchema.nullable().optional(),
             categoryName: z.unknown().optional(),
             categoryKind: z.unknown().optional(),
+            // Null for a part known to be in an account and not in which.
+            account: keySchema.nullable().optional(),
+            externalId: z.unknown().optional(),
             amount: stagedAmount.optional(),
             note: z.unknown().optional(),
+            tagNames: z.unknown().optional(),
           })
           .strict(),
       )
@@ -682,6 +809,10 @@ const stagedDraftFileSchema = z
       .optional(),
     notes: stagedFields.notes,
     externalId: stagedFields.externalId,
+    destinationExternalId: stagedFields.destinationExternalId,
+    tagNames: stagedFields.tagNames,
+    links: stagedFields.links,
+    adjustment: stagedFields.adjustment,
     template: keySchema.nullable().optional(),
   })
   .strict();
@@ -689,7 +820,7 @@ const stagedDraftFileSchema = z
 /** A row waiting in Staged transactions, with the origin it is recognized by on a second import. */
 const stagedRowSchema = z
   .object({
-    id: uuid(),
+    id: originSchema,
     draft: stagedDraftFileSchema,
     rawData: stageCreateSchema.shape.rawData,
   })
@@ -760,7 +891,10 @@ export const ledgerFileSchema = z
     // Null when the export left settings out, and when the person had never
     // chosen any: defaults nobody picked are not a decision another copy should
     // take on as one.
-    preferences: preferencesSchema.strict().nullable(),
+    preferences: preferencesSchema
+      .extend({ monthStarts: monthStartsSchema.optional() })
+      .strict()
+      .nullable(),
     groups: z.array(groupSchema),
     categories: z.array(categorySchema),
     accounts: z.array(accountSchema),
@@ -1008,8 +1142,53 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
   const category = naming(categories, "category");
   const account = naming(accounts, "account");
   const template = naming(templates, "template");
+  const part = (
+    leg: { category?: string | null | undefined; account?: string | null | undefined },
+    field: string,
+  ) => {
+    category(leg.category, `${field}.category`);
+    account(leg.account, `${field}.account`);
+  };
 
   file.categories.forEach((record, at) => group(record.group, `categories.${at}.group`));
+  file.accounts.forEach((record, at) => {
+    if (record.detail !== "full" || record.type === "loan") return;
+    const said = LOAN_TERMS.find((field) => record[field] !== undefined);
+    if (said) refuse(`accounts.${at}.${said}`, LOAN_TERMS_REFUSAL);
+  });
+
+  const statements = new Map<string, Set<string>>();
+  const setBalances = new Map<string, Set<string>>();
+  file.accounts.forEach((record, at) => {
+    if (record.detail !== "full" || !record.reconciliations) return;
+    const days = new Set<string>();
+    setBalances.set(
+      record.key,
+      new Set(
+        record.reconciliations.flatMap(({ kind, statementDate }) =>
+          kind === "stated" ? [statementDate] : [],
+        ),
+      ),
+    );
+    let open = false;
+    record.reconciliations.forEach((each, eachAt) => {
+      const path = `accounts.${at}.reconciliations.${eachAt}`;
+      if (each.kind === "statement") {
+        if (days.has(each.statementDate)) {
+          refuse(`${path}.statementDate`, "An account is reconciled to a day once.");
+        }
+        days.add(each.statementDate);
+      }
+      if (each.finishedAt !== null) return;
+      if (each.kind === "stated") {
+        refuse(`${path}.finishedAt`, "A balance that was set is finished as it is written.");
+      } else if (open) {
+        refuse(`${path}.finishedAt`, "An account has one reconciliation open at a time.");
+      }
+      open = true;
+    });
+    statements.set(record.key, days);
+  });
 
   file.templates.forEach((record, at) => {
     if (record.detail !== "full") return;
@@ -1017,9 +1196,7 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
     account(record.draft.from, `${path}.draft.from`);
     account(record.draft.to, `${path}.draft.to`);
     category(record.draft.category, `${path}.draft.category`);
-    record.draft.legs?.forEach((leg, legAt) =>
-      category(leg.category, `${path}.draft.legs.${legAt}.category`),
-    );
+    record.draft.legs?.forEach((leg, legAt) => part(leg, `${path}.draft.legs.${legAt}`));
     // The notification schema takes this as any string, because a write ignores it.
     // A file seeds a watermark from it, so here it is held to being a date, in
     // the date schema's own words.
@@ -1036,7 +1213,7 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
     if (shape.type !== "deposit") account(shape.from, `${path}.from`);
     if (shape.type !== "withdrawal") account(shape.to, `${path}.to`);
     category(shape.category, `${path}.category`);
-    shape.legs?.forEach((leg, legAt) => category(leg.category, `${path}.legs.${legAt}.category`));
+    shape.legs?.forEach((leg, legAt) => part(leg, `${path}.legs.${legAt}`));
   });
 
   // A plan and an amount are each one row per budget and period, which is a
@@ -1095,11 +1272,49 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
     category(entry.category, `${path}.category`);
     template(entry.template, `${path}.template`);
     if (entry.type !== "transfer" && entry.legs !== undefined) {
-      entry.legs.forEach((leg, legAt) => category(leg.category, `${path}.legs.${legAt}.category`));
+      const own = entry.type === "deposit" ? entry.to : entry.from;
+      entry.legs.forEach((leg, legAt) => {
+        const field = `${path}.legs.${legAt}`;
+        part(leg, field);
+        // Asked here rather than left to the services, because a move writes
+        // five hundred entries at a time and has to know before the first.
+        if (leg.account === own) refuse(`${field}.account`, PART_NAMES_OWN_ACCOUNT);
+        const [theirs, ours] = [leg.account, own].map((key) => accounts.get(key ?? "")?.currency);
+        if (theirs !== undefined && ours !== undefined && theirs !== ours) {
+          refuse(
+            `${field}.account`,
+            `This part is in an account in ${theirs}, and its transaction is in ${ours}. A split is in one currency.`,
+          );
+        }
+      });
+      if (entry.adjustment && entry.legs.every((leg) => leg.account !== undefined)) {
+        refuse(`${path}.adjustment`, MOVED_IS_NO_ADJUSTMENT);
+      }
       if (entry.category !== undefined) {
         refuse(
           `${path}.legs`,
           "An entry is filed under one category or split into legs, not both.",
+        );
+      }
+    }
+    const isOn = (key: string) =>
+      (entry.type !== "deposit" && entry.from === key) ||
+      (entry.type !== "withdrawal" && entry.to === key) ||
+      (entry.type !== "transfer" && entry.legs?.some((leg) => leg.account === key));
+    for (const [key, day] of Object.entries(entry.reconciled ?? {})) {
+      if (!isOn(key)) {
+        refuse(`${path}.reconciled`, `This entry is not on an account with the key "${key}".`);
+      } else if (!statements.get(key)?.has(day)) {
+        refuse(`${path}.reconciled`, `"${key}" has no reconciliation to ${day} in this file.`);
+      }
+    }
+    for (const key of entry.afterBalanceSet ?? []) {
+      if (!isOn(key)) {
+        refuse(`${path}.afterBalanceSet`, `This entry is not on an account with the key "${key}".`);
+      } else if (!setBalances.get(key)?.has(entry.date)) {
+        refuse(
+          `${path}.afterBalanceSet`,
+          `"${key}" has no balance set for ${entry.date} in this file.`,
         );
       }
     }
@@ -1121,9 +1336,7 @@ function ledgerFileProblems(file: LedgerFile): ValidationIssue[] {
     account(row.draft.to, `${path}.draft.to`);
     category(row.draft.category, `${path}.draft.category`);
     template(row.draft.template, `${path}.draft.template`);
-    row.draft.legs?.forEach((leg, legAt) =>
-      category(leg.category, `${path}.draft.legs.${legAt}.category`),
-    );
+    row.draft.legs?.forEach((leg, legAt) => part(leg, `${path}.draft.legs.${legAt}`));
   });
 
   scopeProblems(file, kinds, refuse);
@@ -1239,6 +1452,17 @@ function scopeProblems(
       );
     }
     if (account.detail !== "full") return;
+    // What a reconciliation comes to is every entry up to its day, so a file
+    // without them all could only bring one that no longer adds up.
+    if (
+      account.reconciliations !== undefined &&
+      (!kinds.has("entries") || scope.start !== null || scope.end !== null)
+    ) {
+      refuse(
+        `${path}.reconciliations`,
+        "Only a file with every entry on an account carries what it was reconciled to.",
+      );
+    }
     const carried = account.carriedForward ?? null;
     // Every whole account of a file whose entries start partway through
     // carries what it held the day before, whatever its opening date: money
@@ -1312,9 +1536,18 @@ export function ledgerFileRowCount(
   return file.entries.length + file.staged.length + file.budgets.entries.length;
 }
 
+/** How many reconciliations a file's accounts carry, the balances somebody set included. */
+export const ledgerFileReconciliations = (file: Pick<LedgerFile, "accounts">) =>
+  file.accounts.reduce(
+    (count, account) =>
+      count + (account.detail === "full" ? (account.reconciliations?.length ?? 0) : 0),
+    0,
+  );
+
 /**
  * The records one part creates or matches before its first row: groups,
- * categories, accounts, templates, recurring transactions and budget plans.
+ * categories, accounts and what they were reconciled to, templates, recurring
+ * transactions and budget plans.
  *
  * Bounded on their own at the same ten thousand, rather than counted into the
  * rows. Every part carries every record, so a row cap that counted them would
@@ -1334,7 +1567,8 @@ export function ledgerFileRecordCount(
     file.accounts.length +
     file.templates.length +
     file.recurrences.length +
-    file.budgets.plans.length
+    file.budgets.plans.length +
+    ledgerFileReconciliations(file)
   );
 }
 
@@ -1477,7 +1711,7 @@ export function splitLedgerFile(
   if (ledgerFileRecordCount(file) > (limits.maxRecords ?? MAX_BULK_SELECTION_ENTRIES)) {
     return {
       ok: false,
-      message: `This file holds ${ledgerFileRecordCount(file).toLocaleString("en-US")} accounts, categories, groups, templates, recurring transactions and budgets, and one part of an import holds at most ${(limits.maxRecords ?? MAX_BULK_SELECTION_ENTRIES).toLocaleString("en-US")}. Every part carries all of them, so it cannot be sent in parts.`,
+      message: `This file holds ${ledgerFileRecordCount(file).toLocaleString("en-US")} accounts, reconciliations, categories, groups, templates, recurring transactions and budgets, and one part of an import holds at most ${(limits.maxRecords ?? MAX_BULK_SELECTION_ENTRIES).toLocaleString("en-US")}. Every part carries all of them, so it cannot be sent in parts.`,
     };
   }
   const { history: _history, ...records } = file;
@@ -1576,7 +1810,7 @@ export const ledgerFileSelectionSchema = z
       .array(z.enum(ledgerFileKinds))
       .min(1, "Choose at least one kind of record to export")
       .describe(
-        "Which kinds of record the file carries whole: preferences (the regional defaults and appearance from Settings: timezone, default currency and theme), categories (with their groups), accounts, entries (committed transactions), deletedEntries (deleted entries, which net to zero; needs entries), templates (with their reminders), recurrences, budgets (plans and per-period amounts), staged (rows waiting in Staged transactions) and history (the activity log, which no import reads back). A record of a kind left out still travels as a reference, by name, wherever something in the file names it. The browser's Export section, on Import/Export, starts with every kind but history.",
+        "Which kinds of record the file carries whole: preferences (from Settings: timezone, default currency, theme, whether categories are suggested and the days months have started on), categories (with their groups), accounts, entries (committed transactions), deletedEntries (deleted entries, which net to zero; needs entries), templates (with their reminders), recurrences, budgets (plans and per-period amounts), staged (rows waiting in Staged transactions) and history (the activity log, which no import reads back). A record of a kind left out still travels as a reference, by name, wherever something in the file names it. The browser's Export section, on Import/Export, starts with every kind but history.",
       ),
     accountIds: z
       .array(uuid())
@@ -1665,7 +1899,7 @@ export function ledgerFileQueryString(selection: LedgerFileSelection): string {
  * than this dropping it.
  */
 export function parseLedgerFileQuery(
-  query: Readonly<Record<string, string>>,
+  query: Readonly<Record<string, string | undefined>>,
 ): Record<string, unknown> {
   const split = (value: string) =>
     value.trim() === "" ? [] : value.split(",").map((item) => item.trim());

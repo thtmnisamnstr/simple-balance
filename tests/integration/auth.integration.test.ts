@@ -55,20 +55,6 @@ function authRequest(path: string, body?: unknown, cookie?: string) {
   });
 }
 
-function formRequest(path: string, values: Record<string, string>, cookie?: string) {
-  return app.request(`http://localhost:3000${path}`, {
-    method: "POST",
-    headers: {
-      origin: "http://localhost:3000",
-      referer: "http://localhost:3000/sign-in",
-      "x-forwarded-for": fromNewClient(),
-      "content-type": "application/x-www-form-urlencoded",
-      ...(cookie ? { cookie } : {}),
-    },
-    body: new URLSearchParams(values).toString(),
-  });
-}
-
 function oauthClientRequest(
   path: string,
   body: string,
@@ -373,7 +359,32 @@ integration("embedded local authentication", () => {
     expect(session.status).toBe(200);
   });
 
-  it("completes local MCP authorization with a native form and PKCE", async () => {
+  /**
+   * What the sign-in page does with an authorization it was handed: sign in,
+   * then go back to the authorize address with the parameters it arrived with
+   * (`src/client/App.tsx`). Google sign-in carries the same address as its
+   * callback.
+   */
+  const signInAndContinue = async (authorize: Response) => {
+    const signInPage = new URL(authorize.headers.get("location")!, "http://localhost:3000");
+    expect(signInPage.pathname).toBe("/sign-in");
+    const login = await authRequest("/api/auth/sign-in/email", {
+      email: ownerEmail,
+      password: ownerPassword,
+    });
+    expect(login.status).toBe(200);
+    const session = cookieHeader(login);
+    const continued = await authRequest(
+      `/api/auth/mcp/authorize${signInPage.search}`,
+      undefined,
+      session,
+    );
+    expect(continued.status).toBe(302);
+    const consentPage = new URL(continued.headers.get("location")!, "http://localhost:3000");
+    return { consentPage, session };
+  };
+
+  it("completes local MCP authorization with a password and PKCE", async () => {
     const registration = await oauthClientRequest(
       "/api/auth/mcp/register",
       JSON.stringify({
@@ -404,16 +415,8 @@ integration("embedded local authentication", () => {
     const authorize = await app.request(authorizeUrl.toString());
     expect(authorize.status).toBe(302);
     expect(authorize.headers.get("location")).toContain("/sign-in?");
-    const promptCookie = cookieHeader(authorize);
-    expect(promptCookie).toContain("oidc_login_prompt=");
 
-    const login = await formRequest(
-      "/api/auth/sign-in/email",
-      { email: ownerEmail, password: ownerPassword },
-      promptCookie,
-    );
-    expect(login.status).toBe(302);
-    const consentPage = new URL(login.headers.get("location")!, "http://localhost:3000");
+    const { consentPage, session } = await signInAndContinue(authorize);
     expect(consentPage.origin + consentPage.pathname).toBe("http://localhost:3000/oauth/consent");
     expect(consentPage.searchParams.get("scope")).toContain("ledger:write");
     const consentCode = consentPage.searchParams.get("consent_code");
@@ -422,7 +425,7 @@ integration("embedded local authentication", () => {
     const consent = await authRequest(
       "/api/auth/oauth2/consent",
       { accept: true, consent_code: consentCode },
-      cookieHeader(login),
+      session,
     );
     expect(consent.status).toBe(200);
     const consentPayload = (await consent.json()) as { redirectURI: string };
@@ -519,16 +522,8 @@ integration("embedded local authentication", () => {
       code_challenge_method: "S256",
     }).toString();
     const authorize = await app.request(authorizeUrl.toString());
-    const login = await formRequest(
-      "/api/auth/sign-in/email",
-      { email: ownerEmail, password: ownerPassword },
-      cookieHeader(authorize),
-    );
-    const consentCode = new URL(
-      login.headers.get("location")!,
-      "http://localhost:3000",
-    ).searchParams.get("consent_code")!;
-    const session = cookieHeader(login);
+    const { consentPage, session } = await signInAndContinue(authorize);
+    const consentCode = consentPage.searchParams.get("consent_code")!;
 
     const described = await authRequest(
       `/api/auth/oauth2/consent-request?consent_code=${encodeURIComponent(consentCode)}`,
@@ -543,15 +538,12 @@ integration("embedded local authentication", () => {
       accountEmail: ownerEmail,
     });
 
-    const { oauthAccessToken, oauthApplication, oauthConsent } =
+    const { oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken } =
       await import("../../src/server/db/schema.js");
-    const { eq } = await import("drizzle-orm");
+    const { and, eq, isNull } = await import("drizzle-orm");
     const clientRow = async () =>
       (
-        await getDb()
-          .select()
-          .from(oauthApplication)
-          .where(eq(oauthApplication.clientId, client.client_id))
+        await getDb().select().from(oauthClient).where(eq(oauthClient.clientId, client.client_id))
       )[0];
     expect((await clientRow())?.firstAuthorizedAt).toBeNull();
 
@@ -590,14 +582,6 @@ integration("embedded local authentication", () => {
     const second = (await refreshed.json()) as { access_token: string; refresh_token: string };
     expect(second.refresh_token).not.toBe(first.refresh_token);
 
-    // The presented refresh token is gone, and the access token on its row
-    // with it; the replacement works.
-    const replayed = await tokenRequest({
-      grant_type: "refresh_token",
-      refresh_token: first.refresh_token,
-    });
-    expect(replayed.status).toBe(401);
-    expect(await replayed.json()).toMatchObject({ error: "invalid_grant" });
     const call = (accessToken: string) =>
       app.request("http://localhost:3000/mcp", {
         method: "POST",
@@ -626,32 +610,64 @@ integration("embedded local authentication", () => {
         .where(eq(oauthAccessToken.clientId, client.client_id)),
     ).toHaveLength(1);
 
-    // Two refreshes presenting one token at once: the library mints a
-    // replacement for each, and only one of them may stand. The other is
-    // refused as a replayed token is, and its replacement goes with it.
+    // A client whose reply was lost asks again with the token it still has, and
+    // is given the reply it missed rather than a second set.
+    const retried = await tokenRequest({
+      grant_type: "refresh_token",
+      refresh_token: first.refresh_token,
+    });
+    expect(retried.status).toBe(200);
+    const repeated = (await retried.json()) as typeof second;
+    expect(repeated.refresh_token).toBe(second.refresh_token);
+    expect((await call(repeated.access_token)).status).toBe(200);
+
+    // Several refreshes presenting one token at once. One rotates it, and the
+    // rest are told the same or refused: never a second chain.
     const raced = await Promise.all(
-      [1, 2].map(() =>
+      Array.from({ length: 6 }, () =>
         tokenRequest({ grant_type: "refresh_token", refresh_token: second.refresh_token }),
       ),
     );
-    expect(raced.map((each) => each.status).sort()).toEqual([200, 401]);
-    const loser = raced.find((each) => each.status === 401)!;
-    expect(await loser.json()).toMatchObject({ error: "invalid_grant" });
-    expect(
-      await getDb()
-        .select({ id: oauthAccessToken.id })
-        .from(oauthAccessToken)
-        .where(eq(oauthAccessToken.clientId, client.client_id)),
-    ).toHaveLength(1);
+    expect(raced.filter((each) => each.status !== 200 && each.status !== 400)).toEqual([]);
+    const replies = (await Promise.all(
+      raced.filter((each) => each.status === 200).map((each) => each.json()),
+    )) as (typeof second)[];
+    expect(new Set(replies.map((reply) => reply.refresh_token)).size).toBe(1);
+    const third = replies[0]!;
+    expect((await call(third.access_token)).status).toBe(200);
+    const live = () =>
+      getDb()
+        .select({ id: oauthRefreshToken.id })
+        .from(oauthRefreshToken)
+        .where(
+          and(eq(oauthRefreshToken.clientId, client.client_id), isNull(oauthRefreshToken.revoked)),
+        );
+    expect(await live()).toHaveLength(1);
+
+    // A used token presented after that window is somebody else's copy, or this
+    // client is not the only one holding it. Either way everything it led to
+    // goes, the token in use included, and the agent has to be approved again.
+    await getDb()
+      .update(oauthRefreshToken)
+      .set({ rotationReplayExpiresAt: new Date(Date.now() - 1_000) })
+      .where(eq(oauthRefreshToken.clientId, client.client_id));
+    const replayed = await tokenRequest({
+      grant_type: "refresh_token",
+      refresh_token: first.refresh_token,
+    });
+    expect(replayed.status).toBe(400);
+    expect(await replayed.json()).toMatchObject({ error: "invalid_grant" });
+    expect((await call(third.access_token)).status).toBe(401);
+    expect(await live()).toHaveLength(0);
 
     // Revoked, and old enough to be swept: still kept, because it was used.
     await getDb().delete(oauthAccessToken).where(eq(oauthAccessToken.clientId, client.client_id));
     await getDb().delete(oauthConsent).where(eq(oauthConsent.clientId, client.client_id));
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
     await getDb()
-      .update(oauthApplication)
+      .update(oauthClient)
       .set({ createdAt: old })
-      .where(eq(oauthApplication.clientId, client.client_id));
+      .where(eq(oauthClient.clientId, client.client_id));
     const { pruneAbandonedClients } = await import("../../src/server/services/connected-apps.js");
     await pruneAbandonedClients();
     expect(await clientRow()).toBeDefined();

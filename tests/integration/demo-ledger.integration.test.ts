@@ -4,9 +4,9 @@ import { getDb } from "../../src/server/db/client.js";
 import { user } from "../../src/server/db/schema.js";
 import { listAccounts } from "../../src/server/services/accounts.js";
 import { canonicalDecimal } from "../../src/server/services/helpers.js";
-import { moveLedgerFile } from "../../src/server/services/ledger-file.js";
+import { moveLedgerFile, readLedgerFile } from "../../src/server/services/ledger-file.js";
 import type { Actor } from "../../src/shared/domain.js";
-import type { LedgerFile } from "../../src/shared/ledger-file.js";
+import { ledgerFileSelectionSchema, type LedgerFile } from "../../src/shared/ledger-file.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
@@ -59,11 +59,37 @@ describe.skipIf(!connection)("the demo ledger", () => {
       ]),
     );
     expect(held).toEqual(said);
-  });
+    // The file is meant to grow, and two years of it took from three and a half
+    // seconds to over five on a CI runner, so vitest's five-second default
+    // failed whichever leg of the matrix was slowest that day.
+  }, 60_000);
+
+  it("comes out of the copy it went into as the file that went in", async () => {
+    const went = JSON.parse(demoLedgerMove({ today: today() }).ledgerFile) as LedgerFile;
+    const { file: came } = await readLedgerFile(
+      actor,
+      ledgerFileSelectionSchema.parse({ kinds: committed.scope.kinds }),
+      { maxRows: 10_000, maxContentBytes: 10_000_000 },
+    );
+    const sorted = <Row>(rows: readonly Row[], by: (row: Row) => string) =>
+      [...rows].sort((a, b) => (by(a) < by(b) ? -1 : 1)).map((row) => JSON.stringify(row));
+    // The order of the fields and of the ticks counts, so that moving a ledger
+    // on and saving the demo ledger both write only what changed.
+    expect(sorted(came.entries, (row) => row.id)).toEqual(sorted(went.entries, (row) => row.id));
+    expect(sorted(came.accounts, (row) => row.key)).toEqual(
+      sorted(went.accounts, (row) => row.key),
+    );
+    expect(sorted(came.recurrences, (row) => row.key)).toEqual(
+      sorted(went.recurrences, (row) => row.key),
+    );
+    expect(sorted(came.budgets.plans, (row) => JSON.stringify(row))).toEqual(
+      sorted(went.budgets.plans, (row) => JSON.stringify(row)),
+    );
+  }, 60_000);
 
   it("replays rather than writing twice when it is loaded again the same day", async () => {
     const again = await moveLedgerFile(actor, demoLedgerMove({ today: today() }));
     expect(again.written.entries + again.written.deleted).toBe(committed.entries.length);
     expect(await listAccounts(actor, today())).toHaveLength(committed.accounts.length);
-  });
+  }, 60_000);
 });

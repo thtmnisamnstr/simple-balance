@@ -226,6 +226,10 @@ an eleventh and does not get one. That is also why the connection count reads
 11 of 100 at its peak: the limit being hit is the application's pool, not
 PostgreSQL's `max_connections`, and raising the latter would change nothing.
 
+*Since this run:* imports hold at most half the pool between them from 0.2.3 on,
+and the rest wait for a turn rather than for ten seconds and an error, so this
+arm is due a run of its own. `docs/standards/code/database.md` 4.5 has the rule.
+
 So the honest shape of it: **ten concurrent maximum-size imports is past what
 the `small` profile absorbs**, and a deployment that expects them should raise
 `DATABASE_POOL_SIZE` and give the application more than half a core, or accept

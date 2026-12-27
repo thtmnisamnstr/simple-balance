@@ -66,12 +66,21 @@ import {
   setAccountArchived,
 } from "../../src/server/services/accounts.js";
 import { createCategory, mergeCategories } from "../../src/server/services/categories.js";
-import { commitStages, createStage, listStages } from "../../src/server/services/staging.js";
+import {
+  bulkEditStages,
+  commitStages,
+  createStage,
+  getStage,
+  listStages,
+  previewBulkStageSelection,
+} from "../../src/server/services/staging.js";
 import {
   bulkDeleteTransactions,
   bulkEditTransactions,
   createTransaction,
+  getBulkTransactionSelection,
 } from "../../src/server/services/transactions.js";
+import { getTransferMatches, joinTransfer } from "../../src/server/services/transfer-matches.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -195,6 +204,84 @@ integration("what a frozen account refuses when the request never names it", () 
     ).rejects.toThrow(/frozen/i);
   });
 
+  /**
+   * A selection is the one refusal here somebody can get past: the rest of it
+   * goes through. So it names every account in the way rather than the first,
+   * says what to leave out, and is told of before it is sent.
+   */
+  describe("over a selection only part of which is on one", () => {
+    const mixed = async (id: string) => {
+      const owner = await freshOwner(id);
+      await paidUntil(owner, far);
+      const accounts: Record<string, string> = {};
+      for (const name of ["First", "Second", "Third", "Fourth", "Fifth"]) {
+        accounts[name] = await open(owner, name);
+      }
+      const usable = await spend(owner, accounts.First!, "20");
+      const closed = [
+        await spend(owner, accounts.Fourth!, "21"),
+        await spend(owner, accounts.Fourth!, "22"),
+        await spend(owner, accounts.Fifth!, "23"),
+      ];
+      await paidUntil(owner, null);
+      return { owner, accounts, usable, closed };
+    };
+
+    it("counts the rows on frozen accounts, and names the accounts, before anything is sent", async () => {
+      const { owner, accounts, closed } = await mixed("frozen-bulk-preview");
+      const snapshot = await getBulkTransactionSelection(owner, { filter: {}, excludedIds: [] });
+      expect(snapshot).toMatchObject({ count: 4, frozenCount: 3 });
+      expect(snapshot.frozenAccounts.map((account) => account.name).sort()).toEqual([
+        "Fifth",
+        "Fourth",
+      ]);
+      const without = await getBulkTransactionSelection(owner, {
+        filter: { accountId: accounts.First! },
+        excludedIds: closed.map((row) => row.id),
+      });
+      expect(without).toMatchObject({ count: 1, frozenCount: 0, frozenAccounts: [] });
+    });
+
+    it("names every one of them in the refusal, and lets the rest through", async () => {
+      const { owner, accounts, usable, closed } = await mixed("frozen-bulk-mixed");
+      const remove = (rows: readonly { id: string; version: number }[]) =>
+        bulkDeleteTransactions(owner, {
+          selection: selection(rows),
+          idempotencyKey: nextKey(),
+          dryRun: false,
+        });
+      const refused: unknown = await remove([usable, ...closed]).catch((error: unknown) => error);
+      expect(refused).toMatchObject({
+        message: expect.stringMatching(
+          /^"(?:Fourth" and "Fifth|Fifth" and "Fourth)" are frozen\..* Take the transactions on them out of the selection, and the rest can go through\.$/,
+        ),
+        agentMessage: expect.stringMatching(/send this again without the transactions on them/),
+        details: {
+          accounts: expect.arrayContaining([
+            { id: accounts.Fourth, name: "Fourth" },
+            { id: accounts.Fifth, name: "Fifth" },
+          ]),
+        },
+      });
+      await expect(remove([usable])).resolves.toMatchObject({ updatedCount: 1 });
+    });
+
+    it("says no such thing when the account frozen is the one every row was to move to", async () => {
+      const { owner, accounts, usable } = await mixed("frozen-bulk-onto");
+      const refused: unknown = await bulkEditTransactions(owner, {
+        selection: selection([usable]),
+        patch: { accountId: accounts.Fourth! },
+        idempotencyKey: nextKey(),
+        allowDuplicates: false,
+      }).catch((error: unknown) => error);
+      expect(refused).toMatchObject({
+        message: expect.stringMatching(/^"Fourth" is frozen\./),
+        agentMessage: expect.not.stringMatching(/send this again without/),
+      });
+      expect((refused as Error).message).not.toMatch(/out of the selection/);
+    });
+  });
+
   it("refuses a category merge that would rewrite one of its rows", async () => {
     // The twin of the payee merge, and the same shape: the request names two
     // categories and no account at all, and finds the frozen account by
@@ -230,13 +317,28 @@ integration("what a frozen account refuses when the request never names it", () 
         targetExpectedVersion: groceries.version,
       }),
     ).rejects.toThrow(/frozen/i);
+
+    // Merged with another, there is one to leave out and one that can go on.
+    const kiosk = await createCategory(owner, { name: "Kiosk", kind: "expense" });
+    const merge = (sources: (typeof market)[]) =>
+      mergeCategories(owner, {
+        sourceCategoryIds: sources.map((category) => category.id),
+        targetCategoryId: groceries.id,
+        expectedVersions: Object.fromEntries(
+          sources.map((category) => [category.id, category.version]),
+        ),
+        targetExpectedVersion: groceries.version,
+      });
+    await expect(merge([market, kiosk])).rejects.toThrow(
+      /Leave the categories used on it out of the merge, and the rest can go through\.$/,
+    );
+    await expect(merge([kiosk])).resolves.toBeDefined();
   });
 
-  it("refuses a commit of a staged row that would land on it, as a row issue", async () => {
-    // Not `/frozen/i` against the thrown message: `validateDraft` catches the
-    // refusal and files it against the row, so the commit refuses with its own
-    // sentence and the frozen one is nested in `issues`. An assertion on the
-    // message alone would pass whether or not the guard was there.
+  it("refuses a commit of a staged row that would land on it, saying it is frozen", async () => {
+    // `validateDraft` catches the refusal and files it against the row, and the
+    // commit refused with "Every selected row must be complete": the row was, and
+    // neither a person nor an agent was told what would let it commit.
     const { owner, accounts } = await ledgerWithFrozenAccount("frozen-bulk-commit", []);
     await paidUntil(owner, far);
     await createStage(owner, {
@@ -262,12 +364,115 @@ integration("what a frozen account refuses when the request never names it", () 
         idempotencyKey: nextKey(),
       }),
     ).rejects.toMatchObject({
-      message: expect.stringMatching(/must be complete before it can commit/i),
+      code: "VALIDATION_ERROR",
+      status: 422,
+      message: expect.stringMatching(/^"Fourth" is frozen/),
+      agentMessage: expect.stringMatching(/whoami reports the plan/),
       details: {
+        id: queued.items[0]!.id,
+        accountId: accounts.Fourth!,
         issues: expect.arrayContaining([
           expect.objectContaining({ message: expect.stringMatching(/"Fourth" is frozen/) }),
         ]),
       },
+    });
+  });
+
+  /**
+   * A freeze is worked out and never stored, and the queue stored one: a row
+   * kept the verdict it was staged with, so one staged before a downgrade read
+   * Ready and could not be committed, and one staged after it went on needing
+   * review once the account was back in use.
+   */
+  describe("a row waiting on a frozen account", () => {
+    const waitingOn = (owner: Actor, accountId: string, payee: string) =>
+      createStage(owner, {
+        draft: {
+          type: "withdrawal",
+          date: "2026-03-01",
+          payee,
+          fromAccountId: accountId,
+          amount: "14",
+        },
+        idempotencyKey: nextKey(),
+      });
+    const messages = (row: { validationIssues: { message: string }[] }) =>
+      row.validationIssues.map((issue) => issue.message);
+    const frozen = expect.stringMatching(/"Fourth" is frozen/);
+
+    it("needs review while the account is frozen and is ready when it is not", async () => {
+      const { owner, accounts } = await ledgerWithFrozenAccount("frozen-waiting", []);
+      const during = await waitingOn(owner, accounts.Fourth!, "Staged while frozen");
+      expect(messages(during)).toEqual([frozen]);
+      await paidUntil(owner, far);
+      const before = await waitingOn(owner, accounts.Fourth!, "Staged while usable");
+      const elsewhere = await waitingOn(owner, accounts.First!, "Another account");
+      expect(messages(before)).toEqual([]);
+
+      const read = async () => ({
+        valid: (await listStages(owner, { validity: "valid" })).items.map((row) => row.id).sort(),
+        invalid: (await listStages(owner, { validity: "invalid" })).items
+          .map((row) => row.id)
+          .sort(),
+        first: messages(await getStage(owner, before.id)),
+        order: (await listStages(owner, { sort: "status", direction: "asc" })).items.at(-1)?.id,
+        invalidCount: (await previewBulkStageSelection(owner, { filter: {} })).invalidCount,
+      });
+      const every = [during.id, before.id, elsewhere.id].sort();
+      expect(await read()).toMatchObject({ valid: every, invalid: [], first: [], invalidCount: 0 });
+
+      await paidUntil(owner, null);
+      expect(await read()).toEqual({
+        valid: [elsewhere.id],
+        invalid: [during.id, before.id].sort(),
+        first: [frozen],
+        order: elsewhere.id,
+        invalidCount: 2,
+      });
+      // Nobody edited the row, so a form open on it is not stale.
+      expect((await getStage(owner, before.id)).version).toBe(before.version);
+
+      const edited = await bulkEditStages(owner, {
+        selection: selection([before]),
+        patch: { payee: "Corner shop" },
+        idempotencyKey: nextKey(),
+      });
+      expect(edited).toMatchObject({ updatedCount: 1, invalidCount: 1, validCount: 0 });
+      await paidUntil(owner, far);
+      expect(messages(await getStage(owner, before.id))).toEqual([]);
+    });
+
+    it("is offered no other half, and joins none", async () => {
+      const { owner, accounts } = await ledgerWithFrozenAccount("frozen-halves", []);
+      await paidUntil(owner, far);
+      const out = await waitingOn(owner, accounts.First!, "To savings");
+      const into = await createStage(owner, {
+        draft: {
+          type: "deposit",
+          date: "2026-03-02",
+          payee: "From checking",
+          toAccountId: accounts.Fourth!,
+          amount: "14",
+        },
+        idempotencyKey: nextKey(),
+      });
+      const offered = async () => ({
+        flagged: (await listStages(owner, { validity: "transfer" })).items.length,
+        forOut: (await getTransferMatches(owner, out.id, {})).matches.map((match) => match.id),
+        forInto: (await getTransferMatches(owner, into.id, {})).matches.map((match) => match.id),
+      });
+      expect(await offered()).toEqual({ flagged: 2, forOut: [into.id], forInto: [out.id] });
+
+      await paidUntil(owner, null);
+      expect(await offered()).toEqual({ flagged: 0, forOut: [], forInto: [] });
+      await expect(
+        joinTransfer(owner, {
+          stagedId: out.id,
+          expectedVersion: out.version,
+          other: { kind: "staged", id: into.id, expectedVersion: into.version },
+          idempotencyKey: nextKey(),
+        }),
+      ).rejects.toMatchObject({ details: { issues: [{ field: "draft", message: frozen }] } });
     });
   });
 

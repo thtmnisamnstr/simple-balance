@@ -698,6 +698,20 @@ integration("moving a Simple Balance file straight into the books", () => {
       activeFrom: "2026-01-01",
       lookbackPeriods: 3,
     });
+    // Kept to a day it is due, which is what the others are counted from: a move
+    // that rounded it would save toward another month, and one that refused a day
+    // from before the budget starts would leave this budget behind.
+    await createBudgetPlan(source, {
+      categoryId: ids.household,
+      currency: "EUR",
+      periodUnit: "month",
+      amount: "0",
+      activeFrom: "2026-01-01",
+      rollover: true,
+      targetAmount: "240.00",
+      targetDate: "2025-12-31",
+      targetRepeatMonths: 4,
+    });
     for (const [periodStart, amount] of [
       ["2026-03-01", "550.00"],
       ["2026-04-01", "420.00"],
@@ -1080,6 +1094,10 @@ integration("moving a Simple Balance file straight into the books", () => {
       await labels(whole),
     );
     expect(mine).toEqual(theirs);
+    const fund = (await getBudgetReport(whole, query)).periods
+      .at(-1)!
+      .rows.find((row) => row.category === "Household")!.goal!;
+    expect([fund.repeatMonths, fund.dueDate.slice(8)]).toEqual([4, "31"]);
   });
 
   it("sends no spent reminder again, and proposes no occurrence twice", async () => {
@@ -1095,7 +1113,10 @@ integration("moving a Simple Balance file straight into the books", () => {
           .from(templateNotifications)
           .innerJoin(
             transactionTemplates,
-            eq(transactionTemplates.id, templateNotifications.templateId),
+            and(
+              eq(transactionTemplates.userId, templateNotifications.userId),
+              eq(transactionTemplates.id, templateNotifications.templateId),
+            ),
           )
           .where(eq(templateNotifications.userId, actor.userId))
       ).sort((left, right) => left.name.localeCompare(right.name));
@@ -1150,7 +1171,7 @@ integration("moving a Simple Balance file straight into the books", () => {
     });
   });
 
-  it("moves the same file in parts, each all or nothing, and resumes after one fails", async () => {
+  it("moves the same file in parts, each checked before it is written, and resumes after one fails", async () => {
     const owner = person("parts");
     const parts = inThree(parsedWhole);
     expect(parts).toHaveLength(3);

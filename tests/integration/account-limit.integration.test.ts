@@ -25,7 +25,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
-import { frozenAccountRefusal, MAX_FREE_ACCOUNTS } from "../../src/shared/domain.js";
+import { frozenAccountRefusal, MAX_FREE_ACCOUNTS, PLAN_LABELS } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
 import { billingOverrides, ledgerAccounts, user } from "../../src/server/db/schema.js";
 import {
@@ -487,13 +487,20 @@ integration("the free plan's account limit", () => {
       }
     };
 
-    // The paid plan keeps no limit, so there is nothing to choose.
-    expect(await whoami()).toMatchObject({ accountLimit: null, activeChoicePending: false });
+    // The paid plan keeps no limit, so there is nothing to choose. The reply
+    // names it the way the plan tab does, beside the identifier.
+    expect(await whoami()).toMatchObject({
+      plan: "plus",
+      planLabel: PLAN_LABELS.plus,
+      accountLimit: null,
+      activeChoicePending: false,
+    });
 
     // The downgrade: five marked active against a limit of three.
     await getDb().delete(billingOverrides).where(eq(billingOverrides.userId, owner.userId));
     expect((await getPlanSummary(owner)).activeChoicePending).toBe(true);
     expect(await whoami()).toMatchObject({
+      planLabel: PLAN_LABELS.free,
       accountLimit: MAX_FREE_ACCOUNTS,
       accountsUsed: MAX_FREE_ACCOUNTS,
       activeChoicePending: true,
@@ -561,7 +568,7 @@ integration("the free plan's account limit", () => {
       };
       const refusal = {
         field: "draft",
-        message: frozenAccountRefusal(MAX_FREE_ACCOUNTS, frozen!.name),
+        message: frozenAccountRefusal(MAX_FREE_ACCOUNTS, frozen!.name, "choose"),
       };
 
       const preview = await call<{ validCount: number; invalidCount: number; sample: Row[] }>(

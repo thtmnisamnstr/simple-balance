@@ -79,9 +79,18 @@ const NOT_A_REFERENCE: Readonly<Record<string, string>> = {
     "The one that must never be rewritten. `before` and `after` are what a row looked like at a moment that has passed, and a merge that updated them would be changing the record of what somebody did — the opposite of what 2.6 asks for everywhere else. Preserving audit history is an AGENTS.md invariant in its own right.",
   idempotencyRecords:
     "A stored response, replayed verbatim so a second submit of the same request returns what the first one did. Rewriting it would make a replay answer differently from the call it is a replay of, which is the whole property.",
+  changeProposals:
+    "A request somebody has yet to decide, kept as it was made. A merge that takes a category or a spelling out from under one leaves it out of date, and committing one that is out of date is refused; rewriting it would commit something nobody proposed.",
   importBatches:
     "`mapping` is the column headings of somebody's bank file — which heading held the date, which held the amount. It names columns in a file, never a row in this ledger.",
+  oauthClient:
+    "A registered agent. Its lists are redirect addresses, scopes and contacts, all of them the agent's own words about itself.",
+  oauthRefreshToken:
+    "Scopes, and what was asked for when somebody signed in. Nothing of the ledger's.",
+  oauthAccessToken: "The same as the refresh token it was issued beside.",
   mcpSigningKeys: "Two JWKs. Cryptographic material, with no ledger reference in it.",
+  savedFilters:
+    "`filters` is what Transactions and Reports can be narrowed by, and neither page has a control for a category or a payee: each of those has a page of its own. `savedFilterSchemas` refuses both names, so there is nothing here for a merge to rewrite.",
   billingOperations:
     "`result` is what Stripe answered. It belongs to the vendor's side of the conversation and carries nothing of this ledger's.",
 };
@@ -94,6 +103,16 @@ const CATEGORY_WITHOUT_PAYEE: Readonly<Record<string, string>> = {
   transactionLegs:
     "A leg is the counter-account side of one entry cut up. It carries a category per leg and no payee at all: the payee is the entry's, named once on the parent, so a payee merge has nothing here to rewrite.",
   budgetPlans: "A budget is about a category or a group. Nothing in budgeting knows about a payee.",
+  budgetEntries: "The same, one period at a time.",
+};
+
+/**
+ * What holds a category against being tidied away and not against somebody
+ * deleting it, and why.
+ */
+const GOES_WITH_ITS_CATEGORY: Readonly<Record<string, string>> = {
+  budgetPlans:
+    "Deleting a category deletes its budgets, and the description of doing so says that. The cleanup after an edit asked nobody, so there it has to count.",
   budgetEntries: "The same, one period at a time.",
 };
 
@@ -154,19 +173,22 @@ describe("the tables that name a category or a payee", () => {
     expect(unknown, "a register entry outlived its table").toEqual([]);
   });
 
-  it("are every one reached by the counter and by the category merge", () => {
+  it("are every one reached by the counters and by the category merge", () => {
     const references = population.filter((table) => !(table.object in NOT_A_REFERENCE));
     const counter = reached(body(categoriesService, "countCategoryUses"), references);
+    const cleanup = reached(body(categoriesService, "categoriesInUse"), references);
     const merge = reached(body(categoriesService, "mergeCategories"), references);
     const expected = references.map((table) => table.object).sort();
 
-    expect([...counter].sort(), "the guard counts every reference").toEqual(expected);
+    expect([...cleanup].sort(), "the cleanup counts every reference").toEqual(expected);
     expect([...merge].sort(), "the merge rewrites every reference").toEqual(expected);
-    // The guide's own sentence, asserted as itself rather than inferred from
-    // the two above: "the counter and the merge must agree about what a
-    // reference is; when the counter learns a new table, the merge learns it in
-    // the same change."
-    expect([...counter].sort(), "table for table").toEqual([...merge].sort());
+    expect([...counter].sort(), "a delete is refused over every one but these").toEqual(
+      expected.filter((table) => !(table in GOES_WITH_ITS_CATEGORY)),
+    );
+    expect(
+      Object.keys(GOES_WITH_ITS_CATEGORY).filter((table) => !expected.includes(table)),
+      "a register entry outlived its table",
+    ).toEqual([]);
   });
 
   it("are every one reached by the payee merge, less the ones with no payee", () => {

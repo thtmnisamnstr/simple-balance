@@ -1,17 +1,10 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
-import {
-  categories,
-  oauthAccessToken,
-  oauthApplication,
-  oauthConsent,
-  transactions,
-  user,
-} from "../../src/server/db/schema.js";
+import { categories, transactions, user } from "../../src/server/db/schema.js";
 import { createMcpServer } from "../../src/server/mcp.js";
 import { createAccount } from "../../src/server/services/accounts.js";
 import { createBudgetPlan } from "../../src/server/services/budgets.js";
@@ -20,6 +13,7 @@ import { createRecurrence } from "../../src/server/services/recurrences.js";
 import { createStage } from "../../src/server/services/staging.js";
 import { createTransaction } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 /**
  * Every tool no integration test called by name, called by name.
@@ -55,6 +49,12 @@ const TOOLS_UNDER_TEST = [
   "get_financial_summary",
   "get_staged_duplicate",
   "get_account_register",
+  "get_report_entries",
+  "get_account_statement",
+  "list_saved_filters",
+  "create_saved_filter",
+  "update_saved_filter",
+  "delete_saved_filter",
   "export_transactions_csv",
   "list_audit_events",
   "list_category_groups",
@@ -72,6 +72,13 @@ const TOOLS_UNDER_TEST = [
   "delete_budget_plan",
   "set_budget_entry",
   "delete_budget_entry",
+  "create_budget_plans",
+  "suggest_budgets",
+  "get_budget_year",
+  "get_scheduled_spending",
+  "move_budget_amount",
+  "list_budget_moves",
+  "undo_budget_move",
   "revoke_connected_agent",
   "archive_account",
   "set_active_accounts",
@@ -80,7 +87,22 @@ const TOOLS_UNDER_TEST = [
   "archive_category",
   "delete_category",
   "merge_categories",
+  "list_tags",
+  "update_tag",
+  "delete_tag",
+  "merge_tags",
   "set_transaction_deleted",
+  "list_reconciliations",
+  "get_reconciliation",
+  "list_reconciliation_entries",
+  "start_reconciliation",
+  "update_reconciliation",
+  "tick_reconciliation_entries",
+  "discard_reconciliation",
+  "update_account_balance",
+  "finish_reconciliation",
+  "reopen_reconciliation",
+  "align_reconciliation",
 ] as const;
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -315,30 +337,8 @@ integration("every tool no other integration test calls, over a real connection"
 
     // Another agent's standing grant, the shape Better Auth's consent flow
     // leaves behind, so revoking it does not cut off the connection doing it.
-    await db.insert(oauthApplication).values({
-      id: `app-${otherAgent}`,
-      name: "Other Agent",
-      clientId: otherAgent,
-      redirectUrls: "http://127.0.0.1:7777/callback",
-      type: "web",
-    });
-    await db.insert(oauthConsent).values({
-      id: `consent-${otherAgent}`,
-      clientId: otherAgent,
-      userId: actor.userId,
-      scopes: "openid ledger:read",
-      consentGiven: true,
-    });
-    await db.insert(oauthAccessToken).values({
-      id: `token-${otherAgent}`,
-      accessToken: `access-${otherAgent}`,
-      refreshToken: `refresh-${otherAgent}`,
-      accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
-      refreshTokenExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      clientId: otherAgent,
-      userId: actor.userId,
-      scopes: "openid ledger:read",
-    });
+    await seedAgent(otherAgent, "Other Agent");
+    await seedGrant(actor.userId, otherAgent, "openid ledger:read");
 
     server = createMcpServer(actor, new Set(["ledger:read", "ledger:stage", "ledger:write"]));
     client = new Client({ name: "every-tool", version: "1.0.0" });
@@ -393,6 +393,48 @@ integration("every tool no other integration test calls, over a real connection"
         start: "2026-01-01",
       }),
     ).toHaveProperty("closingBalance");
+    const statement = await call<{ entries: unknown[]; closingBalance: string }>(
+      "get_account_statement",
+      { id: checkingId, start: "2026-01-01" },
+    );
+    expect(statement.entries.length).toBeGreaterThan(0);
+    const behind = await call<{ entries: { payee: string }[] }>("get_report_entries", {
+      report: "categories",
+      start: "2026-01-01",
+      row: `expense:${groceriesId}`,
+      accountIds: [checkingId],
+      includeArchived: true,
+    });
+    expect(behind.entries.map((entry) => entry.payee)).toContain("Corner Market");
+    const saved = await call<Versioned>("create_saved_filter", {
+      page: "reports",
+      name: "Checking this year",
+      filters: {
+        report: "categories",
+        preset: "year-to-date",
+        accountIds: [checkingId],
+        compare: "previous-year",
+        bucket: "month",
+      },
+      idempotencyKey: "every-tool-filter-create",
+    });
+    const renamedFilter = await call<Versioned>("update_saved_filter", {
+      id: saved.id,
+      name: "Checking so far",
+      expectedVersion: saved.version,
+      idempotencyKey: "every-tool-filter-update",
+    });
+    expect(await call("list_saved_filters", { page: "reports" })).toEqual({
+      items: [expect.objectContaining({ id: saved.id, name: "Checking so far" })],
+      nextCursor: null,
+    });
+    expect(
+      await call("delete_saved_filter", {
+        id: saved.id,
+        expectedVersion: renamedFilter.version,
+        idempotencyKey: "every-tool-filter-delete",
+      }),
+    ).toEqual({ id: saved.id, deleted: true });
     const exported = await call<{ csv: string; rowCount: number; fileName: string }>(
       "export_transactions_csv",
       { start: "2026-01-01" },
@@ -498,6 +540,27 @@ integration("every tool no other integration test calls, over a real connection"
     });
     expect(raised.amount).toBe("175");
 
+    // A fund that comes back, so the report carries a `goal` with a bill behind
+    // it rather than the null every other row has.
+    const insurance = await call<Versioned>("create_category", {
+      name: "Insurance",
+      kind: "expense",
+      idempotencyKey: "every-tool-fund-category",
+    });
+    const fund = await call<Versioned & { targetRepeatMonths: number }>("create_budget_plan", {
+      categoryId: insurance.id,
+      amount: "0",
+      currency: "USD",
+      periodUnit: "month",
+      activeFrom: "2026-01-01",
+      rollover: true,
+      targetAmount: "600.00",
+      targetDate: "2026-02-20",
+      targetRepeatMonths: 6,
+      idempotencyKey: "every-tool-fund",
+    });
+    expect(fund.targetRepeatMonths).toBe(6);
+
     const entry = await call<Versioned & { amount: string }>("set_budget_entry", {
       categoryId: groceriesId,
       currency: "USD",
@@ -508,13 +571,24 @@ integration("every tool no other integration test calls, over a real connection"
     });
     expect(await call("list_budget_entries")).toEqual([expect.objectContaining({ id: entry.id })]);
 
-    const report = await call<{ periods: unknown[]; rollover: unknown }>("get_budget_report", {
+    const report = await call<{
+      periods: { rows: { category: string; goal: unknown }[] }[];
+      rollover: unknown;
+    }>("get_budget_report", {
       start: "2026-01-01",
       end: "2026-03-31",
       periodUnit: "month",
     });
     expect(report.periods.length).toBeGreaterThanOrEqual(3);
     expect(report.rollover).not.toBeNull();
+    expect(
+      report.periods.at(-1)!.rows.find(({ category }) => category === "Insurance")!.goal,
+    ).toEqual(
+      expect.objectContaining({
+        dueDate: "2026-08-20",
+        previous: { dueDate: "2026-02-20", paid: null, held: "600" },
+      }),
+    );
     // Each basis is a different shape of reply, and a single call would hold
     // only one of them to the schema.
     for (const basis of ["recurring", "recurring_and_budgets", "recurring_and_history"]) {
@@ -535,6 +609,11 @@ integration("every tool no other integration test calls, over a real connection"
         idempotencyKey: "every-tool-plan-delete",
       }),
     ).toEqual({ id: diningPlanId });
+    await call("delete_budget_plan", {
+      id: fund.id,
+      expectedVersion: fund.version,
+      idempotencyKey: "every-tool-fund-delete",
+    });
     expect(
       await call("delete_category_group", {
         id: group.id,
@@ -545,6 +624,108 @@ integration("every tool no other integration test calls, over a real connection"
     expect(await call<unknown[]>("list_budget_plans")).toEqual([
       expect.objectContaining({ id: groceriesPlanId }),
     ]);
+  });
+
+  it("sets several budgets, moves between them, and looks at the year and what is due", async () => {
+    // Held, because which payments are still to come depends on the day it is.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-10T12:00:00Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    const month = "2026-06-01";
+    const nextMonth = "2026-07-01";
+    const budget = (categoryId: string, amount: string, rest = {}) => ({
+      categoryId,
+      currency: "USD",
+      periodUnit: "month",
+      amount,
+      activeFrom: month,
+      ...rest,
+    });
+    // One that works itself out, so the year has a figure nobody can say yet.
+    const { budgets } = await call<{ budgets: (Versioned & { categoryId: string })[] }>(
+      "create_budget_plans",
+      {
+        budgets: [
+          budget(diningId, "150.00"),
+          budget(rentId, "900.00"),
+          budget(unusedId, "20.00", { lookbackPeriods: 3 }),
+        ],
+        idempotencyKey: "every-tool-budgets-create",
+      },
+    );
+    expect(budgets.map(({ categoryId }) => categoryId)).toEqual([diningId, rentId, unusedId]);
+
+    const move = {
+      fromCategoryId: rentId,
+      toCategoryId: diningId,
+      currency: "USD",
+      periodStart: month,
+      amount: "50.00",
+      idempotencyKey: "every-tool-budget-move",
+    };
+    const moved = await call<{ id: string }>("move_budget_amount", move);
+    expect(await call("move_budget_amount", move)).toEqual(moved);
+    const { items } = await call<{ items: unknown[] }>("list_budget_moves", { start: month });
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: moved.id,
+        movedBack: false,
+        from: expect.objectContaining({ name: "Rent", before: "900", after: "850" }),
+        to: expect.objectContaining({ name: "Dining", before: "150", after: "200" }),
+      }),
+    ]);
+    const back = { id: moved.id, idempotencyKey: "every-tool-budget-move-back" };
+    expect(await call("undo_budget_move", back)).toMatchObject({ movedBack: true });
+    // Sent again under its key it says the same thing, where without one the
+    // second would be refused.
+    expect(await call("undo_budget_move", back)).toMatchObject({ movedBack: true });
+
+    const rent = budgets[1]!;
+    expect(
+      await call("update_budget_plan", {
+        id: rent.id,
+        amount: "950.00",
+        appliesFrom: nextMonth,
+        expectedVersion: rent.version,
+        idempotencyKey: "every-tool-plan-from-here",
+      }),
+    ).toMatchObject({ amount: "950", activeFrom: nextMonth });
+
+    const year = await call<{
+      currencies: {
+        sections: { rows: { name: string; cells: { undecided?: true }[] }[] }[];
+      }[];
+    }>("get_budget_year", { year: 2026 });
+    const rows = year.currencies[0]!.sections[0]!.rows;
+    expect(rows.map(({ name }) => name)).toEqual(expect.arrayContaining(["Dining", "Rent"]));
+    expect(rows.find(({ name }) => name === "Unused")!.cells.at(-1)!.undecided).toBe(true);
+
+    const recurrence = await call<Versioned>("create_recurrence", {
+      name: "Rent on the twentieth",
+      schedule: { frequency: "monthly", interval: 1, anchorDate: "2026-06-20" },
+      shape: {
+        type: "withdrawal",
+        fromAccountId: checkingId,
+        payee: "Landlord",
+        amount: "900.00",
+        categoryId: rentId,
+      },
+      idempotencyKey: "every-tool-scheduled-recurrence",
+    });
+    expect(await call("get_scheduled_spending")).toMatchObject({
+      from: "2026-06-10",
+      end: "2026-06-30",
+      categories: [{ category: "Rent", amount: "900", occurrences: 1 }],
+    });
+    await call("delete_recurrence", {
+      id: recurrence.id,
+      expectedVersion: recurrence.version,
+      idempotencyKey: "every-tool-scheduled-recurrence-delete",
+    });
+
+    const { suggestions } = await call<{ suggestions: { category: string; budgets: unknown[] }[] }>(
+      "suggest_budgets",
+    );
+    expect(suggestions.map(({ category }) => category)).toContain("Groceries");
   });
 
   it("archives, restores, keeps active and deletes accounts", async () => {
@@ -621,6 +802,75 @@ integration("every tool no other integration test calls, over a real connection"
     ).toEqual({ id: unusedId, deleted: true });
   });
 
+  it("tags entries, then renames, merges and deletes the tags", async () => {
+    const tagged = await call<Versioned & { tags: { id: string; name: string }[] }>(
+      "create_transaction",
+      {
+        draft: {
+          type: "withdrawal",
+          date: "2026-03-07",
+          payee: "Rail",
+          amount: "42.00",
+          fromAccountId: checkingId,
+          tagNames: ["Trip", "Italy"],
+          links: ["https://example.com/ticket"],
+        },
+        idempotencyKey: "every-tool-tagged",
+      },
+    );
+    expect(tagged).toMatchObject({ links: ["https://example.com/ticket"] });
+    const listed = await call<{ items: Versioned[] }>("list_tags");
+    expect(listed).toEqual({
+      items: [
+        expect.objectContaining({ name: "Italy", transactionCount: 1 }),
+        expect.objectContaining({ name: "Trip", transactionCount: 1 }),
+      ],
+      nextCursor: null,
+    });
+    const [italy, trip] = listed.items as [Versioned, Versioned];
+    expect(
+      await call("list_transactions", { tagIds: [italy.id], start: "2026-01-01" }),
+    ).toMatchObject({ items: [{ id: tagged.id }] });
+    const byTag = await call<{ currencies: { rows: { label: string }[]; totals: unknown[] }[] }>(
+      "get_report",
+      { report: "tags", start: "2026-01-01" },
+    );
+    expect(byTag.currencies[0]!.rows.map((row) => row.label)).toEqual([
+      "Italy",
+      "Trip",
+      "No tag (income)",
+      "No tag (expense)",
+    ]);
+    expect(byTag.currencies[0]!.totals).toEqual([]);
+
+    const renamed = await call<Versioned>("update_tag", {
+      id: italy.id,
+      input: { name: "Italy 2026", expectedVersion: italy.version },
+      idempotencyKey: "every-tool-tag-rename",
+    });
+    expect(
+      await call("merge_tags", {
+        sourceTagIds: [trip.id],
+        targetTagId: italy.id,
+        expectedVersions: { [trip.id]: trip.version },
+        targetExpectedVersion: renamed.version,
+        idempotencyKey: "every-tool-tag-merge",
+      }),
+    ).toMatchObject({
+      targetTag: { id: italy.id, name: "Italy 2026" },
+      mergedSourceTagIds: [trip.id],
+      updatedTransactionCount: 1,
+    });
+    expect(
+      await call("delete_tag", {
+        id: italy.id,
+        expectedVersion: renamed.version,
+        idempotencyKey: "every-tool-tag-delete",
+      }),
+    ).toMatchObject({ id: italy.id, deleted: true, updatedTransactionCount: 1 });
+    expect(await call("list_tags")).toEqual({ items: [], nextCursor: null });
+  });
+
   it("deletes a transaction and restores it", async () => {
     const before = await call<Versioned>("get_transaction", { id: voidableTransactionId });
     const voided = await call<Versioned & { deletedAt: string | null }>("set_transaction_deleted", {
@@ -640,6 +890,174 @@ integration("every tool no other integration test calls, over a real connection"
       },
     );
     expect(restored.deletedAt).toBeNull();
+  });
+
+  /**
+   * Each write is sent twice under one key, because an agent whose answer was
+   * lost sends it again: the second has to be the first one's answer, and not a
+   * refusal for the version the first moved on or a second entry.
+   */
+  it("reconciles an account from start to finish, and answers every retry the same", async () => {
+    type Record = Versioned & {
+      difference: string;
+      finishedAt: string | null;
+      adjustmentId: string | null;
+      warnings?: string[];
+    };
+    let sent = 0;
+    const twice = async <T = Record>(name: string, args: { [field: string]: unknown }) => {
+      sent += 1;
+      const request = { ...args, idempotencyKey: `every-tool-reconcile-${sent}` };
+      const first = await call<T>(name, request);
+      expect(await call<T>(name, request), `${name}, sent again`).toEqual(first);
+      return first;
+    };
+    const { id: accountId } = await createAccount(actor, {
+      name: "Reconciled",
+      type: "checking",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "100",
+    });
+    const spend = async (date: string, amount: string) =>
+      (
+        await createTransaction(
+          actor,
+          {
+            type: "withdrawal",
+            date,
+            payee: `Shop ${date}`,
+            fromAccountId: accountId,
+            amount,
+            description: null,
+            categoryId: groceriesId,
+          },
+          `seed-reconciled-${date}`,
+        )
+      ).id;
+    const first = await spend("2026-03-02", "10");
+    const second = await spend("2026-03-20", "20");
+
+    const discarded = await twice("start_reconciliation", {
+      id: accountId,
+      statementDate: "2026-03-10",
+      statementBalance: "90",
+    });
+    expect(
+      await twice("discard_reconciliation", {
+        id: discarded.id,
+        expectedVersion: discarded.version,
+      }),
+    ).toEqual({ id: discarded.id, deleted: true });
+
+    const started = await twice("start_reconciliation", {
+      id: accountId,
+      statementDate: "2026-03-30",
+      statementBalance: "60",
+    });
+    const { id } = started;
+    expect(started).toMatchObject({ difference: "-40", finishedAt: null });
+    const corrected = await twice("update_reconciliation", {
+      id,
+      expectedVersion: started.version,
+      statementDate: "2026-03-31",
+      statementBalance: "65",
+    });
+    expect(
+      await twice("tick_reconciliation_entries", { id, ticked: true, all: true }),
+    ).toMatchObject({ difference: "-5" });
+    expect(
+      await twice("tick_reconciliation_entries", {
+        id,
+        ticked: false,
+        transactionIds: [second],
+      }),
+    ).toMatchObject({ difference: "-25" });
+
+    const page = async (query: { [field: string]: unknown }) =>
+      (
+        await call<{ items: { transactionId: string; ticked: boolean }[] }>(
+          "list_reconciliation_entries",
+          { id, ...query },
+        )
+      ).items.map((entry) => entry.transactionId);
+    expect(await page({})).toEqual([first, second]);
+    expect(await page({ ticked: false })).toEqual([second]);
+    expect(await page({ ticked: true, limit: 1, page: 1 })).toEqual([first]);
+    // No file was ever imported for it, so there is none for an entry to be missing from.
+    expect(await page({ inFile: false })).toEqual([]);
+
+    await twice("tick_reconciliation_entries", { id, ticked: true, transactionIds: [second] });
+    const refused = await client.callTool({
+      name: "finish_reconciliation",
+      arguments: {
+        id,
+        expectedVersion: corrected.version,
+        difference: "-5",
+        idempotencyKey: "every-tool-reconcile-unexplained",
+      },
+    });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain("send adjust true only when they ask");
+    const finished = await twice("finish_reconciliation", {
+      id,
+      expectedVersion: corrected.version,
+      difference: "-5",
+      adjust: true,
+    });
+    expect(finished).toMatchObject({ difference: "0", finishedAt: expect.any(String) });
+    expect(await call("get_transaction", { id: finished.adjustmentId })).toMatchObject({
+      adjustment: true,
+      sourceAmount: "5",
+      type: "withdrawal",
+      date: "2026-03-31",
+    });
+
+    // An older entry, which the answer to the write itself says something about.
+    const late = await twice<{ warnings?: string[] }>("create_transaction", {
+      draft: {
+        type: "withdrawal",
+        date: "2026-03-05",
+        payee: "Forgotten",
+        fromAccountId: accountId,
+        amount: "3",
+        categoryId: groceriesId,
+      },
+    });
+    expect(late.warnings).toEqual([
+      "You reconciled Reconciled to 65 USD on 2026-03-31. This takes 3 USD off what it held then.",
+    ]);
+
+    // Setting the balance posts what is missing, and the entry after it puts it out.
+    const stated = await twice("update_account_balance", {
+      id: accountId,
+      balance: "70",
+      date: "2026-04-10",
+    });
+    expect(stated).toMatchObject({ difference: "0", adjustmentId: expect.any(String) });
+    await spend("2026-04-08", "4");
+    const out = await call<Record & { changes: { count: number } }>("get_reconciliation", {
+      id: stated.id,
+    });
+    expect(out).toMatchObject({ difference: "4", changes: { count: 1 } });
+    expect(
+      await twice("align_reconciliation", {
+        id: stated.id,
+        expectedVersion: stated.version,
+        difference: "4",
+      }),
+    ).toMatchObject({ difference: "0", adjustmentId: stated.adjustmentId });
+
+    const reopened = await twice("reopen_reconciliation", {
+      id,
+      expectedVersion: finished.version,
+    });
+    expect(reopened).toMatchObject({ finishedAt: null, adjustmentId: finished.adjustmentId });
+    const list = await call<{ items: { id: string }[]; offer: unknown }>("list_reconciliations", {
+      id: accountId,
+    });
+    expect(list.items.map((record) => record.id)).toEqual([id, stated.id]);
+    expect(list.offer).toBeNull();
   });
 
   it("revokes another agent's access", async () => {

@@ -138,7 +138,6 @@ test.describe("the plan tab's priced buttons in a browser", () => {
       row
         .locator("button.button")
         .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
-    const height = () => reason.evaluate((line) => line.getBoundingClientRect().height);
 
     const wide = await tops();
     expect(wide).toHaveLength(2);
@@ -146,25 +145,34 @@ test.describe("the plan tab's priced buttons in a browser", () => {
     // sub-pixel difference is nothing anybody can see, while the defect this is
     // about was 8.5px on a desktop and 15px on a phone.
     expect(Math.abs(wide[0]! - wide[1]!)).toBeLessThan(0.5);
-    const oneLine = await height();
 
-    // And on a phone, where the reason wraps and the lift was nearly twice as
-    // big. The row itself does not wrap — `.form-actions` sets no `flex-wrap` —
-    // so the buttons are still side by side and their tops still answer the
-    // same question.
+    // And on a phone one to a line, each as wide as the row. Side by side they
+    // had room for half of what they say, and "Annual — $30.00 a year" broke
+    // after the "a". Retried because a resize is not laid out when
+    // `setViewportSize` returns.
     await page.setViewportSize({ width: 390, height: 844 });
-    // The second line is what the 15px figure came from, so a width where the
-    // sentence still fits on one would leave this passing on the smaller defect
-    // alone. Measured against the same sentence a moment earlier rather than
-    // against a line height written down here, which would be this test
-    // asserting a font metric it has no business knowing. Retried because it is
-    // the one reading a resize not yet laid out answers wrongly: both tops move
-    // together and go on agreeing, while a height read before the reflow is the
-    // single line the wide viewport had.
-    await expect(async () => expect(await height()).toBeGreaterThan(oneLine * 1.5)).toPass();
-
-    const narrow = await tops();
-    expect(narrow).toHaveLength(2);
-    expect(Math.abs(narrow[0]! - narrow[1]!)).toBeLessThan(0.5);
+    await expect(async () => {
+      const narrow = await row.evaluate((element) => ({
+        width: element.getBoundingClientRect().width,
+        buttons: [...element.querySelectorAll("button.button")].map((button) => {
+          const words = document.createRange();
+          words.selectNodeContents(button);
+          const box = button.getBoundingClientRect();
+          return {
+            top: box.top,
+            bottom: box.bottom,
+            width: box.width,
+            lines: new Set([...words.getClientRects()].map((line) => Math.round(line.top))).size,
+          };
+        }),
+      }));
+      const [first, second] = narrow.buttons;
+      expect(narrow.buttons).toHaveLength(2);
+      expect(second!.top).toBeGreaterThan(first!.bottom);
+      for (const button of narrow.buttons) {
+        expect(button.lines, "a label on one line").toBe(1);
+        expect(button.width).toBeGreaterThan(narrow.width - 1);
+      }
+    }).toPass({ timeout: 5000 });
   });
 });

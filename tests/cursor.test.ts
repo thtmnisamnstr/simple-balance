@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  bulkStageEditSchema,
+  bulkTransactionDeleteSchema,
+  bulkTransactionEditSchema,
+  listQuerySchema,
+  stageListQuerySchema,
+} from "../src/shared/domain.js";
+import {
   collectionFingerprint,
   decodeCursor,
   encodeCursor,
 } from "../src/server/services/cursor.js";
+import { idempotencyRequestHash } from "../src/server/services/helpers.js";
 
 const ordering = { key: "date", direction: "desc" } as const;
 
@@ -222,5 +230,52 @@ describe("a cursor and the filters it was issued under", () => {
   it("accepts a cursor that carries no filter fingerprint", () => {
     const cursor = encodeCursor(walk);
     expect(decodeCursor(cursor, { ...ordering, filters: "0123456789abcdef" })).toEqual(walk);
+  });
+});
+
+/**
+ * What 0.2.2 makes of these, copied from it.
+ *
+ * A filter added with a value of its own where it is absent changes every one:
+ * a list half read when a replica is replaced is refused its next page, and a
+ * mass edit whose answer was lost is refused its retry.
+ */
+describe("a filter 0.2.2 hashed", () => {
+  const accountId = "11111111-1111-4111-8111-111111111111";
+  const selection = {
+    mode: "filter",
+    filter: { accountId },
+    excludedIds: [],
+    expectedCount: 2,
+    expectedFingerprint: "a".repeat(64),
+  };
+  const request = { selection, idempotencyKey: "22222222-2222-4222-8222-222222222222" };
+
+  it.each([
+    ["every entry", listQuerySchema, { limit: 2 }, "b13c91713bf50336"],
+    [
+      "entries narrowed",
+      listQuerySchema,
+      { limit: 2, accountId, type: "deposit", search: "rent", includeDeleted: "true" },
+      "d67c2b93e66a368d",
+    ],
+    ["every waiting row", stageListQuerySchema, { limit: 2 }, "44136fa355b3678a"],
+    [
+      "waiting rows narrowed",
+      stageListQuerySchema,
+      { limit: 2, validity: "invalid", accountId },
+      "d08302dc5ba60804",
+    ],
+  ])("is the same list: %s", (_name, schema, query, fingerprint) => {
+    expect(collectionFingerprint(schema.parse(query))).toBe(fingerprint);
+  });
+
+  it.each([
+    ["a mass edit", bulkTransactionEditSchema, { patch: { payee: "x" } }, "d4dedd09db8010c2"],
+    ["a mass delete", bulkTransactionDeleteSchema, {}, "d2e57313785055d8"],
+    ["a staged mass edit", bulkStageEditSchema, { patch: { payee: "x" } }, "2d72177c55dff80d"],
+  ])("is the same request: %s", (_name, schema, change, hash) => {
+    const parsed = schema.parse({ ...request, ...change });
+    expect(idempotencyRequestHash(parsed).slice(0, 16)).toBe(hash);
   });
 });

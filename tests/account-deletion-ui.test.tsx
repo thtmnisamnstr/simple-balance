@@ -90,6 +90,30 @@ describe("deleting an account that has a subscription", () => {
     ).toBeInTheDocument();
   });
 
+  /** The button that opens the form goes with it, and Cancel goes with the form. */
+  it("moves focus into the form it opens, and back to the button on the way out", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(summary(false))),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DeleteAccount session={session} />
+      </QueryClientProvider>,
+    );
+    const opener = () => screen.getByRole("button", { name: "Delete this account" });
+    expect(document.body).toHaveFocus();
+    fireEvent.click(opener());
+    expect(screen.getByRole("form", { name: "Delete this account" })).toHaveFocus();
+    // Typing renders the form again, which must not take the cursor back.
+    const address = screen.getByLabelText("Type your email address to confirm");
+    address.focus();
+    fireEvent.change(address, { target: { value: "ada" } });
+    expect(address).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(opener()).toHaveFocus();
+  });
+
   it("says nothing about one when there is none", async () => {
     const { note, dialog } = await openDeletion(false);
     expect(note).toHaveTextContent("This will delete 14 transactions across 2 accounts");

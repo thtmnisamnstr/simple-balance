@@ -16,6 +16,15 @@ import { sourceFiles, topLevelDeclarations } from "./support/source.js";
 /** Where the second audience has been argued for, and what the agent is given. */
 const SECOND_AUDIENCE = [
   {
+    where: "src/server/services/categories.ts",
+    declaration: "assertNormalizedNameAvailable",
+    raises: "duplicate",
+    times: 1,
+    because:
+      "The name is an archived category's, and Categories leaves those out. A person turns on " +
+      "Show archived to find it, and an agent calls archive_category to bring it back.",
+  },
+  {
     where: "src/server/services/accounts.ts",
     declaration: "assertAccountAllowance",
     raises: "conflict",
@@ -67,11 +76,11 @@ const SECOND_AUDIENCE = [
   },
   {
     where: "src/server/services/ledger-file.ts",
-    declaration: "addLedgerFile",
+    declaration: "assertPlannedUnderLock",
     raises: "conflict",
     times: 1,
     because:
-      "A part that met a ledger changed after it was read — an account renamed or added " +
+      "An add or a move that met a ledger changed after it was read — an account renamed or added " +
       "under the name the file's is matched by. The browser's way back is the button beside " +
       "the refusal, named in its own words — Check file again — and an agent has no " +
       "button, so it is told the tool that reads the file again.",
@@ -99,12 +108,31 @@ const SECOND_AUDIENCE = [
     where: "src/server/services/ledger-file.ts",
     declaration: "moveLedgerFile",
     raises: "conflict",
-    times: 2,
+    times: 1,
     because:
-      "A move that met a ledger changed after it was read, and a part whose balances did " +
-      "not come out. For the second, a person is told the two causes they can act on from " +
+      "A part whose balances would not come out. A person is told the two causes they can act on from " +
       "the page that shows which parts are in, and an agent, which cannot see that page, is " +
       "told to preview each earlier part, send the one not yet moved, and this one again.",
+  },
+  {
+    where: "src/server/services/batches.ts",
+    declaration: "rowsLeftOut",
+    raises: "conflict",
+    times: 1,
+    because:
+      "Rows that changed while a bulk write was going in, left out of it. The page reads its " +
+      "list again by itself, so a person needs the count and the reason; an agent is told " +
+      "where the ids and reasons are, and which call reads those rows again.",
+  },
+  {
+    where: "src/server/services/csv-accounts.ts",
+    declaration: "openCsvAccounts",
+    raises: "validationError",
+    times: 1,
+    because:
+      "An account to open for rows with no day anybody can read. The import page asks for no " +
+      "opening day, so a person is sent to the column or to the Accounts page, and a program " +
+      "is told the field that settles it.",
   },
   {
     where: "src/server/services/staging.ts",
@@ -135,6 +163,46 @@ const SECOND_AUDIENCE = [
     because: "The template mass edit and delete, the same refusal and the same split.",
   },
   {
+    where: "src/server/services/transactions.ts",
+    declaration: "assertKeepsJoinedHalf",
+    raises: "conflict",
+    times: 2,
+    because:
+      "An edit that would drop half of a joined transfer, or the line joined to one part of a " +
+      "split. Both are sent to undo the join, " +
+      "which is a menu item in the browser and, for an agent, a tool and the id it takes.",
+  },
+  {
+    where: "src/server/services/reconciliations.ts",
+    declaration: "assertTickable",
+    raises: "notFound",
+    times: 1,
+    because:
+      "Entries that cannot be ticked against this statement. A person sees them leave the list " +
+      "when it is read again; an agent named them by id, so it is told which ones, the three " +
+      "reasons there are, and the call whose ids can be ticked.",
+  },
+  {
+    where: "src/server/services/reconciliations.ts",
+    declaration: "assertSameDifference",
+    raises: "conflict",
+    times: 1,
+    because:
+      "A difference that moved after it was read. The page reads the record again by itself " +
+      "and shows the new one; an agent is told where the new figure is, and to put it to the " +
+      "person before sending it.",
+  },
+  {
+    where: "src/server/services/reconciliations.ts",
+    declaration: "finishReconciliation",
+    raises: "validationError",
+    times: 1,
+    because:
+      "Finishing with a difference left. The page asks about it in a dialog, so a person meets " +
+      "this only by another tab; an agent is told the field that posts an adjusting entry, and " +
+      "that it is the person who asks for one.",
+  },
+  {
     where: "src/server/services/billing.ts",
     declaration: "closeBillingForDeletion",
     raises: "conflict",
@@ -153,12 +221,14 @@ const EXPECTED_SITES = SECOND_AUDIENCE.reduce((total, known) => total + known.ti
 
 type Call = { where: string; declaration: string; raises: string };
 
-/** Every `conflict(…)`, `validationError(…)` or `notFound(…)` given a third argument. */
+/** Every refusal whose constructor takes a sentence for an agent, given one. */
 const secondAudienceCalls = (): Call[] => {
   const found: Call[] = [];
   for (const file of sourceFiles("src/server/services")) {
     for (const declaration of topLevelDeclarations(file)) {
-      for (const match of declaration.body.matchAll(/\b(conflict|validationError|notFound)\(/g)) {
+      for (const match of declaration.body.matchAll(
+        /\b(conflict|validationError|notFound|duplicate)\(/g,
+      )) {
         const open = match.index + match[0]!.length - 1;
         if (topLevelArguments(declaration.body, open) < 3) continue;
         found.push({
@@ -236,7 +306,7 @@ describe("a refusal that carries a sentence for an agent", () => {
    * The constraint the rule carries that the prose cannot: the agent half may
    * not name a field the refusal is not carrying.
    *
-   * Thirteen of the fifty-three `staleVersion` sites send no details, which is
+   * Thirteen of the fifty-eight `staleVersion` sites send no details, which is
    * why `carries` exists; pointing an agent at `details.currentVersion` when
    * nothing is there is the "offer the move that works" rule failing one field
    * deeper. So a sentence naming `details.x` has to sit in a declaration that
@@ -264,6 +334,13 @@ describe("a refusal that carries a sentence for an agent", () => {
    * Only the MCP transport reads it. HTTP rendering it as well would change
    * browser copy silently, which is the whole reason the field is separate from
    * `message` rather than replacing it.
+   *
+   * `batches.ts` reads it to write it on: a refusal met part-way through a bulk
+   * write is raised again with how far the write got after each sentence.
+   * `staging.ts` asks only whether there is one: a commit raises that refusal
+   * itself, where its own sentence would say less. `budgets.ts` reads it to
+   * write it on too: several budgets are made by the one that makes one, and a
+   * refusal of the fourth is raised again saying it was the fourth.
    */
   it("is rendered by the MCP transport and by nothing else", () => {
     const readers = [
@@ -273,7 +350,13 @@ describe("a refusal that carries a sentence for an agent", () => {
     ]
       .filter((file) => /\bagentMessage\b/.test(file.code))
       .map((file) => file.path);
-    expect(readers).toEqual(["src/server/mcp.ts", "src/server/services/errors.ts"]);
+    expect(readers).toEqual([
+      "src/server/mcp.ts",
+      "src/server/services/batches.ts",
+      "src/server/services/budgets.ts",
+      "src/server/services/errors.ts",
+      "src/server/services/staging.ts",
+    ]);
   });
 });
 

@@ -24,6 +24,7 @@ import { sourceFiles } from "./support/source.js";
  * `client.md` 1.2 says why it is still a hand count.
  */
 const READERS = [
+  "queryOptions",
   "useQuery",
   "useQueries",
   "useSuspenseQuery",

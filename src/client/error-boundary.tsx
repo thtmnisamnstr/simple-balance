@@ -1,8 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { ApiClientError } from "./api.js";
+import { useLocation } from "./router.js";
 
 /**
- * One boundary above the routes, so a render throw does not blank the page.
+ * A boundary around the page, so a render throw does not blank the app, and one
+ * around the whole app for a throw in what surrounds the page.
  *
  * Without it a single bad render unmounts the whole tree and leaves white. Four
  * modules already guarded against exactly that at the leaves — `timezone.tsx`
@@ -15,7 +18,13 @@ import { ApiClientError } from "./api.js";
  * React gives no way to write this as a function component, so it is the one
  * class in the client.
  */
-type Props = { children: ReactNode };
+type Props = {
+  children: ReactNode;
+  /** Where the app is. A move to anywhere else is another page to try. */
+  at?: string;
+  /** Lets go of what the page had read, which may be what it could not show. */
+  onReset?: () => void;
+};
 type State = { error: Error | null };
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -32,7 +41,12 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error("Unhandled render error", error, info.componentStack);
   }
 
+  override componentDidUpdate(before: Props): void {
+    if (this.state.error && before.at !== this.props.at) this.reset();
+  }
+
   private readonly reset = () => {
+    this.props.onReset?.();
     this.setState({ error: null });
   };
 
@@ -46,7 +60,7 @@ export class ErrorBoundary extends Component<Props, State> {
     const message =
       error instanceof ApiClientError
         ? error.message
-        : "Something on this page stopped working. Your data is safe; nothing was saved or changed.";
+        : "Something on this page stopped working. Your data is safe: showing a page changes nothing in your ledger.";
 
     return (
       <div className="panel error-boundary" role="alert">
@@ -63,4 +77,23 @@ export class ErrorBoundary extends Component<Props, State> {
       </div>
     );
   }
+}
+
+/**
+ * The boundary with what it takes to recover. Trying again from the same cache
+ * gave the page the same answer it had just thrown on, for as long as the tab
+ * was open. By the time this shows, nothing on the page is mounted, so what it
+ * read is exactly what no longer has an observer.
+ */
+export function PageBoundary({ children }: { children: ReactNode }) {
+  const client = useQueryClient();
+  const { pathname, search } = useLocation();
+  return (
+    <ErrorBoundary
+      at={`${pathname}${search}`}
+      onReset={() => client.removeQueries({ type: "inactive" })}
+    >
+      {children}
+    </ErrorBoundary>
+  );
 }

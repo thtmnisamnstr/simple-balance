@@ -69,7 +69,7 @@ than warning about.
 | `DIRECT_DATABASE_URL` | `DATABASE_URL` | A second connection string that bypasses a transaction pooler. Only needed when PgBouncer or similar sits in front; see below. It carries a password, so it also takes a `DIRECT_DATABASE_URL_FILE`. |
 | `CSV_MAX_BYTES` | `10485760` | Largest CSV accepted for import, 10 MB by default. Ceiling 104857600. |
 | `CSV_MAX_ROWS` | `10000` | Most rows accepted from one CSV. Ceiling 10000, which is also the most rows one mass edit, commit, or delete covers, so an import always fits in a single review-queue action. |
-| `RECURRENCE_SCHEDULER` | `true` | Whether this process runs the schedule at all: proposing recurring transactions, sending the reminders and proposal notices that go by email, and — where Stripe is configured — the twelve-hourly sweep that re-reads subscriptions Stripe stopped telling us about. Turn it off on replicas that serve the API when a separate scheduler container owns the job; it has to be on **somewhere**, or a delivery Stripe gave up on leaves somebody on a plan they canceled. The process warns at startup while Stripe is configured and this is off. A value other than `true` or `false` refuses to start, because the wrong setting is otherwise silent. |
+| `RECURRENCE_SCHEDULER` | `true` | Whether this process runs the schedule at all: proposing recurring transactions, sending the reminders and proposal notices that go by email, putting right what a 0.2.2 server still running beside this one posts in the wrong place, and — where Stripe is configured — the twelve-hourly sweep that re-reads subscriptions Stripe stopped telling us about. Turn it off on replicas that serve the API when a separate scheduler container owns the job; it has to be on **somewhere**, or a delivery Stripe gave up on leaves somebody on a plan they canceled. The process warns at startup while Stripe is configured and this is off. A value other than `true` or `false` refuses to start, because the wrong setting is otherwise silent. |
 | `RECURRENCE_TICK_SECONDS` | `300` | How often it looks for work that has come due, meaning both a recurrence to propose and a reminder to send. Latency only for a recurrence: whatever a missed tick leaves behind, the next one catches up. A reminder whose moment passed is not sent late, so this is also how close to the requested time a reminder lands. Ceiling 3600. |
 | `RECURRENCE_CATCH_UP_LIMIT` | `50` | Most occurrences one recurrence catches up in one tick. Nothing is dropped; a tick that hits the cap comes straight back rather than waiting out the interval. Ceiling 500. |
 | `RECURRENCE_CLAIM_LIMIT` | `500` | Most recurrences examined in one tick. Ceiling 5000. |
@@ -120,7 +120,7 @@ a refusal is explainable rather than surprising.
 
 | Limit | Value | What hits it |
 | --- | --- | --- |
-| Rows in one mass edit or mass delete | 10,000 | A selection larger than this is refused rather than truncated. Split the work across calls; each one stands or falls on its own. |
+| Rows in one mass edit or mass delete | 10,000 | A selection larger than this is refused rather than truncated. Split the work across calls. Past 500 rows a call is written 500 at a time, and one that stops part-way is finished by sending it again. |
 | Category legs on one transaction | 50 | Far past a receipt anybody itemizes by hand. A split is the whole counter-side of the entry rewritten, so the cost is paid on every read of it. |
 | Recurring transactions per person | 200 | Each one is a standing rule that proposes rows on every tick, so an uncapped list is a way to flood Staged transactions with nothing but `ledger:write`. |
 | Transaction templates per person | 200 | A template is read into the form's dropdown on every visit, so the list is loaded whole rather than paged. |
@@ -612,6 +612,11 @@ across a restart, so the allowance is one allowance however many processes serve
 the deployment. Which address they are counted against depends on `TRUST_PROXY`;
 see the reverse proxy section.
 
+Requests that carry a token, to `/api/v1` and to `/mcp`, are not limited. A token
+is signed and far too long to guess, so a bad one costs the server a little work
+and gains nobody anything. A deployment that wants a limit there sets it on its
+proxy.
+
 ## Sending mail
 
 Set `SMTP_HOST` and `MAIL_FROM` and two things switch on together: people can
@@ -914,7 +919,8 @@ Everything the Node processes read is in a table here and in an example file,
 and `tests/env-example.test.ts` holds the two to each other.
 
 nginx repeats every response header the API sets — the content security policy,
-`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, HSTS, the two
+`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`,
+`Permissions-Policy`, HSTS, the two
 `Cross-Origin-*` policies, `Origin-Agent-Cluster`, the legacy four and
 `X-Robots-Tag: noindex` — on the files it serves itself. The application shell
 never reaches the API process, so without this the document that runs the app
@@ -1558,22 +1564,24 @@ FROM Metric SELECT sum(simple_balance_internal_errors_total) * 100
 #### Latency
 
 From the histogram's buckets, leaving out the probes, the scrape, the shell
-page, and the two streamed writes — a commit and a CSV stage, which take as long
-as the rows they carry and would otherwise be the 95th percentile on their own.
+page, and the three streamed writes people make most — a commit, a CSV stage and
+a bank file's stage, which take as long as the rows they carry and would
+otherwise be the 95th percentile on their own.
 The capacity run answered its busiest hour at 130 ms.
 
 ```promql
 histogram_quantile(0.95,
   sum without (component, instance, pod, method, route) (
     rate(simple_balance_http_request_duration_seconds_bucket{
-      route!~"/health/.*|/metrics|spa_shell|/api/v1/staged-transactions/commit|/api/v1/csv/stage"}[5m])))
+      route!~"/health/.*|/metrics|spa_shell|/api/v1/staged-transactions/commit|/api/v1/csv/stage|/api/v1/statement-file:stage"}[5m])))
 > 1
 ```
 
 ```sql
 FROM Metric SELECT percentile(simple_balance_http_request_duration_seconds, 95)
 WHERE route NOT LIKE '/health/%'
-  AND route NOT IN ('/metrics', 'spa_shell', '/api/v1/staged-transactions/commit', '/api/v1/csv/stage')
+  AND route NOT IN ('/metrics', 'spa_shell', '/api/v1/staged-transactions/commit', '/api/v1/csv/stage',
+    '/api/v1/statement-file:stage')
   -- above 1 for 10 minutes
 ```
 
@@ -1615,8 +1623,8 @@ memory alert below is the one that matters.
 
 #### The scheduler
 
-Whether anything runs it, and whether each of its four sweeps — recurrences,
-reminders, idempotency and billing — has finished lately. A sweep switched off
+Whether anything runs it, and whether each of its five sweeps — recurrences,
+reminders, idempotency, repairs and billing — has finished lately. A sweep switched off
 still counts as finished, so a deployment that sells nothing is not a stuck
 billing sweep; one that threw leaves its last timestamp where it was, and the
 gap grows. `simple_balance_scheduler_tick_interval_seconds` publishes the

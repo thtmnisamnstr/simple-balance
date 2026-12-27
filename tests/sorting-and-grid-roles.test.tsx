@@ -158,6 +158,45 @@ describe("one sorted header at a time", () => {
 });
 
 /**
+ * The stylesheet sets a heading in capitals, and a browser takes a name from the
+ * text as it is drawn. The instruction was in that text with nothing between, so
+ * every column read out as "DATEACTIVATE TO SORT BY DATE".
+ */
+describe("what a sortable header is called", () => {
+  it("is its label alone, with how to sort as a description", () => {
+    render(
+      <table>
+        <thead>
+          <tr>
+            <SortableHeader
+              field="date"
+              label="Date"
+              sort={{ field: "date", direction: "desc" }}
+              onSort={() => {}}
+            />
+            <SortableHeader
+              field="payee"
+              label="Payee"
+              sort={{ field: "date", direction: "desc" }}
+              onSort={() => {}}
+            />
+          </tr>
+        </thead>
+      </table>,
+    );
+    const date = screen.getByRole("button", { name: "Date" });
+    expect(date.getAttribute("aria-label")).toBe("Date");
+    const said = (button: HTMLElement) =>
+      document.getElementById(button.getAttribute("aria-describedby")!)?.textContent;
+    expect(said(date)).toBe("Sorted descending. Activate to sort ascending.");
+    expect(said(screen.getByRole("button", { name: "Payee" }))).toBe("Activate to sort by Payee.");
+    // And a cell under it hears the label, not how to sort the column.
+    expect(screen.getByRole("columnheader", { name: "Date" })).toBeTruthy();
+    cleanup();
+  });
+});
+
+/**
  * 9.4's lean, in the control that is not a table. `SortMenu` kept whatever
  * direction the last field had, so choosing Balance on Accounts or Committed
  * on Categories and Payees after Name started smallest-first, while the same
@@ -188,12 +227,13 @@ describe("choosing a field from the sort menu", () => {
     cleanup();
   });
 
-  it("gives every count and money field on the three menus a descending lean", () => {
+  it("gives every count and money field on every menu a descending lean", () => {
     const menus = client.filter((file) => /SortFields = \[/.test(file.code));
     expect(menus.map((file) => file.path).sort()).toEqual([
       "src/client/pages/AccountsPage.tsx",
       "src/client/pages/CategoriesPage.tsx",
       "src/client/pages/PayeesPage.tsx",
+      "src/client/pages/TagsPage.tsx",
     ]);
     const unleaned = menus.flatMap((file) =>
       [...file.code.matchAll(/\{ field: "(balance|committed|staged|total)"[^}]*\}/g)]

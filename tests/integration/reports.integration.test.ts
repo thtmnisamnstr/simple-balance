@@ -13,7 +13,11 @@ import { canonicalDecimal, decimal } from "../../src/server/services/helpers.js"
 import { setPreferences } from "../../src/server/services/preferences.js";
 import { balanceStatement, getReport } from "../../src/server/services/reports.js";
 import { getSummary } from "../../src/server/services/summary.js";
-import { createTransaction } from "../../src/server/services/transactions.js";
+import {
+  createTransaction,
+  setTransactionDeleted,
+  updateTransaction,
+} from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -477,6 +481,47 @@ integration("reports", () => {
     });
     expect(report.buckets.length).toBe(1);
     expect(report.buckets[0]!.start).toBe("2026-01-01");
+  });
+
+  /**
+   * Postings are append-only, so an entry dated 0201 leaves its pair in the year
+   * 201 whatever is done about it. Every report over all time then reached back
+   * eighteen hundred years and was refused, with nothing left to correct.
+   */
+  it("does not start at a date nothing stands on any more", async () => {
+    const mistyped = async (key: string) =>
+      createTransaction(
+        actor,
+        {
+          type: "withdrawal",
+          date: "0201-03-01",
+          payee: "Mistyped year",
+          description: null,
+          fromAccountId: checkingId,
+          amount: "1.00",
+        },
+        key,
+      );
+    const first = await mistyped(nextKey());
+    await expect(getReport(actor, { report: "net-worth", bucket: "month" })).rejects.toThrow(
+      /one column for the whole range/,
+    );
+    await setTransactionDeleted(actor, first.id, first.version, true);
+    const second = await mistyped(nextKey());
+    const corrected = await updateTransaction(actor, second.id, {
+      draft: {
+        type: "withdrawal",
+        date: "2026-03-01",
+        payee: "Mistyped year",
+        description: null,
+        fromAccountId: checkingId,
+        amount: "1.00",
+      },
+      expectedVersion: second.version,
+    });
+    const report = await getReport(actor, { report: "net-worth", bucket: "month" });
+    expect(report.buckets[0]!.start).toBe("2026-01-01");
+    await setTransactionDeleted(actor, corrected.id, corrected.version, true);
   });
 
   it("leaves an archived account out until it is asked for", async () => {

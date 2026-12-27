@@ -6,6 +6,7 @@ import { runMigrations } from "../../src/server/db/migrate.js";
 import { dropScratchDatabase } from "./support/scratch-database.js";
 import { user } from "../../src/server/db/schema.js";
 import { createAccount } from "../../src/server/services/accounts.js";
+import { createCategory } from "../../src/server/services/categories.js";
 import { createStage, listStages } from "../../src/server/services/staging.js";
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -114,5 +115,53 @@ integration("walking the staged queue by cursor", () => {
     expect(names.filter((n) => n?.startsWith("Undated"))).toHaveLength(3);
     // Ascending, an absent date sorts before every real one.
     expect(names.slice(0, 3).every((n) => n?.startsWith("Undated"))).toBe(true);
+  });
+
+  /**
+   * Sorted by the id alone, a row naming a category nobody has made yet and
+   * every split sat with the blank ones, at the end both ways round.
+   */
+  it("sorts by the category it shows, by id, by name, or from a split's largest part", async () => {
+    const utilities = await createCategory(actor, { name: "Utilities", kind: "expense" });
+    const auto = await createCategory(actor, { name: "auto", kind: "expense" });
+    const rows: Record<string, object> = {
+      utilities: { categoryId: utilities.id },
+      gifts: { categoryName: "  Gifts" },
+      food: {
+        legs: [
+          { categoryName: "Gifts", amount: "4.00" },
+          { categoryName: "Food", amount: "6.00" },
+        ],
+      },
+      auto: {
+        legs: [
+          { categoryId: auto.id, amount: "9.00" },
+          { categoryName: "Zoo", amount: "1.00" },
+        ],
+      },
+      blank: {},
+      unread: { legs: "not a list", categoryName: "Books" },
+      transfer: { type: "transfer", categoryName: "Aardvark" },
+    };
+    for (const [payee, more] of Object.entries(rows)) {
+      await createStage(actor, {
+        draft: { type: "withdrawal", date: "2026-05-01", payee, amount: "10.00", ...more },
+        idempotencyKey: `sorted-by-category-${payee}`,
+      });
+    }
+    const sorted = async (direction: "asc" | "desc") =>
+      (await listStages(actor, { limit: 50, sort: "category", direction })).items
+        .map((item) => (item.draft as { payee: string }).payee)
+        .filter((payee) => payee in rows);
+    const ascending = await sorted("asc");
+    expect(ascending.slice(0, 5)).toEqual(["auto", "unread", "food", "gifts", "utilities"]);
+    expect(ascending.slice(5).sort()).toEqual(["blank", "transfer"]);
+    expect((await sorted("desc")).slice(0, 5)).toEqual([
+      "utilities",
+      "gifts",
+      "food",
+      "unread",
+      "auto",
+    ]);
   });
 });

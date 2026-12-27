@@ -57,7 +57,7 @@ describe("the overflow menu on a row", () => {
     const popover = details.querySelector(".row-menu-popover") as HTMLElement;
     expect(popover).toBeTruthy();
     expect(popover.style.top).not.toBe("");
-    expect(popover.style.right).not.toBe("");
+    expect(popover.style.left).not.toBe("");
   });
 
   /**
@@ -81,8 +81,11 @@ describe("the overflow menu on a row", () => {
         toJSON: () => ({}),
       });
       vi.spyOn(window, "innerHeight", "get").mockReturnValue(860);
-      vi.spyOn(window, "innerWidth", "get").mockReturnValue(1280);
       vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(150);
+      vi.spyOn(
+        document.querySelector(".row-menu-popover")!,
+        "getBoundingClientRect",
+      ).mockReturnValue(new DOMRect(0, 0, 180, 150));
     }
 
     it("opens upward when the items would run past the edge", () => {
@@ -91,7 +94,7 @@ describe("the overflow menu on a row", () => {
       const popover = open().querySelector(".row-menu-popover") as HTMLElement;
       expect(popover.style.top).toBe("");
       expect(popover.style.bottom).toBe(`${860 - 790 + 5}px`);
-      expect(popover.style.right).toBe(`${1280 - 930}px`);
+      expect(popover.style.left).toBe(`${930 - 180}px`);
     });
 
     it("opens downward while there is room", () => {
@@ -172,7 +175,22 @@ describe("the overflow menu on a row", () => {
   it("closes rather than drifting when the page moves under it", () => {
     renderMenu();
     const details = open();
+    // Ten pixels up, as a turn of the wheel leaves the button.
+    vi.spyOn(details.querySelector("summary")!, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, -10, 0, 0),
+    );
     fireEvent.scroll(window);
+    expect(details.open).toBe(false);
+  });
+
+  // A list above the row arriving late makes the page longer, and the browser
+  // scrolls by as much, so nothing on screen moves and an event says it did.
+  it("stays open where the page scrolled and the button did not move", () => {
+    renderMenu();
+    const details = open();
+    fireEvent.scroll(window);
+    expect(details.open).toBe(true);
+    fireEvent(window, new Event("resize"));
     expect(details.open).toBe(false);
   });
 });
@@ -200,7 +218,6 @@ describe("the overflow menu on a short window", () => {
       toJSON: () => ({}),
     });
     vi.spyOn(window, "innerHeight", "get").mockReturnValue(height);
-    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1280);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(menu);
   }
 
@@ -244,6 +261,7 @@ describe("the overflow menu on a short window", () => {
     const details = open();
     fireEvent.scroll(details.querySelector(".row-menu-popover")!);
     expect(details.open).toBe(true);
+    place({ top: 100, window: 300, menu: 400 });
     fireEvent.scroll(window);
     expect(details.open).toBe(false);
   });

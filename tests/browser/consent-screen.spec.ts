@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * The consent screen with the longest things it names, at phone width and in
@@ -41,13 +42,48 @@ test("names a long account and host without widening the page", async ({ page })
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/oauth/consent?consent_code=long");
     await expect(page.getByRole("button", { name: "Allow access" })).toBeVisible();
-    const widened = await page.evaluate(() => {
-      const card = document.querySelector(".auth-card")!;
-      return {
-        document: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-        card: card.scrollWidth > card.clientWidth,
-      };
-    });
-    expect(widened, `${width}px`).toEqual({ document: false, card: false });
+    const card = await page
+      .locator(".auth-card")
+      .evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect({ page: await sidewaysBy(page), card }, `${width}px`).toEqual({ page: 0, card: 0 });
+  }
+
+  // Its own page prints the same name as a title, and beside everything it did.
+  const clientName = "A".repeat(200);
+  await page.route("**/api/v1/connected-apps", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v1/audit-events**", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: "1",
+            entityType: "transaction",
+            entityId: "1",
+            operation: "create",
+            actorSource: "mcp",
+            clientId: "long",
+            clientName,
+            before: null,
+            after: null,
+            createdAt: "2026-12-01T12:00:00.000Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/settings/agents/long");
+    const title = page.getByRole("heading", { name: clientName });
+    await expect(title).toBeVisible();
+    const over = await page.evaluate(() =>
+      [".page-header h1", ".activity-row"].filter((selector) => {
+        const element = document.querySelector(selector)!;
+        return element.scrollWidth > element.clientWidth;
+      }),
+    );
+    expect(over, `${width}px`).toEqual([]);
+    expect(await sidewaysBy(page), `${width}px scrolls the page`).toBe(0);
   }
 });

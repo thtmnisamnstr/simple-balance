@@ -1,5 +1,5 @@
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool, type PoolClient } from "pg";
+import { Pool, type ClientBase, type PoolClient } from "pg";
 import { readSecret } from "../config-files.js";
 import { configuredDatabasePoolSize } from "../config-limits.js";
 import {
@@ -9,12 +9,33 @@ import {
   databaseTransactions,
   trackDatabasePool,
 } from "../metrics.js";
+import { shareFairly } from "./fair-share.js";
 import * as schema from "./schema.js";
 import { log } from "../log.js";
 
 let pool: Pool | undefined;
 let authBootstrapLockPool: Pool | undefined;
 let database: ReturnType<typeof drizzle<typeof schema>> | undefined;
+
+/**
+ * Have PostgreSQL run queries rather than compile them first.
+ *
+ * It compiles whatever it expects to be expensive, and it expects that of any
+ * query over rows no statistics cover yet, which is what a ledger is just after
+ * an import. The review queue at 13,800 rows spent eight seconds compiling a
+ * query that then ran in under two.
+ *
+ * Said on the connection rather than among its startup options, which PgBouncer
+ * refuses to pass on, and never a reason not to connect: this is speed, and a
+ * database that will not take it is still the database.
+ */
+async function withoutCompiling(client: ClientBase) {
+  try {
+    await client.query("set jit = off");
+  } catch (error) {
+    log.failure("Could not turn off query compilation", error);
+  }
+}
 
 export function getPool() {
   if (!pool) {
@@ -28,6 +49,7 @@ export function getPool() {
       connectionString,
       max: configuredDatabasePoolSize(),
       connectionTimeoutMillis: 10_000,
+      onConnect: withoutCompiling,
     });
     // An idle client whose connection drops - a database restart, a network
     // blip, an idle timeout on a proxy - emits on the pool rather than on any
@@ -41,7 +63,16 @@ export function getPool() {
       databasePoolErrors.inc();
       log.failure("Idle database client error", error);
     });
+    // The pool listens only to the connections it is holding. One that drops
+    // while a transaction has it, between two statements, emits to nobody, and
+    // that is the same uncaught exception. Nothing to say here either: the
+    // transaction's next statement fails, and whoever asked for it reports it.
+    pool.on("connect", (client) => {
+      client.on("error", () => undefined);
+    });
     measureAcquire(pool);
+    // After it, so what is timed is a wait for the pool and never for a turn.
+    shareFairly(pool, configuredDatabasePoolSize());
     // Handed to the metrics registry rather than read from it, because a scrape
     // must never be the thing that opens a database connection: reading
     // `getPool()` from a collector would create one on a process that has not
@@ -150,7 +181,7 @@ export function withTransaction<T>(
  * fraction of the time connections were held. Routing the twelve through
  * `withTransaction` was the other fix, and it holds until the next direct call,
  * which is untimed again with nothing to say so. `getDb()` is the door all of
- * them already use, Better Auth's adapter included, since it is handed this
+ * them already use, Better Auth's adapter included, since it resolves to this
  * same instance. Wrapping `transaction` on the instance is what instruments a
  * site added tomorrow by existing rather than by somebody remembering. A
  * savepoint is `transaction` on the transaction object rather than on this

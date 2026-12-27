@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sourceFiles } from "./support/source.js";
 
@@ -416,6 +417,46 @@ describe("what the work leaves in the log", () => {
     const said = JSON.stringify(error.mock.calls);
     expect(said).toContain("insert into ledger_transaction");
     expect(said).not.toContain("Renfrew");
+  });
+
+  it("logs which constraint refused a row and never the row", async () => {
+    process.env.LOG_LEVEL = "error";
+    const log = await freshLog();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const said = () => inspect(error.mock.calls, { depth: 9 });
+    const query = "insert into ledger_transaction (payee) values ($1)";
+    const refused = Object.assign(
+      new Error('null value in column "date" of relation "ledger_transaction"'),
+      {
+        code: "23502",
+        detail: "Failing row contains (0b8f, Dr Renfrew, psychiatrist, 120.00, null).",
+        table: "ledger_transaction",
+        column: "date",
+      },
+    );
+    const unread = Object.assign(new Error('invalid input syntax for type uuid: "Renfrew"'), {
+      code: "22P02",
+      where: "unnamed portal parameter $1 = 'Renfrew'",
+    });
+
+    log.failure("Request failed", Object.assign(new Error(query), { query, cause: refused }));
+    log.failure("Request failed", refused);
+    log.failure("Request failed", unread);
+
+    expect(said()).not.toContain("Renfrew");
+    expect(said()).toContain(query);
+    expect(said()).toContain('null value in column "date" of relation "ledger_transaction"');
+    expect(said()).toContain("invalid input syntax for type uuid");
+    expect(said()).toContain("log-level.test.ts");
+
+    log.failure(
+      "Request failed",
+      Object.assign(new Error("deadlock detected"), {
+        code: "40P01",
+        detail: "Process 71 waits for ShareLock on transaction 902.",
+      }),
+    );
+    expect(said()).toContain("Process 71 waits");
   });
 
   it("says nothing about an ordinary request at the default level", async () => {

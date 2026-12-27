@@ -181,6 +181,16 @@ describe("a closed set", () => {
     expect(restated).toEqual([]);
   });
 
+  it("is not restated as a literal z.enum", () => {
+    const byMembers = tuples();
+    const restated = literalEnums()
+      .filter((literal) => byMembers.has(key(literal.members)))
+      .map(
+        (literal) => `${literal.where} restates ${byMembers.get(key(literal.members))!.join(", ")}`,
+      );
+    expect(restated, "pass the tuple to z.enum").toEqual([]);
+  });
+
   /**
    * And a set nobody wrote a tuple for, spelled more than once.
    *

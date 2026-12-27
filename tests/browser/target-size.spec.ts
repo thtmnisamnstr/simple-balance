@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { PLAN_LABELS, reportNames } from "../../src/shared/domain.js";
+import { PLAN_LABELS, savedReportViews } from "../../src/shared/domain.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { visitImportStates } from "./support/ledger-file-import.js";
+import { connectedAgent } from "./support/agent.js";
 import { answerHouseAd, answerPlanStatus, pagesToVisit, type Fill } from "./support/routes.js";
 
 /**
@@ -45,6 +46,7 @@ const person = {
 
 const account = `Checking ${Date.now()}`;
 const payee = "Corner Shop";
+const TAG = "Sicily trip";
 
 /**
  * Dated today, for the reason `budgets.spec.ts` gives about its spend: the
@@ -54,7 +56,7 @@ const payee = "Corner Shop";
 const today = todayIn(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 
 /** The same sign-up the other two specs do, and for the reason they give. */
-async function signUp(page: Page) {
+async function signUp(page: Page, email = person.email) {
   await page.goto("/");
   const toggle = page.getByRole("button", { name: "Sign up" });
   const heading = page.getByRole("heading", { name: "Create your account" });
@@ -62,7 +64,7 @@ async function signUp(page: Page) {
   if (await toggle.isVisible()) await toggle.click();
   await expect(heading).toBeVisible();
   await page.getByLabel("Your name").fill(person.name);
-  await page.getByLabel("Email address").fill(person.email);
+  await page.getByLabel("Email address").fill(email);
   await page.getByLabel(/^Password/).fill(person.password);
   await page.getByLabel(/^Confirm password/).fill(person.password);
   await page.getByRole("button", { name: "Create account" }).click();
@@ -115,11 +117,11 @@ async function post(page: Page, path: string, data: unknown) {
  * Something for every detail page to show, and the ids that reach them.
  *
  * Through the API, because the forms are not what this measures: a category,
- * a template, and an entry with a staged copy of itself, which is what puts a
- * pair in the duplicate review. The pair has a payee of its own so the
- * register check below still counts the controls of the row `seedOneRow`
- * made. Every report kind comes from `reportNames`, the list the report tabs
- * are drawn from.
+ * a template, an entry with tags and a link, and one with a staged copy, which
+ * puts a pair in the duplicate review: only the entry is filed, so the copy is
+ * offered its category. The pair has a payee of its own so the register check
+ * below still counts the controls of the row `seedOneRow` made. Every report
+ * kind comes from `savedReportViews`, the list the report tabs are drawn from.
  */
 async function seedDetails(page: Page): Promise<Fill> {
   const accounts = (await (await page.request.get("/api/v1/accounts")).json()) as {
@@ -138,28 +140,74 @@ async function seedDetails(page: Page): Promise<Fill> {
   const pair = { type: "withdrawal", date: today, payee: "Corner Bakery", amount: "6.50" };
   await post(page, "/api/v1/transactions", {
     idempotencyKey: randomUUID(),
-    draft: { ...pair, fromAccountId: accountId },
+    draft: { ...pair, fromAccountId: accountId, categoryId: category.id },
   });
   const staged = await post(page, "/api/v1/staged-transactions", {
     idempotencyKey: randomUUID(),
     draft: { ...pair, fromAccountId: accountId },
   });
+  await post(page, "/api/v1/transactions", {
+    idempotencyKey: randomUUID(),
+    draft: {
+      ...pair,
+      payee: "Trattoria Mondello",
+      amount: "31.00",
+      fromAccountId: accountId,
+      tagNames: [TAG, "Work"],
+      links: ["https://example.com/receipts/trattoria"],
+    },
+  });
+  const tags = (await (await page.request.get("/api/v1/tags")).json()) as {
+    items: { id: string; name: string }[];
+  };
+  const clientId = await connectedAgent(page, {
+    ...pair,
+    payee: "Agent’s Bakery",
+    fromAccountId: accountId,
+  });
+  // One balance that was set, which leaves an adjusting entry behind it, and one
+  // statement still being ticked.
+  const agreed = await post(page, `/api/v1/accounts/${accountId}/stated-balances`, {
+    date: today,
+    balance: "250.00",
+    idempotencyKey: randomUUID(),
+  });
+  const reconciling = await post(page, `/api/v1/accounts/${accountId}/reconciliations`, {
+    statementDate: today,
+    statementBalance: "240.00",
+  });
   return {
     params: {
       accountId: [accountId],
+      reconciliationId: [reconciling.id, agreed.id],
       categoryId: [category.id],
+      clientId: [clientId],
       templateId: [template.id],
       id: [staged.id],
-      report: reportNames,
+      tagId: [tags.items.find((tag) => tag.name === TAG)!.id],
+      report: savedReportViews,
     },
     // The payee page reads its subject from the query, and without one it is
-    // a register filtered to a payee called nothing.
-    search: { "/payees/transactions": `?name=${encodeURIComponent(payee)}` },
+    // a register filtered to a payee called nothing. A statement is of one
+    // account and asks for it until the address names one, and a report is at
+    // its widest beside the year before.
+    search: {
+      "/payees/transactions": `?name=${encodeURIComponent(payee)}`,
+      "/reports/:report": `?accounts=${accountId}&compare=1`,
+    },
   };
 }
 
 /** A measured target: where the browser put it, and how to name it in a failure. */
-type Target = { label: string; x: number; y: number; width: number; height: number };
+type Target = {
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** In a bar pinned to the window, which the page scrolls beneath. */
+  pinned: boolean;
+};
 
 /**
  * Every target SC 2.5.8 is about, as the browser laid it out.
@@ -174,6 +222,9 @@ type Target = { label: string; x: number; y: number; width: number; height: numb
  * - **An `<option>`.** The list a `<select>` opens is drawn by the browser, is
  *   not in the page's layout at all, and is the criterion's user-agent-control
  *   exception by definition.
+ * - **A region that scrolls.** It takes focus so the arrow keys can move it, and
+ *   nothing happens where it is pressed, so it is no target. Counted as one, a
+ *   table one row tall was crowding whatever its own middle happened to be near.
  *
  * Nothing is excluded for being small, which is the whole point.
  */
@@ -183,7 +234,7 @@ async function targets(page: Page): Promise<Target[]> {
       'button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [tabindex]:not([tabindex="-1"])';
     const out: Target[] = [];
     for (const element of Array.from(document.querySelectorAll(interactive))) {
-      if (element.tagName === "OPTION") continue;
+      if (element.tagName === "OPTION" || element.getAttribute("role") === "region") continue;
       const style = getComputedStyle(element);
       if (style.display === "none" || style.visibility === "hidden") continue;
       const box = element.getBoundingClientRect();
@@ -209,6 +260,7 @@ async function targets(page: Page): Promise<Target[]> {
         y: box.y + box.height / 2,
         width: box.width,
         height: box.height,
+        pinned: element.closest(".house-ad") !== null,
       });
     }
     return out;
@@ -237,12 +289,18 @@ function houseAdCta(found: readonly Target[], where: string) {
   );
 }
 
+/**
+ * A row under the pinned ad is not beside its button: it is covered by it, and a
+ * turn of the wheel uncovers it. Which row that is at the top of a page is an
+ * accident of how tall the rows above it are, so the two are never measured
+ * against each other. Everything else on the page still is.
+ */
 function failures(found: readonly Target[]): string[] {
   const small = found.filter((target) => target.width < 23.9 || target.height < 23.9);
   const reported: string[] = [];
   for (const target of small) {
     const crowded = found.find((other) => {
-      if (other === target) return false;
+      if (other === target || other.pinned !== target.pinned) return false;
       const distance = Math.hypot(other.x - target.x, other.y - target.y);
       return distance < 23.9;
     });
@@ -323,6 +381,67 @@ test.describe("every target in a browser", () => {
       if (pattern === "/import") await measureExportStates(page);
     }
     await measureImportStates(page);
+  });
+
+  /**
+   * Size is not enough where targets touch. A row's icon buttons answer a press
+   * 7px past their edge, and a menu opened from the row took that on: its items
+   * were 31px tall and passed above, and the foot of each one pressed the next,
+   * which under "Edit" is "Delete". Asked of the page at each pixel, because no
+   * box says what is drawn over it.
+   */
+  test("in a menu answers for the whole of itself", async ({ page }) => {
+    test.setTimeout(120_000);
+    await signUp(page, `menus-${Date.now()}@example.com`);
+    await seedOneRow(page);
+    await seedDetails(page);
+
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const url of ["/transactions", "/staged", "/templates", "/categories", "/accounts"]) {
+        await page.goto(url);
+        await page.waitForLoadState("networkidle");
+        await page.locator("main .menu > summary").first().click();
+        await expect(page.locator(".menu[open] .menu-popover")).toBeVisible();
+        // Retried, because the menu is placed beside its row a frame after it
+        // opens, and the first read can be of where it was before that.
+        await expect(async () => {
+          const items = await page.evaluate(() =>
+            [...document.querySelectorAll(".menu[open] .menu-popover :is(button, a)")].map(
+              (item) => {
+                const box = item.getBoundingClientRect();
+                const elsewhere: string[] = [];
+                for (let y = Math.ceil(box.top); y < Math.floor(box.bottom); y += 1) {
+                  const at = document
+                    .elementFromPoint(box.left + box.width / 2, y)
+                    ?.closest("button, a");
+                  if (at !== item) {
+                    elsewhere.push(
+                      `${Math.round(box.bottom - y)}px up: ${at?.textContent ?? "nothing"}`,
+                    );
+                  }
+                }
+                return { name: item.textContent, height: box.height, elsewhere };
+              },
+            ),
+          );
+          expect(items.length, `${url} at ${width}px has a menu`).toBeGreaterThan(0);
+          for (const { name, height, elsewhere } of items) {
+            expect(elsewhere, `${url} at ${width}px: presses on "${name}" taken`).toEqual([]);
+            expect(height, `${url} at ${width}px: "${name}"`).toBeGreaterThanOrEqual(24);
+          }
+        }).toPass({ timeout: 5000 });
+      }
+    }
+
+    await page.goto("/templates");
+    await page.locator("main .menu > summary").first().click();
+    const edit = (await page
+      .locator(".menu[open]")
+      .getByRole("button", { name: /^Edit/ })
+      .boundingBox())!;
+    await page.mouse.click(edit.x + edit.width / 2, edit.y + edit.height - 1);
+    await expect(page.getByRole("dialog", { name: /^Edit/ })).toBeVisible();
   });
 });
 

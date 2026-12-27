@@ -36,6 +36,9 @@ vi.mock("../src/server/db/client.js", () => ({
 vi.mock("../src/server/services/accounts.js", () => ({
   reconcileArchivedAccountClosings: async () => 0,
 }));
+vi.mock("../src/server/services/posting-repairs.js", () => ({
+  repairMispostedEntries: async () => ({ repaired: 0, failed: 0, capped: false }),
+}));
 vi.mock("../src/server/api.js", () => ({ default: { fetch: () => new Response() } }));
 vi.mock("../src/server/recurrence-scheduler.js", () => ({
   createRecurrenceScheduler: () => ({ enabled: true, stop: async () => {} }),

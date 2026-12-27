@@ -83,6 +83,9 @@ describe("the mobile drawer", () => {
     // The defect: Tab walked the page behind the scrim, because an `<aside>`
     // with an `.open` class is not a dialog and nothing said otherwise.
     expect(APP).toContain('<div className="main-column" inert={mobileNav}>');
+    // And the skip link, which is drawn over the drawer and is outside the column.
+    // One Shift+Tab reached it, and it moved focus into what was inert.
+    expect(APP).toContain('<a className="skip-link" href="#main" inert={mobileNav}>');
   });
 
   it("announces itself as a modal only while it is one", () => {

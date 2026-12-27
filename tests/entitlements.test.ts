@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   accountAllowance,
+  accountInUseRefusal,
   graceEndsAt,
   MAX_FREE_ACCOUNTS,
   resolveEntitlement,
@@ -233,5 +234,51 @@ describe("whether another account may be made", () => {
     expect(refusal.message).toMatch(/archiv/i);
     expect(refusal.message).toMatch(/delete/i);
     expect(refusal.message.toLowerCase()).toContain("upgrade");
+  });
+
+  it("counts places rather than accounts, and says which account frees one", () => {
+    // "This ledger has 3" beside five cards read as a wrong count, and
+    // "archive one" sent somebody to the frozen one, which holds no place.
+    const refusal = accountAllowance(free, MAX_FREE_ACCOUNTS);
+    if (refusal.ok) throw new Error("expected a refusal");
+    expect(refusal.message).toBe(
+      "All 3 places on the free plan are in use. Archive or delete an account that is in use to free one, or upgrade under Settings.",
+    );
+  });
+});
+
+describe("why an account cannot be deleted", () => {
+  const nothing = {
+    transactionCount: 0,
+    stagedTransactionCount: 0,
+    postingCount: 0,
+    recurrenceCount: 0,
+    templateCount: 0,
+  };
+
+  it.each([
+    [
+      { ...nothing, transactionCount: 3, postingCount: 6 },
+      "This account is used by 3 transactions. Archive it instead of deleting it.",
+    ],
+    [
+      { ...nothing, postingCount: 2 },
+      "This account is used by the history of transactions that have moved to another account. Archive it instead of deleting it.",
+    ],
+    [
+      { ...nothing, recurrenceCount: 1, templateCount: 2 },
+      "This account is used by 1 recurring transaction and 2 templates. Change those first, or archive the account instead of deleting it.",
+    ],
+    // A waiting row stops an archive too, so archiving is not offered over one.
+    [
+      { ...nothing, stagedTransactionCount: 1 },
+      "This account is used by 1 staged row. Change that first.",
+    ],
+    [
+      { ...nothing, transactionCount: 1, stagedTransactionCount: 2 },
+      "This account is used by 1 transaction and 2 staged rows. Commit or discard what is staged, then archive the account instead of deleting it.",
+    ],
+  ])("says what names it and what to do instead: %o", (used, sentence) => {
+    expect(accountInUseRefusal(used)).toBe(sentence);
   });
 });

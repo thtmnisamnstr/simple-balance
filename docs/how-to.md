@@ -11,8 +11,11 @@ the way they do; this page only tells you *what to do*.
 - [The three kinds of transaction](#the-three-kinds-of-transaction)
 - [Record a refund](#record-a-refund)
 - [Split one receipt across categories](#split-one-receipt-across-categories)
+- [Record a loan or mortgage payment](#record-a-loan-or-mortgage-payment)
 - [Fix a mistake](#fix-a-mistake)
 - [Import a bank file](#import-a-bank-file)
+- [Check an account against its statement](#check-an-account-against-its-statement)
+- [Come from another finance program](#come-from-another-finance-program)
 - [Take your ledger with you](#take-your-ledger-with-you)
 - [Bring a Simple Balance file in](#bring-a-simple-balance-file-in)
 - [Move your ledger to our cloud app, or to a copy you run yourself](#move-your-ledger-to-our-cloud-app-or-to-a-copy-you-run-yourself)
@@ -20,8 +23,15 @@ the way they do; this page only tells you *what to do*.
 - [Set up recurring transactions](#set-up-recurring-transactions)
 - [Budgeting, from nothing](#budgeting-from-nothing)
 - [See where you stand](#see-where-you-stand)
+- [Connect an assistant](#connect-an-assistant)
 
 ## Set up your accounts
+
+When you first sign in, **Overview** offers three ways to start: bring in a bank
+file, add an account by hand, or look at an example first. The example is a made-up
+household. Nothing on it is in your books, and there is nothing to clear out
+afterward. This section is the second way. The first is
+[Import a bank file](#import-a-bank-file).
 
 An account is anywhere money sits or is owed: a checking account, a savings
 account, a credit card, a loan, cash in a drawer.
@@ -35,6 +45,10 @@ account, a credit card, a loan, cash in a drawer.
    asks for a **Starting amount** instead. Enter what you owe as a plain
    positive number and leave **Starting balance type** on **Amount owed**.
 4. Press **Create account**.
+
+Once you have an account, **Overview** and **Categories** offer a few categories
+to begin with. Tick any that fit and press **Add chosen categories**, or press
+**No thanks**. You are asked once, and you can add your own whenever you like.
 
 Start with the accounts you actually use. You can add more whenever you like,
 unless you are on the **Free** plan of a deployment that sells plans and every
@@ -54,21 +68,21 @@ the plans and why this choice is made once.
    accounts stay usable**. Until you choose, your oldest accounts in use are
    the usable ones, so those are the ones checked.
 2. Check the accounts you want to keep using, up to the number the panel
-   names, and clear the rest. The count beside the button says how many
-   places you have filled.
-3. Press **Save which accounts are usable**. This is the one time you choose.
+   names, and clear the rest. Each one shows its type, its currency and what
+   it holds, and the count beside the button says how many you have checked.
+3. Press **Save which accounts are usable**, read which accounts stay in use
+   and how many freeze, and confirm. This is the one time you choose.
    The accounts you saved are marked **In use** and stay that way until you
    archive or delete one. The rest are marked **Frozen**: still listed, still
    readable, still counted in every balance and report, and closed to every
    change until they are back in use. If the checked accounts are already the
-   ones you want, there is nothing to save. The button stays disabled, those
-   accounts stay usable, and the question stays open until you save a
-   different set.
+   ones you want, save them as they are: the question stays open until you do.
 
 To bring a frozen account back later:
 
 1. Archive or delete an account you are using, from its row menu. That opens
-   up its place. A frozen account cannot be archived or deleted itself.
+   up its place. Archiving the frozen account itself is allowed too, and frees
+   nothing.
 2. In the same panel, now headed **Accounts you are using**, check the frozen
    account and press **Bring these back**.
 
@@ -86,7 +100,9 @@ every account usable.
    type.
 4. Optionally pick a **category** (type to search; typing a new name creates
    it), and add a description or notes.
-5. Press **Commit transaction**.
+5. Optionally type **tags**, and add **links** to things kept elsewhere, such as
+   a receipt. See [below](#mark-entries-with-tags).
+6. Press **Commit transaction**.
 
 That is the whole job. Categories are what the reports and budgets group
 spending by, so the more consistently you categorize, the more the rest of the
@@ -134,6 +150,109 @@ Each part is reported under its own category, and the parts always add up to
 exactly what left the account. Transfers cannot be split, because they have no
 category side to divide.
 
+A part can go to another of your accounts instead of a category: cash back at
+the supermarket, or the part of your pay that goes to a pension. Press **Put
+part in another account**, choose where it went to or came from, and type the
+amount. That part is money you still have, so it is not spending and not income.
+
+## Record a loan or mortgage payment
+
+One payment to a lender is two things. The **interest** is what the loan cost you
+this month, and it is spending. The **principal** pays the loan down, and it is
+not spending, because you owe that much less.
+
+Your loan needs an account of its own first: [add one](#set-up-your-accounts) with
+the type **Loan** and what you owe today. Then, for each payment:
+
+1. Press **Add transaction** and record a withdrawal from the account you pay
+   from, for the whole payment your bank shows.
+2. Press **Put part in another account** under the category field, and choose
+   **To** and the name of the loan. That part is the principal.
+3. Give the other part a category for the interest, such as Mortgage interest.
+4. Copy both amounts from your lender's statement. If the loan's account has an
+   interest rate, the form offers the interest instead: press **Fill in interest**,
+   and correct it if the statement says something else. The principal takes the
+   rest. For a second payment in the same month no interest is offered, and the
+   form says so.
+5. If the payment also covers property tax or insurance, press **Add category**
+   for each.
+6. Press **Commit transaction**.
+
+The payment is one entry. Your bank's statement finds it as one line, and the
+loan's page lists its part, with what you still owe after it.
+
+If you import the lender's statement too, its line shows only the principal. At
+the top of **Staged**, press **Review 1 row for transfers**, then
+**Join to this part**, and it is not counted a second time.
+
+You can check the loan against the lender's statement as you would
+[any other account](#check-an-account-against-its-statement). Each payment is
+listed there for its principal, and ticking it says nothing about your bank's own
+statement.
+
+To save typing, keep the payment as a
+[recurring transaction](#set-up-recurring-transactions) and correct the two
+amounts each month, since the interest falls a little every time.
+
+### See when a loan will be paid off
+
+1. On **Accounts**, edit the loan. Under **When it will be paid off**, type its
+   yearly interest rate and the monthly **Principal and interest**. Use the
+   interest rate and not the APR, which has fees in it.
+2. If your payment also collects taxes, insurance or fees, type those under
+   **Taxes, insurance and fees**. The form adds the two up, so you can check the
+   sum against the line your bank shows.
+3. Open the loan's page. **Paying it off** says about when the loan ends, how
+   much interest is still to come, and what paying a little more each month
+   would do.
+
+It is a projection, worked out from what your books say you owe today. It changes
+no balance and no report.
+
+## Mark entries with tags
+
+A category says what money was for, and an entry has one. A tag says anything
+else about it, and an entry can have up to 20: a trip, a client, "owed to me",
+"for the tax return".
+
+1. In the transaction form, type a name under **Tags** and press Enter, or put a
+   comma after it. Tags you have used before are offered as you type. A new name
+   is made when you save.
+2. For a split, press **Add tags** on the part it is about. A tag under **Tags**
+   covers the whole entry.
+3. To tag many at once, check the rows on **Transactions**, press **Edit
+   selected** and turn on **Add tags** or **Remove tags**.
+
+Press a tag on a transaction's row, or open it from **Tags** in the sidebar, for
+every entry that has it. **Tags** is also where you rename one, merge two that
+mean the same thing, or delete one. Your entries stay as they are.
+
+A tag moves no money and changes no total. It has no budget either: that is what
+a category is for.
+
+## File what has no category
+
+1. On the **Overview**, press **Uncategorized** under the spending. It opens
+   those entries on **Transactions**, for the same dates. Or tick
+   **Uncategorized only** there yourself.
+2. Check the ones that belong together. The box at the top of the list takes the
+   page, and then offers everything that matches.
+3. Press **Edit selected**, turn on **Change category** and choose one.
+
+They leave the list as they are filed. A split with one part left blank is in it
+too, and that one is filed by opening it. Transfers are not, because a transfer
+has no category.
+
+**Staged** has the same checkbox, for rows still waiting. To come back to it,
+save it with **Saved filters** on **Transactions**.
+
+## Keep a link with an entry
+
+Under **Links** in the transaction form, press **Add link** and paste a web
+address, such as a receipt in your cloud storage. An entry can have five. The
+link opens in a new tab from the transaction's row. Simple Balance never opens
+one itself, and the site it leads to is not told where you came from.
+
 ## Fix a mistake
 
 - **Edit**: press the pencil button on the row. Change anything and save. The
@@ -143,31 +262,44 @@ category side to divide.
   transaction can be restored later; both moves keep every balance you have
   ever seen reconcilable.
 - **Find where a balance went wrong**: open the account from **Accounts** and
-  press **Show register**. Every movement is listed with the balance before
-  and after it. Read down until the running balance stops matching your
-  statement, and that is the row to fix.
+  press **Show register**. Every movement is listed with its payee and the
+  balance before and after it. Read down until the running balance stops
+  matching your statement, and that is the row to fix.
 - **Change many rows at once**: check the rows you want on Transactions (or use
   the select-all box), then use the bulk bar to recategorize, redate, rename
-  the payee, or delete. Up to 10,000 rows, all-or-nothing, after being told
-  exactly how many rows the change will touch.
+  the payee, or delete. Up to 10,000 rows, after being told exactly how many
+  the change will touch. If one of them can't take it, none are changed.
 - **Repeat something similar**: open the row's ⋯ menu and choose **Clone
   transaction**. The staging form opens prefilled with everything the original
-  carried, ready to adjust; saving puts the copy on **Staged** for review
-  rather than straight into the books. (For something you repeat often, a
+  carried except its links, ready to adjust; saving puts the copy on **Staged**
+  for review rather than straight into the books. (For something you repeat often, a
   template is the better tool. See below.)
+- **Check what an agent wants to change**: open **Staged** and look under
+  **Proposed changes**. Press **Review change** to see it before and after, then
+  **Commit change** or **Discard change**. Nothing moves until you commit.
 
 ## Import a bank file
 
-1. Download a CSV statement from your bank.
-2. Open **Import/Export** and, under **Import a CSV**, choose the file and
-   match the columns: which one is the date, the amount (or debit/credit
-   pair), the payee. Press **Dry run** to see how each row will be read before
-   anything is saved.
-3. Press **Stage all rows**. They land in **Staged**, a review queue where
+You can do this first, before there is any account here.
+
+1. Download a statement from your bank. OFX, QFX (often called Quicken or
+   Web Connect), QIF and camt.053 files need no setting up, so take one of
+   those if your bank offers it. A CSV works too.
+2. Open **Import/Export** and, under **Import a CSV or bank file**, choose the
+   file. For a CSV, check the columns it found: which one is the date, the
+   amount (or debit/credit pair), the payee.
+3. Choose the account the rows go to, or **Create a new account** and give it a
+   name, a type and a currency. A new one opens on the day of the file's
+   earliest row, at a starting balance the file gives or at zero. If it held
+   money before that, change its opening balance on **Accounts** afterward.
+4. Press **Dry run** to see how each row will be read before anything is saved,
+   and open anything the file asks about.
+5. Press **Stage all rows**. They land in **Staged**, a review queue where
    nothing counts toward balances yet.
-4. Press the **Review these N rows** link, look the batch over, fix anything
+6. Press the **Review these N rows** link, look the batch over, fix anything
    the importer flagged (a row missing an account, an unreadable date), and
-   press **Commit selected**. Committing is all-or-nothing.
+   press **Commit selected**. If a row can't be committed, none are, and the
+   message says which.
 
 Staging and committing fifty rows or more at once both show a bar counting
 the rows as they go, so a batch of several thousand tells you where it is
@@ -175,6 +307,10 @@ instead of leaving you guessing. If either is refused partway, nothing was
 written and the message beside the bar says so. If the connection drops instead,
 nobody can say — the work continues at the server whatever the browser does —
 so the message asks you to reload and look.
+
+A row without a category may say **Use Groceries** or whatever you last filed that
+payee under. Press it to file the row there. Commit rows that still have a
+suggestion and you are asked once whether to use them all or none.
 
 Small repairs happen right in the list: click a row's **date, payee, category
 or amount** and it turns into the same editor the full form uses. Click away
@@ -191,12 +327,234 @@ Transactions. Categories and payees named by the file are matched
 case-insensitively and created if new.
 
 A file exported from Simple Balance itself (Transactions → **Export CSV**)
-needs no column mapping at all: choose the account it goes into and stage it.
-Splits, both amounts of a conversion, and descriptions a spreadsheet would
-mangle all come back as they left. The accounts do not travel in a CSV, so a
-transfer arrives in **Staged** asking which account its other side is. To move
-a whole ledger, with its accounts, budgets and templates, use a Simple Balance
-file instead.
+needs no column mapping at all. Splits, both amounts of a conversion, and
+descriptions a spreadsheet would mangle all come back as they left, and each row
+goes to the account it names. To move a whole ledger, with its opening balances,
+budgets and templates, use a Simple Balance file instead.
+
+### What a CSV may ask you
+
+Most of a CSV is worked out from the file. A currency sign, a plus, a time
+beside the date and lines of text above the headings are all read as they are,
+and what was above the headings is shown to you. You are asked only for what the
+file leaves open:
+
+- **Date format.** Asked when nothing in the file says whether 03/04/2026 is
+  March or April.
+- **Decimal separator.** Asked when nothing in it says whether 1,234 is a
+  thousand or one and a bit.
+- **An amount without a minus is.** Some cards write what you spent without a
+  minus. If nothing in the file has one, you have to say whether they are money
+  in or money out before you can go on.
+- **Status.** If a column says whether the money has moved, tick the values to
+  bring in. Rows marked Pending, Declined and so on start out unticked, and the
+  page says how many rows were left out.
+- **Fee.** If a column holds fees the amounts do not include, choose it and a
+  category. Each fee becomes an entry of its own. PayPal and Stripe both write
+  one.
+
+Status and Fee are under **Show less usual columns**, with a column for the
+direction and one for the currency.
+
+A row in another currency than its account waits in **Staged** with that as the
+reason. Move it to an account in its own currency.
+
+The next file with the same headings starts from the columns you used last time
+for the account it goes to, once you choose the account. **Guess them again**
+starts over.
+
+Two files need something from you that others do not:
+
+- **Venmo** names both people on every row, and which one is the other person
+  changes. Choose **Note**, or **To** if you mostly pay, as the payee. Your
+  choice is remembered.
+- **PayPal** leaves the name blank on its own transfers and conversions. Those
+  rows wait in Staged for you to name.
+
+### OFX, QFX, QIF and camt files
+
+These say which part of each line is the date, the amount and the payee, so
+there is nothing to match. You are asked for two things at most:
+
+- **Which account.** Most name the account, usually by its number. Choose where
+  it goes the first time and the next file from that bank remembers. A new
+  account opens with the balance the file says it had before its first line.
+- **How to read a QIF.** A QIF does not say whether 03/04/2026 is March or
+  April. If nothing in the file settles it, choose the date format before you
+  stage. The same goes for a decimal comma.
+
+Statements that overlap are fine: a line you already imported is left out, and
+the page says how many were. A CSV works differently: its repeated lines are
+flagged in **Staged**, for you to drop.
+
+Investment accounts are not kept here. A file of nothing but trades is refused,
+and trades in a file with other lines are left out and counted.
+
+### A file with more than one account in it
+
+If a column says which account each row belongs to, pick it as **Account
+column**. One called Account or Account Name is found for you, and a file from
+Simple Balance has one already. Every account the file names is then listed with
+where its rows will go:
+
+- a name you already have here is matched. Check it, because two banks can both
+  call an account Checking.
+- for any other, choose an account you have, create a new one, or decide later
+  in **Staged**. A new account starts at zero on its first row in the file, or
+  at the starting balance if the file has one. If it held money before that,
+  edit its opening balance afterward. For an account you have already, a
+  starting balance in the file waits in **Staged** like any other row, unless
+  the account opens at that same figure.
+
+Nothing is staged until every name has an answer. Set **Account column** to Not
+mapped to put every row in one account instead.
+
+If you export two accounts separately from Simple Balance and import both files,
+a transfer between them is in both. It comes in once.
+
+## Check an account against its statement
+
+This is how you find out that nothing is missing, doubled or wrong.
+
+1. Open the account from **Accounts** and press **Reconcile account**.
+2. Enter the **Statement date** and the balance printed on the statement. If a
+   file you imported gave a balance, press **Use this balance** to take it. It
+   says which day the file gives for it, which is often the day you downloaded
+   the file rather than the last day it covers.
+3. Press **Start reconciliation**. Everything your bank's file mentioned is
+   ticked already.
+4. Tick the other entries that are on the statement. The bar at the top says how
+   much is **left to find**, and it changes with each tick. If they are all on
+   it, press **Tick everything up to this date**.
+5. While something is left, look at what the page lists: rows from a file that
+   are still in **Staged** or have been deleted since, and, under **Not in an
+   imported file**, entries your bank never mentioned. Add what is missing, or
+   fix the entry that is wrong, and come back. Your ticks are saved.
+6. When it says **Nothing left to find**, press **Finish reconciliation**.
+
+If you cannot find the last of it, press **Finish reconciliation** anyway. It
+says what is still unexplained and offers to **Record adjustment**: one entry for
+the difference, dated the statement date. Nothing already in your books is
+changed. That entry counts as neither income nor spending, and reports show it on
+a line of its own, **Balance adjustments**. File it under a category later if you
+find out what it was.
+
+The account's page then says what day it is **Reconciled to** and how many
+entries are left to check.
+
+**If something older changes.** Editing, deleting or adding an entry on or
+before that day still works, and so does changing one from a few days after it
+that you ticked. You are told first which balance it changes and by how much. If
+the entry was ticked, the reconciliation then says **Out by** that amount and
+names what changed. A new entry was never on the statement, so it is left for
+you to tick the next time. **Reopen reconciliation** takes you back to
+the ticks, and **Bring adjustment into line** changes the adjustment it recorded
+so the two agree again. That button is not there when what changed is the ticks
+on an earlier statement, because you reopened that one: the entries are still in
+your books, and an adjustment would count them twice. Finish the earlier one
+again, or reopen this one and tick them.
+
+### Set a balance without a statement
+
+For cash in a drawer, or an account you do not keep every entry for:
+
+1. Open the account and press **Update balance**.
+2. Enter what it holds, and the day it held that. For a card or a loan, choose
+   whether that is an amount owed.
+3. The form says what your books have for that day and the entry it will record.
+   Press **Update balance**.
+
+The balance counts what is in your books when you set it. Set it at lunch, buy
+dinner that evening, and the dinner comes after it: nothing warns you and the
+balance still holds. An entry from an earlier day that you had missed is
+different. The adjustment stood in for that money, so you are told, and the
+balance shows as out until you bring its adjustment into line.
+
+The same goes for a change to an entry dated the day of the balance:
+
+- One that was there when you set it is part of the balance. Changing its amount,
+  deleting it, or moving it to a later day changes what you agreed. Moving it
+  between that day and an earlier one does not.
+- One you added since is not, however you change it, unless you give it an earlier
+  day. Then it is money the balance missed.
+- One you move onto that day from a later day, or from another account, is not
+  part of it either.
+
+If you got it wrong, set it again. The last one you set for a day is the one that
+counts, and it counts everything there by then.
+
+### Adjustments in a CSV
+
+A CSV exported from Simple Balance says `yes` for these entries in its
+`balance_adjustment` column, and importing the file marks them again. Anything
+else in that column reads as blank, and a transfer is never one.
+
+## Come from another finance program
+
+Five programs' exports are recognized from their headings, and their columns are
+matched for you. Choose the file on **Import/Export** under **Import a CSV or
+bank file**, say where each account goes, press **Dry run**, then **Stage all
+rows** and commit them from **Staged**.
+
+A few things are the same for all of them:
+
+- Only transactions come across, with their dates, payees, categories, notes and
+  accounts. Tags do too, from the programs whose files have them: Firefly III,
+  Monarch and Sure. Budgets, rules and attachments do not.
+- Each part of a split arrives as an entry of its own.
+- From every program but Firefly III, a transfer arrives as two rows, the money
+  leaving and the money arriving. Staged marks them **Possible transfer**. Press
+  **Review N rows for transfers** to join each pair, or they count as
+  spending and as income.
+- Compare each account's balance with the old program's when you are done. If
+  one is out by a fixed amount, its opening balance is what to change.
+
+### Firefly III
+
+Open **Export data** and press **Export all transactions**. The file is called
+something like `2026_12_24_transaction_export.csv`.
+
+Every entry goes to the account of yours it names, and a transfer goes to both.
+An account you create here from the file opens with the balance Firefly III says
+it opened with. Budgets, bills and attachments do not come across. The title of a split is kept in the notes of each of its parts.
+
+### Actual Budget
+
+Open **All accounts**, then the **⋯** menu, and choose **Export**. An export
+made from one account works too.
+
+The file has no currencies in it, so every row is taken to be in the currency of
+the account it goes to. An account you create here opens at Actual's Starting
+Balance. Budgets, schedules and rules do not come across.
+
+### YNAB
+
+In a browser, open the menu under the plan's name and choose **Export Plan**.
+You get two files. Choose the one whose name ends in **Register**. The one that
+ends in **Plan** is the budget, and it is not read.
+
+The file has no currencies in it, so every row is taken to be in the currency of
+the account it goes to. An account you create here opens at YNAB's Starting
+Balance. Flags, targets and the plan itself do not come across. The older YNAB 4
+writes the same two files, and its Register is read too.
+
+### Monarch Money
+
+In a browser, download your transactions as a CSV. A long history may need more
+than one file.
+
+The merchant becomes the payee, and the bank's own wording is kept as the
+description. The file has no currencies and no opening balances in it, so set
+each account's opening balance afterward. Pending rows are left out and counted.
+Goals, budgets and rules do not come across.
+
+### Sure
+
+Open **Settings**, then **Exports**, and make a new export. The download is a
+ZIP. Open it and choose the file called `transactions.csv`.
+
+The file has no opening balances in it, so set each account's afterward.
+Budgets, rules and trades do not come across.
 
 ## Take your ledger with you
 
@@ -232,9 +590,30 @@ row: notes and the rest of a transaction's text, the lines of a split, staged
 rows and the history. A larger ledger is refused with a sentence saying what to
 narrow — usually a date range at a time.
 
-To bring the file into another copy, see the next two sections; that copy
+To bring the file into another copy, see the two sections after it; that copy
 needs this release or a later one. For a spreadsheet of your transactions,
-Transactions → **Export CSV** is still the one to use.
+Transactions → **Export CSV** is still the one to use, and the next section is
+for another finance program.
+
+## Open your transactions in another finance program
+
+1. Open **Import/Export** and go to **Export for another finance program**.
+2. Choose the **File format** the other program opens. **QIF** is the one most
+   desktop programs read, and the only one of the four that carries categories
+   and splits. It has no currencies. **OFX**, **QFX** and **camt.053** carry
+   currencies and no categories.
+3. Choose **All accounts** or **Some accounts**, and **All time** or a **Date
+   range**. Each account opens with what it held the day before the range.
+4. Press **Export file**.
+
+For QIF, pick the date order the other program expects. Some programs read one
+account from a file, so export those one at a time. Quicken opens a QFX only if
+it carries the ID of a bank Quicken knows: open a QFX from your own bank in a
+text editor, find the number after `INTU.BID`, and put it in **Quicken bank
+ID**. Without one, use QIF.
+
+These files leave things out, and notes are in none of them. To keep a copy or
+move to another Simple Balance, export a Simple Balance file instead.
 
 ## Bring a Simple Balance file in
 
@@ -278,8 +657,10 @@ Accounts, categories, templates, recurring transactions and budgets that were
 new are in the ledger as soon as the add finishes; only the transactions wait
 for review. A transfer in two accounts' files lands once, and adding a file
 again adds nothing it already brought. Deleted transactions are not brought,
-and an account that was archived arrives archived. An account you chose to
-arrive archived keeps its transactions in **Staged** until you restore it from
+and an account that was archived arrives archived. The times an account was
+reconciled are not brought either, because its transactions are still waiting
+for you: move the file instead to keep them. An account you chose to arrive
+archived keeps its transactions in **Staged** until you restore it from
 **Accounts** into a free place.
 
 If an add is refused partway, nothing from that part was written, and the
@@ -411,21 +792,42 @@ stops being useful. Each step works on its own.
    things actually cost. Guessed budgets get abandoned; measured ones stick.
 2. Open **Budgets**. Under **Set a budget**, pick a category (Groceries is the
    classic), type a monthly amount, set when it starts, and press **Set
-   budget**.
+   budget**. Once you have a budget, the month you are in comes first on this
+   page and the form is below it: press **New budget** to go to it.
 3. Read the row it produces: **Budget** is the limit, **Spent** is the signed
    truth from your entries (refunds lower it), **Remaining** is the
    difference, and **So far** marks a month still running. A month you are
    halfway through is not yet a month you stayed within.
 
 A budget is a standing instruction: one line covers every month until you end
-it. December is allowed to be different. Press the calendar button at the end
-of the row to set an amount for that period alone (a screen reader names it
-"Set the amount for Groceries in December 2026", and "Change" once an override
-exists), and clear the override to fall back.
+it. December is allowed to be different. Open the menu at the end of the row
+and press **Set amount** to set one for that period alone. It says **Change
+amount** once there is one, and **Use standing budget** in the same dialog
+takes it away again.
 
 Add categories one at a time as the numbers teach you something. A category
 you budgeted and never spent on still shows, at zero. That is usually the
 interesting row.
+
+### Or start from what you already spend
+
+With a few months in your books, press **Set up from what you spent** on
+Budgets. It lists every category you spent on over your last finished months,
+up to twelve, with three figures beside each other: what it averages a month,
+its highest month, and how many months had any spending.
+
+1. Check the ones you want. Nothing is chosen for you and nothing is saved
+   until you press **Save budgets**, which saves all of them or none.
+2. Change any amount. A month with no spending counts as zero, so a bill paid
+   once a year is spread over all twelve. One large purchase raises an average
+   the same way, which is what the highest month is there to show you.
+3. For a category you spend on in only a few months of the year, **Save up for
+   it** is offered in place of **Every month**, with the amount, the date and
+   how often it comes back already filled in. If you have paid this month's
+   already, saving for the next one starts next month, and the line says so.
+
+A category that has a budget is listed underneath and left alone. If your first
+month has not finished, the page says when it does.
 
 ### Step 2: make the leftovers mean something (envelopes)
 
@@ -457,6 +859,16 @@ For a known future expense, like insurance in June or a vacation in August:
    needed divided by the months left, adjusts as the fund fills, and stops
    asking when it is full. Carrying is turned on for you, because saving *is*
    carrying.
+3. For a bill that comes back, fill in **Comes back every (months)**: 12 for
+   once a year, 6 for twice. The date can then be any day it is due, the last one
+   it was paid included, and the others are counted from it. When it has been paid, the fund starts on the next
+   one by itself. What is left over counts toward it, and what the bill went
+   over by is added to what the next one needs. Leave it blank to save up once
+   and stop.
+
+The line under the row says how far it has got, such as "$860.00 of $3,000.00.
+14 months to go." When a change in the amount or a missed month leaves it
+behind, the same line says how much more a month reaches it in time.
 
 ### Step 4: let the amount decide itself
 
@@ -483,6 +895,73 @@ leaving everything else unbudgeted, and you have the anti-budget. Budgets you
 never ranked are funded last, after every ranked one, and the column only
 appears once you rank something.
 
+### When a category runs over
+
+Take it from somewhere you have spare. Open the menu at the end of the row and
+press **Cover it from another budget**, or **Move some to another budget** on a
+row that is not over. Choose the two budgets and the amount, and the dialog
+says what each one becomes before you press **Move amount**. Both change for
+that month alone, or neither does, and no money moves between your accounts.
+
+You can move more than a budget has left. The dialog says how far over that
+leaves it first. What you moved is listed under **Moved between budgets**,
+where the arrow at the end of its row moves it back.
+
+### When a cost changes for good
+
+**Edit** in a budget's menu, under **Standing budgets**, asks what month to
+change it from, and starts on the one you are in. The months before it stay as
+they were, and so does anything they carried over. Choose **Every month it
+covers, finished ones too** to change all of it, as if it had always been so.
+
+Setting one month's amount asks the same thing the other way round: **Only
+December 2026**, or **From December 2026 on**.
+
+An amount you already set for one later month stays, and the dialog names it.
+
+### What is still to come
+
+In the month you are in, a row with something due before the end of it says so:
+"$60.00 left, $45.00 still to come, $15.00 after that." It comes from your
+recurring transactions and from entries you have dated ahead. None of it has
+happened, so it is in no figure on the page. A recurring transaction with no
+amount is named underneath, because nobody can say what it will come to.
+
+### The whole year
+
+**Whole year** on Budgets puts every month beside each other, one table for
+each currency. A finished month has what it spent and what was planned, the
+month you are in is marked **so far**, and the ones after it have their plan
+alone. The three figures at the start of each row add up the finished months
+and no others.
+
+On a phone each budget shows those three figures, and **Show months** opens the
+rest. **Download CSV** gives you the same table as a file. A weekly budget
+belongs to no month, so it is left out and named at the bottom.
+
+### Start your month on the day you are paid
+
+If you are paid on the 25th, the money for February arrives in January, and a
+month that starts on the 1st counts it in the wrong one. Open **Settings**, find
+**When your month starts**, and answer **What day are you usually paid?** If it
+moves, choose the earliest day it can arrive.
+
+Before you save, the page says how long the month you are in will run and which
+day the new ones start. Nothing that has already happened changes: no budget, no
+transaction, and nothing a finished month carried over. Changing your mind later
+works the same way.
+
+From then on a month is called by its days, "Jan 25 – Feb 24, 2027". That goes
+for Budgets and the whole year, the forecast, reports grouped by month, and
+ranges such as **This month**. A quarter is three of these months, and a year is
+twelve of them. If you choose a day some months do not have, such as the 31st,
+those months start on their last day.
+
+It is one day a month. It does not move for a weekend, and it cannot follow pay
+that comes twice a month or every two weeks. Weeks keep to the calendar, and so
+does the year summary, because a tax return does. Any two dates you type stay
+the dates you typed.
+
 ### Grouping categories
 
 On **Categories**, press **Add group**. Every category row then has a **group
@@ -503,16 +982,20 @@ The **What happens next** panel projects your balance per currency, month by
 month. Nothing in it has happened; it is what the balances would do if nothing
 changed. **Counting** decides what it reads:
 
-- **Recurring plus what you usually spend** — the default. Dated recurrences,
+- **Recurring and typical** — the default. Dated recurrences,
   plus the average of what each category has actually spent over recent finished
   months where no recurrence already covers it, and the same for income. This is
   the only one that says anything at all before you have set up a recurrence.
   The month you are in is never part of its own average.
-- **Recurring transactions only** — schedules and nothing else. Empty until you
-  have some, and honest about it.
-- **Recurring plus what budgets intend** — the pessimistic reading: it adds the
-  part of each budget no recurrence already covers, so the rent is never counted
-  twice.
+- **Recurring only** — schedules and nothing more. Empty until you have
+  some, and honest about it.
+- **Recurring and budgets** — the pessimistic reading: it adds the
+  part of each budget, a category's or a group's, that nothing scheduled already
+  covers, so the rent is never counted twice.
+
+Transactions you have already entered with a later date count under all three,
+and the panel says how many are in each month. One that a recurring transaction
+also expects is counted once.
 
 A recurring transaction with no amount cannot be projected, and the panel names
 it rather than quietly flattering every month.
@@ -533,22 +1016,208 @@ your honesty. The report only works if the entries are true.
   week has not moved. Archived accounts are left out until you tick **Include
   archived accounts** under the range, which counts them and what moved
   through them and marks each one "(archived)"; the choice is kept in the
-  page's address, as it is on Reports. Below those, **Budget** shows where the period stands —
+  page's address, as it is on Reports. Below those, once you have set a budget,
+  **Budget** shows where the period stands —
   what it has spent against what it may spend — and under it every group and
   category you have budgeted, whether or not anything has been spent against
   them yet, each category linking to its own page. Categories with no budget are
   left out: the panel above already reports that spending. Only the period your
   range ends in is broken down; **See budgets** opens the rest. When no category
   is budgeted in the range it says so rather than disappearing.
-- **Reports**: net worth, income against expenses, spending by category, a
-  cash flow statement, a balance sheet, and a trial balance that totals zero
-  when the books are whole. On the categories report, one outsized category
+- **Reports**: net worth, income against expenses, spending by category and by
+  tag, a cash flow statement, a balance sheet, and a trial balance that totals
+  zero when the books are whole. Beside them are a
+  [year summary](#add-up-a-year) and an
+  [account statement](#print-a-statement-of-one-account). On the categories report, one outsized category
   (rent, a tax bill) can flatten every other line in the chart: open its row's
   ⋯ menu and choose **Exclude from this view** to read the rest at their own
   scale. Pills above the report name what is left out and put it back, and
   nothing stored changes.
-- **Activity**: the hundred most recent things you or a connected agent did,
-  newest first. The full history is in the audit log underneath.
+- **Activity**: everything you, an import or a connected agent did, newest
+  first, a hundred at a time. **View history** in any transaction's ⋯ menu is
+  the same for that one.
 
 Every figure is per currency; nothing is ever added across currencies, because
 there is no exchange rate here to add them with.
+
+### Look at some of your accounts
+
+On **Reports**, **Transactions** and **Staged**, open **All accounts** and tick
+the ones you want. Every report counts only those, and split your accounts any
+way you like, the parts add up to the whole. The choice stays with you from one
+report to the next, and a category's name on a report opens the entries that
+figure counted. **Show all accounts** in the same menu puts everything back.
+
+Once you have tags, **All tags** beside it does the same for them. It is on the
+reports about income and spending, and not on the ones about what an account
+holds, because a tag is on an entry and not on a balance.
+
+### Compare with last year
+
+Tick **Compare with the year before** on any report. Each column gets the same
+days a year earlier beside it. It is not offered for weekly columns, because
+weeks start on different days from one year to the next.
+
+### See what a figure is made of
+
+On **Income and expenses**, **Categories** or **Tags**, open a row's ⋯ menu and
+choose **Show entries**. They add up to the figure on the report. A split entry
+is listed as the part of it on that row.
+
+On **Tags**, an entry with two tags is counted under both, so the rows do not
+add up to what you spent. That is why there is no total there.
+
+### Take a report away
+
+**Download CSV** on any report saves what is on the screen: the same rows, the
+same columns, and nothing you have left out of the view. Amounts are written in
+full, with no currency sign, so a spreadsheet can add them up.
+
+### Add up a year
+
+**Reports > Year summary** is income and spending by category between any two
+dates, with what is left at the foot. Pick **Last year** for the calendar year,
+or set the two dates for a tax year, such as 6 April to 5 April.
+
+1. Choose the dates, and the accounts if it is not all of them.
+2. Tick **List the entries behind each figure** if whoever reads it will want
+   to check them.
+3. Press **Print**, or **Download CSV**.
+
+It isn't tax advice. It adds up what you filed under each category, and does not
+know what is taxable or what you can deduct.
+
+### Print a statement of one account
+
+**Reports > Account statement** reads like one from a bank: the opening balance,
+money in, money out, the closing balance, and every entry between with the
+balance after it. Choose the account and the dates, then **Print**. The account's
+own page has **Show statement**, which opens it on that account.
+
+If you have corrected an entry since, the statement shows it once, as it is now.
+**Show register** on the account's own page shows each correction.
+
+### Save filters you come back to
+
+When a report or the transactions list is showing what you want, open **Saved
+filters** and choose **Save as a new filter**. It keeps everything the page is
+narrowed to: the dates, the accounts, the search, the report and how its columns
+are grouped. A range such as **This month** is kept as that, so next month it
+shows next month.
+
+Open one from the same menu, or bookmark the page while it is open. Change
+something while one is open and the menu offers **Save changes**. Renaming one
+keeps the bookmark working. Deleting one changes nothing in your ledger.
+
+You can keep a hundred. They stay with this copy of Simple Balance: a file you
+export does not carry them.
+
+## Connect an assistant
+
+Claude, ChatGPT, an automation tool, or anything else that speaks MCP can work
+in your books, as far as you let it.
+
+1. Open **Settings > Connected agents** and press **Copy address**.
+2. Paste it where your assistant asks for an MCP server or a custom connector.
+   It opens this app and asks you to sign in.
+3. Choose what it may do:
+   - **Read only**: it answers questions and changes nothing.
+   - **Read and propose**: it can also put transactions and changes in your
+     staged queue. Nothing reaches your books until you commit it. Start here.
+   - **Read, propose and write**: it changes your books directly, without
+     asking first.
+4. Press **Allow access**.
+
+An assistant that runs on somebody else's computers has to be able to reach the
+address. One at `localhost`, or on your home network only, works with programs
+on that machine or network and not with an assistant on the web.
+
+It stays signed in until ninety days go by without it being used. To let it do
+more or less, have it sign in again: the screen starts where you left it, and
+what you choose is all it can do from then on.
+
+Select its name in **Connected agents** for a page of its own: what it is
+waiting for you to decide, everything it did, and **Revoke access**. The page is
+still there after you revoke it.
+
+### Enter a receipt from a photo
+
+You need an assistant that can read pictures, connected as above. **Read and
+propose** is enough.
+
+1. Take a photo of the whole receipt, or have one ready.
+2. Give it to the assistant and say how you paid, because a receipt rarely says
+   which of your accounts that was: *Add this receipt to Simple Balance. I paid
+   with my Travel Card.*
+3. To file parts of it under different categories, say so: *Split it: the
+   coffees in one category and the food in another.*
+4. Open **Staged**, check the row against the receipt, and commit it.
+
+Check these before you commit:
+
+- **The currency.** An entry is in its account's currency. A receipt in another
+  one does not say what your bank charged, so the row should be waiting for an
+  amount. Take it from your statement.
+- **The date**, on an old receipt or a faded one.
+- **A tip** you wrote in after it was printed.
+
+Commit the receipt before you import the bank's file. The bank's line for the
+same purchase is then marked **Possible duplicate**, whatever the bank calls the
+shop, when the amount is the same and the dates are within three days. Delete
+that line and keep yours, which knows what you bought.
+
+*Tried in December 2026 with Claude and photographs of two receipts. One was in
+Swiss francs and paid from a dollar account.*
+
+### Add transactions from n8n
+
+[n8n](https://n8n.io) runs a list of steps when something happens. Any of them
+can put a transaction in your queue. This one makes a page to fill in on your
+phone when you spend something.
+
+**Connect it once.**
+
+1. Make a workflow that starts with **Trigger manually**, and add an **MCP
+   Client** step after it.
+2. Paste the address from **Copy address** into **MCP Endpoint URL**, and set
+   **Authentication** to **MCP OAuth2**.
+3. Press **Connect to**. Paste the same address into **Server URL**, leave
+   **Register Client Automatically** on, and press **Connect**.
+4. Leave **Read and propose** chosen and press **Allow access**.
+5. Under **Tool** choose `list_accounts` and press **Execute step**. Copy the
+   `id` of the account you spend from.
+
+**Make the page.**
+
+1. Make another workflow that starts with **On form submission**. Give it a
+   title and two form elements, `Payee` and `Amount`.
+2. Add an **MCP Client** step set up as before. The connection you made is
+   already there to choose.
+3. Under **Tool** choose `create_staged_transaction`.
+4. Switch **draft** to **Expression** and enter this, with the id you copied:
+
+   ```text
+   {{ { type: "withdrawal", date: $today.toISODate(), payee: $json.Payee,
+   amount: $json.Amount, fromAccountId: "the id you copied" } }}
+   ```
+
+5. Switch **idempotencyKey** to **Expression** and enter
+   `spent-{{ $execution.id }}`. A step that runs twice then adds one
+   transaction, not two. If one run adds several, give each its own.
+6. Open the workflow's ⋯ menu, choose **Settings**, and set **Timezone** to
+   yours. It was New York when this was tried, and with the wrong one an evening
+   purchase is dated tomorrow.
+7. Press **Publish**, and open the form's **Production URL** on your phone.
+
+Anybody who has that address can fill it in, so keep it to yourself. What they
+send waits in your queue like the rest.
+
+An amount that is not a number still arrives, marked **Needs attention**, for
+you to correct. If the step fails the form does not say so: **Executions** in
+n8n lists it.
+
+If you revoke n8n and want it back, open its credential in n8n and press
+**Switch account**. It comes back as a new agent, and what it did before stays
+on the old one's page.
+
+*Tried in December 2026 with n8n 3.7.6, running on the same machine.*

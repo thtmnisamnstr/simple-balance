@@ -38,6 +38,8 @@
  * nothing, without anybody keeping a list of what an import made.
  */
 import { z } from "zod";
+import { isUnfiledAdjustment } from "./adjustment.js";
+import { addDecimalText, canonicalDecimalText, subtractDecimalText } from "./amounts.js";
 import {
   accountCreateSchema,
   atMost,
@@ -47,6 +49,7 @@ import {
   categoryGroupCreateSchema,
   counterKinds,
   enter,
+  entryTypes,
   idempotencyKeySchema,
   isoDateSchema,
   MAX_RECURRENCES,
@@ -60,10 +63,13 @@ import {
   type CategoryKind,
   type CounterKind,
 } from "./domain.js";
+import { monthStartsSchema } from "./month-start.js";
 import {
   LEDGER_FILE_FORMAT,
   LEDGER_FILE_PART_MAX_BYTES,
+  LOAN_TERMS,
   ledgerFileSchema,
+  ledgerFileReconciliations,
   ledgerRecordDetails,
   utf8Length,
   type LedgerFile,
@@ -78,7 +84,10 @@ import {
   type LedgerFileTemplate,
   type LedgerRecordDetail,
 } from "./ledger-file.js";
-import { normalizeHumanName } from "./names.js";
+import { listed, normalizeHumanName } from "./names.js";
+import { CALENDAR_MONTHS, periodAt, sameMonthStarts } from "./periods.js";
+
+export { addDecimalText, canonicalDecimalText };
 
 /**
  * The kinds of record an import decides about, as a decision names them.
@@ -370,7 +379,7 @@ export const ledgerFileAddInputSchema = z
       })
       .default({ index: 1, count: 1 })
       .describe(
-        "Which part of the file this is. Left out, the file is one part. Each part is applied on its own and all at once; the file as a whole is not.",
+        "Which part of the file this is. Left out, the file is one part. Each part is checked and applied on its own.",
       ),
     decisions: z
       .array(ledgerFileDecisionSchema)
@@ -390,7 +399,7 @@ export const ledgerFileAddInputSchema = z
       .enum(ledgerPreferencesChoices)
       .optional()
       .describe(
-        "file or keep. Needed only when this copy has chosen its own regional settings and the file's differ. file replaces the timezone, default currency and theme chosen here, and the timezone decides what today means, so confirm it with the person; keep leaves them alone. Where nothing was chosen here the file's are used, and otherwise this is passed over.",
+        "file or keep. Needed only when this copy has chosen its own settings and the file's differ. file replaces the timezone, default currency, theme and category suggestions chosen here, and the timezone decides what today means, so confirm it with the person; keep leaves them alone. Where nothing was chosen here the file's are used, and otherwise this is passed over.",
       ),
   })
   .strict();
@@ -436,6 +445,13 @@ export const ledgerFileHereSchema = z
         timezone: z.string(),
         defaultCurrency: z.string(),
         theme: z.enum(themes),
+        suggestCategories: z
+          .boolean()
+          .optional()
+          .describe(
+            "False where suggested categories are turned off, and absent where they are on.",
+          ),
+        monthStarts: monthStartsSchema.optional(),
       })
       .strict(),
   })
@@ -739,9 +755,7 @@ export type LedgerBalanceCheck = z.infer<typeof balanceCheckSchema>;
 const driftSchema = z
   .object({
     currency: z.string(),
-    type: z
-      .enum(["deposit", "withdrawal"])
-      .describe("The direction the transactions were entered in."),
+    type: z.enum(entryTypes).describe("The direction the transactions were entered in."),
     from: z
       .enum(counterKinds)
       .describe("The side the transactions posted to where they came from."),
@@ -857,6 +871,13 @@ export const ledgerFilePlanSchema = z
           .describe(
             "Rows this puts in Staged: the entries and the file's own staged rows when adding, and only the file's own staged rows when moving.",
           ),
+        reconciliations: z
+          .number()
+          .int()
+          .nonnegative()
+          .describe(
+            "The statements the file's accounts were reconciled to, and the balances somebody set. Moving brings them. Adding does not, because the entries they are made of wait in Staged.",
+          ),
         postedAsDiffers: z
           .number()
           .int()
@@ -948,59 +969,6 @@ export function ledgerBudgetPlanKey(plan: LedgerFileBudgetPlan): string {
 }
 
 // ---------------------------------------------------------------------------
-// Money as text, without a float anywhere.
-// ---------------------------------------------------------------------------
-
-const SCALE = 18;
-const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/;
-
-/**
- * A decimal string in the form the API writes one: no trailing zeros, no point
- * with nothing after it, and no negative zero. Two amounts are the same amount
- * exactly when this makes them the same text, which is what lets a figure read
- * back from the database — `12.500000000000000000` — be compared with the
- * `12.5` a file carries. Anything that is not a decimal comes back as it was.
- */
-export function canonicalDecimalText(value: string): string {
-  const match = DECIMAL.exec(value.trim());
-  if (!match) return value;
-  const [, sign, whole, fraction = ""] = match;
-  const integer = whole!.replace(/^0+(?=\d)/, "");
-  const decimals = fraction.replace(/0+$/, "");
-  const text = decimals ? `${integer}.${decimals}` : integer;
-  return text === "0" ? "0" : `${sign}${text}`;
-}
-
-const toUnits = (value: string): bigint => {
-  const match = DECIMAL.exec(value.trim());
-  if (!match) throw new Error(`Not a decimal string: ${value}`);
-  const [, sign, whole, fraction = ""] = match;
-  if (fraction.length > SCALE) throw new Error(`More than ${SCALE} decimal places: ${value}`);
-  const units = BigInt(whole! + fraction.padEnd(SCALE, "0"));
-  return sign ? -units : units;
-};
-
-const fromUnits = (units: bigint): string => {
-  const negative = units < 0n;
-  const digits = (negative ? -units : units).toString().padStart(SCALE + 1, "0");
-  return canonicalDecimalText(
-    `${negative ? "-" : ""}${digits.slice(0, -SCALE)}.${digits.slice(-SCALE)}`,
-  );
-};
-
-/**
- * Two decimal strings added exactly, in integer units of the ledger's own
- * eighteen places, so no binary float holds money on the way. The same way
- * `sumsExactly` in `domain.ts` checks a split, for the same reason.
- */
-export function addDecimalText(left: string, right: string): string {
-  return fromUnits(toUnits(left) + toUnits(right));
-}
-
-const subtractDecimalText = (left: string, right: string): string =>
-  fromUnits(toUnits(left) - toUnits(right));
-
-// ---------------------------------------------------------------------------
 // A file's records as the API's own create inputs.
 // ---------------------------------------------------------------------------
 
@@ -1083,12 +1051,16 @@ export function ledgerAccountOpening(account: Extract<LedgerFileAccount, { detai
   };
 }
 
-const entryAccounts = (entry: LedgerFileEntry): string[] =>
-  entry.type === "deposit"
-    ? [entry.to]
-    : entry.type === "withdrawal"
-      ? [entry.from]
-      : [entry.from, entry.to];
+type FileParts = readonly { account?: string | null | undefined }[];
+/** The keys the parts of a split name an account by. */
+const partAccounts = (legs: FileParts | null | undefined) =>
+  (legs ?? []).flatMap((leg) => leg.account ?? []);
+
+/** Every account key an entry names, as a side or on a part of its split, each once. */
+export const ledgerEntryAccounts = (entry: LedgerFileEntry): string[] =>
+  entry.type === "transfer"
+    ? [...new Set([entry.from, entry.to])]
+    : [...new Set([entry.type === "deposit" ? entry.to : entry.from, ...partAccounts(entry.legs)])];
 
 /** Every category key an entry names, on itself or on a leg, each once. */
 const entryCategories = (entry: LedgerFileEntry): string[] => [
@@ -1148,10 +1120,11 @@ export function ledgerReferenceOpeningDate(file: LedgerFile, key: string): strin
     if (earliest === null || date < earliest) earliest = date;
   };
   for (const entry of file.entries) {
-    if (!entry.deleted && entryAccounts(entry).includes(key)) consider(entry.date);
+    if (!entry.deleted && ledgerEntryAccounts(entry).includes(key)) consider(entry.date);
   }
   for (const row of file.staged) {
-    if (row.draft.from === key || row.draft.to === key) consider(row.draft.date);
+    const { from, to, legs } = row.draft;
+    if ([from, to, ...partAccounts(legs)].includes(key)) consider(row.draft.date);
   }
   return earliest ?? file.throughDate;
 }
@@ -1200,18 +1173,31 @@ export function ledgerAccountInput(
     ...present("institution", account.institution),
     ...present("notes", account.notes),
     inBudget: account.inBudget,
+    ...Object.fromEntries(
+      LOAN_TERMS.flatMap((term) => (account[term] === undefined ? [] : [[term, account[term]]])),
+    ),
   };
 }
 
-/** A draft's or a shape's legs with their category keys turned into what files them here. */
-function legsFor<T extends { category?: string | null; categoryName?: unknown }>(
-  legs: readonly T[],
-  ref: LedgerRefResolver,
-  withKind: boolean,
-) {
-  return legs.map(({ category, ...leg }) => ({
+/**
+ * A draft's or a shape's legs with their keys turned into what they name here.
+ *
+ * A part whose account is not coming keeps an empty one, which the queue reads
+ * as a part whose account is still to be chosen. Left out, it would be a part
+ * with no category, and money that went to a loan would be spending.
+ */
+function legsFor<
+  T extends {
+    category?: string | null | undefined;
+    account?: string | null | undefined;
+    categoryName?: unknown;
+  },
+>(legs: readonly T[], ref: LedgerRefResolver, withKind: boolean) {
+  return legs.map(({ category, account, ...leg }) => ({
     ...leg,
-    ...categoryFields(category, ref, withKind, named(leg.categoryName)),
+    ...(account === undefined
+      ? categoryFields(category, ref, withKind, named(leg.categoryName))
+      : { accountId: accountId(ref, account) ?? "" }),
   }));
 }
 
@@ -1323,6 +1309,8 @@ export function ledgerEntryDraft(
     ...present("description", entry.description),
     ...present("notes", entry.notes),
     ...present("externalId", entry.externalId),
+    ...present("tagNames", entry.tagNames),
+    ...present("links", entry.links),
     ...present(
       "templateId",
       entry.template === undefined ? undefined : idOf(ref("template", entry.template)),
@@ -1335,6 +1323,7 @@ export function ledgerEntryDraft(
       ...present("toAccountId", accountId(ref, entry.to)),
       sourceAmount: entry.sourceAmount,
       destinationAmount: entry.destinationAmount,
+      ...present("destinationExternalId", entry.destinationExternalId),
       ...categoryFields(entry.category, ref, true, false),
     };
   }
@@ -1344,16 +1333,23 @@ export function ledgerEntryDraft(
       ? present("toAccountId", accountId(ref, entry.to))
       : present("fromAccountId", accountId(ref, entry.from))),
     amount: entry.amount,
+    ...present("adjustment", entry.adjustment),
     ...categoryFields(entry.category, ref, true, false),
     ...(entry.legs === undefined
       ? {}
       : {
           legs: entry.legs.map((leg) => ({
-            ...(leg.category === null
-              ? { categoryId: null }
-              : categoryFields(leg.category, ref, true, false)),
+            ...(leg.account !== undefined
+              ? {
+                  accountId: accountId(ref, leg.account) ?? "",
+                  ...present("externalId", leg.externalId),
+                }
+              : leg.category === null
+                ? { categoryId: null }
+                : categoryFields(leg.category, ref, true, false)),
             amount: leg.amount,
             ...present("note", leg.note),
+            ...present("tagNames", leg.tagNames),
           })),
         }),
   };
@@ -1447,17 +1443,6 @@ const KIND_WORDS: Record<CategoryKind, string> = {
 
 const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** "a, b or c", the way a sentence here names a short list. */
-function orList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
-}
-
-function andList(items: readonly string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-
 const fold = (name: string) => normalizeHumanName(name);
 const foldOrNull = (name: string | null | undefined) =>
   name === null || name === undefined ? null : fold(name);
@@ -1475,6 +1460,10 @@ type Planned = LedgerFilePlannedRecord & {
 };
 
 const recordId = (kind: string, key: string) => `${kind}\u0000${key}`;
+
+/** What a record keyed by somebody's names says of one, which may be called `constructor`. */
+const said = <T>(byKey: Readonly<Record<string, T>>, key: string): T | undefined =>
+  Object.hasOwn(byKey, key) ? byKey[key] : undefined;
 
 /**
  * Stable text for a comparison: keys in order, absent and null alike. Two
@@ -1497,7 +1486,8 @@ function comparable(value: unknown): string {
   return JSON.stringify(walk(value));
 }
 
-const SIDES = new Set(["to", "from"]);
+/** Where a record names an account: its two sides, and a part of its split. */
+const SIDES = new Set(["to", "account", "from"]);
 const MONEY_FIELDS = new Set([
   "amount",
   "destinationAmount",
@@ -1523,6 +1513,8 @@ function portable(node: Record<string, unknown>, names: Names): Record<string, u
       out[field] = typeof value === "string" ? foldOrNull(names.account(value)) : null;
     } else if (field === "category") {
       out[field] = typeof value === "string" ? foldOrNull(names.category(value)) : null;
+    } else if (field === "tagNames" && Array.isArray(value)) {
+      out[field] = value.length ? [...new Set(value.map(fold))].sort() : null;
     } else if (field === "legs" && Array.isArray(value)) {
       out[field] = value.map((leg) => portable(leg as Record<string, unknown>, names));
     } else if (MONEY_FIELDS.has(field) && typeof value === "string") {
@@ -1547,6 +1539,18 @@ function reminderRule(notification: unknown) {
 }
 
 type FullAccount = Extract<LedgerFileAccount, { detail: "full" }>;
+/**
+ * Whether what the file says about a loan is what is said here. A term it says
+ * nothing of is not a difference: nobody may have said one, and a file from
+ * before there were any has none to say.
+ */
+const sameLoanTerms = (ours: FullAccount, theirs: FullAccount) =>
+  LOAN_TERMS.every((term) => {
+    const [said, here] = [ours[term], theirs[term]].map((value) =>
+      canonicalDecimalText(value ?? (term === "interestCompounding" ? "monthly" : "")),
+    );
+    return ours[term] === undefined || said === here;
+  });
 /** What differs between the file's account and one here in its currency, in the order a form shows them. */
 function accountDifferences(ours: FullAccount, theirs: FullAccount) {
   const opening = ledgerAccountOpening(ours);
@@ -1563,6 +1567,7 @@ function accountDifferences(ours: FullAccount, theirs: FullAccount) {
     blank(ours.institution) === blank(theirs.institution) ? null : "its institution",
     blank(ours.notes) === blank(theirs.notes) ? null : "its notes",
     ours.inBudget === theirs.inBudget ? null : "whether the budget is about the money in it",
+    sameLoanTerms(ours, theirs) ? null : "its rate and payment",
   ].filter((field) => field !== null);
   return { fields, opening, hereOpening, openingDiffers };
 }
@@ -1748,10 +1753,10 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
   // writes, and so what has to have an account and a category to be written to.
   const entriesNaming = new Map<string, number>();
   for (const entry of file.entries) {
-    count("account", entryAccounts(entry));
+    count("account", ledgerEntryAccounts(entry));
     count("category", entryCategories(entry));
     count("template", [entry.template]);
-    for (const key of new Set(entryAccounts(entry))) {
+    for (const key of ledgerEntryAccounts(entry)) {
       entriesNaming.set(
         recordId("account", key),
         (entriesNaming.get(recordId("account", key)) ?? 0) + 1,
@@ -1765,7 +1770,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     }
   }
   for (const row of file.staged) {
-    count("account", [row.draft.from, row.draft.to]);
+    count("account", [row.draft.from, row.draft.to, ...partAccounts(row.draft.legs)]);
     count("category", [row.draft.category, ...(row.draft.legs ?? []).map((leg) => leg.category)]);
     count("template", [row.draft.template]);
   }
@@ -1852,7 +1857,10 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
   ): { decision: LedgerFileDecision; at: number } | null => {
     if (!record.choices.length) return null;
     const found = decisions.get(recordId(record.kind, record.key));
-    const offer = orList(record.choices.map((choice) => choiceWords(record.kind, choice)));
+    const offer = listed(
+      record.choices.map((choice) => choiceWords(record.kind, choice)),
+      "or",
+    );
     if (!found) {
       open(record);
       problem(
@@ -1897,7 +1905,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
    */
   const heldElsewhere = (entry: HereEntry): number => {
     if (!moving || !wholeFile) return 0;
-    const held = facts.rows.heldHere[entry.key];
+    const held = said(facts.rows.heldHere, entry.key);
     return held === undefined ? 0 : Math.max(0, held.entries - held.fromFile);
   };
   const heldSentence = (entry: HereEntry, n: number) =>
@@ -2277,7 +2285,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
         at.record as FullAccount,
       );
       const currency = (at.record as FullAccount).currency;
-      const differs = `There is already an account called "${at.name}" here, and it differs from the file's in ${andList(fields)}.`;
+      const differs = `There is already an account called "${at.name}" here, and it differs from the file's in ${listed(fields)}.`;
       if (!openingDiffers) return differs;
       const openings = `Here it opens on ${hereOpening.openingDate} at ${hereOpening.openingBalance} ${currency}, and the file's on ${opening.openingDate} at ${opening.openingBalance} ${currency}.`;
       if (moving) return `${differs} ${openings}`;
@@ -2374,6 +2382,27 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     return leftForReview(kind, key);
   };
   const firstIssue = (error: z.ZodError) => error.issues[0]?.message ?? "it does not fit";
+  /** Whether a record cannot be judged or cannot come, over one of these accounts, saying which. */
+  const heldUp = (record: Planned, accounts: readonly (string | undefined)[]) => {
+    // An account still being asked about is not one that is not coming:
+    // saying so would state as settled what the open question decides, and
+    // that question already keeps the plan from being carried out.
+    const waiting = accounts.find(
+      (key) => key !== undefined && plannedOf("account", key)?.action === "undecided",
+    );
+    if (waiting !== undefined) {
+      open(record);
+      record.message = `It waits on what you choose for its account "${plannedOf("account", waiting)!.name}".`;
+      return true;
+    }
+    const gone = accounts.find((key) => key !== undefined && importNameOf("account", key) === null);
+    if (gone === undefined) return false;
+    refuse(
+      record,
+      `Its account "${plannedOf("account", gone)?.name ?? gone}" is not coming in, so it is left out.`,
+    );
+    return true;
+  };
   for (const record of planned.values()) {
     if (record.action !== "create" || record.detail !== "full") continue;
     if (record.kind === "account") {
@@ -2383,38 +2412,18 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
       if (!parsed.success)
         refuse(record, `It cannot come in as it is: ${firstIssue(parsed.error)}`);
     } else if (record.kind === "template") {
-      const built = ledgerTemplateInput(
-        record.record as Extract<LedgerFileTemplate, { detail: "full" }>,
-        record.importName!,
-        planning,
-      );
+      const source = record.record as Extract<LedgerFileTemplate, { detail: "full" }>;
+      // Only over a part of its split. A side that is not coming leaves a blank
+      // the form asks about; a part would read as spending nobody filed.
+      if (heldUp(record, partAccounts(source.draft.legs))) continue;
+      const built = ledgerTemplateInput(source, record.importName!, planning);
       const parsed = transactionTemplateCreateSchema.safeParse(built.input);
       if (!parsed.success)
         refuse(record, `It cannot come in as it is: ${firstIssue(parsed.error)}`);
     } else if (record.kind === "recurrence") {
       const source = record.record as LedgerFileRecurrence;
-      const shape = source.shape as { from?: string; to?: string };
-      // An account still being asked about is not one that is not coming:
-      // saying so would state as settled what the open question decides, and
-      // that question already keeps the plan from being carried out.
-      const waiting = [shape.from, shape.to].find(
-        (key) => key !== undefined && plannedOf("account", key)?.action === "undecided",
-      );
-      if (waiting !== undefined) {
-        open(record);
-        record.message = `It waits on what you choose for its account "${plannedOf("account", waiting)!.name}".`;
-        continue;
-      }
-      const gone = [shape.from, shape.to].find(
-        (key) => key !== undefined && importNameOf("account", key) === null,
-      );
-      if (gone !== undefined) {
-        refuse(
-          record,
-          `Its account "${plannedOf("account", gone)?.name ?? gone}" is not coming in, so it is left out.`,
-        );
-        continue;
-      }
+      const { from, to } = source.shape as { from?: string; to?: string };
+      if (heldUp(record, [from, to, ...partAccounts(source.shape.legs)])) continue;
       const built = ledgerRecurrenceInput(source, record.importName!, planning);
       const parsed = recurrenceCreateSchema.safeParse(built.input);
       if (!parsed.success)
@@ -2483,6 +2492,13 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
       : null;
   };
   const herePlans = here.budgets.plans.map((plan) => ({ plan, landing: hereLanding(plan) }));
+  // The day a budget starts, by the months this ledger will have once the
+  // file's settings are taken or turned down. What the file calls it is the
+  // first of a month, which is not that day for everybody.
+  const months =
+    (here.preferences.chosen && input.preferences !== "file"
+      ? here.preferences.monthStarts
+      : (file.preferences?.monthStarts ?? here.preferences.monthStarts)) ?? CALENDAR_MONTHS;
   const placedPlans: { landing: string; plan: LedgerFileBudgetPlan }[] = [];
 
   for (const plan of file.budgets.plans) {
@@ -2490,7 +2506,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     const record = add(
       "budget_plan",
       ledgerBudgetPlanKey(plan),
-      `${targetName(target)} (${plan.currency}, by ${plan.periodUnit}) from ${plan.activeFrom}`,
+      `${targetName(target)} (${plan.currency}, by ${plan.periodUnit}) from ${periodAt(months, plan.periodUnit, plan.activeFrom).start}`,
       "full",
       plan,
     );
@@ -2533,10 +2549,12 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     const parsed = budgetPlanCreateSchema.safeParse(ledgerBudgetPlanInput(plan, planning));
     const broken = parsed.success
       ? budgetPlanRefusal({
+          periodUnit: parsed.data.periodUnit,
           amount: parsed.data.amount,
           rollover: parsed.data.rollover ?? false,
           rolloverCap: parsed.data.rolloverCap ?? null,
           targetAmount: parsed.data.targetAmount ?? null,
+          targetRepeatMonths: parsed.data.targetRepeatMonths ?? null,
           priority: parsed.data.priority ?? 0,
           isGroup: target.kind === "group",
         })
@@ -2730,7 +2748,14 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
     ours !== null &&
     (ours.timezone !== theirs.timezone ||
       ours.defaultCurrency !== theirs.defaultCurrency ||
-      ours.theme !== theirs.theme);
+      ours.theme !== theirs.theme ||
+      // A file that says nothing may be from before there was anything to say.
+      (ours.suggestCategories ?? theirs.suggestCategories ?? true) !==
+        (theirs.suggestCategories ?? true) ||
+      // The same: a file from before anybody could choose the day a month starts
+      // on, or from somebody who never did, asks for no change here.
+      (ours.monthStarts !== undefined &&
+        !sameMonthStarts(ours.monthStarts, theirs.monthStarts ?? CALENDAR_MONTHS)));
   let preferences: LedgerFilePlan["preferences"]["action"] = "none";
   if (ours !== null && !theirs.chosen) preferences = "apply";
   else if (differs && input.preferences === "file") preferences = "apply";
@@ -2829,7 +2854,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
         (record.action === "undecided" &&
           record.choices.length > 0 &&
           record.choices.every((choice) => choice === "rename"));
-      const n = facts.rows.alreadyHereOn[record.key] ?? 0;
+      const n = said(facts.rows.alreadyHereOn, record.key) ?? 0;
       if (!onlyNew || n === 0) continue;
       const as =
         record.importName !== null && fold(record.importName) === fold(record.name)
@@ -2858,6 +2883,8 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
         if (template?.action !== "use" && template?.action !== "create") templateDropped += 1;
       }
       if (entry.type === "transfer") continue;
+      // One nobody has filed is on neither side, here or there.
+      if (isUnfiledAdjustment({ ...entry, categoryId: entry.category })) continue;
       const keys = entryCategories(entry);
       const kinds = keys.map(kindHere);
       if (kinds.some((kind) => kind === null)) continue;
@@ -3035,6 +3062,7 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
       alreadyHere,
       stagedAlreadyHere,
       toStage: (moving ? 0 : live - alreadyHere) + file.staged.length - stagedAlreadyHere,
+      reconciliations: ledgerFileReconciliations(file),
       postedAsDiffers: file.entries.filter(
         (entry) => !entry.deleted && entry.type !== "transfer" && entry.postedAs !== undefined,
       ).length,
@@ -3069,11 +3097,11 @@ export function planLedgerFileAdd(input: LedgerFilePlanInput): LedgerFilePlanned
  * transaction typed in between — so it qualifies only if every read said so.
  */
 function sumByKey(counts: readonly Readonly<Record<string, number>>[]): Record<string, number> {
-  const total: Record<string, number> = {};
+  const total = new Map<string, number>();
   for (const each of counts) {
-    for (const [key, n] of Object.entries(each)) total[key] = (total[key] ?? 0) + n;
+    for (const [key, n] of Object.entries(each)) total.set(key, (total.get(key) ?? 0) + n);
   }
-  return total;
+  return Object.fromEntries(total);
 }
 
 export function mergeLedgerFileFacts(parts: readonly LedgerFileFacts[]): LedgerFileFacts {
@@ -3096,7 +3124,7 @@ export function mergeLedgerFileFacts(parts: readonly LedgerFileFacts[]): LedgerF
           {
             entries: held.entries,
             fromFile: parts.reduce(
-              (total, part) => total + (part.rows.heldHere[key]?.fromFile ?? 0),
+              (total, part) => total + (said(part.rows.heldHere, key)?.fromFile ?? 0),
               0,
             ),
           },

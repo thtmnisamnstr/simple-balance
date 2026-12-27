@@ -32,7 +32,7 @@
       "tier": "A",
       "rank": 3,
       "name": "Bring in a statement without retyping it",
-      "plain": "Download the file your bank gives you and upload it. It works out the layout, sorts the payees and categories, and flags anything that looks like a duplicate before it counts. Nothing arrives from your bank by itself.",
+      "plain": "Download the file your bank gives you, a CSV, OFX, QFX, QIF or camt.053, and upload it. It works out the layout and remembers it for next time, sorts the payees and categories, puts each row in the account it names if the file covers several, and flags anything that looks like a duplicate before it counts. Nothing arrives from your bank by itself.",
       "why": "Anybody arriving from a hosted competitor assumes the transactions turn up on their own, so the honest answer has to be somewhere they will read it rather than somewhere they will discover it.",
       "screen": "/import",
       "screenshot": "import"
@@ -42,7 +42,7 @@
       "tier": "A",
       "rank": 4,
       "name": "Your records stay yours",
-      "plain": "Run it on your own machine and nobody else has a copy. Export every transaction to a spreadsheet whenever you want, or the whole ledger, budgets and templates included, as one Simple Balance file another copy can take in whole.",
+      "plain": "Run it on your own machine and nobody else has a copy. Export every transaction to a spreadsheet whenever you want, or to the files other finance programs open, or the whole ledger, budgets and templates included, as one Simple Balance file another copy can take in whole.",
       "why": "It is a record of everything somebody spends money on.",
       "screen": "/import",
       "screenshot": "import"
@@ -53,14 +53,24 @@
       "rank": 1,
       "name": "A running balance for every account",
       "plain": "Every entry with the balance before and after it, so you can find the exact point a figure went wrong.",
-      "why": "This is how you reconcile against a real bank statement, and it is the screen that makes the tier A promise above something a person can actually do rather than something they are asked to believe.",
+      "why": "This is how you find the row a balance went wrong on, and it is the screen that makes the tier A promise above something a person can actually do rather than something they are asked to believe.",
       "screen": "/accounts",
       "screenshot": "accounts"
     },
     {
-      "id": "history",
+      "id": "reconcile",
       "tier": "B",
       "rank": 2,
+      "name": "Check it against your statement",
+      "plain": "Tick what is on your bank statement and watch the difference go down to nothing. If you cannot find the last of it, one entry makes up the rest, and if something older changes later you are told which statement it put out and by how much.",
+      "why": "It is how somebody knows nothing is missing or counted twice, rather than hoping. Several competitors lock the entries once a statement is agreed; here a correction still goes in, and it says what it did.",
+      "screen": "/accounts/:accountId/reconcile",
+      "screenshot": "accounts-reconcile"
+    },
+    {
+      "id": "history",
+      "tier": "B",
+      "rank": 3,
       "name": "A correction never erases what it corrected",
       "plain": "Corrections are added on top rather than replacing what was there, so the history of a mistake survives the fix.",
       "why": "It is the difference between a record and a guess, and the other half of why a figure here can be checked at all.",
@@ -70,9 +80,9 @@
     {
       "id": "budgets",
       "tier": "B",
-      "rank": 3,
+      "rank": 4,
       "name": "Budgets that roll over",
-      "plain": "Set a limit per category. What you do not spend can carry into next month, and money you get refunded goes back into the budget it came out of.",
+      "plain": "Set a limit per category, or let your last year of spending suggest them. The month can start on the day you are paid. What you do not spend can carry into next month, a bill that comes once a year is saved up for a little each month, and money you get refunded goes back into the budget it came out of.",
       "why": "A budget that resets to zero every month is one people abandon in March.",
       "screen": "/budgets",
       "screenshot": "budgets"
@@ -80,7 +90,7 @@
     {
       "id": "recurring",
       "tier": "B",
-      "rank": 4,
+      "rank": 5,
       "name": "Rent and payday, set up once",
       "plain": "Rent, payday, a subscription: set it up once and it shows up when it is due, waiting for you to approve it.",
       "why": "A repeating payment somebody sets up themselves turns up on time. This does not go hunting for subscriptions nobody told it about, and competitors that do have made that a weak thing to lead on.",
@@ -90,9 +100,9 @@
     {
       "id": "find-anything",
       "tier": "B",
-      "rank": 5,
+      "rank": 6,
       "name": "Find any transaction",
-      "plain": "Search and filter everything you have ever entered, by payee, category, account, amount or date.",
+      "plain": "Search everything you have ever entered by payee, description or notes, and narrow it by account, type, tag, date or what has no category yet. Each category and each payee has a page with its own entries on it, and a search you come back to can be saved.",
       "why": "\"When did I last pay for that?\" is the most common question anybody asks their own records.",
       "screen": "/transactions",
       "screenshot": "transactions"
@@ -100,7 +110,7 @@
     {
       "id": "duplicates",
       "tier": "B",
-      "rank": 6,
+      "rank": 7,
       "name": "No duplicates",
       "plain": "Import the same statement twice and it shows you the rows you already have instead of adding them again.",
       "why": "Importing twice is easy to do and tedious to undo.",
@@ -108,9 +118,29 @@
       "screenshot": "staged"
     },
     {
+      "id": "transfers",
+      "tier": "B",
+      "rank": 8,
+      "name": "A card payment counts once",
+      "plain": "Paying your card shows up on two statements, the bank's and the card's. When you import both, it spots the pair and asks whether they are one payment, so it does not count as spending and as income as well.",
+      "why": "It happens every month to anybody with a card, and it quietly makes every total too high.",
+      "screen": "/staged",
+      "screenshot": "staged"
+    },
+    {
+      "id": "suggested-categories",
+      "tier": "B",
+      "rank": 9,
+      "name": "Filed the way you filed it last time",
+      "plain": "When something arrives from a shop you have paid before, it says what you filed that shop under last time. One press files it, or one answer files the whole statement. Nothing is filed until you say so.",
+      "why": "Sorting the same shops by hand every month is the chore that makes people stop. It follows what you actually did, so there are no rules to write or look after.",
+      "screen": "/staged",
+      "screenshot": "staged"
+    },
+    {
       "id": "multi-currency",
       "tier": "B",
-      "rank": 7,
+      "rank": 10,
       "name": "More than one currency",
       "plain": "Hold accounts in different currencies. Totals are kept separate rather than converted at a rate that would be out of date tomorrow.",
       "why": "Anybody who has moved to another country, works abroad, or travels has this problem and most tools guess at it.",
@@ -120,7 +150,7 @@
     {
       "id": "categories",
       "tier": "B",
-      "rank": 8,
+      "rank": 11,
       "name": "Spending by category",
       "plain": "Group your spending the way you think about it, and see where the money actually went.",
       "why": "It is the first question people ask of their own records.",
@@ -131,16 +161,46 @@
       "id": "splits",
       "tier": "C",
       "rank": 1,
-      "name": "One purchase split across categories",
-      "plain": "Split a grocery run between groceries and household, each counted on its own.",
-      "why": "A supermarket trip is rarely one category.",
+      "name": "One payment split where it belongs",
+      "plain": "Split a grocery run between groceries and household, each counted on its own. Split a mortgage payment too: the interest is spending, and the rest lowers what you owe.",
+      "why": "A supermarket trip is rarely one category, and a loan payment recorded as spending hides that you are getting somewhere.",
       "screen": "/transactions",
       "screenshot": "transactions"
     },
     {
-      "id": "move-a-ledger",
+      "id": "loans",
       "tier": "C",
       "rank": 2,
+      "name": "See when a loan will be paid off",
+      "plain": "Give a loan its rate and its monthly payment, and its page says about when it ends, how much interest is still to come, and how much sooner a little extra each month would finish it.",
+      "why": "A lender's statement says what is owed this month and never what paying more would change, which is the one thing somebody with a loan can decide.",
+      "screen": "/accounts/:accountId",
+      "screenshot": "accounts-loan"
+    },
+    {
+      "id": "reports-to-hand-over",
+      "tier": "C",
+      "rank": 3,
+      "name": "A report you can hand to somebody",
+      "plain": "Choose the accounts and the dates, then print it or download it. A year summary lists what came in and went out by category, with every transaction behind each figure, and an account statement reads like one from a bank. It is your record, not tax advice.",
+      "why": "Anybody who works for themselves, or looks after somebody else's money, is asked for exactly this once a year, and a screenshot will not do.",
+      "screen": "/reports",
+      "screenshot": "reports-year-summary"
+    },
+    {
+      "id": "tags",
+      "tier": "C",
+      "rank": 4,
+      "name": "Tags for what a category does not say",
+      "plain": "Mark everything from one trip, one client, or that a friend owes you, whichever category each one is in. Then see all of it together, and what it comes to.",
+      "why": "A holiday is flights, meals and museums, and somebody who wants its cost should not have to give up knowing what they spend on food.",
+      "screen": "/tags",
+      "screenshot": "tags"
+    },
+    {
+      "id": "move-a-ledger",
+      "tier": "C",
+      "rank": 5,
       "name": "Move your books to another copy",
       "plain": "Moving from the hosted app to your own computer, or back? Export one file and move it into the new copy: every transaction, deleted ones and closed accounts included, goes straight into the books, and each balance is checked against the file. Into a ledger that already has entries, the file is added instead, and its transactions wait for you to review.",
       "why": "Changing where your books live is where people lose them: a spreadsheet carries the transactions and nothing else, so every account, budget and recurring payment had to be built again by hand.",
@@ -148,9 +208,19 @@
       "screenshot": "import"
     },
     {
+      "id": "switch-programs",
+      "tier": "C",
+      "rank": 6,
+      "name": "Come from another finance program",
+      "plain": "Bring what you have kept in Firefly III, Actual, Sure, YNAB or Monarch. It recognizes the file, opens the accounts it names, and starts each one at the right balance where the file gives one.",
+      "why": "Years of history are why people stay with a program they have stopped liking.",
+      "screen": "/import",
+      "screenshot": "import"
+    },
+    {
       "id": "bulk-edits",
       "tier": "C",
-      "rank": 3,
+      "rank": 7,
       "name": "Fix thousands of rows at once",
       "plain": "Change or delete up to ten thousand transactions at once, after seeing exactly what it will touch.",
       "why": "One mis-mapped import can put a year of entries in the wrong category.",
@@ -160,7 +230,7 @@
     {
       "id": "templates",
       "tier": "C",
-      "rank": 4,
+      "rank": 8,
       "name": "Templates for repeat entries",
       "plain": "Save the transactions you type over and over and reuse them in a click.",
       "why": "Cash spending is the part nobody imports, and typing it is the part nobody keeps up.",
@@ -170,22 +240,32 @@
     {
       "id": "agents",
       "tier": "C",
-      "rank": 5,
+      "rank": 9,
       "name": "Let an AI assistant do the filing",
-      "plain": "Connect an assistant and let it import statements and clean up categories. When you connect it you see exactly what it is asking to do and can refuse; an assistant limited to suggesting queues entries for you to approve, and Settings shows what each connected assistant can do and lets you cut it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
-      "why": "It is genuinely useful and genuinely alarming, so the limits matter more than the capability. It is not a reason to choose this over anything else: PocketSmith shipped the same idea, down to the permission levels, and a capability two products share decides nothing.",
+      "plain": "Connect an assistant and let it import statements, enter a receipt from a photo or clean up categories. You choose how far it goes when you let it in: it can only look, it can suggest and wait for your answer, or it can make changes itself. A suggested change to an old entry is shown before and after. Everything an assistant did is listed under its name, and one press cuts it off. It can also explain the basics, like balancing an account or building an emergency fund, from the same money guides smpl.money publishes.",
+      "why": "It is genuinely useful and genuinely alarming, so the limits matter more than the capability. It is not a reason to choose this over anything else: most of the market has a connector now. What we found nowhere else is the level between looking and doing, where an assistant can suggest a change to what is already in your books and never make one.",
       "screen": "/settings",
       "screenshot": "settings"
     },
     {
       "id": "payees",
       "tier": "C",
-      "rank": 6,
+      "rank": 10,
       "name": "Everyone you have paid",
       "plain": "A list of everyone you have paid, and everything you have paid them.",
       "why": "It is how you notice the subscription you forgot about.",
       "screen": "/payees",
       "screenshot": "payees"
+    },
+    {
+      "id": "first-look",
+      "tier": "C",
+      "rank": 11,
+      "name": "See a month of it before you start",
+      "plain": "A new account offers three ways to begin: bring in a file from your bank, add an account by hand, or look at a finished month first. The month belongs to a made-up household and never mixes with yours.",
+      "why": "An empty screen asks for work before it has shown what the work is for.",
+      "screen": "/example",
+      "screenshot": "example"
     }
   ]
 }

@@ -124,7 +124,7 @@ function renderPage({
   render(
     <QueryClientProvider client={client}>
       <BrowserRouter>
-        <ImportPage />
+        <ImportPage defaultCurrency="USD" />
       </BrowserRouter>
     </QueryClientProvider>,
   );
@@ -157,12 +157,12 @@ describe("the page", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 1, name: "Import and export" })).toBeVisible();
     expect(document.title).toMatch(/^Import and export/);
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     expect(csv.compareDocumentPosition(exportSection())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     // One level down from each section's heading, so the outline reads as two
     // sections rather than as eight peers.
     expect(
-      await within(csv).findByRole("heading", { level: 3, name: "Choose a CSV file" }),
+      await within(csv).findByRole("heading", { level: 3, name: "Choose a file" }),
     ).toBeVisible();
     expect(within(csv).getByRole("heading", { level: 3, name: "File preview" })).toBeVisible();
     // And the preview's empty state one level under its panel, not beside it.
@@ -175,23 +175,17 @@ describe("the page", () => {
    * account to post a CSV against still has categories, templates and settings
    * to export.
    */
-  it("keeps a CSV import with nothing to post against inside its own section", async () => {
+  it("offers a CSV import with no account here, since a file can name its own", async () => {
     renderPage({ accounts: [] });
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
-    expect(
-      await within(csv).findByRole("heading", { name: "No account to import into" }),
-    ).toBeVisible();
-    // The way there, as the frozen branch beside it has always offered.
-    expect(within(csv).getByRole("link", { name: "Go to Accounts" })).toHaveAttribute(
-      "href",
-      "/accounts",
-    );
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
+    expect(await within(csv).findByRole("heading", { name: "Choose a file" })).toBeVisible();
+    expect(within(csv).queryByRole("heading", { name: "Every account is frozen" })).toBeNull();
     expect(exportButton()).toBeEnabled();
   });
 
   it("keeps the empty state for every account frozen inside the CSV section too", async () => {
     renderPage({ accounts: [{ ...CHECKING, frozen: true }] });
-    const csv = screen.getByRole("region", { name: "Import a CSV" });
+    const csv = screen.getByRole("region", { name: "Import a CSV or bank file" });
     expect(
       await within(csv).findByRole("heading", { name: "Every account is frozen" }),
     ).toBeVisible();
@@ -541,13 +535,34 @@ describe("a date range", () => {
       "When a ledger moves a range at a time, only the latest range should carry recurring transactions: one an earlier range brings can propose a row into Staged before the next range is moved, which stops the move until that row is discarded.";
     // Said once a range is chosen, on the choice that makes one — not on End
     // date, which it says nothing about.
-    expect(question).not.toHaveAccessibleDescription(advice);
+    const said = expect.stringContaining(advice);
+    expect(question).not.toHaveAccessibleDescription(said);
     fireEvent.click(within(section).getByRole("radio", { name: "Date range" }));
-    expect(question).toHaveAccessibleDescription(advice);
-    expect(within(section).getByLabelText("End date")).not.toHaveAccessibleDescription(advice);
+    expect(question).toHaveAccessibleDescription(said);
+    expect(within(section).getByLabelText("End date")).not.toHaveAccessibleDescription(said);
     // Said only while recurring transactions are in the file.
     fireEvent.click(within(section).getByRole("checkbox", { name: "Recurring transactions" }));
-    expect(question).not.toHaveAccessibleDescription(advice);
+    expect(question).not.toHaveAccessibleDescription(said);
+  });
+
+  it("says on the range question that a range leaves out what an account was reconciled to", () => {
+    renderPage();
+    const section = exportSection();
+    const left = "A file with a date range leaves out what its accounts were reconciled to.";
+    const said = expect.stringContaining(left);
+    const question = within(section).getByRole("radiogroup", { name: "Transactions from" });
+    expect(question).not.toHaveAccessibleDescription(said);
+    fireEvent.click(within(section).getByRole("radio", { name: "Date range" }));
+    expect(question).toHaveAccessibleDescription(said);
+    // With no accounts in the file there was nothing of theirs to leave out.
+    fireEvent.click(within(section).getByRole("checkbox", { name: "Accounts" }));
+    expect(question).not.toHaveAccessibleDescription(said);
+
+    fireEvent.click(within(section).getByRole("radio", { name: /Some accounts/ }));
+    const theirs = within(section).getByRole("radiogroup", { name: "With their transactions" });
+    expect(theirs).not.toHaveAccessibleDescription(said);
+    fireEvent.click(within(section).getByRole("radio", { name: "In a date range" }));
+    expect(theirs).toHaveAccessibleDescription(left);
   });
 
   it("needs both of its days, and the browser says so rather than the page", async () => {

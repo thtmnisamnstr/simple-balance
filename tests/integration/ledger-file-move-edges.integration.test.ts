@@ -373,6 +373,28 @@ integration("the edges of moving a Simple Balance file", () => {
     expect(await counted(moved)).toEqual(before);
   });
 
+  it("moves accounts called what every object already answers to, and moves them again", async () => {
+    const source = person("named-source");
+    const moved = person("named-moved");
+    await seed(source, moved);
+    const first = String((await account(source, "constructor", "2026-01-01", "100")).id);
+    const second = String((await account(source, "toString", "2026-01-01", "0")).id);
+    await transfer(source, first, second, "2026-02-02", "30");
+    const { ledgerFile } = await exportLedgerFile(
+      source,
+      { kinds: ["accounts", "entries"] },
+      LIMITS,
+    );
+    await move(moved, ledgerFile);
+    expect(await balanceOn(moved, "constructor", "2026-03-01")).toBe("70");
+    const again = await previewLedgerFile(moved, { ledgerFile });
+    expect(again.rows).toMatchObject({
+      alreadyHereOn: { constructor: 1, toString: 1 },
+      heldHere: { constructor: { entries: 1, fromFile: 1 }, toString: { entries: 1, fromFile: 1 } },
+    });
+    expect((await move(moved, ledgerFile)).written).toMatchObject({ entries: 0 });
+  });
+
   it("asks before writing into an account the same as the file's that holds another ledger's", async () => {
     const first = person("same-first");
     const second = person("same-second");

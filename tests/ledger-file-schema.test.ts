@@ -170,6 +170,8 @@ describe("a JSON number where money goes", () => {
     ["entries.2.legs.0.amount", 60],
     ["templates.0.draft.amount", 1200],
     ["templates.1.draft.legs.0.amount", 3],
+    ["accounts.0.loanPayment", 1896.2],
+    ["accounts.0.interestRate", 6.5],
     ["recurrences.0.shape.amount", 3100],
     ["recurrences.1.shape.destinationAmount", 108.14],
     ["budgets.plans.0.amount", 400],
@@ -446,6 +448,15 @@ describe("an origin", () => {
     ]);
   });
 
+  it("is the same one in capitals, as some programs write a uuid", () => {
+    const id = "a1b2c3d4-0000-4000-8000-00000000abcd";
+    const file = edit(wholeLedger(), "entries.0.id", id.toUpperCase());
+    expect(refusals(edit(file, "entries.1.id", id))).toContainEqual({
+      field: expect.stringMatching(/^entries\.\d\.id$/),
+      message: `An entry in this file already has the id ${id}. An id names one entry.`,
+    });
+  });
+
   it("is a uuid", () => {
     expect(refusals(edit(wholeLedger(), "entries.0.id", "42"))[0]?.field).toBe("entries.0.id");
   });
@@ -479,10 +490,152 @@ describe("an entry", () => {
     );
   });
 
+  it("is a balance adjustment only as `true`, and never as a transfer", () => {
+    const { entries } = read(wholeLedger());
+    const deposit = entries.findIndex((entry) => entry.type === "deposit");
+    const transfer = entries.findIndex((entry) => entry.type === "transfer");
+    const marked = (at: number, value: boolean) =>
+      edit(read(wholeLedger()), `entries.${at}.adjustment`, value);
+    expect(throughText(marked(deposit, true)).entries[deposit]).toMatchObject({
+      adjustment: true,
+    });
+    expect(refusals(marked(deposit, false))[0]?.field).toBe(`entries.${deposit}.adjustment`);
+    expect(refusals(marked(transfer, true))[0]?.message).toContain('"adjustment" is not part of');
+  });
+
   it("is deleted only as `true`, never as `false`", () => {
     expect(refusals(edit(wholeLedger(), "entries.0.deleted", false))[0]?.field).toBe(
       "entries.0.deleted",
     );
+  });
+});
+
+describe("a reconciliation", () => {
+  const november = {
+    kind: "statement",
+    statementDate: "2026-11-30",
+    statementBalance: "940.5",
+    finishedAt: "2026-12-02T10:00:00.000Z",
+  };
+  const october = { ...november, statementDate: "2026-10-31", finishedAt: null };
+  const stated = { ...november, kind: "stated", adjustment: origin(0) };
+  const ledger = read(wholeLedger());
+  const accountKey = ledger.accounts[0]!.key;
+  const on = (records: unknown) => edit(ledger, "accounts.0.reconciliations", records);
+  const entryOn = ledger.entries.findIndex(
+    (entry) => entry.type === "withdrawal" && entry.from === accountKey,
+  );
+
+  it("is on its account, with its ticks on the entries, and survives being written out", () => {
+    const file = throughText(
+      edit(on([october, november, stated]), `entries.${entryOn}.reconciled`, {
+        [accountKey]: "2026-11-30",
+      }),
+    );
+    expect(file.accounts[0]).toMatchObject({ reconciliations: [october, november, stated] });
+    expect(file.entries[entryOn]!.reconciled).toEqual({ [accountKey]: "2026-11-30" });
+  });
+
+  it("is one to a day, and one open at a time, and a balance that was set is never open", () => {
+    const fields = (records: unknown) => refusals(on(records)).map(({ field }) => field);
+    const at = (field: string) => [`accounts.0.reconciliations.${field}`];
+    expect(fields([november, november])).toEqual(at("1.statementDate"));
+    expect(fields([october, { ...november, finishedAt: null }])).toEqual(at("1.finishedAt"));
+    expect(fields([{ ...stated, finishedAt: null }])).toEqual(at("0.finishedAt"));
+    expect(throughText(on([stated, stated])).accounts).toHaveLength(ledger.accounts.length);
+  });
+
+  it("is named by an entry only where the entry is on the account and the statement is here", () => {
+    const messages = (reconciled: unknown) =>
+      refusals(edit(on([november]), `entries.${entryOn}.reconciled`, reconciled)).map(
+        ({ message }) => message,
+      );
+    expect(messages({ Nowhere: "2026-11-30" })).toEqual([
+      'This entry is not on an account with the key "Nowhere".',
+    ]);
+    expect(messages({ [accountKey]: "2026-10-31" })).toEqual([
+      `"${accountKey}" has no reconciliation to 2026-10-31 in this file.`,
+    ]);
+  });
+
+  it("travels only with every entry on its account", () => {
+    const ranged = edit(on([november]), "scope.end", "2030-01-01");
+    expect(refusals(ranged).map(({ field }) => field)).toContain("accounts.0.reconciliations");
+  });
+});
+
+describe("a part of a split in an account", () => {
+  /** The market, with its first part paid onto the card instead. */
+  const withPart = (part: Json) => edit(wholeLedger(), "entries.2.legs.0", part);
+  const card = { account: "Old card", amount: "60.00" };
+
+  it("travels with its reference, and never beside a category", () => {
+    const file = throughText(withPart({ ...card, externalId: "CARD-1" }));
+    expect(file.entries.find(({ id }) => id === origin(3))).toMatchObject({
+      legs: [{ account: "Old card", amount: "60.00", externalId: "CARD-1" }, {}, {}],
+    });
+    expect(refusals(withPart({ ...card, category: "Groceries" }))).toEqual([
+      {
+        field: "entries.2.legs.0.account",
+        message: "Name a category or an account for each part of a split, not both",
+      },
+    ]);
+  });
+
+  it("says which of the two it is in, or that it is filed nowhere", () => {
+    expect(refusals(withPart({ amount: "60.00" }))).toEqual([
+      { field: "entries.2.legs.0.category", message: "This is missing." },
+    ]);
+    expect(refusals(withPart({ category: "Groceries", amount: "-60.00" }))[0]).toMatchObject({
+      field: "entries.2.legs.0.amount",
+    });
+  });
+
+  it("names an account in the file, other than its entry's own, in the same currency", () => {
+    for (const [account, message] of [
+      ["Nowhere", 'No account in this file has the key "Nowhere".'],
+      [
+        "Checking",
+        "This part names the account the transaction is already on. Choose another account.",
+      ],
+      [
+        "Brokerage",
+        "This part is in an account in USD, and its transaction is in EUR. A split is in one currency.",
+      ],
+    ]) {
+      expect(refusals(withPart({ ...card, account }))).toEqual([
+        { field: "entries.2.legs.0.account", message },
+      ]);
+    }
+    for (const path of ["templates.1.draft.legs.0", "staged.0.draft.legs"]) {
+      const part = { account: "Nowhere", amount: "1.00" };
+      const field = path.endsWith("legs") ? `${path}.0.account` : `${path}.account`;
+      expect(
+        refusals(edit(wholeLedger(), path, path.endsWith("legs") ? [part, part] : part)),
+      ).toContainEqual({ field, message: 'No account in this file has the key "Nowhere".' });
+    }
+  });
+
+  it("may be in no account yet on a row that waits, and nowhere else", () => {
+    const part = { account: null, amount: "60.00" };
+    expect(read(edit(wholeLedger(), "staged.0.draft.legs", [part])).staged[0]).toMatchObject({
+      draft: { legs: [part] },
+    });
+    expect(refusals(withPart(part))[0]?.field).toBe("entries.2.legs.0.account");
+  });
+});
+
+describe("a loan's rate and payment", () => {
+  it("is on a loan alone", () => {
+    const rate = { interestRate: "6.5", loanPayment: "1896.20", interestCompounding: "monthly" };
+    const loan = { ...(wholeLedger().accounts as Json[])[2], type: "loan", ...rate };
+    expect(throughText(edit(wholeLedger(), "accounts.2", loan)).accounts[2]).toMatchObject(rate);
+    expect(refusals(edit(wholeLedger(), "accounts.2.loanPayment", "1896.20"))).toEqual([
+      {
+        field: "accounts.2.loanPayment",
+        message: "Only an account of type Loan has a rate and an installment.",
+      },
+    ]);
   });
 });
 

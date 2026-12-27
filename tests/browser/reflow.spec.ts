@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { reportNames } from "../../src/shared/domain.js";
+import { savedReportViews } from "../../src/shared/domain.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
 import { visitImportStates } from "./support/ledger-file-import.js";
+import { connectedAgent } from "./support/agent.js";
 import { answerHouseAd, answerPlanStatus, pagesToVisit, type Fill } from "./support/routes.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * SC 1.4.10 Reflow, level AA: no horizontal scrollbar on the document, at any
@@ -55,6 +57,7 @@ const today = todayIn(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
 const account = `Checking ${Date.now()}`;
 const category = `Groceries ${Date.now()}`;
 const payee = "Corner Market";
+const TAG = "Sicily trip";
 
 /** The same sign-up the other browser specs do, and for the reason they give. */
 async function signUp(page: Page) {
@@ -142,10 +145,10 @@ async function idOf(page: Page, path: string, name: string) {
  * Something for every detail page to show, and the ids that reach them.
  *
  * Through the API rather than the forms, because none of this is what the
- * spec is about: a template and a staged copy of the seeded entry — the copy
- * is what puts a pair in the duplicate review — plus the ids of what `seed`
- * already made. Every report kind comes from `reportNames`, the list the
- * report tabs are drawn from, so a seventh report is visited the day it lands.
+ * spec is about: a template, an entry with tags and a link, and a staged copy
+ * of the seeded entry, which puts a pair in the duplicate review — plus the ids
+ * of what `seed` already made. Every report comes from `savedReportViews`, the
+ * list the report tabs are drawn from, so a tenth is visited the day it lands.
  */
 async function seedDetails(page: Page): Promise<Fill> {
   const accountId = await idOf(page, "/api/v1/accounts", account);
@@ -158,17 +161,59 @@ async function seedDetails(page: Page): Promise<Fill> {
     idempotencyKey: randomUUID(),
     draft: { type: "withdrawal", date: today, payee, amount: "84.20", fromAccountId: accountId },
   });
+  // Two tags, one of them longer than a phone's row has room for beside it.
+  await post(page, "/api/v1/transactions", {
+    idempotencyKey: randomUUID(),
+    draft: {
+      type: "withdrawal",
+      date: today,
+      payee: "Trattoria Mondello",
+      amount: "31.00",
+      fromAccountId: accountId,
+      tagNames: [TAG, "Reimbursable by the client in January"],
+      links: ["https://example.com/receipts/trattoria"],
+    },
+  });
+  const tags = (await (await page.request.get("/api/v1/tags")).json()) as {
+    items: { id: string; name: string }[];
+  };
+  const clientId = await connectedAgent(page, {
+    type: "withdrawal",
+    date: today,
+    payee: "Agent’s Bakery",
+    amount: "6.50",
+    fromAccountId: accountId,
+  });
+  // One balance that was set, which leaves an adjusting entry behind it, and one
+  // statement still being ticked.
+  const agreed = await post(page, `/api/v1/accounts/${accountId}/stated-balances`, {
+    date: today,
+    balance: "250.00",
+    idempotencyKey: randomUUID(),
+  });
+  const reconciling = await post(page, `/api/v1/accounts/${accountId}/reconciliations`, {
+    statementDate: today,
+    statementBalance: "240.00",
+  });
   return {
     params: {
       accountId: [accountId],
+      reconciliationId: [reconciling.id, agreed.id],
       categoryId: [categoryId],
+      clientId: [clientId],
       templateId: [template.id],
       id: [staged.id],
-      report: reportNames,
+      tagId: [tags.items.find((tag) => tag.name === TAG)!.id],
+      report: savedReportViews,
     },
     // The payee page reads its subject from the query, and without one it is
-    // a register filtered to a payee called nothing.
-    search: { "/payees/transactions": `?name=${encodeURIComponent(payee)}` },
+    // a register filtered to a payee called nothing. A statement is of one
+    // account and asks for it until the address names one, and a report is at
+    // its widest beside the year before.
+    search: {
+      "/payees/transactions": `?name=${encodeURIComponent(payee)}`,
+      "/reports/:report": `?accounts=${accountId}&compare=1`,
+    },
   };
 }
 
@@ -229,12 +274,9 @@ test.describe("every page reflows", () => {
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
         );
-        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-        }));
-        if (scrollWidth > clientWidth) {
-          overflowing.push(`${url} at ${width}px: document is ${scrollWidth}px wide`);
+        const over = await sidewaysBy(page);
+        if (over > 0) {
+          overflowing.push(`${url} at ${width}px: ${over}px too wide`);
         }
       }
     }
@@ -281,12 +323,9 @@ test.describe("every page reflows", () => {
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
         );
-        const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-        }));
-        if (scrollWidth > clientWidth) {
-          overflowing.push(`${state} at ${width}px: document is ${scrollWidth}px wide`);
+        const over = await sidewaysBy(page);
+        if (over > 0) {
+          overflowing.push(`${state} at ${width}px: ${over}px too wide`);
         }
       }
       return overflowing;
@@ -333,26 +372,22 @@ test.describe("every page reflows", () => {
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
         );
-        const { scrollWidth, clientWidth, records } = await page.evaluate(() => {
+        const over = await sidewaysBy(page);
+        const records = await page.evaluate(() => {
           // The "Every record" table, when it is shown: how wide it runs in its
           // scroller, and where its second column ends against the scroller.
           const wrap = document.querySelector(".ledger-import-records")?.closest(".table-wrap");
           const second = wrap?.querySelector("thead th:nth-child(2)");
-          return {
-            scrollWidth: document.documentElement.scrollWidth,
-            clientWidth: document.documentElement.clientWidth,
-            records:
-              wrap && second
-                ? {
-                    overflow: wrap.scrollWidth - wrap.clientWidth,
-                    secondPast:
-                      second.getBoundingClientRect().right - wrap.getBoundingClientRect().right,
-                  }
-                : null,
-          };
+          return wrap && second
+            ? {
+                overflow: wrap.scrollWidth - wrap.clientWidth,
+                secondPast:
+                  second.getBoundingClientRect().right - wrap.getBoundingClientRect().right,
+              }
+            : null;
         });
-        if (scrollWidth > clientWidth) {
-          overflowing.push(`${state} at ${width}px: document is ${scrollWidth}px wide`);
+        if (over > 0) {
+          overflowing.push(`${state} at ${width}px: ${over}px too wide`);
         }
         // The cells that carry a name may break anywhere, so the harness's
         // unbroken 58-character name no longer runs the table past its panel
@@ -403,13 +438,18 @@ test.describe("every page reflows", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/staged");
     await expect(page.getByRole("combobox", { name: /batch/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Filter by tag/ })).toBeVisible();
     await frame();
+    // The checkboxes may start a line, all of them together. A select may not.
     const rows = await page
       .locator(".filter-bar")
       .first()
       .evaluate((bar) =>
-        [...bar.children].map((child) => Math.round(child.getBoundingClientRect().top)),
+        [...bar.children]
+          .filter((child) => !child.matches(".filter-checks"))
+          .map((child) => Math.round(child.getBoundingClientRect().top)),
       );
+    expect(rows, "the search box, four selects and the batches").toHaveLength(6);
     if (new Set(rows).size > 1) misplaced.push(`Staged's filter bar wraps at 1440: tops ${rows}`);
 
     // Below 560px the sort group stacks on the bar's left edge like the

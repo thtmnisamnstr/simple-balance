@@ -209,6 +209,7 @@ describe("records nothing here is like", () => {
       stagedAlreadyHere: 1,
       // Five live entries, two already here; two staged rows, one already here.
       toStage: 4,
+      reconciliations: 0,
       postedAsDiffers: 1,
     });
     expect(record(result, "account", "Checking").rows).toBe(7);
@@ -682,6 +683,43 @@ describe("budgets", () => {
     });
     const decided = plan(file, here, { decisions: [{ kind: "budget_plan", key, action: "skip" }] });
     expect(record(decided, "budget_plan", key).action).toBe("skip");
+  });
+
+  it("ask about a fund whose bill comes back at another pace, and refuse one that cannot", () => {
+    const fund = {
+      ...groceriesPlan,
+      amount: "0",
+      rolloverCap: null,
+      targetAmount: "600",
+      targetDate: "2025-06-20",
+      targetRepeatMonths: 6,
+    };
+    const withFund = { ...file, budgets: { ...file.budgets, plans: [fund] } };
+    const key = ledgerBudgetPlanKey(fund);
+    const against = (targetRepeatMonths: number | undefined) => {
+      const here = sameAs(file);
+      const { targetRepeatMonths: _paced, ...once } = fund;
+      here.here.budgets = {
+        plans: [targetRepeatMonths === undefined ? once : { ...once, targetRepeatMonths }],
+        entries: [],
+      };
+      return record(plan(withFund, here), "budget_plan", key).outcome;
+    };
+    expect([against(6), against(12), against(undefined)]).toEqual([
+      "exists",
+      "duplicate",
+      "duplicate",
+    ]);
+    // In the words the server refuses it in, before anything is written.
+    const monthly = {
+      ...file,
+      budgets: { ...file.budgets, plans: [{ ...fund, targetRepeatMonths: 1 }] },
+    };
+    expect(record(plan(monthly, factsOf({})), "budget_plan", key)).toMatchObject({
+      action: "refused",
+      message:
+        "It cannot come in as it is: A monthly budget can save for something that comes round every 2 months or more. For a cost that comes in every period, set a budget for that amount instead.",
+    });
   });
 
   it("decide per-period amounts per budget, and write only the new ones", () => {
@@ -1447,6 +1485,103 @@ describe("an account's opening", () => {
   });
 });
 
+describe("a loan and what is paid onto it", () => {
+  const terms = {
+    interestRate: "6.5",
+    loanPayment: "1896.20",
+    interestCompounding: "twice_yearly",
+  };
+  /** The whole ledger with a loan in it, and a template and a recurring payment onto it. */
+  const withLoan = (change: Json = {}) => {
+    const json = wholeLedger() as Json & Record<"accounts" | "templates" | "recurrences", Json[]>;
+    const legs = [
+      { account: "Mortgage", amount: "271.20" },
+      { category: "Household", amount: "1625.00" },
+    ];
+    json.accounts.push({
+      ...json.accounts[0]!,
+      key: "Mortgage",
+      name: "Mortgage",
+      type: "loan",
+      openingBalance: "-300000",
+      ...terms,
+      ...change,
+    });
+    json.templates.push({
+      key: "Mortgage",
+      name: "Mortgage",
+      detail: "full",
+      draft: { type: "withdrawal", from: "Checking", amount: "1896.20", legs },
+      notification: null,
+    });
+    json.recurrences.push({
+      ...json.recurrences[0]!,
+      key: "Mortgage",
+      name: "Mortgage",
+      shape: {
+        type: "withdrawal",
+        from: "Checking",
+        amount: "1896.20",
+        payee: "Home Loan Servicing",
+        legs,
+      },
+    });
+    return json;
+  };
+
+  it("differs in its rate only where the file says one", () => {
+    const here = (change: Json) => sameAs(parsed(withLoan(change)));
+    const asked = (ours: Json, theirs: Json) =>
+      record(plan(parsed(withLoan(ours)), here(theirs)), "account", "Mortgage");
+    expect(asked({}, { interestRate: "6.500" }).outcome).toBe("exists");
+    expect(asked({}, { interestRate: "7" })).toMatchObject({
+      outcome: "duplicate",
+      message: expect.stringContaining("differs from the file's in its rate and payment"),
+    });
+    expect(asked({ interestCompounding: undefined }, {}).outcome).toBe("exists");
+    expect(asked({}, { interestCompounding: undefined }).outcome).toBe("duplicate");
+    const before = { interestRate: undefined, loanPayment: undefined };
+    expect(asked({ ...before, interestCompounding: undefined }, {}).outcome).toBe("exists");
+  });
+
+  it("is created with them", () => {
+    const file = parsed(withLoan());
+    const loan = file.accounts.find(({ key }) => key === "Mortgage")!;
+    expect(ledgerAccountInput(loan, "Mortgage", file)).toMatchObject(terms);
+    const checking = file.accounts.find(({ key }) => key === "Checking")!;
+    expect(ledgerAccountInput(checking, "Checking", file)).not.toHaveProperty("interestRate");
+  });
+
+  /**
+   * A template with a blank side is one the form asks about. A part with its
+   * account gone would read as spending filed under nothing, so neither record
+   * comes without it, and neither is refused while its account is being asked
+   * about.
+   */
+  it("keeps a template and a recurring payment waiting on the loan, and out without it", () => {
+    const file = parsed(withLoan());
+    const facts = factsOf({
+      accounts: [
+        ...file.accounts.map(unchecked).filter(({ key }) => key !== "Mortgage"),
+        accountLike(file, "Mortgage", { currency: "USD" }),
+      ],
+    });
+    for (const kind of ["template", "recurrence"]) {
+      expect(record(plan(file, facts), kind, "Mortgage")).toMatchObject({
+        action: "undecided",
+        message: 'It waits on what you choose for its account "Mortgage".',
+      });
+      const left = plan(file, facts, {
+        decisions: [{ kind: "account", key: "Mortgage", action: "skip" }],
+      });
+      expect(record(left, kind, "Mortgage")).toMatchObject({
+        action: "refused",
+        message: 'Its account "Mortgage" is not coming in, so it is left out.',
+      });
+    }
+  });
+});
+
 describe("what an entry stages as", () => {
   const ids: Record<string, string> = {
     Checking: origin(801),
@@ -1636,6 +1771,20 @@ describe("a file in parts", () => {
       heldHere: { Checking: { entries: 9, fromFile: 7 } },
     });
     expect(mergeLedgerFileFacts([one, two]).here).toBe(one.here);
+  });
+
+  it("counts what is on an account called what every object already answers to", () => {
+    const rows = {
+      alreadyHere: 1,
+      alreadyHereOn: { constructor: 1 },
+      heldHere: { constructor: { entries: 3, fromFile: 1 } },
+    };
+    const none = { alreadyHere: 0, stagedAlreadyHere: 0 };
+    const parts = [rows, rows, none].map((each) => factsOf({}, { rows: each }));
+    expect(mergeLedgerFileFacts(parts).rows).toMatchObject({
+      alreadyHereOn: { constructor: 2 },
+      heldHere: { constructor: { entries: 3, fromFile: 2 } },
+    });
   });
 
   it("resolves what a part created by the key the write kept it under", () => {

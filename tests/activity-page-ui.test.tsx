@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuditEvent, Page } from "../src/client/api.js";
+import { actorSources } from "../src/shared/domain.js";
 import ActivityPage from "../src/client/pages/ActivityPage.js";
 import { TimezoneProvider } from "../src/client/timezone.js";
 
@@ -85,5 +86,107 @@ describe("the activity history", () => {
     renderPage({ first: page([event("a", "Checking")], null) });
     expect(await screen.findByText(/“Checking”/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show older activity" })).toBeNull();
+  });
+
+  it("asks what a budget is for, and only where a budget is listed", async () => {
+    const budget: AuditEvent = {
+      ...event("b", ""),
+      entityType: "budget_plan",
+      operation: "budgetPlan.update",
+      before: { categoryId: "c1" },
+      after: { categoryId: "c1" },
+    };
+    const asked = renderPage({ first: page([event("a", "Checking")], null) });
+    await screen.findByText(/“Checking”/);
+    expect(asked.map((url) => url.pathname)).toEqual(["/api/v1/audit-events"]);
+    cleanup();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL(String(input), window.location.origin);
+        if (pathname === "/api/v1/audit-events") return Response.json(page([budget], null));
+        return Response.json(
+          pathname === "/api/v1/categories" ? [{ id: "c1", name: "Groceries" }] : [],
+        );
+      }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TimezoneProvider timezone="UTC">
+          <ActivityPage />
+        </TimezoneProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/budget plan “Groceries” edited/i)).toBeInTheDocument();
+  });
+
+  it("asks which account a reconciliation is of, one put away too", async () => {
+    const finished: AuditEvent = {
+      ...event("r", ""),
+      entityType: "reconciliation",
+      operation: "finish",
+      before: { accountId: "a1" },
+      after: { accountId: "a1" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname, searchParams } = new URL(String(input), window.location.origin);
+        if (pathname === "/api/v1/audit-events") return Response.json(page([finished], null));
+        const all = pathname === "/api/v1/accounts" && searchParams.get("includeArchived");
+        return Response.json(all ? [{ id: "a1", name: "Old card" }] : []);
+      }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TimezoneProvider timezone="UTC">
+          <ActivityPage />
+        </TimezoneProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/reconciliation “Old card” finished/i)).toBeInTheDocument();
+  });
+
+  /** A write made on another page is on this one the moment it is opened. */
+  it("reads again each time it is opened", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000 } } });
+    const list = [event("a", "Checking")];
+    const read = vi.fn(async () => Response.json(page([...list], null)));
+    vi.stubGlobal("fetch", read);
+    const open = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <TimezoneProvider timezone="UTC">
+            <ActivityPage />
+          </TimezoneProvider>
+        </QueryClientProvider>,
+      );
+    open();
+    await screen.findByText(/“Checking”/);
+    cleanup();
+
+    list.unshift(event("b", "Savings"));
+    open();
+    expect(await screen.findByText(/“Savings”/)).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  /**
+   * A program over HTTP and an agent over MCP can hold one connection between
+   * them, so the word is the only thing telling the two apart in the history.
+   */
+  it("says in a word who did each thing, for every way there is", async () => {
+    renderPage({
+      first: page(
+        actorSources.map((source) => ({ ...event(source, source), actorSource: source })),
+        null,
+      ),
+    });
+    await screen.findByText(/“web”/);
+    const words = [...document.querySelectorAll(".activity-row .badge")].map(
+      (badge) => badge.textContent,
+    );
+    expect(words).toEqual(["Web", "Agent", "Scheduled", "Program"]);
   });
 });

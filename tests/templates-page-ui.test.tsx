@@ -94,6 +94,9 @@ const move: TransactionTemplate = {
   },
 };
 
+let accountsHere: Account[] = [checking, savings];
+let mailAvailable = true;
+
 function stubApi(templates: TransactionTemplate[]) {
   const posts: { path: string; method: string; body: unknown }[] = [];
   vi.stubGlobal(
@@ -112,7 +115,7 @@ function stubApi(templates: TransactionTemplate[]) {
         return Response.json(templates);
       }
       if (url.pathname === "/api/v1/accounts") {
-        return Response.json([checking, savings]);
+        return Response.json(accountsHere);
       }
       if (url.pathname === "/api/v1/categories") {
         return Response.json([groceries]);
@@ -122,7 +125,7 @@ function stubApi(templates: TransactionTemplate[]) {
       // deliver one. Answered here so the tests exercise the same path a real
       // page does rather than the query's error branch.
       if (url.pathname === "/api/auth/methods") {
-        return Response.json({ notificationsAvailable: true });
+        return Response.json({ notificationsAvailable: mailAvailable });
       }
       return new Response("Not found", { status: 404 });
     }),
@@ -149,7 +152,10 @@ const rowFor = (name: string) => screen.getByRole("row", { name: new RegExp(name
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+  accountsHere = [checking, savings];
+  mailAvailable = true;
 });
 
 describe("the templates screen", () => {
@@ -216,7 +222,7 @@ describe("the templates screen", () => {
     fireEvent.click(screen.getByLabelText("Select Coffee"));
     fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
 
-    fireEvent.change(screen.getByLabelText("Payee"), {
+    fireEvent.change(screen.getByLabelText("Payee", { selector: "select" }), {
       target: { value: "set" },
     });
     fireEvent.change(screen.getByLabelText("New payee"), {
@@ -251,7 +257,7 @@ describe("the templates screen", () => {
 
     fireEvent.click(screen.getByLabelText("Select Rent"));
     fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
-    fireEvent.change(screen.getByLabelText("Amount"), {
+    fireEvent.change(screen.getByLabelText("Amount", { selector: "select" }), {
       target: { value: "clear" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
@@ -268,6 +274,40 @@ describe("the templates screen", () => {
    * parity register carried them as "declared rather than argued" — a gap with
    * nothing behind it but that nobody had added the controls.
    */
+  it("names an archived category, and does not offer it to a selection", async () => {
+    stubApi([rent]);
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname !== "/api/v1/categories") return answer(input, init);
+      // The server leaves an archived one out of a list that does not ask.
+      return Response.json(
+        url.searchParams.get("includeArchived") === "true"
+          ? [{ ...groceries, archivedAt: "2026-01-01T00:00:00.000Z" }]
+          : [],
+      );
+    });
+    await renderPage([rent]);
+    expect(await within(rowFor("Rent")).findByText("Groceries")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select Rent"));
+    fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
+    expect(
+      within(screen.getByLabelText("New category")).queryByRole("option", { name: "Groceries" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("adds a tag across the selection", async () => {
+    const posts = stubApi([rent, coffee]);
+    await renderPage([rent, coffee]);
+    fireEvent.click(screen.getByLabelText("Select Rent"));
+    fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
+    fireEvent.click(screen.getByText("Add tags"));
+    fireEvent.change(screen.getByLabelText("Tag to add"), { target: { value: "Flat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect((posts[0]!.body as { patch: unknown }).patch).toEqual({ addTagNames: ["Flat"] });
+  });
+
   it("sets a description and notes across the selection", async () => {
     const posts = stubApi([rent, coffee]);
     await renderPage([rent, coffee]);
@@ -275,11 +315,15 @@ describe("the templates screen", () => {
     fireEvent.click(screen.getByLabelText("Select Rent"));
     fireEvent.click(screen.getByLabelText("Select Coffee"));
     fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "set" } });
+    fireEvent.change(screen.getByLabelText("Description", { selector: "select" }), {
+      target: { value: "set" },
+    });
     fireEvent.change(screen.getByLabelText("New description"), {
       target: { value: "Monthly" },
     });
-    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "clear" } });
+    fireEvent.change(screen.getByLabelText("Notes", { selector: "select" }), {
+      target: { value: "clear" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
 
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -299,7 +343,9 @@ describe("the templates screen", () => {
     fireEvent.click(screen.getByLabelText("Select Rent"));
     fireEvent.click(screen.getByLabelText("Select Coffee"));
     fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "set" } });
+    fireEvent.change(screen.getByLabelText("Description", { selector: "select" }), {
+      target: { value: "set" },
+    });
     fireEvent.change(screen.getByLabelText("New description"), { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -423,7 +469,9 @@ describe("the templates screen", () => {
 
     fireEvent.click(screen.getByLabelText("Select Rent"));
     fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
-    fireEvent.change(screen.getByLabelText("Payee"), { target: { value: "set" } });
+    fireEvent.change(screen.getByLabelText("Payee", { selector: "select" }), {
+      target: { value: "set" },
+    });
     fireEvent.change(screen.getByLabelText("New payee"), {
       target: { value: "Nope" },
     });
@@ -513,7 +561,7 @@ describe("the templates screen", () => {
     await renderPage([rent, coffee]);
 
     const used = within(rowFor("Rent")).getByRole("link", {
-      name: "Transactions from Rent",
+      name: "6 transactions from Rent",
     });
     expect(used).toHaveTextContent("6");
     // `web.md` 11.7: the link's whole text is an all-time count, so it has to
@@ -530,7 +578,7 @@ describe("the templates screen", () => {
     // its link pins the range too: a count of zero is still a claim about
     // every row there has ever been.
     const unused = within(rowFor("Coffee")).getByRole("link", {
-      name: "Transactions from Coffee",
+      name: "0 transactions from Coffee",
     });
     expect(unused).toHaveTextContent("0");
     expect(unused).toHaveAttribute("href", `/templates/${coffee.id}?preset=all-time`);
@@ -621,19 +669,298 @@ describe("the templates screen", () => {
         nextNotificationDate: null,
       },
     };
-    stubApi([spent, salary, due]);
-    await renderPage([spent, salary, due]);
+    // The soonest, and the last by name: names that ran with the dates would
+    // pass a sort that read neither.
+    const sooner: TransactionTemplate = {
+      ...move,
+      name: "Water",
+      notification: { ...due.notification!, nextNotificationDate: "2026-06-02" },
+    };
+    stubApi([spent, salary, due, sooner]);
+    await renderPage([spent, salary, due, sooner]);
     const names = () =>
       screen
         .getAllByRole("row")
         .slice(1)
         .map((row) => row.querySelector("strong")?.textContent);
 
-    // Leans descending, so one click puts what is still to come first.
     fireEvent.click(screen.getByRole("button", { name: /Reminder/ }));
-    expect(names()).toEqual(["Rent", "Coffee", "Salary"]);
+    expect(names()).toEqual(["Water", "Rent", "Coffee", "Salary"]);
+    // The dates turn round. What owes nothing stays under what does.
     fireEvent.click(screen.getByRole("button", { name: /Reminder/ }));
-    expect(names()).toEqual(["Salary", "Coffee", "Rent"]);
+    expect(names()).toEqual(["Rent", "Water", "Coffee", "Salary"]);
+  });
+
+  it("lists a category a template only names, and none for a transfer", async () => {
+    const named: TransactionTemplate = {
+      ...coffee,
+      draft: { ...coffee.draft, categoryName: "Not made yet" },
+    };
+    const filed: TransactionTemplate = {
+      ...move,
+      draft: { ...move.draft, categoryId: groceries.id },
+    };
+    stubApi([named, rent, filed]);
+    await renderPage([named, rent, filed]);
+    expect(within(rowFor("Coffee")).getByText("Not made yet")).toBeInTheDocument();
+    expect(within(rowFor("Move")).queryByText("Groceries")).toBeNull();
+
+    const sort = screen.getByRole("button", { name: /Category/ });
+    fireEvent.click(sort);
+    const names = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.querySelector("strong")?.textContent);
+    expect(names).toEqual(["Rent", "Coffee", "Move"]);
+  });
+
+  it("says once that no reminder is sent when there is no mail server", async () => {
+    mailAvailable = false;
+    const reminded: TransactionTemplate = {
+      ...rent,
+      notification: {
+        frequency: null,
+        interval: 1,
+        anchorDate: "2027-06-15",
+        monthPolicy: "last_day",
+        weekendPolicy: "allow",
+        position: null,
+        time: "09:00",
+        repeats: false,
+        lastNotifiedDate: null,
+        nextNotificationDate: "2027-06-15",
+      },
+    };
+    const also = { ...coffee, notification: reminded.notification };
+    stubApi([reminded, also]);
+    await renderPage([reminded, also]);
+    expect(await screen.findAllByText(/no mail server configured/)).toHaveLength(1);
+    cleanup();
+
+    stubApi([rent]);
+    await renderPage([rent]);
+    expect(screen.queryByText(/no mail server configured/)).toBeNull();
+  });
+
+  it("marks a template that names a frozen account, and offers none in a mass edit", async () => {
+    accountsHere = [{ ...checking, frozen: true }, savings];
+    const spare = { ...coffee, draft: { ...coffee.draft, fromAccountId: savings.id } };
+    stubApi([rent, spare]);
+    await renderPage([rent, spare]);
+    expect(within(rowFor("Rent")).getByText("Frozen")).toBeInTheDocument();
+    expect(within(rowFor("Coffee")).queryByText("Frozen")).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("Select Coffee"));
+    fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
+    const options = within(screen.getByLabelText("New from account")).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual(["Choose an account", "Savings"]);
+  });
+
+  describe("what the mass edit takes that only the tool used to", () => {
+    const euros: Account = {
+      ...savings,
+      id: "44444444-4444-4444-8444-444444444444",
+      name: "Euros",
+      currency: "EUR",
+    };
+    const abroad: TransactionTemplate = {
+      ...move,
+      id: "abababab-abab-4bab-8bab-abababababab",
+      name: "Abroad",
+      draft: { ...move.draft, toAccountId: euros.id },
+    };
+    const openPanel = async (...templates: TransactionTemplate[]) => {
+      accountsHere = [checking, savings, euros];
+      const posts = stubApi(templates);
+      await renderPage(templates);
+      for (const { name } of templates) fireEvent.click(screen.getByLabelText(`Select ${name}`));
+      fireEvent.click(screen.getByRole("button", { name: /Edit selected/ }));
+      const panel = within(screen.getByRole("dialog"));
+      const choose = (label: string, value: string) =>
+        fireEvent.change(panel.getByLabelText(label), { target: { value } });
+      const sent = async () => {
+        fireEvent.click(panel.getByRole("button", { name: "Apply changes" }));
+        await waitFor(() => expect(posts).toHaveLength(1));
+        return (posts[0]!.body as { patch: unknown }).patch;
+      };
+      return { panel, choose, sent };
+    };
+
+    it("sets what arrives, for transfers between the same two currencies", async () => {
+      const { choose, sent } = await openPanel(abroad, {
+        ...abroad,
+        id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        name: "Again",
+      });
+      choose("Amount received", "set");
+      choose("New amount received (EUR)", "92.50");
+      expect(await sent()).toEqual({ destinationAmount: "92.50" });
+    });
+
+    it("does not offer it where one selected is not such a transfer", async () => {
+      const reason =
+        "This can be set only when everything selected is a transfer between the same two currencies.";
+      for (const other of [move, rent]) {
+        const { panel } = await openPanel(abroad, other);
+        const control = panel.getByLabelText("Amount received");
+        expect(within(control).getByRole("option", { name: "Set to" })).toBeDisabled();
+        expect(control).toHaveAccessibleDescription(reason);
+        cleanup();
+      }
+    });
+
+    it("drops an amount received once the type chosen has none", async () => {
+      const { panel, choose, sent } = await openPanel(abroad);
+      choose("Amount received", "set");
+      choose("New amount received (EUR)", "92.50");
+      choose("Type", "set");
+      choose("New type", "deposit");
+      expect(panel.getByLabelText("Amount received")).toHaveValue("leave");
+      expect(await sent()).toEqual({ type: "deposit" });
+    });
+
+    it("names a category that is not here, and says nothing is added until one is used", async () => {
+      const { panel, choose, sent } = await openPanel(rent, coffee);
+      choose("Category", "set");
+      choose("New category", "Pet care");
+      expect(
+        panel.getByText(
+          "Nothing is added now. The first entry made from one of these will add “Pet care” as a new category.",
+        ),
+      ).toBeInTheDocument();
+      expect(await sent()).toEqual({ categoryName: "Pet care" });
+    });
+
+    it("sends the id where the name is one of this ledger's", async () => {
+      const { choose, sent } = await openPanel(rent, coffee);
+      choose("Category", "set");
+      choose("New category", "groceries");
+      expect(await sent()).toEqual({ categoryId: groceries.id });
+    });
+
+    it("clears a category after one was typed, and clears a type", async () => {
+      const { choose, sent } = await openPanel(rent, coffee);
+      choose("Category", "set");
+      choose("New category", "Pet care");
+      choose("Category", "clear");
+      choose("Type", "clear");
+      expect(await sent()).toEqual({ type: null, categoryId: null });
+    });
+
+    it("says that transfers take no category", async () => {
+      const mixed = await openPanel(rent, move);
+      expect(mixed.panel.getByLabelText("Category")).toHaveAccessibleDescription(
+        "A transfer has no category, so the transfers selected are left as they are.",
+      );
+      cleanup();
+      const { panel } = await openPanel(move);
+      const control = panel.getByLabelText("Category");
+      expect(within(control).getByRole("option", { name: "Set to" })).toBeDisabled();
+    });
+  });
+
+  describe("saving a template back from its form", () => {
+    const savedDraft = async (template: TransactionTemplate, change = async () => {}) => {
+      const posts = stubApi([template]);
+      await renderPage([template]);
+      const dialog = await openEditor(template.name);
+      await change();
+      fireEvent.click(dialog.getByRole("button", { name: "Save template" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      return (posts[0]!.body as { draft: unknown }).draft;
+    };
+
+    /**
+     * An untouched save sent back less than was stored, so it wrote a new
+     * version and dropped a part of the split the form had on screen.
+     */
+    it("sends back everything stored, whether or not the form shows it", async () => {
+      for (const draft of [
+        {
+          type: "withdrawal",
+          fromAccountId: checking.id,
+          toAccountId: savings.id,
+          categoryId: groceries.id,
+          categoryName: "Food",
+        },
+        {
+          type: "withdrawal",
+          legs: [
+            { categoryId: groceries.id, categoryName: "Food", amount: "10" },
+            { categoryName: "Not made yet" },
+            { note: "Whatever is left" },
+          ],
+        },
+        {
+          type: "transfer",
+          fromAccountId: checking.id,
+          toAccountId: savings.id,
+          categoryId: groceries.id,
+        },
+        { type: "deposit", fromAccountId: checking.id, destinationAmount: "9" },
+      ] satisfies TransactionTemplate["draft"][]) {
+        expect(await savedDraft({ ...rent, draft })).toEqual(draft);
+        cleanup();
+      }
+    });
+
+    it("saves a split with one part filled in as the category it is", async () => {
+      const draft = { type: "withdrawal" as const, categoryId: groceries.id };
+      const saved = await savedDraft({ ...rent, draft }, async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Split across categories" }));
+        fireEvent.change(screen.getByLabelText("Amount for category 1"), {
+          target: { value: "25" },
+        });
+        fireEvent.change(screen.getByLabelText("Note for category 1"), {
+          target: { value: "Bread" },
+        });
+      });
+      expect(saved).toEqual({ ...draft, amount: "25", notes: "Bread" });
+    });
+
+    it("drops a side the type no longer reads once the type is changed", async () => {
+      const draft = {
+        type: "withdrawal" as const,
+        fromAccountId: checking.id,
+        toAccountId: savings.id,
+      };
+      const saved = await savedDraft({ ...rent, draft }, async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Deposit/ }));
+      });
+      expect(saved).toEqual({ type: "deposit", toAccountId: checking.id });
+    });
+  });
+
+  it("starts a new reminder on the next nine in the morning still to come", async () => {
+    // This suite reads in the browser's own zone, so the hours are local.
+    for (const [hour, day] of [
+      [8, "2026-06-20"],
+      [10, "2026-06-21"],
+    ] as const) {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 5, 20, hour) });
+      stubApi([rent]);
+      await renderPage([rent]);
+      const dialog = await openEditor("Rent");
+      fireEvent.click(dialog.getByLabelText(/Email me to make this/));
+      expect(dialog.getByLabelText(/^Send on/)).toHaveValue(day);
+      expect(dialog.getByLabelText(/^Send at/)).toHaveValue("09:00");
+      cleanup();
+    }
+  });
+
+  it("warns that a reminder whose every date is skipped will never be sent", async () => {
+    stubApi([rent]);
+    await renderPage([rent]);
+    const dialog = await openEditor("Rent");
+    fireEvent.click(dialog.getByLabelText(/Email me to make this/));
+    fireEvent.click(dialog.getByLabelText("Repeatedly"));
+    fireEvent.change(dialog.getByLabelText(/^Repeats/), { target: { value: "weekly" } });
+    fireEvent.change(dialog.getByLabelText(/^Starting/), { target: { value: "2027-01-02" } });
+    expect(dialog.queryByText(/no reminder will ever be sent/)).toBeNull();
+    fireEvent.change(dialog.getByLabelText(/When it lands on a weekend/), {
+      target: { value: "skip" },
+    });
+    expect(dialog.getByText(/no reminder will ever be sent/)).toBeInTheDocument();
   });
 
   const openEditor = async (name: string) => {
@@ -687,6 +1014,7 @@ describe("the templates screen", () => {
   });
 
   it("previews five dates for a repeating reminder", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-20T12:00:00.000Z") });
     stubApi([rent]);
     await renderPage([rent]);
     const dialog = await openEditor("Rent");
@@ -703,6 +1031,79 @@ describe("the templates screen", () => {
     // Monthly by default, counted from the anchor rather than from each other.
     expect(within(preview).getByText(/Jul 4, 2026/)).toBeInTheDocument();
     expect(within(preview).getByText(/Aug 4, 2026/)).toBeInTheDocument();
+  });
+
+  /**
+   * The sweep sends one message for a backlog and it names the most recent day,
+   * so a preview counting from the anchor listed five days nobody would hear of.
+   */
+  it("starts the preview at the reminder that is owed, and after the one that went", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-20T12:00:00.000Z") });
+    const reminded = (lastNotifiedDate: string | null): TransactionTemplate => ({
+      ...rent,
+      notification: {
+        frequency: "monthly",
+        interval: 1,
+        anchorDate: "2020-01-04",
+        time: "09:00",
+        monthPolicy: "last_day",
+        weekendPolicy: "allow",
+        position: null,
+        repeats: true,
+        lastNotifiedDate,
+        nextNotificationDate: null,
+      },
+    });
+    const listed = (dialog: Awaited<ReturnType<typeof openEditor>>) =>
+      within(dialog.getByText("Next five").parentElement!)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent!.replace(/ at .*$/u, ""));
+
+    stubApi([reminded(null)]);
+    await renderPage([reminded(null)]);
+    expect(listed(await openEditor("Rent"))).toEqual([
+      "Jun 4, 2026",
+      "Jul 4, 2026",
+      "Aug 4, 2026",
+      "Sep 4, 2026",
+      "Oct 4, 2026",
+    ]);
+    cleanup();
+
+    stubApi([reminded("2026-06-04")]);
+    await renderPage([reminded("2026-06-04")]);
+    const dialog = await openEditor("Rent");
+    expect(listed(dialog)[0]).toBe("Jul 4, 2026");
+    // Another schedule is one nothing has been sent on.
+    fireEvent.change(dialog.getByLabelText(/^Starting/), { target: { value: "2020-01-03" } });
+    expect(listed(dialog)[0]).toBe("Jun 3, 2026");
+  });
+
+  it("starts at the one that goes today for the weekend ahead", async () => {
+    // A Friday. The sweep sends Sunday's today, and never last Sunday's.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-19T12:00:00.000Z") });
+    const weekly: TransactionTemplate = {
+      ...rent,
+      notification: {
+        frequency: "weekly",
+        interval: 1,
+        anchorDate: "2026-01-04",
+        time: "09:00",
+        monthPolicy: "last_day",
+        weekendPolicy: "previous_business_day",
+        position: null,
+        repeats: true,
+        lastNotifiedDate: null,
+        nextNotificationDate: null,
+      },
+    };
+    stubApi([weekly]);
+    await renderPage([weekly]);
+    const dates = within(
+      (await openEditor("Rent")).getByText("Next five").parentElement!,
+    ).getAllByRole("listitem");
+    expect(dates[0]).toHaveTextContent(/^Jun 19, 2026/);
+    expect(dates[1]).toHaveTextContent(/^Jun 26, 2026/);
   });
 
   it("explains what a reminder does beside the box that turns it on", async () => {

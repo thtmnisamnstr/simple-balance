@@ -6,6 +6,8 @@ import {
   recurrenceShapeFromDraft,
   templateDraftFromDraft,
 } from "../src/client/staged-draft.js";
+import { partFields } from "../src/client/split-parts.js";
+import { tagChoice } from "../src/client/tag-choice.js";
 
 describe("malformed staged draft presentation", () => {
   it("normalizes objects and arrays to editable string fields", () => {
@@ -36,9 +38,20 @@ describe("malformed staged draft presentation", () => {
       toAccountId: "",
       amount: "",
       externalId: "",
+      destinationExternalId: "",
       templateId: "",
       destinationAmount: "",
+      tags: { tagIds: [], tagNames: [], typed: "" },
+      links: [],
+      adjustment: false,
     });
+  });
+
+  it("knows a balance adjustment by the one value the draft may say it with", () => {
+    const adjusts = (adjustment: unknown) =>
+      draftForTransactionForm({ type: "deposit", adjustment }).adjustment;
+    expect(adjusts(true)).toBe(true);
+    expect(["true", 1, null, undefined].map(adjusts)).toEqual([false, false, false, false]);
   });
 
   it("summarizes malformed known fields without returning objects to React", () => {
@@ -68,8 +81,9 @@ describe("saving a split as a template", () => {
     formKey: `test-${categoryId}-${amount}`,
     categoryId,
     categoryName: "",
-    amount,
+    ...partFields({ amount }),
     note: "",
+    tags: tagChoice(),
   });
 
   /**
@@ -121,6 +135,37 @@ describe("saving a split as a template", () => {
     });
   });
 
+  it("keeps what a transfer between currencies received, and only there", () => {
+    const transfer = {
+      type: "transfer" as const,
+      payee: "Moving house",
+      fromAccountId: "11111111-1111-4111-8111-111111111111",
+      toAccountId: "22222222-2222-4222-8222-222222222222",
+      amount: "100",
+    };
+    const kept = (destinationAmount: string) =>
+      templateDraftFromDraft({ ...transfer, destinationAmount }).destinationAmount;
+    expect(kept("92.50")).toBe("92.50");
+    // The same figure again is one currency, where the amount already says it.
+    expect(kept("100.00")).toBeUndefined();
+  });
+
+  it("keeps a part that holds only a note", () => {
+    const template = templateDraftFromDraft({
+      type: "withdrawal",
+      payee: "Costco",
+      legs: [
+        leg("11111111-1111-4111-8111-111111111111", "60"),
+        { ...leg("", ""), note: "Whatever is left" },
+        leg("", ""),
+      ],
+    });
+    expect(template.legs).toEqual([
+      { categoryId: "11111111-1111-4111-8111-111111111111", amount: "60" },
+      { note: "Whatever is left" },
+    ]);
+  });
+
   it("keeps the single category when there is no split", () => {
     const template = templateDraftFromDraft({
       type: "withdrawal",
@@ -168,7 +213,7 @@ describe("saving a row as a recurring transaction", () => {
     });
   });
 
-  it("keeps a category named rather than cited, unlike a template", () => {
+  it("keeps a category named rather than cited", () => {
     const draft = {
       type: "withdrawal" as const,
       payee: "Corner shop",
@@ -178,7 +223,20 @@ describe("saving a row as a recurring transaction", () => {
       categoryName: "Groceries",
     };
     expect(recurrenceShapeFromDraft(draft).categoryName).toBe("Groceries");
-    expect(templateDraftFromDraft(draft)).not.toHaveProperty("categoryName");
+    expect(templateDraftFromDraft(draft).categoryName).toBe("Groceries");
+  });
+
+  /** Without it, a refund saved as recurring is proposed as income for good. */
+  it("keeps what kind a named category is to be made as", () => {
+    const draft = {
+      type: "deposit" as const,
+      payee: "Corner shop",
+      toAccountId: account,
+      amount: "12",
+      categoryName: "Groceries",
+      categoryKind: "expense",
+    };
+    expect(recurrenceShapeFromDraft(draft).categoryKind).toBe("expense");
   });
 
   it("prefers the id when the row has both", () => {
@@ -205,21 +263,23 @@ describe("saving a row as a recurring transaction", () => {
           formKey: "k1",
           categoryId: groceries,
           categoryName: "",
-          amount: "60",
+          ...partFields({ amount: "60" }),
           note: "",
+          tags: tagChoice({ tagIds: [account], tagNames: ["Owed to me"] }),
         },
         {
           id: "leg-two",
           formKey: "k2",
           categoryId: rent,
           categoryName: "",
-          amount: "40",
+          ...partFields({ amount: "40" }),
           note: "Rent share",
+          tags: tagChoice(),
         },
       ],
     });
     expect(shape.legs).toEqual([
-      { categoryId: groceries, amount: "60" },
+      { categoryId: groceries, amount: "60", tagIds: [account], tagNames: ["Owed to me"] },
       { categoryId: rent, amount: "40", note: "Rent share" },
     ]);
     expect(JSON.stringify(shape)).not.toContain("leg-one");
@@ -235,8 +295,24 @@ describe("saving a row as a recurring transaction", () => {
       categoryId: groceries,
       destinationAmount: "230",
       legs: [
-        { id: "", formKey: "k3", categoryId: groceries, categoryName: "", amount: "150", note: "" },
-        { id: "", formKey: "k4", categoryId: rent, categoryName: "", amount: "100", note: "" },
+        {
+          id: "",
+          formKey: "k3",
+          categoryId: groceries,
+          categoryName: "",
+          ...partFields({ amount: "150" }),
+          note: "",
+          tags: tagChoice(),
+        },
+        {
+          id: "",
+          formKey: "k4",
+          categoryId: rent,
+          categoryName: "",
+          ...partFields({ amount: "100" }),
+          note: "",
+          tags: tagChoice(),
+        },
       ],
     });
     expect(shape).toMatchObject({

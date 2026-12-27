@@ -63,6 +63,11 @@ const LOSING: { pattern: RegExp; instead: string }[] = [
   { pattern: /\bamongst\b/i, instead: "among" },
 ];
 
+/** Words matched against what somebody else's file says, spelled as it spells them. */
+const READ_FROM_FILES: Record<string, string> = {
+  "src/server/csv-layout.ts": "cancelled",
+};
+
 type Scanned = { path: string; text: string };
 
 function read(relative: string): Scanned {
@@ -91,7 +96,8 @@ function hits(files: Scanned[]) {
     file.text.split("\n").forEach((line, index) => {
       for (const { pattern, instead } of LOSING) {
         const match = pattern.exec(line);
-        if (match) found.push(`${file.path}:${index + 1}: "${match[0]}" — write "${instead}"`);
+        if (match && READ_FROM_FILES[file.path] !== match[0])
+          found.push(`${file.path}:${index + 1}: "${match[0]}" — write "${instead}"`);
       }
     });
   }

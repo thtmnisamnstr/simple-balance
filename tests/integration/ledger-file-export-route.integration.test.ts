@@ -8,6 +8,7 @@ import {
   parseLedgerFileText,
 } from "../../src/shared/ledger-file.js";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { seedAgent, seedGrant } from "./support/agent-grant.js";
 
 /**
  * `GET /api/v1/ledger-file` over the real app, signed in the way the browser
@@ -346,32 +347,12 @@ integration("the Simple Balance file as a download", () => {
      * output schema it listed. The in-memory pair above skips the first two.
      */
     it("answers an agent connected over /mcp with a token", async () => {
-      const { getDb } = await import("../../src/server/db/client.js");
-      const { oauthAccessToken, oauthApplication } = await import("../../src/server/db/schema.js");
       const { issueMcpAccessToken } = await import("../../src/server/mcp-token.js");
       const { StreamableHTTPClientTransport } =
         await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-      await getDb().insert(oauthApplication).values({
-        id: "csv-route-app",
-        name: "CSV route agent",
-        clientId: "csv-route-agent",
-        redirectUrls: "http://127.0.0.1:7777/callback",
-        type: "public",
-        userId: ownerId,
-      });
-      await getDb()
-        .insert(oauthAccessToken)
-        .values({
-          id: "csv-route-token",
-          accessToken: "csv-route-opaque-access-token",
-          refreshToken: "csv-route-opaque-refresh-token",
-          accessTokenExpiresAt: new Date(Date.now() + 60_000),
-          refreshTokenExpiresAt: new Date(Date.now() + 120_000),
-          clientId: "csv-route-agent",
-          userId: ownerId,
-          scopes: "openid ledger:read",
-        });
-      const token = await issueMcpAccessToken("csv-route-opaque-access-token");
+      await seedAgent("csv-route-agent", "CSV route agent", { userId: ownerId });
+      const { accessToken } = await seedGrant(ownerId, "csv-route-agent", "openid ledger:read");
+      const token = await issueMcpAccessToken(accessToken);
       const transport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
         requestInit: { headers: { authorization: `Bearer ${token}` } },
         fetch: async (url, init) => app.request(String(url), init),

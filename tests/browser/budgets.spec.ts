@@ -1,5 +1,6 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { todayIn } from "../../src/shared/recurrence-dates.js";
+import { sidewaysBy } from "./support/page-width.js";
 
 /**
  * The budgets page, in a browser, through the real API.
@@ -414,9 +415,11 @@ test.describe("the budgets page in a browser", () => {
     const row = page
       .getByRole("table", { name: /Budget against spending/ })
       .getByRole("row", { name: new RegExp(groceries) });
-    await row
-      .getByRole("button", { name: `Set the amount for ${groceries} in ${currentMonthName}` })
-      .click();
+    const menu = row.getByRole("button", {
+      name: `Actions for ${groceries} in ${currentMonthName}, USD`,
+    });
+    await menu.click();
+    await row.getByRole("button", { name: "Set amount" }).click();
 
     const dialog = page.getByRole("dialog", {
       name: new RegExp(`${groceries}, ${currentMonthName}`),
@@ -431,9 +434,8 @@ test.describe("the budgets page in a browser", () => {
       currentMonthName,
     );
 
-    await row
-      .getByRole("button", { name: `Change the amount for ${groceries} in ${currentMonthName}` })
-      .click();
+    await menu.click();
+    await row.getByRole("button", { name: "Change amount" }).click();
     await page
       .getByRole("dialog", { name: new RegExp(`${groceries}, ${currentMonthName}`) })
       .getByRole("button", { name: /use standing budget/i })
@@ -575,10 +577,10 @@ test.describe("the budgets page in a browser", () => {
   /**
    * The four paths 0.1.6 renamed still answer under their old spelling.
    *
-   * `/api/v1` is cookie-only and same-origin, so the argument for renaming
+   * `/api/v1` was cookie-only and same-origin then, so the argument for renaming
    * rather than deprecating was that the only client which could be calling the
-   * old ones ships in this image. That holds for this image and not for the one
-   * already running: a browser tab left open across the upgrade is serving the
+   * old ones shipped in the same image. That held for that image and not for the
+   * one already running: a browser tab left open across the upgrade is serving the
    * previous build, and would meet a 404 on the first archive somebody
    * attempted, with nothing to tell it apart from a bug.
    *
@@ -711,6 +713,28 @@ test.describe("the budgets page in a browser", () => {
     // The amount column says what it is rather than showing a zero somebody
     // would read as "budget nothing".
     await expect(row).toContainText("Calculated");
+    await expect(page.getByText(`Saving $600.00 for ${fund} by December 2026`)).toBeVisible();
+
+    // Retuned where it stands. Only this tier shows the server taking the pair
+    // the form sends.
+    await row.getByRole("button", { name: `Actions for ${fund}` }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Budget for ${fund}` });
+    await expect(dialog.getByLabel(/^Amount/)).toHaveCount(0);
+    await dialog
+      .getByLabel(/^Change it from/)
+      .selectOption({ label: "Every month it covers, finished ones too" });
+    await dialog.getByLabel(/^Saving up for/).fill("900.00");
+    await dialog.getByLabel(/^Needed by/).fill("2026-05-20");
+    await dialog.getByRole("button", { name: "Save budget" }).click();
+    // Refused where it was typed, in periods, with everything still in it.
+    await expect(dialog.getByRole("alert")).toContainText(
+      "This one starts in July 2026 and is needed by May 2026.",
+    );
+    await expect(dialog.getByLabel(/^Saving up for/)).toHaveValue("900.00");
+    await dialog.getByLabel(/^Needed by/).fill("2027-03-20");
+    await submitDialog(dialog, "Save budget");
+    await expect(row).toContainText("Saving $900.00 by March 2027");
   });
 
   /**
@@ -741,6 +765,17 @@ test.describe("the budgets page in a browser", () => {
     const row = standing.getByRole("row", { name: new RegExp(share) });
     await expect(row).toContainText("15% of income");
     await expect(row).toContainText("Calculated");
+
+    await row.getByRole("button", { name: `Actions for ${share}` }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Budget for ${share}` });
+    await expect(dialog.getByLabel(/^Share of income/)).toBeFocused();
+    await dialog.getByLabel(/^Share of income/).fill("12.5");
+    await dialog
+      .getByLabel(/^Change it from/)
+      .selectOption({ label: "Every month it covers, finished ones too" });
+    await submitDialog(dialog, "Save budget");
+    await expect(row).toContainText("12.5% of income");
   });
 
   /**
@@ -792,6 +827,7 @@ test.describe("the budgets page in a browser", () => {
       .getByRole("table", { name: /^Groups for/ })
       .getByRole("row", { name: new RegExp(groupName) });
     await expect(groupRow).toContainText("Own budget");
+    await expect(groupRow.getByRole("link", { name: rent })).toBeVisible();
     await expect(groupRow).toContainText("$1,200.00");
   });
 
@@ -842,6 +878,8 @@ test.describe("the budgets page in a browser", () => {
     await expect(page.getByText(/left to assign/i)).toBeVisible();
     await expect(page.getByText(/out of \$\d/).first()).toBeVisible();
     await expect(page.getByText(/out of \$5[01],\d{3}/)).toHaveCount(0);
+    // By name, because nothing else on the page says which account it was.
+    await expect(page.getByText(`because ${pension} is not in the budget`)).toBeVisible();
   });
 
   /**
@@ -900,15 +938,18 @@ test.describe("the budgets page in a browser", () => {
       `no "Set a budget" heading in ${headings.join(" | ")}`,
     ).toBeGreaterThanOrEqual(0);
     expect(period, `no budget report in ${headings.join(" | ")}`).toBeGreaterThanOrEqual(0);
+    // This ledger has budgets, so the month under way is first and the form for
+    // another one is after it. Before the first budget it is the other way
+    // round (`budget-changes.spec.ts`).
+    expect(setBudget).toBeGreaterThan(period);
     expect(standing).toBeGreaterThan(setBudget);
-    expect(period).toBeGreaterThan(standing);
-    expect(next).toBeGreaterThan(period);
+    expect(next).toBeGreaterThan(standing);
   });
 
   /**
    * SC 1.4.10 Reflow, measured rather than asserted.
    *
-   * `web.md` 15 makes 320px Binding and `html`/`body` carry `min-width: 320px`,
+   * `web.md` 15 makes 320px Binding and `html`/`body` carried `min-width: 320px`,
    * which is where the belief that it held came from — a minimum width is not a
    * promise that the content inside fits. Two things were over it at once and
    * neither is visible at any width a person develops at: the budget period
@@ -916,8 +957,8 @@ test.describe("the budgets page in a browser", () => {
    * range's two inputs were pinned at 135px each inside a group that could not
    * shrink.
    *
-   * Document width against window width, because that is what "scrolls
-   * sideways" means. A table that scrolls inside its own container is fine and
+   * Document width against the width it was laid out in, because that is what
+   * "scrolls sideways" means. A table that scrolls inside its own container is fine and
    * does not move either number — which is why this can be one assertion rather
    * than a list of exceptions.
    */
@@ -927,13 +968,7 @@ test.describe("the budgets page in a browser", () => {
       for (const path of ["/", "/transactions", "/budgets", "/reports", "/staged"]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        const measured = await page.evaluate(() => ({
-          document: document.documentElement.scrollWidth,
-          window: window.innerWidth,
-        }));
-        expect(measured.document, `${path} is wider than the window`).toBeLessThanOrEqual(
-          measured.window,
-        );
+        expect(await sidewaysBy(page), `${path} scrolls sideways`).toBe(0);
       }
     } finally {
       // The rest of the file is a serial story at the default size.
@@ -960,7 +995,7 @@ test.describe("the budgets page in a browser", () => {
     // The horizon is the person's to choose, and changing it re-reads.
     await page.getByLabel(/Months ahead/).selectOption("12");
     // Budgets, which this ledger does have, put something in the columns.
-    await page.getByLabel("Counting").selectOption({ label: "Recurring plus what budgets intend" });
+    await page.getByLabel("Counting").selectOption({ label: "Recurring and budgets" });
     await expect(page.getByRole("columnheader", { name: "Projected balance" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Budgets intend" })).toBeVisible();
   });

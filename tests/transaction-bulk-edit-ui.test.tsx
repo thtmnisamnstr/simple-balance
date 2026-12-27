@@ -237,6 +237,9 @@ describe("transaction mass selection", () => {
                 transferCount: 0,
                 splitCount: 0,
                 currencies: ["USD"],
+                frozenCount: 0,
+                frozenAccounts: [],
+                accountDates: [],
               }
             : {
                 count: 2,
@@ -246,6 +249,9 @@ describe("transaction mass selection", () => {
                 transferCount: 0,
                 splitCount: 0,
                 currencies: ["USD"],
+                frozenCount: 0,
+                frozenAccounts: [],
+                accountDates: [],
               };
           return jsonResponse(preview);
         }
@@ -390,6 +396,48 @@ describe("transaction mass selection", () => {
       },
     });
     expect(String(bulkBodies[0]?.idempotencyKey)).toHaveLength(36);
+  });
+
+  it("adds and removes tags, and waits until each one can be named", async () => {
+    const bulkBodies: Record<string, unknown>[] = [];
+    const work = { id: "99999999-9999-4999-8999-999999999999", name: "Work", version: 1 };
+    vi.stubGlobal(
+      "fetch",
+      baseFetch((url, init) => {
+        if (url.pathname === "/api/v1/tags")
+          return jsonResponse({ items: [work], nextCursor: null });
+        if (url.pathname === "/api/v1/transactions/bulk-edit") {
+          bulkBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return jsonResponse(successfulBulkResult(2));
+        }
+        return undefined;
+      }),
+    );
+    renderBrowser();
+
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Select all transactions on this page" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit selected" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit selected transactions" }));
+    const apply = dialog.getByRole("button", { name: "Apply changes" });
+    fireEvent.click(dialog.getByText("Add tags"));
+    expect(apply).toHaveAccessibleDescription("Type a tag to add.");
+    fireEvent.change(dialog.getByLabelText("Tag to add"), { target: { value: "Italy, WORK" } });
+
+    fireEvent.click(dialog.getByText("Remove tags"));
+    fireEvent.change(dialog.getByLabelText("Tag to remove"), { target: { value: "Wrok" } });
+    expect(apply).toBeDisabled();
+    expect(apply).toHaveAccessibleDescription("There is no tag called “Wrok”.");
+    fireEvent.change(dialog.getByLabelText("Tag to remove"), { target: { value: "work" } });
+    fireEvent.click(apply);
+
+    await waitFor(() => expect(bulkBodies).toHaveLength(1));
+    expect(bulkBodies[0]!.patch).toEqual({
+      addTagIds: [work.id],
+      addTagNames: ["Italy"],
+      removeTagIds: [work.id],
+    });
   });
 
   it("keeps common edits available but disables account and type for transfers", async () => {
@@ -545,7 +593,11 @@ describe("transaction mass selection", () => {
     });
   });
 
-  it("retries duplicate warnings with the same idempotency key", async () => {
+  /**
+   * Allowing the duplicates is another request, so it has another key: under the
+   * first one's, a server that had already answered it would refuse the second.
+   */
+  it("sends Apply anyway under a key of its own", async () => {
     const bulkBodies: Record<string, unknown>[] = [];
     vi.stubGlobal(
       "fetch",
@@ -591,7 +643,7 @@ describe("transaction mass selection", () => {
     fireEvent.click(applyAnyway);
     await waitFor(() => expect(bulkBodies).toHaveLength(2));
     expect(bulkBodies.map((body) => body.allowDuplicates)).toEqual([false, true]);
-    expect(bulkBodies[0]?.idempotencyKey).toBe(bulkBodies[1]?.idempotencyKey);
+    expect(bulkBodies[0]?.idempotencyKey).not.toBe(bulkBodies[1]?.idempotencyKey);
   });
 
   it("refreshes a stale all-filter snapshot before allowing a retry", async () => {
@@ -610,6 +662,9 @@ describe("transaction mass selection", () => {
             transferCount: 0,
             splitCount: 0,
             currencies: ["USD"],
+            frozenCount: 0,
+            frozenAccounts: [],
+            accountDates: [],
           } satisfies TransactionBulkSelectionPreview);
         }
         if (url.pathname === "/api/v1/transactions/bulk-edit") {
@@ -661,7 +716,9 @@ describe("transaction mass selection", () => {
     expect(bulkBodies[1]).toMatchObject({
       selection: { expectedFingerprint: "e".repeat(64), expectedCount: 3 },
     });
-    expect(bulkBodies[0]?.idempotencyKey).toBe(bulkBodies[1]?.idempotencyKey);
+    // The rows were read again, so it is a different request, and the server
+    // refuses a key that arrives with one.
+    expect(bulkBodies[1]?.idempotencyKey).not.toBe(bulkBodies[0]?.idempotencyKey);
   });
 
   it("clears an explicit stale selection so old versions cannot be retried", async () => {

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  asRefusal,
   conflict,
   duplicate,
   notFound,
   staleVersion,
   validationError,
 } from "../src/server/services/errors.js";
+import { idempotencyRequestHash, serializeRow } from "../src/server/services/helpers.js";
 
 /**
  * What each caller is told to do next.
@@ -31,7 +33,7 @@ describe("a version conflict tells each caller something it can act on", () => {
   });
 
   /**
-   * Thirteen of the fifty-three throw sites carry no details. Naming a field
+   * Thirteen of the fifty-eight throw sites carry no details. Naming a field
    * that is not in the payload is the same fault as telling an agent to
    * refresh: advice it cannot follow.
    */
@@ -89,5 +91,52 @@ describe("every refusal a caller can act on says what it is about", () => {
   it("leaves the agent sentence unset where the advice is the same for everyone", () => {
     expect(notFound("Transaction not found").agentMessage).toBeUndefined();
     expect(validationError("Choose at least one field to change").agentMessage).toBeUndefined();
+  });
+});
+
+describe("a value the database will not hold", () => {
+  it("is refused in a sentence, however the query wrapped it", () => {
+    const failed = (cause: object) => new Error("Failed query", { cause });
+    const surrogate = { code: "22P02", detail: "Unicode low surrogate must follow a high one." };
+    expect(asRefusal(failed(surrogate))).toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining("half of an emoji"),
+    });
+    expect(asRefusal(failed({ code: "22008" }))).toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining("outside the years 0001 to 9999"),
+    });
+    const other = failed({ code: "22P02", detail: 'Token "x" is invalid.' });
+    expect(asRefusal(other)).toBe(other);
+  });
+});
+
+describe("running out of stack", () => {
+  const nested = (levels: number): unknown =>
+    JSON.parse(`${'{"a":'.repeat(levels)}1${"}".repeat(levels)}`);
+  const thrownBy = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  };
+
+  it("is about the request where what overflowed was walking it", () => {
+    const refused = { status: 422, message: expect.stringContaining("nested too deeply") };
+    const deep = nested(50_000);
+    expect(thrownBy(() => idempotencyRequestHash(deep))).toMatchObject(refused);
+    expect(thrownBy(() => serializeRow(deep))).toMatchObject(refused);
+    // What Drizzle does with a JSON column, which only some versions of Node run out in.
+    const overflow = thrownBy(() => JSON.stringify(deep));
+    if (overflow) expect(asRefusal(overflow)).toMatchObject(refused);
+  });
+
+  it("stays the server's own failure where a function of ours never ends", () => {
+    const forever = (count: number): number => forever(count + 1) + 1;
+    const overflow = thrownBy(() => forever(0));
+    expect(overflow).toBeInstanceOf(RangeError);
+    expect(asRefusal(overflow)).toBe(overflow);
   });
 });

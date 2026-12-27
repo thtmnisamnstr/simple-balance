@@ -6,11 +6,13 @@ import {
 import { runBillingReconciliation, type BillingSweepSummary } from "./services/billing.js";
 import { pruneIdempotencyRecords } from "./services/helpers.js";
 import { runDueNotifications, type NotificationTickSummary } from "./services/notifications.js";
+import { repairMispostedEntries, type RepairSummary } from "./services/posting-repairs.js";
 import { runDueRecurrences, type TickSummary } from "./services/recurrences.js";
 import { log } from "./log.js";
 import {
   billingSweeps,
   idempotencySweeps,
+  postingRepairs,
   recurrenceOccurrences,
   reminderSweeps,
   schedulerEnabled,
@@ -81,8 +83,10 @@ export type RecurrenceSchedulerOptions = {
   runReminders?: (stopped: () => boolean) => Promise<NotificationTickSummary>;
   /** Substitutable for the same reason the other two are: a test needs a fake. */
   runIdempotencySweep?: () => Promise<{ swept: number; capped: boolean }>;
+  /** Substitutable like the rest, and the only one here to write into the books. */
+  runRepairs?: (stopped: () => boolean) => Promise<RepairSummary>;
   /**
-   * The fourth job, and the only one that talks to anything outside this
+   * The fifth job, and the only one that talks to anything outside this
    * deployment. Substitutable so a test can drive it without a Stripe account.
    */
   runBillingSweep?: (stopped: () => boolean) => Promise<BillingSweepSummary>;
@@ -105,7 +109,7 @@ function defaultSchedule(callback: () => void, milliseconds: number): Timer {
  * Called inside each sweep's own `try`, after it resolved, and never from a
  * `finally`: a sweep that threw on every tick would otherwise read as fresh
  * forever, which is the stopped scheduler this exists to show. Per sweep rather
- * than once per tick for the same reason one level down. The four share a tick
+ * than once per tick for the same reason one level down. The five share a tick
  * and each has its own `try`, so a reminder sweep that has failed for a week
  * sits beside proposals that succeed every five minutes, and one stamp at the
  * end of the tick would call that tick healthy.
@@ -131,6 +135,7 @@ export function createRecurrenceScheduler(
     runTick = runDueRecurrences,
     runReminders = runDueNotifications,
     runIdempotencySweep = pruneIdempotencyRecords,
+    runRepairs = repairMispostedEntries,
     runBillingSweep = runBillingReconciliation,
     schedule = defaultSchedule,
     jitter = () => Math.random() * FIRST_TICK_JITTER_MS,
@@ -205,8 +210,8 @@ export function createRecurrenceScheduler(
         // notice had stopped.
         //
         // Its own try, so a sweep that fails costs the proposals and the
-        // reminders nothing — and last, because it is the only one of the three
-        // nobody is waiting on. It returns without a query when retention is
+        // reminders nothing — and after them, because it is the only one of the
+        // three nobody is waiting on. It returns without a query when retention is
         // off, which is the default, so a deployment that never asked pays a
         // function call per tick.
         let sweptRecords = 0;
@@ -224,11 +229,29 @@ export function createRecurrenceScheduler(
           idempotencySweeps.inc({ outcome: "failed" });
           logger.failure("Idempotency retention sweep failed", error);
         }
-        // And the billing sweep, last of the four and for the same reasons: the
+        // And what a 0.2.2 server posted in the wrong place, which the pass at
+        // startup is too early to have seen the last of. Its own try, as above,
+        // and before billing, which can spend minutes on somebody else's server
+        // while a balance is out.
+        let repaired = 0;
+        let unrepaired = 0;
+        let moreToRepair = false;
+        try {
+          const repairs = await runRepairs(() => stopping);
+          repaired = repairs.repaired;
+          unrepaired = repairs.failed;
+          moreToRepair = repairs.capped;
+          if (repairs.capped) postingRepairs.inc({ outcome: "capped" });
+          ranToTheEnd("repairs");
+        } catch (error) {
+          postingRepairs.inc({ outcome: "swept_failed" });
+          logger.failure("Looking for wrongly posted entries failed", error);
+        }
+        // And the billing sweep, last of the five and for the same reasons: the
         // schedule it is due on has the same shape, and a second timer would be
         // a second thing to configure, shut down and notice had stopped.
         //
-        // Its own try, so Stripe being unreachable costs the other three
+        // Its own try, so Stripe being unreachable costs the other four
         // nothing — this is the only job that depends on somebody else's server
         // being up. It returns without a query where no Stripe is configured,
         // which is the default, so a deployment that sells nothing pays a
@@ -271,21 +294,28 @@ export function createRecurrenceScheduler(
           sent +
           sweepFailed +
           sweptRecords +
+          repaired +
+          unrepaired +
           reconciled;
         const line =
           `Scheduler tick: examined ${summary.examined} recurrence${summary.examined === 1 ? "" : "s"}, ` +
           `proposed ${summary.proposed}, failed ${summary.failed}, notified ${summary.notified}; ` +
           `sent ${sent} reminder${sent === 1 ? "" : "s"}, ${sweepFailed} failed` +
           (sweptRecords > 0 ? `; pruned ${sweptRecords} idempotency records` : "") +
+          (repaired + unrepaired > 0
+            ? `; put right ${repaired} wrongly posted entr${repaired === 1 ? "y" : "ies"}, ${unrepaired} failed`
+            : "") +
           (reconciled > 0 ? `; re-read ${reconciled} subscriptions` : "") +
-          (summary.capped ? "; capped, so the next tick follows immediately" : "");
+          (summary.capped || moreToRepair ? "; capped, so the next tick follows immediately" : "");
         if (acted > 0) logger.info(line);
         else logger.debug(line);
         // A recurrence that filled its catch-up cap has strictly advanced its
         // watermark, so coming straight back drains a backlog at full speed and
-        // still terminates. Everything else waits out the interval.
+        // still terminates. So does a full pass of repairs, which takes every
+        // entry it tried out of the next one. Everything else waits out the
+        // interval.
         schedulerTicks.inc({ outcome: "ok" });
-        return summary.capped;
+        return summary.capped || moreToRepair;
       } catch (error) {
         schedulerTicks.inc({ outcome: "failed" });
         // A tick that throws must not take the process with it and must not

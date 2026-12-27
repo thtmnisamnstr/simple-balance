@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Actor, RecurrenceShape, ValidationIssue } from "../../shared/domain.js";
 import {
   draftAccountFields,
@@ -7,7 +7,6 @@ import {
   recurrenceScheduleSchema,
   recurrenceShapeSchema,
   recurrenceUpdateSchema,
-  type DraftAccountField,
 } from "../../shared/domain.js";
 import {
   addDays,
@@ -38,13 +37,17 @@ import {
   lockAccountReferences,
   lockCategoryNamespace,
   lockRecurrenceNamespace,
+  comparableDraft,
   patchChangesNothing,
   serializeRow,
   writeAudit,
 } from "./helpers.js";
 import { getPreferences } from "./preferences.js";
-import { insertRecurringStages } from "./staging.js";
+import { insertRecurringStages, lockStagedDraftReferences } from "./staging.js";
+import { keptTags, withStoredTagsFound } from "./tags.js";
+import { withWhatItKeeps } from "./transactions.js";
 import { log } from "../log.js";
+import { partAccountIds } from "./transaction-legs.js";
 
 /** The schedule as the date arithmetic wants it. */
 export function ruleOf(row: RecurrenceRow): RecurrenceRule {
@@ -96,11 +99,16 @@ async function recurrenceReferenceIssues(
   shape: RecurrenceShape,
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
-  const sides = (["fromAccountId", "toAccountId"] as const)
-    .map((field) => ({ field, id: (shape as Record<string, unknown>)[field] }))
-    .filter(
-      (side): side is { field: DraftAccountField; id: string } => typeof side.id === "string",
-    );
+  const sides = [
+    ...draftAccountFields.map((field) => ({
+      field: field as string,
+      id: (shape as Record<string, unknown>)[field],
+    })),
+    ...(shape.legs ?? []).map((leg, index) => ({
+      field: `legs.${index}.accountId`,
+      id: leg.accountId,
+    })),
+  ].filter((side): side is { field: string; id: string } => typeof side.id === "string");
   if (sides.length) {
     const rows = await tx
       .select({ id: ledgerAccounts.id, archivedAt: ledgerAccounts.archivedAt })
@@ -240,6 +248,14 @@ export async function proposeDueOccurrences(
   collect?: (proposed: ProposedOccurrences) => void,
 ): Promise<RecurrenceTickOutcome> {
   return getDb().transaction(async (tx) => {
+    const mine = and(eq(recurrences.id, recurrenceId), eq(recurrences.userId, actor.userId));
+    // What proposing locks, before the row and in the order every other write
+    // takes them. Merging a payee or taking a tag away holds one of these and
+    // then waits for this row, so taking the row first ended one of the two in
+    // a deadlock, and it could be the person's.
+    const [seen] = await tx.select().from(recurrences).where(mine);
+    if (!seen) return "gone";
+    await lockStagedDraftReferences(tx, actor, [seen.shape]);
     // Skipping rather than queueing is what lets schedulers scale out. Every
     // replica reads the same due list, so without this each row would be worked
     // once and waited on by everybody else, and N replicas would do one
@@ -248,18 +264,18 @@ export async function proposeDueOccurrences(
     const [row] = await tx
       .select()
       .from(recurrences)
-      .where(and(eq(recurrences.id, recurrenceId), eq(recurrences.userId, actor.userId)))
+      .where(mine)
       .for("update", { skipLocked: true });
     if (!row) {
       // Absent and locked are the same empty result, so they are told apart by
       // asking again without the lock. A row that is genuinely gone was deleted
       // between the due list and here, and the tick counts the two differently.
-      const [exists] = await tx
-        .select({ id: recurrences.id })
-        .from(recurrences)
-        .where(and(eq(recurrences.id, recurrenceId), eq(recurrences.userId, actor.userId)));
+      const [exists] = await tx.select({ id: recurrences.id }).from(recurrences).where(mine);
       return exists ? "claimed_elsewhere" : "gone";
     }
+    // Edited in between, so the locks above may be for accounts it no longer
+    // names. It is still due, and the next tick reads what it says now.
+    if (row.version !== seen.version) return "claimed_elsewhere";
 
     const occurrences = occurrencesBetween(ruleOf(row), scheduleCursor(row), today, limit);
     if (!occurrences.length) return "nothing_due";
@@ -462,9 +478,12 @@ async function assertNameAvailable(
 
 /** The accounts a shape names, for the reference lock that comes before the rest. */
 function shapeAccountIds(shape: RecurrenceShape) {
-  return draftAccountFields
-    .map((field) => (shape as Record<string, unknown>)[field])
-    .filter((id): id is string => typeof id === "string");
+  return [
+    ...draftAccountFields
+      .map((field) => (shape as Record<string, unknown>)[field])
+      .filter((id): id is string => typeof id === "string"),
+    ...partAccountIds(shape.legs),
+  ];
 }
 
 /**
@@ -572,9 +591,7 @@ export async function createRecurrence(
     // that lock; without it an account could be deleted while a recurrence
     // naming it was being created, and every occurrence after was flagged.
     await lockAccountReferences(tx, actor, shapeAccountIds(parsed.shape));
-    if (parsed.shape.categoryId || parsed.shape.legs?.some((leg) => leg.categoryId)) {
-      await lockCategoryNamespace(tx, actor);
-    }
+    await lockCategoryNamespace(tx, actor);
     await lockRecurrenceNamespace(tx, actor);
     await assertNameAvailable(tx, actor, parsed.name);
     await assertReferencesAreOwned(tx, actor, parsed.shape);
@@ -595,7 +612,7 @@ export async function createRecurrence(
       .values({
         userId: actor.userId,
         name: parsed.name,
-        shape: parsed.shape,
+        shape: await keptTags(tx, actor, parsed.shape),
         notifyOnCreate: parsed.notifyOnCreate,
         ...columns,
         proposesFrom,
@@ -619,12 +636,12 @@ export async function updateRecurrence(
   input: unknown,
   transaction?: DbTransaction,
 ) {
-  const changes = recurrenceUpdateSchema.parse(input);
+  const { shape: said, ...changes } = recurrenceUpdateSchema.parse(input);
   return withTransaction(transaction, async (tx) => {
     // Same order as the create, for the same race. A patch with no shape
     // names no account or category and needs neither lock.
-    if (changes.shape) await lockAccountReferences(tx, actor, shapeAccountIds(changes.shape));
-    if (changes.shape?.categoryId || changes.shape?.legs?.some((leg) => leg.categoryId)) {
+    if (said) {
+      await lockAccountReferences(tx, actor, shapeAccountIds(said));
       await lockCategoryNamespace(tx, actor);
     }
     await lockRecurrenceNamespace(tx, actor);
@@ -640,9 +657,8 @@ export async function updateRecurrence(
     if (changes.name !== undefined) {
       await assertNameAvailable(tx, actor, changes.name, id);
     }
-    if (changes.shape !== undefined) {
-      await assertReferencesAreOwned(tx, actor, changes.shape);
-    }
+    const shape = said && (await keptTags(tx, actor, withWhatItKeeps(before.shape, said)));
+    if (shape) await assertReferencesAreOwned(tx, actor, shape);
     // Merged onto what is stored and re-parsed, so leaving a field out keeps
     // it and every refusal the full schema makes still applies to the result.
     const schedule = recurrenceScheduleSchema.parse({
@@ -660,12 +676,18 @@ export async function updateRecurrence(
     });
     const columns = scheduleColumns(schedule);
     if (
-      patchChangesNothing(before, {
-        name: changes.name,
-        shape: changes.shape,
-        notifyOnCreate: changes.notifyOnCreate,
-        ...columns,
-      })
+      patchChangesNothing(
+        {
+          ...before,
+          shape: comparableDraft(await withStoredTagsFound(tx, actor, before.shape)),
+        },
+        {
+          name: changes.name,
+          shape: comparableDraft(shape),
+          notifyOnCreate: changes.notifyOnCreate,
+          ...columns,
+        },
+      )
     ) {
       return recurrenceRowView(before);
     }
@@ -676,7 +698,7 @@ export async function updateRecurrence(
       .update(recurrences)
       .set({
         ...(changes.name !== undefined ? { name: changes.name } : {}),
-        ...(changes.shape !== undefined ? { shape: changes.shape } : {}),
+        ...(shape ? { shape } : {}),
         ...(changes.notifyOnCreate !== undefined ? { notifyOnCreate: changes.notifyOnCreate } : {}),
         ...columns,
         nextOccurrenceDate: nextOccurrenceDateFor({
@@ -765,13 +787,20 @@ function recurrenceView(row: RecurrenceRow, counts: RecurrenceCounts, today: str
   };
 }
 
-/** Aggregated before any join, so a recurrence nothing references reports zero. */
+/**
+ * Aggregated before any join, so a recurrence nothing references reports zero.
+ *
+ * A proposal joined to another record as one transfer counts as that transfer
+ * does: waiting until it is committed, and then in the books.
+ */
 async function countsByRecurrence(actor: Actor) {
+  const joined = sql`${stagedTransactions.status} = 'joined'`;
+  const inTheBooks = isNotNull(stagedTransactions.committedTransactionId);
   const rows = await getDb()
     .select({
       recurrenceId: stagedTransactions.recurrenceId,
-      proposed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'staged')::int`,
-      committed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'committed')::int`,
+      proposed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'staged' or (${joined} and not (${inTheBooks})))::int`,
+      committed: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'committed' or (${joined} and ${inTheBooks}))::int`,
       discarded: sql<number>`count(*) filter (where ${stagedTransactions.status} = 'deleted')::int`,
     })
     .from(stagedTransactions)

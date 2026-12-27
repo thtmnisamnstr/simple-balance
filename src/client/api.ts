@@ -4,7 +4,12 @@ import {
   type ProgressEvent,
   type ProgressFrame,
 } from "../shared/progress.js";
-import type { CsvPreview as SharedCsvPreview } from "../shared/csv.js";
+import type { MonthStarts } from "../shared/periods.js";
+import type {
+  CsvAccountsPreview,
+  CsvLayoutPreview,
+  CsvPreview as SharedCsvPreview,
+} from "../shared/csv.js";
 import type {
   ActorSource,
   BillingInterval,
@@ -15,13 +20,19 @@ import type {
   PaginatedPage,
   Page,
   PlanChangeInvoice,
+  PostingAdjustment,
   RecurrenceFrequencyName,
   RecurrenceSchedule,
   RecurrenceShape,
+  FlowReportName,
   ReportBucket,
   ReportName,
+  SavedFilterFields,
+  SavedFilterPage,
   AuthMode,
+  BudgetPeriodState,
   BudgetPeriodUnit,
+  BudgetSubjectKind,
   StagedDraft,
   StagedStatus,
   TransactionTemplateDraft,
@@ -33,6 +44,7 @@ import type {
   ForecastBasis,
   ImportBatchKind,
 } from "../shared/domain.js";
+import type { AgreedBalance, EntryCountedIn } from "../shared/reconciliation.js";
 
 export class ApiClientError extends Error {
   code: string;
@@ -52,6 +64,8 @@ export class ApiClientError extends Error {
    * this used to drop once it had deduplicated on it.
    */
   issues: { path: string; message: string }[];
+  /** What it was answered with, or nothing where no answer came or it came in a stream. */
+  status?: number;
 
   constructor(
     code: string,
@@ -59,17 +73,119 @@ export class ApiClientError extends Error {
     details?: unknown,
     messages?: string[],
     issues: { path: string; message: string }[] = [],
+    status?: number,
   ) {
     super(message);
     this.code = code;
     this.details = details;
     this.messages = messages?.length ? messages : [message];
     this.issues = issues;
+    this.status = status;
   }
 }
 
+/**
+ * A request that got no answer, or none that can be read. Client-side,
+ * deliberately, like `STREAM_TRUNCATED`: nothing on the wire names these.
+ *
+ * The browser says "Failed to fetch" for the first and "Unexpected token '<'"
+ * for the last, and neither says what a person wants to know, which is whether
+ * what they were saving was saved. Nobody knows, so a write says that.
+ */
+const NO_ANSWER = "HTTP_NO_ANSWER";
+const TIMED_OUT = "HTTP_TIMED_OUT";
+const UNREADABLE = "HTTP_UNREADABLE";
+
+const writes = (init?: RequestInit) => (init?.method ?? "GET").toUpperCase() !== "GET";
+
+function noAnswer(cause: unknown, init?: RequestInit) {
+  const name = (cause as { name?: string } | null)?.name;
+  // Ours: a read called off because something newer replaced it.
+  if (name === "AbortError") return cause;
+  if (name === "TimeoutError") return tookTooLong(init);
+  return new ApiClientError(
+    NO_ANSWER,
+    writes(init)
+      ? "The server could not be reached, so this may not have been saved. Check your connection and try again."
+      : "The server could not be reached. Check your connection and try again.",
+  );
+}
+
+const tookTooLong = (init?: RequestInit, status?: number) =>
+  new ApiClientError(
+    TIMED_OUT,
+    writes(init)
+      ? "The server took too long to answer, so this may or may not have been saved. Check whether it was before you try again."
+      : "The server took too long to answer. Try again in a moment.",
+    undefined,
+    undefined,
+    undefined,
+    status,
+  );
+
+const ask = (path: string, init: RequestInit) =>
+  fetch(path, init).catch((cause: unknown) => {
+    throw noAnswer(cause, init);
+  });
+
+/** For the few requests something else sends: the same sentence when none came back. */
+export const answered = <T>(asked: Promise<T>): Promise<T> =>
+  asked.catch((cause: unknown) => {
+    throw noAnswer(cause);
+  });
+
+/** The body of an answer that says it went well. */
+async function read<T>(response: Response, init?: RequestInit): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiClientError(
+      UNREADABLE,
+      writes(init)
+        ? "The server's answer could not be read, so this may or may not have been saved. Reload the page to see whether it was."
+        : "The server's answer could not be read. Reload the page, and if it keeps happening, tell whoever runs this server.",
+    );
+  }
+}
+
+/** Every status a proxy gives for a server that had not answered in time. */
+const TIMEOUT_STATUSES = new Set([408, 504, 522, 524]);
+
+/**
+ * What an answer that is not a success says. Every refusal of this server's
+ * comes in the envelope, so one without it is from something in front of the
+ * server, whose status text is a phrase like "Bad Gateway" or, over HTTP/2,
+ * nothing at all.
+ */
+async function refused(response: Response, init?: RequestInit): Promise<ApiClientError> {
+  const payload: unknown = await response.json().catch(() => null);
+  const { status } = response;
+  if (TIMEOUT_STATUSES.has(status) && !hasEnvelope(payload)) return tookTooLong(init, status);
+  return refusalFrom(
+    payload,
+    status >= 500
+      ? writes(init)
+        ? `The server is not answering (error ${status}), so this may not have been saved. Try again in a moment, and if it keeps happening, tell whoever runs this server.`
+        : `The server is not answering (error ${status}). Try again in a moment, and if it keeps happening, tell whoever runs this server.`
+      : `The server refused this (error ${status}) and did not say why. Reload the page, and if it keeps happening, tell whoever runs this server.`,
+    status,
+  );
+}
+
+/**
+ * What a sign-in endpoint refused with, whichever shape it came in.
+ *
+ * The auth library's client hands over the body it was answered with. Its own
+ * refusals have a flat `message` there; the origin guard, the body cap and a
+ * database that is down answer with the envelope alone, one level down.
+ */
+export function refusalSentence(said: unknown, otherwise: string): string {
+  const { error, message } = (said ?? {}) as { error?: { message?: string }; message?: string };
+  return error?.message || message || otherwise;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
+  const response = await ask(path, {
     credentials: "include",
     ...init,
     headers: {
@@ -77,14 +193,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   });
-  if (!response.ok) {
-    throw refusalFrom(
-      await response.json().catch(() => null),
-      response.statusText,
-      response.status,
-    );
-  }
-  return response.json() as Promise<T>;
+  if (!response.ok) throw await refused(response, init);
+  return read<T>(response, init);
 }
 
 /**
@@ -100,16 +210,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
  * picks in the person's own timezone survives the detour.
  */
 export async function download(path: string, fallbackName = "export.csv"): Promise<void> {
-  const response = await fetch(path, { credentials: "include" });
-  if (!response.ok) {
-    throw refusalFrom(
-      await response.json().catch(() => null),
-      response.statusText,
-      response.status,
-    );
-  }
+  const response = await ask(path, { credentials: "include" });
+  if (!response.ok) throw await refused(response);
   const named = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "");
-  const url = URL.createObjectURL(await response.blob());
+  const url = URL.createObjectURL(await answered(response.blob()));
   const link = document.createElement("a");
   link.href = url;
   link.download = named?.[1] ?? fallbackName;
@@ -125,6 +229,9 @@ export async function download(path: string, fallbackName = "export.csv"): Promi
  * is read here rather than twice, because everything below is hard-won and a
  * second copy would be the copy that stops being updated.
  */
+const hasEnvelope = (payload: unknown) =>
+  typeof (payload as { error?: { message?: unknown } } | null)?.error?.message === "string";
+
 function refusalFrom(payload: unknown, fallbackMessage: string, status?: number): ApiClientError {
   const envelope = payload as { error?: { code?: string; message?: string; details?: unknown } };
   const details = envelope?.error?.details;
@@ -165,6 +272,12 @@ function refusalFrom(payload: unknown, fallbackMessage: string, status?: number)
     seen.add(key);
     kept.push({ path, message: issue.message });
   }
+  // A service names the field its refusal is about as `field`, where a schema
+  // gives a path for each of several.
+  const field = (details as { field?: unknown } | null | undefined)?.field;
+  if (typeof field === "string" && envelope.error?.message) {
+    kept.push({ path: field, message: envelope.error.message });
+  }
   const messages = kept.map((issue) => issue.message);
   return new ApiClientError(
     envelope?.error?.code ?? (status === undefined ? "HTTP_ERROR" : `HTTP_${status}`),
@@ -172,14 +285,15 @@ function refusalFrom(payload: unknown, fallbackMessage: string, status?: number)
     details,
     messages,
     kept,
+    status,
   );
 }
 
 /**
  * Every sentence a failure carried, for the one component that renders them all.
  *
- * An `ApiClientError` kept the whole set; anything else — a network failure, a
- * thrown string — has one sentence and no `details` to have carried more.
+ * An `ApiClientError` kept the whole set; anything else has one sentence and no
+ * `details` to have carried more.
  */
 const errorMessages = (error: unknown): string[] =>
   error instanceof ApiClientError ? error.messages : error instanceof Error ? [error.message] : [];
@@ -201,18 +315,64 @@ export const errorIssues = (error: unknown): { path: string | null; message: str
 const STREAM_TRUNCATED = "HTTP_STREAM_TRUNCATED";
 
 /**
+ * Whether a bulk write stopped with some of it written, which it says by
+ * counting what is in. Its own sentence says how to finish.
+ */
+export const wroteInPart = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  typeof (error.details as { written?: unknown } | undefined)?.written === "number";
+
+export const namesMissingTag = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  Array.isArray((error.details as { tagIds?: unknown } | undefined)?.tagIds);
+
+/**
+ * Whether it wrote all it could and named the rows it left, so that sending the
+ * same selection again would only be told the same.
+ */
+export const leftRowsOut = (error: unknown): boolean =>
+  wroteInPart(error) &&
+  Array.isArray(((error as ApiClientError).details as { refused?: unknown }).refused);
+
+/**
  * Whether a failure means the write did not happen.
  *
- * Only true when the server answered — a refusal has a code and a sentence, and
- * an atomic write that was refused wrote nothing. A connection that died says
- * nothing about the outcome: the transaction is not canceled when a browser
- * goes away, so a commit that vanished on the way back may well be in the
- * books, which is what the retained idempotency key exists for. Telling
- * somebody "nothing was committed" there is a guess, and the wrong one more
- * often than not.
+ * Only true when the server answered and did not count anything written — a
+ * refusal has a code and a sentence, and a write refused before its first batch
+ * wrote nothing. A connection that died says nothing about the outcome: the
+ * transaction is not canceled when a browser goes away, so a commit that
+ * vanished on the way back may well be in the books, which is what the retained
+ * idempotency key exists for. Telling somebody "nothing was committed" there is
+ * a guess, and the wrong one more often than not.
  */
 export const writeDidNotHappen = (error: unknown) =>
-  error instanceof ApiClientError && error.code !== STREAM_TRUNCATED;
+  error instanceof ApiClientError && !outcomeUnknown(error) && !wroteInPart(error);
+
+/**
+ * Whether a write may be in the books although no answer said so: the
+ * connection went, or what answered was not this server.
+ */
+export const outcomeUnknown = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  ([STREAM_TRUNCATED, NO_ANSWER, TIMED_OUT, UNREADABLE].includes(error.code) ||
+    error.code.startsWith("HTTP_5"));
+
+/** Whether the record had moved on since this page read it. */
+export const changedSinceRead = (error: unknown): boolean =>
+  error instanceof ApiClientError && error.code === "STALE_VERSION";
+
+/** Whether nobody is signed in anymore, which every request says once one does. */
+export const signedOut = (error: unknown): boolean =>
+  error instanceof ApiClientError && error.code === "UNAUTHORIZED";
+
+/**
+ * Whether asking again could be answered differently. A request the server
+ * looked at and refused gets the same refusal, so a missing account said
+ * "Loading" for a second longer than the server took to say it was missing.
+ */
+export const worthAskingAgain = (error: unknown): boolean =>
+  !(error instanceof ApiClientError && error.status !== undefined && error.status < 500) ||
+  error.code === TIMED_OUT;
 
 export const json = (value: unknown): RequestInit => ({
   method: "POST",
@@ -222,9 +382,8 @@ export const json = (value: unknown): RequestInit => ({
 /**
  * The same call, watched rather than waited on.
  *
- * Two routes will report their own progress if asked, on the response that is
- * doing the work — there is nowhere else it could come from, because the work
- * is one transaction and nothing inside it is visible until it commits. Asking
+ * Some routes will report their own progress if asked, on the response that is
+ * doing the work (`src/shared/progress.ts` says why nowhere else). Asking
  * costs a request header and nothing else: the request body, the work and the
  * final payload are identical either way.
  *
@@ -239,7 +398,7 @@ export async function apiStreamed<T>(
   init: RequestInit,
   onProgress: (event: ProgressEvent) => void,
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await ask(path, {
     credentials: "include",
     ...init,
     headers: {
@@ -250,15 +409,9 @@ export async function apiStreamed<T>(
   });
   const framed = (response.headers.get("Content-Type") ?? "").includes(PROGRESS_MEDIA_TYPE);
   if (!response.ok || !framed || !response.body) {
-    if (!response.ok) {
-      throw refusalFrom(
-        await response.json().catch(() => null),
-        response.statusText,
-        response.status,
-      );
-    }
+    if (!response.ok) throw await refused(response, init);
     if (response.status === 204) return undefined as T;
-    return response.json() as Promise<T>;
+    return read<T>(response, init);
   }
 
   // `getReader`, not `for await`. Asynchronous iteration over a body is newer
@@ -269,7 +422,9 @@ export async function apiStreamed<T>(
   const frames = createProgressDecoder();
   let terminal: ProgressFrame | null = null;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch((cause: unknown) => {
+      throw noAnswer(cause, init);
+    });
     // `stream: true` keeps a multi-byte character split across two chunks
     // whole. A payee named in any alphabet but this one would otherwise arrive
     // as a replacement character on exactly the frames a person is watching.
@@ -466,7 +621,11 @@ export type BillingStatus = {
      */
     cancelAt?: string | null;
   } | null;
-  /** `plan` is the wire value; `PLAN_LABELS` is the word a person reads. */
+  /**
+   * `plan` is the wire value; `PLAN_LABELS` is the word a person reads. The
+   * browser has that table, so it draws the word from there and has no use for
+   * `planLabel`, which `whoami` sends to an agent because an agent does not.
+   */
   override: { plan: Plan; expiresAt: string | null } | null;
 };
 
@@ -511,11 +670,11 @@ export type AuthPublicOptions = {
   /** Whether this deployment sells a plan, and whether it serves ads. */
   billingAvailable: boolean;
   /**
-   * `adsAvailable` is read by nothing in the browser, deliberately. Whether a
-   * slot renders is decided by whether the session carried an `AdPlacement` at
-   * all, and `ads.tsx` argues at length why a second gate written here would be
-   * the wrong shape: it would have to be the right way round AND wait for an
-   * entitlement that lands after first paint.
+   * Read by the sign-in screen, which says so where there is none, and never by
+   * a slot. Whether a slot renders is decided by whether the session carried an
+   * `AdPlacement` at all, and `ads.tsx` argues at length why a second gate
+   * written there would be the wrong shape: it would have to be the right way
+   * round AND wait for an entitlement that lands after first paint.
    */
   adsAvailable: boolean;
   /**
@@ -543,6 +702,10 @@ import type {
   BudgetGroupLimitSource,
   BudgetLimitSource,
   StripeInterval,
+  SuggestedCategory,
+  InterestCompounding,
+  LoanDifference,
+  LoanEndingStatus,
 } from "../shared/domain.js";
 export type { Theme } from "../shared/domain.js";
 
@@ -562,6 +725,17 @@ export type Preferences = {
    * stores the answer.
    */
   theme: Theme;
+  /** Whether waiting rows with no category are offered one. */
+  suggestCategories: boolean;
+  /**
+   * The day this person's months start on, once everything they chose has
+   * begun, and the month each choice counts from. Both left out by a server
+   * from before there was a choice, where every month starts on the 1st.
+   */
+  monthStartDay?: number;
+  monthStarts?: MonthStarts;
+  /** Whether the starter categories have been taken or turned down. */
+  starterCategoriesAnswered: boolean;
   /** False until somebody has actually picked these, rather than been given them. */
   chosen: boolean;
 };
@@ -578,6 +752,11 @@ export type Account = {
   archivedAt?: string | null;
   /** Whether the budget's "left to assign" figure counts this account. */
   inBudget?: boolean;
+  /** What a lender says a loan costs. Sent for a loan alone, and by no 0.2.2 server. */
+  interestRate?: string | null;
+  loanPayment?: string | null;
+  loanPaymentExtras?: string | null;
+  interestCompounding?: InterestCompounding;
   /**
    * Whether this account refuses every change right now.
    *
@@ -597,9 +776,63 @@ export type Account = {
    * afterward offer only the places that have opened up.
    */
   active?: boolean;
+  /**
+   * What it was last reconciled to, what somebody last set it to, and how many
+   * of its entries no finished reconciliation has ticked. That count is null
+   * where nothing ever was reconciled, so nobody is told to begin. Missing from
+   * a server of the release before, which reads the same way.
+   */
+  reconciledTo?: AgreedBalance | null;
+  balanceSetTo?: AgreedBalance | null;
+  unreconciledCount?: number | null;
   version: number;
   balance: string;
   balancePresentation: { label: string; amount: string };
+};
+
+/**
+ * How a loan ends if it goes on as it is, or why there is no saying.
+ *
+ * The page names the month, so `monthsLeft` would say it twice. `lastPayment` is
+ * not shown: a few dollars more or less in a payment decades away is a figure
+ * that looks surer than the month it is in.
+ */
+export type LoanEnding = {
+  status: LoanEndingStatus;
+  monthsLeft: number | null;
+  /** The month of the last payment, as "2056-12". */
+  endsIn: string | null;
+  lastPayment: string | null;
+  interestLeft: string | null;
+  /** The month's interest that is the whole of the payment or more. */
+  interestDue: string | null;
+};
+
+/** What `GET /api/v1/accounts/:id/loan` works out. A projection, and no part of any balance. */
+export type Loan = {
+  accountId: string;
+  accountName: string;
+  currency: string;
+  interestRate: string | null;
+  loanPayment: string | null;
+  loanPaymentExtras: string | null;
+  interestCompounding: InterestCompounding;
+  asOf: string;
+  owed: string;
+  /** Null until the loan has a rate and a payment. */
+  projection: LoanEnding | null;
+  withExtra: (LoanEnding & { extra: string }) | null;
+  next: { date: string; owed: string; interest: string; principal: string | null } | null;
+  /** The payment that had this calendar month's interest, which is why `next` has none. */
+  alreadyPaidOn: string | null;
+  lastRecordedOn: string | null;
+  noneForAMonth: boolean;
+  recorded: {
+    months: number;
+    principal: string;
+    expectedPrincipal: string;
+    difference: LoanDifference;
+  } | null;
 };
 
 export type AccountBalanceSnapshot = {
@@ -679,15 +912,46 @@ export type {
 } from "../shared/domain.js";
 
 /**
- * One category's share of a split. `id` is what an edit sends back to keep
- * meaning this leg rather than replacing it with a new one.
+ * One part of a split: a category's share, or money moved to or from another
+ * account. `id` is what an edit sends back to keep meaning this leg rather than
+ * replacing it with a new one.
  */
 export type TransactionLeg = {
   id: string;
   categoryId: string | null;
   category: Category | null;
+  /**
+   * The account a part moved money to or from, in place of a category. The
+   * three are missing from a 0.2.2 server, which has no such part.
+   */
+  accountId?: string | null;
+  account?: Pick<Account, "id" | "name" | "currency"> | null;
+  externalId?: string | null;
+  /** Below zero only for a part in an account, where the money ran against the entry. */
   amount: string;
   note: string | null;
+  /** Missing from a 0.2.2 server, which can answer while a release rolls out. */
+  tags?: TagReference[];
+};
+
+export type TagReference = { id: string; name: string };
+export type Tag = TagReference & { version: number };
+export type TagSummary = Tag & {
+  transactionCount: number;
+  stagedTransactionCount: number;
+  totalCount: number;
+};
+
+export type TagMergeResult = {
+  targetTag: Tag;
+  mergedSourceTagIds: string[];
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
+};
+
+export type TagDeleteResult = {
+  updatedTransactionCount: number;
+  updatedStagedTransactionCount: number;
 };
 
 export type Transaction = {
@@ -700,6 +964,12 @@ export type Transaction = {
   category?: Category | null;
   notes?: string | null;
   externalId?: string | null;
+  /** What the receiving account's bank calls a transfer. */
+  destinationExternalId?: string | null;
+  tags?: TagReference[];
+  links?: string[];
+  /** The template it was started from, which an edit has to send back to keep. */
+  templateId?: string | null;
   sourceAccountId?: string | null;
   destinationAccountId?: string | null;
   sourceAccount?: Pick<Account, "id" | "name" | "currency"> | null;
@@ -715,6 +985,12 @@ export type Transaction = {
    * quotient would read as a rate somebody chose rather than one derived.
    */
   effectiveRate?: string | null;
+  /** Set on a transfer made of two records, for taking it apart again. */
+  joinId?: string | null;
+  /** Here to make a balance right. Counted as neither until it is filed. */
+  adjustment?: boolean;
+  /** What the balances agreed on its accounts had of it, where its day does not say. */
+  countedIn?: EntryCountedIn[];
   deletedAt?: string | null;
   /**
    * `legCount` is for a caller that asked for rows without their legs. Every
@@ -732,6 +1008,8 @@ export type TransactionBulkEditFilter = {
   search?: string;
   type?: TransactionType;
   accountId?: string;
+  accountIds?: readonly string[];
+  tagIds?: readonly string[];
   categoryId?: string;
   payee?: string;
   includeDeleted: boolean;
@@ -759,6 +1037,9 @@ export type TransactionBulkEditPatch = {
   description?: string | null;
   notes?: string | null;
   type?: EntryType;
+  addTagIds?: string[];
+  addTagNames?: string[];
+  removeTagIds?: string[];
 };
 
 export type StagedTransaction = {
@@ -766,14 +1047,23 @@ export type StagedTransaction = {
   draft: StagedDraft;
   validationIssues: ValidationIssue[];
   duplicateOfId?: string | null;
-  /** Another row still waiting in the queue carries the same fingerprint. */
+  /** Another row still waiting in the queue says the same thing. */
   repeatsStagedRow?: boolean;
+  /** Its other half, on another account, is waiting here or in the books. */
+  possibleTransfer?: boolean;
+  /** Set on a transfer made of two records, for taking it apart again. */
+  joinId?: string | null;
   /**
    * A committed transaction that looks like the same money: same account, same
    * direction, same amount, within a few days. Payee and category are ignored,
    * being the two most likely to differ between two records of one purchase.
    */
   likelyDuplicateOfId?: string | null;
+  /**
+   * For a row with no category, the one its payee's latest entries agree on.
+   * Not in the draft, and nothing files the row under it until somebody says.
+   */
+  suggestedCategory?: SuggestedCategory | null;
   importBatchId?: string | null;
   recurrenceId?: string | null;
   occurrenceDate?: string | null;
@@ -821,6 +1111,9 @@ export type StagedBulkEditPatch = {
   description?: string | null;
   notes?: string | null;
   type?: EntryType;
+  addTagIds?: string[];
+  addTagNames?: string[];
+  removeTagIds?: string[];
 };
 
 /**
@@ -976,6 +1269,8 @@ export type Report = {
   accumulation: ReportAccumulation;
   includesArchived: boolean;
   buckets: { start: string; end: string }[];
+  /** The same columns a year before, where the report was asked to compare. */
+  previousBuckets?: { start: string; end: string }[];
   currencies: {
     currency: string;
     rows: {
@@ -986,9 +1281,83 @@ export type Report = {
       archived: boolean;
       values: string[];
       total: string;
+      previousValues?: string[];
+      previousTotal?: string;
     }[];
+    /** Empty on the tags report, whose rows overlap and so have no sum. */
     totals: string[];
+    previousTotals?: string[];
   }[];
+};
+
+/** What is behind a figure on a report of income and spending, oldest first. */
+export type ReportEntries = {
+  report: FlowReportName;
+  range: { start: string | null; end: string | null };
+  asOf: string;
+  includesArchived: boolean;
+  entries: ReportEntry[];
+};
+
+export type ReportEntry = {
+  transactionId: string;
+  legId: string | null;
+  date: string;
+  payee: string;
+  description: string | null;
+  accountId: string;
+  accountName: string;
+  /** The report row the amount is in, by the key and the name it has there. */
+  row: string;
+  rowLabel: string;
+  currency: string;
+  amount: string;
+};
+
+export type AccountStatement = {
+  accountId: string;
+  accountName: string;
+  type: UserAccountType;
+  currency: string;
+  archivedAt: string | null;
+  range: { start: string | null; end: string | null };
+  asOf: string;
+  openingBalance: string;
+  /** What the account was opened with, where it was opened inside the dates. */
+  openedWith: string;
+  moneyIn: string;
+  moneyOut: string;
+  /** What archiving moved out of it, where that happened inside the dates. */
+  closedOut: string;
+  closingBalance: string;
+  entries: {
+    transactionId: string | null;
+    origin: PostingOrigin;
+    date: string;
+    payee: string | null;
+    description: string | null;
+    categories: string[];
+    otherAccount: string | null;
+    partAccounts: { accountName: string; amount: string }[];
+    adjustment?: true;
+    amount: string;
+    balance: string;
+  }[];
+};
+
+/** An entry, or one of the two postings an account has of its own. */
+export type PostingOrigin = "transaction" | "opening" | "closing";
+
+export type SavedFilter = {
+  id: string;
+  page: SavedFilterPage;
+  name: string;
+  filters: SavedFilterFields;
+  /** Its days as they fall today, null at an end it leaves open. */
+  range: { start: string | null; end: string | null };
+  /** What it narrows by that is no longer here. */
+  missing: { accountIds: string[]; tagIds: string[] };
+  version: number;
 };
 
 export type AccountRegister = {
@@ -1005,10 +1374,14 @@ export type AccountRegister = {
     postingId: string;
     transactionId: string | null;
     date: string;
+    /** The entry's payee. Null on an opening or a closing. */
+    payee: string | null;
     amount: string;
     balanceBefore: string;
     balanceAfter: string;
-    origin: "opening" | "closing" | "transaction";
+    origin: PostingOrigin;
+    /** Left out on what an entry put here the first time. */
+    adjustment?: PostingAdjustment;
   }[];
 };
 
@@ -1030,10 +1403,24 @@ export type DuplicateReviewSide = {
   committed: Transaction | null;
 };
 
+/** An agent somebody let into their books, as Settings and the agent's own page read one. */
+export type ConnectedApp = {
+  clientId: string;
+  name: string;
+  scopes: string[];
+  authorizedAt: string | null;
+  lastIssuedAt: string | null;
+  expiresAt: string | null;
+  activeTokenCount: number;
+  hasLiveAccess: boolean;
+};
+
 export type AuditEvent = {
   id: string;
   actorSource: ActorSource;
+  /** Which agent, and the name it goes by. Null for a person and the schedule. */
   clientId?: string | null;
+  clientName?: string | null;
   entityType: string;
   /**
    * `entityId` is not shown and is not a link. The log writes a sentence naming
@@ -1061,10 +1448,16 @@ export type { CsvSampleRow } from "../shared/csv.js";
  * serves this bundle against a server from before the preview carried them,
  * and the import page then works them out from `headers` with the same shared
  * functions the server calls. Derived rather than restated, so a field the
- * parser adds is a field this type has.
+ * parser adds is a field this type has. The accounts it names are optional for
+ * the same reason, and there is no working those out here: without them the page
+ * offers no way to read accounts from the file, since that server cannot.
+ *
+ * `usedAt`, on each remembered layout, is not shown: the page offers one, the
+ * account's own, and an agent choosing between several is who the day is for.
  */
 export type CsvPreview = Omit<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping"> &
-  Partial<Pick<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping">>;
+  Partial<Pick<SharedCsvPreview, "simpleBalanceExport" | "suggestedMapping">> &
+  Partial<CsvAccountsPreview & CsvLayoutPreview>;
 
 /**
  * `cursorAvailable` is never read in the browser. Both lists that carry it draw
@@ -1084,6 +1477,13 @@ export type CategoryGroup = {
   version: number;
 };
 
+/**
+ * `activeFrom`, `activeTo` and a fund's one `targetDate` are the dates its
+ * periods are kept under and not the days they start on. The answer has those
+ * days as well, in `start`, `end` and `targetPeriod`, for a program that has
+ * only the answer to go by. The browser drops them, because it has the days
+ * this person's months start on and works every other period out from those.
+ */
 export type BudgetPlan = {
   id: string;
   /** A budget is about a category or a group, so one of these is always null. */
@@ -1101,6 +1501,7 @@ export type BudgetPlan = {
   targetName: string;
   targetAmount: string | null;
   targetDate: string | null;
+  targetRepeatMonths: number | null;
   lookbackPeriods: number | null;
   percentOfPrevious: string | null;
   percentOfIncome: string | null;
@@ -1123,6 +1524,27 @@ export type BudgetEntry = {
   version: number;
 };
 
+/**
+ * How far a fund has got. The server settles which bill a payment was for.
+ * `duePeriod` is dropped for the reason `targetPeriod` is: `dueDate` is a day,
+ * and which period that is in is worked out here like any other.
+ */
+export type FundGoal = {
+  targetAmount: string;
+  dueDate: string;
+  repeatMonths: number | null;
+  nextDueDate: string | null;
+  saved: string;
+  periodsLeft: number;
+  perPeriod: string | null;
+  paid: { amount: string; periodStart: string } | null;
+  previous: {
+    dueDate: string;
+    paid: { amount: string; periodStart: string } | null;
+    held: string;
+  } | null;
+};
+
 export type BudgetReportRow = {
   categoryId: string | null;
   category: string;
@@ -1137,6 +1559,7 @@ export type BudgetReportRow = {
   priority: number;
   /** Null unless some budget in the period names a funding order. */
   funded: string | null;
+  goal: FundGoal | null;
 };
 
 export type Forecast = {
@@ -1158,11 +1581,17 @@ export type Forecast = {
       expectedSpending: string;
       budgetedSpending: string;
       uncoveredBudget: string;
-      /** Both zero unless the basis is `recurring_and_history`. */
+      /** Parts of the two expected figures, zero unless the basis is `recurring_and_history`. */
       typicalSpending: string;
       typicalIncome: string;
       projectedBalance: string;
       occurrences: number;
+      /**
+       * Entries already in the books and dated after today that the figures
+       * count. Optional for the reason `kind` is on an import batch: a server
+       * from before 0.2.3 leaves it out, and counts none of them.
+       */
+      datedEntries?: number;
     }[];
   }[];
 };
@@ -1180,6 +1609,7 @@ export type BudgetGroupRow = {
   carriedOut: string | null;
   priority: number;
   funded: string | null;
+  goal: FundGoal | null;
 };
 
 export type BudgetReport = {
@@ -1199,13 +1629,136 @@ export type BudgetReport = {
     spent: string;
     carriedIn: string;
     available: string;
+    /** What the budgets allow and what was spent on what they cover, or null for none. */
+    againstBudget: { budgeted: string; available: string; spent: string } | null;
     income: string;
     unfunded: string | null;
     toAssign: string | null;
     perimeter: string;
+    /** To accounts outside the budget, less what came back. Not sent by the release before this. */
+    movedOut?: string;
     rows: BudgetReportRow[];
     groups: BudgetGroupRow[];
   }[];
+};
+
+/** A period of a budget: the day it is kept under, and the days it covers. */
+type PeriodDays = { periodStart: string; start: string; end: string };
+
+/** One budget in one period of a year, in the order its section names the periods. */
+export type BudgetYearCell = {
+  planned: string | null;
+  spent: string | null;
+  /** Budgeted by a rule that reads figures which are not in yet. */
+  undecided?: true;
+};
+
+export type BudgetYearSoFar = {
+  planned: string | null;
+  spent: string;
+  left: string | null;
+  periods: number;
+  spentWithoutBudget: string;
+};
+
+export type BudgetYearRow = {
+  kind: BudgetSubjectKind;
+  id: string | null;
+  name: string;
+  groupId: string | null;
+  policy: BudgetGroupPolicy | null;
+  cells: BudgetYearCell[];
+  soFar: BudgetYearSoFar;
+  carriedIn: string | null;
+};
+
+export type BudgetYearPeriod = PeriodDays & { state: BudgetPeriodState };
+
+export type BudgetYearSection = {
+  /** Never a week, which belongs to no month. */
+  periodUnit: Exclude<BudgetPeriodUnitName, "week">;
+  periods: BudgetYearPeriod[];
+  rows: BudgetYearRow[];
+  total: { cells: BudgetYearCell[]; soFar: BudgetYearSoFar };
+  carryCutAt: string | null;
+};
+
+export type BudgetYear = {
+  year: number;
+  start: string;
+  end: string;
+  asOf: string;
+  years: { first: number; last: number };
+  currencies: { currency: string; sections: BudgetYearSection[] }[];
+  leftOut: { name: string; currency: string; periodUnit: BudgetPeriodUnitName }[];
+};
+
+export type BudgetSuggestion = {
+  categoryId: string;
+  category: string;
+  currency: string;
+  average: string;
+  highest: { amount: string } & PeriodDays;
+  monthsWithSpending: number;
+  monthly: { amount: string };
+  fund: {
+    activeFrom: string;
+    targetAmount: string;
+    targetDate: string;
+    targetRepeatMonths: number;
+  } | null;
+  budgets: { id: string; periodUnit: BudgetPeriodUnitName; activeFrom: string }[];
+  coveredBy: { groupId: string; name: string } | null;
+};
+
+export type BudgetSuggestions = {
+  months: number;
+  start: string | null;
+  end: string | null;
+  startsIn: PeriodDays;
+  firstMonthEnds: string | null;
+  suggestions: BudgetSuggestion[];
+  uncategorized: { currency: string; average: string }[];
+};
+
+type BudgetMoveSide = {
+  categoryId: string | null;
+  groupId: string | null;
+  name: string;
+  before: string;
+  after: string;
+};
+
+export type BudgetMove = {
+  id: string;
+  periodUnit: BudgetPeriodUnitName;
+  periodStart: string;
+  currency: string;
+  amount: string;
+  from: BudgetMoveSide;
+  to: BudgetMoveSide;
+  movedBack: boolean;
+  movedAt: string;
+};
+
+type StillDue = {
+  currency: string;
+  /** Below zero where more is due back than is due. */
+  amount: string;
+  datedEntries: number;
+  occurrences: number;
+};
+
+/** What is due in the rest of the period under way. None of it has happened. */
+export type ScheduledSpending = {
+  periodUnit: BudgetPeriodUnitName;
+  periodStart: string;
+  start: string;
+  end: string;
+  from: string;
+  categories: (StillDue & { categoryId: string; category: string })[];
+  groups: (StillDue & { groupId: string; name: string })[];
+  withoutAmount: { recurrenceId: string; name: string; date: string }[];
 };
 
 export function queryString(values: Record<string, string | undefined | null>) {

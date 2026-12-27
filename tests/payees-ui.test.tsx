@@ -81,9 +81,13 @@ describe("payee browsing and merging", () => {
     const detailUrl = new URL(payeeLink.getAttribute("href")!, window.location.origin);
     expect(detailUrl.pathname).toBe("/payees/transactions");
     expect(detailUrl.searchParams.get("name")).toBe(acmeMarket.name);
-    expect(detailUrl.searchParams.get("start")).toBe("2026-07-01");
-    expect(detailUrl.searchParams.get("end")).toBe("2026-07-31");
-    expect(detailUrl.searchParams.get("preset")).toBe("custom");
+    // Every transaction the row counts, and not the July this page was opened
+    // over: it has no range of its own, and one passed on emptied the list.
+    expect(detailUrl.searchParams.get("preset")).toBe("all-time");
+    expect(detailUrl.searchParams.has("start")).toBe(false);
+    expect(detailUrl.searchParams.has("end")).toBe(false);
+    const arrow = screen.getByRole("link", { name: `View transactions for ${acmeMarket.name}` });
+    expect(arrow).toHaveAttribute("href", payeeLink.getAttribute("href"));
 
     fireEvent.click(
       screen.getByRole("checkbox", {

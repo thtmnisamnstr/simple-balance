@@ -364,9 +364,86 @@ export function scheduleCursor(row: { proposesFrom: string; lastOccurrenceDate: 
   return row.lastOccurrenceDate ? laterOf(row.lastOccurrenceDate, floor) : floor;
 }
 
+/**
+ * The latest occurrence after `after`, and no later than `through`, that `wanted`
+ * accepts.
+ *
+ * Looked for from the end, because what is being asked is where a schedule has
+ * got to, and one started years ago has thousands of occurrences behind it.
+ */
+function latestOccurrence(
+  rule: RecurrenceRule,
+  after: string,
+  through: string,
+  wanted: (occurrence: Occurrence) => boolean,
+): Occurrence | null {
+  const first = firstIndexAfter(rule, after);
+  for (let n = firstIndexAfter(rule, through) - 1; n >= first; n -= 1) {
+    const occurrence = occurrenceAt(rule, n);
+    if (wanted(occurrence)) return occurrence;
+  }
+  return null;
+}
+
+/** The furthest a weekend policy sends ahead of the day it is for: the Friday before a Sunday. */
+const SENT_AHEAD_DAYS = 2;
+
+/**
+ * The most recent reminder that is due and has not been sent, which is the whole
+ * backlog in one message.
+ *
+ * Shared because the form names the dates a reminder will go out on. Looked for
+ * by the day each is for and not by the day it goes, one for Sunday that had
+ * gone out on Friday was missing from the sweep and still in the preview.
+ */
+export const latestOwed = (
+  rule: RecurrenceRule,
+  sent: string | null,
+  today: string,
+  isDue: (sendDate: string) => boolean,
+) =>
+  latestOccurrence(
+    rule,
+    sent ?? addDays(rule.anchorDate, -1),
+    addDays(today, SENT_AHEAD_DAYS),
+    ({ postedDate }) => postedDate !== null && isDue(postedDate),
+  );
+
 /** The first occurrence strictly after `after`. A schedule has no end, so never null. */
 export function nextOccurrenceAfter(rule: RecurrenceRule, after: string): Occurrence {
   return occurrenceAt(rule, firstIndexAfter(rule, after));
+}
+
+/**
+ * How far ahead to look past occurrences a policy passed over.
+ *
+ * A monthly rule on the 31st with `skip` misses seven months of a year, and a
+ * weekend policy of `skip` can miss several in a row for a weekly rule that
+ * lands on a Saturday. Beyond a year of consecutive skips there is no schedule
+ * left to speak of, and the bound is what stops a rule nobody can satisfy
+ * spinning inside a scheduler tick.
+ */
+const MAX_SKIPPED_LOOKAHEAD = 400;
+
+/**
+ * The first occurrence strictly after `after` that no policy passes over, or
+ * null when the rule passes over every one: weekly on a Saturday, skipping
+ * weekends, is a schedule that saves and never does anything.
+ */
+export function nextKeptOccurrenceAfter(
+  rule: RecurrenceRule,
+  after: string,
+): { occurrenceDate: string; postedDate: string } | null {
+  let cursor = after;
+  for (let step = 0; step < MAX_SKIPPED_LOOKAHEAD; step += 1) {
+    const { occurrenceDate, postedDate } = nextOccurrenceAfter(rule, cursor);
+    // Dates are compared as text, which stops working at a fifth digit: every
+    // twenty years for four hundred occurrences found one in the year 99866.
+    if (occurrenceDate.length > "9999-12-31".length) return null;
+    if (postedDate !== null) return { occurrenceDate, postedDate };
+    cursor = occurrenceDate;
+  }
+  return null;
 }
 
 /**

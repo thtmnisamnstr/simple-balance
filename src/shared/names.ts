@@ -8,9 +8,35 @@ export function cleanHumanName(value: string) {
   return value.normalize("NFKC").trim().replace(/\s+/gu, " ");
 }
 
-/** Locale-independent comparison key for human-facing names. */
+/**
+ * The start of a text, never ending in half of a character. An emoji is two of
+ * JavaScript's, and PostgreSQL refuses a whole import over one half of one.
+ */
+export const cutText = (value: string, limit: number) =>
+  value.length > limit ? value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "") : value;
+
+/**
+ * For a bank's file only. A request holding a NUL or half of a character is
+ * refused (`asRefusal`), but nobody can take one out of a file they did not write.
+ */
+export const storableText = (value: string) =>
+  value.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\uFFFD");
+
+/** "a", "a and b", "a, b and c": the house's list, with no serial comma. */
+export const listed = (items: readonly string[], word: "and" | "or" = "and") =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} ${word} ${items.at(-1)}` : items.join("");
+
+/**
+ * Locale-independent comparison key for human-facing names.
+ *
+ * PostgreSQL's text stores half of an emoji as U+FFFD, so a name compared as it was
+ * sent never finds itself. Only the key says so: a waiting row's JSON refuses half
+ * of one, and a name tidied before it got there would be stored wrong instead.
+ */
 export function normalizeHumanName(value: string) {
-  return cleanHumanName(value).toLowerCase();
+  return cleanHumanName(value)
+    .replace(/\p{Surrogate}/gu, "\uFFFD")
+    .toLowerCase();
 }
 
 /**

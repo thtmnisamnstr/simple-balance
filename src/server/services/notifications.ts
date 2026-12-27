@@ -4,16 +4,14 @@ import {
   addDays,
   calendarDayIn,
   clockTimeIn,
-  nextOccurrenceAfter,
+  latestOwed,
+  nextKeptOccurrenceAfter,
   type RecurrenceMonthPolicy,
   type RecurrencePosition,
   type RecurrenceWeekendPolicy,
 } from "../../shared/recurrence-dates.js";
 import { getConfig } from "../config.js";
-import {
-  configuredRecurrenceCatchUpLimit,
-  configuredRecurrenceClaimLimit,
-} from "../config-limits.js";
+import { configuredRecurrenceClaimLimit } from "../config-limits.js";
 import { getDb } from "../db/client.js";
 import { templateNotifications, transactionTemplates, user } from "../db/schema.js";
 import { log } from "../log.js";
@@ -36,17 +34,6 @@ export type NotificationRule = {
   weekendPolicy: RecurrenceWeekendPolicy;
   position: RecurrencePosition | null;
 };
-
-/**
- * How far ahead to look past occurrences a policy passed over.
- *
- * A monthly rule on the 31st with `skip` misses seven months of a year, and a
- * weekend policy of `skip` can miss several in a row for a weekly rule that
- * lands on a Saturday. Beyond a year of consecutive skips there is no schedule
- * left to speak of, and the bound is what stops a rule nobody can satisfy
- * spinning inside a scheduler tick.
- */
-const MAX_SKIPPED_LOOKAHEAD = 400;
 
 export type NotificationOccurrence = {
   /** The instance's identity in the schedule, which the watermark records. */
@@ -73,19 +60,32 @@ function nextNotificationAfter(
   // The day before the anchor, so the anchor itself is the first thing owed. The
   // shared helper is strictly-after by design, because for a recurrence the
   // cursor is always something already decided.
-  let after = cursor ?? addDays(rule.anchorDate, -1);
-  const repeating = { ...rule, frequency: rule.frequency };
-  for (let step = 0; step < MAX_SKIPPED_LOOKAHEAD; step += 1) {
-    const occurrence = nextOccurrenceAfter(repeating, after);
-    if (occurrence.postedDate !== null) {
-      return {
-        occurrenceDate: occurrence.occurrenceDate,
-        sendDate: occurrence.postedDate,
-      };
-    }
-    after = occurrence.occurrenceDate;
+  const next = nextKeptOccurrenceAfter(
+    { ...rule, frequency: rule.frequency },
+    cursor ?? addDays(rule.anchorDate, -1),
+  );
+  return next && { occurrenceDate: next.occurrenceDate, sendDate: next.postedDate };
+}
+
+/**
+ * The one message a sweep sends for a template, `latestOwed` for a schedule.
+ *
+ * It was reached by stepping forward from the last one sent, fifty at a time, so
+ * a monthly reminder started years back caught up over several sweeps and sent a
+ * message for each.
+ */
+function owedNow(
+  rule: NotificationRule,
+  cursor: string | null,
+  today: string,
+  isDue: (sendDate: string) => boolean,
+): NotificationOccurrence | null {
+  if (rule.frequency === null) {
+    const only = nextNotificationAfter(rule, cursor);
+    return only && isDue(only.sendDate) ? only : null;
   }
-  return null;
+  const found = latestOwed({ ...rule, frequency: rule.frequency }, cursor, today, isDue);
+  return found && { occurrenceDate: found.occurrenceDate, sendDate: found.postedDate! };
 }
 
 export const notificationRuleOf = (row: {
@@ -320,28 +320,24 @@ async function claimDueNotification(
       .from(templateNotifications)
       .innerJoin(
         transactionTemplates,
-        eq(transactionTemplates.id, templateNotifications.templateId),
+        // The owner as well, though the id alone is unique: a cluster refuses
+        // to lock rows joined on anything but what they are distributed by.
+        and(
+          eq(transactionTemplates.userId, templateNotifications.userId),
+          eq(transactionTemplates.id, templateNotifications.templateId),
+        ),
       )
       .where(and(eq(templateNotifications.id, id), eq(templateNotifications.userId, userId)))
       .for("update", { skipLocked: true });
     if (!row) return null;
 
     const rule = notificationRuleOf(row.notification);
-    const limit = configuredRecurrenceCatchUpLimit();
-    let cursor = row.notification.lastNotifiedDate;
-    let owed: NotificationOccurrence | null = null;
-    for (let step = 0; step < limit; step += 1) {
-      const next = nextNotificationAfter(rule, cursor);
-      if (!next) break;
-      if (!notificationIsDue(next.sendDate, row.notification.notifyAt, today, nowTime)) {
-        break;
-      }
-      owed = next;
-      cursor = next.occurrenceDate;
-    }
+    const owed = owedNow(rule, row.notification.lastNotifiedDate, today, (sendDate) =>
+      notificationIsDue(sendDate, row.notification.notifyAt, today, nowTime),
+    );
     if (!owed) return null;
 
-    const following = nextNotificationAfter(rule, cursor);
+    const following = nextNotificationAfter(rule, owed.occurrenceDate);
     await tx
       .update(templateNotifications)
       .set({

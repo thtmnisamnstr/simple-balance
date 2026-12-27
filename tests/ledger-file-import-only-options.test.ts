@@ -14,7 +14,8 @@ import { sourceFiles } from "./support/source.js";
  * reach it: an account that arrives archived at an instant somebody names, a
  * close left for later, a write into an archived account or category, a
  * reminder that says it was already sent, a recurrence that says it already
- * proposed, an entry that claims an origin. A route or a tool that passed one
+ * proposed, an entry that claims an origin, a month that already started on
+ * another day. A route or a tool that passed one
  * would be the backdoor the argument exists to close, and nothing about the
  * types would say so, because the options are the services' own. So the
  * calls are read off the source: every call that names one of them is in
@@ -30,6 +31,7 @@ const FENCED = [
   "deferArchivedClose",
   "lastNotifiedDate",
   "lastOccurrenceDate",
+  "monthStarts",
 ];
 const SERVICES = [
   "createAccount",
@@ -38,6 +40,7 @@ const SERVICES = [
   "setTransactionDeleted",
   "createTransactionTemplate",
   "createRecurrence",
+  "setPreferences",
 ];
 const IMPORT = "src/server/services/ledger-file.ts";
 
@@ -99,6 +102,7 @@ describe("the options only an import passes", () => {
         "setTransactionDeleted",
         "createTransactionTemplate",
         "createRecurrence",
+        "setPreferences",
       ]),
     );
     expect(all.some((call) => call.file === "src/server/api.ts")).toBe(true);
@@ -132,6 +136,7 @@ describe("the options only an import passes", () => {
       createRecurrence: 3,
       setTransactionDeleted: 6,
       createTransactionWithinTx: 0,
+      setPreferences: 3,
     };
     // The options object comes before the transaction (`typescript.md` 4.1),
     // so a transport handing its transaction on passes an empty one in its

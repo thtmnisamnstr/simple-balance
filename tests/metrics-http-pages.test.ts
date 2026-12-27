@@ -107,11 +107,12 @@ describe("a page of the browser app", () => {
 
   it("keeps a hashed asset that is not there under its own prefix", async () => {
     // A tab left open across an upgrade asks for an asset the new build does
-    // not have, and the fallback answers it with the shell. That is counted
-    // under `/assets/*`, as it was before the shell had a label of its own.
+    // not have. The shell in its place, under a name that is kept for a year,
+    // would leave that browser with a page where its script should be.
     const response = await app.request("http://localhost/assets/index-0000dead.js");
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control") ?? "").not.toContain("immutable");
     expect(await reading("http_requests_total", { route: "/assets/*" })).toBe(1);
     expect(await reading("http_requests_total", { route: "spa_shell" })).toBe(0);
   });

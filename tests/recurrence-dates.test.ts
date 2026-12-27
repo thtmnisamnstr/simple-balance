@@ -5,6 +5,7 @@ import {
   clockTimeIn,
   daysInMonth,
   laterOf,
+  nextKeptOccurrenceAfter,
   nextOccurrenceAfter,
   scheduleCursor,
   occurrenceAt,
@@ -753,5 +754,47 @@ describe("asking the database what day or what time it is", () => {
       .filter((one) => !/bounds candidates|decides nothing|forbidden move/i.test(one.above))
       .map((one) => `${one.file}:${one.line} says nothing`);
     expect(silent).toEqual([]);
+  });
+});
+
+describe("the next date a schedule keeps", () => {
+  const skipping = {
+    interval: 1,
+    monthPolicy: "skip",
+    weekendPolicy: "skip",
+    position: null,
+  } as const;
+
+  it("steps past the ones a policy skips", () => {
+    const rule = { ...skipping, frequency: "monthly", anchorDate: "2026-01-31" } as const;
+    expect(nextKeptOccurrenceAfter(rule, "2026-01-31")).toEqual({
+      occurrenceDate: "2026-03-31",
+      postedDate: "2026-03-31",
+    });
+  });
+
+  it("is nothing for one that lands on a weekend every time, however far apart", () => {
+    const saturdays = { ordinal: 1, weekday: 6 } as const;
+    for (const interval of [1, 20, 366]) {
+      for (const rule of [
+        { ...skipping, frequency: "weekly", anchorDate: "2026-12-26", interval },
+        {
+          ...skipping,
+          frequency: "monthly",
+          anchorDate: "2026-12-26",
+          interval,
+          position: saturdays,
+        },
+        {
+          ...skipping,
+          frequency: "yearly",
+          anchorDate: "2026-12-26",
+          interval,
+          position: saturdays,
+        },
+      ] as const) {
+        expect(nextKeptOccurrenceAfter(rule, "2026-12-25"), JSON.stringify(rule)).toBeNull();
+      }
+    }
   });
 });

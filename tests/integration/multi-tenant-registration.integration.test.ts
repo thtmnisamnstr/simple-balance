@@ -266,6 +266,60 @@ integration("a list of domains and addresses admits exactly those", () => {
     });
   });
 
+  // It was a 403 saying registration is closed, on a deployment open to anybody.
+  it("says there was no address, rather than that it is not allowed", async () => {
+    for (const email of [undefined, null, "", "  ", 7]) {
+      const response = await signUp(app, {
+        name: "Nobody",
+        email: email as string,
+        password: "a-perfectly-good-password",
+      });
+      expect(response.status, String(email)).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: "EMAIL_REQUIRED",
+        error: { code: "EMAIL_REQUIRED", message: expect.stringContaining("email address") },
+      });
+    }
+  });
+
+  it("says a body that is not JSON is not JSON", async () => {
+    for (const type of [
+      "application/json",
+      "application/json; application/x-www-form-urlencoded",
+    ]) {
+      const response = await app.request("http://localhost:3000/api/auth/sign-up/email", {
+        method: "POST",
+        headers: { "content-type": type, origin: "http://localhost:3000" },
+        body: "{",
+      });
+      expect(response.status, type).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "MALFORMED_BODY" } });
+    }
+  });
+
+  // The library's own refusals, in the envelope every other route answers with
+  // and with what its client reads still beside it.
+  it("answers a refusal of the library's in this product's shape", async () => {
+    const short = await signUp(app, {
+      name: "Short",
+      email: "short@pinecone.io",
+      password: "short",
+    });
+    expect(short.status).toBe(400);
+    const body = (await short.json()) as { code: string; message: string; error: object };
+    expect(body.code).toBe("PASSWORD_TOO_SHORT");
+    expect(body.error).toEqual({ code: body.code, message: body.message });
+
+    const signedOut = await app.request("http://localhost:3000/api/auth/list-sessions");
+    expect(signedOut.status).toBe(401);
+    expect(signedOut.headers.get("content-type")).toMatch(/application\/json/);
+    expect(await signedOut.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+
+    const missing = await app.request("http://localhost:3000/api/auth/no-such-thing");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
+  });
+
   // A subdomain is a different domain, and may be under someone else's control.
   it("does not admit a subdomain of an allowed domain", async () => {
     const response = await signUp(app, {
@@ -351,18 +405,16 @@ integration("an auth route that fails, reported through the log", () => {
 
   /**
    * An address the list turns away: `mayCreateAuthUser` refuses in the user
-   * hook, the library's `createOAuthUser` reads `.id` off nothing, and its
-   * catch logs the TypeError by handing over the error as the line. Treated as
-   * a string that threw inside the catch, and the refused person got an empty
-   * 500 instead of the 401 the sign-in screen turns into its Google alert.
+   * hook, and the sign-in screen turns the 401 into its Google alert. On 1.6
+   * the library tripped over the refusal and logged a TypeError for it.
    */
   it("answers a Google sign-up the list turns away with a 401", async () => {
     const google = context.socialProviders.find((provider) => provider.id === "google")!;
-    vi.spyOn(google, "verifyIdToken").mockResolvedValue(true);
+    google.options = { ...google.options, verifyIdToken: async () => true };
     vi.spyOn(google, "getUserInfo").mockResolvedValue({
-      user: { id: "google-outsider", email: "outsider@elsewhere.test", emailVerified: true },
-      data: {},
-    } as Awaited<ReturnType<typeof google.getUserInfo>>);
+      user: { name: "Outsider", email: "outsider@elsewhere.test", emailVerified: true },
+      data: { sub: "google-outsider" },
+    });
 
     let response: Response | undefined;
     const lines = await consoleDuring(async () => {
@@ -380,8 +432,7 @@ integration("an auth route that fails, reported through the log", () => {
     expect(response!.status).toBe(401);
     expect(await response!.json()).toMatchObject({ code: "OAUTH_LINK_ERROR" });
     expect(await getDb().select().from(user)).toHaveLength(0);
-    expect(lines.join("\n")).not.toMatch(/outsider@elsewhere\.test/i);
-    expect(lines).toContainEqual(expect.stringContaining("[Better Auth] Error [TypeError]"));
+    expect(lines.join("\n")).not.toMatch(/outsider@elsewhere\.test|TypeError/i);
   });
 
   /**

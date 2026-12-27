@@ -502,7 +502,7 @@ describe("what the standards guides cite", () => {
       const distinct = property.source.includes("font-size")
         ? new Set([...values].filter((value) => value.endsWith("px"))).size
         : values.size;
-      const words: Record<number, string> = { 9: "nine", 10: "ten", 11: "eleven" };
+      const words: Record<number, string> = { 9: "nine", 10: "ten", 11: "eleven", 12: "twelve" };
       expect(
         flat,
         `${property.source} is ${found.length} declarations, ${distinct} values`,

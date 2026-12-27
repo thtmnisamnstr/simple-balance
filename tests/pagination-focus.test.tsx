@@ -42,7 +42,7 @@ function PagedList({ totalPages = 4 }: { totalPages?: number }) {
         totalCount={totalPages * 10}
         totalPages={totalPages}
         busy={busy}
-        itemLabel="transactions"
+        itemLabel={{ one: "transaction", many: "transactions" }}
         onPageChange={(next) => {
           // What a fetch does: the controls go disabled, then the data lands.
           setBusy(true);
@@ -99,5 +99,32 @@ describe("turning a page", () => {
     expect(document.activeElement).toBe(document.body);
     land();
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("what the pager counts", () => {
+  const counted = (totalCount: number, busy = false) => {
+    render(
+      <Pagination
+        page={1}
+        pageSize={10}
+        totalCount={totalCount}
+        totalPages={1}
+        busy={busy}
+        itemLabel={{ one: "transaction", many: "transactions" }}
+        onPageChange={() => {}}
+      />,
+    );
+    return screen.getByText(/^Showing/).textContent;
+  };
+
+  it("says one transaction, and several transactions", () => {
+    expect(counted(1)).toBe("Showing 1–1 of 1 transaction");
+    cleanup();
+    expect(counted(2)).toBe("Showing 1–2 of 2 transactions");
+  });
+
+  it("says so while the rows above it are the last answer rather than this one", () => {
+    expect(counted(2, true)).toContain("Updating…");
   });
 });

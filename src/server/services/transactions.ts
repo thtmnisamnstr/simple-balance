@@ -39,19 +39,32 @@ import {
   isoDateSchema,
   listQuerySchema,
   MAX_BULK_SELECTION_ENTRIES,
+  MAX_ENTRY_TAGS,
+  onlyMovesMoney,
+  PART_NAMES_OWN_ACCOUNT,
+  partInAnotherCurrency,
   positiveDecimalStringSchema,
-  resolveEntrySide,
   reversesEntry,
   transactionDraftSchema,
   transactionUpdateSchema,
   type EntryType,
+  type TransactionType,
 } from "../../shared/domain.js";
+import {
+  categorySide,
+  otherHalfKinds,
+  resolveOtherHalf,
+  type OtherHalfKind,
+} from "../../shared/adjustment.js";
 import { importOriginsDiffer } from "../../shared/ledger-file-import.js";
 import { getDb, type Database, type DbTransaction, withTransaction } from "../db/client.js";
 import {
+  auditEvents,
   categories,
   ledgerAccounts,
   postings,
+  stagedTransactions,
+  tags,
   transactionLegs,
   transactionTemplates,
   transactions,
@@ -59,9 +72,11 @@ import {
   type TransactionLegRow,
   type TransactionRow,
 } from "../db/schema.js";
-import { duplicate, notFound, staleVersion, validationError } from "./errors.js";
+import { conflict, duplicate, notFound, staleVersion, validationError } from "./errors.js";
 import { collectionFingerprint, decodeCursor, encodeCursor } from "./cursor.js";
 import {
+  assertRangeInOrder,
+  type Executor,
   auditedRow,
   canonicalDecimal,
   decimal,
@@ -86,15 +101,51 @@ import { type SortPlan, keysetAfter, ordered } from "./sorting.js";
 import {
   type AccountFreeze,
   accountFreeze,
+  NOTHING_FROZEN,
   assertAccountsWritable,
+  readAccountFreeze,
   ensureSystemAccount,
   findSystemAccount,
   postClosingBalance,
 } from "./accounts.js";
+import type { EntryCountedIn } from "../../shared/reconciliation.js";
+import {
+  accountDatesOf,
+  agreedAccountWarnings,
+  agreedBalanceWarnings,
+  countedInOf,
+} from "./agreed-balances.js";
+import { chunksOf, inBatches, type Reading, rehearse, writeRows } from "./batches.js";
 import { pruneOrphanedCategories, resolveDraftCategory } from "./categories.js";
 import { normalizeHumanName } from "../../shared/names.js";
+import { isPayee } from "./payee-sql.js";
 import { resolveCanonicalPayee } from "./payees.js";
 import { ledgerWrites } from "../metrics.js";
+import { draftAmount, EXTERNAL_KEY } from "./staged-sql.js";
+import {
+  assertTagsHere,
+  loadTags,
+  namesATag,
+  patchesTags,
+  patchTags,
+  pruneOrphanedTags,
+  resolveDraftTags,
+  settleTagPatch,
+  tagIdsIn,
+  type TagsHere,
+  tagsReleasedBy,
+} from "./tags.js";
+import {
+  auditedTransaction,
+  entriesWithPartsIn,
+  hasPartOn,
+  heldAccountIds,
+  legsByTransaction,
+  partAccountIds,
+  partLines,
+  partMoved,
+  type PartLine,
+} from "./transaction-legs.js";
 
 /**
  * A leg as it should end up, before it has a row. `id` names an existing leg;
@@ -103,8 +154,11 @@ import { ledgerWrites } from "../metrics.js";
 type LegSeed = {
   id?: string;
   categoryId: string | null;
+  accountId: string | null;
+  externalId: string | null;
   amount: string;
   note: string | null;
+  tagIds: string[] | null;
 };
 
 /**
@@ -128,23 +182,41 @@ type PreparedTransaction = {
 type PostingAccount = {
   id: string;
   currency: string;
+  /** What somebody calls it, for a refusal that has to say which one is in the way. */
+  name?: string;
 };
 
 export type TransactionView = ReturnType<typeof transactionView>;
+type WrittenTransaction = TransactionView & { warnings?: string[] };
 
+type AccountLabel = { id: string; name: string; currency: string };
 type CategoryLabel = { id: string; name: string; kind: string };
+type TagLabel = { id: string; name: string };
+
+/** Tags in the order they were typed, each spelled out. */
+const tagLabels = (ids: readonly string[] | null, named: ReadonlyMap<string, TagLabel>) =>
+  (ids ?? []).flatMap((id) => named.get(id) ?? []);
 
 /**
  * One leg as a reader sees it: the id it has to send back to keep editing that
- * same leg, and the category spelled out rather than referenced.
+ * same leg, and the category or the account spelled out rather than referenced.
  */
-function legView(leg: TransactionLegRow, category: CategoryLabel | null) {
+function legView(
+  leg: TransactionLegRow,
+  category: CategoryLabel | null,
+  account: AccountLabel | null,
+  tags: TagLabel[],
+) {
   return {
     id: leg.id,
     categoryId: leg.categoryId,
     category,
+    accountId: leg.accountId,
+    account,
+    externalId: leg.externalId,
     amount: canonicalDecimal(leg.amount),
     note: leg.note,
+    tags,
   };
 }
 
@@ -152,16 +224,19 @@ export type TransactionLegView = ReturnType<typeof legView>;
 
 function transactionView(
   row: TransactionRow,
-  sourceAccount?: { id: string; name: string; currency: string } | null,
-  destinationAccount?: { id: string; name: string; currency: string } | null,
+  sourceAccount?: AccountLabel | null,
+  destinationAccount?: AccountLabel | null,
   category?: CategoryLabel | null,
   legs: TransactionLegView[] = [],
+  joinId: string | null = null,
+  tags: TagLabel[] = [],
+  countedIn?: EntryCountedIn[],
 ) {
   // An origin is how a ledger recognizes an entry it was handed in a Simple
   // Balance file. No form or tool can act on it, so it is not part of what an
   // entry looks like to anybody, and a field published by accident is one a
   // later release could only take away behind a deprecation.
-  const { importOrigin: _importOrigin, ...shown } = row;
+  const { importOrigin: _importOrigin, tagIds: _tagIds, links, ...shown } = row;
   return {
     ...serializeRow(shown),
     sourceAmount: row.sourceAmount ? canonicalDecimal(row.sourceAmount) : null,
@@ -170,7 +245,11 @@ function transactionView(
     sourceAccount: sourceAccount ?? null,
     destinationAccount: destinationAccount ?? null,
     category: category ?? null,
+    tags,
+    links: links ?? [],
     legs,
+    joinId,
+    ...(countedIn ? { countedIn } : {}),
   };
 }
 
@@ -184,19 +263,23 @@ function transactionView(
 function legViews(
   legs: readonly TransactionLegRow[] | undefined,
   categoryMap: ReadonlyMap<string, CategoryLabel>,
+  accountMap: ReadonlyMap<string, AccountLabel>,
+  tagMap: ReadonlyMap<string, TagLabel>,
 ): TransactionLegView[] {
   if (!legs) return [];
   return legs
     .filter((leg) => !decimal(leg.amount).isZero())
-    .map((leg) => legView(leg, leg.categoryId ? (categoryMap.get(leg.categoryId) ?? null) : null));
+    .map((leg) =>
+      legView(
+        leg,
+        leg.categoryId ? (categoryMap.get(leg.categoryId) ?? null) : null,
+        leg.accountId ? (accountMap.get(leg.accountId) ?? null) : null,
+        tagLabels(leg.tagIds, tagMap),
+      ),
+    );
 }
 
-/**
- * What a draft naming an archived or missing account is told, kept as one
- * string because `stageCsv` predicts it for a whole file before any row reaches
- * this check, and its preview has to say what the stored rows will.
- */
-export const ACCOUNT_UNAVAILABLE =
+const ACCOUNT_UNAVAILABLE =
   "One or more of those accounts is archived or was not found. Choose an account you are using.";
 
 async function getOwnedAccounts(
@@ -204,13 +287,17 @@ async function getOwnedAccounts(
   actor: Actor,
   ids: string[],
   allowedArchivedIds: ReadonlySet<string> = new Set(),
-  preloaded?: ReadonlyMap<string, typeof ledgerAccounts.$inferSelect>,
+  preloaded?: ReadonlyMap<string, AccountReference>,
   freeze?: AccountFreeze,
+  // Which field of the entry named one, where more than its own accounts are
+  // asked about: a split has several, and "one of those" leaves somebody to try
+  // each part in turn.
+  fieldOf?: (id: string) => string | undefined,
 ) {
-  const rows = preloaded
+  const rows: AccountReference[] = preloaded
     ? [...new Set(ids)]
         .map((id) => preloaded.get(id))
-        .filter((row): row is typeof ledgerAccounts.$inferSelect => Boolean(row))
+        .filter((row): row is AccountReference => Boolean(row))
     : await tx
         .select()
         .from(ledgerAccounts)
@@ -225,11 +312,15 @@ async function getOwnedAccounts(
             isNull(ledgerAccounts.systemKind),
           ),
         );
-  if (
-    rows.length !== new Set(ids).size ||
-    rows.some((row) => row.archivedAt !== null && !allowedArchivedIds.has(row.id))
-  ) {
-    throw validationError(ACCOUNT_UNAVAILABLE);
+  const usable = new Set(
+    rows
+      .filter((row) => row.archivedAt === null || allowedArchivedIds.has(row.id))
+      .map((row) => row.id),
+  );
+  const missing = ids.find((id) => !usable.has(id));
+  if (missing !== undefined) {
+    const field = fieldOf?.(missing);
+    throw validationError(ACCOUNT_UNAVAILABLE, field ? { field } : undefined);
   }
   // Separately, and with its own sentence: "unavailable" is what an account
   // somebody else owns says, and a frozen account is one of theirs that they
@@ -286,6 +377,16 @@ type PrepareTransactionOptions = {
    * back and has no way to clear it — over an id nobody was changing.
    */
   storedTemplateId?: string | null;
+  /**
+   * The side the entry being rewritten is already on, from `heldSides`.
+   *
+   * Only for a rewrite that leaves the type and the categories alone, and only
+   * consulted where the categories do not settle it themselves. A category
+   * widened to cover both directions agrees with whichever one it is handed, so
+   * without this a refund filed before the widening came back as income the next
+   * time anybody corrected its notes.
+   */
+  heldSide?: OtherHalfKind;
 };
 
 /**
@@ -295,10 +396,19 @@ type PrepareTransactionOptions = {
  */
 const UNOPENED_ACCOUNT_ID = "00000000-0000-0000-0000-000000000000";
 
+/** As much of an account or a category as preparing an entry reads. */
+export type AccountReference = Pick<
+  typeof ledgerAccounts.$inferSelect,
+  "id" | "name" | "currency" | "archivedAt"
+>;
+export type CategoryReference = Pick<CategoryRow, "id" | "kind" | "archivedAt">;
+
 export type LedgerReferences = {
-  accounts: Map<string, typeof ledgerAccounts.$inferSelect>;
-  categories: Map<string, CategoryRow>;
+  accounts: ReadonlyMap<string, AccountReference>;
+  categories: ReadonlyMap<string, CategoryReference>;
   templateIds: ReadonlySet<string>;
+  /** Grows as a batch makes tags, so that the entries after the first find them. */
+  tags: TagsHere;
   /**
    * Which accounts a limited plan has put out of reach, read once here.
    *
@@ -307,6 +417,12 @@ export type LedgerReferences = {
    * per draft would be a whole-table read per row of an import.
    */
   freeze: AccountFreeze;
+  /**
+   * What looking for each counter-account came to, by `systemAccountKey`, for a
+   * batch that is only being checked: before a first entry there is none, and
+   * every row of a first file would ask again.
+   */
+  countersSeen?: Map<string, PostingAccount | null>;
 };
 
 /** Everything prepareTransaction would otherwise look up per draft. */
@@ -333,8 +449,10 @@ export async function loadLedgerReferences(
     accounts,
     categories: new Map(categoryRows.map((row) => [row.id, row])),
     templateIds: new Set(templateRows.map((row) => row.id)),
-    // From the rows already in hand rather than a fifth query.
+    tags: await loadTags(tx, actor),
+    // From the rows already in hand rather than a query of its own.
     freeze: await accountFreeze(tx, actor, accounts),
+    countersSeen: new Map(),
   };
 }
 
@@ -359,14 +477,18 @@ function counterAccount(
 /**
  * Which counter-account the non-account half of an entry posts to.
  *
- * The rule itself is `resolveEntrySide` in the shared contracts, because the
+ * The rule itself is `resolveOtherHalf` in the shared contracts, because the
  * browser previews it and this enforces it. All this adds is the refusal: the
- * form shows the sentence beside the field, and here it is a 422.
+ * form shows the sentence beside the field, and here it is a 422. Null for an
+ * entry that has no such half, whose every part is in an account.
  */
-function counterKindFor(type: EntryType, namedKinds: ReadonlySet<CategoryKind>): SystemAccountKind {
-  const side = resolveEntrySide(type, namedKinds);
-  if (!side.ok) throw validationError(side.message);
-  return side.counterKind;
+function counterKindFor(
+  draft: Extract<TransactionDraft, { type: EntryType }>,
+  namedKinds: ReadonlySet<CategoryKind>,
+): SystemAccountKind | null {
+  const half = resolveOtherHalf(draft, namedKinds);
+  if (!half.ok) throw validationError(half.message);
+  return half.kind;
 }
 
 /**
@@ -437,33 +559,79 @@ function assertLegsCoverTotal(draft: TransactionDraft, total: string) {
 }
 
 /**
- * The counter-account side of an entry, as one posting or as one per leg.
+ * The other side of an entry, as one posting or as one per leg.
  *
  * A split does not add a second record of the money; it cuts the side that was
  * already there into pieces. That is why nothing has to check that the pieces
  * add up: they are the postings the balance check already sums.
+ *
+ * A piece lands on income or expense, or on the account it names, by the same
+ * arithmetic: the entry balances whichever it is. `counter` is asked for only
+ * where a piece needs it, so an entry with no such piece opens no account.
  */
-function counterPostings(
+function otherSide(
   actor: Actor,
   draft: TransactionDraft,
-  accountId: string,
+  own: PostingAccount,
+  accounts: ReadonlyMap<string, PostingAccount>,
+  counter: () => PostingAccount,
   total: string,
-  currency: string,
-  sign: 1 | -1,
 ): PostingSeed[] {
-  const signed = (amount: string) => (sign === 1 ? decimal(amount) : decimal(amount).negated());
-  if (!draft.legs) return [posting(actor, accountId, signed(total), currency)];
+  const signed = (amount: string) =>
+    draft.type === "withdrawal" ? decimal(amount) : decimal(amount).negated();
+  if (!draft.legs) return [posting(actor, counter().id, signed(total), own.currency)];
   return draft.legs.map((leg, index) =>
-    posting(actor, accountId, signed(leg.amount), currency, index),
+    posting(
+      actor,
+      leg.accountId ? partAccount(own, accounts, leg.accountId, index).id : counter().id,
+      signed(leg.amount),
+      own.currency,
+      index,
+    ),
   );
 }
+
+/**
+ * The account one part of a split names, or why it may not name it.
+ *
+ * One currency through the whole entry, because a part is a share of the amount
+ * and an amount has one currency. Said about the part, because the same refusal
+ * is what moving the entry to an account in another currency meets, and what is
+ * in the way there is a part nobody was looking at.
+ */
+function partAccount(
+  own: PostingAccount,
+  accounts: ReadonlyMap<string, PostingAccount>,
+  id: string,
+  index: number,
+) {
+  const field = `legs.${index}.accountId`;
+  if (id === own.id) throw validationError(PART_NAMES_OWN_ACCOUNT, { field });
+  const account = accounts.get(id);
+  if (!account) throw validationError(ACCOUNT_UNAVAILABLE, { field });
+  if (account.currency !== own.currency) {
+    throw validationError(partInAnotherCurrency(account.name, account.currency, own.currency), {
+      field,
+      currency: own.currency,
+      accountCurrency: account.currency,
+    });
+  }
+  return account;
+}
+
+/** A list as it is stored: each thing in it once, and null rather than none. */
+const storedList = (values: readonly string[] | null | undefined) =>
+  values?.length ? [...new Set(values)] : null;
 
 function legSeeds(draft: TransactionDraft): LegSeed[] {
   return (draft.legs ?? []).map((leg) => ({
     ...(leg.id ? { id: leg.id } : {}),
     categoryId: leg.categoryId ?? null,
+    accountId: leg.accountId ?? null,
+    externalId: leg.externalId || null,
     amount: canonicalDecimal(leg.amount),
     note: leg.note ?? null,
+    tagIds: storedList(leg.tagIds),
   }));
 }
 
@@ -487,6 +655,9 @@ export function buildPreparedTransaction(
     templateId: draft.templateId ?? null,
     notes: draft.notes ?? null,
     externalId: draft.externalId ?? null,
+    adjustment: draft.type !== "transfer" && draft.adjustment === true,
+    tagIds: storedList(draft.tagIds),
+    links: storedList(draft.links),
   };
   const entries = (seeds: PostingSeed[]): PreparedPosting[] =>
     seeds.map((seed) => ({ ...seed, date: common.date }));
@@ -514,17 +685,18 @@ export function buildPreparedTransaction(
         // it the deposit would create money out of nothing. Income unless a
         // category says this is a refund, in which case it debits expense and
         // the spending it reverses goes down rather than income going up.
-        ...counterPostings(
+        ...otherSide(
           actor,
           draft,
-          counterAccount(
-            systemAccounts,
-            counterKindFor("deposit", namedKinds),
-            destination.currency,
-          ).id,
+          destination,
+          accountMap,
+          () =>
+            counterAccount(
+              systemAccounts,
+              counterKindFor(draft, namedKinds)!,
+              destination.currency,
+            ),
           draft.amount,
-          destination.currency,
-          -1,
         ),
       ]),
     };
@@ -549,21 +721,20 @@ export function buildPreparedTransaction(
       legs: legSeeds(draft),
       postings: entries([
         posting(actor, source.id, decimal(draft.amount).negated(), source.currency),
-        ...counterPostings(
+        ...otherSide(
           actor,
           draft,
-          counterAccount(systemAccounts, counterKindFor("withdrawal", namedKinds), source.currency)
-            .id,
+          source,
+          accountMap,
+          () => counterAccount(systemAccounts, counterKindFor(draft, namedKinds)!, source.currency),
           draft.amount,
-          source.currency,
-          1,
         ),
       ]),
     };
   }
 
   if (draft.fromAccountId === draft.toAccountId) {
-    throw validationError("Transfer accounts must be different");
+    throw validationError("Transfer accounts must be different", { field: "toAccountId" });
   }
   const source = accountMap.get(draft.fromAccountId);
   const destination = accountMap.get(draft.toAccountId);
@@ -605,6 +776,7 @@ export function buildPreparedTransaction(
       sourceCurrency: source.currency,
       destinationCurrency: destination.currency,
       effectiveRate,
+      destinationExternalId: draft.destinationExternalId ?? null,
       legCount: 0,
     },
     legs: [],
@@ -659,11 +831,21 @@ function transactionShapeColumns(values: typeof transactions.$inferInsert) {
     sourceCurrency: values.sourceCurrency ?? null,
     destinationCurrency: values.destinationCurrency ?? null,
     effectiveRate: values.effectiveRate ?? null,
+    // Part of the shape where the other reference is not, because only a
+    // transfer is on a second statement.
+    destinationExternalId: values.destinationExternalId ?? null,
     // Editing a split down to one category has to clear this, or the check
     // constraint holds the row to a shape it no longer has.
     legCount: values.legCount ?? 0,
+    // A transfer is never one, so an entry made into one stops being it.
+    adjustment: values.adjustment ?? false,
+    tagIds: values.tagIds ?? null,
+    links: values.links ?? null,
   };
 }
+
+/** Tags in an order of their own, because the order they were typed in is not a change. */
+const asSet = (ids: readonly string[] | null | undefined) => storedList(ids)?.sort() ?? null;
 
 /**
  * Whether saving this draft would leave the entry exactly as it is.
@@ -684,11 +866,12 @@ function changesNothing(
   beforeLegs: readonly TransactionLegRow[],
   prepared: PreparedTransaction,
 ) {
-  const next = {
-    ...transactionShapeColumns(prepared.transaction),
-    externalId: prepared.transaction.externalId ?? null,
-  };
-  const current = { ...transactionShapeColumns(before), externalId: before.externalId ?? null };
+  const compared = (entry: typeof transactions.$inferInsert) => ({
+    ...transactionShapeColumns(entry),
+    externalId: entry.externalId ?? null,
+    tagIds: asSet(entry.tagIds),
+  });
+  const [current, next] = [compared(before), compared(prepared.transaction)];
   if (!patchChangesNothing(current, next, ["sourceAmount", "destinationAmount", "effectiveRate"])) {
     return false;
   }
@@ -699,8 +882,11 @@ function changesNothing(
     return (
       leg.id === stored.id &&
       leg.categoryId === stored.categoryId &&
+      leg.accountId === stored.accountId &&
+      sameStoredValue(leg.externalId, stored.externalId) &&
       sameStoredValue(leg.amount, stored.amount, true) &&
-      sameStoredValue(leg.note, stored.note)
+      sameStoredValue(leg.note, stored.note) &&
+      sameStoredValue(asSet(leg.tagIds), asSet(stored.tagIds))
     );
   });
 }
@@ -723,16 +909,20 @@ async function resyncLegs(
   actor: Actor,
   transactionId: string,
   desired: readonly LegSeed[],
+  /** The legs it has, for a caller that knows: an entry just made has none. */
+  known?: readonly (typeof transactionLegs.$inferSelect)[],
 ): Promise<(string | null)[]> {
-  const existing = await tx
-    .select()
-    .from(transactionLegs)
-    .where(
-      and(
-        eq(transactionLegs.userId, actor.userId),
-        eq(transactionLegs.transactionId, transactionId),
-      ),
-    );
+  const existing =
+    known ??
+    (await tx
+      .select()
+      .from(transactionLegs)
+      .where(
+        and(
+          eq(transactionLegs.userId, actor.userId),
+          eq(transactionLegs.transactionId, transactionId),
+        ),
+      ));
   const byId = new Map(existing.map((leg) => [leg.id, leg]));
 
   const named = new Set<string>();
@@ -750,8 +940,11 @@ async function resyncLegs(
         .update(transactionLegs)
         .set({
           categoryId: leg.categoryId,
+          accountId: leg.accountId,
+          externalId: leg.externalId,
           amount: leg.amount,
           note: leg.note,
+          tagIds: leg.tagIds,
           ordinal,
           updatedAt: new Date(),
         })
@@ -765,8 +958,11 @@ async function resyncLegs(
         userId: actor.userId,
         transactionId,
         categoryId: leg.categoryId,
+        accountId: leg.accountId,
+        externalId: leg.externalId,
         amount: leg.amount,
         note: leg.note,
+        tagIds: leg.tagIds,
         ordinal,
       })
       .returning({ id: transactionLegs.id });
@@ -776,13 +972,21 @@ async function resyncLegs(
 
   const dropped = existing.filter((leg) => !named.has(leg.id) && !decimal(leg.amount).isZero());
   if (dropped.length) {
-    // The category goes with the amount. A leg worth nothing belongs to no
-    // category, and leaving the label behind would keep a foreign key on a
-    // category every screen already reports as unused, so it could never be
+    // What it named goes with the amount: the category, the account and that
+    // bank's reference, and the tags. A leg worth nothing belongs to none of
+    // them, and leaving one behind would keep a foreign key on a category or an
+    // account every screen already reports as unused, so it could never be
     // deleted and nothing on screen would say why.
     await tx
       .update(transactionLegs)
-      .set({ amount: "0", categoryId: null, updatedAt: new Date() })
+      .set({
+        amount: "0",
+        categoryId: null,
+        accountId: null,
+        externalId: null,
+        tagIds: null,
+        updatedAt: new Date(),
+      })
       .where(
         and(
           eq(transactionLegs.userId, actor.userId),
@@ -794,67 +998,6 @@ async function resyncLegs(
       );
   }
   return ids;
-}
-
-/**
- * A transaction as the audit log should record it: the row and its legs.
- *
- * The legs carry the categories a split went to, and relabeling one writes no
- * posting and touches no column on the transaction. An audit entry built from
- * the row alone therefore has an identical before and after for exactly the
- * change somebody is most likely to want to look up later.
- *
- * A zeroed leg is left out for the same reason it is left out everywhere else:
- * it is how a leg is removed, and a list of them is what the entry now says.
- */
-function auditedTransaction(row: TransactionRow, legs: readonly TransactionLegRow[]) {
-  const live = legs.filter((leg) => !decimal(leg.amount).isZero());
-  // Without the origin (`auditedRow`), as every snapshot of an entry or a
-  // staged row is.
-  const serialized = auditedRow(row)!;
-  if (!live.length) return serialized;
-  return {
-    ...serialized,
-    legs: live.map((leg) => ({
-      id: leg.id,
-      categoryId: leg.categoryId,
-      amount: canonicalDecimal(leg.amount),
-      note: leg.note,
-      ordinal: leg.ordinal,
-    })),
-  };
-}
-
-/**
- * Every transaction's legs, in display order, for a batch of transactions.
- *
- * One query for a page of rows rather than one per row: a mass edit over a
- * whole filter would otherwise issue a lookup per transaction to find out that
- * almost none of them are splits.
- */
-async function legsByTransaction(
-  db: Database | DbTransaction,
-  actor: Actor,
-  transactionIds: readonly string[],
-): Promise<Map<string, TransactionLegRow[]>> {
-  const byTransaction = new Map<string, TransactionLegRow[]>();
-  if (!transactionIds.length) return byTransaction;
-  const rows = await db
-    .select()
-    .from(transactionLegs)
-    .where(
-      and(
-        eq(transactionLegs.userId, actor.userId),
-        inArray(transactionLegs.transactionId, [...transactionIds]),
-      ),
-    )
-    .orderBy(transactionLegs.transactionId, transactionLegs.ordinal);
-  for (const row of rows) {
-    const legs = byTransaction.get(row.transactionId);
-    if (legs) legs.push(row);
-    else byTransaction.set(row.transactionId, [row]);
-  }
-  return byTransaction;
 }
 
 /** Stamp each prepared posting with the leg its index resolved to. */
@@ -890,6 +1033,7 @@ function withLegIds(
  * postings back restores it.
  *
  * The rows still sum to the current position, and the path there stays legible.
+ * What was added is handed back, being all that the change did to the books.
  */
 export async function repostTransaction(
   tx: DbTransaction,
@@ -957,7 +1101,7 @@ export async function repostTransaction(
       amount: canonicalDecimal(slot.amount),
       currency: slot.currency,
     }));
-  if (!rows.length) return false;
+  if (!rows.length) return rows;
   await tx.insert(postings).values(rows);
 
   // An archived account was closed out to zero, and this just posted into it.
@@ -972,7 +1116,110 @@ export async function repostTransaction(
       rows.map((row) => row.accountId),
     );
   }
-  return true;
+  return rows;
+}
+
+/**
+ * Which side of the books each of these entries was last posted on: income,
+ * spending, or the adjustments that are neither. Read from the postings, because
+ * the entry itself does not say and a category that covers both directions
+ * cannot.
+ *
+ * A live entry nets to something on one side only. A deleted one nets to
+ * nothing on every side it was ever on, so for that the last posting written is
+ * the answer: the reversal negates the side the entry was on when it went.
+ */
+export async function heldSides(
+  tx: DbTransaction,
+  actor: Actor,
+  transactionIds: readonly string[],
+) {
+  const sides = new Map<string, OtherHalfKind>();
+  if (!transactionIds.length) return sides;
+  const rows = await tx
+    .select({
+      transactionId: postings.transactionId,
+      kind: ledgerAccounts.systemKind,
+    })
+    .from(postings)
+    .innerJoin(
+      ledgerAccounts,
+      and(
+        eq(ledgerAccounts.userId, postings.userId),
+        eq(ledgerAccounts.id, postings.accountId),
+        inArray(ledgerAccounts.systemKind, [...otherHalfKinds]),
+      ),
+    )
+    .where(
+      and(eq(postings.userId, actor.userId), inArray(postings.transactionId, [...transactionIds])),
+    )
+    .groupBy(postings.transactionId, ledgerAccounts.systemKind)
+    // The last word wins the map below, so what is settled comes before what is
+    // not, and older before newer.
+    .orderBy(sql`sum(${postings.amount}) = 0 desc`, sql`max(${postings.createdAt})`);
+  for (const row of rows) {
+    if (row.transactionId) sides.set(row.transactionId, row.kind as OtherHalfKind);
+  }
+  return sides;
+}
+
+type Labels = {
+  type: string;
+  categoryId?: string | null;
+  legs?: readonly { categoryId?: string | null; accountId?: string | null }[];
+};
+
+/** The categories an entry names, its own and its legs', to compare two states of it. */
+const categoriesNamedBy = (entry: Labels) =>
+  JSON.stringify(
+    [...new Set([entry.categoryId, ...(entry.legs ?? []).map((leg) => leg.categoryId)])]
+      .filter((id) => id != null)
+      .sort(),
+  );
+
+/**
+ * Whether one state of an entry leaves the other on the side it is on. One with
+ * every part in an account is on neither, so it leaves nothing to keep, though
+ * it names the same no categories as an entry nobody filed.
+ */
+export const sameLabels = (before: Labels, after: Labels) =>
+  before.type === after.type &&
+  onlyMovesMoney(before) === onlyMovesMoney(after) &&
+  categoriesNamedBy(before) === categoriesNamedBy(after);
+
+/**
+ * Whether somebody gave a deleted entry another type or category since it was
+ * deleted, which is when the side it was deleted on stops being the answer.
+ *
+ * From its history, because an edit to a deleted entry posts nothing and so its
+ * postings cannot say. The time it was last written can say only that something
+ * was, and a note corrected or a payee merged is not a new category. A category
+ * merged into another is not either: a live entry keeps its side through one.
+ * Newest first by version rather than by the clock, back to the deletion.
+ */
+async function relabeledSinceDeleted(tx: DbTransaction, actor: Actor, id: string) {
+  const events = await tx
+    .select({
+      operation: auditEvents.operation,
+      before: auditEvents.before,
+      after: auditEvents.after,
+    })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.userId, actor.userId),
+        eq(auditEvents.entityType, "transaction"),
+        eq(auditEvents.entityId, id),
+      ),
+    )
+    .orderBy(sql`(${auditEvents.after} ->> 'version')::int desc nulls last`);
+  for (const event of events) {
+    const before = event.before as (Labels & { deletedAt?: string | null }) | null;
+    const after = event.after as Labels | null;
+    if (!before?.deletedAt || !after) return false;
+    if (event.operation !== "category_merge" && !sameLabels(before, after)) return true;
+  }
+  return false;
 }
 
 /**
@@ -1014,14 +1261,9 @@ export async function prepareTransaction(
   options: PrepareTransactionOptions = {},
 ): Promise<PreparedTransaction> {
   const draft = transactionDraftSchema.parse(draftInput);
-  const accountIds =
-    draft.type === "deposit"
-      ? [draft.toAccountId]
-      : draft.type === "withdrawal"
-        ? [draft.fromAccountId]
-        : [draft.fromAccountId, draft.toAccountId];
+  const accountIds = draftAccountIds(draft);
   await lockAccountReferences(tx, actor, accountIds);
-  if (draft.categoryId || draft.legs?.some((leg) => leg.categoryId)) {
+  if (draft.categoryId || draft.legs?.some((leg) => leg.categoryId) || namesATag(draft)) {
     await lockCategoryNamespace(tx, actor);
   }
   await lockPayeeNamespace(tx, actor);
@@ -1037,6 +1279,10 @@ export async function prepareTransaction(
     options.allowedArchivedAccountIds,
     options.references?.accounts,
     freeze,
+    (id) => {
+      const part = draft.legs?.findIndex((leg) => leg.accountId === id) ?? -1;
+      return part < 0 ? undefined : `legs.${part}.accountId`;
+    },
   );
 
   // Every category the entry names, whether it names one or one per leg. The
@@ -1072,20 +1318,26 @@ export async function prepareTransaction(
     namedKinds.add(category.kind);
   }
 
+  if (tagIdsIn(draft).length) {
+    assertTagsHere(draft, options.references?.tags ?? (await loadTags(tx, actor)));
+  }
+
+  // An entry nobody is recategorizing keeps the side it is on, unless one of
+  // its categories says otherwise. One that was an adjustment has no such side
+  // to keep: it is one still, or somebody has just said it is not.
+  const heldSide = categorySide(options.heldSide);
+  if (heldSide && ![...namedKinds].some((kind) => kind !== "both")) {
+    namedKinds.add(heldSide);
+  }
+
   // Resolve the counter-accounts this entry needs before building it, so the
   // postings can be assembled without further database access.
   const systemAccounts: SystemAccountMap = new Map();
   const needed: { kind: SystemAccountKind; currency: string }[] = [];
-  if (draft.type === "deposit") {
-    needed.push({
-      kind: counterKindFor("deposit", namedKinds),
-      currency: accountMap.get(draft.toAccountId)!.currency,
-    });
-  } else if (draft.type === "withdrawal") {
-    needed.push({
-      kind: counterKindFor("withdrawal", namedKinds),
-      currency: accountMap.get(draft.fromAccountId)!.currency,
-    });
+  if (draft.type !== "transfer") {
+    const kind = counterKindFor(draft, namedKinds);
+    const own = draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId;
+    if (kind) needed.push({ kind, currency: accountMap.get(own)!.currency });
   } else {
     const from = accountMap.get(draft.fromAccountId)!.currency;
     const to = accountMap.get(draft.toAccountId)!.currency;
@@ -1094,15 +1346,15 @@ export async function prepareTransaction(
       needed.push({ kind: "exchange", currency: to });
     }
   }
+  const seen = options.references?.countersSeen ?? new Map<string, PostingAccount | null>();
   for (const { kind, currency } of needed) {
-    const account =
-      options.systemAccounts === "lookup"
-        ? ((await findSystemAccount(tx, actor, kind, currency)) ?? {
-            id: UNOPENED_ACCOUNT_ID,
-            currency,
-          })
-        : await ensureSystemAccount(tx, actor, kind, currency);
-    systemAccounts.set(systemAccountKey(kind, currency), account);
+    const key = systemAccountKey(kind, currency);
+    if (options.systemAccounts !== "lookup") {
+      systemAccounts.set(key, await ensureSystemAccount(tx, actor, kind, currency));
+      continue;
+    }
+    if (!seen.has(key)) seen.set(key, (await findSystemAccount(tx, actor, kind, currency)) ?? null);
+    systemAccounts.set(key, seen.get(key) ?? { id: UNOPENED_ACCOUNT_ID, currency });
   }
 
   // A template id carries no foreign key, so ownership is checked here. Without
@@ -1130,6 +1382,48 @@ export async function prepareTransaction(
   );
 }
 
+/** An entry prepared from what it says already, on accounts and categories archived since or not. */
+const prepareAsStored = (
+  tx: DbTransaction,
+  actor: Actor,
+  row: TransactionRow,
+  legs: readonly TransactionLegRow[],
+  options: Pick<PrepareTransactionOptions, "heldSide" | "freeze">,
+) =>
+  prepareTransaction(tx, actor, transactionToDraft(row, legs), {
+    ...options,
+    storedTemplateId: row.templateId,
+    allowedArchivedAccountIds: new Set(heldAccountIds(row, legs)),
+    allowedArchivedCategoryIds: new Set(
+      [row.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
+        (categoryId): categoryId is string => categoryId !== null,
+      ),
+    ),
+  });
+
+/**
+ * Appends what a live entry's postings lack of what it says, and hands back
+ * what was added: nothing at all for one that is right. No label or leg is
+ * written.
+ *
+ * Nothing counts as frozen here. A plan closes an account to changes somebody
+ * makes to what it holds, and this makes none: it puts back what the entry has
+ * said all along.
+ */
+export async function repostAsStored(
+  tx: DbTransaction,
+  actor: Actor,
+  row: TransactionRow,
+  legs: readonly TransactionLegRow[],
+) {
+  const prepared = await prepareAsStored(tx, actor, row, legs, {
+    heldSide: (await heldSides(tx, actor, [row.id])).get(row.id),
+    freeze: NOTHING_FROZEN,
+  });
+  const legIds = prepared.legs.map((leg) => leg.id ?? null);
+  return repostTransaction(tx, actor, row.id, withLegIds(prepared.postings, legIds, row.id));
+}
+
 export async function createTransactionWithinTx(
   tx: DbTransaction,
   actor: Actor,
@@ -1146,13 +1440,21 @@ export async function createTransactionWithinTx(
   // the file's transactions into and closes again before it commits. A frozen
   // account is refused all the same, because a freeze is about a place on a
   // plan and an archive is not, and nothing here lets one through.
+  //
+  // `references` is this ledger's records read once for a batch. A category
+  // made for this draft by name is not among them, so such a draft is looked up
+  // on its own.
+  //
+  // `storedTemplateId` is the template a waiting row already named, which may
+  // have been deleted while it waited (`templateHeldBy` in `staging.ts`).
   options: {
-    freeze?: AccountFreeze;
+    references?: LedgerReferences;
     importOrigin?: string | null;
     allowArchived?: { accounts: ReadonlySet<string>; categories: ReadonlySet<string> };
+    storedTemplateId?: string;
   } = {},
 ) {
-  // A named category becomes a real one here rather than inside
+  // A named category or tag becomes a real one here rather than inside
   // prepareTransaction, which is also how a staged row is checked and must
   // stay free of side effects.
   //
@@ -1162,11 +1464,19 @@ export async function createTransactionWithinTx(
   // lock ahead of them is the one path that could deadlock against every other
   // write.
   await lockAccountReferences(tx, actor, draftAccountIds(input));
-  const draft = await resolveDraftCategory(tx, actor, input);
+  const draft = await resolveDraftTags(
+    tx,
+    actor,
+    await resolveDraftCategory(tx, actor, input),
+    options.references?.tags,
+  );
+  const named = input.categoryName ?? input.legs?.some((leg) => leg.categoryName);
   const prepared = await prepareTransaction(tx, actor, draft, {
-    freeze: options.freeze,
+    freeze: options.references?.freeze,
+    references: named ? undefined : options.references,
     allowedArchivedAccountIds: options.allowArchived?.accounts,
     allowedArchivedCategoryIds: options.allowArchived?.categories,
+    storedTemplateId: options.storedTemplateId,
   });
   const importOrigin = options.importOrigin ?? null;
   await assertDuplicateAllowed(tx, actor, draft, allowDuplicate, undefined, importOrigin);
@@ -1174,7 +1484,7 @@ export async function createTransactionWithinTx(
     .insert(transactions)
     .values({ ...prepared.transaction, importOrigin })
     .returning();
-  const legIds = await resyncLegs(tx, actor, created.id, prepared.legs);
+  const legIds = await resyncLegs(tx, actor, created.id, prepared.legs, []);
   await tx.insert(postings).values(withLegIds(prepared.postings, legIds, created.id));
   await writeAudit(tx, actor, {
     entityType: "transaction",
@@ -1187,6 +1497,13 @@ export async function createTransactionWithinTx(
   });
   return created;
 }
+
+/** Everything an entry has posted, which for one just written is what it does to the books. */
+export const postingsOf = (tx: DbTransaction, actor: Actor, transactionId: string) =>
+  tx
+    .select()
+    .from(postings)
+    .where(and(eq(postings.userId, actor.userId), eq(postings.transactionId, transactionId)));
 
 export async function createTransaction(
   actor: Actor,
@@ -1201,9 +1518,9 @@ export async function createTransaction(
     allowDuplicate,
   };
   let replayed = false;
-  const written = await withTransaction(transaction, async (tx) => {
+  const written = await withTransaction(transaction, async (tx): Promise<WrittenTransaction> => {
     await lockIdempotencyKey(tx, actor, "transaction.create", idempotencyKey);
-    const existing = await getIdempotent<TransactionView>(
+    const existing = await getIdempotent<WrittenTransaction>(
       tx,
       actor,
       "transaction.create",
@@ -1221,7 +1538,10 @@ export async function createTransaction(
       "create",
       allowDuplicate,
     );
-    const view = await hydrateTransaction(tx, actor, created);
+    const view = {
+      ...(await hydrateTransaction(tx, actor, created)),
+      ...(await agreedBalanceWarnings(tx, actor, await postingsOf(tx, actor, created.id))),
+    };
     await setIdempotent(tx, actor, "transaction.create", idempotencyKey, idempotencyPayload, view);
     return view;
   });
@@ -1232,35 +1552,42 @@ export async function createTransaction(
   // The retry is counted separately, as `idempotency_replays_total`, which is
   // the question it actually answers.
   //
-  // A caller that supplied its own transaction — every MCP write does — has not
-  // committed by the time this returns: the transport still has an idempotency
-  // record to write and the commit itself to survive. So the count is deferred
-  // to whoever owns the transaction, keyed on the transaction object rather
-  // than queued in the module, which is what makes it safe under concurrency.
+  // A caller that supplied its own transaction has not committed by the time
+  // this returns. So the count is deferred to whoever owns it, keyed on the
+  // transaction object rather than queued in the module, which is what makes it
+  // safe under concurrency.
   if (!replayed) countAfterCommit(transaction, () => ledgerWrites.inc({ operation: "create" }));
   return written;
 }
 
 /**
- * Names for a whole page of rows in two queries rather than two per row.
+ * The join each of these entries came out of, which is what undoing it names.
+ */
+async function joinIdsOf(tx: DbTransaction, actor: Actor, ids: readonly string[]) {
+  const rows = await tx
+    .select({ id: stagedTransactions.id, entryId: stagedTransactions.committedTransactionId })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        inArray(stagedTransactions.committedTransactionId, [...ids]),
+      ),
+    )
+    .orderBy(stagedTransactions.updatedAt, stagedTransactions.id);
+  return new Map(rows.map((row) => [row.entryId, row.id]));
+}
+
+/**
+ * Names for a whole page of rows in one query for each kind of name.
  *
- * hydrateTransaction is right for the one row a write returns. Mapping it over
- * a page is not: the rows are read inside one transaction, so they share a
+ * Asking per row would be a query each: the rows are read inside one transaction, so they share a
  * single connection and the lookups run one after another rather than at once.
  * A fifty-row page meant a hundred sequential round trips to say what fifty
  * accounts and categories are called.
  */
 async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: TransactionRow[]) {
   if (!rows.length) return [];
-  const accountIds = [
-    ...new Set(
-      rows.flatMap((row) =>
-        [row.sourceAccountId, row.destinationAccountId].filter((value): value is string =>
-          Boolean(value),
-        ),
-      ),
-    ),
-  ];
   // One query for the legs of the whole page, folded into the same category
   // lookup the rows already needed, so a page of splits costs no more round
   // trips than a page without one.
@@ -1269,6 +1596,12 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
     actor,
     rows.filter((row) => row.legCount > 0).map((row) => row.id),
   );
+  const accountIds = [
+    ...new Set([
+      ...rows.flatMap((row) => [row.sourceAccountId, row.destinationAccountId]),
+      ...partAccountIds([...legs.values()].flat()),
+    ]),
+  ].filter((value): value is string => Boolean(value));
   const categoryIds = [
     ...new Set(
       [
@@ -1278,6 +1611,10 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
     ),
   ];
 
+  const tagIds = [
+    ...new Set([...rows, ...[...legs.values()].flat()].flatMap((labeled) => labeled.tagIds ?? [])),
+  ];
+
   const accountRows = accountIds.length
     ? await tx
         .select({
@@ -1295,59 +1632,35 @@ async function hydrateTransactions(tx: DbTransaction, actor: Actor, rows: Transa
         .where(and(eq(categories.userId, actor.userId), inArray(categories.id, categoryIds)))
     : [];
 
+  const tagRows = tagIds.length
+    ? await tx
+        .select({ id: tags.id, name: tags.name })
+        .from(tags)
+        .where(and(eq(tags.userId, actor.userId), inArray(tags.id, tagIds)))
+    : [];
+
   const accountMap = new Map(accountRows.map((account) => [account.id, account]));
   const categoryMap = new Map(categoryRows.map((category) => [category.id, category]));
+  const tagMap = new Map(tagRows.map((tag) => [tag.id, tag]));
+  const ids = rows.map((row) => row.id);
+  const joins = await joinIdsOf(tx, actor, ids);
+  const countedIn = await countedInOf(tx, actor, ids, { besidesDay: true });
   return rows.map((row) =>
     transactionView(
       row,
       row.sourceAccountId ? accountMap.get(row.sourceAccountId) : null,
       row.destinationAccountId ? accountMap.get(row.destinationAccountId) : null,
       row.categoryId ? categoryMap.get(row.categoryId) : undefined,
-      legViews(legs.get(row.id), categoryMap),
+      legViews(legs.get(row.id), categoryMap, accountMap, tagMap),
+      joins.get(row.id),
+      tagLabels(row.tagIds, tagMap),
+      countedIn.get(row.id),
     ),
   );
 }
 
-async function hydrateTransaction(tx: DbTransaction, actor: Actor, row: TransactionRow) {
-  const accountIds = [row.sourceAccountId, row.destinationAccountId].filter(
-    (value): value is string => Boolean(value),
-  );
-  const accountRows = accountIds.length
-    ? await tx
-        .select({
-          id: ledgerAccounts.id,
-          name: ledgerAccounts.name,
-          currency: ledgerAccounts.currency,
-        })
-        .from(ledgerAccounts)
-        .where(and(eq(ledgerAccounts.userId, actor.userId), inArray(ledgerAccounts.id, accountIds)))
-    : [];
-  const accountMap = new Map(accountRows.map((account) => [account.id, account]));
-  const legs = row.legCount
-    ? ((await legsByTransaction(tx, actor, [row.id])).get(row.id) ?? [])
-    : [];
-  const categoryIds = [
-    ...new Set(
-      [row.categoryId, ...legs.map((leg) => leg.categoryId)].filter((value): value is string =>
-        Boolean(value),
-      ),
-    ),
-  ];
-  const categoryRows = categoryIds.length
-    ? await tx
-        .select({ id: categories.id, name: categories.name, kind: categories.kind })
-        .from(categories)
-        .where(and(eq(categories.userId, actor.userId), inArray(categories.id, categoryIds)))
-    : [];
-  const categoryMap = new Map(categoryRows.map((category) => [category.id, category]));
-  return transactionView(
-    row,
-    row.sourceAccountId ? accountMap.get(row.sourceAccountId) : null,
-    row.destinationAccountId ? accountMap.get(row.destinationAccountId) : null,
-    row.categoryId ? categoryMap.get(row.categoryId) : undefined,
-    legViews(legs, categoryMap),
-  );
-}
+const hydrateTransaction = async (tx: DbTransaction, actor: Actor, row: TransactionRow) =>
+  (await hydrateTransactions(tx, actor, [row]))[0]!;
 
 export async function getTransaction(actor: Actor, id: string) {
   return getDb().transaction(async (tx) => {
@@ -1362,22 +1675,76 @@ export async function getTransaction(actor: Actor, id: string) {
 }
 
 /**
+ * The amount a row shows in the list it is in, so that an order by amount is
+ * the order of the figures on screen.
+ *
+ * On its own that is what left an account, or what arrived where nothing did. A
+ * list of one account shows a transfer into it at what that account received,
+ * and a loan payment at the part that reached the loan; a list of one category
+ * shows a split at that category's share. Read from the legs and not from what
+ * they posted, because a deleted entry is shown at what it was and has posted
+ * nothing.
+ */
+function shownAmount({ accountId, categoryId }: { accountId?: string; categoryId?: string }): SQL {
+  const whole = accountId
+    ? sql`case
+          when ${transactions.destinationAccountId} = ${accountId}::uuid
+            then ${transactions.destinationAmount}
+          when ${transactions.sourceAccountId} = ${accountId}::uuid
+            then ${transactions.sourceAmount}
+          else (
+            select abs(sum(l.amount)) from transaction_leg l
+            where l.user_id = ${transactions.userId}
+              and l.transaction_id = ${transactions.id}
+              and l.account_id = ${accountId}::uuid
+          ) end`
+    : sql`coalesce(${transactions.sourceAmount}, ${transactions.destinationAmount})`;
+  if (!categoryId) return whole;
+  return sql`coalesce((
+    select sum(l.amount) from transaction_leg l
+    where l.user_id = ${transactions.userId}
+      and l.transaction_id = ${transactions.id}
+      and l.category_id = ${categoryId}::uuid
+      and l.amount <> 0
+  ), ${whole})`;
+}
+
+/**
+ * What a cursor is issued under. An order by amount depends on what the list is
+ * of, which it did not when 0.2.2 issued one as "amount", so that name still
+ * means the order it had then: a walk begun on that release ends in the order it
+ * began in, rather than skipping rows part-way or being refused.
+ */
+const cursorKey = (query: { sort: string; accountId?: string; categoryId?: string }) =>
+  query.sort === "amount" && (query.accountId || query.categoryId) ? "amount-shown" : query.sort;
+
+/**
  * The orderings the transaction list offers, one per column it shows.
  *
  * Account and category are reached through another table, so they order by a
  * correlated lookup and cannot be resumed by a keyset cursor. The rest sit on
  * the row itself and can.
  */
-function transactionSortPlan(
-  sort: TransactionSortField,
-  direction: SortDirection,
-): SortPlan<TransactionRow> {
+function transactionSortPlan({
+  sort,
+  direction,
+  accountId,
+  categoryId,
+}: {
+  sort: TransactionSortField;
+  direction: SortDirection;
+  accountId?: string;
+  categoryId?: string;
+}): SortPlan<TransactionRow> {
   const id = sql`${transactions.id}`;
   const tie = ordered(id, direction);
   const resumable = (expression: SQL, parseCursorValue?: (value: string) => void) => ({
     orderBy: [ordered(expression, direction), tie],
     keyset: keysetAfter(expression, id, direction),
-    sortValue: expression,
+    // In SQL of its own, because drizzle takes the table's name off a column it
+    // finds at the top of what a select reads, and "id" inside a subquery is
+    // then the subquery's.
+    sortValue: sql`${expression}`,
     cursorValue: (row: TransactionRow & { cursorSort?: unknown }) => String(row.cursorSort),
     parseCursorValue,
   });
@@ -1393,10 +1760,8 @@ function transactionSortPlan(
     case "payee":
       return resumable(sql`lower(${transactions.payee})`);
     case "amount":
-      // The magnitude the row shows: a deposit records only a destination
-      // amount, everything else records a source amount.
       return resumable(
-        sql`coalesce(${transactions.sourceAmount}, ${transactions.destinationAmount})`,
+        shownAmount({ accountId, categoryId }),
         // Compared against numeric(44,18).
         (value) => {
           decimalStringSchema.parse(value);
@@ -1412,23 +1777,22 @@ function transactionSortPlan(
           )
       )`);
     case "category":
-      // A split names several categories, so this sorts it under the first of
-      // them alphabetically. The min is not only about the order: a scalar
-      // subquery handed several rows is a hard runtime error, not a wrong
-      // answer, so a list sorted by category would break outright on the first
-      // split without it.
+      // A split names several categories and sorts under the one its row shows,
+      // which is its largest share's, and the first entered of two alike. One
+      // whose largest share is unfiled reads "Uncategorized" and sorts there.
+      // Money that went to an account is no category's share.
       return paged(sql`(
-        select min(lower(c.name)) from category c
+        select lower(c.name) from category c
         where c.user_id = ${transactions.userId}
-          and (
-            c.id = ${transactions.categoryId}
-            or c.id in (
-              select l.category_id from transaction_leg l
-              where l.user_id = ${transactions.userId}
-                and l.transaction_id = ${transactions.id}
-                and l.amount <> 0
-            )
-          )
+          and c.id = case when ${transactions.legCount} = 0 then ${transactions.categoryId} else (
+            select l.category_id from transaction_leg l
+            where l.user_id = ${transactions.userId}
+              and l.transaction_id = ${transactions.id}
+              and l.amount <> 0
+              and l.account_id is null
+            order by l.amount desc, l.ordinal
+            limit 1
+          ) end
       )`);
     default:
       // Compared against a date column.
@@ -1454,7 +1818,7 @@ export async function listAllTransactions(
 ): Promise<TransactionView[]> {
   const query = listQuerySchema.parse(queryInput);
   const filters = transactionFilterConditions(actor, query);
-  const plan = transactionSortPlan(query.sort, query.direction);
+  const plan = transactionSortPlan(query);
   if (!plan.keyset || !plan.cursorValue) {
     throw validationError("This sort order cannot be exported.", {
       sort: query.sort,
@@ -1508,7 +1872,8 @@ export async function listTransactions(
   // before any cursor or page window narrows it.
   const filters = transactionFilterConditions(actor, query);
   const conditions = [...filters];
-  const plan = transactionSortPlan(query.sort, query.direction);
+  let plan = transactionSortPlan(query);
+  let key = cursorKey(query);
   if (query.cursor) {
     if (!plan.keyset) {
       throw validationError("This sort order pages by number rather than by cursor.", {
@@ -1516,16 +1881,20 @@ export async function listTransactions(
       });
     }
     const cursor = decodeCursor(query.cursor, {
-      key: query.sort,
+      key: [key, query.sort],
       direction: query.direction,
       filters: collectionFingerprint(query),
     });
+    if (cursor.key !== key) {
+      key = cursor.key;
+      plan = transactionSortPlan({ sort: query.sort, direction: query.direction });
+    }
     try {
       plan.parseCursorValue?.(cursor.sort);
     } catch {
       throw validationError("This page marker cannot be read. Start again from the first page.");
     }
-    conditions.push(plan.keyset(cursor.sort, cursor.id));
+    conditions.push(plan.keyset!(cursor.sort, cursor.id));
   }
 
   const db = getDb();
@@ -1565,7 +1934,7 @@ export async function listTransactions(
     nextCursor:
       hasMore && last && plan.cursorValue
         ? encodeCursor({
-            key: query.sort,
+            key,
             direction: query.direction,
             sort: plan.cursorValue(last),
             id: last.id,
@@ -1588,7 +1957,28 @@ export async function listTransactions(
   };
 }
 
+/** Whether an entry reached one of these accounts through a part of its split. */
+const inSomePart = (actor: Actor, accountIds: readonly string[]) =>
+  accountIds.length
+    ? sql`${transactions.id} = any(${entriesWithPartsIn(
+        actor,
+        sql.join(
+          accountIds.map((id) => sql`${id}::uuid`),
+          sql`, `,
+        ),
+      )})`
+    : undefined;
+
 function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter) {
+  assertRangeInOrder(query);
+  // A report counts a part on the account its entry is on, with its own tags and
+  // the entry's. Read any wider, a figure's link opened entries it left out.
+  const filed = Boolean(query.categoryId || query.uncategorized);
+  const filedPart = query.categoryId
+    ? sql`and l.category_id = ${query.categoryId}`
+    : query.uncategorized
+      ? sql`and l.category_id is null and l.account_id is null`
+      : sql.empty();
   const conditions: SQL[] = [eq(transactions.userId, actor.userId)];
   if (!query.includeDeleted) conditions.push(isNull(transactions.deletedAt));
   if (query.start) conditions.push(sql`${transactions.date} >= ${query.start}::date`);
@@ -1611,17 +2001,64 @@ function transactionFilterConditions(actor: Actor, query: BulkTransactionFilter)
       )!,
     );
   }
+  if (query.uncategorized) {
+    // What the reports call Uncategorized: a split with an unfiled part, and an
+    // entry with no parts at all, which is what null says here, unless it is a
+    // balance adjustment, which is waiting for nobody. A part in an account is
+    // not unfiled either, because there is nothing to file. The legs with an
+    // amount are asked rather than `leg_count`, as everywhere a selection for a
+    // mass edit rests on the answer.
+    conditions.push(
+      ne(transactions.type, "transfer"),
+      isNull(transactions.categoryId),
+      sql`coalesce((
+        select bool_or(l.category_id is null and l.account_id is null) from transaction_leg l
+        where l.user_id = ${transactions.userId}
+          and l.transaction_id = ${transactions.id}
+          and l.amount <> 0
+      ), not ${transactions.adjustment})`,
+    );
+  }
   if (query.templateId) conditions.push(eq(transactions.templateId, query.templateId));
   if (query.payee) {
-    conditions.push(
-      sql`lower(regexp_replace(trim(normalize(${transactions.payee}, NFKC)), '\\s+', ' ', 'g')) = ${normalizeHumanName(query.payee)}`,
-    );
+    conditions.push(isPayee(transactions.payee, query.payee));
   }
   if (query.accountId) {
     conditions.push(
       or(
         eq(transactions.sourceAccountId, query.accountId),
         eq(transactions.destinationAccountId, query.accountId),
+        filed ? undefined : inSomePart(actor, [query.accountId]),
+      )!,
+    );
+  }
+  if (query.accountIds) {
+    conditions.push(
+      or(
+        inArray(transactions.sourceAccountId, query.accountIds),
+        inArray(transactions.destinationAccountId, query.accountIds),
+        filed ? undefined : inSomePart(actor, query.accountIds),
+      )!,
+    );
+  }
+  if (query.tagIds) {
+    // An exists for the reason the category's is: a receipt with the tag on two
+    // of its parts is one row, and one toward a mass edit's count.
+    const wanted = sql`array[${sql.join(
+      query.tagIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )}]`;
+    conditions.push(
+      or(
+        sql`${transactions.tagIds} && ${wanted}`,
+        sql`exists (
+          select 1 from transaction_leg l
+          where l.user_id = ${transactions.userId}
+            and l.transaction_id = ${transactions.id}
+            and l.tag_ids && ${wanted}
+            and l.amount <> 0
+            ${filedPart}
+        )`,
       )!,
     );
   }
@@ -1751,14 +2188,37 @@ export async function getBulkTransactionSelection(
 ): Promise<BulkTransactionSelectionSnapshot> {
   const parsed = bulkTransactionFilterSelectionRequestSchema.parse(input);
   const rows = await selectBulkFilterRows(getDb(), actor, parsed);
+  const { frozen } = await readAccountFreeze(actor);
+  // Nothing is frozen on most deployments, and then no part can be in one.
+  const legs = frozen.size
+    ? await legsByTransaction(
+        getDb(),
+        actor,
+        rows.filter((row) => row.legCount > 0).map((row) => row.id),
+      )
+    : new Map<string, TransactionLegRow[]>();
+  const closed = new Set<string>();
+  let frozenCount = 0;
+  for (const row of rows) {
+    const held = heldAccountIds(row, legs.get(row.id)).filter((id) => frozen.has(id));
+    if (held.length) frozenCount += 1;
+    for (const id of held) closed.add(id);
+  }
   return bulkTransactionSelectionSnapshotSchema.parse({
     count: rows.length,
     fingerprint: selectionFingerprint(rows),
     ...(await bulkSelectionSummaryFor(getDb(), actor, rows)),
+    frozenCount,
+    frozenAccounts: [...closed].map((id) => ({ id, name: frozen.get(id)! })),
+    accountDates: await accountDatesOf(
+      getDb(),
+      actor,
+      rows.map((row) => row.id),
+    ),
   });
 }
 
-function applyBulkPatch(
+export function applyBulkPatch(
   row: TransactionRow,
   patch: BulkTransactionPatch,
   legs: readonly TransactionLegRow[] = [],
@@ -1770,7 +2230,19 @@ function applyBulkPatch(
     });
   }
 
-  const current = transactionToDraft(row, legs);
+  const current = patchTags(transactionToDraft(row, legs), patch);
+  if ((current.tagIds?.length ?? 0) > MAX_ENTRY_TAGS) {
+    throw validationError(
+      `That would put more than ${MAX_ENTRY_TAGS} tags on the ${row.payee} transaction of ${row.date}. Take some off it first, or leave it out.`,
+      {
+        transactionId: row.id,
+        payee: row.payee,
+        date: row.date,
+        limit: MAX_ENTRY_TAGS,
+        fields: ["addTagIds", "addTagNames"],
+      },
+    );
+  }
   // A split already says which categories the money went to, one per leg, so
   // there is no single category to set it to and no honest way to guess which
   // leg was meant. Changing the type is refused from the other end: flipping
@@ -1784,11 +2256,23 @@ function applyBulkPatch(
       fields: ["categoryId", "type"],
     });
   }
+  if (patch.accountId && current.legs?.some((leg) => leg.accountId === patch.accountId)) {
+    throw validationError(
+      `Part of the ${row.payee} transaction of ${row.date} is already in that account, and a transaction cannot be on an account and have a part in it. Leave that one out, or change its split first.`,
+      { transactionId: row.id, payee: row.payee, date: row.date, fields: ["accountId"] },
+    );
+  }
   const common = {
     date: patch.date ?? current.date,
     payee: patch.payee ?? current.payee,
     description: patch.description !== undefined ? patch.description : current.description,
-    categoryId: patch.categoryId !== undefined ? patch.categoryId : current.categoryId,
+    // A transfer files under no category and its form shows none, so one put on
+    // it here could be neither seen nor taken off, and it stopped the category
+    // being deleted. Left as it was; clearing still reaches one that has it.
+    categoryId:
+      patch.categoryId === undefined || (row.type === "transfer" && patch.categoryId !== null)
+        ? current.categoryId
+        : patch.categoryId,
     notes: patch.notes !== undefined ? patch.notes : current.notes,
     externalId: current.externalId,
     // Provenance, and a mass edit is not a reason to lose it. Carried here
@@ -1797,7 +2281,14 @@ function applyBulkPatch(
     // those two branches drop.
     templateId: current.templateId,
     legs: current.legs,
+    tagIds: current.tagIds,
+    // Named only where the edit is being described; one being written has none.
+    tagNames: current.tagNames,
+    links: current.links,
   };
+  // An adjustment stays one whichever way it runs, and only the two types that
+  // have a side to put it on can hold it.
+  const adjustment = current.type === "transfer" ? undefined : current.adjustment;
 
   if (!patch.type) {
     if (current.type === "deposit") {
@@ -1805,6 +2296,7 @@ function applyBulkPatch(
         type: "deposit",
         toAccountId: patch.accountId ?? current.toAccountId,
         amount: current.amount,
+        adjustment,
         ...common,
       };
     }
@@ -1813,6 +2305,7 @@ function applyBulkPatch(
         type: "withdrawal",
         fromAccountId: patch.accountId ?? current.fromAccountId,
         amount: current.amount,
+        adjustment,
         ...common,
       };
     }
@@ -1839,26 +2332,28 @@ function applyBulkPatch(
         type: "deposit",
         toAccountId: accountId,
         amount,
+        adjustment,
         ...common,
       }
     : {
         type: "withdrawal",
         fromAccountId: accountId,
         amount,
+        adjustment,
         ...common,
       };
 }
 
+/** Every account a draft would touch: the ones it is on, and the ones its parts name. */
 function draftAccountIds(draft: TransactionDraft) {
-  return draft.type === "deposit"
-    ? [draft.toAccountId]
-    : draft.type === "withdrawal"
-      ? [draft.fromAccountId]
-      : [draft.fromAccountId, draft.toAccountId];
+  if (draft.type === "transfer") return [draft.fromAccountId, draft.toAccountId];
+  const own = draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId;
+  return [own, ...partAccountIds(draft.legs)];
 }
 
 type BulkEditPlan = {
   before: TransactionRow;
+  legs: readonly TransactionLegRow[];
   draft: TransactionDraft;
   prepared: PreparedTransaction;
   unchanged: boolean;
@@ -1879,6 +2374,9 @@ function assertExpectedFilterSnapshot(
   }
 }
 
+const bulkSelectionSize = (selection: BulkTransactionEditInput["selection"]) =>
+  selection.mode === "ids" ? selection.items.length : selection.expectedCount;
+
 function normalizedBulkSelection(selection: BulkTransactionEditInput["selection"]) {
   if (selection.mode === "ids") {
     return {
@@ -1892,7 +2390,7 @@ function normalizedBulkSelection(selection: BulkTransactionEditInput["selection"
   };
 }
 
-async function selectBulkSnapshot(
+export async function selectBulkSnapshot(
   tx: DbTransaction,
   actor: Actor,
   selection: BulkTransactionEditInput["selection"],
@@ -1933,44 +2431,90 @@ async function selectBulkSnapshot(
   return rows;
 }
 
+/** Which rows of a selection a batch is part of, and the keys its rows have taken. */
+type BulkEditClaims = {
+  selected: ReadonlySet<string>;
+  // The origin rides beside the id, so two entries a Simple Balance file
+  // brought from two separate commits — which share a key exactly when they
+  // look alike — are not refused as one entry twice (`findDuplicate`).
+  byKey: Map<string, BulkEditClaim>;
+};
+type BulkEditClaim = { origin: string | null; moved: boolean; row: AlikeRow };
+
+type AlikeRow = {
+  id: string;
+  date: string;
+  payee: string;
+  amount: string;
+  currency: string;
+};
+
+/** The row, or what was joined into it (`said`): half of a transfer, or a part's own line. */
+const alikeRow = (
+  row: TransactionRow,
+  said: Pick<TransactionDraft, "type" | "date" | "payee"> & { amount?: string } = row,
+): AlikeRow => {
+  const arrived = row.sourceAmount === null || (said.type === "deposit" && row.destinationAmount);
+  return {
+    id: row.id,
+    date: said.date,
+    payee: said.payee,
+    // A line joined to one part of a split is for that part and not for the
+    // whole, and a split has one currency.
+    amount: canonicalDecimal(
+      row.type !== "transfer" && said.amount !== undefined
+        ? said.amount
+        : (arrived ? row.destinationAmount : row.sourceAmount)!,
+    ),
+    currency: (arrived ? row.destinationCurrency : row.sourceCurrency)!,
+  };
+};
+
 async function assertBulkDuplicatesAllowed(
   tx: DbTransaction,
   actor: Actor,
   plans: readonly BulkEditPlan[],
   allowDuplicates: boolean,
+  { selected: selectedIds, byKey: selectedByKey }: BulkEditClaims,
 ) {
-  const selectedIds = new Set(plans.map((plan) => plan.before.id));
-  // The origin rides beside the id, so two entries a Simple Balance file
-  // brought from two separate commits — which share a key exactly when they
-  // look alike — are not refused as one entry twice (`findDuplicate`).
-  const selectedByKey = new Map<string, { id: string; origin: string | null }>();
-  for (const plan of plans) {
-    if (plan.before.deletedAt !== null) continue;
-    for (const key of transactionDuplicateKeys(plan.draft)) {
-      const seen = selectedByKey.get(key);
-      const repeats = seen && !importOriginsDiffer(seen.origin, plan.before.importOrigin);
-      if (repeats && !allowDuplicates) {
-        throw duplicate("Two selected transactions appear to be duplicates", {
-          transactionId: plan.before.id,
-          duplicateOfSelectedId: seen.id,
-        });
-      }
-      if (!seen) {
-        selectedByKey.set(key, { id: plan.before.id, origin: plan.before.importOrigin });
+  const writtenDates = new Set<string>();
+  for (const { before, legs, draft } of plans) {
+    if (before.deletedAt !== null) continue;
+    const { claims, repeats } = duplicateClaims(draft);
+    // Asked only of a row whose money or payee this changes, as an edit of one
+    // row asks it (`updateTransaction`). Two that were alike before are not
+    // made duplicates by a note on either.
+    const moved = comparedBy(transactionToDraft(before, legs)).join() !== comparedBy(draft).join();
+    const seen = repeats
+      .map((key) => selectedByKey.get(key))
+      .find(
+        (held) =>
+          held !== undefined &&
+          (moved || held.moved) &&
+          !importOriginsDiffer(held.origin, before.importOrigin),
+      );
+    const row = alikeRow(before, draft);
+    if (seen && !allowDuplicates) {
+      throw duplicate("Two selected transactions appear to be duplicates", {
+        transactionId: before.id,
+        duplicateOfSelectedId: seen.row.id,
+        rows: [row, seen.row],
+      });
+    }
+    for (const key of claims) {
+      const held = selectedByKey.get(key);
+      if (!held || (moved && !held.moved)) {
+        selectedByKey.set(key, { row, origin: before.importOrigin, moved });
       }
     }
+    // Every duplicate key begins with the draft's own date, so a row on any
+    // other date cannot collide with any of these plans. Narrowing to the dates
+    // being written is therefore exact rather than a heuristic, and it turns a
+    // read of the whole ledger into an indexed read of the days it touches.
+    if (moved) writtenDates.add(draft.date);
   }
-  if (allowDuplicates || !selectedByKey.size) return;
+  if (allowDuplicates || !writtenDates.size) return;
 
-  // Every duplicate key begins with the draft's own date, so a row on any other
-  // date cannot collide with any of these plans. Narrowing to the dates being
-  // written is therefore exact rather than a heuristic, and it turns a read of
-  // the whole ledger into an indexed read of the days it touches.
-  const writtenDates = [
-    ...new Set(
-      plans.filter((plan) => plan.before.deletedAt === null).map((plan) => plan.draft.date),
-    ),
-  ];
   const activeRows = await tx
     .select()
     .from(transactions)
@@ -1978,26 +2522,437 @@ async function assertBulkDuplicatesAllowed(
       and(
         eq(transactions.userId, actor.userId),
         isNull(transactions.deletedAt),
-        inArray(transactions.date, writtenDates),
+        inArray(transactions.date, [...writtenDates]),
       ),
     )
     .orderBy(transactions.id);
-  for (const row of activeRows) {
-    if (selectedIds.has(row.id)) continue;
-    const collided = transactionDuplicateKeys(transactionToDraft(row))
+  const refuseAlike = (row: AlikeRow, keys: readonly string[], origin: string | null) => {
+    const collided = keys
       .map((key) => selectedByKey.get(key))
       .find(
-        (seen): seen is { id: string; origin: string | null } =>
-          seen !== undefined && !importOriginsDiffer(seen.origin, row.importOrigin),
+        (seen) =>
+          seen?.moved && seen.row.id !== row.id && !importOriginsDiffer(seen.origin, origin),
       );
     if (collided) {
       throw duplicate("A selected transaction matches another transaction", {
-        transactionId: collided.id,
+        transactionId: collided.row.id,
         duplicateOfId: row.id,
+        rows: [collided.row, row],
       });
     }
+  };
+  const others = activeRows.filter((row) => !selectedIds.has(row.id));
+  // Only a split has parts, and only for what they put on another account.
+  const legsOf = await legsByTransaction(
+    tx,
+    actor,
+    others.filter((row) => row.legCount > 0).map((row) => row.id),
+  );
+  for (const row of others) {
+    refuseAlike(
+      alikeRow(row),
+      duplicateClaims(transactionToDraft(row, legsOf.get(row.id))).repeats,
+      row.importOrigin,
+    );
+  }
+  // And the halves that went into a transfer, which say a day and a payee that
+  // no entry does (`findDuplicate`). The transfer may be selected itself: an
+  // edit of it leaves the half as it was.
+  const halves = await tx
+    .select({ half: stagedTransactions, entry: transactions })
+    .from(stagedTransactions)
+    .innerJoin(
+      transactions,
+      and(
+        eq(transactions.userId, stagedTransactions.userId),
+        eq(transactions.id, stagedTransactions.committedTransactionId),
+      ),
+    )
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        inArray(sql`${stagedTransactions.draft} ->> 'date'`, [...writtenDates]),
+        stillHoldsTheHalf(actor.userId),
+        isNull(transactions.deletedAt),
+      ),
+    )
+    .orderBy(stagedTransactions.id);
+  for (const { half, entry } of halves) {
+    const said = half.draft as TransactionDraft;
+    const whole = { ...transactionToDraft(entry), date: said.date, payee: said.payee };
+    refuseAlike(
+      alikeRow(entry, said),
+      [...transactionDuplicateKeys(said), transactionHeuristicDuplicateKey(whole)],
+      half.importOrigin,
+    );
   }
 }
+
+type SelectedTransaction = { id: string; version: number };
+
+/** What a bulk result says about its selection, settled before any of it is written. */
+async function describeBulkSelection(
+  tx: DbTransaction,
+  actor: Actor,
+  selection: BulkTransactionEditInput["selection"],
+  patch: BulkTransactionPatch | null,
+) {
+  const rows = await selectBulkSnapshot(tx, actor, selection);
+  if (!rows.length) throw validationError("Select at least one transaction");
+  const refs = rows.map(({ id, version }): SelectedTransaction => ({ id, version }));
+  return {
+    rows,
+    refs,
+    summary: {
+      selectionCount: rows.length,
+      selectionFingerprint: selectionFingerprint(rows),
+      ...(await bulkSelectionSummaryFor(tx, actor, rows)),
+      ...(await agreedAccountWarnings(tx, actor, { ids: refs.map((ref) => ref.id) }, patch)),
+    },
+  };
+}
+
+/** The transactions a batch names, each still at the version it was selected at. */
+async function selectedTransactions(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  lockRows = false,
+) {
+  const query = tx
+    .select()
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, actor.userId),
+        inArray(
+          transactions.id,
+          refs.map((ref) => ref.id),
+        ),
+      ),
+    )
+    .orderBy(transactions.id);
+  const rows = lockRows ? await query.for("update") : await query;
+  const found = new Map(rows.map((row) => [row.id, row]));
+  for (const { id, version } of refs) {
+    const row = found.get(id);
+    if (row?.version !== version) {
+      throw staleVersion({ id, ...(row ? { currentVersion: row.version } : {}) });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Every account a batch touches, held before its rows go in one at a time. A
+ * row that has changed is refused in its turn and not here.
+ */
+async function holdAccountsOf(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  onto?: string,
+) {
+  const ids = refs.map((ref) => ref.id);
+  const rows = await tx
+    .select()
+    .from(transactions)
+    .where(and(eq(transactions.userId, actor.userId), inArray(transactions.id, ids)));
+  const legs = await legsByTransaction(tx, actor, ids);
+  await lockAccountReferences(tx, actor, [
+    ...rows.flatMap((row) => heldAccountIds(row, legs.get(row.id))),
+    ...(onto ? [onto] : []),
+  ]);
+}
+
+/**
+ * A category running against an entry's direction makes it a refund, which
+ * moves the other half of it from income to expense or back. That is a
+ * decision about what happened, and made across a filtered selection it
+ * would move money between the two counter-accounts for rows nobody looked
+ * at. Refused for the same reason a bulk edit will not flatten a split: not
+ * because it cannot be done, but because it cannot be done silently.
+ *
+ * The check covers both halves of the pair: a patched category against
+ * each row's direction, and a patched direction against each row's
+ * *retained* category. It used to run only when the patch named a
+ * category, so `patch: { type: "withdrawal" }` over deposits that carry
+ * income categories flipped every one into a refund with no refusal — the
+ * identical reversal the categoryId branch exists to stop, arriving
+ * through the other field.
+ */
+export function assertNoneBecomeRefunds(
+  rows: readonly { type: TransactionType; kinds: readonly CategoryKind[] }[],
+  patch: { categoryId?: string | null; type?: EntryType },
+  what = "transactions",
+) {
+  if (!patch.categoryId && patch.type === undefined) return;
+  const reversed = rows.filter((row) => row.kinds.some((kind) => reversesEntry(row.type, kind)));
+  if (!reversed.length) return;
+  throw validationError(
+    patch.categoryId
+      ? `That category runs against the direction of ${reversed.length} of these ${what}, which would make each one a refund. Change those individually.`
+      : `That direction runs against the category on ${reversed.length} of these ${what}, which would make each one a refund. Change those individually.`,
+    {
+      fields: [patch.categoryId ? "categoryId" : "type"],
+      reversedCount: reversed.length,
+    },
+  );
+}
+
+/** The direction and the category each row would have, for the check above. */
+const asPatched = (
+  rows: readonly TransactionRow[],
+  patch: BulkTransactionPatch,
+  references: LedgerReferences,
+) =>
+  rows.map((row) => {
+    const categoryId = patch.categoryId ?? row.categoryId;
+    const kind = categoryId ? references.categories.get(categoryId)?.kind : undefined;
+    return { type: patch.type ?? row.type, kinds: kind ? [kind] : [] };
+  });
+
+/** What one batch of the edit would write, or with `write` is about to. */
+async function planBulkEdits(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  { patch: asked, allowDuplicates }: BulkTransactionEditInput,
+  claims: BulkEditClaims,
+  write: boolean,
+) {
+  const snapshotRows = await selectedTransactions(tx, actor, refs);
+  const snapshotLegs = await legsByTransaction(
+    tx,
+    actor,
+    snapshotRows.map((row) => row.id),
+  );
+  const snapshotDrafts = snapshotRows.map((row) => ({
+    row,
+    draft: applyBulkPatch(row, asked, snapshotLegs.get(row.id)),
+  }));
+
+  const editedAccountIds = snapshotDrafts.flatMap(({ row, draft }) => [
+    ...heldAccountIds(row, snapshotLegs.get(row.id)),
+    ...draftAccountIds(draft),
+  ]);
+  await lockAccountReferences(tx, actor, editedAccountIds);
+  // Both ends of the move, and the whole request or none of it.
+  const freeze = await accountFreeze(tx, actor);
+  const onto = asked.accountId;
+  assertAccountsWritable(
+    freeze,
+    editedAccountIds,
+    // No row left out makes an account they are all moved to a usable one.
+    onto && freeze.frozen.has(onto) ? undefined : "transactions",
+  );
+  // A split row carries its categories on the legs, with `categoryId` null
+  // on both the row and the draft — so the legs are part of the question,
+  // exactly as `lockStagedDraftReferences` already reads them for staged
+  // rows. Missing them here skipped this lock, and `prepareTransaction`
+  // then took it per row *after* the payee lock below: the ABBA inversion
+  // the ordering comment in helpers.ts exists to prevent.
+  if (
+    patchesTags(asked) ||
+    snapshotDrafts.some(
+      ({ row, draft }) =>
+        Boolean(row.categoryId || draft.categoryId) ||
+        draft.legs?.some((leg) => leg.categoryId) ||
+        namesATag(draft),
+    )
+  ) {
+    await lockCategoryNamespace(tx, actor);
+  }
+  await lockPayeeNamespace(tx, actor);
+  await lockTransactionDuplicateKeys(
+    tx,
+    actor,
+    snapshotDrafts.filter(({ row }) => row.deletedAt === null).map(({ draft }) => draft),
+  );
+
+  // Under the locks, and the rows themselves held where they are about to be
+  // written.
+  const rows = write ? await selectedTransactions(tx, actor, refs, true) : snapshotRows;
+  const legsOf = write
+    ? await legsByTransaction(
+        tx,
+        actor,
+        rows.map((row) => row.id),
+      )
+    : snapshotLegs;
+  // Read once for the whole batch. A mass edit changes no account, no
+  // category and no template, so what prepareTransaction would look up per
+  // row cannot change underneath the loop, and looking it up per row was
+  // three round trips each for an answer already in hand.
+  const references = await loadLedgerReferences(tx, actor);
+  const patch = await settleTagPatch(tx, actor, asked, references.tags, write);
+  assertNoneBecomeRefunds(asPatched(rows, patch, references), patch);
+  const sides = await heldSides(
+    tx,
+    actor,
+    rows.map((row) => row.id),
+  );
+
+  const plans: BulkEditPlan[] = [];
+  for (const before of rows) {
+    const legs = legsOf.get(before.id) ?? [];
+    const draft = applyBulkPatch(before, patch, legs);
+    const prepared = await prepareTransaction(tx, actor, draft, {
+      references,
+      storedTemplateId: before.templateId,
+      heldSide: sameLabels(transactionToDraft(before, legs), draft)
+        ? sides.get(before.id)
+        : undefined,
+      allowedArchivedAccountIds: new Set(heldAccountIds(before, legs)),
+      // A category archived since the entry was written still has to be
+      // allowed through, or a mass date change fails on a split whose
+      // categories were cleaned up months ago.
+      allowedArchivedCategoryIds: new Set(
+        [before.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
+          (id): id is string => id !== null,
+        ),
+      ),
+      // Only a batch that is about to post opens a counter-account.
+      ...(write ? {} : { systemAccounts: "lookup" as const }),
+    });
+    if (patch.accountId && before.type !== "transfer") {
+      const previousCurrency =
+        before.type === "deposit" ? before.destinationCurrency : before.sourceCurrency;
+      const targetCurrency =
+        draft.type === "deposit"
+          ? prepared.transaction.destinationCurrency
+          : prepared.transaction.sourceCurrency;
+      if (previousCurrency !== targetCurrency) {
+        throw validationError(
+          "Bulk account changes must keep the transaction's existing currency",
+          {
+            transactionId: before.id,
+            previousCurrency,
+            targetCurrency,
+          },
+        );
+      }
+    }
+    plans.push({
+      before,
+      legs,
+      prepared,
+      draft: { ...draft, payee: prepared.transaction.payee },
+      // A row the patch leaves exactly as it was is not written, the way a
+      // single unchanged save is not: setting a category on a hundred rows
+      // that forty already had bumped all hundred, and every form holding
+      // one of the forty went stale over nothing.
+      unchanged: changesNothing(before, legs, prepared),
+    });
+  }
+  // Every one, changed or not: a selected row is looked for here and not among
+  // the rest of the books, and one the patch leaves alone is still in them.
+  await assertBulkDuplicatesAllowed(tx, actor, plans, allowDuplicates, claims);
+  return plans;
+}
+
+const bulkEditItem = ({ before, draft, unchanged }: BulkEditPlan) => ({
+  id: before.id,
+  previousVersion: before.version,
+  nextVersion: unchanged ? before.version : before.version + 1,
+  type: draft.type,
+  date: draft.date,
+  payee: draft.payee,
+});
+
+async function writeBulkEdits(tx: DbTransaction, actor: Actor, plans: readonly BulkEditPlan[]) {
+  const changing = plans.filter((plan) => !plan.unchanged);
+  const now = new Date();
+  const updatedRows: TransactionRow[] = [];
+  for (const { before, prepared } of changing) {
+    const [updated] = await tx
+      .update(transactions)
+      .set({
+        ...transactionShapeColumns(prepared.transaction),
+        externalId: before.externalId,
+        version: before.version + 1,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(transactions.id, before.id),
+          eq(transactions.userId, actor.userId),
+          eq(transactions.version, before.version),
+        ),
+      )
+      .returning();
+    if (!updated) throw staleVersion({ id: before.id });
+    updatedRows.push(updated);
+  }
+
+  for (const { before, prepared } of changing) {
+    const legIds = await resyncLegs(tx, actor, before.id, prepared.legs);
+    // A deleted row keeps its labels editable and its ledger void.
+    await repostTransaction(
+      tx,
+      actor,
+      before.id,
+      before.deletedAt ? [] : withLegIds(prepared.postings, legIds, before.id),
+    );
+  }
+  const editedLegs = await legsByTransaction(
+    tx,
+    actor,
+    changing.map((plan) => plan.before.id),
+  );
+  // One insert for the batch rather than one per row. They land in this
+  // transaction either way, so a round trip each bought nothing.
+  await writeAuditMany(
+    tx,
+    actor,
+    changing.map(({ before, legs }, index) => ({
+      entityType: "transaction",
+      entityId: before.id,
+      operation: "bulk_update",
+      before: auditedTransaction(before, legs),
+      after: auditedTransaction(updatedRows[index]!, editedLegs.get(before.id) ?? []),
+    })),
+  );
+
+  // The same rule the single-row edit applies, which this path did not: a
+  // category every one of these rows has just moved off, and that nothing else
+  // uses, goes with the edit. Recategorizing a hundred rows one at a time
+  // cleared the category behind them; doing it in one request left it standing.
+  // A batch at a time is right too: rows still to come count as uses.
+  await pruneOrphanedCategories(
+    tx,
+    actor,
+    changing.flatMap(({ before, legs }, index) =>
+      categoriesReleasedBy(
+        { categoryId: before.categoryId, legs },
+        {
+          categoryId: updatedRows[index]!.categoryId,
+          legs: editedLegs.get(before.id) ?? [],
+        },
+      ),
+    ),
+  );
+  await pruneOrphanedTags(
+    tx,
+    actor,
+    changing.flatMap(({ before, legs }, index) =>
+      tagsReleasedBy(
+        { ...before, legs },
+        { ...updatedRows[index]!, legs: editedLegs.get(before.id) ?? [] },
+      ),
+    ),
+  );
+}
+
+type BulkItem = ReturnType<typeof bulkEditItem>;
+
+/**
+ * The first two hundred of a filtered selection, which nobody named row by row,
+ * and every row of one that was named.
+ */
+const shownItems = (mode: BulkTransactionEditInput["selection"]["mode"], items: BulkItem[]) =>
+  mode === "filter" ? items.slice(0, 200) : items;
 
 export async function bulkEditTransactions(
   actor: Actor,
@@ -2005,324 +2960,189 @@ export async function bulkEditTransactions(
   transaction?: DbTransaction,
 ): Promise<BulkTransactionEditResult> {
   const parsed = bulkTransactionEditSchema.parse(input);
-  const idempotencyPayload = {
-    selection: normalizedBulkSelection(parsed.selection),
-    patch: parsed.patch,
-    allowDuplicates: parsed.allowDuplicates,
+  const { selection, patch, allowDuplicates } = parsed;
+  const total = bulkSelectionSize(selection);
+
+  const settle = async (read: Reading, divided: boolean) => {
+    const { rows, refs, summary } = await read(async (tx) => {
+      const described = await describeBulkSelection(tx, actor, selection, patch);
+      const ids = described.refs.map((ref) => ref.id);
+      const legs = await legsByTransaction(tx, actor, ids);
+      const references = await loadLedgerReferences(tx, actor);
+      const settled = await settleTagPatch(tx, actor, patch, references.tags, false);
+      // For its refusals of a transfer, a split and too many tags, over the
+      // whole selection.
+      for (const row of described.rows) applyBulkPatch(row, settled, legs.get(row.id));
+      assertNoneBecomeRefunds(asPatched(described.rows, patch, references), patch);
+      return described;
+    });
+    const items: BulkItem[] = [];
+    let changing = 0;
+    if (divided || parsed.dryRun) {
+      const claims: BulkEditClaims = {
+        selected: new Set(rows.map((row) => row.id)),
+        byKey: new Map(),
+      };
+      for (const chunk of chunksOf(refs)) {
+        const plans = await read((tx) => planBulkEdits(tx, actor, chunk, parsed, claims, false));
+        items.push(...plans.map(bulkEditItem));
+        changing += plans.filter((plan) => !plan.unchanged).length;
+      }
+    }
+    return { refs, summary, items: shownItems(selection.mode, items), changing };
   };
 
-  let editReplayed = false;
-  const edited = await withTransaction(transaction, async (tx) => {
-    if (!parsed.dryRun) {
-      await lockIdempotencyKey(tx, actor, "transaction.bulk_edit", parsed.idempotencyKey);
-      const existing = await getIdempotent<BulkTransactionEditResult>(
-        tx,
-        actor,
-        "transaction.bulk_edit",
-        parsed.idempotencyKey,
-        idempotencyPayload,
-      );
-      if (existing) {
-        editReplayed = true;
-        return bulkTransactionEditResultSchema.parse(existing);
-      }
-    }
-
-    const snapshotRows = await selectBulkSnapshot(tx, actor, parsed.selection);
-    if (!snapshotRows.length) {
-      throw validationError("Select at least one transaction");
-    }
-    const snapshotFingerprint = selectionFingerprint(snapshotRows);
-    const snapshotLegs = await legsByTransaction(
-      tx,
-      actor,
-      snapshotRows.map((row) => row.id),
-    );
-    const snapshotDrafts = snapshotRows.map((row) => ({
-      row,
-      draft: applyBulkPatch(row, parsed.patch, snapshotLegs.get(row.id)),
-    }));
-
-    const editedAccountIds = snapshotDrafts.flatMap(({ row, draft }) => [
-      ...[row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-      ...draftAccountIds(draft),
-    ]);
-    await lockAccountReferences(tx, actor, editedAccountIds);
-    // Both ends of the move, and the whole request or none of it.
-    assertAccountsWritable(await accountFreeze(tx, actor), editedAccountIds);
-    // A split row carries its categories on the legs, with `categoryId` null
-    // on both the row and the draft — so the legs are part of the question,
-    // exactly as `lockStagedDraftReferences` already reads them for staged
-    // rows. Missing them here skipped this lock, and `prepareTransaction`
-    // then took it per row *after* the payee lock below: the ABBA inversion
-    // the ordering comment in helpers.ts exists to prevent.
-    if (
-      snapshotDrafts.some(
-        ({ row, draft }) =>
-          Boolean(row.categoryId || draft.categoryId) || draft.legs?.some((leg) => leg.categoryId),
-      )
-    ) {
-      await lockCategoryNamespace(tx, actor);
-    }
-    await lockPayeeNamespace(tx, actor);
-    await lockTransactionDuplicateKeys(
-      tx,
-      actor,
-      snapshotDrafts.filter(({ row }) => row.deletedAt === null).map(({ draft }) => draft),
-    );
-
-    const snapshotIds = snapshotRows.map((row) => row.id);
-    const lockedRows = await tx
-      .select()
-      .from(transactions)
-      .where(and(eq(transactions.userId, actor.userId), inArray(transactions.id, snapshotIds)))
-      .orderBy(transactions.id)
-      .for("update");
-    const lockedFingerprint = selectionFingerprint(lockedRows);
-    if (lockedRows.length !== snapshotRows.length || lockedFingerprint !== snapshotFingerprint) {
-      throw staleVersion({
-        expectedCount: snapshotRows.length,
-        currentCount: lockedRows.length,
-        expectedFingerprint: snapshotFingerprint,
-        currentFingerprint: lockedFingerprint,
-      });
-    }
-    if (parsed.selection.mode === "filter") {
-      assertExpectedFilterSnapshot(parsed.selection, lockedRows);
-      const currentFilterRows = await selectBulkFilterRows(tx, actor, parsed.selection);
-      assertExpectedFilterSnapshot(parsed.selection, currentFilterRows);
-    }
-
-    const plans: BulkEditPlan[] = [];
-    const lockedLegs = await legsByTransaction(
-      tx,
-      actor,
-      lockedRows.map((row) => row.id),
-    );
-    // Read once for the whole selection. A mass edit changes no account, no
-    // category and no template, so what prepareTransaction would look up per
-    // row cannot change underneath the loop, and looking it up per row was
-    // three round trips each for an answer already in hand.
-    const references = await loadLedgerReferences(tx, actor);
-    // A category running against an entry's direction makes it a refund, which
-    // moves the other half of it from income to expense or back. That is a
-    // decision about what happened, and made across a filtered selection it
-    // would move money between the two counter-accounts for rows nobody looked
-    // at. Refused for the same reason a bulk edit will not flatten a split: not
-    // because it cannot be done, but because it cannot be done silently.
-    // The check covers both halves of the pair: a patched category against
-    // each row's direction, and a patched direction against each row's
-    // *retained* category. It used to run only when the patch named a
-    // category, so `patch: { type: "withdrawal" }` over deposits that carry
-    // income categories flipped every one into a refund with no refusal — the
-    // identical reversal the categoryId branch exists to stop, arriving
-    // through the other field.
-    const patchedKind = parsed.patch.categoryId
-      ? references.categories.get(parsed.patch.categoryId)?.kind
-      : undefined;
-    if (patchedKind !== undefined || parsed.patch.type !== undefined) {
-      const reversed = lockedRows.filter((row) => {
-        const kind =
-          patchedKind ??
-          (row.categoryId ? references.categories.get(row.categoryId)?.kind : undefined);
-        return kind !== undefined && reversesEntry(parsed.patch.type ?? row.type, kind);
-      });
-      if (reversed.length > 0) {
-        throw validationError(
-          patchedKind !== undefined
-            ? `That category runs against the direction of ${reversed.length} of these transactions, which would make each one a refund. Change those individually.`
-            : `That direction runs against the category on ${reversed.length} of these transactions, which would make each one a refund. Change those individually.`,
-          {
-            fields: [patchedKind !== undefined ? "categoryId" : "type"],
-            reversedCount: reversed.length,
-          },
-        );
-      }
-    }
-    for (const before of lockedRows) {
-      const legs = lockedLegs.get(before.id) ?? [];
-      const draft = applyBulkPatch(before, parsed.patch, legs);
-      const existingAccountIds = new Set(
-        [before.sourceAccountId, before.destinationAccountId].filter((id): id is string =>
-          Boolean(id),
-        ),
-      );
-      const prepared = await prepareTransaction(tx, actor, draft, {
-        references,
-        storedTemplateId: before.templateId,
-        allowedArchivedAccountIds: existingAccountIds,
-        // A category archived since the entry was written still has to be
-        // allowed through, or a mass date change fails on a split whose
-        // categories were cleaned up months ago.
-        allowedArchivedCategoryIds: new Set(
-          [before.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
-            (id): id is string => id !== null,
-          ),
-        ),
-      });
-      const canonicalPayee = prepared.transaction.payee;
-      if (parsed.patch.accountId && before.type !== "transfer") {
-        const previousCurrency =
-          before.type === "deposit" ? before.destinationCurrency : before.sourceCurrency;
-        const targetCurrency =
-          draft.type === "deposit"
-            ? prepared.transaction.destinationCurrency
-            : prepared.transaction.sourceCurrency;
-        if (previousCurrency !== targetCurrency) {
-          throw validationError(
-            "Bulk account changes must keep the transaction's existing currency",
-            {
-              transactionId: before.id,
-              previousCurrency,
-              targetCurrency,
-            },
-          );
-        }
-      }
-      plans.push({
-        before,
-        prepared,
-        draft: { ...draft, payee: canonicalPayee },
-        // A row the patch leaves exactly as it was is not written, the way a
-        // single unchanged save is not: setting a category on a hundred rows
-        // that forty already had bumped all hundred, and every form holding
-        // one of the forty went stale over nothing.
-        unchanged: changesNothing(before, legs, prepared),
-      });
-    }
-    const changing = plans.filter((plan) => !plan.unchanged);
-
-    await assertBulkDuplicatesAllowed(tx, actor, changing, parsed.allowDuplicates);
-
-    const plannedItems = plans.map(({ before, draft, unchanged }) => ({
-      id: before.id,
-      previousVersion: before.version,
-      nextVersion: unchanged ? before.version : before.version + 1,
-      type: draft.type,
-      date: draft.date,
-      payee: draft.payee,
-    }));
-    const visibleItems =
-      parsed.selection.mode === "filter" ? plannedItems.slice(0, 200) : plannedItems;
-    const baseResult = {
-      updatedCount: changing.length,
+  const answer = (
+    { summary }: Pick<Awaited<ReturnType<typeof settle>>, "summary">,
+    items: BulkItem[],
+    updatedCount: number,
+  ) =>
+    bulkTransactionEditResultSchema.parse({
+      updatedCount,
       dryRun: parsed.dryRun,
-      selectionCount: plans.length,
-      selectionFingerprint: snapshotFingerprint,
-      ...(await bulkSelectionSummaryFor(tx, actor, lockedRows)),
-      itemsTruncated: visibleItems.length !== plannedItems.length,
-      items: visibleItems,
-    };
-    if (parsed.dryRun) {
-      return bulkTransactionEditResultSchema.parse(baseResult);
-    }
-
-    const now = new Date();
-    const updatedRows: TransactionRow[] = [];
-    for (const { before, prepared } of changing) {
-      const values = prepared.transaction;
-      const [updated] = await tx
-        .update(transactions)
-        .set({
-          ...transactionShapeColumns(values),
-          externalId: before.externalId,
-          version: before.version + 1,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(transactions.id, before.id),
-            eq(transactions.userId, actor.userId),
-            eq(transactions.version, before.version),
-          ),
-        )
-        .returning();
-      if (!updated) throw staleVersion({ id: before.id });
-      updatedRows.push(updated);
-    }
-
-    for (const { before, prepared } of changing) {
-      const legIds = await resyncLegs(tx, actor, before.id, prepared.legs);
-      // A deleted row keeps its labels editable and its ledger void.
-      await repostTransaction(
-        tx,
-        actor,
-        before.id,
-        before.deletedAt ? [] : withLegIds(prepared.postings, legIds, before.id),
-      );
-    }
-    const editedLegs = await legsByTransaction(
-      tx,
-      actor,
-      changing.map((plan) => plan.before.id),
-    );
-    // One insert for the whole edit rather than one per row. They land in this
-    // transaction either way, so a round trip each bought nothing — and a mass
-    // edit covers up to ten thousand rows.
-    await writeAuditMany(
-      tx,
-      actor,
-      changing.map(({ before }, index) => ({
-        entityType: "transaction",
-        entityId: before.id,
-        operation: "bulk_update",
-        before: auditedTransaction(before, lockedLegs.get(before.id) ?? []),
-        after: auditedTransaction(updatedRows[index]!, editedLegs.get(before.id) ?? []),
-      })),
-    );
-
-    // The same rule the single-row edit applies, which this path did not: a
-    // category every one of these rows has just moved off, and that nothing else
-    // uses, goes with the edit. Recategorizing a hundred rows one at a time
-    // cleared the category behind them; doing it in one request left it standing.
-    await pruneOrphanedCategories(
-      tx,
-      actor,
-      changing.flatMap((plan, index) =>
-        categoriesReleasedBy(
-          {
-            categoryId: plan.before.categoryId,
-            legs: lockedLegs.get(plan.before.id) ?? [],
-          },
-          {
-            categoryId: updatedRows[index]!.categoryId,
-            legs: editedLegs.get(plan.before.id) ?? [],
-          },
-        ),
-      ),
-    );
-
-    const result = bulkTransactionEditResultSchema.parse({
-      ...baseResult,
-      dryRun: false,
+      ...summary,
+      itemsTruncated: items.length !== summary.selectionCount,
+      items,
     });
-    await setIdempotent(
-      tx,
-      actor,
-      "transaction.bulk_edit",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-      result,
-    );
-    return result;
-  });
-  // Rows, not calls. One mass edit of four thousand rows and four thousand
-  // single edits are the same amount of ledger changing, and a counter that
-  // said "1" for the first would make the busiest thing this product does look
-  // like the quietest. A dry run changed nothing and counts nothing.
-  // A replay writes nothing and must not add its rows a second time: a client
-  // retrying a four-thousand-row edit would otherwise report eight thousand.
-  if (!edited.dryRun && !editReplayed) {
-    countAfterCommit(transaction, () =>
-      ledgerWrites.inc({ operation: "bulk_edit" }, edited.updatedCount),
-    );
+
+  if (parsed.dryRun) {
+    const planned = await rehearse(total, settle);
+    return answer(planned, planned.items, planned.changing);
   }
+
+  const { answer: edited } = await inBatches(
+    {
+      actor,
+      operation: "transaction.bulk_edit",
+      key: parsed.idempotencyKey,
+      payload: { selection: normalizedBulkSelection(selection), patch, allowDuplicates },
+      rows: total,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} transactions were changed before that. Apply the same change again to finish.`,
+        forAgent: `${written} of ${total} transactions were changed before that. Send the same call again, with the same idempotencyKey, to finish the rest.`,
+      }),
+    },
+    async (batches) => {
+      const { refs, summary } = await batches.plan(async (read) => {
+        const settled = await settle(read, batches.divided);
+        return { refs: settled.refs, summary: settled.summary };
+      });
+      const selected = new Set(refs.map((ref) => ref.id));
+      const items = await writeRows(
+        batches,
+        refs,
+        async (tx, batch) => {
+          const claims = { selected, byKey: new Map() };
+          const plans = await planBulkEdits(tx, actor, batch, parsed, claims, true);
+          await writeBulkEdits(tx, actor, plans);
+          return plans.map(bulkEditItem);
+        },
+        {
+          rows: "transactions",
+          done: "changed",
+          agent: "Call list_transactions to read them again.",
+          // Rows, not calls. One mass edit of four thousand rows and four
+          // thousand single edits are the same amount of ledger changing, and
+          // a counter that said "1" for the first would make the busiest thing
+          // this product does look like the quietest. Rows the patch left as
+          // they were changed nothing and count nothing.
+          counted: (done) =>
+            ledgerWrites.inc(
+              { operation: "bulk_edit" },
+              done.filter((item) => item.nextVersion !== item.previousVersion).length,
+            ),
+        },
+        async (tx, batch) => {
+          await holdAccountsOf(tx, actor, batch, patch.accountId);
+          await lockCategoryNamespace(tx, actor);
+        },
+      );
+      return answer(
+        { summary },
+        shownItems(selection.mode, items),
+        items.filter((item) => item.nextVersion !== item.previousVersion).length,
+      );
+    },
+    transaction,
+  );
   return edited;
 }
 
+type DeletedItem = BulkItem & { deleted: boolean };
+
+/** What one batch of the delete would void, or with `write` is about to. */
+async function planBulkDelete(
+  tx: DbTransaction,
+  actor: Actor,
+  refs: readonly SelectedTransaction[],
+  write: boolean,
+) {
+  const selected = await selectedTransactions(tx, actor, refs);
+  const legs = await legsByTransaction(
+    tx,
+    actor,
+    selected.filter((row) => row.legCount > 0).map((row) => row.id),
+  );
+  const accountIds = selected.flatMap((row) => heldAccountIds(row, legs.get(row.id)));
+  await lockAccountReferences(tx, actor, accountIds);
+  // Refused whole, never skipped: a mass delete that quietly left some rows
+  // alone would report a count nobody could account for, and AGENTS.md asks
+  // for a refusal rather than a partial.
+  assertAccountsWritable(await accountFreeze(tx, actor), accountIds, "transactions");
+  return selectedTransactions(tx, actor, refs, write);
+}
+
+const deletedItem = (row: TransactionRow): DeletedItem => ({
+  id: row.id,
+  previousVersion: row.version,
+  nextVersion: row.version + 1,
+  type: row.type,
+  date: row.date,
+  payee: row.payee,
+  deleted: row.deletedAt === null,
+});
+
+async function voidTransactions(tx: DbTransaction, actor: Actor, rows: readonly TransactionRow[]) {
+  const now = new Date();
+  const deleted: { before: TransactionRow; after: unknown }[] = [];
+  for (const before of rows) {
+    if (before.deletedAt !== null) continue;
+    const [updated] = await tx
+      .update(transactions)
+      .set({
+        deletedAt: now,
+        version: before.version + 1,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(transactions.id, before.id),
+          eq(transactions.userId, actor.userId),
+          eq(transactions.version, before.version),
+        ),
+      )
+      .returning();
+    if (!updated) throw staleVersion({ id: before.id });
+    await repostTransaction(tx, actor, before.id, []);
+    deleted.push({ before, after: auditedRow(updated) });
+  }
+  // Collected rather than sent per row, for the same reason as the edit above.
+  await writeAuditMany(
+    tx,
+    actor,
+    deleted.map(({ before, after }) => ({
+      entityType: "transaction",
+      entityId: before.id,
+      operation: "bulk_delete",
+      before: auditedRow(before),
+      after,
+    })),
+  );
+}
+
 /**
- * Soft-delete every selected transaction in one transaction. Selection safety
- * matches bulkEditTransactions: explicit ids carry their expected version, and a
+ * Soft-delete every selected transaction. Selection safety matches
+ * `bulkEditTransactions`: explicit ids carry their expected version, and a
  * filter selection is re-resolved and fingerprinted before anything is written.
  * Rows already deleted are left untouched so a repeat delete is a no-op rather
  * than a version bump.
@@ -2333,156 +3153,110 @@ export async function bulkDeleteTransactions(
   transaction?: DbTransaction,
 ): Promise<BulkTransactionEditResult> {
   const parsed = bulkTransactionDeleteSchema.parse(input);
-  const idempotencyPayload = {
-    selection: normalizedBulkSelection(parsed.selection),
-    operation: "delete",
-  };
+  const { selection } = parsed;
+  const total = bulkSelectionSize(selection);
 
-  let deleteReplayed = false;
-  const removed = await withTransaction(transaction, async (tx) => {
-    if (!parsed.dryRun) {
-      await lockIdempotencyKey(tx, actor, "transaction.bulk_delete", parsed.idempotencyKey);
-      const existing = await getIdempotent<BulkTransactionEditResult>(
-        tx,
-        actor,
-        "transaction.bulk_delete",
-        parsed.idempotencyKey,
-        idempotencyPayload,
-      );
-      if (existing) {
-        deleteReplayed = true;
-        return bulkTransactionEditResultSchema.parse(existing);
+  const settle = async (read: Reading, divided: boolean) => {
+    const { refs, summary } = await read((tx) => describeBulkSelection(tx, actor, selection, null));
+    const items: DeletedItem[] = [];
+    if (divided || parsed.dryRun) {
+      for (const chunk of chunksOf(refs)) {
+        const rows = await read((tx) => planBulkDelete(tx, actor, chunk, false));
+        items.push(...rows.map(deletedItem));
       }
     }
+    return { refs, summary, items };
+  };
 
-    const snapshotRows = await selectBulkSnapshot(tx, actor, parsed.selection);
-    if (!snapshotRows.length) {
-      throw validationError("Select at least one transaction");
-    }
-    const snapshotFingerprint = selectionFingerprint(snapshotRows);
-    const deletedAccountIds = snapshotRows.flatMap((row) =>
-      [row.sourceAccountId, row.destinationAccountId].filter((id): id is string => Boolean(id)),
-    );
-    await lockAccountReferences(tx, actor, deletedAccountIds);
-    // Refused whole, never skipped: a mass delete that quietly left some rows
-    // alone would report a count nobody could account for, and AGENTS.md asks
-    // for a refusal rather than a partial.
-    assertAccountsWritable(await accountFreeze(tx, actor), deletedAccountIds);
-
-    const snapshotIds = snapshotRows.map((row) => row.id);
-    const lockedRows = await tx
-      .select()
-      .from(transactions)
-      .where(and(eq(transactions.userId, actor.userId), inArray(transactions.id, snapshotIds)))
-      .orderBy(transactions.id)
-      .for("update");
-    const lockedFingerprint = selectionFingerprint(lockedRows);
-    if (lockedRows.length !== snapshotRows.length || lockedFingerprint !== snapshotFingerprint) {
-      throw staleVersion({
-        expectedCount: snapshotRows.length,
-        currentCount: lockedRows.length,
-        expectedFingerprint: snapshotFingerprint,
-        currentFingerprint: lockedFingerprint,
-      });
-    }
-    if (parsed.selection.mode === "filter") {
-      assertExpectedFilterSnapshot(parsed.selection, lockedRows);
-      assertExpectedFilterSnapshot(
-        parsed.selection,
-        await selectBulkFilterRows(tx, actor, parsed.selection),
-      );
-    }
-
-    const deletable = lockedRows.filter((row) => row.deletedAt === null);
-    const plannedItems = deletable.map((row) => ({
-      id: row.id,
-      previousVersion: row.version,
-      nextVersion: row.version + 1,
-      type: row.type,
-      date: row.date,
-      payee: row.payee,
-    }));
-    const visibleItems =
-      parsed.selection.mode === "filter" ? plannedItems.slice(0, 200) : plannedItems;
-    const baseResult = {
-      updatedCount: deletable.length,
+  const answer = (
+    summary: Awaited<ReturnType<typeof settle>>["summary"],
+    items: readonly DeletedItem[],
+  ) => {
+    const planned = items
+      .filter((item) => item.deleted)
+      .map(({ deleted: _deleted, ...item }) => item);
+    const shown = shownItems(selection.mode, planned);
+    return bulkTransactionEditResultSchema.parse({
+      updatedCount: planned.length,
       dryRun: parsed.dryRun,
-      selectionCount: lockedRows.length,
-      selectionFingerprint: snapshotFingerprint,
-      ...(await bulkSelectionSummaryFor(tx, actor, lockedRows)),
-      itemsTruncated: visibleItems.length !== plannedItems.length,
-      items: visibleItems,
-    };
-    if (parsed.dryRun) {
-      return bulkTransactionEditResultSchema.parse(baseResult);
-    }
-
-    const now = new Date();
-    const deleted: { before: (typeof deletable)[number]; after: unknown }[] = [];
-    for (const before of deletable) {
-      const [updated] = await tx
-        .update(transactions)
-        .set({
-          deletedAt: now,
-          version: before.version + 1,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(transactions.id, before.id),
-            eq(transactions.userId, actor.userId),
-            eq(transactions.version, before.version),
-          ),
-        )
-        .returning();
-      if (!updated) throw staleVersion({ id: before.id });
-      await repostTransaction(tx, actor, before.id, []);
-      deleted.push({ before, after: auditedRow(updated) });
-    }
-    // Collected rather than sent per row, for the same reason as the edit above.
-    await writeAuditMany(
-      tx,
-      actor,
-      deleted.map(({ before, after }) => ({
-        entityType: "transaction",
-        entityId: before.id,
-        operation: "bulk_delete",
-        before: auditedRow(before),
-        after,
-      })),
-    );
-
-    const result = bulkTransactionEditResultSchema.parse({
-      ...baseResult,
-      dryRun: false,
+      ...summary,
+      itemsTruncated: shown.length !== planned.length,
+      items: shown,
     });
-    await setIdempotent(
-      tx,
-      actor,
-      "transaction.bulk_delete",
-      parsed.idempotencyKey,
-      idempotencyPayload,
-      result,
-    );
-    return result;
-  });
-  if (!removed.dryRun && !deleteReplayed) {
-    countAfterCommit(transaction, () =>
-      ledgerWrites.inc({ operation: "bulk_delete" }, removed.updatedCount),
-    );
+  };
+
+  if (parsed.dryRun) {
+    const { summary, items } = await rehearse(total, settle);
+    return answer(summary, items);
   }
+
+  const { answer: removed } = await inBatches(
+    {
+      actor,
+      operation: "transaction.bulk_delete",
+      key: parsed.idempotencyKey,
+      payload: { selection: normalizedBulkSelection(selection), operation: "delete" },
+      rows: total,
+      unfinished: (written) => ({
+        message: `${written.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} transactions were deleted before that. Delete the same selection again to finish.`,
+        forAgent: `${written} of ${total} transactions were deleted before that. Send the same call again, with the same idempotencyKey, to finish the rest.`,
+      }),
+    },
+    async (batches) => {
+      const { refs, summary } = await batches.plan(async (read) => {
+        const settled = await settle(read, batches.divided);
+        return { refs: settled.refs, summary: settled.summary };
+      });
+      const items = await writeRows(
+        batches,
+        refs,
+        async (tx, batch) => {
+          const rows = await planBulkDelete(tx, actor, batch, true);
+          await voidTransactions(tx, actor, rows);
+          return rows.map(deletedItem);
+        },
+        {
+          rows: "transactions",
+          done: "deleted",
+          agent: "Call list_transactions to read them again.",
+          counted: (done) =>
+            ledgerWrites.inc(
+              { operation: "bulk_delete" },
+              done.filter((item) => item.deleted).length,
+            ),
+        },
+        (tx, batch) => holdAccountsOf(tx, actor, batch),
+      );
+      return answer(summary, items);
+    },
+    transaction,
+  );
   return removed;
 }
 
+/**
+ * `apart` is an undone join's alone: what the entry was before it was a
+ * transfer, which its postings and its own row no longer say. It has the side
+ * of the books it was on, and a template that may have been deleted since.
+ * `joinedTemplateId` is a join's alone: the template the waiting half named, for
+ * an entry that names none.
+ */
 export async function updateTransaction(
   actor: Actor,
   id: string,
   input: unknown,
+  {
+    apart,
+    joinedTemplateId,
+  }: {
+    apart?: { heldSide: OtherHalfKind | undefined; templateId: string | null };
+    joinedTemplateId?: string;
+  } = {},
   transaction?: DbTransaction,
 ) {
   const { draft, expectedVersion, allowDuplicate } = transactionUpdateSchema.parse(input);
   let wrote = true;
-  const updated = await withTransaction(transaction, async (tx) => {
+  const updated = await withTransaction(transaction, async (tx): Promise<WrittenTransaction> => {
     const [before] = await tx
       .select()
       .from(transactions)
@@ -2490,25 +3264,31 @@ export async function updateTransaction(
       .limit(1);
     if (!before) throw notFound("Transaction not found");
     if (before.version !== expectedVersion) throw staleVersion({ currentVersion: before.version });
-    const allowedArchivedAccountIds = new Set(
-      [before.sourceAccountId, before.destinationAccountId].filter(
-        (accountId): accountId is string => accountId !== null,
-      ),
-    );
+    const beforeLegs = (await legsByTransaction(tx, actor, [before.id])).get(before.id);
+    const stored = transactionToDraft(before, beforeLegs);
+    const kept = withWhatItKeeps(stored, draft);
+    if (!apart && (before.type === "transfer" || beforeLegs)) {
+      const joined = { column: "committedTransactionId", ids: [id] } as const;
+      await assertKeepsJoinedHalf(tx, actor, joined, { before: stored, after: kept });
+    }
+    const allowedArchivedAccountIds = new Set(heldAccountIds(before, beforeLegs));
     // `prepareTransaction` below checks the accounts the draft names. These are
     // the ones it may be moving OFF, which only the stored row knows and which
     // a move changes just as much.
     assertAccountsWritable(await accountFreeze(tx, actor), allowedArchivedAccountIds);
-    const beforeLegs = (await legsByTransaction(tx, actor, [before.id])).get(before.id);
+    // An undone join goes back to the category it was filed under, archived since
+    // or not, as any other edit of an entry may keep the one it has.
     const allowedArchivedCategoryIds = new Set(
-      [before.categoryId, ...(beforeLegs ?? []).map((leg) => leg.categoryId)].filter(
-        (id): id is string => id !== null,
-      ),
+      [
+        before.categoryId,
+        apart ? draft.categoryId : null,
+        ...(beforeLegs ?? []).map((leg) => leg.categoryId),
+      ].filter((id): id is string => typeof id === "string"),
     );
     // Accounts before the category namespace, as in helpers.ts. The entry may
     // be moving between accounts, so both sides of the move are locked.
     await lockAccountReferences(tx, actor, [
-      ...draftAccountIds(draft),
+      ...draftAccountIds(kept),
       ...allowedArchivedAccountIds,
     ]);
     // The category namespace too, whenever the stored entry names a category,
@@ -2517,18 +3297,47 @@ export async function updateTransaction(
     // lock `prepareTransaction` takes — and a create naming a category takes
     // the two the other way round: the ABBA inversion helpers.ts orders against,
     // which `bulkEditTransactions` already closed for the rows it reads.
-    if (allowedArchivedCategoryIds.size) await lockCategoryNamespace(tx, actor);
-    const resolvedDraft = await resolveDraftCategory(tx, actor, draft);
+    if (allowedArchivedCategoryIds.size || namesATag(stored)) {
+      await lockCategoryNamespace(tx, actor);
+    }
+    const resolvedDraft = await resolveDraftTags(
+      tx,
+      actor,
+      await resolveDraftCategory(tx, actor, kept),
+    );
     const prepared = await prepareTransaction(tx, actor, resolvedDraft, {
       allowedArchivedAccountIds,
       allowedArchivedCategoryIds,
-      storedTemplateId: before.templateId,
+      storedTemplateId: apart ? apart.templateId : (before.templateId ?? joinedTemplateId),
+      heldSide: apart
+        ? apart.heldSide
+        : sameLabels(stored, resolvedDraft)
+          ? (await heldSides(tx, actor, [id])).get(id)
+          : undefined,
     });
     if (changesNothing(before, beforeLegs ?? [], prepared)) {
       wrote = false;
       return hydrateTransaction(tx, actor, before);
     }
-    await assertDuplicateAllowed(tx, actor, resolvedDraft, allowDuplicate, id, before.importOrigin);
+    // Asked only about what has changed. An entry that was let in beside one
+    // like it, or that is half of a transfer written before the two were
+    // compared, is not made a duplicate by a corrected note, and refusing it
+    // left such an entry with nothing about it that could be edited. Nor is it
+    // by a corrected reference, which can only repeat another reference, and not
+    // the one beside it that was here before.
+    const asked = new Set(comparedBy(stored));
+    const changed = new Set(comparedBy(resolvedDraft).filter((key) => !asked.has(key)));
+    if (changed.size) {
+      await assertDuplicateAllowed(
+        tx,
+        actor,
+        resolvedDraft,
+        allowDuplicate,
+        id,
+        before.importOrigin,
+        changed,
+      );
+    }
     const [updated] = await tx
       .update(transactions)
       .set({
@@ -2549,7 +3358,7 @@ export async function updateTransaction(
     const legIds = await resyncLegs(tx, actor, id, prepared.legs);
     // Editing a deleted entry keeps it deleted: the labels change, the ledger
     // stays void until it is restored.
-    await repostTransaction(
+    const added = await repostTransaction(
       tx,
       actor,
       id,
@@ -2563,8 +3372,8 @@ export async function updateTransaction(
       before: auditedTransaction(before, beforeLegs ?? []),
       after: auditedTransaction(updated, afterLegs),
     });
-    // A category this entry has stopped using, and that nothing else uses, goes
-    // with the edit. Only what it moved off is considered, so a category
+    // A category or a tag this entry has stopped using, and that nothing else
+    // uses, goes with the edit. Only what it moved off is considered, so a category
     // standing empty on purpose is left where it is.
     await pruneOrphanedCategories(
       tx,
@@ -2574,7 +3383,15 @@ export async function updateTransaction(
         { categoryId: updated.categoryId, legs: afterLegs },
       ),
     );
-    return hydrateTransaction(tx, actor, updated);
+    await pruneOrphanedTags(
+      tx,
+      actor,
+      tagsReleasedBy({ ...before, legs: beforeLegs ?? [] }, { ...updated, legs: afterLegs }),
+    );
+    return {
+      ...(await hydrateTransaction(tx, actor, updated)),
+      ...(await agreedBalanceWarnings(tx, actor, added)),
+    };
   });
   if (wrote) countAfterCommit(transaction, () => ledgerWrites.inc({ operation: "update" }));
   return updated;
@@ -2603,7 +3420,7 @@ export async function setTransactionDeleted(
     throw new Error("A deferred close needs the caller's transaction");
   }
   let wrote = true;
-  const changed = await withTransaction(transaction, async (tx) => {
+  const changed = await withTransaction(transaction, async (tx): Promise<WrittenTransaction> => {
     const [before] = await tx
       .select()
       .from(transactions)
@@ -2619,11 +3436,10 @@ export async function setTransactionDeleted(
       return hydrateTransaction(tx, actor, before);
     }
     // Both directions move money: voiding posts the reversal, restoring posts
-    // it back. The accounts come from the stored row, because the request
-    // carries an id and a version and nothing else.
-    const entryAccountIds = [before.sourceAccountId, before.destinationAccountId].filter(
-      (accountId): accountId is string => accountId !== null,
-    );
+    // it back. The accounts come from the stored row and its parts, because the
+    // request carries an id and a version and nothing else.
+    const storedLegs = (await legsByTransaction(tx, actor, [id])).get(id) ?? [];
+    const entryAccountIds = heldAccountIds(before, storedLegs);
     // Namespaces first and rows second, the order every other ledger write
     // takes. Restoring took the duplicate lock and wrote the row before
     // `prepareTransaction` took the account, category and payee locks — the
@@ -2634,8 +3450,11 @@ export async function setTransactionDeleted(
     // holding the voided amount until the next start reconciled it.
     await lockAccountReferences(tx, actor, entryAccountIds);
     if (!deleted) {
-      const storedLegs = (await legsByTransaction(tx, actor, [id])).get(id) ?? [];
-      if (before.categoryId || storedLegs.some((leg) => leg.categoryId)) {
+      if (
+        before.categoryId ||
+        storedLegs.some((leg) => leg.categoryId) ||
+        namesATag({ ...before, legs: storedLegs })
+      ) {
         await lockCategoryNamespace(tx, actor);
       }
       await lockPayeeNamespace(tx, actor);
@@ -2651,18 +3470,26 @@ export async function setTransactionDeleted(
       await assertDuplicateAllowed(
         tx,
         actor,
-        transactionToDraft(before),
+        transactionToDraft(before, storedLegs),
         allowDuplicate,
         id,
         before.importOrigin,
       );
+      const joined = {
+        column: "committedTransactionId",
+        origins: new Map([[id, before.importOrigin]]),
+      } as const;
+      for (const half of (await joinedHalvesOf(tx, actor, joined)).get(id) ?? []) {
+        await assertDuplicateAllowed(tx, actor, half.draft, allowDuplicate, id, half.importOrigin);
+      }
     }
+    const now = new Date();
     const [updated] = await tx
       .update(transactions)
       .set({
-        deletedAt: deleted ? new Date() : null,
+        deletedAt: deleted ? now : null,
         version: expectedVersion + 1,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(
         and(
@@ -2680,23 +3507,18 @@ export async function setTransactionDeleted(
     const legs = (await legsByTransaction(tx, actor, [id])).get(id) ?? [];
     let restored: (typeof postings.$inferInsert)[] = [];
     if (!deleted) {
-      const prepared = await prepareTransaction(tx, actor, transactionToDraft(updated, legs), {
-        storedTemplateId: updated.templateId,
-        allowedArchivedAccountIds: new Set(
-          [updated.sourceAccountId, updated.destinationAccountId].filter(
-            (accountId): accountId is string => accountId !== null,
-          ),
-        ),
-        allowedArchivedCategoryIds: new Set(
-          [updated.categoryId, ...legs.map((leg) => leg.categoryId)].filter(
-            (categoryId): categoryId is string => categoryId !== null,
-          ),
-        ),
+      const prepared = await prepareAsStored(tx, actor, updated, legs, {
+        // One given another category while it was deleted posted nothing for it,
+        // so its postings say where the category before that one had it, and the
+        // one it has now decides instead.
+        heldSide: (await relabeledSinceDeleted(tx, actor, id))
+          ? undefined
+          : (await heldSides(tx, actor, [id])).get(id),
       });
       const legIds = await resyncLegs(tx, actor, id, prepared.legs);
       restored = withLegIds(prepared.postings, legIds, id);
     }
-    await repostTransaction(tx, actor, id, restored, {
+    const added = await repostTransaction(tx, actor, id, restored, {
       reconcile: options.deferArchivedClose !== true,
     });
     await writeAudit(tx, actor, {
@@ -2706,7 +3528,12 @@ export async function setTransactionDeleted(
       before: auditedTransaction(before, legs),
       after: auditedTransaction(updated, legs),
     });
-    return hydrateTransaction(tx, actor, updated);
+    return {
+      ...(await hydrateTransaction(tx, actor, updated)),
+      // A move voids what was deleted where its file came from, and nobody
+      // reads an answer about each.
+      ...(options.deferArchivedClose ? {} : await agreedBalanceWarnings(tx, actor, added)),
+    };
   });
   // Deleting and restoring are one function with a flag, and they are two
   // things to watch: a deployment deleting steadily is somebody cleaning up,
@@ -2751,6 +3578,9 @@ function categoriesReleasedBy(
  * from a CSV, is compared exactly as before, because nothing else can tell
  * the two apart (`importOriginsDiffer` in `src/shared/ledger-file-import.ts`,
  * which is the same rule written for two values in hand).
+ *
+ * `about` is the keys to ask about, as `transactionDuplicateKeys` has them, for
+ * an edit that changed only some. Left out, all of them.
  */
 export async function findDuplicate(
   tx: DbTransaction,
@@ -2758,13 +3588,60 @@ export async function findDuplicate(
   draft: TransactionDraft,
   excludeTransactionId?: string,
   importOrigin: string | null = null,
+  about?: ReadonlySet<string>,
 ) {
+  const asks = (key: string) => about === undefined || about.has(key);
+  const asksTheWhole = asks(transactionHeuristicDuplicateKey(draft));
+  // A part an edit left as it was is not asked about, as a reference is not.
+  const parts = partsElsewhere(draft).filter((part) => asks(transferHalfKey(part)));
+  const within = transfersWithin(draft).filter((transfer) => asks(transferPartKey(transfer)));
+  const referencesOnly = !asksTheWhole && !parts.length && !within.length;
   const exclusion = excludeTransactionId ? ne(transactions.id, excludeTransactionId) : sql`true`;
   const sameOrigin =
     importOrigin === null
       ? sql`true`
       : or(isNull(transactions.importOrigin), eq(transactions.importOrigin, importOrigin))!;
-  if (draft.externalId) {
+  const references = referencesOf(draft).filter((reference) => asks(externalKey(reference)));
+  if (references.length) {
+    const isAPartOf = (named: readonly string[], whose: SQL) =>
+      named.length
+        ? sql`${transactions.id} = any(array(
+            select part.transaction_id from transaction_leg part
+            join ledger_transaction whole
+              on whole.user_id = part.user_id and whole.id = part.transaction_id
+            where part.user_id = ${actor.userId}
+              and part.external_id in (${sql.join(
+                named.map((reference) => sql`${reference}`),
+                sql`, `,
+              )})
+              and ${whose}
+          ))`
+        : undefined;
+    // A transfer's origin is one record's, and what the receiving bank called it
+    // was the other's before the two were joined (`originBehind`). The same of a
+    // part of a split and what its own account's bank called that. Two splits
+    // that share such a reference have an origin each, and are two.
+    const others = references.filter((reference) => otherReferences(draft).includes(reference));
+    const itsOwn = references.filter((reference) => !others.includes(reference));
+    const samePair = or(
+      draft.type === "deposit"
+        ? and(
+            inArray(transactions.destinationExternalId, references),
+            sql`${transactions.externalId} is distinct from ${transactions.destinationExternalId}`,
+          )
+        : undefined,
+      draft.type === "transfer"
+        ? undefined
+        : isAPartOf(itsOwn, sql`part.external_id is distinct from whole.external_id`),
+      others.length
+        ? and(
+            draft.type === "transfer"
+              ? eq(transactions.type, "deposit")
+              : ne(transactions.type, "transfer"),
+            inArray(transactions.externalId, others),
+          )
+        : undefined,
+    );
     const [exact] = await tx
       .select({ id: transactions.id })
       .from(transactions)
@@ -2773,58 +3650,563 @@ export async function findDuplicate(
           eq(transactions.userId, actor.userId),
           isNull(transactions.deletedAt),
           exclusion,
-          sameOrigin,
-          eq(transactions.externalId, draft.externalId),
+          or(
+            and(
+              sameOrigin,
+              or(
+                inArray(transactions.externalId, references),
+                inArray(transactions.destinationExternalId, references),
+                isAPartOf(references, sql`true`),
+              ),
+            ),
+            // Every origin is the same one where this has none.
+            importOrigin === null ? undefined : samePair,
+          ),
         ),
       )
       .limit(1);
     if (exact) return exact.id;
   }
-  const accountId =
-    draft.type === "deposit"
-      ? draft.toAccountId
-      : draft.type === "withdrawal"
-        ? draft.fromAccountId
-        : draft.fromAccountId;
-  const amount = draft.type === "transfer" ? draft.sourceAmount : draft.amount;
-  const accountCondition =
-    draft.type === "deposit"
-      ? eq(transactions.destinationAccountId, accountId)
-      : eq(transactions.sourceAccountId, accountId);
-  const amountCondition =
-    draft.type === "deposit"
-      ? eq(transactions.destinationAmount, canonicalDecimal(amount))
-      : eq(transactions.sourceAmount, canonicalDecimal(amount));
-  const transferConditions =
+  if (referencesOnly && !references.length) return null;
+  // What left an account and what reached one, as the row that would hold each.
+  // A transfer is both at once, so it repeats a withdrawal of the same money
+  // and is repeated by one: a statement has only ever its own account's half,
+  // and somebody who made that line a transfer would otherwise be offered the
+  // whole of it again the next time the statement came in. Two transfers are
+  // one only when both halves agree.
+  const left = (account: string, amount: string) =>
+    and(
+      eq(transactions.sourceAccountId, account),
+      eq(transactions.sourceAmount, canonicalDecimal(amount)),
+    )!;
+  const reached = (account: string, amount: string) =>
+    and(
+      eq(transactions.destinationAccountId, account),
+      eq(transactions.destinationAmount, canonicalDecimal(amount)),
+    )!;
+  const received =
+    draft.type === "transfer" ? (draft.destinationAmount ?? draft.sourceAmount) : null;
+  const moved = ({ type, accountId, amount }: PartLine) =>
+    type === "deposit" ? reached(accountId, amount) : left(accountId, amount);
+  const isEntry = (line: PartLine) => and(eq(transactions.type, line.type), moved(line))!;
+  // One account's line, which an entry of its own may be, or half of a transfer,
+  // or a part of a split: the lender's statement shows the principal of a
+  // payment that is in the books as the whole of it.
+  const sameMoney =
     draft.type === "transfer"
-      ? [
-          eq(transactions.destinationAccountId, draft.toAccountId),
-          eq(
-            transactions.destinationAmount,
-            canonicalDecimal(draft.destinationAmount ?? draft.sourceAmount),
+      ? or(
+          and(
+            eq(transactions.type, "transfer"),
+            left(draft.fromAccountId, draft.sourceAmount),
+            reached(draft.toAccountId, received!),
           ),
-        ]
-      : [];
-  const [match] = await tx
+          isEntry({
+            type: "withdrawal",
+            accountId: draft.fromAccountId,
+            amount: draft.sourceAmount,
+          }),
+          isEntry({ type: "deposit", accountId: draft.toAccountId, amount: received! }),
+          // Or a part of a split between the same two accounts. A part that
+          // agrees on one of them is another payment's.
+          and(
+            eq(transactions.type, "withdrawal"),
+            eq(transactions.sourceAccountId, draft.fromAccountId),
+            partMoved(actor.userId, sql`${transactions}`, {
+              type: "deposit",
+              accountId: draft.toAccountId,
+              amount: received!,
+            }),
+          ),
+          and(
+            eq(transactions.type, "deposit"),
+            eq(transactions.destinationAccountId, draft.toAccountId),
+            partMoved(actor.userId, sql`${transactions}`, {
+              type: "withdrawal",
+              accountId: draft.fromAccountId,
+              amount: draft.sourceAmount,
+            }),
+          ),
+        )
+      : or(
+          asksTheWhole
+            ? or(
+                isEntry(lineOf(draft)),
+                and(eq(transactions.type, "transfer"), moved(lineOf(draft))),
+                partMoved(actor.userId, sql`${transactions}`, lineOf(draft)),
+              )
+            : undefined,
+          ...parts.map((part) => isEntry(lineOf(part))),
+          ...within.map(({ fromAccountId, toAccountId, sourceAmount }) =>
+            and(
+              eq(transactions.type, "transfer"),
+              left(fromAccountId, sourceAmount),
+              reached(toAccountId, sourceAmount),
+            ),
+          ),
+        );
+  const [match] = referencesOnly
+    ? []
+    : await tx
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.userId, actor.userId),
+            isNull(transactions.deletedAt),
+            exclusion,
+            sameOrigin,
+            eq(transactions.date, draft.date),
+            isPayee(transactions.payee, draft.payee),
+            sameMoney,
+          ),
+        )
+        .limit(1);
+  if (match) return match.id;
+  // The half of a transfer that went when somebody joined two records into it.
+  // Its own day and payee are on no entry, so its statement is recognized by
+  // the row it was, and by both of the ways an entry is: one bank's OFX gives a
+  // line a reference that its CSV of the same month does not. A transfer
+  // repeats it on the same terms as any other, when both sides agree. Only
+  // while the entry still holds that half.
+  const halfMoved = ({ type, accountId, amount }: PartLine) =>
+    and(
+      sql`${stagedTransactions.draft} ->> 'type' = ${type}`,
+      sql`${stagedTransactions.draft} ->> ${type === "deposit" ? "toAccountId" : "fromAccountId"} = ${accountId}`,
+      sql`${draftAmount("amount")} = ${canonicalDecimal(amount)}::numeric`,
+    );
+  const sameLine = and(
+    sql`${stagedTransactions.draft} ->> 'date' = ${draft.date}`,
+    isPayee(sql`(${stagedTransactions.draft} ->> 'payee')`, draft.payee),
+    draft.type === "transfer"
+      ? and(left(draft.fromAccountId, draft.sourceAmount), reached(draft.toAccountId, received!))
+      : asksTheWhole
+        ? // The line itself, or the split it went into said on that line's day.
+          or(halfMoved(lineOf(draft)), isEntry(lineOf(draft)))
+        : sql`false`,
+  );
+  const [half] = await tx
     .select({ id: transactions.id })
+    .from(stagedTransactions)
+    .innerJoin(
+      transactions,
+      and(
+        eq(transactions.userId, stagedTransactions.userId),
+        eq(transactions.id, stagedTransactions.committedTransactionId),
+      ),
+    )
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        or(
+          references.length
+            ? inArray(stagedTransactions.duplicateKey, references.map(externalKey))
+            : undefined,
+          referencesOnly ? undefined : sameLine,
+        ),
+        stillHoldsTheHalf(actor.userId),
+        isNull(transactions.deletedAt),
+        exclusion,
+        importOrigin === null
+          ? undefined
+          : or(
+              isNull(stagedTransactions.importOrigin),
+              eq(stagedTransactions.importOrigin, importOrigin),
+            ),
+      ),
+    )
+    .limit(1);
+  return half?.id ?? null;
+}
+
+/**
+ * Whether the entry a half was joined into has it still: as a transfer, or as a
+ * part of a split on the account that half was on. One somebody has since made a
+ * plain withdrawal again has neither.
+ */
+const stillHoldsTheHalf = (userId: string) => sql`(
+  ${transactions.type} = 'transfer'
+  or ${hasPartOn(
+    userId,
+    sql`${transactions}`,
+    sql`case ${stagedTransactions.draft} ->> 'type'
+      when 'deposit' then ${stagedTransactions.draft} ->> 'toAccountId'
+      else ${stagedTransactions.draft} ->> 'fromAccountId'
+    end`,
+  )}
+)`;
+
+/**
+ * What a joined row holds where it went into one part of a split rather than
+ * into a transfer: which account's part, and the reference that part had before.
+ *
+ * The split goes on saying everything else it said, so there is no other record
+ * to give back, and undoing the join takes off what the join put on and leaves
+ * whatever has been edited since.
+ */
+export type JoinedPart = { accountId: string; externalId: string | null };
+export const joinedPartOf = (joinedDraft: unknown) =>
+  (joinedDraft as { part?: JoinedPart } | null)?.part;
+
+/** A transfer somebody joined, by the row it waits as or by the entry it is. */
+type JoinedTransfer = { column: "joinedIntoId" | "committedTransactionId"; ids: readonly string[] };
+
+const joinedRowsOf = (tx: Executor, actor: Actor, { column, ids }: JoinedTransfer) =>
+  ids.length
+    ? tx
+        .select()
+        .from(stagedTransactions)
+        .where(
+          and(
+            eq(stagedTransactions.userId, actor.userId),
+            eq(stagedTransactions.status, "joined"),
+            inArray(stagedTransactions[column], [...ids]),
+          ),
+        )
+        .orderBy(stagedTransactions.id)
+    : Promise.resolve([]);
+
+/**
+ * The two records each joined transfer was made of, as their statements have
+ * them.
+ *
+ * The transfer carries one date and one payee, and its halves had their own, so
+ * comparing the transfer alone finds nothing where a statement has since
+ * brought one of them again, and the money goes in twice. `origins` is each
+ * transfer's own.
+ *
+ * A split that took in the other account's line for one of its parts says its
+ * own day and payee still, so only the line that went is on no entry.
+ */
+export async function joinedHalvesOf(
+  tx: Executor,
+  actor: Actor,
+  transfer: { column: JoinedTransfer["column"]; origins: ReadonlyMap<string, string | null> },
+) {
+  const { column, origins } = transfer;
+  /** `row` is the joined row a half went as, and null for the record that was kept. */
+  type JoinedHalf = { row: string | null; draft: TransactionDraft; importOrigin: string | null };
+  const halves = new Map<string, JoinedHalf[]>();
+  for (const row of await joinedRowsOf(tx, actor, { column, ids: [...origins.keys()] })) {
+    const id = row[column]!;
+    halves.set(id, [
+      ...(halves.get(id) ?? []),
+      { row: row.id, draft: row.draft as TransactionDraft, importOrigin: row.importOrigin },
+      // The kept record's origin is the transfer's.
+      ...(joinedPartOf(row.joinedDraft)
+        ? []
+        : [
+            {
+              row: null,
+              draft: row.joinedDraft as TransactionDraft,
+              importOrigin: origins.get(id) ?? null,
+            },
+          ]),
+    ]);
+  }
+  return halves;
+}
+
+type LoosePart = { id: unknown; reference: string; amount: string; arrived: boolean };
+
+function partsIn(draft: Record<string, unknown>, accountId: string): LoosePart[] {
+  if (!Array.isArray(draft.legs)) return [];
+  return (draft.legs as (Record<string, unknown> | null)[]).flatMap((leg) => {
+    if (leg?.accountId !== accountId || typeof leg.amount !== "string") return [];
+    const { success, data } = decimalStringSchema.safeParse(leg.amount);
+    return [
+      {
+        id: leg.id,
+        reference: typeof leg.externalId === "string" ? leg.externalId.trim() : "",
+        amount: success ? canonicalDecimal(data) : leg.amount,
+        arrived: leg.amount.startsWith("-") !== (draft.type === "withdrawal"),
+      },
+    ];
+  });
+}
+
+/**
+ * A part that was there for no line, and is there still, stands for none now:
+ * it is what is left when somebody drops the part beside it. So the parts are
+ * told apart as they were before the change, by the line's own reference and
+ * then by its amount, and one that was put right since is still the line's.
+ */
+function holdsJoinedHalves(
+  draft: Record<string, unknown>,
+  before: Record<string, unknown>,
+  accountId: string,
+  lines: readonly EntryHalf[],
+) {
+  if (draft.type === "transfer") {
+    return lines.every(
+      ({ type }) => (type === "deposit" ? draft.toAccountId : draft.fromAccountId) === accountId,
+    );
+  }
+  const others = partsIn(before, accountId);
+  const take = (from: LoosePart[], like: (part: LoosePart) => boolean) => {
+    const at = from.findIndex(like);
+    if (at >= 0) from.splice(at, 1);
+    return at >= 0;
+  };
+  for (const line of lines) {
+    const reference = line.externalId?.trim();
+    const amount = canonicalDecimal(line.amount);
+    const arrived = line.type === "deposit";
+    const own = (part: LoosePart) => part.amount.replace("-", "") === amount;
+    const found =
+      take(
+        others,
+        (part) => own(part) && part.arrived === arrived && part.reference === reference,
+      ) ||
+      take(others, (part) => own(part) && part.arrived === arrived) ||
+      take(others, (part) => Boolean(reference) && part.reference === reference);
+    // For all of them together, or put right with nothing to know it by since,
+    // so any of them may be its own.
+    if (!found) others.length = 0;
+  }
+  const kept = partsIn(draft, accountId);
+  for (const other of others) {
+    take(kept, (part) =>
+      part.id !== undefined && other.id !== undefined
+        ? part.id === other.id
+        : part.amount === other.amount && part.reference === other.reference,
+    );
+  }
+  return lines.every(({ type }) => take(kept, (part) => part.arrived === (type === "deposit")));
+}
+
+/**
+ * Refuses an edit that would leave half of a joined transfer on no record.
+ *
+ * The half that went is kept out of the queue and out of an import because this
+ * transfer holds it, or this split has a part for it. Made one-sided again, or
+ * moved off the account that half was on, the entry would hold it no longer and
+ * nothing would bring it back.
+ */
+export async function assertKeepsJoinedHalf(
+  tx: DbTransaction,
+  actor: Actor,
+  transfer: JoinedTransfer,
+  { before, after }: { before: unknown; after: unknown },
+) {
+  type Loose = Record<string, unknown>;
+  const rows = await joinedRowsOf(tx, actor, transfer);
+  const accountOf = (row: (typeof rows)[number]) => lineOf(row.draft as EntryHalf).accountId;
+  for (const row of rows) {
+    const accountId = accountOf(row);
+    const lines = rows
+      .filter((one) => accountOf(one) === accountId)
+      .map((one) => one.draft as EntryHalf);
+    if (holdsJoinedHalves(after as Loose, before as Loose, accountId, lines)) continue;
+    if (joinedPartOf(row.joinedDraft)) {
+      throw conflict(
+        "Another account's own line was joined to one part of this split, and this change would leave that line out. Undo the join to get it back, then make the change.",
+        { joinId: row.id },
+        "Another account's own line was joined to one part of this split, and this change would leave that line out. Call undo_transfer_join with details.joinId to get it back, then make the change.",
+      );
+    }
+    throw conflict(
+      "This transfer was joined from two records, and this change would leave one of them out. Take the transfer apart to get both back, then change the one that is wrong.",
+      { joinId: row.id },
+      "This transfer was joined from two records, and this change would leave one of them out. Call undo_transfer_join with details.joinId to get both back, then change the one that is wrong.",
+    );
+  }
+}
+
+/**
+ * What an edit that says nothing about it leaves as it was: the tags on the
+ * entry and on each part of its split, its links, whether it is a balance
+ * adjustment, a transfer's second reference, and the account a part of a split
+ * is in with that account's own reference.
+ *
+ * Any other field left out of a draft is cleared. These arrived after clients
+ * that send a whole draft back without them, and clearing them there would take
+ * off what somebody put on, over a corrected note. An empty list takes them off,
+ * and null does.
+ */
+export function withWhatItKeeps<T extends object>(before: unknown, draft: T): T {
+  type Loose = Record<string, unknown>;
+  const was = (before ?? {}) as Loose;
+  const now = draft as Loose;
+  const keptTags = (held: Loose | undefined, said: Loose) =>
+    held && said.tagIds === undefined && said.tagNames === undefined
+      ? { tagIds: held.tagIds, tagNames: held.tagNames }
+      : {};
+  // A part said to be filed is no longer in an account, and one sent to another
+  // account is not what the first one's bank gave a reference to.
+  const keptAccount = (held: Loose | undefined, said: Loose) => {
+    if (!held?.accountId || said.categoryId || said.categoryName) return {};
+    if (said.accountId !== undefined && said.accountId !== held.accountId) return {};
+    return {
+      accountId: held.accountId,
+      ...(said.externalId === undefined ? { externalId: held.externalId } : {}),
+    };
+  };
+  const heldLegs = Array.isArray(was.legs) ? (was.legs as Loose[]) : [];
+  const keptLeg = (leg: Loose, index: number, all: readonly unknown[]) => {
+    // By its id, or by its place among as many where the parts have none, which
+    // is how a waiting row holds them.
+    const held =
+      heldLegs.find((one) => one?.id !== undefined && one.id === leg.id) ??
+      (heldLegs.length === all.length && heldLegs[index]?.id === undefined
+        ? heldLegs[index]
+        : undefined);
+    return { ...leg, ...keptTags(held, leg), ...keptAccount(held, leg) };
+  };
+  const legs = Array.isArray(now.legs)
+    ? now.legs.map((leg: unknown, index, all) =>
+        leg && typeof leg === "object" ? keptLeg(leg as Loose, index, all) : leg,
+      )
+    : undefined;
+  return {
+    ...draft,
+    ...keptTags(was, now),
+    ...(now.links === undefined ? { links: was.links } : {}),
+    // Not by one that has come to only move money, which cannot be one.
+    ...(was.adjustment !== undefined &&
+    now.adjustment === undefined &&
+    !onlyMovesMoney({ type: now.type, legs })
+      ? { adjustment: was.adjustment }
+      : {}),
+    ...(legs ? { legs } : {}),
+    ...(was.destinationExternalId &&
+    now.type === "transfer" &&
+    now.destinationExternalId === undefined
+      ? { destinationExternalId: was.destinationExternalId }
+      : {}),
+  };
+}
+
+type Referenced = {
+  externalId?: string | null;
+  destinationExternalId?: string | null;
+  legs?: readonly { externalId?: string | null }[] | null;
+};
+const spelledOut = (given: readonly (string | null | undefined)[]) =>
+  given.flatMap((reference) =>
+    typeof reference === "string" && reference.trim() ? [reference.trim()] : [],
+  );
+/** What the banks on either end of the whole entry called it: a transfer has two. */
+const wholeReferencesOf = (draft: Referenced) =>
+  spelledOut([draft.externalId, draft.destinationExternalId]);
+/** Every reference a file or a bank gave this money, a part of a split having its own. */
+const referencesOf = (draft: Referenced) => [
+  ...wholeReferencesOf(draft),
+  ...spelledOut(Array.isArray(draft.legs) ? draft.legs.map((leg) => leg?.externalId) : []),
+];
+
+/**
+ * Which of these references anything here has already, in the books or on a half
+ * that went into a transfer. A file's worth in one question, so that only a row
+ * with one of them has to be asked about on its own by `findDuplicate`.
+ */
+export async function referencesHere(
+  tx: DbTransaction,
+  actor: Actor,
+  drafts: readonly unknown[],
+): Promise<(draft: unknown) => boolean> {
+  const of = (draft: unknown) => referencesOf((draft ?? {}) as Parameters<typeof referencesOf>[0]);
+  const asked = [...new Set(drafts.flatMap(of))];
+  if (!asked.length) return () => false;
+  const used = await tx
+    .select({ left: transactions.externalId, reached: transactions.destinationExternalId })
     .from(transactions)
     .where(
       and(
         eq(transactions.userId, actor.userId),
         isNull(transactions.deletedAt),
-        exclusion,
-        sameOrigin,
-        eq(transactions.type, draft.type),
-        eq(transactions.date, draft.date),
-        sql`lower(regexp_replace(trim(normalize(${transactions.payee}, NFKC)), '\\s+', ' ', 'g')) = ${normalizeHumanName(draft.payee)}`,
-        accountCondition,
-        amountCondition,
-        ...transferConditions,
+        or(
+          inArray(transactions.externalId, asked),
+          inArray(transactions.destinationExternalId, asked),
+        ),
+      ),
+    );
+  const inParts = await tx
+    .select({ reference: transactionLegs.externalId })
+    .from(transactionLegs)
+    .innerJoin(
+      transactions,
+      and(
+        eq(transactions.userId, transactionLegs.userId),
+        eq(transactions.id, transactionLegs.transactionId),
       ),
     )
-    .limit(1);
-  return match?.id ?? null;
+    .where(
+      and(
+        eq(transactionLegs.userId, actor.userId),
+        inArray(transactionLegs.externalId, asked),
+        isNull(transactions.deletedAt),
+      ),
+    );
+  const joined = await tx
+    .select({ key: stagedTransactions.duplicateKey })
+    .from(stagedTransactions)
+    .where(
+      and(
+        eq(stagedTransactions.userId, actor.userId),
+        eq(stagedTransactions.status, "joined"),
+        inArray(stagedTransactions.duplicateKey, asked.map(externalKey)),
+      ),
+    );
+  const here = new Set([
+    ...used.flatMap(({ left, reached }) => [left, reached]),
+    ...inParts.map(({ reference }) => reference),
+    ...asked.filter((reference) => joined.some(({ key }) => key === externalKey(reference))),
+  ]);
+  return (draft) => of(draft).some((reference) => here.has(reference));
 }
+
+/** What the bank a transfer reached calls it, where the bank it left calls it something else. */
+const arrivalReference = (draft: MovedMoney) => {
+  const reference = draft.type === "transfer" ? draft.destinationExternalId?.trim() : undefined;
+  return reference && reference !== draft.externalId?.trim() ? reference : undefined;
+};
+
+/**
+ * The references of this entry that some other record's bank gave: what arrived
+ * at the far end of a transfer, and what another account called a part of a split.
+ */
+const otherReferences = (draft: MovedMoney) => {
+  const arrival = arrivalReference(draft);
+  const own = draft.externalId?.trim();
+  return [
+    ...(arrival === undefined ? [] : [arrival]),
+    ...spelledOut((draft.legs ?? []).map((leg) => leg.externalId)).filter((one) => one !== own),
+  ];
+};
+
+const externalKey = (reference: string) => `${EXTERNAL_KEY}${reference}`;
+
+/**
+ * Whose origin a key was given under, or null where nothing says.
+ *
+ * Two entries of different origins are two entries, but a transfer made of two
+ * records carries the origin of one of them. Its second reference is the
+ * other's, so a deposit with that reference is compared with it as a row
+ * without an origin is. Taken apart where it was made, that deposit travels
+ * under an origin of its own, and a copy already holding the transfer counted
+ * its money twice.
+ */
+export function originBehind(draft: MovedMoney, key: string, origin: string | null) {
+  return otherReferences(draft).some((reference) => key === externalKey(reference)) ? null : origin;
+}
+
+/** What the keys below read, so a projection can ask them about an entry nobody has written. */
+export type MovedMoney = {
+  date: string;
+  payee: string;
+  externalId?: string | null;
+  destinationExternalId?: string | null;
+  fromAccountId?: string | null;
+  toAccountId?: string | null;
+  legs?:
+    | readonly { accountId?: string | null; amount: string; externalId?: string | null }[]
+    | null
+    | undefined;
+} & (
+  | { type: EntryType; amount: string }
+  | { type: "transfer"; sourceAmount: string; destinationAmount?: string }
+);
 
 /**
  * Legs are deliberately not part of this, and neither is the category.
@@ -2835,36 +4217,130 @@ export async function findDuplicate(
  * rows that were split last month, which is exactly when the duplicate check
  * matters most.
  */
-function transactionHeuristicDuplicateKey(draft: TransactionDraft) {
+export function transactionHeuristicDuplicateKey(draft: MovedMoney) {
   const common = [draft.type, draft.date, normalizeHumanName(draft.payee)];
-  if (draft.type === "deposit") {
-    return `heuristic:${JSON.stringify([
-      ...common,
-      draft.toAccountId,
-      canonicalDecimal(draft.amount),
-    ])}`;
-  }
-  if (draft.type === "withdrawal") {
+  if (draft.type === "transfer") {
     return `heuristic:${JSON.stringify([
       ...common,
       draft.fromAccountId,
-      canonicalDecimal(draft.amount),
+      canonicalDecimal(draft.sourceAmount),
+      draft.toAccountId,
+      canonicalDecimal(draft.destinationAmount ?? draft.sourceAmount),
     ])}`;
   }
   return `heuristic:${JSON.stringify([
     ...common,
-    draft.fromAccountId,
-    canonicalDecimal(draft.sourceAmount),
-    draft.toAccountId,
-    canonicalDecimal(draft.destinationAmount ?? draft.sourceAmount),
+    draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId,
+    canonicalDecimal(draft.amount),
   ])}`;
 }
 
-export function transactionDuplicateKeys(draft: TransactionDraft) {
+/**
+ * What an entry takes for itself among others being written with it, and what it
+ * must not find taken: `findDuplicate`'s rule for two drafts in hand.
+ *
+ * Two lists rather than one key, because the rule is not an equality. A transfer
+ * repeats the withdrawal that is half of it, and two transfers sharing that half
+ * repeat it too without repeating each other.
+ */
+export function duplicateClaims(draft: MovedMoney) {
+  const own = transactionDuplicateKeys(draft);
+  // A split is a line of its own and holds one for each part in an account, so
+  // it is both of what a transfer and a payment are.
+  const [whole, halves] =
+    draft.type === "transfer"
+      ? [[], halvesOfTransfer(draft)]
+      : [[transferHalfKey(draft)], partsElsewhere(draft)];
+  // A split repeats a transfer that is one of its parts, and never another split
+  // that has the same part: so each looks for what only the other claims.
+  const [said, soughtAs] =
+    draft.type === "transfer"
+      ? [[`transfer:${transactionHeuristicDuplicateKey(draft)}`], [transferPartKey(draft)]]
+      : [
+          transfersWithin(draft).map(transferPartKey),
+          transfersWithin(draft).map(
+            (within) => `transfer:${transactionHeuristicDuplicateKey(within)}`,
+          ),
+        ];
+  return {
+    claims: [...own, ...halves.map(transferHalfKey), ...said],
+    repeats: [...own, ...whole, ...halves.map(transactionHeuristicDuplicateKey), ...soughtAs],
+  };
+}
+
+const transferPartKey = (within: MovedMoney) => `part:${transactionHeuristicDuplicateKey(within)}`;
+
+/** Every key saying what an entry is compared by, so an edit can ask about what it changed. */
+const comparedBy = (draft: MovedMoney) => duplicateClaims(draft).claims;
+
+type EntryHalf = Exclude<TransactionDraft, { type: "transfer" }>;
+
+/** The one line a deposit or a withdrawal is on its own account's statement. */
+const lineOf = (draft: MovedMoney & { type: EntryType }): PartLine => ({
+  type: draft.type,
+  accountId: (draft.type === "deposit" ? draft.toAccountId : draft.fromAccountId)!,
+  amount: draft.amount,
+});
+
+/**
+ * What a split puts on the statements of the accounts its parts name, as the
+ * entries those statements would bring: the lender's line for the principal, on
+ * the day and to the payee of the payment.
+ */
+export const partsElsewhere = (draft: MovedMoney) =>
+  partLines(draft).map(({ type, accountId, amount }) => ({
+    type,
+    date: draft.date,
+    payee: draft.payee,
+    amount,
+    ...(type === "deposit" ? { toAccountId: accountId } : { fromAccountId: accountId }),
+  }));
+
+/**
+ * The same lines as the transfers they would be if each were an entry of its
+ * own. A program's file for the other account has one so, because it names the
+ * account the money came from, and so does anybody who writes a payment's
+ * principal down apart from its interest.
+ */
+function transfersWithin(draft: MovedMoney) {
+  if (draft.type === "transfer") return [];
+  const own = lineOf(draft).accountId;
+  return partLines(draft).map(({ type, accountId, amount }) => ({
+    type: "transfer" as const,
+    date: draft.date,
+    payee: draft.payee,
+    sourceAmount: amount,
+    fromAccountId: type === "deposit" ? own : accountId,
+    toAccountId: type === "deposit" ? accountId : own,
+  }));
+}
+
+/** What a transfer holds for the payment that is one half of it, and a split for one of its parts. */
+export const transferHalfKey = (half: MovedMoney) =>
+  `half:${transactionHeuristicDuplicateKey(half)}`;
+
+/** The payment out of one account and the one into the other, on the transfer's day. */
+export function halvesOfTransfer(draft: MovedMoney & { type: "transfer" }) {
+  const common = { date: draft.date, payee: draft.payee };
+  return [
+    {
+      type: "withdrawal",
+      ...common,
+      fromAccountId: draft.fromAccountId,
+      amount: draft.sourceAmount,
+    },
+    {
+      type: "deposit",
+      ...common,
+      toAccountId: draft.toAccountId,
+      amount: draft.destinationAmount ?? draft.sourceAmount,
+    },
+  ] as const satisfies readonly MovedMoney[];
+}
+
+export function transactionDuplicateKeys(draft: MovedMoney) {
   const keys = [transactionHeuristicDuplicateKey(draft)];
-  if (draft.externalId) {
-    keys.push(`external:${draft.externalId.trim()}`);
-  }
+  for (const reference of referencesOf(draft)) keys.push(externalKey(reference));
   return [...new Set(keys)].sort();
 }
 
@@ -2880,9 +4356,9 @@ export function transactionDuplicateKeys(draft: TransactionDraft) {
  * write that records it and the payee merge that has to recompute it — and the
  * rule choosing between the keys is not one to state twice.
  */
-export function stagedDuplicateKey(draft: TransactionDraft): string | null {
-  const keys = transactionDuplicateKeys(draft);
-  return keys.find((key) => key.startsWith("external:")) ?? keys[0] ?? null;
+export function stagedDuplicateKey(draft: TransactionDraft): string {
+  const [reference] = wholeReferencesOf(draft);
+  return reference === undefined ? transactionHeuristicDuplicateKey(draft) : externalKey(reference);
 }
 
 /**
@@ -2907,6 +4383,7 @@ async function assertDuplicateAllowed(
   allowDuplicate: boolean,
   excludeTransactionId?: string,
   importOrigin: string | null = null,
+  about?: ReadonlySet<string>,
 ) {
   await lockTransactionDuplicateKeys(tx, actor, [draft]);
   // Locked even when duplicates are allowed, so a write that does not allow
@@ -2915,12 +4392,41 @@ async function assertDuplicateAllowed(
   // `assertBulkDuplicatesAllowed` does: a move asked it ten thousand times a
   // part and threw every answer away.
   if (allowDuplicate) return;
-  const duplicateOfId = await findDuplicate(tx, actor, draft, excludeTransactionId, importOrigin);
-  if (duplicateOfId) {
-    throw duplicate("This transaction appears to be a duplicate", {
-      duplicateOfId,
-    });
-  }
+  const duplicateOfId = await findDuplicate(
+    tx,
+    actor,
+    draft,
+    excludeTransactionId,
+    importOrigin,
+    about,
+  );
+  if (!duplicateOfId) return;
+  const [other] = await tx
+    .select({
+      externalId: transactions.externalId,
+      destinationExternalId: transactions.destinationExternalId,
+    })
+    .from(transactions)
+    .where(and(eq(transactions.id, duplicateOfId), eq(transactions.userId, actor.userId)));
+  const legs = (await legsByTransaction(tx, actor, [duplicateOfId])).get(duplicateOfId);
+  // Named where a reference is what matched, because that is a field somebody
+  // can correct and the look of the entry may be nothing like the other's.
+  const taken = new Set(other ? referencesOf({ ...other, legs }) : []);
+  const repeats = (reference: string | null | undefined) =>
+    spelledOut([reference]).some(
+      (one) => taken.has(one) && (about === undefined || about.has(externalKey(one))),
+    );
+  const part = draft.legs?.findIndex((leg) => repeats(leg.externalId)) ?? -1;
+  const field =
+    (["externalId", "destinationExternalId"] as const).find((name) =>
+      repeats((draft as MovedMoney)[name]),
+    ) ?? (part < 0 ? undefined : `legs.${part}.externalId`);
+  throw field
+    ? duplicate(
+        "Another transaction already has this bank reference, so this looks like the same money twice. Check that they are two transactions before keeping both.",
+        { duplicateOfId, field },
+      )
+    : duplicate("This transaction appears to be a duplicate", { duplicateOfId });
 }
 
 /**
@@ -2949,13 +4455,17 @@ export function transactionToDraft(
     templateId: row.templateId,
     notes: row.notes,
     externalId: row.externalId,
+    tagIds: row.tagIds ?? [],
+    links: row.links ?? [],
     ...(live.length
       ? {
           legs: live.map((leg) => ({
             id: leg.id,
             categoryId: leg.categoryId,
+            ...(leg.accountId ? { accountId: leg.accountId, externalId: leg.externalId } : {}),
             amount: canonicalDecimal(leg.amount),
             note: leg.note,
+            tagIds: leg.tagIds ?? [],
           })),
         }
       : {}),
@@ -2965,6 +4475,7 @@ export function transactionToDraft(
       type: "deposit",
       toAccountId: row.destinationAccountId!,
       amount: canonicalDecimal(row.destinationAmount!),
+      adjustment: row.adjustment,
       ...common,
     };
   }
@@ -2973,6 +4484,7 @@ export function transactionToDraft(
       type: "withdrawal",
       fromAccountId: row.sourceAccountId!,
       amount: canonicalDecimal(row.sourceAmount!),
+      adjustment: row.adjustment,
       ...common,
     };
   }
@@ -2982,6 +4494,7 @@ export function transactionToDraft(
     toAccountId: row.destinationAccountId!,
     sourceAmount: canonicalDecimal(row.sourceAmount!),
     destinationAmount: canonicalDecimal(row.destinationAmount!),
+    destinationExternalId: row.destinationExternalId,
     ...common,
   };
 }

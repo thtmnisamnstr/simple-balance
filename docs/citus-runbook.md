@@ -171,7 +171,20 @@ A deployment already running this release on a single PostgreSQL has
 because there was no Citus extension to act on. Installing Citus later does not
 re-run it.
 
-So the distribution is applied by hand, once:
+So the distribution is applied by hand, once. The three tables of `0039`,
+reconciliations and what they are made of, refer to accounts, entries and imports
+by keys `0023` takes off and puts back, and since `0041` so does a part of a split
+that is in an account. Those references come off first, or `0023` stops at the
+first of the keys and changes nothing. The last step below gives them back:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tA -c "
+  select format('alter table %s drop constraint %I;', conrelid::regclass, conname)
+  from pg_constraint
+  where contype = 'f' and (conname = 'transaction_leg_account_owner_fk' or conrelid in
+    ('reconciliation'::regclass, 'reconciliation_entry'::regclass, 'statement_balance'::regclass))" |
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1
+```
 
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f drizzle/0023_citus_distribution.sql
@@ -184,6 +197,58 @@ gate exists because this page invites you to run the file by hand, and a second
 run without it dies on the first statement whose work is already done, with an
 error describing the symptom rather than the situation. And it is one
 transaction: it either distributes everything or changes nothing.
+
+Then the four tables `0028` added, which `0023` was written before:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+  -c "set local citus.multi_shard_modify_mode = 'sequential'" \
+  -c "select create_reference_table('auth_agent_client')" \
+  -c "select create_reference_table('auth_agent_refresh')" \
+  -c "select create_reference_table('auth_agent_access')" \
+  -c "select create_reference_table('auth_agent_consent')"
+```
+
+And the five tables added since that are distributed with the rest of the
+ledger: proposed changes (`0030`), transfers somebody turned down (`0032`), tags
+(`0037`), saved filters (`0038`) and the days somebody's months start on
+(`0042`). The second and the last already have their owner in their primary key:
+
+```sh
+for table in change_proposal declined_transfer tag saved_filter month_start; do
+  key=()
+  if [ "$table" != declined_transfer ] && [ "$table" != month_start ]; then
+    key=(-c "alter table $table drop constraint ${table}_pkey" \
+      -c "alter table $table add primary key (user_id, id)")
+  fi
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+    -c "set local citus.multi_shard_modify_mode = 'sequential'" \
+    -c "alter table $table drop constraint ${table}_user_id_auth_user_id_fk" \
+    "${key[@]}" \
+    -c "select create_distributed_table('$table', 'user_id', colocate_with => 'user_preferences')" \
+    -c "alter table $table add constraint ${table}_user_id_auth_user_id_fk foreign key (user_id) references auth_user (id) on delete cascade"
+done
+```
+
+And the three of `0039`, and then the references the first step took off, which are
+read out of the migrations so that they are written down once. Each of the three
+already has its owner in its primary key:
+
+```sh
+for table in reconciliation reconciliation_entry statement_balance; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+    -c "select create_distributed_table('$table', 'user_id', colocate_with => 'user_preferences')"
+done
+grep -h 'FOREIGN KEY' drizzle/0039_reconciliation.sql drizzle/0041_split_parts_in_accounts.sql |
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 \
+    -c "set local citus.multi_shard_modify_mode = 'sequential'" -f -
+```
+
+A cluster that was already distributed when it upgraded has nothing to do here:
+the migrations did it. Without these steps the application still works, but
+those twelve tables stay on the coordinator alone.
+`select citus_table_type, count(*) from citus_tables group by 1` should answer
+25 distributed and 18 reference.
 
 **Take a dump first.** It rewrites fourteen primary keys and rebuilds every index
 on them, and while it is atomic, an `ALTER TABLE` that takes a lock on
@@ -271,6 +336,11 @@ full of tables named `posting_102153` that nothing will ever read.
 `deploy/docker/citus.Dockerfile` pins three things that move independently: the
 PostgreSQL base by digest, the Citus version and its source checksum, and the
 Patroni version. Raise them together and deliberately.
+
+The PostgreSQL headers the extension compiles against are held to the base's own
+`PG_VERSION`, so raising the digest moves both. A build that stops at `apt-get
+install` saying that version of `postgresql-server-dev-18` was not found means
+the package repository has dropped it, and raising the digest is the fix.
 
 The build reads the binary it produces and fails if the extension references
 libcurl without linking it — which is the failure PostgreSQL 18 introduces,

@@ -1,15 +1,14 @@
 /**
  * How a long write says where it has got to, on the response that is doing it.
  *
- * A bulk commit and a CSV stage each do all their work inside one transaction,
- * and the books depend on that: "Bulk commits are explicit-ID, validate-first,
- * and atomic." So there is nowhere else for progress to come from. A row
- * written to a progress table inside that transaction is invisible to every
+ * A bulk write checks all of its rows before it writes any, and then writes
+ * them a transaction at a time, so what somebody waits on is mostly inside a
+ * transaction. A row written to a progress table there is invisible to every
  * other connection until it commits, and `NOTIFY` is queued until then too, so
- * a database channel would say nothing for a minute and then everything at
- * once — which is the problem, not a fix for it. A count held in the process
- * cannot be polled either, because a deployment runs more than one of them and
- * the poll lands on whichever answers.
+ * a database channel would say nothing for a while and then a lot at once —
+ * which is the problem, not a fix for it. A count held in the process cannot be
+ * polled either, because a deployment runs more than one of them and the poll
+ * lands on whichever answers.
  *
  * What is left is the socket already open: the same response reports its own
  * progress as it goes. Server-Sent Events, because the shape is exactly that —
@@ -46,8 +45,7 @@ export type ProgressEvent = {
  *
  * Exactly one terminal frame — `result` or `error` — and it is last. A
  * `progress` frame carries no committed fact: it says which row the loop is
- * on, and for an atomic write nothing before the terminal frame has happened
- * yet.
+ * on, and the batch that row is in may still roll back.
  */
 export type ProgressFrame =
   | { type: "progress"; event: ProgressEvent }

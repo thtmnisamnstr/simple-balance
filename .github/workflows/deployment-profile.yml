@@ -155,9 +155,17 @@ jobs:
             # without docker.service, and it is 0 for a unit carrying an unknown
             # directive. What systemd prints is the signal, so the two
             # environment complaints are filtered and anything left is a defect.
+            #
+            # A complaint opening with a path under systemd's own directories is
+            # about a unit the runner came with, loaded because ours is ordered
+            # against targets those belong to. Ubuntu 26.04 warned about three of
+            # them, `CPUAccounting=` having been removed, and failed every pull
+            # request over files nobody here can edit. Ours are read from the
+            # checkout, so nothing said about one starts that way.
             complaints=$(systemd-analyze verify "$unit" 2>&1 \
               | grep -v 'Unit .* not found' \
-              | grep -v 'is not executable: No such file or directory' || true)
+              | grep -v 'is not executable: No such file or directory' \
+              | grep -vE '^(/usr)?/lib/systemd/|^/(etc|run)/systemd/' || true)
             if [ -n "$complaints" ]; then
               echo "::error::$unit did not parse cleanly"
               echo "$complaints"

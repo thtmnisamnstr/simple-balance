@@ -7,6 +7,7 @@ import { scratchDatabase } from "./support/scratch-database.js";
 import { user } from "../../src/server/db/schema.js";
 import { createAccount } from "../../src/server/services/accounts.js";
 import { createCategory } from "../../src/server/services/categories.js";
+import { encodeCursor } from "../../src/server/services/cursor.js";
 import { createTransaction, listTransactions } from "../../src/server/services/transactions.js";
 
 const connection = process.env.TEST_DATABASE_URL;
@@ -264,5 +265,143 @@ integration("list ordering", () => {
       page: 2,
     });
     expect(second.items).toHaveLength(1);
+  });
+
+  /**
+   * A page about one account shows a transfer at what that account sent or
+   * received, and a page about one category a split at that category's share. An
+   * order by amount is the order of those figures.
+   */
+  describe("by amount, on a page about one account or one category", () => {
+    const owner: Actor = { userId: "integration-sorting-shown", source: "web" };
+    let dollars: string;
+    let groceries: string;
+
+    beforeAll(async () => {
+      await getDb().insert(user).values({
+        id: owner.userId,
+        name: "Shown Tenant",
+        email: "sorting-shown@example.com",
+        emailVerified: true,
+      });
+      const open = async (name: string, currency: string) =>
+        (
+          await createAccount(owner, {
+            name,
+            type: "checking",
+            currency,
+            openingDate: "2027-01-01",
+            openingBalance: "0",
+          })
+        ).id;
+      dollars = await open("Dollars", "USD");
+      const euros = await open("Euros", "EUR");
+      groceries = (await createCategory(owner, { name: "Groceries", kind: "expense" })).id;
+      const other = (await createCategory(owner, { name: "Other", kind: "expense" })).id;
+      const drafts = [
+        // 100 EUR left one account and 117.25 USD reached the other.
+        {
+          type: "transfer",
+          payee: "Conversion",
+          fromAccountId: euros,
+          toAccountId: dollars,
+          sourceAmount: "100",
+          destinationAmount: "117.25",
+        },
+        { type: "deposit", payee: "Refund", toAccountId: dollars, amount: "110" },
+        {
+          type: "withdrawal",
+          payee: "Split",
+          fromAccountId: dollars,
+          amount: "90",
+          legs: [
+            { categoryId: groceries, amount: "39.99" },
+            { categoryId: other, amount: "50.01" },
+          ],
+        },
+        {
+          type: "withdrawal",
+          payee: "Market",
+          fromAccountId: dollars,
+          amount: "60",
+          categoryId: groceries,
+        },
+        {
+          type: "withdrawal",
+          payee: "Bakery",
+          fromAccountId: dollars,
+          amount: "20",
+          categoryId: groceries,
+        },
+      ];
+      for (const [index, draft] of drafts.entries()) {
+        await createTransaction(
+          owner,
+          { date: "2027-03-01", description: null, ...draft } as never,
+          `sorting-shown-${index}`,
+        );
+      }
+    });
+
+    const inOrder = async (query: Record<string, unknown>) =>
+      (await listTransactions(owner, { sort: "amount", limit: 50, ...query })).items.map(
+        (item) => item.payee,
+      );
+    /** The same order read one row at a time, which is where a keyset would skip. */
+    const walked = async (query: Record<string, unknown>) => {
+      const found: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await listTransactions(owner, { sort: "amount", ...query, limit: 1, cursor });
+        found.push(...page.items.map((item) => item.payee));
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      return found;
+    };
+
+    it("orders an account's by what it sent or received", async () => {
+      const largestFirst = ["Conversion", "Refund", "Split", "Market", "Bakery"];
+      const query = { accountId: dollars, direction: "desc" };
+      expect(await inOrder(query)).toEqual(largestFirst);
+      expect(await walked(query)).toEqual(largestFirst);
+      expect(await walked({ ...query, direction: "asc" })).toEqual([...largestFirst].reverse());
+    });
+
+    it("orders a category's by its share of a split", async () => {
+      const largestFirst = ["Market", "Split", "Bakery"];
+      const query = { categoryId: groceries, direction: "desc" };
+      expect(await inOrder(query)).toEqual(largestFirst);
+      expect(await walked(query)).toEqual(largestFirst);
+      expect(await walked({ ...query, direction: "asc" })).toEqual([...largestFirst].reverse());
+    });
+
+    it("finishes a walk 0.2.2 began, in the order it began in", async () => {
+      // That release's order was by what left the first account, wherever the
+      // list was: 110, 100, 90, 60, 20.
+      const query = { accountId: dollars, sort: "amount", direction: "desc" } as const;
+      const first = await listTransactions(owner, { ...query, limit: 5 });
+      const refund = first.items.find((item) => item.payee === "Refund")!;
+      const { filters } = JSON.parse(
+        Buffer.from(
+          (await listTransactions(owner, { ...query, limit: 1 })).nextCursor!.split(".")[0]!,
+          "base64url",
+        ).toString("utf8"),
+      ) as { filters: string };
+      const cursor = encodeCursor({
+        key: "amount",
+        direction: "desc",
+        sort: "110",
+        id: refund.id,
+        filters,
+      });
+      const second = await listTransactions(owner, { ...query, limit: 2, cursor });
+      expect(second.items.map((item) => item.payee)).toEqual(["Conversion", "Split"]);
+      const third = await listTransactions(owner, {
+        ...query,
+        limit: 2,
+        cursor: second.nextCursor!,
+      });
+      expect(third.items.map((item) => item.payee)).toEqual(["Market", "Bakery"]);
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "../../src/shared/domain.js";
 import { getDb } from "../../src/server/db/client.js";
@@ -5,9 +6,11 @@ import { user } from "../../src/server/db/schema.js";
 import { createAccount } from "../../src/server/services/accounts.js";
 import { createCategory } from "../../src/server/services/categories.js";
 import {
+  commitStages,
   createStage,
   getStagedDuplicateReview,
   listStages,
+  previewBulkStageSelection,
 } from "../../src/server/services/staging.js";
 import { createTransaction } from "../../src/server/services/transactions.js";
 import { scratchDatabase } from "./support/scratch-database.js";
@@ -28,6 +31,13 @@ let committedId = "";
 
 const stage = async (draft: Record<string, unknown>) =>
   createStage(actor, { draft, idempotencyKey: nextKey() });
+
+const commit = (rows: { id: string; version: number }[]) =>
+  commitStages(actor, {
+    stagedIds: rows.map((row) => row.id),
+    expectedVersions: Object.fromEntries(rows.map((row) => [row.id, row.version])),
+    idempotencyKey: nextKey(),
+  });
 
 const flagged = async () => {
   const page = await listStages(actor, { limit: 100 });
@@ -252,6 +262,175 @@ integration("a staged row that looks like a committed transaction", () => {
     const fromOlder = await getStagedDuplicateReview(actor, older.id);
     expect(fromOlder.first.staged?.id).toBe(newer.id);
     expect(fromOlder.second?.staged?.id).toBe(older.id);
+  });
+
+  /**
+   * One bank's OFX gives a line a reference and its CSV of the same month does
+   * not. The commit refuses the second of the two either way, so both have to
+   * say so while they wait: the badge compared the one key each row keeps, and
+   * those are different keys for the same line.
+   */
+  it("badges both copies of a line one file gave a reference and the other did not", async () => {
+    const line = {
+      type: "withdrawal",
+      date: "2026-05-04",
+      payee: "Harbor Water",
+      amount: "61.18",
+      fromAccountId: checkingId,
+    };
+    const fromOfx = await stage({ ...line, externalId: "OFX-90210" });
+    const fromCsv = await stage(line);
+
+    const waiting = await listStages(actor, { limit: 100, payee: "Harbor Water" });
+    expect(waiting.items.map((row) => row.repeatsStagedRow)).toEqual([true, true]);
+    const found = await listStages(actor, { limit: 100, validity: "duplicate" });
+    expect(found.items.map((row) => row.id)).toEqual(
+      expect.arrayContaining([fromOfx.id, fromCsv.id]),
+    );
+    expect((await getStagedDuplicateReview(actor, fromCsv.id)).second?.staged?.id).toBe(fromOfx.id);
+    await expect(commit([fromOfx, fromCsv])).rejects.toMatchObject({ code: "DUPLICATE" });
+  });
+
+  /**
+   * A transfer repeats the payment that is half of it. The row read Ready, and
+   * committing it beside the transfer was refused.
+   */
+  it("badges a payment beside the waiting transfer it is half of", async () => {
+    const moved = { date: "2026-05-06", payee: "Card payment", fromAccountId: checkingId };
+    const transfer = await stage({
+      ...moved,
+      type: "transfer",
+      toAccountId: cardId,
+      sourceAmount: "175.00",
+    });
+    const payment = await stage({ ...moved, type: "withdrawal", amount: "175.00" });
+    // The same money the same day to somebody else is two payments.
+    const other = await stage({
+      ...moved,
+      type: "withdrawal",
+      payee: "Somebody else",
+      amount: "175.00",
+    });
+
+    const waiting = await listStages(actor, { limit: 100, start: "2026-05-06", end: "2026-05-06" });
+    expect(Object.fromEntries(waiting.items.map((row) => [row.id, row.repeatsStagedRow]))).toEqual({
+      [transfer.id]: true,
+      [payment.id]: true,
+      [other.id]: false,
+    });
+    const ready = await listStages(actor, { limit: 100, validity: "valid" });
+    expect(ready.items.map((row) => row.id)).toContain(other.id);
+    expect(ready.items.map((row) => row.id)).not.toContain(payment.id);
+    await expect(commit([transfer, payment])).rejects.toMatchObject({ code: "DUPLICATE" });
+  });
+
+  /**
+   * Compared a row at a time, every waiting row read every entry near its date
+   * again: a queue of 13,800 beside 200,000 entries took over a minute, on a
+   * connection somebody else was waiting for. This is 60 million of those
+   * comparisons, which takes minutes that way and about a second as one query.
+   * Nothing is analyzed first, because right after an import nothing has been.
+   */
+  it("finds them in a long queue beside a long ledger", async () => {
+    const busy: Actor = { userId: "staged-dup-busy", source: "web" };
+    await getDb().insert(user).values({
+      id: busy.userId,
+      name: "Busy",
+      email: "staged-dup-busy@example.com",
+      emailVerified: true,
+    });
+    const account = await createAccount(busy, {
+      name: "Everyday",
+      type: "checking",
+      currency: "USD",
+      openingDate: "2026-01-01",
+      openingBalance: "0",
+    });
+    // Straight into the tables, because what is measured is the reading of them.
+    await getDb().execute(sql`
+      insert into ledger_transaction
+        (user_id, type, date, payee, source_account_id, source_amount, source_currency)
+      select ${busy.userId}, 'withdrawal', date '2026-04-01' + n % 3, 'Shop ' || n,
+        ${account.id}::uuid, n + 0.25, 'USD'
+      from generate_series(1, 30000) n
+    `);
+    await getDb().execute(sql`
+      insert into staged_transaction (user_id, draft)
+      select ${busy.userId}, jsonb_build_object('type', 'withdrawal', 'date', '2026-04-02',
+        'payee', 'Bank ' || n, 'fromAccountId', ${account.id}::text,
+        'amount', (case when n <= 5 then n + 0.25 else n + 0.5 end)::text)
+      from generate_series(1, 2000) n
+    `);
+    const found = await listStages(busy, { validity: "duplicate" });
+    expect(found.totalCount).toBe(5);
+  }, 30_000);
+
+  // Compared with the books as it is staged, and not again until its commit was
+  // refused: committing the first of two took the mark off the second.
+  it("badges a row whose bank reference reached the books after it", async () => {
+    const line = {
+      type: "withdrawal",
+      date: "2026-05-20",
+      payee: "Tide Power",
+      amount: "71.40",
+      fromAccountId: checkingId,
+      externalId: "LATE-1",
+    };
+    const first = await stage(line);
+    const second = await stage({ ...line, date: "2026-06-20", payee: "Tide", amount: "70.00" });
+    const selected = () =>
+      previewBulkStageSelection(actor, {
+        filter: { validity: "duplicate", search: "Tide" },
+        excludedIds: [],
+      });
+    expect(await selected()).toMatchObject({ count: 2, duplicateCount: 2 });
+    const { committed } = (await commit([first])) as { committed: { transactionId: string }[] };
+    const [waiting] = (await listStages(actor, { limit: 100, search: "Tide" })).items;
+    expect(waiting).toMatchObject({
+      id: second.id,
+      likelyDuplicateOfId: committed[0]!.transactionId,
+    });
+    expect(await selected()).toMatchObject({ count: 1, duplicateCount: 1 });
+    expect((await getStagedDuplicateReview(actor, second.id)).second?.committed?.id).toBe(
+      committed[0]!.transactionId,
+    );
+    await expect(commit([second])).rejects.toMatchObject({ code: "DUPLICATE" });
+  });
+
+  it("badges a transfer by the reference of the bank it reached", async () => {
+    const waiting = await stage({
+      type: "transfer",
+      date: "2026-05-22",
+      payee: "Sweep out",
+      fromAccountId: checkingId,
+      toAccountId: cardId,
+      sourceAmount: "33.10",
+      externalId: "SWEEP-OUT",
+      destinationExternalId: "SWEEP-IN",
+    });
+    const marked = async () =>
+      (await listStages(actor, { limit: 100, validity: "duplicate" })).items.find(
+        (row) => row.id === waiting.id,
+      )?.likelyDuplicateOfId;
+    expect(await marked()).toBeUndefined();
+    const entry = await createTransaction(
+      actor,
+      {
+        type: "deposit",
+        date: "2026-06-30",
+        payee: "Sweep in",
+        amount: "33.00",
+        toAccountId: cardId,
+        externalId: "SWEEP-IN",
+      } as never,
+      nextKey(),
+    );
+    expect(await marked()).toBe(entry.id);
+  });
+
+  it("runs its queries without compiling them first", async () => {
+    const { rows } = await getDb().execute<{ jit: string }>(sql`show jit`);
+    expect(rows).toEqual([{ jit: "off" }]);
   });
 
   it("offers no second side once nothing matches the row", async () => {

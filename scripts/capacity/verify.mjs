@@ -88,8 +88,10 @@ export async function verify(client) {
   // agrees, because the seed can disable those triggers and a future one might.
   const mismatched = await one(`
     select count(*)::bigint as n from posting p
-    join ledger_account a on a.id = p.account_id
-    where a.user_id <> p.user_id or a.currency <> p.currency`);
+    where not exists (
+      select 1 from ledger_account a
+      where a.user_id = p.user_id and a.id = p.account_id and a.currency = p.currency
+    )`);
   check(
     Number(mismatched[0].n) === 0,
     "every posting names an account of its own owner and currency",
@@ -99,7 +101,7 @@ export async function verify(client) {
   const orphans = await one(`
     select count(*)::bigint as n from posting p
     where p.transaction_id is not null
-      and not exists (select 1 from ledger_transaction t where t.id = p.transaction_id)`);
+      and not exists (select 1 from ledger_transaction t where t.user_id = p.user_id and t.id = p.transaction_id)`);
   check(Number(orphans[0].n) === 0, "no posting names a transaction that is not there");
 
   // Every entry posted at least the pair it has to, and the voided-and-restored
@@ -136,7 +138,7 @@ export async function verify(client) {
    */
   const drifted = await one(`
     with sampled as (
-      select id, type, coalesce(source_amount, destination_amount) as stated
+      select user_id, id, type, coalesce(source_amount, destination_amount) as stated
       from ledger_transaction
       where type <> 'transfer'
       order by id limit 50000
@@ -144,8 +146,8 @@ export async function verify(client) {
     select count(*)::bigint as n from (
       select s.id, s.type, s.stated, sum(p.amount) as moved
       from sampled s
-      join posting p on p.transaction_id = s.id
-      join ledger_account a on a.id = p.account_id and a.system_kind is null
+      join posting p on p.user_id = s.user_id and p.transaction_id = s.id
+      join ledger_account a on a.user_id = p.user_id and a.id = p.account_id and a.system_kind is null
       group by s.id, s.type, s.stated
     ) m
     where (m.type = 'withdrawal' and m.moved <> -m.stated)
@@ -162,7 +164,7 @@ export async function verify(client) {
   const openings = await one(`
     select count(*)::bigint as n from ledger_account a
     where a.system_kind is null and a.opening_balance <> 0
-      and not exists (select 1 from posting p where p.opening_account_id = a.id)`);
+      and not exists (select 1 from posting p where p.user_id = a.user_id and p.opening_account_id = a.id)`);
   check(Number(openings[0].n) === 0, "every opening balance was posted");
 
   const counts = await one(`

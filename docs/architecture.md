@@ -35,7 +35,7 @@ contract breaks, which is not the same as when the app does.
 | `src/server/api.ts` | HTTP transport. Resolves the user from Better Auth and calls services. |
 | `src/server/mcp.ts` | MCP transport. Exposes tools and filters them by OAuth scope. |
 | `src/server/stream.ts` | The other way the HTTP transport may answer: progress frames on the response doing the work, for the two writes long enough to need one. It frames and paces; the service decides what is in a frame. |
-| `src/server/recurrence-scheduler.ts` | The loop, and the only thing that acts unasked. One tick sweeps twice: for recurrences that have come due, and for reminders and proposal notices that are owed. Replicas divide both sweeps by claiming rows, so there is no leader. |
+| `src/server/recurrence-scheduler.ts` | The loop, and the only thing that goes on acting unasked. One tick sweeps for recurrences that have come due, and for reminders and proposal notices that are owed. Replicas divide both sweeps by claiming rows, so there is no leader. The housekeeping rides the same tick: old idempotency records, entries a 0.2.2 server posted in the wrong place, and subscriptions Stripe stopped telling us about. |
 | `src/server/scheduler.ts` | That loop as an entrypoint of its own, for a deployment that has split the single container up. It serves nothing but its own health checks. |
 | `src/server/mail.ts` | The one place mail is sent from, and the one place that decides whether this deployment can send any. |
 | `src/server/metrics.ts` | Every number the process publishes about itself, in one `prom-client` registry, and the rules that keep a label from naming anybody. `/metrics` serves it, and nothing else in the process knows a backend exists. |
@@ -80,7 +80,8 @@ there holding money no total counted. A balance as of a day before the archive i
 untouched, because the money was genuinely there then.
 
 Those counter-accounts belong to the server, one per kind and currency. They
-never appear in a list or a picker, and no transaction can name one as a side.
+never appear in a list or a picker, and no transaction can name one, as a side or
+as part of a split.
 
 Postings are append-only. Correcting an entry works out the difference per
 account, currency, and date, then appends only that, so changing an amount costs
@@ -110,6 +111,28 @@ same "sums to nothing" filters that void a deleted entry. A transfer names an
 account on both sides, so it has no counter-account side to partition and is
 never split.
 
+A leg may name one of the person's own accounts instead of a category, and then
+its share is posted to that account rather than to income or expense. That is how
+one loan payment is interest in a category and principal on the loan, and it
+still settles to zero by the same check. Such an entry touches more than two
+accounts, so nothing may infer from its columns which accounts it is about: what
+it did to an account is the sum of its postings there, and its income and
+spending belong to the account the entry is on, whose posting names no leg. The
+leg's amount is signed only then, because a pension taken out of pay runs
+against the deposit it is part of.
+
+A server of the last release may still be running while a deployment changes
+over, and 0.2.2 has never heard of a leg in an account or of a balance
+adjustment. An entry of either kind that it edits or restores says what it said
+and is posted to income or expense. So the API looks for those as it starts and
+the scheduler on every tick, across every ledger at once, and appends what each
+lacks, in a transaction of its own under the locks any write to that entry
+takes. An entry that is right is never written to, and one put right has a line
+in its history saying so. Two it cannot put right, because the entry no longer
+says where its money went: one 0.2.2 moved onto the account a part of it is in,
+and one it moved to an account in another currency. Those are logged once an hour,
+and an export of the ledger refuses and names them, until somebody edits them.
+
 Balances come from postings and nothing else. No query reads a running total off
 an account row.
 
@@ -128,7 +151,10 @@ posting's currency is tied to its account's by foreign key. Cross-currency
 transfers keep the sent and received amounts separately; the implied rate is
 metadata, not a rate applied anywhere else.
 
-Bulk changes validate first and then apply atomically. Explicit selections carry
+Bulk changes check everything first and then write, up to 500 rows to a
+transaction, so nobody's large edit holds the database everybody shares. A
+request that stops part-way says how far it got, and sending it again finishes
+it without writing anything twice. Explicit selections carry
 row versions. All-matching selections carry a server-issued count and a
 fingerprint of the filtered `id:version` set, so a concurrent change makes the
 request stale rather than quietly changing what it covers. One request covers at
@@ -136,13 +162,14 @@ most 10,000 rows, and the HTTP body limit is sized from that cap. Account change
 preserve native currency, and a transfer cannot be collapsed into a deposit or a
 withdrawal in bulk.
 
-Staged rows never touch balances. Committing a batch validates every row first
-and runs in a single PostgreSQL transaction. A staged mass edit uses the same
+Staged rows never touch balances. Committing validates every row first, and
+writes them the same way. A staged mass edit uses the same
 two selection shapes, resolved through the same filter predicates the queue
 listing uses, so a selection can only ever cover rows that were on screen. It
 writes drafts rather than postings, and revalidates each row it writes, so the
 queue's verdict on a row is current the moment the edit lands. A row it cannot
-give exactly one account to, a transfer or a row with no type yet, is refused
+give exactly one account to, a transfer or a row with no type yet, or one that
+would change currency or become a refund, is refused
 rather than skipped: skipping would report a number of rows changed that does
 not match the selection.
 
@@ -193,20 +220,45 @@ rather than scope, so it stays out of the fingerprinted bulk selection. A cursor
 records the ordering and the filters it was issued for and is refused if either
 changes; orderings a keyset cannot resume page by number instead.
 
+An entry that only makes a balance right posts its other half to a third
+counter-account beside income and expense, so it is in neither total and has a
+row of its own wherever counter-accounts are listed. Which entries those are is a
+marker on the transaction, and a category on the entry outweighs it.
+
+A reconciliation sits beside the ledger. It holds a statement's date and balance
+and which entries were ticked, and no figure the books produce reads any of it.
+Its difference is worked out from the postings each time it is read rather than
+stored, so nothing has to notice that an entry behind it has changed: the
+difference is no longer zero, and that is the notice. What each ticked entry came
+to when it was finished is written down for one purpose, to name what is
+different now. A tick is per account, because a transfer is on two statements.
+
 Budgeting sits over the ledger and never inside it. A budget is a comparison
 against the postings, not an entry among them: nothing in a budget writes a
 posting, deleting every budget leaves the books exactly as they were, and a
 carried-forward balance is folded at read time rather than stored, which is
-what lets a back-dated correction change every period after it. A forecast is
+what lets a back-dated correction change every period after it. Which bill a
+repeating fund is saving for is worked out the same way, on read, from its first
+date and what was spent since. Moving an amount between two budgets writes one
+amount for each side in one transaction, and the audit entry that names both is
+the only record that it was a move. Where a period starts and ends is answered
+by `src/shared/periods.ts` alone, for the report, the year, the suggestions, the
+forecast and the ranges a page offers. Somebody can choose the day their months
+start on. The `month_start` table holds each day they chose and the first month
+it counts from, so a change leaves every finished month as it was, and what a
+budget stores is still the first day of a calendar month, a name that says which
+period and not when it starts. A forecast is
 a projection and never a balance. Money dated in the future has not moved, so
 no figure the forecast produces may reach a balance, a report total or the
 trial balance; only the two transports may import it, and it writes nothing.
-`tests/forecast-boundary.test.ts` holds all three properties.
+`tests/forecast-boundary.test.ts` holds all three properties. When a loan ends is
+the same kind of figure, worked out from its balance, its rate and its payment
+(`src/shared/loans.ts`), and the same test holds it to the same three.
 
 ## Tenancy
 
 Browser requests carry a same-origin secure session cookie. MCP requests carry a
-scoped OAuth access token. Both resolve to an internal `Actor`, and every service
+scoped OAuth access token, and so does a program calling `/api/v1`. All resolve to an internal `Actor`, and every service
 query is scoped by `actor.userId`. An id belonging to someone else comes back as
 not found, not as forbidden.
 
@@ -226,9 +278,10 @@ deletion fail, which is the safe way for that mistake to surface. The one thing
 no cascade reaches is `auth_verification`, which has no user column; a pending
 password reset holds the user id in its value and is removed explicitly.
 
-Deleting is reachable only with a session cookie. Every `/api/v1` route resolves
-one, so an MCP token cannot reach it and no agent can delete the person whose
-ledger it was lent a corner of.
+Deleting is reachable only with a session cookie. A token reaches the routes
+`src/server/http-scopes.ts` gives a scope to and no others, and deleting is not
+one of them, so no agent and no program can delete the person whose ledger it
+was lent a corner of.
 
 `ALLOWED_EMAILS` is consulted when an account is created and at no other time.
 It is optional, so making it a condition of signing in would shut everyone out

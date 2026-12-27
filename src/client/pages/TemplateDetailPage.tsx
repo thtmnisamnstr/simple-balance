@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, LayoutTemplate } from "lucide-react";
 import { api, type TransactionTemplate } from "../api.js";
-import { Alert, Badge, DateRangeBar, PageHeader } from "../components.js";
-import { Link, useLocation, useParams } from "../router.js";
+import { Badge, DateRangeBar, PageHeader } from "../components.js";
+import { namesRecord, recordFailure } from "../record-address.js";
+import { betweenPages, Link, useLocation, useParams } from "../router.js";
 import { TransactionBrowser } from "../TransactionBrowser.js";
 import { transactionTypeLabels } from "./TemplatesPage.js";
 
@@ -12,7 +13,7 @@ export default function TemplateDetailPage() {
   const template = useQuery({
     queryKey: ["transaction-templates", templateId],
     queryFn: () => api<TransactionTemplate>(`/api/v1/transaction-templates/${templateId}`),
-    enabled: Boolean(templateId),
+    enabled: namesRecord(templateId),
   });
 
   /**
@@ -32,7 +33,10 @@ export default function TemplateDetailPage() {
    */
   const header = (
     <>
-      <Link className="back-link" to={{ pathname: "/templates", search: location.search }}>
+      <Link
+        className="back-link"
+        to={{ pathname: "/templates", search: betweenPages(location.search) }}
+      >
         <ArrowLeft size={16} /> All templates
       </Link>
       <PageHeader
@@ -61,26 +65,29 @@ export default function TemplateDetailPage() {
     </>
   );
 
-  if (template.error)
+  const known = template.data;
+  const failure = known
+    ? null
+    : recordFailure({
+        id: templateId,
+        error: template.error,
+        what: "template",
+        list: { to: "/templates", label: "Templates" },
+      });
+  if (failure)
     return (
       <>
         {header}
-        <Alert>{template.error.message}</Alert>
-      </>
-    );
-  if (!template.data)
-    return (
-      <>
-        {header}
-        <p role="status">Loading template…</p>
+        {failure}
       </>
     );
 
-  const { draft } = template.data;
   return (
     <>
       {header}
       <DateRangeBar />
+      {/* Before the template has arrived as well as after, as on an account's
+          page: its list needs only the id in the address. */}
       <section className="account-transactions">
         <TransactionBrowser
           heading={{
@@ -91,7 +98,8 @@ export default function TemplateDetailPage() {
           }}
           includeStaged
           fixedTemplateId={templateId}
-          initialType={draft.type === "deposit" ? "deposit" : "withdrawal"}
+          initialType={known?.draft.type === "deposit" ? "deposit" : "withdrawal"}
+          allowCreate={Boolean(known)}
           showDateRange={false}
         />
       </section>

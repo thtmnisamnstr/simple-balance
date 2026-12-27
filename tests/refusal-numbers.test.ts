@@ -24,16 +24,36 @@ const NOT_A_NUMBER: Record<string, string> = {
   kind: "A counter-account kind: income, expense, equity or exchange.",
   currency: "An ISO currency code.",
   name: "The account name the caller can already see.",
+  next: "What to do about a frozen account, in words. The one number in it is the limit, which is sent.",
+  "frozenNames(names)": "The frozen accounts' names, quoted and joined.",
+  leaveOut: "What a caller may leave out, in a word: transactions, payees, categories or tags.",
   "group.name": "A group's name.",
+  "category.name": "A category's name.",
+  "side.name": "The name of a budget an amount is moved to or from.",
+  "from.name": "The same.",
+  "to.name": "The same.",
+  "move.from.name": "The same, as it was when the move was made.",
+  "move.to.name": "The same.",
   "existing.name": "The name that clashed, which the caller sent.",
+  "row.name": "An account's name.",
   "clash.name": "The same, on rename.",
+  "taken.name": "The saved filter that has the name.",
   "before.name": "A group's name.",
-  activeFrom: "A date the caller sent, echoed so the sentence can say which.",
-  activeTo: "The same.",
-  targetDate: "The same.",
-  "clash.activeFrom": "A date already stored, named so the caller can find the budget.",
+  "inWords(activeFrom)": "A budget period, by its name or its days.",
+  "inWords(activeTo)": "The same.",
+  "inWords(targetPeriod.key)": "The same.",
+  when: "The same.",
+  "inWords(from)": "The same.",
+  "sentenceStart(inWords(from))": "The same.",
+  "inWords(running)": "The same.",
+  "inWords(plan.activeTo)": "The same.",
+  "inWords(before.targetDate)": "The same.",
+  "inWords(splitAt)": "The same.",
+  "inWords(clash.activeFrom)": "A period already stored, named so the caller can find the budget.",
+  "inWords(clash.activeTo)": "The same.",
+  instead: "What to do about it, the end of the sentence.",
   bucket: "A bucket name — week, month, quarter, year.",
-  "parsed.periodUnit": "A period unit, the same closed set.",
+  unit: "A period unit, the same closed set.",
   'named.join(" and ")': "Field names, joined.",
   "capNouns(kinds)":
     "What a Simple Balance file's cap counts, in words: entries, staged rows and so on.",
@@ -41,6 +61,24 @@ const NOT_A_NUMBER: Record<string, string> = {
     "The move that gets under that cap, in words, built from the kinds that were asked for.",
   "contentNouns(kinds)":
     "What a Simple Balance file's content limit counts, in words: entries, staged rows and the activity history.",
+  column: "A heading of the caller's own CSV file.",
+  APP_CSV_ACCOUNT_COLUMN: "A constant heading, the one our own export writes.",
+  "decision.key": "An account's name, as the caller's decision spells it.",
+  "file.inputName": "An account's name, as the caller's CSV spells it.",
+  "undecided[0]!.inputName": "The same.",
+  "account.name": "An account's name.",
+  "account.closed": "Why an account takes no rows: archived or frozen.",
+  "account.currency": "An ISO currency code.",
+  "either(file.currencies)": "The currency codes the file states for an account, joined.",
+  "either(currencies)": "The same, for the rows that name none.",
+  label: "What a statement file's format is called.",
+  'said.join(", ")': "Transactions, by payee and day. How many are not said is sent.",
+  "statement.dateExample": "A date as the caller's file writes it.",
+  what: "What a mass edit's rows are called: transactions or staged rows.",
+  noun: "What a transfer has too many of: tags or links.",
+  diagnosis: "The browser's sentence, which `COMPOSED` holds to its numbers.",
+  "words.agent": "Which call an agent makes next, in words.",
+  "statement.amountExample": "An amount as the caller's file writes it, not one read from it.",
 };
 
 /**
@@ -56,15 +94,42 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
   "change.message": { because: "The active-account choice's refusal.", carries: "limit" },
   frozenAccountRefusal: { because: "Shared with the browser so both say it.", carries: "limit" },
   exceedsBulkSelectionCap: { because: "The ten-thousand row cap.", carries: "limit" },
+  diagnosis: {
+    because:
+      "`rowsLeftOut` in `batches.ts` counts the rows a bulk write left out and those it wrote, and passes on the first one's own reason. Both counts are in the details, and so is every reason.",
+    carries: "unwritten",
+  },
   "side.message": { because: "`resolveEntrySide` returns fixed sentences with no number in them." },
+  "half.message": { because: "`resolveOtherHalf` returns fixed sentences with no number in them." },
+  PROPOSAL_NOT_FOUND: { because: "A constant sentence, the same from all three doors." },
+  STAGED_ROW_GONE: { because: "A constant sentence, for either half of a transfer." },
+  JOIN_NOT_FOUND: { because: "A constant sentence, whichever part of the join has gone." },
+  NO_WEEKLY_COMPARISON: {
+    because: "A constant sentence, shared with what a saved filter may hold.",
+  },
   PLAN_ENDING_REFUSAL: { because: "A constant sentence." },
   PLAN_GRANTED_REFUSAL: { because: "A constant sentence." },
+  CURRENCY_IN_USE_REFUSAL: {
+    because: "A constant sentence, said again in the details as the Currency field's.",
+  },
+  accountInUseRefusal: {
+    because: "Counts what names an account. The counts it is handed are the details, whole.",
+    carries: "used",
+  },
   ARCHIVED_ACCOUNT_DELETE_REFUSAL: {
     because: "A constant sentence, shared with the menu item it grays out.",
   },
-  ACCOUNT_UNAVAILABLE: {
-    because: "A constant sentence, shared with the CSV preview that predicts it for a whole file.",
+  LOAN_TERMS_REFUSAL: {
+    because: "A constant sentence, said again in the details as the field's.",
   },
+  partInAnotherCurrency: {
+    because: "Shared with the browser so both say it. Its two figures are currency codes.",
+    carries: "accountCurrency",
+  },
+  PART_NAMES_OWN_ACCOUNT: { because: "A constant sentence, the one the form shows." },
+  SPLIT_IS_NO_HALF: { because: "A constant sentence, for either half of a transfer." },
+  ACCOUNT_UNAVAILABLE: { because: "A constant sentence." },
+  TICKS_CHANGED: { because: "A constant sentence, the one the page shows in the button's place." },
   "first.message": {
     because:
       "The first problem a Simple Balance file's reader or its import plan found, each a sentence from `src/shared`. Every problem travels in `issues`, and each one with a number in it carries that number as a field of its own — the places a free plan keeps, the template and recurring-transaction caps, a budget's conflicting periods, the rows waiting in Staged that stop a move, and a move's transactions still waiting in Staged, on a frozen account or filed so they would be both income and spending, as `count` — which `planRefusal` spreads beside the message.",
@@ -74,6 +139,10 @@ const COMPOSED: Record<string, { readonly because: string; readonly carries?: st
     because:
       "`ledgerBalanceRefusal` in `src/shared/ledger-file-move.ts`, the balance check a move's last part is held to. It builds the details itself, every figure its sentences state among them — `expected`, `actual` and `difference` for the account named, and each mismatch's in `issues` — and `tests/ledger-file-move.test.ts` holds both the sentence and those fields.",
     carries: "details",
+  },
+  refusal: {
+    because:
+      "`cannotHold` in `src/server/statement-write.ts` names an account, its currency and a format, and no number.",
   },
   "refusal.message": {
     because:
@@ -94,7 +163,7 @@ const CONSTRUCTORS: Record<
   validationError: { message: 0, details: 1, agentMessage: 2 },
   conflict: { message: 0, details: 1, agentMessage: 2 },
   notFound: { message: 0, details: 1 },
-  duplicate: { message: 0, details: 1 },
+  duplicate: { message: 0, details: 1, agentMessage: 2 },
   errorResponse: { message: 3, details: 4 },
 };
 

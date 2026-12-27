@@ -19,6 +19,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { LEAST_TARGET_REPEAT_MONTHS, MAX_TARGET_REPEAT_MONTHS } from "../../shared/budget-funds.js";
 import {
   accountTypes,
   budgetAmountRules,
@@ -35,10 +36,13 @@ import {
   recurrenceFrequencies,
   recurrenceMonthPolicies,
   recurrenceWeekendPolicies,
+  savedFilterPages,
+  proposalKinds,
   stagedStatuses,
   themes,
   transactionTypes,
 } from "../../shared/domain.js";
+import { reconciliationKinds } from "../../shared/reconciliation.js";
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -108,7 +112,192 @@ export const verification = pgTable(
   (table) => [index("auth_verification_identifier_idx").on(table.identifier)],
 );
 
-export const oauthApplication = pgTable(
+/**
+ * The agents people have connected, on Better Auth 1.7's OAuth server.
+ *
+ * Property names are the library's again: the Drizzle adapter finds a model by
+ * the name it is exported under and a field by its property, and the library
+ * compares the two with its own list before it touches either, so a column it
+ * expects has to be here whether or not this deployment uses it. The models it
+ * has and these do not — resources, client assertions, a key set — are taken
+ * out of its list in `src/server/oauth-provider.ts`, which says why none of
+ * them is reached.
+ *
+ * Tokens are stored as SHA-256 hashes, never as sent. `legacyId` is ours, on
+ * the three tables that have it: it names the row a 0.2.2 replica reads for the
+ * same grant, and `src/server/services/oauth-legacy.ts` says what the pair is
+ * for and when it goes.
+ */
+export const oauthClient = pgTable(
+  "auth_agent_client",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").notNull().unique(),
+    clientSecret: text("client_secret"),
+    clientDiscoveryId: text("client_discovery_id"),
+    disabled: boolean("disabled").default(false),
+    skipConsent: boolean("skip_consent"),
+    enableEndSession: boolean("enable_end_session"),
+    subjectType: text("subject_type"),
+    // Null for every client this deployment registers, which the library reads
+    // as "whatever the server supports". A list here would pin a client to the
+    // scopes that existed on the day it registered.
+    scopes: text("scopes").array(),
+    clientCredentialsScopes: text("client_credentials_scopes").array(),
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    name: text("name"),
+    uri: text("uri"),
+    icon: text("icon"),
+    contacts: text("contacts").array(),
+    tos: text("tos"),
+    policy: text("policy"),
+    softwareId: text("software_id"),
+    softwareVersion: text("software_version"),
+    softwareStatement: text("software_statement"),
+    redirectUris: text("redirect_uris").array().notNull(),
+    postLogoutRedirectUris: text("post_logout_redirect_uris").array(),
+    backchannelLogoutUri: text("backchannel_logout_uri"),
+    backchannelLogoutSessionRequired: boolean("backchannel_logout_session_required"),
+    tokenEndpointAuthMethod: text("token_endpoint_auth_method"),
+    // Null here too, which is neither "web" nor "native": a web client may not
+    // use a loopback redirect, and a native one may not use some that 0.2.2
+    // accepted.
+    applicationType: text("application_type"),
+    jwks: text("jwks"),
+    jwksUri: text("jwks_uri"),
+    grantTypes: text("grant_types").array(),
+    responseTypes: text("response_types").array(),
+    requirePKCE: boolean("require_pkce"),
+    dpopBoundAccessTokens: boolean("dpop_bound_access_tokens").default(false),
+    referenceId: text("reference_id"),
+    metadata: jsonb("metadata"),
+    // When somebody first approved this client or it was first issued a token,
+    // and never cleared. Revoking deletes the consent and token rows, so their
+    // absence cannot tell a client nobody finished registering from one that
+    // was used and then disconnected; this can, and `pruneAbandonedClients`
+    // keeps every client it is set on. Not a Better Auth field: the library
+    // neither reads nor writes it, and the column is nullable so its inserts
+    // need not know it is here.
+    firstAuthorizedAt: timestamp("first_authorized_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [index("agent_client_user_idx").on(table.userId)],
+);
+
+export const oauthRefreshToken = pgTable(
+  "auth_agent_refresh",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull().unique(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    // The browser session that approved the grant, which the library writes and
+    // `settleTokens` clears before anything can read it: an agent outlives the
+    // session it was connected from. No foreign key, because on a cluster one
+    // would lock every session in the deployment for each token issued.
+    sessionId: text("session_id"),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+    rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+    rotationReplayResponse: text("rotation_replay_response"),
+    rotationReplayExpiresAt: timestamp("rotation_replay_expires_at", { withTimezone: true }),
+    authTime: timestamp("auth_time", { withTimezone: true }),
+    confirmation: jsonb("confirmation"),
+    scopes: text("scopes").array().notNull(),
+    legacyId: text("legacy_id").references(() => legacyOauthAccessToken.id, {
+      onDelete: "cascade",
+    }),
+  },
+  (table) => [
+    index("agent_refresh_client_idx").on(table.clientId),
+    index("agent_refresh_user_idx").on(table.userId),
+    index("agent_refresh_session_idx").on(table.sessionId),
+    index("agent_refresh_code_idx").on(table.authorizationCodeId),
+    index("agent_refresh_legacy_idx").on(table.legacyId),
+  ],
+);
+
+export const oauthAccessToken = pgTable(
+  "auth_agent_access",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull().unique(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    sessionId: text("session_id"),
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    refreshId: text("refresh_id").references(() => oauthRefreshToken.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+    confirmation: jsonb("confirmation"),
+    scopes: text("scopes").array().notNull(),
+    legacyId: text("legacy_id").references(() => legacyOauthAccessToken.id, {
+      onDelete: "cascade",
+    }),
+  },
+  (table) => [
+    index("agent_access_client_idx").on(table.clientId),
+    index("agent_access_user_idx").on(table.userId),
+    index("agent_access_session_idx").on(table.sessionId),
+    index("agent_access_code_idx").on(table.authorizationCodeId),
+    index("agent_access_refresh_idx").on(table.refreshId),
+    index("agent_access_legacy_idx").on(table.legacyId),
+  ],
+);
+
+export const oauthConsent = pgTable(
+  "auth_agent_consent",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    scopes: text("scopes").array().notNull(),
+    // What the client asked for, where `scopes` is what the person granted.
+    // Ours rather than the library's, and null for an approval from before
+    // there was a choice, which granted everything asked.
+    requestedScopes: text("requested_scopes").array(),
+    ...timestamps,
+    legacyId: text("legacy_id").references(() => legacyOauthConsent.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    index("agent_consent_client_idx").on(table.clientId),
+    index("agent_consent_user_idx").on(table.userId),
+    index("agent_consent_legacy_idx").on(table.legacyId),
+  ],
+);
+
+/**
+ * The same three things as 0.2.2 and everything before it kept them.
+ *
+ * Nothing here is the record anymore. They stay for one release because a
+ * rolling update runs a 0.2.2 replica beside this one, reading these names, and
+ * `src/server/services/oauth-legacy.ts` is the only file that touches them.
+ * `adoptedAt` is this release's and 0.2.2 never writes it, which is what makes
+ * it say whether the row has a counterpart above: null is a grant an older
+ * replica made that nobody here has seen, and set is one that has been copied
+ * once and is never copied again, however its counterpart went.
+ */
+export const legacyOauthApplication = pgTable(
   "auth_oauth_application",
   {
     id: text("id").primaryKey(),
@@ -121,20 +310,13 @@ export const oauthApplication = pgTable(
     type: text("type").notNull(),
     disabled: boolean("disabled").default(false),
     userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
-    // When somebody first approved this client or it was first issued a token,
-    // and never cleared. Revoking deletes the consent and token rows, so their
-    // absence cannot tell a client nobody finished registering from one that
-    // was used and then disconnected; this can, and `pruneAbandonedClients`
-    // keeps every client it is set on. Not a Better Auth field: the library
-    // neither reads nor writes it, and the column is nullable so its inserts
-    // need not know it is here.
     firstAuthorizedAt: timestamp("first_authorized_at", { withTimezone: true }),
     ...timestamps,
   },
   (table) => [index("oauth_application_user_idx").on(table.userId)],
 );
 
-export const oauthAccessToken = pgTable(
+export const legacyOauthAccessToken = pgTable(
   "auth_oauth_access_token",
   {
     id: text("id").primaryKey(),
@@ -144,10 +326,11 @@ export const oauthAccessToken = pgTable(
     refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }).notNull(),
     clientId: text("client_id")
       .notNull()
-      .references(() => oauthApplication.clientId, { onDelete: "cascade" }),
+      .references(() => legacyOauthApplication.clientId, { onDelete: "cascade" }),
     userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
     scopes: text("scopes").notNull(),
     ...timestamps,
+    adoptedAt: timestamp("adopted_at", { withTimezone: true }),
   },
   (table) => [
     index("oauth_access_token_client_idx").on(table.clientId),
@@ -155,19 +338,20 @@ export const oauthAccessToken = pgTable(
   ],
 );
 
-export const oauthConsent = pgTable(
+export const legacyOauthConsent = pgTable(
   "auth_oauth_consent",
   {
     id: text("id").primaryKey(),
     clientId: text("client_id")
       .notNull()
-      .references(() => oauthApplication.clientId, { onDelete: "cascade" }),
+      .references(() => legacyOauthApplication.clientId, { onDelete: "cascade" }),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     scopes: text("scopes").notNull(),
     consentGiven: boolean("consent_given").default(false),
     ...timestamps,
+    adoptedAt: timestamp("adopted_at", { withTimezone: true }),
   },
   (table) => [
     index("oauth_consent_client_idx").on(table.clientId),
@@ -208,6 +392,8 @@ export const systemAccountKindEnum = pgEnum("system_account_kind", systemAccount
 export const categoryKindEnum = pgEnum("category_kind", categoryKinds);
 export const transactionTypeEnum = pgEnum("transaction_type", transactionTypes);
 export const stagedStatusEnum = pgEnum("staged_status", stagedStatuses);
+export const proposalKindEnum = pgEnum("proposal_kind", proposalKinds);
+export const reconciliationKindEnum = pgEnum("reconciliation_kind", reconciliationKinds);
 export const actorSourceEnum = pgEnum("actor_source", actorSources);
 export const recurrenceFrequencyEnum = pgEnum("recurrence_frequency", recurrenceFrequencies);
 export const recurrenceMonthPolicyEnum = pgEnum("recurrence_month_policy", recurrenceMonthPolicies);
@@ -222,6 +408,7 @@ export const budgetGroupPolicyEnum = pgEnum("budget_group_policy", budgetGroupPo
 export const planEnum = pgEnum("billing_plan", plans);
 export const billingOperationStateEnum = pgEnum("billing_operation_state", billingOperationStates);
 export const importBatchKindEnum = pgEnum("import_batch_kind", importBatchKinds);
+export const savedFilterPageEnum = pgEnum("saved_filter_page", savedFilterPages);
 
 export const userPreferences = pgTable(
   "user_preferences",
@@ -236,6 +423,13 @@ export const userPreferences = pgTable(
     // is metadata-only on PostgreSQL 11 and later, so there is no backfill to
     // write and no table rewrite to wait for.
     theme: userThemeEnum("theme").default("system").notNull(),
+    // Whether a waiting row with no category is offered the one its payee was
+    // last filed under. On for everybody, those who were here before it too: it
+    // writes nothing until somebody says to use one.
+    suggestCategories: boolean("suggest_categories").default(true).notNull(),
+    // Whether the starter categories have been answered, by taking some or by
+    // turning them down, which is what offering them once means.
+    starterCategoriesAnswered: boolean("starter_categories_answered").default(false).notNull(),
     ...timestamps,
   },
   (table) => [
@@ -243,6 +437,35 @@ export const userPreferences = pgTable(
       "user_preferences_default_currency_check",
       sql`${table.defaultCurrency} ~ '^[A-Z]{2,12}$'`,
     ),
+  ],
+);
+
+/**
+ * Which day somebody's month starts on, from which month (`src/shared/periods.ts`).
+ *
+ * A row per choice that was ever in force and not one day on the preferences,
+ * because a month that is over keeps the days it had: a carry is folded from
+ * the first month on every read, and one day for all of them would move money
+ * between months that have closed. Nobody who never chose has a row.
+ *
+ * Its key is the person and the month, so choosing again before a choice begins
+ * replaces it, and a cluster can distribute the table as it is.
+ */
+export const monthStarts = pgTable(
+  "month_start",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** A month's key, the first of a calendar month, as a budget's period has. */
+    firstMonth: date("first_month").notNull(),
+    day: smallint("day").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.firstMonth] }),
+    check("month_start_day_check", sql`${table.day} between 1 and 31`),
+    check("month_start_first_month_check", sql`extract(day from ${table.firstMonth}) = 1`),
   ],
 );
 
@@ -324,6 +547,23 @@ export const ledgerAccounts = pgTable(
      * an account somebody has been using the next time the count goes over.
      */
     active: boolean("active").default(true).notNull(),
+    /**
+     * What a lender would tell somebody about a loan, and nothing the books
+     * use: no posting, balance or report reads any of these. They are what the
+     * payoff projection starts from (`src/shared/loans.ts`), and every one is
+     * optional because a loan is a balance whether or not its terms are known.
+     *
+     * Read only where the type is `loan`, and no check says so. A server on an
+     * earlier release can change an account's type while a rollout moves and has
+     * never heard of these, so a check would refuse that edit for a reason
+     * nobody could see. The service clears them instead.
+     */
+    interestRate: numeric("interest_rate", { precision: 9, scale: 6 }),
+    // Principal and interest alone, which is what a rate and a balance explain.
+    loanPayment: numeric("loan_payment", { precision: 44, scale: 18 }),
+    // What the same payment also carries: taxes, insurance, a fee.
+    loanPaymentExtras: numeric("loan_payment_extras", { precision: 44, scale: 18 }),
+    interestCompounding: text("interest_compounding").default("monthly").notNull(),
     version: integer("version").default(1).notNull(),
     ...timestamps,
   },
@@ -346,6 +586,13 @@ export const ledgerAccounts = pgTable(
       .where(sql`${table.systemKind} is not null`),
     check("ledger_account_currency_check", sql`${table.currency} ~ '^[A-Z]{2,12}$'`),
     check("ledger_account_version_check", sql`${table.version} >= 1`),
+    check(
+      "ledger_account_loan_check",
+      sql`(${table.interestRate} is null or ${table.interestRate} >= 0)
+        and (${table.loanPayment} is null or ${table.loanPayment} > 0)
+        and (${table.loanPaymentExtras} is null or ${table.loanPaymentExtras} >= 0)
+        and ${table.interestCompounding} in ('monthly', 'twice_yearly')`,
+    ),
   ],
 );
 
@@ -433,6 +680,32 @@ export const categoryGroups = pgTable(
   ],
 );
 
+/**
+ * A word somebody puts on entries: a trip, a client, "owed to me".
+ *
+ * It has no kind, no group and no budget, because a category already says what
+ * the money was for and this must not become a second way to say it. An entry
+ * names its tags by id, so renaming one is this row and nothing else.
+ */
+export const tags = pgTable(
+  "tag",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** The name with case and spacing set aside, as a category group keeps it. */
+    normalizedName: text("normalized_name").notNull(),
+    version: integer("version").default(1).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    unique("tag_user_normalized_unique").on(table.userId, table.normalizedName),
+    check("tag_version_check", sql`${table.version} >= 1`),
+  ],
+);
+
 export const importBatches = pgTable(
   "import_batch",
   {
@@ -473,6 +746,12 @@ export const transactions = pgTable(
     description: text("description"),
     payee: text("payee").notNull(),
     categoryId: uuid("category_id"),
+    // Its tags, in the order they were typed, and null for none. An array rather
+    // than a table between the two, so an entry's tags are read, compared,
+    // versioned and audited with the entry, as its category is. No foreign key
+    // can hold an array: `services/tags.ts` takes a tag off everything in the
+    // transaction that deletes it, under the lock every write naming one takes.
+    tagIds: uuid("tag_ids").array(),
     // Which template this came from, if any. Provenance rather than current
     // state, so it carries no foreign key: deleting a template is allowed and
     // leaves the transactions made from it untouched, which a restricting key
@@ -489,7 +768,16 @@ export const transactions = pgTable(
     // page shows it.
     importOrigin: uuid("import_origin"),
     notes: text("notes"),
+    // Where the papers behind this entry are: a receipt, a document in somebody's
+    // own archive. Addresses and nothing else, and nothing here ever opens one.
+    // Null rather than an empty list where there is none, so the entries without
+    // any — nearly all of them — hold no bytes for it.
+    links: text("links").array(),
     externalId: text("external_id"),
+    // A transfer is a line on two statements, and each bank numbers its own.
+    // `external_id` is the only reference of an entry one file brought, and
+    // the sending bank's once a second file has brought the other half.
+    destinationExternalId: text("destination_external_id"),
     sourceAccountId: uuid("source_account_id"),
     destinationAccountId: uuid("destination_account_id"),
     sourceAmount: numeric("source_amount", { precision: 44, scale: 18 }),
@@ -502,6 +790,10 @@ export const transactions = pgTable(
     // this ever drifted it would weaken the check rather than answer anything
     // incorrectly.
     legCount: smallint("leg_count").default(0).notNull(),
+    // Whether it is here to make a balance right rather than to record money
+    // somebody knows about. It stays set while the entry is filed under a
+    // category, which decides where the other half goes until it is taken off.
+    adjustment: boolean("adjustment").default(false).notNull(),
     version: integer("version").default(1).notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
@@ -543,7 +835,23 @@ export const transactions = pgTable(
     index("transaction_user_destination_account_idx").on(table.userId, table.destinationAccountId),
     index("transaction_user_category_idx").on(table.userId, table.categoryId),
     index("transaction_user_template_idx").on(table.userId, table.templateId),
+    // Every entry with one tag. The owner is not in it because GIN has no
+    // operator for text here, and need not be: a tag's id belongs to one person.
+    // Asking for a tag implies there are some, so the planner uses it unprompted.
+    index("transaction_tags_idx")
+      .using("gin", table.tagIds)
+      .where(sql`${table.tagIds} is not null`),
     index("transaction_external_id_idx").on(table.userId, table.externalId),
+    index("transaction_destination_external_id_idx")
+      .on(table.userId, table.destinationExternalId)
+      .where(sql`${table.destinationExternalId} is not null`),
+    // The adjustments nobody has filed, which `repairMispostedEntries` looks
+    // through on every tick of the scheduler, in every ledger at once.
+    index("transaction_unfiled_adjustment_idx")
+      .on(table.userId, table.id)
+      .where(
+        sql`${table.adjustment} and ${table.categoryId} is null and ${table.deletedAt} is null`,
+      ),
     // One entry per origin per ledger, which is the rule an import's skip
     // rests on, held where two concurrent imports cannot both pass it.
     // Unique rather than only indexed because the skip is a read and a read
@@ -643,10 +951,11 @@ export const transactions = pgTable(
 );
 
 /**
- * One category's share of a split transaction.
+ * One part of a split transaction: a category's share, or money that went to or
+ * came from another of the person's accounts.
  *
- * A leg is not a second record of the money. It **is** the counter-account side
- * of the transaction, cut into pieces: each leg has its own postings, and those
+ * A leg is not a second record of the money. It **is** the other side of the
+ * transaction, cut into pieces: each leg has its own postings, and those
  * postings are what make the entry balance. So "the legs add up to the total"
  * needs no rule of its own — it is the double-entry check that was already
  * there, and there is no way to write a split that satisfies one and not the
@@ -669,10 +978,28 @@ export const transactionLegs = pgTable(
     // Null is a real answer here, not a missing one: it is the share of the
     // receipt the person chose to leave unfiled.
     categoryId: uuid("category_id"),
+    /**
+     * The account this part reached, where it moved money rather than spent or
+     * earned it: the principal of a loan payment, the 401(k) out of a paycheck.
+     * Its postings then name this account in place of a counter-account.
+     *
+     * Never beside a category, never the account the entry itself is on, and
+     * always one in the entry's currency. The check below holds the first. The
+     * other two compare rows of three tables, so `prepareTransaction` does.
+     */
+    accountId: uuid("account_id"),
+    // That account's bank's own reference for this part, for the reason a
+    // transfer keeps two: its statement, imported again, has to be recognized.
+    externalId: text("external_id"),
+    // The tags on this share alone. One on the whole entry is on the entry.
+    tagIds: uuid("tag_ids").array(),
     // The order the legs were entered in, which is the order they are shown in.
     // Nothing sorts them by amount or by name, because reordering them is an
     // edit the person made on purpose.
     ordinal: smallint("ordinal").default(0).notNull(),
+    // On the other side of the entry, so the legs add up to its total. Negative
+    // only for a part that names an account and runs the entry's own way: the
+    // contribution taken out of a deposit.
     amount: numeric("amount", { precision: 44, scale: 18 }).notNull(),
     note: text("note"),
     ...timestamps,
@@ -697,6 +1024,11 @@ export const transactionLegs = pgTable(
       foreignColumns: [categories.userId, categories.id],
       name: "transaction_leg_category_owner_fk",
     }),
+    foreignKey({
+      columns: [table.userId, table.accountId],
+      foreignColumns: [ledgerAccounts.userId, ledgerAccounts.id],
+      name: "transaction_leg_account_owner_fk",
+    }),
     index("transaction_leg_transaction_idx").on(table.userId, table.transactionId, table.ordinal),
     // Serves the category screens, which ask which transactions touched one
     // category without knowing which of them are splits.
@@ -705,8 +1037,31 @@ export const transactionLegs = pgTable(
       table.categoryId,
       table.transactionId,
     ),
+    // Which entries reached one account through a part of a split. Partial,
+    // because nearly every leg is a category's share and none of those is asked
+    // for this way.
+    index("transaction_leg_user_account_idx")
+      .on(table.userId, table.accountId, table.transactionId)
+      .where(sql`${table.accountId} is not null`),
+    index("transaction_leg_external_id_idx")
+      .on(table.userId, table.externalId)
+      .where(sql`${table.externalId} is not null`),
+    index("transaction_leg_tags_idx")
+      .using("gin", table.tagIds)
+      .where(sql`${table.tagIds} is not null`),
     check("transaction_leg_ordinal_check", sql`${table.ordinal} >= 0`),
-    check("transaction_leg_amount_check", sql`${table.amount} >= 0`),
+    check(
+      "transaction_leg_amount_check",
+      sql`${table.amount} >= 0 or ${table.accountId} is not null`,
+    ),
+    check(
+      "transaction_leg_one_name_check",
+      sql`${table.accountId} is null or ${table.categoryId} is null`,
+    ),
+    check(
+      "transaction_leg_reference_check",
+      sql`${table.externalId} is null or ${table.accountId} is not null`,
+    ),
     check(
       "transaction_leg_note_check",
       sql`${table.note} is null or char_length(${table.note}) <= 240`,
@@ -731,9 +1086,11 @@ export const postings = pgTable(
     // way an opening pair does, so unarchiving can find and undo them.
     closingAccountId: uuid("closing_account_id"),
     accountId: uuid("account_id").notNull(),
-    // Which leg of a split this line belongs to, on the counter-account side of
-    // a split transaction and nowhere else. Null on the account side, on
-    // openings and closings, and on every transaction that is not split.
+    // Which leg of a split this line belongs to: on the side of a split that is
+    // cut into parts, and nowhere else. The line lands on a counter-account
+    // where the leg is a category's share, and on the person's own account where
+    // it names one. Null on the entry's own account, on openings and closings,
+    // and on every transaction that is not split.
     legId: uuid("leg_id"),
     // A journal line carries its own date. Money moved on the day it moved, so
     // balances as of a date read this table alone rather than reaching through
@@ -747,6 +1104,15 @@ export const postings = pgTable(
     amount: numeric("amount", { precision: 44, scale: 18 }).notNull(),
     currency: text("currency").notNull(),
     ...timestamps,
+    // When the posting was written, and not when its transaction began, which is
+    // what the column's own default says. A write that waits for an account began
+    // before whatever it waited for, so an entry made after a balance was set
+    // read as one that balance had. It is one instant for every posting of one
+    // insert, which is what the register tells one write from the next by.
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .$defaultFn(() => sql`statement_timestamp()`)
+      .notNull(),
   },
   (table) => [
     foreignKey({
@@ -856,6 +1222,14 @@ export const stagedTransactions = pgTable(
     // what stops a second import of the same file staging the row twice while
     // the first is still waiting for review.
     importOrigin: uuid("import_origin"),
+    // Set on a `joined` row, which is one half of a transfer somebody made of
+    // two records. The row keeps what it said, so that importing its statement
+    // again finds it and undoing the join gives it back. `joinedIntoId` is the
+    // waiting row that became the transfer, and `committedTransactionId` the
+    // entry it is, or has since been committed as. `joinedDraft` is what that
+    // other record said before, which is the half this row does not hold.
+    joinedIntoId: uuid("joined_into_id"),
+    joinedDraft: jsonb("joined_draft"),
     version: integer("version").default(1).notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
@@ -889,6 +1263,10 @@ export const stagedTransactions = pgTable(
     // check is a sequential scan of the queue for every transaction removed.
     index("staged_duplicate_of_reference_idx").on(table.userId, table.duplicateOfId),
     index("staged_committed_reference_idx").on(table.userId, table.committedTransactionId),
+    // From a waiting transfer to the row that was joined into it.
+    index("staged_user_joined_into_idx")
+      .on(table.userId, table.joinedIntoId)
+      .where(sql`${table.joinedIntoId} is not null`),
     // Finding the rows that share a fingerprint is a grouped lookup.
     index("staged_user_duplicate_key_idx").on(table.userId, table.duplicateKey),
     // The same expression over the draft's payee, for the same reason: the
@@ -942,7 +1320,191 @@ export const stagedTransactions = pgTable(
           and ${table.deletedAt} is null
           and ${table.committedTransactionId} is not null
         )
+        or
+        (
+          ${table.status}::text = 'joined'
+          and ${table.deletedAt} is null
+          and ${table.joinedDraft} is not null
+          and (${table.joinedIntoId} is not null or ${table.committedTransactionId} is not null)
+        )
       `,
+    ),
+  ],
+);
+
+/**
+ * Two records somebody has said are not one transfer, so they are not offered
+ * as one again.
+ *
+ * Each id is what that record was first known by here: a staged row's own, also
+ * once it has been committed and is an entry, and an entry's only where no row
+ * was ever behind it. No foreign key, because the answer outlives either record
+ * and says nothing about anything else once they are gone.
+ */
+export const declinedTransfers = pgTable(
+  "declined_transfer",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    withdrawalId: uuid("withdrawal_id").notNull(),
+    depositId: uuid("deposit_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.withdrawalId, table.depositId] })],
+);
+
+/**
+ * What an account was said to hold on a day, and whether somebody has agreed it
+ * with these books.
+ *
+ * A `statement` is worked through, its entries ticked one by one, and is open
+ * until it is finished. A `stated` one is "it holds this much" with no
+ * statement behind it, and is finished as it is written. Neither is ever part
+ * of a balance: a difference reaches the books as an ordinary entry, and this
+ * says which one.
+ */
+export const reconciliations = pgTable(
+  "reconciliation",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    id: uuid("id").defaultRandom().notNull(),
+    accountId: uuid("account_id").notNull(),
+    kind: reconciliationKindEnum("kind").notNull(),
+    statementDate: date("statement_date").notNull(),
+    // In the ledger's sign, so what is owed is negative, whatever the page asked.
+    statementBalance: numeric("statement_balance", { precision: 44, scale: 18 }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    // When what it is made of was last written down: on finishing it, on putting
+    // its adjustment right, and at the end of a move that brought it. What is
+    // posted after that is a change. Null while there is nothing to compare.
+    notedAt: timestamp("noted_at", { withTimezone: true }),
+    // The entry that made up the difference. Provenance, so no key: it is an
+    // entry like any other, and may be deleted or filed as something else.
+    adjustmentId: uuid("adjustment_id"),
+    // What the account opened with when that was. Changing it later
+    // moves every balance since, and no entry would say why.
+    openingBalance: numeric("opening_balance", { precision: 44, scale: 18 }),
+    // What the books came to for a statement when that was. Whatever is different
+    // now and no changed entry explains, ticks on an earlier statement do.
+    notedBalance: numeric("noted_balance", { precision: 44, scale: 18 }),
+    // Entries of a stated balance's own day that came after it was set, where the
+    // instant above cannot say so: aligning moves that on, and a move of a file
+    // writes every entry at once. Provenance, so no key.
+    laterEntries: uuid("later_entries").array(),
+    version: integer("version").default(1).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.id] }),
+    // Cascading, because a server of the release before this one deletes an
+    // account without having heard of this table.
+    foreignKey({
+      columns: [table.userId, table.accountId],
+      foreignColumns: [ledgerAccounts.userId, ledgerAccounts.id],
+      name: "reconciliation_account_owner_fk",
+    }).onDelete("cascade"),
+    index("reconciliation_account_date_idx").on(table.userId, table.accountId, table.statementDate),
+    uniqueIndex("reconciliation_open_unique")
+      .on(table.userId, table.accountId)
+      .where(sql`${table.finishedAt} is null`),
+    check("reconciliation_version_check", sql`${table.version} >= 1`),
+    check(
+      "reconciliation_stated_check",
+      sql`${table.kind} <> 'stated' or ${table.finishedAt} is not null`,
+    ),
+  ],
+);
+
+/**
+ * An entry ticked against a statement, once for each account it moved.
+ *
+ * By account, because a transfer is a line on two statements that come on
+ * different days. The amount and the date are what the entry said when the
+ * reconciliation was finished. Nothing is worked out from them: they are here to
+ * name what has changed since.
+ */
+export const reconciliationEntries = pgTable(
+  "reconciliation_entry",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id").notNull(),
+    transactionId: uuid("transaction_id").notNull(),
+    reconciliationId: uuid("reconciliation_id").notNull(),
+    date: date("date").notNull(),
+    amount: numeric("amount", { precision: 44, scale: 18 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.accountId, table.transactionId] }),
+    foreignKey({
+      columns: [table.userId, table.reconciliationId],
+      foreignColumns: [reconciliations.userId, reconciliations.id],
+      name: "reconciliation_entry_reconciliation_owner_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.userId, table.transactionId],
+      foreignColumns: [transactions.userId, transactions.id],
+      name: "reconciliation_entry_transaction_owner_fk",
+    }).onDelete("cascade"),
+    index("reconciliation_entry_reconciliation_idx").on(table.userId, table.reconciliationId),
+    // The primary key starts with the account, and deleting an entry's owner
+    // looks for what names the entry.
+    index("reconciliation_entry_transaction_idx").on(table.userId, table.transactionId),
+  ],
+);
+
+/**
+ * What an import was about, an account at a time: the days its lines run over,
+ * the days the file says it is for, and the balance it gave on the day it gives
+ * for it.
+ *
+ * A file with no balance in it still has a row, because which accounts a file
+ * was about is said nowhere else, and an entry a file for one account mentions
+ * may be a transfer whose other side is on another's statement.
+ */
+export const statementBalances = pgTable(
+  "statement_balance",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    importBatchId: uuid("import_batch_id").notNull(),
+    accountId: uuid("account_id").notNull(),
+    balance: numeric("balance", { precision: 44, scale: 18 }),
+    balanceDate: date("balance_date"),
+    entriesFrom: date("entries_from"),
+    entriesThrough: date("entries_through"),
+    // The file's own range, which a quiet month's lines stop short of. Null for a
+    // format that has none, and never past the day the file came.
+    coversFrom: date("covers_from"),
+    coversThrough: date("covers_through"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.importBatchId, table.accountId] }),
+    foreignKey({
+      columns: [table.userId, table.importBatchId],
+      foreignColumns: [importBatches.userId, importBatches.id],
+      name: "statement_balance_import_batch_owner_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.userId, table.accountId],
+      foreignColumns: [ledgerAccounts.userId, ledgerAccounts.id],
+      name: "statement_balance_account_owner_fk",
+    }).onDelete("cascade"),
+    index("statement_balance_account_idx").on(table.userId, table.accountId),
+    check(
+      "statement_balance_dated_check",
+      sql`(${table.balance} is null) = (${table.balanceDate} is null)`,
+    ),
+    check(
+      "statement_balance_covers_check",
+      sql`(${table.coversFrom} is null) = (${table.coversThrough} is null)`,
     ),
   ],
 );
@@ -988,6 +1550,64 @@ export const auditEvents = pgTable(
   (table) => [
     index("audit_user_created_idx").on(table.userId, table.createdAt, table.id),
     index("audit_user_entity_idx").on(table.userId, table.entityType, table.entityId),
+    // What one agent did, newest first, and which waiting rows it brought. Only
+    // the entries that name one, so a person's own writes pay nothing for it.
+    index("audit_user_client_idx")
+      .on(table.userId, table.clientId, table.createdAt, table.id)
+      .where(sql`${table.clientId} is not null`),
+  ],
+);
+
+/**
+ * A change to the ledger that somebody has asked for and nobody has decided.
+ *
+ * `request` is the body the direct write would take, already checked once. It
+ * names transactions, accounts and categories with no foreign key, because what
+ * it asked for may stop being possible before anyone looks: committing it then
+ * is refused, which says more than its having quietly gone. Deciding deletes the
+ * row and the audit entry keeps what it said, so every row here is waiting.
+ */
+export const changeProposals = pgTable(
+  "change_proposal",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: proposalKindEnum("kind").notNull(),
+    request: jsonb("request").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("change_proposal_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+/**
+ * A view of Transactions or Reports somebody named to come back to.
+ *
+ * What it narrows by is JSON checked on the way in, and the accounts, category
+ * and tags it names carry no foreign key, for the reason a template's do not: a
+ * key would take the view with an old account. One that names something gone
+ * says so when it is opened, and shows nothing in its place.
+ */
+export const savedFilters = pgTable(
+  "saved_filter",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    page: savedFilterPageEnum("page").notNull(),
+    name: text("name").notNull(),
+    /** The name with case and spacing set aside, which is what two of them share. */
+    normalizedName: text("normalized_name").notNull(),
+    filters: jsonb("filters").notNull(),
+    version: integer("version").default(1).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    unique("saved_filter_user_page_name_unique").on(table.userId, table.page, table.normalizedName),
+    check("saved_filter_version_check", sql`${table.version} >= 1`),
   ],
 );
 
@@ -1292,6 +1912,16 @@ export const budgetPlans = pgTable(
     targetAmount: numeric("target_amount", { precision: 44, scale: 18 }),
     targetDate: date("target_date"),
     /**
+     * How many months lie between one bill and the next, or null for a fund
+     * that saves up once.
+     *
+     * `target_date` is then a date it is due, kept to the day rather than to
+     * its period: the others are worked out from it and never stored, and a
+     * weekly budget's fourth bill falls in the wrong week when the day it is
+     * counted from has been rounded away.
+     */
+    targetRepeatMonths: smallint("target_repeat_months"),
+    /**
      * How many finished periods a trailing average looks back over.
      *
      * Bounded by a check rather than by taste: an average over four hundred
@@ -1359,6 +1989,21 @@ export const budgetPlans = pgTable(
     check(
       "budget_plan_target_amount_check",
       sql`${table.targetAmount} is null or ${table.targetAmount} > 0`,
+    ),
+    // Beside a target or not at all, and longer than the budget's own period:
+    // a bill that comes in every period is what the period costs.
+    check(
+      "budget_plan_target_repeat_check",
+      sql`${table.targetRepeatMonths} is null or (
+        ${table.targetAmount} is not null
+        and ${table.targetRepeatMonths} <= ${sql.raw(String(MAX_TARGET_REPEAT_MONTHS))}
+        and ${table.targetRepeatMonths} >= case ${table.periodUnit}::text
+          when 'week' then ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.week))}
+          when 'month' then ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.month))}
+          when 'quarter' then ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.quarter))}
+          else ${sql.raw(String(LEAST_TARGET_REPEAT_MONTHS.year))}
+        end
+      )`,
     ),
     // The rule and its parameters, held to each other in the one place both
     // transports go through. A sinking fund with no target is a fixed budget
@@ -1472,10 +2117,13 @@ export const budgetEntries = pgTable(
 );
 
 export type CategoryRow = typeof categories.$inferSelect;
+export type TagRow = typeof tags.$inferSelect;
 export type TransactionRow = typeof transactions.$inferSelect;
 export type TransactionLegRow = typeof transactionLegs.$inferSelect;
 export type StagedTransactionRow = typeof stagedTransactions.$inferSelect;
+export type ChangeProposalRow = typeof changeProposals.$inferSelect;
 export type RecurrenceRow = typeof recurrences.$inferSelect;
+export type ReconciliationRow = typeof reconciliations.$inferSelect;
 export type CategoryGroupRow = typeof categoryGroups.$inferSelect;
 export type BudgetPlanRow = typeof budgetPlans.$inferSelect;
 export type BudgetEntryRow = typeof budgetEntries.$inferSelect;
@@ -1711,7 +2359,3 @@ export const billingWebhookEvents = pgTable(
   // deliveries a day accumulates a few megabytes a year. If that ever stops
   // being true, the sweep and the index arrive together.
 );
-
-export type BillingCustomerRow = typeof billingCustomers.$inferSelect;
-export type BillingSubscriptionRow = typeof billingSubscriptions.$inferSelect;
-export type BillingOverrideRow = typeof billingOverrides.$inferSelect;
