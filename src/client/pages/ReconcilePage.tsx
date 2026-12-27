@@ -507,16 +507,29 @@ function Worksheet({
       (read) => read && { ...read, ...record },
     );
 
+  type Tick = { entry: ReconciliationEntry; ticked: boolean };
+  /** One entry's box, in every view of the list that has been read. */
+  const showTicked = ({ entry, ticked }: Tick) =>
+    queryClient.setQueriesData<PaginatedPage<ReconciliationEntry>>(
+      { queryKey: ["accounts", account.id, "reconciliations", id, "entries"] },
+      (read) =>
+        read && {
+          ...read,
+          items: read.items.map((one) =>
+            one.transactionId === entry.transactionId ? { ...one, ticked } : one,
+          ),
+        },
+    );
   const tick = useMutation({
     scope,
     mutationKey: ["reconciliation-ticks", id],
-    mutationFn: ({ entry, ticked }: { entry: ReconciliationEntry; ticked: boolean }) =>
+    mutationFn: ({ entry, ticked }: Tick) =>
       api<Reconciliation>(`/api/v1/reconciliations/${id}/entries`, {
         ...json({ ticked, transactionIds: [entry.transactionId] }),
         method: "PUT",
       }),
     // The box answers the press and the figures answer the server.
-    onMutate: async ({ entry, ticked }) => {
+    onMutate: async (pressed) => {
       say(null);
       setRefused(null);
       // A read that began before this press knows nothing of it. Not one for a
@@ -526,18 +539,21 @@ function Worksheet({
           queryKey: ["accounts", account.id, "reconciliations", id, "entries"],
         });
       }
-      queryClient.setQueriesData<PaginatedPage<ReconciliationEntry>>(
-        { queryKey: ["accounts", account.id, "reconciliations", id, "entries"] },
-        (read) =>
-          read && {
-            ...read,
-            items: read.items.map((one) =>
-              one.transactionId === entry.transactionId ? { ...one, ticked } : one,
-            ),
-          },
-      );
+      showTicked(pressed);
     },
-    onSuccess: answered,
+    onSuccess: (record, pressed) => {
+      // Again, because this waited its turn, and what it waited for reads the
+      // list when it ends: ticking everything put back a box unticked while it
+      // ran, on an entry the server then unticked. Not over a later press of the
+      // same box, which is still to be sent.
+      const pressedSince = queryClient
+        .getMutationCache()
+        .findAll({ mutationKey: ["reconciliation-ticks", id], status: "pending" })
+        .map(({ state }) => state.variables as Tick)
+        .some((one) => one !== pressed && one.entry.transactionId === pressed.entry.transactionId);
+      if (!pressedSince) showTicked(pressed);
+      answered(record);
+    },
     onError: (error) => {
       setRefused(error);
       return queryClient.invalidateQueries({

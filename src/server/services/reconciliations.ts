@@ -273,23 +273,29 @@ async function statementOffer(
     : null;
 }
 
-/** Neither list has an order a cursor could resume, because a tick moves nothing and a page is read again whole. */
-const pageOf = <Item>(items: Item[], page: number, pageSize: number, totalCount: number) => ({
-  items,
-  nextCursor: null,
-  page,
-  pageSize,
-  totalCount,
-  totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
-  cursorAvailable: false,
-});
+/**
+ * Which page to read, and what is said of it. One past the last is the last, as
+ * for Transactions and Staged: ticking entries off the ones not ticked leaves
+ * fewer pages than the next one asked for, and none on it said nothing was left.
+ *
+ * Neither list has an order a cursor could resume, because a tick moves nothing
+ * and a page is read again whole.
+ */
+const pageOf = (asked: number, pageSize: number, totalCount: number) => {
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const page = Math.min(asked, totalPages);
+  return {
+    offset: (page - 1) * pageSize,
+    said: { nextCursor: null, page, pageSize, totalCount, totalPages, cursorAvailable: false },
+  };
+};
 
 export async function listReconciliations(
   actor: Actor,
   accountId: string,
   query: unknown = {},
 ): Promise<ReconciliationList> {
-  const { page, limit } = reconciliationListQuerySchema.parse(query);
+  const { page: asked, limit } = reconciliationListQuerySchema.parse(query);
   const db = getDb();
   const account = await readOwnAccount(db, actor, accountId);
   const { rows } = await db.execute<{ total: number; open: boolean; day: string | null }>(sql`
@@ -299,11 +305,11 @@ export async function listReconciliations(
     where user_id = ${actor.userId} and account_id = ${accountId}::uuid
   `);
   const { total, open, day } = rows[0]!;
-  const records = await recordsOf(db, actor, accountId)
-    .limit(limit)
-    .offset((page - 1) * limit);
+  const { offset, said } = pageOf(asked, limit, total);
+  const records = await recordsOf(db, actor, accountId).limit(limit).offset(offset);
   return {
-    ...pageOf(await describeRecords(db, actor, accountId, records), page, limit, total),
+    items: await describeRecords(db, actor, accountId, records),
+    ...said,
     offer: open ? null : await statementOffer(db, actor, account, day),
   };
 }
@@ -373,7 +379,7 @@ const entriesOf = (actor: Actor, record: ReconciliationRow, days = DAYS_AFTER_ST
 `;
 
 export async function listReconciliationEntries(actor: Actor, id: string, query: unknown) {
-  const { ticked, inFile, page, limit } = reconciliationEntriesQuerySchema.parse(query);
+  const { ticked, inFile, page: asked, limit } = reconciliationEntriesQuerySchema.parse(query);
   const db = getDb();
   const record = await readRecord(db, actor, id);
   const { covered } = await importedDays(db, actor, record.accountId);
@@ -387,6 +393,10 @@ export async function listReconciliationEntries(actor: Actor, id: string, query:
         and ${inFile === undefined ? sql`true` : sql`(${isInFile}) = ${inFile}`}
     )
   `;
+  const counted = await db.execute<{ total: number }>(
+    sql`with ${entries} select count(*)::int as total from shown`,
+  );
+  const { offset, said } = pageOf(asked, limit, counted.rows[0]!.total);
   const { rows } = await db.execute<{
     id: string;
     date: string;
@@ -404,12 +414,8 @@ export async function listReconciliationEntries(actor: Actor, id: string, query:
       amount::text as amount, ticked, after_statement, adjustment, in_file
     from shown
     order by shown.date, shown.id
-    limit ${limit} offset ${(page - 1) * limit}
+    limit ${limit} offset ${offset}
   `);
-  const counted = await db.execute<{ total: number }>(
-    sql`with ${entries} select count(*)::int as total from shown`,
-  );
-  const totalCount = counted.rows[0]!.total;
   const items = rows.map((row): ReconciliationEntry => ({
     transactionId: row.id,
     date: row.date,
@@ -422,7 +428,7 @@ export async function listReconciliationEntries(actor: Actor, id: string, query:
     adjustment: row.adjustment,
     inFile: row.in_file,
   }));
-  return pageOf(items, page, limit, totalCount);
+  return { items, ...said };
 }
 
 /**

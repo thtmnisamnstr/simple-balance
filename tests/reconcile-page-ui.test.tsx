@@ -90,8 +90,8 @@ function open({
   entries?: ReconciliationEntry[];
   offer?: StatementOffer | null;
   address?: string;
-  /** An answer to give instead, for as long as it returns one. */
-  refuse?: (sent: Sent) => Response | undefined;
+  /** An answer to give instead, for as long as it returns one, or a wait. */
+  refuse?: (sent: Sent) => Response | undefined | Promise<void>;
 } = {}) {
   let held = detail;
   let list = entries;
@@ -122,7 +122,7 @@ function open({
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       const request = { method, path, body };
       if (method !== "GET") sent.push(request);
-      const refused = refuse?.(request);
+      const refused = await refuse?.(request);
       if (refused) return refused;
       if (path === "/accounts") return Response.json([account]);
       if (path === `/accounts/${account.id}`) return Response.json(account);
@@ -316,6 +316,28 @@ describe("ticking a statement off", () => {
     expect(await screen.findByText(/Reopen it to change its ticks/)).toBeInTheDocument();
     await waitFor(async () => expect(await box(6)).not.toBeChecked());
     expect(screen.getByText("$60.00 left to find")).toBeInTheDocument();
+  });
+
+  it("keeps a box as it was pressed while everything was being ticked", async () => {
+    let letGo = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    const { sent } = open({
+      detail: record(),
+      entries: [entry(6, { ticked: true }), entry(7, { amount: "-20" })],
+      refuse: ({ method, body }) => (method === "PUT" && body.all ? waiting : undefined),
+    });
+    await screen.findByText("$20.00 left to find");
+    fireEvent.click(await button(/^Tick everything/));
+    fireEvent.click(await box(6));
+    letGo();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body).toEqual({ ticked: false, transactionIds: [uuidOf(6)] });
+    // The server has 7 and not 6, and so do the boxes.
+    expect(await screen.findByText("$40.00 left to find")).toBeInTheDocument();
+    expect(await box(7)).toBeChecked();
+    expect(await box(6)).not.toBeChecked();
   });
 
   it("lists what a file has and the books do not, and marks what no file has", async () => {

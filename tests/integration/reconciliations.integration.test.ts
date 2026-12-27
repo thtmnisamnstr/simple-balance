@@ -274,6 +274,11 @@ integration("agreeing an account with its bank", () => {
       expect(ticked.items.map((item) => item.transactionId)).toEqual([old.id, last.id]);
       const paged = await listReconciliationEntries(actor, id, { page: "2", limit: "2" });
       expect(paged).toMatchObject({ page: 2, totalPages: 2, totalCount: 3 });
+      // An empty list would say there is nothing left to tick.
+      const past = await listReconciliationEntries(actor, id, { page: "9", limit: "2" });
+      expect(past).toMatchObject({ page: 2, items: paged.items });
+      const records = await listReconciliations(actor, checking, { page: "9" });
+      expect(records).toMatchObject({ page: 1, items: [{ id }] });
       expect(paged.items.map((item) => item.transactionId)).toEqual([after.id]);
     });
 
