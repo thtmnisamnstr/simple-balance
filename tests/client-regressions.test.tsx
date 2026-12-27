@@ -431,6 +431,17 @@ describe("editing a transfer between two accounts in one currency", () => {
     const received = screen.getByLabelText(/Amount received/);
     expect((received as HTMLInputElement).value).toBe("");
   });
+
+  it("forgets it as well where the amount sent was changed first", async () => {
+    renderTransfer(() => undefined);
+    fireEvent.change(screen.getByLabelText(/Amount sent|^Amount/), {
+      target: { value: "150.00" },
+    });
+    fireEvent.change(screen.getByLabelText("To account"), {
+      target: { value: eurAccount.id },
+    });
+    expect(screen.getByLabelText(/Amount received/)).toHaveValue("");
+  });
 });
 
 describe("configured timezone defaults", () => {

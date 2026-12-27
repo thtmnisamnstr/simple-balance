@@ -309,7 +309,7 @@ describe("staged transaction selection", () => {
  */
 function stubLeavingQueue(rows: StagedTransaction[]) {
   let waiting = rows;
-  const asked: string[][] = [];
+  const asked: { stagedIds: string[]; allowDuplicates?: boolean }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -320,13 +320,14 @@ function stubLeavingQueue(rows: StagedTransaction[]) {
           headers: { "Content-Type": "application/json" },
         });
       if (init?.method === "POST") {
-        const { stagedIds, dryRun } = JSON.parse(String(init.body)) as {
+        const { stagedIds, dryRun, allowDuplicates } = JSON.parse(String(init.body)) as {
           stagedIds: string[];
           dryRun?: boolean;
+          allowDuplicates?: boolean;
         };
         // Whether a category is suggested for any of them, which writes nothing.
         if (dryRun) return json({ items: [] });
-        asked.push(stagedIds);
+        asked.push({ stagedIds, allowDuplicates });
         if (stagedIds.some((id) => !waiting.some((row) => row.id === id))) {
           return json(
             {
@@ -387,7 +388,24 @@ describe("a selected row that leaves the queue by its own button", () => {
     // Every press after it named the row that had gone, and was refused.
     fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
     await waitFor(() => expect(asked).toHaveLength(2));
-    expect(asked[1]).toEqual([pageOne[1]!.id]);
+    expect(asked[1]!.stagedIds).toEqual([pageOne[1]!.id]);
+  });
+});
+
+describe("a possible duplicate taken out of the selection", () => {
+  it("takes the answer given for it along", async () => {
+    const [copy, other] = pageOne as [StagedTransaction, StagedTransaction];
+    const asked = stubLeavingQueue([{ ...copy, repeatsStagedRow: true }, other]);
+    renderStaging();
+    await screen.findByText("Visible one");
+    fireEvent.click(pageCheckbox());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Commit possible duplicates" }));
+    fireEvent.click(rowCheckbox("Visible one"));
+    expect(screen.queryByRole("checkbox", { name: "Commit possible duplicates" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Commit selected" }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toEqual({ stagedIds: [other.id], allowDuplicates: false });
   });
 });
 

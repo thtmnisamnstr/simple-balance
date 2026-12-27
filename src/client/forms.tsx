@@ -2383,7 +2383,9 @@ export function TransactionForm({
   const [amount, setAmount] = useState(initial?.amount ?? "");
   const [destinationAmount, setDestinationAmount] = useState(initial?.destinationAmount ?? "");
   const [mode, setMode] = useState<SaveMode>(initialMode);
-  const [allowDuplicate, setAllowDuplicate] = useState(false);
+  // The entry somebody said was a second one on purpose, as it was sent. Changed
+  // since, it is another entry, and may repeat something nobody was asked about.
+  const allowedTwice = useRef("");
   const [createAnother, setCreateAnother] = useState(false);
   const [resetAfterSave, setResetAfterSave] = useState(false);
   const [categoryPickerVersion, setCategoryPickerVersion] = useState(0);
@@ -2613,8 +2615,9 @@ export function TransactionForm({
    * Forget a received amount that says nothing, and only that one.
    *
    * A same-currency transfer must balance, so its received amount is always a
-   * copy of the sent amount: it carries no rate, and revealing it on a new
-   * cross-currency pair would submit a rate nobody typed. One that differs from
+   * copy of the sent amount, or of the one the entry came with once somebody has
+   * typed another: it carries no rate, and revealing it on a new cross-currency
+   * pair would submit a rate nobody typed. One that differs from
    * the sent amount is a real rate — a staged row restored from a CSV carries
    * 100.00 out and 92.00 in before either account has been picked — and
    * clearing that would destroy the only copy of it in the app.
@@ -2626,7 +2629,8 @@ export function TransactionForm({
    */
   const forgetEchoedReceivedAmount = () => {
     if (!destinationAmount) return;
-    if (compareMoney(destinationAmount, amount) === 0) setDestinationAmount("");
+    if ([amount, initial?.amount ?? ""].some((sent) => compareMoney(destinationAmount, sent) === 0))
+      setDestinationAmount("");
   };
 
   const resetCreateDraft = () => {
@@ -2891,7 +2895,6 @@ export function TransactionForm({
   const mutation = useMutation<SavedEntry, Error, boolean | undefined>({
     mutationFn: async (forceDuplicate = false) => {
       setRepeatNotice("");
-      const duplicateAllowed = allowDuplicate || forceDuplicate;
       const common = {
         date,
         payee,
@@ -3000,6 +3003,9 @@ export function TransactionForm({
                   : { destinationExternalId: destinationExternalId.trim() || null }),
                 ...common,
               };
+      const said = JSON.stringify(draft);
+      if (forceDuplicate) allowedTwice.current = said;
+      const duplicateAllowed = allowedTwice.current === said;
 
       if (transaction) {
         return {
@@ -3036,7 +3042,7 @@ export function TransactionForm({
     onSuccess: async (saved) => {
       // The next entry may be the same again on purpose, two coffees in a day.
       submissionKeys.current.clear();
-      setAllowDuplicate(false);
+      allowedTwice.current = "";
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["transactions"] }),
         queryClient.invalidateQueries({ queryKey: ["staged"] }),
@@ -3076,16 +3082,8 @@ export function TransactionForm({
       <ErrorSummary error={mutation.error}>
         {mutation.error instanceof ApiClientError &&
         mutation.error.code === "DUPLICATE" &&
-        !allowDuplicate &&
         !staged ? (
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => {
-              setAllowDuplicate(true);
-              mutation.mutate(true);
-            }}
-          >
+          <Button type="button" variant="secondary" onClick={() => mutation.mutate(true)}>
             Commit anyway
           </Button>
         ) : null}

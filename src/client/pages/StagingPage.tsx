@@ -170,6 +170,8 @@ type BulkAction = {
   action: RowAction;
   suggestedCategories?: Record<string, string>;
 };
+/** With the answer about copies as it was on screen, so one sent again is the same. */
+type SelectionAction = BulkAction & { allowDuplicates?: boolean };
 
 /**
  * Whether a commit that failed may have written some of its rows, or all of
@@ -527,7 +529,7 @@ export default function StagingPage() {
   const bulkMutation = useMutation({
     // The rows that were asked about, not the selection as it is by now. A
     // search settles on a timer, which can empty the selection behind a question.
-    mutationFn: ({ rows, action, suggestedCategories }: BulkAction) => {
+    mutationFn: ({ rows, action, suggestedCategories, allowDuplicates }: SelectionAction) => {
       const expectedVersions = Object.fromEntries(rows.map((stage) => [stage.id, stage.version]));
       if (action === "delete") {
         return api("/api/v1/staged-transactions/bulk-delete", {
@@ -856,6 +858,7 @@ export default function StagingPage() {
   const duplicateSelected = selectedRows.some(isPossibleDuplicate);
   const duplicateCommitError =
     bulkMutation.error instanceof ApiClientError && bulkMutation.error.code === "DUPLICATE";
+  const asksAboutCopies = duplicateSelected || duplicateCommitError;
 
   /**
    * Click-to-edit for the four fields a queue pass actually touches.
@@ -1548,7 +1551,14 @@ export default function StagingPage() {
                   return;
                 }
                 askAboutSuggestions("selection", rows, (suggestedCategories) =>
-                  bulkMutation.mutate({ rows, action: "commit", suggestedCategories }),
+                  bulkMutation.mutate({
+                    rows,
+                    action: "commit",
+                    suggestedCategories,
+                    // Only while the question is on screen. Its row taken out
+                    // again, the answer went on allowing what nobody was asked of.
+                    allowDuplicates: asksAboutCopies && allowDuplicates,
+                  }),
                 );
               }}
             >
@@ -1578,7 +1588,7 @@ export default function StagingPage() {
             >
               Clear selection
             </Button>
-            {duplicateSelected || duplicateCommitError ? (
+            {asksAboutCopies ? (
               <label className="check-label">
                 <input
                   type="checkbox"

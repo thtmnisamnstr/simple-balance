@@ -196,3 +196,38 @@ describe("an entry whose answer was lost", () => {
     expect(third).not.toBe(first);
   });
 });
+
+describe("an entry said to be a second one on purpose", () => {
+  it("is that entry, and not whatever the form is changed to say next", async () => {
+    const { sent } = open({
+      save: (soFar) => {
+        if (soFar === 1) throw new TypeError("Failed to fetch");
+        return Response.json(
+          { error: { code: "DUPLICATE", message: "This transaction appears to be a duplicate" } },
+          { status: 409 },
+        );
+      },
+    });
+    type(/^Payee/, "Bakery");
+    type(/^Amount/, "4");
+    const form = field(/^Payee/).closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.click(await screen.findByRole("button", { name: "Commit anyway" }));
+    expect(await screen.findByText(/may not have been saved/)).toBeInTheDocument();
+    // Sent again as it was, it is still allowed, under the key it went out with.
+    fireEvent.submit(form);
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toEqual(sent[1]);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Commit transaction/ })).not.toHaveAttribute(
+        "aria-disabled",
+      ),
+    );
+    type(/^Amount/, "5");
+    fireEvent.submit(form);
+    await waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent.map((one) => one.allowDuplicate)).toEqual([false, true, true, false]);
+    // And that one is asked about in its turn.
+    expect(await screen.findByRole("button", { name: "Commit anyway" })).toBeInTheDocument();
+  });
+});
