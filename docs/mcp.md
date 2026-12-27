@@ -296,13 +296,21 @@ holds on a day and the difference is recorded, or nothing is where the books
 already agree.
 
 **A finished reconciliation goes on being true or stops, and says which.** Its
-`difference` is worked out each time it is read, so an older entry added,
-changed or deleted since puts it out by exactly that. The write itself is never
-refused for it. Its answer carries `warnings`, a sentence for each account it
-did that to: pass them on. `changes` on `get_reconciliation` names what each
-entry was and is. From there `reopen_reconciliation` goes back to the ticks, and
-`align_reconciliation` corrects the adjusting entry the finish recorded, by the
-difference you name. Reopening is in the audit history, as finishing is.
+`difference` is worked out each time it is read, so an entry it ticked that is
+changed or deleted since puts it out by exactly that. One added since does not:
+it is unreconciled, and is there to tick the next time. A balance set without a
+statement counts every entry up to its day, so one added puts that out too.
+
+The write itself is never refused for it. Its answer carries `warnings`, a
+sentence for each account whose balance on an agreed day it changed: pass them
+on. That is asked of the day and not of the ticks, so an entry dated after the
+statement and ticked on it anyway is changed without one. `get_proposal` carries
+the same sentences before a proposal is committed, and `commit_proposal` after.
+
+`changes` on `get_reconciliation` names what each entry was and is. From there
+`reopen_reconciliation` goes back to the ticks, and `align_reconciliation`
+corrects the adjusting entry the finish recorded, by the difference you name.
+Reopening is in the audit history, as finishing is.
 
 ## Transactions
 

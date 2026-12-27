@@ -443,9 +443,11 @@ entries since are not.
 
 **If something older changes.** Editing, deleting or adding an entry on or
 before that day still works. You are told first which balance it changes and by
-how much. Afterward the reconciliation says **Out by** that amount and names what
-changed. **Reopen reconciliation** takes you back to the ticks, and **Bring
-adjustment into line** changes the adjustment it recorded so the two agree again.
+how much. If the entry was ticked, the reconciliation then says **Out by** that
+amount and names what changed. A new entry was never on the statement, so it is
+left for you to tick the next time. **Reopen reconciliation** takes you back to
+the ticks, and **Bring adjustment into line** changes the adjustment it recorded
+so the two agree again.
 
 ### Set a balance without a statement
 

@@ -288,8 +288,9 @@ account you only follow roughly.
 
 What was agreed stays true, or says that it is not. The statement balance, the
 date and the ticks are kept, and the difference is worked out again whenever the
-page is read. So an older entry added, changed or deleted since shows up as
-exactly how far out the reconciliation is now, beside what that entry was and is.
+page is read. So a ticked entry changed or deleted since shows up as exactly how
+far out the reconciliation is now, beside what that entry was and is. One added
+since was not on the statement, and waits to be ticked on the next.
 You are told before you save such a change, and it is never refused: the books are
 yours to correct. From there you can reopen the reconciliation, which is recorded
 as finishing it was, or let its adjustment take up the difference.
