@@ -416,6 +416,25 @@ describe("a budget that steps up, read from part-way through", () => {
   });
 });
 
+describe("a budget's place in the funding order", () => {
+  it("changes nothing about what the budget after it starts from", () => {
+    const after = plan({
+      amount: "80",
+      activeFrom: "2026-03-01",
+      ruleLookback: 3,
+      amountRule: "trailing_average",
+    });
+    const asked = (priority: number) =>
+      asks(
+        run([plan({ amount: "50", activeTo: "2026-02-01", rollover: false, priority }), after], 4, {
+          spent: { 1: "10", 2: "20", 3: "60" },
+        }),
+      );
+    expect(asked(0)).toEqual([50, 50, 80, 60]);
+    expect(asked(1)).toEqual(asked(0));
+  });
+});
+
 describe("the dates a bill comes round on", () => {
   it("counts from the first and not from the one before, so a 31st comes back to it", () => {
     expect([1, 2, 3].map((turn) => dueDateAfter("2026-12-31", 2, turn))).toEqual([

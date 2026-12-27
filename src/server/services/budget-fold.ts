@@ -112,15 +112,13 @@ export type FoldedPeriod<Plan extends FoldPlan = FoldPlan> = {
 export type AmountsSet = ReadonlyMap<string, { amount: string }>;
 
 /**
- * Whether a plan's figure depends on the periods before it, or it has an order
- * its row has to be told.
+ * Whether a plan's figure depends on the periods before it.
  *
- * A plain fixed budget is neither: it is its own amount every period, and it
- * passes nothing on. `rolloverPlans` asks the database the same question, so
- * that a report with none of these costs one query.
+ * A plain fixed budget's does not: it is its own amount every period, and it
+ * passes nothing on. Its place in the funding order makes no difference to
+ * that, or ranking a budget would change what the one after it starts from.
  */
-const readsBackward = (plan: FoldPlan) =>
-  plan.rollover || plan.amountRule !== "fixed" || plan.priority !== 0;
+const readsBackward = (plan: FoldPlan) => plan.rollover || plan.amountRule !== "fixed";
 
 export function foldBudget<Plan extends FoldPlan>(
   starts: MonthStarts,
